@@ -40,8 +40,55 @@ for the text returned (TEXT-SPANS). TEXT itself when it has no marks."
           (values plain spans)))))
 
 (defun mark-key (text)
-  "TEXT between the marks of a key written into a text (SUBSTITUTE-COMMAND-KEYS)."
-  (concatenate 'string (string +key-open+) text (string +key-close+)))
+  "TEXT between the marks of a key written into a text (SUBSTITUTE-COMMAND-KEYS),
+the editor's own (MARKED-TEXT-P)."
+  (note-marked-text (concatenate 'string (string +key-open+) text (string +key-close+))))
+
+;;; Whose marks are read
+
+(defvar *marked-texts* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "The texts the editor wrote keys into itself (MARKED-TEXT-P), as keys.")
+
+(defun note-marked-text (text)
+  "Note TEXT as one the editor wrote keys into itself (MARKED-TEXT-P), when it
+has any. TEXT."
+  (when (and (stringp text) (find-if #'key-mark-p text))
+    (setf (gethash text *marked-texts*) t))
+  text)
+
+(defun marked-text-p (text)
+  "True when TEXT is a string the editor wrote keys into itself
+\(SUBSTITUTE-COMMAND-KEYS with :MARKS, FORMAT-WITH-KEYS, MARK-KEY), so that
+FORMAT-WITH-KEYS, given it as an argument, keeps its keys. The marks in any
+other argument, a file's name or text from elsewhere, are written as their
+code there (ESCAPE-KEY-MARKS). A text made from such a text (by a stream, by
+CONCATENATE) is another text, not noted."
+  (and (stringp text) (values (gethash text *marked-texts*))))
+
+(defun marks-traded (text &key into from)
+  "TEXT with each mark of a key in it written as its code, <FDD0> or <FDD1>,
+or made the characters INTO gives, (OPEN . CLOSE); and the characters FROM
+gives, (OPEN . CLOSE), made the marks of a key. TEXT itself when it holds none
+of these. Complexity: O(length of TEXT)."
+  (flet ((traded-p (c)
+           (or (key-mark-p c) (and from (or (char= c (car from)) (char= c (cdr from)))))))
+    (if (not (find-if #'traded-p text))
+        text
+        (with-output-to-string (out)
+          (loop for c across text
+                do (cond ((and from (char= c (car from))) (write-char +key-open+ out))
+                         ((and from (char= c (cdr from))) (write-char +key-close+ out))
+                         ((not (key-mark-p c)) (write-char c out))
+                         (into (write-char (if (char= c +key-open+) (car into) (cdr into)) out))
+                         (t (write-string (tuatara.display:invisible-code-display (char-code c)) out))))))))
+
+(defun escape-key-marks (text)
+  "TEXT, a string from elsewhere (a file's name or words, what a program or a
+server says), with each mark of a key in it written as its code, <FDD0> or
+<FDD1>, so that no part of it is read as a key where help, a list or a message
+shows the keys written into a text, and every character it has is shown; TEXT
+itself when it has none. Complexity: O(length of TEXT)."
+  (marks-traded text))
 
 ;;; Finding a command's keys
 
@@ -113,12 +160,21 @@ keymaps and the commands were then.")
 control string."
   (cl-ppcre:regex-replace-all "~" text "~~"))
 
+(defun keys-to-write-p (string)
+  "True when STRING is a text WRITE-COMMAND-KEYS changes: one naming keys (a
+backslash in it), or holding a mark of a key the editor did not write
+\(MARKED-TEXT-P). Complexity: O(length of STRING)."
+  (and (stringp string)
+       (or (find #\\ string)
+           (and (find-if #'key-mark-p string) (not (marked-text-p string))))
+       t))
+
 (defun substitute-command-keys (string &key keymap marks for-format)
   "STRING with keys written in, as WRITE-COMMAND-KEYS writes them (which see
 for KEYMAP, MARKS and FOR-FORMAT): worked out once for a text while the
 keymaps and the commands stay as they are, and given again after that.
 Complexity: O(1) for a text done before, else that of WRITE-COMMAND-KEYS."
-  (if (or (not (stringp string)) (not (find #\\ string)))
+  (if (not (keys-to-write-p string))
       string
       (let ((stamp (cons *keymaps-generation* (hash-table-count *commands*)))
             (keymaps (key-keymaps keymap))
@@ -148,19 +204,29 @@ KEYMAP, when given, is where to look before any \\=\\<KEYMAP>.
 With MARKS the keys come between marks for UNMARK-KEYS, which the places that
 show text take out, colouring the keys. Without it, the text comes plain, its
 keys' parts kept for it (TEXT-SPANS). With FOR-FORMAT a ~ in what is written
-in is doubled, STRING being a control string for FORMAT."
-  (if (or (not (stringp string)) (not (find #\\ string)))
+in is doubled, STRING being a control string for FORMAT.
+A mark of a key in STRING is a character of it, written as its code, <FDD0> or
+<FDD1> (ESCAPE-KEY-MARKS), unless STRING is a text the editor wrote keys into
+itself (MARKED-TEXT-P), whose keys stay keys."
+  (if (not (keys-to-write-p string))
       string
-      (let ((out (make-string-output-stream)) (i 0) (n (length string)) (map keymap))
+      (let ((out (make-string-output-stream)) (i 0) (n (length string)) (map keymap)
+            (own (marked-text-p string)))
         (flet ((put-key (text)
-                 (let ((text (if for-format (escape-format-tildes text) text)))
-                   (write-string (mark-key text) out)))
+                 (write-char +key-open+ out)
+                 (write-string (if for-format (escape-format-tildes text) text) out)
+                 (write-char +key-close+ out))
                (closing (char start)
                  (position char string :start start)))
           (loop while (< i n)
                 do (let ((c (char string i))
                          (next (and (< (1+ i) n) (char string (1+ i)))))
-                     (cond ((not (and (char= c #\\) next (find next "=[<{`")))
+                     (cond ((key-mark-p c)
+                            (if own
+                                (write-char c out)
+                                (write-string (tuatara.display:invisible-code-display (char-code c)) out))
+                            (incf i))
+                           ((not (and (char= c #\\) next (find next "=[<{`")))
                             (write-char c out) (incf i))
                            ;; \= keeps the next character as it is
                            ((char= next #\=)
@@ -195,4 +261,4 @@ in is doubled, STRING being a control string for FORMAT."
                                          (setf i (1+ close)))
                                   (progn (write-char c out) (incf i))))))))
           (let ((text (get-output-stream-string out)))
-            (if marks text (values (unmark-keys text))))))))
+            (if marks (note-marked-text text) (values (unmark-keys text))))))))

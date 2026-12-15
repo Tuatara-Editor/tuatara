@@ -222,7 +222,7 @@ templates those in DIRECTORY's capture-templates/ (none unless a test makes them
         (true (search (format nil "** Meeting: Plan~%<2026-03-20 Fri 10:00> <2026-03-22 Sun 10:00>~%Notes") text) "~a" text))
       ;; what is no date asked again, never written empty
       (multiple-value-bind (f)
-          (run-keys "SPC a c m L a t e r RET x y z RET 2 0 2 6 - 0 3 - 2 4 RET N o C-c C-c"
+          (run-keys "SPC a c m L a t e r RET x y z RET 2 0 2 6 - 0 3 - 2 4 RET RET N o C-c C-c"
                     :text "x"
                     :width 120
                     :height 16)
@@ -232,6 +232,49 @@ templates those in DIRECTORY's capture-templates/ (none unless a test makes them
       (let ((text (file-text agenda)))
         (true (search (format nil "** Notes: Talk~%") text) "~a" text)
         (true (search "CLOCK: [2026-03-20 Fri 13:39]" text) "~a" text)))))
+
+(define-modal-test (capture asked-day-then-time)
+  ;; %^t asks the day, then the time, as %^T does: a time typed is written, nothing leaves the day alone
+  (with-capture (dir agenda)
+    (let ((directory (merge-pathnames "capture-templates/" dir)))
+      (ensure-directories-exist directory)
+      (alexandria:write-string-into-file
+       (format nil "# name: Call~%# key: p~%# file: ~a~%# heading: Inbox~%# --~%* Call %^t%?~%" agenda)
+       (merge-pathnames "p-call.org" directory))
+      (run-keys "SPC a c p 2 0 2 6 - 0 4 - 0 1 RET 1 0 : 0 0 RET C-c C-c" :text "x" :width 100 :height 30)
+      (run-keys "SPC a c p 2 0 2 6 - 0 4 - 0 2 RET RET C-c C-c" :text "x" :width 100 :height 30)
+      (let ((text (file-text agenda)))
+        (true (search "** Call <2026-04-01 Wed 10:00>" text) "~a" text)
+        (true (search (format nil "** Call <2026-04-02 Thu>~%") text) "~a" text)))))
+
+(define-modal-test (capture repeat-menu-from-the-date-question)
+  ;; C-r at %^T: the capture buffer is shown and the repeat menu writes the date where %^T was
+  (with-capture (dir agenda)
+    (let ((directory (merge-pathnames "capture-templates/" dir)))
+      (ensure-directories-exist directory)
+      (alexandria:write-string-into-file
+       (format nil "# name: Call~%# key: p~%# file: ~a~%# heading: Inbox~%# --~%* Call %^T%?~%" agenda)
+       (merge-pathnames "p-call.org" directory))
+      (run-keys (format nil "SPC a c p 2 0 2 6 - 0 4 - 0 1 RET 1 0 : 0 0 C-r r ~a RET RET C-c C-c"
+                        (typed-keys "Weekly"))
+                :text "x" :width 100 :height 30)
+      (let ((text (file-text agenda)))
+        (true (search "** Call <2026-04-01 Wed 10:00 +1w>" text) "~a" text)))))
+
+(define-test (capture no-date-asked-without-a-question)
+  ;; a template with no %^t or %^T asks no date nor time: %T, %t, %U and %u are filled in as they are
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 3 14 6 10 2026))
+        (asked nil))
+    (with-functions-replaced ((tuatara.defaults::org-ask-date (lambda (&rest arguments)
+                                                                (declare (ignore arguments))
+                                                                (setf asked t)
+                                                                nil)))
+      (let ((text (tuatara.defaults::org-capture-fill "* TODO %? / %U / %a %T %t %u" :link '("file:x" "X"))))
+        (true (search (concatenate 'string "/ [2026-10-06 Tue 14:03] / [[file:x][X]] <2026-10-06 Tue 14:03> "
+                                   "<2026-10-06 Tue> [2026-10-06 Tue]")
+                      text)
+              "~a" text)))
+    (false asked)))
 
 (define-test (capture filled-in)
   ;; the escapes filled in, read from the template alone

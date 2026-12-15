@@ -824,7 +824,7 @@ just begun is."
           until (>= line stop))
     (nreverse changes)))
 
-(defmethod mode-indent-lines ((mode lisp-mode) buffer start end &optional blank-lines)
-  "How the lines of BUFFER from START to END are indented as Lisp
+(defmethod mode-indent-lines ((mode lisp-mode) text syntax start end &optional blank-lines)
+  "How the lines of TEXT from START to END are indented as Lisp
 \(LISP-INDENT-LINES)."
-  (lisp-indent-lines (tuatara.buffer:buffer-text buffer) start end (ready-syntax buffer) blank-lines))
+  (lisp-indent-lines text start end syntax blank-lines))

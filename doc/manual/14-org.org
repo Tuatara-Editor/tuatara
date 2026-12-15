@@ -646,9 +646,26 @@ months opens below, with the cursor on today, and you can answer in either
 of two ways.
 
 You can point. Before you have typed anything, ~l~ and ~h~ move a day
-forward and back and ~j~ and ~k~ move a week. ~RET~ writes the day at the
-prompt, and a second ~RET~ accepts it. Between the two you can add a time,
-such as =14:00=. These keys are written under the prompt while they work.
+forward and back and ~j~ and ~k~ move a week. ~RET~ takes the day. These
+keys are written under the prompt while they work.
+
+A date you type wins over these keys. Type =mon=, =jul 4= or =last friday=
+and it goes to the prompt as typed: the first letter moves or marks the
+calendar for a moment, and the next one, which makes the start of a day,
+month or repeat word, puts the calendar back and types both. Letters that
+begin no such word together, such as ~j~ ~j~ or ~m~ ~u~, stay calendar keys,
+and so do letters with another key typed between them.
+
+Once the day is chosen, a second question asks the time, empty. Type
+=14:00=, a span such as =10:00-11:30=, or =3pm=, or press ~RET~ for the day
+alone. On today it also takes a time from now, such as =90m=; on any other
+day that is refused and the time is asked again, the reason shown beside
+it until you type. When the entry already has a time, the question begins
+with that time typed in: ~RET~ keeps it, and erasing it leaves the day
+alone. A day
+typed with its time, such as =fri 14:00= or =50m=, and a whole timestamp or
+a repeat in words, are taken as they are, with no second question. When
+you choose several days, one time is asked and given to each of them.
 
 Two settings change this. =*org-read-date-in-calendar*= is =t= as it comes:
 the question begins in the calendar, so that ~h~, ~l~, ~j~ and ~k~ move at
@@ -693,7 +710,8 @@ or =1d=. It is written as the timestamp it comes to, rounded up to the next
 minute: at 22:37, =50m= gives =<2026-11-25 Wed 23:28>=. Here =m= is minutes,
 while =+1m= is still a month on. Org timestamps hold minutes, so seconds round
 up to the minute. Every date question takes it: ~C-c C-s~, ~C-c C-d~,
-~C-c .~, the =%^T= of a capture template and the date prompt of the calendar.
+~C-c .~, the =%^t= and =%^T= of a capture template and the date prompt of
+the calendar. Typed at the time question, it is taken only for today.
 For a reminder, press ~C-x a c r~, type a title, then =50m=.
 
 *** Things that come round again
@@ -736,7 +754,11 @@ drawer and fold away with it. With =nil= they are written right under the
 heading's planning line and properties, in plain sight.
 
 If you cannot remember how to say a repeat in words, press ~C-r~ at the date
-prompt; the lines shown under the prompt say so. A menu opens
+prompt or at the time question after it; the lines shown under the prompt
+say so. At the time question the menu starts from the day chosen and the
+time typed. In a capture template, ~C-r~ at =%^t= or =%^T= opens the menu
+once the capture buffer is shown, and the menu writes the date where the
+template asked for it. A menu opens
 where you choose the start, the time, how often and when it ends, and it
 shows in plain words what your choices come to. ~RET~ writes it. The menu
 opens only from a date prompt, so ~M-x~ does not offer it. With nothing
@@ -1158,7 +1180,7 @@ Recommended by %^{Who recommended it}
 | =%?=         | Nothing. The cursor is left here for you to write     |
 | =%U=, =%u=   | Now, or today, as a record the agenda leaves out      |
 | =%T=, =%t=   | Now, or today, as a date the agenda shows             |
-| =%^T=, =%^t= | A date that you are asked for                         |
+| =%^T=, =%^t= | A day that you are asked for, then its time           |
 | =%^{Words}=  | What you type when asked the words                    |
 | =%^g=        | Tags that you are asked for                           |
 | =%a=         | A link to where you were                              |
@@ -1768,6 +1790,23 @@ really =ini=, add it to your init file:
 #+end_example
 
 A block begun =#+begin_src kitty= is then coloured as =ini=.
+
+The code is indented as in a file of its language, too. In NORMAL state ~>~
+(non-modal: ~C-z >~) on a line of the block, or on the lines a selection
+touches, puts each line at its depth for that language, and so does ~C-M-\~
+on a selection. ~TAB~ does it for the line the cursor is on, and a new line
+made with ~RET~, ~o~ or ~O~ begins at its depth. The block's own indentation
+is the column of its first line of code: when its lines are set in under a
+list item, the code starts from that column. Lines of the note outside the
+block are left as they are, and so is a block in a language Tuatara does not
+know.
+
+Only the code around the lines indented is read, from the start of the
+definition or statement they are in, so a long block costs no more than a
+short one. In a long note, ~>~ right after typing waits a moment while
+Tuatara reads the note again. A new line never waits: while the note or the
+code has not been read yet, as in the first moment after the note is opened,
+the new line begins at column 0 and ~>~ puts it right.
 
 *** Writing the code out to files
 

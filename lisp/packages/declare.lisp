@@ -609,7 +609,7 @@ returned is returned, or NIL."
 \(PACKAGE-COMMAND-STUB), run the command of that name the package has defined
 since: when the package defined it under a name of its own, COMMAND runs it
 and is kept for the keys bound to it alone, so that
-\[execute-extended-command] offers the name once. Returns the function
+\\[execute-extended-command] offers the name once. Returns the function
 COMMAND runs now, or NIL while the package has no such command."
   (let* ((other (loop for s being the hash-keys of *commands*
                       when (and (not (eq s command)) (string= (symbol-name s) (symbol-name command)))

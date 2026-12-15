@@ -570,13 +570,16 @@ current while the part is as it was then."
                          (- (tuatara.text:byte->char (tuatara.buffer:buffer-text buffer) from) start returns-before)
                          tree))))))
 
-(defun org-part-view (buffer parts index)
+(defun org-part-view (buffer parts index &optional wait)
   "The ORG-VIEW of the part of PARTS at INDEX, a part of BUFFER: its own parse.
 Else, while it is as it was then, its place in the whole buffer's parse
 \(ORG-WHOLE-VIEW), which nothing holds twice. Else parsed now when it is no
 larger than *ORG-PARSE-AT-ONCE*, its parse kept until it changes. A larger one
 parsed in the background, waited for a moment (*ORG-PARSE-WAIT*), the parse
-before given until that one is done, or NIL while it has none."
+before given until that one is done, or NIL while it has none. With WAIT, for
+a command that reads the part as it is now, the background parse is waited
+for until it is done, the editor reading keys meanwhile (\\`C-g' gives the
+command up)."
   (let* ((part (org-part-at parts index))
          (from (org-part-start parts index))
          (to (org-part-end parts index))
@@ -597,9 +600,15 @@ before given until that one is done, or NIL while it has none."
                       (and (org-state-tree state)
                            (>= (org-version-number (org-state-version state)) (org-part-changed part)))))
                (org-take-parse state)
-               (unless (or (current-p) (org-part-parse-later part state))
+               (unless (or (current-p) (and (not wait) (org-part-parse-later part state)))
                  (org-want-parse buffer state version (lambda () (cons from to)) :todo-keywords keywords)
                  (when (org-await-parse state version)
+                   (org-take-parse state))
+                 (when (and wait *editor* (not (current-p)))
+                   (org-wait-for-parse state version
+                                       (lambda ()
+                                         (org-want-parse buffer state version (lambda () (cons from to))
+                                                         :todo-keywords keywords)))
                    (org-take-parse state)))
                (if (org-state-tree state)
                    (make-org-view (org-state-tree state) (org-state-text state) from to (org-state-returns state)
@@ -607,16 +616,18 @@ before given until that one is done, or NIL while it has none."
                    ;; its place in the whole parse, as it was before it changed
                    (org-whole-view buffer part from to))))))))
 
-(defun org-views (buffer start end)
+(defun org-views (buffer start end &optional wait)
   "The ORG-VIEWs of the parts of BUFFER holding an octet from START below END
 \(the part at START when they are one), in order; none for a part not
-parsed yet, nor while the text's characters are not counted yet."
+parsed yet, nor while the text's characters are not counted yet. With WAIT,
+the parse of a large part that is behind its text is waited for
+\(ORG-PART-VIEW)."
   (when (tuatara.text:rope-indexed-p (tuatara.buffer:buffer-text buffer))
     (let* ((parts (org-buffer-parts buffer))
            (first (org-part-index parts start)))
       (loop for i from first below (org-parts-count parts)
             while (or (= i first) (< (org-part-start parts i) end))
-            nconc (let ((view (org-part-view buffer parts i)))
+            nconc (let ((view (org-part-view buffer parts i wait)))
                     (and view (list view)))))))
 
 (defun org-view-at (buffer position)

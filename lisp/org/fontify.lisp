@@ -407,6 +407,37 @@ start of its last line. The second is NODE's start when it has one line."
             (and (every (lambda (c) (or (alphanumericp c) (find c "-_+"))) name)
                  (language-for-injection (list :filename (format nil "x.~a" name))))))))
 
+(defmethod mode-code-blocks ((mode org-mode) buffer start end &optional wait)
+  "The source blocks of BUFFER reaching the lines from the one holding START
+to the one holding END, in a language a major mode edits (named as
+*ORG-SRC-LANGUAGES* says), as the parses of the parts they are in have them.
+With WAIT the parse of a part behind its text is waited for (ORG-VIEWS);
+without, none come from such a part."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (start (tuatara.text:rope-line-start rope start))
+         (end (tuatara.text:rope-line-end rope end))
+         (blocks '()))
+    (dolist (view (org-views buffer start end wait))
+      (when (org-view-current view)
+        (let* ((text (org-view-text view))
+               (*org-text* text)
+               (from (min (length text) (org-view-char buffer view (max start (org-view-from view)))))
+               (to (min (length text) (org-view-char buffer view (min end (org-view-to view))))))
+          (labels ((walk (node)
+                     (if (eq (org-node-type node) 'src-block)
+                         (let* ((name (org-property node :language))
+                                (language (and name (plusp (length name)) (org-src-language name)))
+                                (code-mode (and language (first (language-modes language)))))
+                           (when code-mode
+                             (multiple-value-bind (code-start code-end) (org-block-body-range node)
+                               (when (< code-start code-end)
+                                 (push (list (org-view-byte buffer view code-start) (org-view-byte buffer view code-end)
+                                             code-mode)
+                                       blocks)))))
+                         (org-children-in-range node from (1+ to) #'walk))))
+            (walk (org-view-tree view))))))
+    (nreverse blocks)))
+
 (defun org-src-highlights (buffer rope blocks first last)
   "The colours of the code of BLOCKS (as *ORG-SRC-BLOCKS* has them) in their
 languages, from octet FIRST below LAST of ROPE, each language in its own

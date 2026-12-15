@@ -183,15 +183,14 @@ the same pass."
     (max 0 (+ (if align (text-column rope align moved) 0)
               (* unit (- (+ levels always) outdents outdents-always))))))
 
-(defun tree-indent-lines (buffer language start end &optional blank-lines)
-  "How LANGUAGE's indentation rules indent the lines of BUFFER from the one
-holding octet START to the one holding END, as MODE-INDENT-LINES gives it: the
-lines whose indentation changes, blank lines left alone unless BLANK-LINES;
-lines inside a node whose lines keep their blanks stay as they are. NIL, said
-in *Messages*, when the buffer has no syntax tree."
-  (let* ((rope (tuatara.buffer:buffer-text buffer))
-         (syntax (ready-syntax buffer))
-         (tree (and syntax (tuatara.syntax:syntax-tree syntax))))
+(defun tree-indent-lines (rope syntax language start end &optional blank-lines)
+  "How LANGUAGE's indentation rules indent the lines of ROPE, whose syntax
+tree is SYNTAX's, from the one holding octet START to the one holding END, as
+MODE-INDENT-LINES gives it: the lines whose indentation changes, blank lines
+left alone unless BLANK-LINES; lines inside a node whose lines keep their
+blanks stay as they are. NIL, said in *Messages*, when there is no syntax
+tree."
+  (let ((tree (and syntax (tuatara.syntax:syntax-tree syntax))))
     (if (null tree)
         (progn (message "No syntax tree to indent by") '())
         (let* ((first (tuatara.text:rope-line-start rope start))
@@ -220,10 +219,10 @@ in *Messages*, when the buffer has no syntax tree."
                 until (>= line stop))
           (nreverse changes)))))
 
-(defmethod mode-indent-lines ((mode fundamental-mode) buffer start end &optional blank-lines)
-  "How the lines of BUFFER from START to END are indented by its language's
+(defmethod mode-indent-lines ((mode fundamental-mode) text syntax start end &optional blank-lines)
+  "How the lines of TEXT from START to END are indented by MODE's language's
 rules; :NONE without them."
   (let ((language (mode-language mode)))
     (if (and language (language-compiled-query language :indent))
-        (tree-indent-lines buffer language start end blank-lines)
+        (tree-indent-lines text syntax language start end blank-lines)
         :none)))

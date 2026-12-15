@@ -34,8 +34,12 @@ worked out for the whole list SOURCE. COUNT is how many entries that is,
 headings aside. ALONE, when the filters are judged apart, is how many entries
 it leaves on its own of the whole list, and OWN, for a list, which they are,
 a bit each. CUT is how many records TEST was tried on the start of alone,
-being longer than *REWRITE-LINE-LIMIT* octets."
-  (string nil :documentation "The pattern of a search filter, as typed.")
+being longer than *REWRITE-LINE-LIMIT* octets. CHOSEN, in a filter of records
+chosen by hand (\\[selected-filter-hide-records]), holds them, a
+CHOSEN-RECORDS; such a filter has no pattern."
+  (string nil
+          :documentation "The pattern of a search filter, as typed; NIL for one of records chosen by hand
+\(\\[selected-filter-hide-records]), which has no pattern: a string there would be taken for one.")
   (kind nil :documentation "How a search filter's pattern is read: :REGEX or :LITERAL.")
   (fold nil :documentation "True when a search filter ignores case.")
   (matcher nil :documentation "How a search filter's pattern is found in a text, a MATCHER.")
@@ -55,7 +59,26 @@ judged apart; NIL when they narrow in turn.")
   (own nil
        :documentation "Which entries of a list a search filter leaves on its own, a bit each, when the filters are
 judged apart; NIL when they narrow in turn, and for a file of records.")
-  (cut 0 :documentation "How many records a search filter tried on their start alone, being too long."))
+  (cut 0 :documentation "How many records a search filter tried on their start alone, being too long.")
+  (chosen nil
+          :documentation "The records a filter of records chosen by hand holds, a CHOSEN-RECORDS; NIL for a
+pattern."))
+
+(define-record (chosen-records (:constructor make-chosen-records (version marks count)) (:copier nil))
+  "The records a filter of records chosen by hand holds
+\\(\\[selected-filter-hide-records]), as places in the text that move with the
+edits made around them. MARKS is a vector of fixnums, two for each run of
+records chosen in a row, in order: the start of its first line and where the
+text of its last line ends, as offsets into the text of VERSION. COUNT is how
+many records were chosen, or NIL when that was not counted."
+  (version nil :read-only t :documentation "The version of the text CHOSEN-RECORDS' marks are offsets into.")
+  (marks nil :type (simple-array fixnum (*)) :read-only t
+             :documentation "Two fixnums for each run of chosen records: its first line's start and where the text
+of its last line ends.")
+  (count nil :read-only t :documentation "How many records were chosen, or NIL when not counted."))
+
+(setf (documentation 'make-chosen-records 'function)
+      "A CHOSEN-RECORDS of MARKS in the text of VERSION, COUNT records.")
 
 (defvar *lines-cut* nil
   "When a cons, LINES-DECODED adds to its car each line, or record, it tries
@@ -90,8 +113,11 @@ Returns NIL and why when the pattern does not compile."
           (values nil why)))))
 
 (defun search-filter-match-p (filter text)
-  "True when the pattern of FILTER, a SEARCH-FILTER, matches somewhere in TEXT, a string."
-  (and (tuatara.runtime:stoppable (cl-ppcre:scan (search-filter-scanner filter) text)) t))
+  "True when the pattern of FILTER, a SEARCH-FILTER, matches somewhere in TEXT,
+a string; never for a filter of records chosen by hand, which has no pattern."
+  (and (null (search-filter-chosen filter))
+       (tuatara.runtime:stoppable (cl-ppcre:scan (search-filter-scanner filter) text))
+       t))
 
 (defun search-filter-leaves-line-p (filter text length)
   "True when FILTER leaves the record whose line TEXT holds in its first
@@ -108,9 +134,14 @@ matches."
 (defun search-filter-words (filter)
   "FILTER's pattern as the lists show it: a regular expression as it is,
 literal text in double quotes, after the part of a record it tries ($2:)
-and not, for one that hides what it matches."
-  (format nil "~:[~;not ~]~@[~a: ~]~:[\"~a\"~;~a~]" (search-filter-hide filter) (search-filter-part filter)
-          (search-filter-regex-p filter) (search-filter-string filter)))
+and not, for one that hides what it matches. A filter of records chosen by
+hand says how many it hides or keeps: 3 chosen records hidden."
+  (let ((chosen (search-filter-chosen filter)))
+    (if chosen
+        (format nil "~@[~:d ~]chosen record~:[s~;~] ~:[kept~;hidden~]" (chosen-records-count chosen)
+                (eql 1 (chosen-records-count chosen)) (search-filter-hide filter))
+        (format nil "~:[~;not ~]~@[~a: ~]~:[\"~a\"~;~a~]" (search-filter-hide filter) (search-filter-part filter)
+                (search-filter-regex-p filter) (search-filter-string filter)))))
 
 (defun search-filter-regex-p (filter)
   "True when FILTER's pattern is a regular expression, NIL for literal text."

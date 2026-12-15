@@ -285,10 +285,16 @@ and brackets, is . ? ! … or ‽, and not the full stop of an abbreviation
          (not (and (char= (char word end) #\.) (abbreviation-ending-p word :end (1+ end))))
          t)))
 
-(defun line-words (line start)
+(defparameter *marked-word-scanner*
+  (cl-ppcre:create-scanner (format nil "(?:[^ \\t~c]|~c[^~c]*~c?)+" +key-open+ +key-open+ +key-close+ +key-close+))
+  "A word of a text with keys written in between marks (SUBSTITUTE-COMMAND-KEYS
+with :MARKS): a key such as C-c q is one word, its space and all.")
+
+(defun line-words (line start &optional marks)
   "The words of LINE from START, each (WORD . WIDE): WIDE true when two blanks
-or more, or the line's end, follow it."
-  (loop for (from to) on (cl-ppcre:all-matches "[^ \\t]+" line :start start) by #'cddr
+or more, or the line's end, follow it. With MARKS, a key written in between
+marks is one word (*MARKED-WORD-SCANNER*)."
+  (loop for (from to) on (cl-ppcre:all-matches (if marks *marked-word-scanner* "[^ \\t]+") line :start start) by #'cddr
         collect (cons (subseq line from to)
                       (let ((next (position-if-not (lambda (c) (member c '(#\Space #\Tab))) line :start to)))
                         (or (null next) (>= (- next to) 2))))))
@@ -303,7 +309,7 @@ and the blanks after it.")
 indentation, a comment's marker), then the mark (*ITEM-MARK*), its blanks and
 any check box.")
 
-(defun fill-lines (lines column characters &key double-space)
+(defun fill-lines (lines column characters &key double-space marks)
   "LINES of one paragraph filled to COLUMN: the words re-flowed, each line
 starting with the first line's prefix (made of CHARACTERS) or the second line's
 after it. A paragraph whose first line begins with a list's mark (-, 1., a),
@@ -312,7 +318,8 @@ continues under its words. This holds whatever its other lines began with. A
 word that is an item's mark alone (– or 2.) is never put at the start of a
 line, where it would begin an item. With DOUBLE-SPACE, a word ending a
 sentence that had two blanks or a line end after it is followed by two spaces.
-A list of strings."
+With MARKS, the marks round keys written in (SUBSTITUTE-COMMAND-KEYS with
+:MARKS) take no room, and no line ends inside a key. A list of strings."
   (let* ((first (let* ((line (first lines))
                        (prefix (fill-prefix-of line characters))
                        ;; a number or letter marking an item belongs to the prefix as a - does
@@ -333,24 +340,26 @@ A list of strings."
                      (t first)))
          (words (loop for line in lines
                       for i from 0
-                      append (line-words line (length (if (zerop i) first (fill-prefix-of line characters))))))
+                      append (line-words line (length (if (zerop i) first (fill-prefix-of line characters))) marks)))
          (out '()) (current nil) (width 0) (gap " "))
-    (loop for (word . wide) in words
-          do (let ((prefix (if out rest first)))
-               (cond ((null current)
-                      (setf current (concatenate 'string prefix word)
-                            width (text-columns current)))
-                     ((<= (+ width (length gap) (text-columns word)) column)
-                      (setf current (concatenate 'string current gap word))
-                      (incf width (+ (length gap) (text-columns word))))
-                     ;; a mark alone stays on its line, even past COLUMN
-                     ((cl-ppcre:scan *lone-item-mark-scanner* word)
-                      (setf current (concatenate 'string current gap word))
-                      (incf width (+ (length gap) (text-columns word))))
-                     (t (push current out)
-                        (setf current (concatenate 'string rest word)
-                              width (text-columns current))))
-               (setf gap (if (and double-space wide (sentence-end-word-p word)) "  " " "))))
+    (flet ((columns (text)
+             (text-columns (if marks (remove-if #'key-mark-p text) text))))
+      (loop for (word . wide) in words
+            do (let ((prefix (if out rest first)))
+                 (cond ((null current)
+                        (setf current (concatenate 'string prefix word)
+                              width (columns current)))
+                       ((<= (+ width (length gap) (columns word)) column)
+                        (setf current (concatenate 'string current gap word))
+                        (incf width (+ (length gap) (columns word))))
+                       ;; a mark alone stays on its line, even past COLUMN
+                       ((cl-ppcre:scan *lone-item-mark-scanner* word)
+                        (setf current (concatenate 'string current gap word))
+                        (incf width (+ (length gap) (columns word))))
+                       (t (push current out)
+                          (setf current (concatenate 'string rest word)
+                                width (columns current))))
+                 (setf gap (if (and double-space wide (sentence-end-word-p word)) "  " " ")))))
     (when current (push current out))
     (nreverse out)))
 

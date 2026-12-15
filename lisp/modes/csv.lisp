@@ -361,9 +361,11 @@ up. Complexity: O(the octets read)."
          ;; (version delimiter start ...)
          (kept (let ((kept (tuatara.buffer:buffer-local buffer 'csv-record-start)))
                  (and kept (eql (second kept) delimiter)
-                      (let ((unchanged (unchanged-before (first kept) version)))
-                        ;; the starts before the first change since stand
-                        (and unchanged (remove-if (lambda (k) (>= k unchanged)) (cddr kept)))))))
+                      (if (eq (first kept) version)
+                          (cddr kept)
+                          (let ((unchanged (unchanged-before (first kept) version)))
+                            ;; the starts before the first change since stand
+                            (and unchanged (remove-if (lambda (k) (>= k unchanged)) (cddr kept))))))))
          (known (let ((best nil))
                   (dolist (k kept best)
                     (when (and (<= k line-start) (<= (- line-start k) +csv-scan-limit+)

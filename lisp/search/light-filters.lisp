@@ -45,15 +45,16 @@ a set ([...]) or \\Q...\\E holds."
   "Light in BUFFER the matches of the filters narrowing LIST, as the matches
 of a search are lit after it ends (\\[search-toggle-highlight] takes them
 away and back): all of them at once, each ignoring case as it does, its
-groups its own (\\1 its first). Those that hide what they match, and those
-that look at one column of a record or of a table, light nothing; one that
-looks at a part of the entries lights what the list's LIGHT-PART gives
-\(SET-SEARCH-FILTERING), or nothing. An empty \\[regex-search-forward]
-\\<search>\\[search-repeat-forward] then goes to them."
+groups its own (\\1 its first). Those that hide what they match, those of
+records chosen by hand, and those that look at one column of a record or of
+a table, light nothing; one that looks at a part of the entries lights what
+the list's LIGHT-PART gives \(SET-SEARCH-FILTERING), or nothing. An empty
+\\[regex-search-forward] \\<search>\\[search-repeat-forward] then goes to them."
   (let* ((light-part (and list (list-filtering list) (list-filtering-light-part (list-filtering list))))
          (filters (remove-if (lambda (filter)
                                (let ((where (search-filter-where filter)))
-                                 (or (search-filter-hide filter) (search-filter-test filter) (consp where)
+                                 (or (search-filter-hide filter) (search-filter-test filter)
+                                     (search-filter-chosen filter) (consp where)
                                      (and where (null light-part)))))
                              (and list (search-filters list))))
          (groups 0))

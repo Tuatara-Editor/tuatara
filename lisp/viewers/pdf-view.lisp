@@ -1433,13 +1433,15 @@ size first. The PDF's words may be false: they are what it says."
                                                              (info-fields (tuatara.text:lenient-string output)))))
                                   (format nil "~a could not read it: ~a" (first spec) said))))))
                    (lambda (facts)
-                     (show-help (format nil (concatenate 'string "What ~a says of itself, read in the sandbox~%~%"
-                                                         "File:           ~a~%File size:      ~:d octets~%~%~a")
-                                        (tuatara.io:native-file-name path)
-                                        path
-                                        (let ((stamp (tuatara.io:path-stamp path :failure nil)))
-                                          (and stamp (tuatara.io:stamp-size stamp)))
-                                        (or facts "Nothing could be read."))))
+                     (show-help (format-with-keys nil (concatenate 'string
+                                                                   "What ~a says of itself, read in the sandbox~%~%"
+                                                                   "File:           ~a~%"
+                                                                   "File size:      ~:d octets~%~%~a")
+                                                  (tuatara.io:native-file-name path)
+                                                  path
+                                                  (let ((stamp (tuatara.io:path-stamp path :failure nil)))
+                                                    (and stamp (tuatara.io:stamp-size stamp)))
+                                                  (or facts "Nothing could be read."))))
                    :quiet t)
     (message "Reading what ~a says of itself..." (tuatara.io:native-file-name path))))
 

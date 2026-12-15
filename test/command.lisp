@@ -735,6 +735,56 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
   (let ((tuatara.command:*editor* nil))
     (is eq :asked (tuatara.command:call-with-question-details "Details" (lambda () :asked)))))
 
+;;; Keys in a question's details, and details that change as the answer is typed
+
+(defun question-details-faces ()
+  "What a question's details window holds now, and its parts shown in a face."
+  (let ((buffer (tuatara.buffer:find-buffer "*Question*")))
+    (and buffer (list (tuatara.buffer:buffer-string buffer) (tuatara.defaults::made-spans-list buffer)))))
+
+(define-test (command question-details-show-rebound-keys)
+  ;; a key written into the details shows as a key, the one bound now
+  (let ((seen nil) (global nil))
+    (unwind-protect
+         (run-keys (list (lambda ()
+                           (setf global (tuatara.command:editor-global-keymap tuatara.command:*editor*))
+                           (tuatara.command:define-key global "C-c t" 'tuatara.defaults::mark-defun))
+                         (lambda ()
+                           (tuatara.command:read-string
+                            "Name: " :details (list (cons (tuatara.command:substitute-command-keys "\\[mark-defun]")
+                                                          :help-key-binding)
+                                                    " marks")))
+                         (lambda () (setf seen (question-details-faces)))
+                         "RET")
+                   :width 80 :height 20)
+      (when global (tuatara.command:define-key global "C-c t" nil)))
+    (is string= "C-c t marks" (first seen))
+    (true (find '(0 5 :help-key-binding) (second seen) :test #'equal) "~s" seen)))
+
+(define-test (command question-details-change-as-typed)
+  ;; details given as a function of the text typed are shown again when it gives others, and only then
+  (let ((empty (list "Nothing typed")) (some (list "Something typed")) (seen '()) (garbage nil))
+    (run-keys (list (lambda ()
+                      (tuatara.command:read-string
+                       "Name: " :details (lambda (typed) (if (zerop (length typed)) empty some))))
+                    (lambda () (push (first (question-details-faces)) seen))
+                    "a"
+                    (lambda ()
+                      (push (first (question-details-faces)) seen)
+                      (setf garbage (tuatara.bench::least-garbage
+                                     (lambda () (tuatara.command::refresh-question-details "ab"))
+                                     :times 100)))
+                    "RET")
+              :width 80 :height 20)
+    (is equal '("Nothing typed" "Something typed") (reverse seen))
+    (is = 0 garbage)
+    (false (tuatara.buffer:find-buffer "*Question*"))))
+
+(define-test (command question-details-refresh-not-nested)
+  ;; a question asked with no details, inside one whose details change as typed, does not show the outer ones
+  (let ((tuatara.command:*question-details-refresh* (lambda (typed) typed)))
+    (false (tuatara.command:call-with-question-details nil (lambda () tuatara.command:*question-details-refresh*)))))
+
 (define-test (command kill-ring-bounded)
   ;; the kills together held to *kill-ring-octets*: the oldest forgotten, the latest always kept
   (let ((tuatara.defaults::*kill-ring-octets* 10))

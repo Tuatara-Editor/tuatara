@@ -10,7 +10,7 @@
   (:documentation "The layout engine producing glyph rows from snapshots and window state; faces,
 fonts, rich cells, windows and frames.")
   (:export #:buffer-header-line #:static-header-line #:add-replacements #:remove-replacements #:buffer-replacements-p
-           #:buffer-replacements)
+           #:buffer-replacements #:*replacements-generation*)
   (:export #:escape-controls #:shown-name)
   (:export #:*direction-controls* #:in-ranges-p #:fit-columns #:pad-columns #:shorten-string
            #:fill-words #:*screen-column-reach*)
@@ -30,7 +30,7 @@ fonts, rich cells, windows and frames.")
            #:shown-ranges #:note-shown-spans #:lines-left-out #:visible-line-start #:visible-line-end
            #:point-out-of-folds
            #:*fold-ellipsis* #:row-faces #:row-char-bytes #:row-spans #:row-extend #:merge-face #:apply-highlights
-           #:layout #:point-row-column
+           #:layout #:point-row-column #:scan-columns
            #:face #:define-face #:find-face #:set-face-attributes #:add-face #:faces-version #:resolve-face-spec
            #:face-ground #:cursor-colour
            #:resolve-face-underline-colour #:combine-faces #:resolve-face-font #:*row-scaling* #:row-scale #:text-scale

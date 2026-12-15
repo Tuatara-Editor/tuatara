@@ -55,7 +55,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:set-key-label #:key-label
            ;; keys named in text
            #:substitute-command-keys #:format-with-keys #:unmark-keys #:text-spans #:mark-key #:key-mark-p
-           #:key-description< #:command-key
+           #:escape-key-marks
+           #:+key-open+ #:+key-close+ #:key-description< #:command-key
            #:host-keymap-named #:keymap-summary #:valid-key-text-p #:host-key-keymaps
            #:completing-read #:completing-read-value #:key-waiting-p #:completion #:editor-completion #:editor-key-hints
            #:editor-width #:editor-height
@@ -106,7 +107,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:*show-completion-count* #:*prompt-above-candidates* #:completion-count-prefix #:*panel-max-rows*
            #:define-menu #:open-menu #:keep-menu-open #:menu-named #:menu-entry-argument #:menu-entry-command
            #:menu-groups #:menu-entries #:menu-arguments #:menu-open-p #:host-show-help
-           #:host-call-with-details #:call-with-question-details #:editor-menu
+           #:host-call-with-details #:call-with-question-details #:*question-details-refresh* #:details-lines
+           #:*question-last-command* #:editor-menu
            #:set-transient-map #:clear-transient-map #:editor-transient-map #:editor-transient-keep
            #:editor-transient-exit #:editor-pre-command-functions #:rectangle-rows
            #:rectangle-live-p #:end-rectangle #:rectangle-point-column #:keep-rectangle-column

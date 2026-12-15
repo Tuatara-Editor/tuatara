@@ -346,6 +346,19 @@ gives the parse of the text as it is now."
   "True when BUFFER's parse is of its text as it is now."
   (eql (org-state-version (org-buffer-state buffer)) (tuatara.buffer:buffer-version buffer)))
 
+(defun org-wait-for-parse (state version ask)
+  "Wait until STATE's worker has parsed the text at VERSION, the editor
+reading keys meanwhile (\\`C-g' gives the command up); ASK, a function of no
+arguments, asks for the parse again when no worker is left to make it."
+  (flet ((ready-p ()
+           (let ((result (org-state-result state)))
+             (cond ((and result (>= (org-version-number (third result)) (org-version-number version))))
+                   ((not (org-worker-alive-p state))
+                    (funcall ask)
+                    nil)))))
+    (unless (or (ready-p) (wait-until-interruptibly #'ready-p :message "Reading the file..."))
+      (keyboard-quit-signal))))
+
 (defun org-parse-now (buffer)
   "BUFFER's ORG-PARSE of its text as it is now, always one, a text the parser
 cannot read read as holding nothing (ORG-UNPARSED): a small buffer parsed at
@@ -363,14 +376,7 @@ the command up)."
         (progn
           ;; asked for: the worker parses it, the parse before taken meanwhile
           (org-buffer-parse buffer)
-          (flet ((ready-p ()
-                   (let ((result (org-state-result state)))
-                     (cond ((and result (>= (org-version-number (third result)) (org-version-number version))))
-                           ((not (org-worker-alive-p state))
-                            (org-buffer-parse buffer)
-                            nil)))))
-            (unless (or (ready-p) (wait-until-interruptibly #'ready-p :message "Reading the file..."))
-              (keyboard-quit-signal)))
+          (org-wait-for-parse state version (lambda () (org-buffer-parse buffer)))
           (org-buffer-parse buffer)))))
 
 ;;; A parse and the buffer it is of

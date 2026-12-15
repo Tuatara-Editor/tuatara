@@ -142,6 +142,8 @@ anywhere else it moves on to the next tab stop.
 To lay out more than one line, select them and press ~C-M-\~ (=indent-region=).
 In NORMAL state ~>~ (non-modal: ~C-z >~, =indent-selection-or-line=) does the
 same for the selected lines, or for the current line when nothing is selected.
+In an Org note these keys, ~TAB~ and a new line indent the code of a source
+block by its language (chapter 14, "Blocks and code").
 ~M-m~ (=back-to-indentation=) moves the cursor to the first character of the
 line that is not a blank.
 

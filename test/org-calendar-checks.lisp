@@ -24,7 +24,7 @@
       (alexandria:write-string-into-file
        (format nil "# name: Dated~%# key: p~%# file: ~a~%# heading: Inbox~%# --~%* Task %^T%?~%" agenda)
        (merge-pathnames "p-dated.org" directory))
-      (run-keys "M-x c a l e n d a r RET l l l i p 2 0 2 6 - 0 4 - 0 1 RET C-c C-c" :text "x" :width 100 :height 30)
+      (run-keys "M-x c a l e n d a r RET l l l i p 2 0 2 6 - 0 4 - 0 1 RET RET C-c C-c" :text "x" :width 100 :height 30)
       (let ((text (file-text agenda)))
         (true (search "** Task <2026-04-01 Wed>" text) "~a" text)
         (false (search "<2026-03-23 Mon>" text) "~a" text)))))

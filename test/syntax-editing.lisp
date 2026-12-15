@@ -793,6 +793,144 @@ bound to the fake frontend and the editor; the file and its buffer go afterwards
         (format nil "if true; then~%echo a~%  fi~%")
         (after "j V j > u" (format nil "if true; then~%echo a~%  fi~%") "sh"))))
 
+;; > in a note's source block indents its lines as the same lines are indented
+;; in a file of the block's language, the block's own indentation kept as the
+;; column they begin from; the note's own lines, and a block in a language no
+;; mode edits, stay as they are
+(define-modal-test (syntax indenting-source-blocks)
+  (let ((tuatara.syntax:*syntax-wait* 10) (tuatara.defaults::*rules-wait* 30))
+    (flet ((after (keys text extension)
+             (let (result)
+               (with-file-session ((f editor) keys text extension)
+                 (setf result (session-text editor)))
+               result))
+           (note (language code base)
+             ;; CODE in a block of LANGUAGE, each of its lines and the block's set in by BASE
+             (format nil "  Words~%~a#+begin_src ~a~%~{~@[~a~]~a~%~}~a#+end_src~%After~%"
+                     base language
+                     (loop for line in (uiop:split-string (string-right-trim '(#\Newline) code)
+                                                          :separator '(#\Newline))
+                           collect (and (plusp (length line)) base) collect line)
+                     base)))
+      (loop for (language extension code)
+              in `(("bash" "sh" ,(format nil "f() {~%if true; then~%echo a~%  fi~%}~%"))
+                   ("lisp" "lisp" ,(format nil "(defun f (x)~%(when x~%(print x)~%      x))~%"))
+                   ("python" "py" ,(format nil "def f(x):~%  if x:~%    return 1~%  return 2~%")))
+            for indented = (after "% >" code extension)
+            do (false (string= code indented) "~a is indented in a file" language)
+               (dolist (base '("" "  "))
+                 (is string= (note language indented base) (after "% >" (note language code base) "org")
+                     "a ~a block set in by ~d" language (length base))))
+      ;; a selection reaching past the block's first or last line
+      (is string= (format nil "  Words~%#+begin_src sh~%if true; then~%  echo a~%  fi~%#+end_src~%")
+          (after "V j j j >" (format nil "  Words~%#+begin_src sh~%if true; then~%echo a~%  fi~%#+end_src~%") "org"))
+      (is string= (format nil "#+begin_src sh~%if true; then~%  echo a~%fi~%  #+end_src~%  After~%")
+          (after "j j V j j j >" (format nil "#+begin_src sh~%if true; then~%echo a~%  fi~%  #+end_src~%  After~%")
+                 "org"))
+      ;; a block in a language no mode edits, and one with none named
+      (dolist (head '("#+begin_src no-such-language" "#+begin_src"))
+        (let ((text (format nil "~a~%if true; then~%echo a~%  fi~%#+end_src~%" head)))
+          (is string= text (after "% >" text "org") "~a" head))))))
+
+;; a new line in a note's source block goes to its column in the block's
+;; language; while the program parsing the code is starting it stays where it
+;; is, with nothing said
+(define-modal-test (syntax typing-a-line-in-a-source-block)
+  (let ((tuatara.syntax:*syntax-wait* 10) (tuatara.defaults::*rules-wait* 30))
+    (flet ((after (keys text)
+             (let (result)
+               (with-file-session ((f editor) keys text "org")
+                 (setf result (session-text editor)))
+               result))
+           (note (base &rest lines)
+             ;; LINES in a block, it and each of them set in by BASE
+             (format nil "~{~a~%~}" (mapcar (lambda (line) (concatenate 'string base line))
+                                           `("#+begin_src sh" ,@lines "#+end_src")))))
+      (dolist (base '("" "  "))
+        (is string= (note base "if true; then" "  x" "  echo a" "fi")
+            (after "j A RET x C-g" (note base "if true; then" "  echo a" "fi"))
+            "a block set in by ~d" (length base)))
+      (flet ((said ()
+               (let ((messages (tuatara.buffer:find-buffer "*Messages*")))
+                 (if messages
+                     (length (cl-ppcre:all-matches "No syntax tree" (tuatara.buffer:buffer-string messages)))
+                     0))))
+        (let ((before (said)))
+          (sb-int:encapsulate 'tuatara.syntax:buffer-helper-soon 'starting
+                              (lambda (function buffer) (declare (ignore function buffer)) nil))
+          (unwind-protect
+               (is string= (note "" "if true; then" "x" "  echo a" "fi")
+                   (after "j A RET x C-g" (note "" "if true; then" "  echo a" "fi")))
+            (sb-int:unencapsulate 'tuatara.syntax:buffer-helper-soon 'starting))
+          (is = before (said) "said while the parsing program was starting"))))))
+
+;; > right after typing in a large part of a note, whose parse is behind its
+;; text, waits for the parse and indents the block's lines
+(define-modal-test (syntax indenting-a-source-block-just-typed-in)
+  (let ((tuatara.syntax:*syntax-wait* 10) (tuatara.defaults::*rules-wait* 30)
+        (tuatara.defaults::*org-parse-at-once* 0) (tuatara.defaults::*org-parse-wait* 0))
+    (with-file-session ((f editor) "j j A z C-g >" (format nil "#+begin_src sh~%if true; then~%echo a~%fi~%#+end_src~%")
+                        "org")
+      (is string= (format nil "#+begin_src sh~%if true; then~%  echo az~%fi~%#+end_src~%") (session-text editor)))))
+
+;; in a block longer than the lines read to indent, the lines read begin
+;; with a definition of the block's own: > in a function after one with a
+;; docstring longer than the reach reads from the function's first line, not
+;; from within the docstring, whose end would then begin a string (the reach
+;; made small, so that the block is too)
+(define-modal-test (syntax indenting-far-into-a-long-source-block)
+  (let* ((tuatara.syntax:*syntax-wait* 10) (tuatara.defaults::*rules-wait* 30)
+         (tuatara.defaults::*org-parse-wait* 10) (tuatara.syntax:*injection-reach* 4096)
+         (lines (ceiling (* 3/2 tuatara.syntax:*injection-reach*) 13))
+         (text (with-output-to-string (s)
+                 (format s "#+begin_src python~%  def first():~%      \"\"\"~%")
+                 (dotimes (i lines) (format s "      Words.~%"))
+                 (format s "      \"\"\"~%      return 1~%~%  def second(x):~%      if x:~%        y = x~%")
+                 (format s "      return 2~%#+end_src~%"))))
+    (true (> (length text) (* 3/2 tuatara.syntax:*injection-reach*)))
+    (with-file-session ((f editor) (format nil "M-g g ~{~a ~}RET >" (coerce (princ-to-string (+ lines 9)) 'list))
+                        text "org")
+      (is string= (cl-ppcre:regex-replace (format nil "~%        y = x~%") text (format nil "~%          y = x~%"))
+          (session-text editor)))))
+
+;; a line begun in the middle of a source block of a megabyte reads only the
+;; code around it to find its column: the garbage made for it is that of a
+;; short block, well under a key's budget (it copied and parsed 128 KB before)
+(define-test (syntax indenting-in-a-long-source-block-makes-little-garbage)
+  (let ((tuatara.syntax:*syntax-wait* 10) (tuatara.defaults::*rules-wait* 30))
+    (flet ((made (functions)
+             ;; octets made for each indenting of a line in the middle of a block of FUNCTIONS functions
+             (let ((text (with-output-to-string (s)
+                           (format s "* Code~%#+begin_src python~%")
+                           ;; the middle function is indented by two columns, not four
+                           (dotimes (i functions)
+                             (format s (if (= i (floor functions 2))
+                                           "def f~d(x):~%  if x:~%    y = x~%    return y~%  return 0~%~%"
+                                           "def f~d(x):~%    if x:~%        y = x~%        return y~%    return 0~%~%")
+                                     i))
+                           (format s "#+end_src~%")))
+                   (line (+ 5 (* 6 (floor functions 2)))))
+               (with-file-session ((f editor) (format nil "M-g g ~{~a ~}RET" (coerce (princ-to-string line) 'list))
+                                   text "org")
+                 (let* ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
+                        (p (tuatara.buffer:buffer-point b))
+                        (tuatara.defaults::*typed-line* t))
+                   (loop repeat 500
+                         until (let ((views (tuatara.defaults::org-views b p p)))
+                                 (and views (every #'tuatara.defaults::org-view-current views)))
+                         do (sleep 0.02))
+                   (is equal (list (cons (tuatara.buffer:buffer-line-start b p) 8))
+                       (tuatara.defaults::mode-line-indents b p p t)
+                       "the line of ~d functions goes to its column" functions)
+                   (loop repeat 3
+                         minimize (progn (sb-ext:gc :full t)
+                                         (let ((before (sb-ext:get-bytes-consed)))
+                                           (dotimes (i 10) (tuatara.defaults::mode-line-indents b p p t))
+                                           (/ (- (sb-ext:get-bytes-consed) before) 10)))))))))
+      (let ((short (made 100)) (long (made 15000)))
+        (true (< long (* 32 1024)) "~:d octets in a block of a megabyte, ~:d in a short one" long short)
+        (true (< long (+ short 4096)) "~:d octets in a block of a megabyte, ~:d in a short one" long short)))))
+
 (define-modal-test (syntax selecting-by-the-tree)
   ;; m f / m F, m t / m T, m r / m R and m c / m C select the function, type,
   ;; parameter or comment around point, inside or all of it; M-o grows the

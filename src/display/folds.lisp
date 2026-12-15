@@ -674,11 +674,23 @@ in the folds."
               (and stretch (< (car stretch) end) stretch)))))))
 
 (defun folds-hide-line-p (now line)
-  "True when NOW, a FOLD-SET as FOLDS-NOW gives it, hides the line starting at
-LINE: a fold or a search filter hides the newline before it, so that a window
-shows the line with the one before it, passing over it. The first line is
-never hidden. O(log n) in the folds."
-  (and (plusp line) (folds-hiding now (1- line) line) t))
+  "True when NOW, as FOLDS-NOW gives it, hides the line starting at octet
+LINE: a fold hides the line end before it, so that a window shows the line
+with the one before it, passing over it, or search filters hide the line
+\(HIDDEN-LINES), the first line among them. O(log n) in the folds and the
+stretches hidden."
+  (let ((folds (fold-set-folds now)) (bounds (fold-set-bounds now)))
+    (or (and (plusp line)
+             (let ((i (fold-index folds (lambda (fold) (>= (cdr fold) line)))))
+               (and (< i (length folds)) (< (car (svref folds i)) line))))
+        (and bounds
+             (loop for k from (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= (+ e 2) line)))
+                     below (ash (length bounds) -1)
+                   do (multiple-value-bind (from to)
+                          (hidden-lines (fold-set-rope now) (aref bounds (* 2 k)) (aref bounds (1+ (* 2 k)))
+                                        (fold-set-leading now))
+                        (cond ((> from line) (return nil))
+                              ((< line to) (return t)))))))))
 
 (defun hold-folds (buffer spans)
   "Have BUFFER's folds keep hidden what is written at the edges of those of
@@ -721,10 +733,12 @@ put in at it again, its end stays before it."
       (setf (tuatara.text:anchor-bias anchor) (if (eq (tuatara.text:anchor-bias anchor) :before) :after :before)))))
 
 (defun folds-now (buffer)
-  "BUFFER's folds as they stand now, the lines search filters hide among
-them, a FOLD-SET for FOLDS-CUT and FOLDS-HIDING, and for a job reading
-BUFFER's text as it is now to check what it would delete against; NIL when
-BUFFER has none. Never to be changed in place."
+  "What of BUFFER's text is hidden from its windows now, by its folds and by
+search filters: NIL when nothing is, else a FOLD-SET that stays as it is
+while the buffer changes, for a job in the background reading the text as it
+is now to ask which lines were hidden (FOLDS-HIDE-LINE-P) or what a
+deletion would cut into (FOLDS-CUT). O(1) when nothing changed since it was
+last asked for."
   (let ((folds (if (tuatara.buffer:buffer-local buffer :folds) (fold-vector buffer) #()))
         (bounds (hidden-bounds buffer)))
     (when (or bounds (plusp (length folds)))

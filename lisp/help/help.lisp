@@ -28,14 +28,19 @@ between its marks (SUBSTITUTE-COMMAND-KEYS) is one word, spaces and all."
       (finish))
     (nreverse words)))
 
-(defun write-filled (stream head text &key (indent (length head)) (column *help-column*))
+(defun write-filled (stream head text &key (indent (length head)) (column *help-column*) (keys t))
   "Write HEAD, then the words of TEXT filled after it into lines no longer than
 COLUMN (TUATARA.DISPLAY:FILL-WORDS), the lines after the first set in by
 INDENT, to STREAM. The keys TEXT names are written in and marked to show as
-keys \(SUBSTITUTE-COMMAND-KEYS), each word as wide as it is shown. A word
-longer than a line has a line of its own."
+keys \(SUBSTITUTE-COMMAND-KEYS), each word as wide as it is shown. With KEYS
+NIL, for words from elsewhere (a file's, a mail's), TEXT is written as it is,
+nothing in it read as a key (ESCAPE-KEY-MARKS). A word longer than a line has
+a line of its own."
   (let* ((gap (and (plusp (length head)) (char/= (char head (1- (length head))) #\Space)))
-         (lines (tuatara.display:fill-words (marked-words (substitute-command-keys text :marks t)) column
+         (lines (tuatara.display:fill-words (marked-words (if keys
+                                                               (substitute-command-keys text :marks t)
+                                                               (escape-key-marks text)))
+                                            column
                                             :start (+ (length head) (if gap 1 0)) :indent indent
                                             :width (lambda (c)
                                                      (if (key-mark-p c) 0 (tuatara.display:char-columns c))))))
@@ -127,7 +132,8 @@ an item's words, a table's second column (SET-HANGING)."
   "Show PIECES (as PIECES-TEXT takes them) in the buffer called NAME, *Help*
 unless given, read-only, from its start, where the rules of where buffers are
 shown put help (another window, as they are made). The keys named show in
-:help-key-binding; a piece with an action is a link, which
+:help-key-binding (words from elsewhere in a piece are given through
+ESCAPE-KEY-MARKS); a piece with an action is a link, which
 \\<help-mode>\\[push-button] on it, or a click, follows. PIECES may be a
 function of no arguments giving them, called again when \\[revert-buffer]
 makes the help again; given as they are, they are shown again as they are.
@@ -140,23 +146,41 @@ mode, one made from HELP-MODE."
       (when (and window *help-window-select*) (select-window window))
       window)))
 
+(defun fit-details-window (window)
+  "Make WINDOW, the one a question's details are shown in, as tall as its lines
+are once wrapped, up to half of the frame."
+  (setf (tuatara.display:window-start window) 0 (tuatara.display:window-point window) 0)
+  (let ((needed (length (tuatara.display:window-layout-rows
+                         window 0 (floor (tuatara.display:area-height (tuatara.display:area-root window)) 2))))
+        (shown (- (tuatara.display:area-height window) 1 (tuatara.display:window-header-rows window))))
+    (tuatara.display:resize-area window (- needed shown) :stacked)))
+
 (defmethod host-call-with-details ((host defaults-host) details function)
-  "Call FUNCTION, which asks a question, with DETAILS, words or pieces, in a
+  "Call FUNCTION, which asks a question, with DETAILS, words or pieces, or a
+function of the text typed giving them (CALL-WITH-QUESTION-DETAILS), in a
 buffer called *Question* at the bottom of the frame, as tall as they need up
-to half of it, long lines wrapped. It goes when FUNCTION returns or leaves
-another way. FUNCTION's values."
-  (let ((buffer (buffer-in-mode "*Question*" 'help-mode)))
-    (setf (buffer-kind buffer) :help)
-    (render-pieces buffer (constantly (if (listp details) details (list details))) :point :start)
-    (let ((window (display-buffer-at buffer :bottom :size :fit)))
-      (when window
-        (setf (tuatara.display:window-start window) 0 (tuatara.display:window-point window) 0)
-        ;; as tall as its lines are once wrapped, up to half the screen
-        (let ((needed (length (tuatara.display:window-layout-rows
-                               window 0 (floor (tuatara.display:area-height (tuatara.display:area-root window)) 2))))
-              (shown (- (tuatara.display:area-height window) 1 (tuatara.display:window-header-rows window))))
-          (tuatara.display:resize-area window (- needed shown) :stacked)))
-      (unwind-protect (funcall function)
+to half of it, long lines wrapped, their text as it is. It goes when
+FUNCTION returns or leaves another way. FUNCTION's values."
+  (let* ((buffer (buffer-in-mode "*Question*" 'help-mode))
+         (given (if (functionp details) (funcall details "") details))
+         (window nil))
+    (flet ((show (given)
+             (render-pieces buffer (constantly (if (listp given) given (list given))) :point :start)))
+      (setf (buffer-kind buffer) :help)
+      (show given)
+      (setf window (display-buffer-at buffer :bottom :size :fit))
+      (when window (fit-details-window window))
+      (unwind-protect
+           (let ((*question-details-refresh*
+                   (and (functionp details)
+                        (lambda (typed)
+                          (let ((now (funcall details typed)))
+                            (unless (eq now given)
+                              (setf given now)
+                              (show now)
+                              (when (and window (member window (editor-windows *editor*)))
+                                (fit-details-window window))))))))
+             (funcall function))
         (when (and window (member window (editor-windows *editor*))) (leave-window window))
         (tuatara.buffer:kill-buffer buffer)))))
 
@@ -167,7 +191,9 @@ as documentation is (WRITE-DOCUMENTATION): the lines of each paragraph
 filled to *HELP-COLUMN*, a line beginning - or * an item of a list, and a
 line set in, a table's or an example's, kept as written. TEXT may be a
 function of no arguments giving it, called again when \\[revert-buffer]
-makes the help again."
+makes the help again. Words from elsewhere in TEXT, a file's name or what a
+program says, are given through ESCAPE-KEY-MARKS or FORMAT-WITH-KEYS, so that
+they show as they are."
   (flet ((made (text)
            (if fill (with-output-to-string (out) (write-documentation out text)) text)))
     (show-help-pieces (if (functionp text)
@@ -439,8 +465,8 @@ documentation, the question taken away once the keys are read."
        (unless (keymap-p binding) (setf (editor-message *editor*) nil))
        (cond ((keymap-p binding))          ; a prefix: keep reading
              ((null binding)
-              (show-help (format nil "~a is undefined.~%"
-                                 (mark-key (tuatara.frontend:key-sequence-description specs))))
+              (show-help-pieces (list (cons (tuatara.frontend:key-sequence-description specs) :help-key-binding)
+                                      (format nil " is undefined.~%")))
               (return))
              (t (show-help-pieces (cons (format nil "~a runs the command ~(~a~).~%~%"
                                                 (mark-key (tuatara.frontend:key-sequence-description specs))
@@ -533,10 +559,13 @@ holding a text of millions of characters shows at once."
 and its source file."
   (let ((source (source-location-pieces symbol :variable))
         (values (setting-values-words symbol)))
-    (append (list (format nil "~(~a::~a~) is a variable.~%~%Value: ~a~%~@[~a~]~%~a~%"
-                          (package-name (symbol-package symbol)) symbol (variable-value-text (symbol-value symbol))
-                          (and values (with-output-to-string (out) (write-filled out "Values: " values)))
-                          (documentation-text symbol 'variable)))
+    ;; a value may hold text from a file: marks of keys in it are written out (FORMAT-WITH-KEYS), never read
+    (append (list (format-with-keys nil "~(~a::~a~) is a variable.~%~%Value: ~a~%"
+                                    (package-name (symbol-package symbol)) symbol
+                                    (variable-value-text (symbol-value symbol)))
+                  ;; a piece of its own, so that the keys its words name stay keys
+                  (if values (with-output-to-string (out) (write-filled out "Values: " values)) "")
+                  (format nil "~%~a~%" (documentation-text symbol 'variable)))
             source
             (and source (list (string #\Newline))))))
 

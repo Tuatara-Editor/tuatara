@@ -136,17 +136,23 @@ deleting nothing."
 
 (defun list-header-line (window)
   "Header line function: the first line of WINDOW's buffer, its header, as the
-window shows its text, scrolled as far to the side and coloured as it is below
-\(by column in a CSV), its spans as the second value."
+window shows its text, scrolled as far to the side, coloured as it is below
+\(by column in a CSV) and with what the window shows in place of its text
+\(TUATARA.DISPLAY:BUFFER-REPLACEMENTS: a CSV's padded columns), its spans as
+the second value."
   (let* ((buffer (tuatara.display:window-buffer window))
          (margin (tuatara.display:window-margin window))
-         (rows (tuatara.display:layout (tuatara.buffer:buffer-text buffer) 0
+         (rope (tuatara.buffer:buffer-text buffer))
+         (rows (tuatara.display:layout rope 0
                                        (max 1 (- (tuatara.display:window-width window) margin)) 1
                                        :hscroll (if (tuatara.display:window-wraps-p window)
                                                     0
                                                     (tuatara.display:window-hscroll window))
                                        :tab-width (tuatara.display:tab-width-of buffer)
-                                       :crlf (buffer-crlf-p buffer))))
+                                       :crlf (buffer-crlf-p buffer)
+                                       :hidden (and (tuatara.display:buffer-replacements-p buffer)
+                                                    (tuatara.display:buffer-replacements
+                                                     buffer 0 (tuatara.text:rope-line-end rope 0))))))
     (if (zerop (length rows))
         (values "" nil)
         (let ((row (aref (apply #'tuatara.display:apply-highlights

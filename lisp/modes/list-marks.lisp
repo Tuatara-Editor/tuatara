@@ -271,7 +271,7 @@ they are (\"in 2 directories\"), then DETAILS, lines of the caller's own."
                         (format nil "~:[~;the ~]~d ~a" the count (plural-noun noun))
                         (format nil "~:[~*~;the ~a ~]~a" the noun (funcall name-of (first keys))))
                     after)
-            (cond ((and lines details) (format nil "~{~a~%~}~%~a" lines details))
+            (cond ((and lines details) (details-lines (format nil "~{~a~%~}" lines) details))
                   (lines (format nil "~{~a~^~%~}" lines))
                   (t details)))))
 

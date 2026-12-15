@@ -260,6 +260,33 @@ value (PARSE-ROPE). A failure turns the grammar off (NOTE-PARSE-FAILURE)."
         (note-parse-failure grammar why helper)
         (values tree why)))))
 
+(defmacro with-text-syntax ((syntax grammar rope buffer) &body body)
+  "Run BODY with SYNTAX bound to a syntax tree of ROPE, a text of its own (the
+code of a note's source block), in GRAMMAR, parsed now in BUFFER's helper
+\(BUFFER-HELPER-SOON), what goes wrong counted to BUFFER; it is read as a
+buffer's syntax is (NODE-ANCESTRY, SYNTAX-TREE) and let go after BODY.
+SYNTAX is NIL when the text cannot be parsed now: no helper is running for
+BUFFER yet, or the grammar is off or fails on it. Complexity: one parse of
+ROPE."
+  (let ((tree (gensym "TREE")))
+    `(let ((,tree (let ((*helper* (or (buffer-helper-soon ,buffer) :none))
+                        (*parsing-buffer* ,buffer))
+                    (parse-ranges ,grammar ,rope (list (cons 0 (tuatara.text:rope-octet-length ,rope)))))))
+       (unwind-protect
+            (let ((,syntax (and ,tree (text-syntax ,grammar ,rope ,tree))))
+              ,@body)
+         (when ,tree (free-tree ,tree))))))
+
+(defun text-syntax (grammar rope tree)
+  "A SYNTAX of ROPE in GRAMMAR, TREE its tree, held by no buffer: read as a
+buffer's syntax is, never parsed again."
+  (let ((syntax (%make-syntax nil grammar nil)))
+    (setf (syntax-tree syntax) tree
+          (syntax-rope syntax) rope
+          (syntax-helper syntax) (tree-helper tree)
+          (syntax-current syntax) t)
+    syntax))
+
 (defparameter *injection-depth* 3
   "How deeply text in another language may hold text in yet another.")
 

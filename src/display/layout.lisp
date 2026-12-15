@@ -799,6 +799,34 @@ O(LIMIT)."
                (push (cons from (length (row-string row))) (row-set-in row)))
              nil)))))
 
+(defun row-add-hidden-scrolled (row entry at skipped hscroll)
+  "Count the columns of the TEXT of ENTRY, (START END TEXT FACE) of a layout's
+HIDDEN reached at byte offset AT, among the HSCROLL columns a row scrolled
+sideways leaves out, SKIPPED of them left out so far, as the text's own are
+counted: what of TEXT lies past them is added to ROW in FACE, a character
+they cut in two shown blank. Returns the columns left out after it, HSCROLL
+once anything is added. O(length of TEXT)."
+  (declare (type fixnum skipped hscroll))
+  (let* ((text (shown-name (third entry)))
+         (face (fourth entry))
+         (columns (string-columns text)))
+    (if (<= (+ skipped columns) hscroll)
+        (+ skipped columns)
+        (multiple-value-bind (count width) (chars-in-columns text (- hscroll skipped))
+          (let ((column (+ skipped width))
+                (from (length (row-string row))))
+            ;; the character the edge cuts in two
+            (when (and (< column hscroll) (< count (length text)))
+              (incf column (char-columns (char text count)))
+              (incf count))
+            (when (> column hscroll)
+              (row-add row (tuatara.text:spaces (- column hscroll)) at (- column hscroll) face))
+            (when (< count (length text))
+              (row-add row (subseq text count) at (string-columns text :start count) face))
+            (when (= (car entry) (hidden-end entry))
+              (push (cons from (length (row-string row))) (row-set-in row)))
+            hscroll)))))
+
 (defun cut-line-end (rope byte hidden total)
   "Where a row of ROPE cut off at the right edge at byte offset BYTE ends,
 lines not wrapped: the newline of its line, or, when a fold of HIDDEN (a
@@ -988,20 +1016,25 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                    (when (> skipped hscroll)
                      (row-add row (tuatara.text:spaces (- skipped hscroll)) -1 (- skipped hscroll))
                      (setf skipped hscroll))
-                   ;; a fold: its ellipsis, then on after it
-                   (let ((at (reader-position reader)))
-                     (loop while (and hidden (hidden-passed-p (first hidden) at)) do (pop hidden))
-                     (when (and hidden (>= at (car (first hidden)))
-                                ;; a sign or a fold of the text after the part shown is not drawn at its end
-                                (not (and cut (>= (car (first hidden)) total)
-                                          (/= (car (first hidden)) (hidden-end (first hidden))))))
-                       (when (and wrap (ellipsis-begins-next-row-p row (first hidden) at limit))
-                         (setf (row-end row) at (row-shown-end row) at wrapped t)
-                         (return))
-                       (let ((entry (pop hidden)))
-                         (when (and (>= skipped hscroll) (row-add-hidden row entry at limit))
-                           (setf edged t))
-                         (setf (reader-position reader) (min total (hidden-end entry))))))
+                   ;; a fold: its ellipsis, then on after it, and each one beginning where it ends
+                   (loop named entries
+                         for at = (reader-position reader)
+                         do (loop while (and hidden (hidden-passed-p (first hidden) at)) do (pop hidden))
+                         while (and hidden (>= at (car (first hidden)))
+                                    ;; a sign or a fold of the text after the part shown is not drawn at its end
+                                    (not (and cut (>= (car (first hidden)) total)
+                                              (/= (car (first hidden)) (hidden-end (first hidden))))))
+                         do (when (and wrap (ellipsis-begins-next-row-p row (first hidden) at limit))
+                              (setf (row-end row) at (row-shown-end row) at wrapped t)
+                              ;; the row's loop, not this one
+                              (return))
+                            (let ((entry (pop hidden)))
+                              (cond ((>= skipped hscroll)
+                                     (when (row-add-hidden row entry at limit)
+                                       (setf edged t)))
+                                    ((consp (cdr entry))
+                                     (setf skipped (row-add-hidden-scrolled row entry at skipped hscroll))))
+                              (setf (reader-position reader) (min total (hidden-end entry)))))
                    ;; a long line's row begins where its rows are worked out from
                    (let ((at (reader-position reader)))
                      (when (and anchor (>= at anchor) (> at (row-start row)))

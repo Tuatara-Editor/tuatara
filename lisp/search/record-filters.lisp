@@ -73,6 +73,23 @@ the same kind. O(runs)."
              (if (< (aref a (1+ i)) (aref b (1+ j))) (incf i 2) (incf j 2)))
     (coerce out '(simple-array fixnum (*)))))
 
+(defun runs-without (a b)
+  "The lines A holds that B does not, runs as LINES-MATCHING gives them, as
+runs of the same kind. O(runs)."
+  (declare (type (simple-array fixnum (*)) a b))
+  (let ((out (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0)) (j 0))
+    (declare (type fixnum j))
+    (loop for i from 0 below (length a) by 2
+          do (let ((at (aref a i)) (high (aref a (1+ i))))
+               (declare (type fixnum at high))
+               (loop while (and (< j (length b)) (<= (aref b (1+ j)) at)) do (incf j 2))
+               (loop for k from j below (length b) by 2
+                     while (< (aref b k) high)
+                     do (add-run out at (aref b k))
+                        (setf at (max at (aref b (1+ k)))))
+               (add-run out at high)))
+    (coerce out '(simple-array fixnum (*)))))
+
 (defun records-in-runs (rope runs &optional ends)
   "How many lines of ROPE RUNS (LINES-MATCHING) hold, or records ending as ENDS
 says (RECORD-ENDS), a last line without a line end counted. O(octets of RUNS)."
@@ -86,6 +103,14 @@ says (RECORD-ENDS), a last line without a line end counted. O(octets of RUNS)."
                           do (setf at (max (1+ at) (nth-value 1 (funcall ends rope at)))))
                     (+ (tuatara.text:rope-count-newlines rope low high)
                        (if (and (< low high) (= high total) (not (tuatara.text:rope-line-start-p rope high))) 1 0)))))))
+
+(defun quick-records-count (rope runs &optional ends)
+  "How many records of ROPE RUNS (LINES-MATCHING) hold, records ending as ENDS
+says (RECORDS-IN-RUNS); NIL when counting them would take long, records that
+may hold line breaks over more than *SEARCH-FILTER-QUICK-CHARACTERS* octets.
+O(runs × log n), or the octets of RUNS with ENDS."
+  (and (or (null ends) (<= (runs-octets runs) *search-filter-quick-characters*))
+       (records-in-runs rope runs ends)))
 
 (defun line-holding (rope at from crlf)
   "Three values for the line of ROPE holding octet AT: where it starts, where
@@ -263,13 +288,16 @@ nothing for a line that does not match."
 (defun filter-lines-of (filter rope ranges crlf &key progress halt most ends carry within)
   "LINES-MATCHING for FILTER alone: found as a search finds its pattern
 \(LINES-FOUND, CARRY and WITHIN as it takes them, and the carry onward as a
-fourth value), or each line decoded for a filter that tries it in its own way
-\(LINES-DECODED)."
-  (if (search-filter-test filter)
-      (lines-decoded filter rope ranges crlf :progress progress :halt halt :most most :ends ends)
-      (lines-found (search-filter-matcher filter) rope ranges crlf :progress progress :halt halt :most most :ends ends
+fourth value), each line decoded for a filter that tries it in its own way
+\(LINES-DECODED), or the records chosen by hand (LINES-CHOSEN)."
+  (cond
+    ((search-filter-chosen filter)
+     (lines-chosen filter rope ranges ends progress))
+    ((search-filter-test filter)
+     (lines-decoded filter rope ranges crlf :progress progress :halt halt :most most :ends ends))
+    (t (lines-found (search-filter-matcher filter) rope ranges crlf :progress progress :halt halt :most most :ends ends
                                                               :hide (search-filter-hide filter) :carry carry
-                                                              :within within)))
+                                                              :within within))))
 
 (defun lines-matching (filters rope ranges crlf &key progress halt most ends carries within apart)
   "The lines of ROPE starting in RANGES that every one of FILTERS leaves. RANGES
@@ -499,6 +527,176 @@ many lines they hold."
                        :halt (lambda () (> (get-internal-real-time) deadline)))
       (values runs count))))
 
+;;; Records chosen by hand, held as places in the text
+
+(defun chosen-runs (chosen rope low high)
+  "The lines the records of CHOSEN, a CHOSEN-RECORDS, take in ROPE, the text
+of its version, from octet LOW below HIGH, as runs (LINES-MATCHING), a run
+reaching past either whole. O(log runs + the runs there × log n)."
+  (let* ((marks (chosen-records-marks chosen))
+         (total (tuatara.text:rope-octet-length rope))
+         (runs (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0)))
+    ;; a run ends past the line end after the text its mark ends, one or two octets on
+    (loop for k from (tuatara.runtime:bisect (m 0 (ash (length marks) -1)) (< (+ 2 (aref marks (1+ (* 2 m)))) low))
+            below (ash (length marks) -1)
+          for start = (min total (aref marks (* 2 k)))
+          while (< start high)
+          do (add-run runs start
+                      (min total (1+ (tuatara.text:rope-line-end rope (min total (aref marks (1+ (* 2 k)))))))))
+    (coerce runs '(simple-array fixnum (*)))))
+
+(defun lines-chosen (filter rope ranges ends &optional progress)
+  "LINES-MATCHING for FILTER, a filter of records chosen by hand: the lines of
+RANGES its records take, or with its HIDE the others, as three values, the
+runs, how many records they hold and how many records RANGES hold, records
+ending as ENDS says (RECORD-ENDS). PROGRESS, a cons, has the octets of RANGES
+added to its car. O(runs there × log n), and the octets of RANGES when ENDS
+is given."
+  (let* ((chosen (runs-in-both ranges (if (plusp (length ranges))
+                                         (chosen-runs (search-filter-chosen filter) rope
+                                                      (aref ranges 0) (aref ranges (1- (length ranges))))
+                                         ranges)))
+         (looked (records-in-runs rope ranges ends))
+         (held (records-in-runs rope chosen ends)))
+    (when progress (sb-ext:atomic-incf (car progress) (runs-octets ranges)))
+    (if (search-filter-hide filter)
+        (values (runs-without ranges chosen) (- looked held) looked nil)
+        (values chosen held looked nil))))
+
+(defun run-text-end (rope start after crlf)
+  "Where the text of the last line of a run of ROPE's lines (LINES-MATCHING)
+from START below AFTER ends: before the line end AFTER follows, or AFTER
+itself at the end of a text that ends with no line end. O(log n)."
+  (if (tuatara.text:rope-line-start-p rope after)
+      (tuatara.text:rope-line-text-end rope start (1- after) crlf)
+      after))
+
+(defun chosen-records-now (chosen version &optional ends crlf)
+  "CHOSEN, a CHOSEN-RECORDS, carried to VERSION, a later version of its text,
+through the edits made since (TUATARA.TEXT:MAP-FORWARD), its records counted
+again (QUICK-RECORDS-COUNT, records ending as ENDS says; CRLF true for lines
+ended by a carriage return and a newline): the start of each run stays after
+text put in at it and goes back to the start of its line, the end of its
+text stays before text put in at it, and the line end after that, so that
+lines added or deleted before, between or after the runs leave the same
+records chosen, and lines put in inside a run are in it. A run whose lines
+all went is dropped, one whose text alone went kept as the empty line left,
+and runs that come to meet are made one. NIL when the whole text was
+replaced between them (read again, sorted). O(runs × (versions between ×
+log edits + log n)), and the octets of the runs with ENDS."
+  (let ((from (chosen-records-version chosen)))
+    (cond ((eq from version) chosen)
+          ((eq (tuatara.text:version-batches from version) :whole) nil)
+          (t (let* ((rope (tuatara.text:version-rope version))
+                    (total (tuatara.text:rope-octet-length rope))
+                    (old-total (tuatara.text:rope-octet-length (tuatara.text:version-rope from)))
+                    (marks (chosen-records-marks chosen))
+                    (out (make-array (length marks) :element-type 'fixnum))
+                    (w 0))
+               (declare (type fixnum w))
+               (loop for i from 0 below (length marks) by 2
+                     do (let* ((old-end (aref marks (1+ i)))
+                               (start (tuatara.text:rope-line-start
+                                       rope (tuatara.text:map-forward (aref marks i) from version :after)))
+                               ;; past the line its text ends on, and no further than the line end after
+                               ;; that text went: a last line deleted whole takes nothing of the next
+                               (after (min (min total (1+ (tuatara.text:rope-line-end
+                                                           rope (tuatara.text:map-forward old-end from version
+                                                                                          :before))))
+                                           (tuatara.text:map-forward (min old-total (1+ old-end)) from version
+                                                                     :before))))
+                          (when (< start after)
+                            (let ((end (run-text-end rope start after crlf)))
+                              (if (and (plusp w) (<= start (aref out (1- w))))
+                                  (setf (aref out (1- w)) (max end (aref out (1- w))))
+                                  (setf (aref out w) start (aref out (1+ w)) end w (+ w 2)))))))
+               (let ((carried (make-chosen-records version (if (= w (length out)) out (subseq out 0 w)) nil)))
+                 (make-chosen-records version (chosen-records-marks carried)
+                                      (quick-records-count rope (chosen-runs carried rope 0 total) ends))))))))
+
+(defun carry-chosen-filters (buffer filtering)
+  "Carry the filters of records chosen by hand among FILTERING's, BUFFER's, to
+its text as it is now (CHOSEN-RECORDS-NOW). Those whose text was replaced
+whole meanwhile are taken away, and that is said."
+  (let ((now (tuatara.buffer:buffer-version buffer)) (ends (record-ends buffer)) (crlf (buffer-crlf-p buffer))
+        (gone '()))
+    (dolist (filter (search-filter-chain filtering))
+      (let ((chosen (search-filter-chosen filter)))
+        (when chosen
+          (let ((carried (chosen-records-now chosen now ends crlf)))
+            (if carried
+                (setf (search-filter-chosen filter) carried)
+                (push filter gone))))))
+    (when gone
+      (setf (list-filtering-filters filtering) (remove-if (lambda (filter) (member filter gone))
+                                                          (list-filtering-filters filtering)))
+      (when (member (list-filtering-typing filtering) gone)
+        (setf (list-filtering-typing filtering) nil))
+      (message "The whole text was replaced: filter~p ~{~a~^, ~} taken away"
+               (length gone) (mapcar #'search-filter-words (reverse gone))))))
+
+(defun selected-records (buffer)
+  "The records of BUFFER, a file of records, that its selections take
+\(MAP-SELECTIONS): the region, each cursor's selection, each row of a
+rectangle, or the line at point. Each line a selection touches that its
+windows show (TUATARA.DISPLAY:SHOWN-PARTS) is taken with the whole of its
+record, however many lines that has (RECORD-ENDS); a header line never is.
+Two values: the runs of lines they are (LINES-MATCHING), and how many
+records, or NIL when counting them would take long (records that may hold
+line breaks over more than *SEARCH-FILTER-QUICK-CHARACTERS* octets).
+O(selections × log n), and the lines hidden among them."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (total (tuatara.text:rope-octet-length rope))
+         (ends (record-ends buffer))
+         (filtering (list-filtering buffer))
+         (first (records-start rope (if filtering
+                                        (list-filtering-lines filtering)
+                                        (if (list-header-p buffer) 1 0))
+                               ends))
+         (stretches '()))
+    (labels ((after-line (at) (min total (1+ (tuatara.text:rope-line-end rope at))))
+             (record-start (line) (if ends (funcall ends rope line t) line))
+             (take (from to)
+               ;; the shown lines from FROM, a line's start, below TO, each with its whole record
+               (loop for (a . b) in (tuatara.display:shown-parts buffer from to)
+                     when (< a b)
+                       do (let ((start (max first (record-start a)))
+                                (end (nth-value 1 (record-bounds
+                                                   rope (record-start (tuatara.text:rope-line-start rope (1- b)))
+                                                   ends))))
+                            (when (< start end) (push (cons start end) stretches))))))
+      (map-selections (lambda (s e kind)
+                        (let ((last (if (and (not (eq kind :point)) (> e s) (tuatara.text:rope-line-start-p rope e))
+                                        (1- e)
+                                        e)))
+                          (take (tuatara.text:rope-line-start rope s) (after-line last))))
+                      buffer))
+    (let ((runs (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0)))
+      (loop for (start . end) in (sort stretches #'< :key #'car)
+            do (let ((fill (fill-pointer runs)))
+                 (if (and (plusp fill) (<= start (aref runs (1- fill))))
+                     (setf (aref runs (1- fill)) (max end (aref runs (1- fill))))
+                     (add-run runs start end))))
+      (let ((runs (coerce runs '(simple-array fixnum (*)))))
+        (values runs (quick-records-count rope runs ends))))))
+
+(defun make-chosen-filter (buffer runs count hide)
+  "A filter of the records of BUFFER's text as it is now that RUNS hold
+\(LINES-MATCHING), COUNT of them (or NIL), held as places that move with the
+edits made around them (CHOSEN-RECORDS): with HIDE, one hiding them; else
+one keeping them alone."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (crlf (buffer-crlf-p buffer))
+         (marks (make-array (length runs) :element-type 'fixnum)))
+    (loop for i from 0 below (length runs) by 2
+          for after = (aref runs (1+ i))
+          do (setf (aref marks i) (aref runs i)
+                   (aref marks (1+ i)) (run-text-end rope (aref runs i) after crlf)))
+    (let ((filter (%make-search-filter nil :chosen nil nil nil nil nil hide)))
+      (setf (search-filter-chosen filter)
+            (make-chosen-records (tuatara.buffer:buffer-version buffer) marks count))
+      filter)))
+
 ;;; Records shown narrowed
 
 (defun show-filtered-lines (buffer)
@@ -516,12 +714,14 @@ worked out yet."
 
 (defun refilter-lines (buffer)
   "Narrow BUFFER, whose lines search filters hide, again after its filters or
-its text changed: when its text changed since the filters were worked out,
+its text changed, the records chosen by hand carried to its text as it is
+\(CARRY-CHOSEN-FILTERS): when its text changed since the filters were worked out,
 every filter is worked out again for it as it is now, the lines edited
 meanwhile included; else only those not worked out yet. With no filters
 left, every line is shown."
   (let ((filtering (list-filtering buffer)))
     (stop-filtering-job filtering)
+    (carry-chosen-filters buffer filtering)
     (cond ((null (search-filter-chain filtering))
            (setf (list-filtering-source filtering) nil (list-filtering-shown filtering) nil
                  (list-filtering-total filtering) nil

@@ -155,8 +155,11 @@ it leave."
              (loop for filter in filters
                    append (table-row-pieces *search-filters-columns*
                                             (list (search-filter-words filter)
-                                                  (format nil "~:[literal~;regex~], ~:[case kept~;case ignored~]"
-                                                          (search-filter-regex-p filter) (search-filter-fold filter))
+                                                  (if (search-filter-chosen filter)
+                                                      "chosen by hand"
+                                                      (format nil "~:[literal~;regex~], ~:[case kept~;case ignored~]"
+                                                              (search-filter-regex-p filter)
+                                                              (search-filter-fold filter)))
                                                   (if (search-filter-kept filter)
                                                       (format nil "~:d" (search-filter-leaves filter))
                                                       "working out"))))
@@ -357,6 +360,28 @@ takes them all away. \\[list-keep-records] deletes the others instead."
 others, deleting nothing: asked for as \\[search-filter-show-records] asks, kept with
 the other filters. \\[list-delete-records] deletes them instead."
   (filter-records-by 'search-filter-hide-records t))
+
+(define-command selected-filter-hide-records (:cursors :once)
+  "Hide the records the selection takes, with no pattern: the region's, every
+cursor's, or each row of a rectangle's, or the record at point. A record over
+several lines (a CSV field holding a line break) is hidden whole, the lines
+other filters hide already are left to them, and a header line stays. With
+\\[universal-argument], keep only those records, hiding the others. The
+records are held by where they are, not by their text, and stay the ones
+hidden as records are added or deleted before, between or after them; the
+lines hidden cannot be edited. The filter is kept with the others, named in
+\\[search-filter-list] by how many records it holds (3 chosen records hidden),
+and taken away as they are (\\[search-filter-remove-all]). When the whole
+text is replaced (the file read again, the records sorted) it is taken away,
+and that is said."
+  (let ((buffer (current-buffer)))
+    (if (not (records-file-p buffer))
+        (say-not-records 'selected-filter-hide-records)
+        (multiple-value-bind (runs count) (selected-records buffer)
+          (if (zerop (length runs))
+              (say-not-run 'selected-filter-hide-records "No record selected")
+              (progn (drop-selections buffer)
+                     (keep-new-filter buffer (make-chosen-filter buffer runs count (not (prefix-argument))))))))))
 
 (defun install-search-filters ()
   "Bind the keys of the search filters: \\[search-filter-regex],

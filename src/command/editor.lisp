@@ -765,18 +765,99 @@ case, when TEXT does not hold it already."
         (format nil "~a; ~a~a" text (string-downcase (subseq also 0 1)) (subseq also 1))
         text)))
 
+(defun own-marks-in-p (argument)
+  "True when ARGUMENT, one for FORMAT, is a text the editor wrote keys into
+\(MARKED-TEXT-P) or a list holding one."
+  (typecase argument
+    (string (marked-text-p argument))
+    (cons (loop for tail = argument then (cdr tail)
+                while (consp tail)
+                  thereis (own-marks-in-p (car tail))))))
+
+(defun stray-marks-p (argument)
+  "True when ARGUMENT, one for FORMAT, may give marks of keys the editor did
+not write (MARKED-TEXT-P): a text from elsewhere holding one, a list holding
+such a text, a pathname whose name holds one, or anything else FORMAT may
+write in its own way."
+  (typecase argument
+    (string (and (not (marked-text-p argument)) (find-if #'key-mark-p argument) t))
+    ((or number null) nil)
+    (pathname (handler-case (and (find-if #'key-mark-p (namestring argument)) t)
+                (error () t)))
+    (symbol (and (find-if #'key-mark-p (symbol-name argument)) t))
+    (character (key-mark-p argument))
+    (cons (loop for tail = argument then (cdr tail)
+                while (consp tail)
+                  thereis (stray-marks-p (car tail))
+                finally (return (and tail (stray-marks-p tail)))))
+    (t t)))
+
+(defun own-marks-made (argument open close)
+  "ARGUMENT, one for FORMAT, with the marks of keys in each text in it the
+editor wrote keys into (MARKED-TEXT-P) made the characters OPEN and CLOSE
+\(MARKS-TRADED); ARGUMENT itself when it has no such text."
+  (typecase argument
+    (string (if (marked-text-p argument) (marks-traded argument :into (cons open close)) argument))
+    (cons (if (own-marks-in-p argument)
+              (loop with made = '()
+                    for tail = argument then (cdr tail)
+                    while (consp tail)
+                    do (push (own-marks-made (car tail) open close) made)
+                    finally (return (nreconc made tail)))
+              argument))
+    (t argument)))
+
+(defun unused-mark-pair (text)
+  "Two characters of Unicode's private use plane 16 that TEXT does not hold,
+as two values. Complexity: O(length of TEXT)."
+  ;; of the length of TEXT plus two characters down from U+10FFFD, two are free
+  (let* ((n (+ (length text) 2))
+         (used (make-array n :element-type 'bit :initial-element 0)))
+    (loop for c across text
+          for i = (- #x10FFFD (char-code c))
+          when (< -1 i n) do (setf (sbit used i) 1))
+    (let* ((first (position 0 used))
+           (second (position 0 used :start (1+ first))))
+      (values (code-char (- #x10FFFD first)) (code-char (- #x10FFFD second))))))
+
+(defun keys-formatted (control arguments)
+  "CONTROL formatted with ARGUMENTS as FORMAT-WITH-KEYS formats them, the text
+not noted as the editor's (MARKED-TEXT-P)."
+  (let* ((control (substitute-command-keys control :marks t :for-format t))
+         (text (apply #'format nil control arguments)))
+    (cond ((or (not (find-if #'key-mark-p text)) (notany #'stray-marks-p arguments))
+           text)
+          ((not (or (and (stringp control) (find-if #'key-mark-p control)) (some #'own-marks-in-p arguments)))
+           (marks-traded text))
+          (t
+           ;; the editor's marks stand in as two characters the text lacks while the rest are written out
+           (multiple-value-bind (open close) (unused-mark-pair text)
+             (marks-traded (apply #'format nil
+                                  (if (stringp control) (marks-traded control :into (cons open close)) control)
+                                  (mapcar (lambda (argument) (own-marks-made argument open close)) arguments))
+                           :from (cons open close)))))))
+
 (defun format-with-keys (destination control &rest arguments)
   "Format CONTROL with ARGUMENTS to DESTINATION, as FORMAT does, the keys it
 names as SUBSTITUTE-COMMAND-KEYS reads them (\\=\\[COMMAND] and the rest)
 written in as they are bound now and marked to be shown in their face
-\(UNMARK-KEYS takes the marks out)."
-  (apply #'format destination (substitute-command-keys control :marks t :for-format t) arguments))
+\(UNMARK-KEYS takes the marks out). The keys of an argument that is a text
+FORMAT-WITH-KEYS, MARK-KEY or SUBSTITUTE-COMMAND-KEYS with :MARKS made, or a
+list holding one, stay marked too (MARKED-TEXT-P). Any other mark of a key in
+the text an argument gives, a file's name or text from elsewhere, is written
+as its code, <FDD0> or <FDD1> (ESCAPE-KEY-MARKS): only the editor's own keys
+are read as keys. Complexity: O(length of the text made); it is formatted once,
+and once more only when an argument gives a mark the editor did not write, or
+is a kind of object (not a text, number, symbol, character, pathname or list)
+whose printed form may hold one."
+  (let ((text (note-marked-text (keys-formatted control arguments))))
+    (if destination (format destination "~a" text) text)))
 
 (defun echo-area-text (control arguments)
   "CONTROL formatted with ARGUMENTS (FORMAT-WITH-KEYS) as the echo area shows
 it: its control and direction characters written out (ESCAPE-CONTROLS), so
 that it takes one line and hides nothing, and its keys in their face."
-  (unmark-keys (escape-controls (apply #'format-with-keys nil control arguments))))
+  (unmark-keys (escape-controls (keys-formatted control arguments))))
 
 (defun message (control &rest arguments)
   "Show a formatted message in the echo area until the next command, and keep

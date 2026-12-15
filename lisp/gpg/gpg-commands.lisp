@@ -764,7 +764,7 @@ background."
                 (lambda (output statuses ok said)
                   (declare (ignore ok))
                   (if (plusp (length output))
-                      (show-help (format nil "Key ~a~%~%~a" (getf key :id) (key-details-text output)))
+                      (show-help (format-with-keys nil "Key ~a~%~%~a" (getf key :id) (key-details-text output)))
                       (message "No details of ~a: ~a" (getf key :id) (gpg-failure-words statuses said))))
                 :asker :agent :quiet t))
 

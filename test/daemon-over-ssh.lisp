@@ -662,7 +662,8 @@ processes."
 
 (define-test (daemon failure-window-lines)
   (is equal '("one two" "three" "" "abcdefghij" "k")
-      (tuatara.program::window-lines (list "one two three" "" "abcdefghijk") 10)))
+      (tuatara.program::window-lines (list "one two three" "" "abcdefghijk") 10))
+  (is equal '("a  b  c") (tuatara.program::window-lines (list "a  b  c") 10)))
 
 (define-test (daemon ssh-line-ends-not-shown)
   (let ((said (with-output-to-string (*error-output*)

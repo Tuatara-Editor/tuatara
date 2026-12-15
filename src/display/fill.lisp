@@ -3,12 +3,33 @@
 
 (in-package #:tuatara.display)
 
-(defun fill-words (words column &key (start 0) (indent 0) (width #'char-columns) cut)
+(defun join-space-runs (parts)
+  "PARTS, a text split at single spaces, as words that give it back when joined by
+single spaces: each empty part adds a space to the front of the word after it, or
+to the end of the last word. NIL for an empty text. Complexity: O(n), n the
+characters of PARTS."
+  (let ((words '()) (spaces 0))
+    (dolist (part parts)
+      (if (string= part "")
+          (incf spaces)
+          (progn (push (concatenate 'string (make-string spaces :initial-element #\Space) part) words)
+                 (setf spaces 0))))
+    (cond ((zerop spaces) (nreverse words))
+          (words (setf (first words) (concatenate 'string (first words) (make-string spaces :initial-element #\Space)))
+                 (nreverse words))
+          ((> spaces 1) (list (make-string (1- spaces) :initial-element #\Space))))))
+
+(defun fill-words (words column &key (start 0) (indent 0) (width #'char-columns) cut keep-spaces)
   "WORDS, a list of strings, filled into lines that reach no further than
 COLUMN columns, a space between each two words of a line, WIDTH giving each
 character's columns (CHAR-COLUMNS unless given; STRING-COLUMNS): the first
 line follows START columns already taken, each later one is set in by INDENT
-\(not part of the lines returned). An empty word is left out. A word too long
+\(not part of the lines returned). An empty word is left out, unless
+KEEP-SPACES is true: then WORDS are a text split at single spaces (for example
+by UIOP:SPLIT-STRING), and each empty word stands for one more space of a run,
+kept at the front of the word after it (at the end of the last word for a run
+ending the text), so that the lines joined by single spaces give the text
+back, as text quoted from a file must be shown. A word too long
 for a line of its own (for the first line, what START leaves of it) has one
 to itself, or with CUT is cut into pieces that fit, never inside a grapheme
 cluster; a character wider than the columns left still takes a piece of its
@@ -16,7 +37,8 @@ own, which then reaches past COLUMN. Returns the lines, NIL for no words.
 Nothing in the words is looked up or changed, but for where CUT cuts them: a
 text from a file is filled as it is. Complexity: O(n), n the characters of
 WORDS."
-  (let ((lines '()) (line '()) (used start))
+  (let ((lines '()) (line '()) (used start)
+        (words (if keep-spaces (join-space-runs words) words)))
     (flet ((end-line ()
              (when line
                (push (format nil "~{~a~^ ~}" (reverse line)) lines)

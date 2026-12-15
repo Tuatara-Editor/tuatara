@@ -236,4 +236,14 @@ package's settings left out."
   ;; the key: one backslash in the source reads as none, and help shows the bare text
   (let ((doc (documentation 'tuatara.defaults::declare-list-kind 'function)))
     (true (search "\\`h'" doc) "~a" doc)
-    (true (search "\\[quit-window]" doc) "~a" doc)))
+    (true (search "\\[quit-window]" doc) "~a" doc))
+  ;; every docstring: a command named in square brackets has the backslash help reads
+  (let ((bare '()))
+    (dolist (package (tuatara-packages))
+      (do-symbols (s package)
+        (when (eq (symbol-package s) package)
+          (dolist (doc (list (and (fboundp s) (documentation s 'function)) (documentation s 'variable)))
+            (when doc
+              (cl-ppcre:do-register-groups (name) ("(?<!\\\\)\\[([a-z][a-z0-9*+-]*)\\]" doc)
+                (when (tuatara.command:find-command name) (pushnew (list s name) bare :test #'equal))))))))
+    (false bare "~{~s~^, ~}" bare)))

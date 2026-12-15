@@ -297,7 +297,7 @@ and faint from its time."
       (when headline
         (let ((entry (subseq text (org-node-begin headline) (org-entry-end headline text))))
           (unless (or (cl-ppcre:scan *org-agenda-stamp-scanner* entry) (search "SCHEDULED:" entry))
-            (org-ask-date "Remind" (lambda (ts) (if ts (org-plan "SCHEDULED" ts) (org-no-date))))))))))
+            (org-ask-date "Remind: " (lambda (ts) (if ts (org-plan "SCHEDULED" ts) (org-no-date))))))))))
 
 (defun install-org-notify ()
   "Tell the agenda's entries with the tag *ORG-NOTIFY-TAG* names on the

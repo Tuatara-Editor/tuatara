@@ -683,6 +683,26 @@
               do (false (and (< from fold-end) (> to fold-start))))
         (true (find after hidden :key #'first))))))
 
+;; a file of one line of several megabytes, its lines not counted yet: a window cutting its lines
+;; looks for their ends no further than it could reach, however long the line
+(define-test (display replacements-line-ends-looked-for-in-reach)
+  (with-temp-file (path (make-array (* 4 1024 1024) :element-type '(unsigned-byte 8) :initial-element 97))
+    (multiple-value-bind (rope mapping) (tuatara.text:open-file-rope path)
+      (unwind-protect
+           (with-test-buffer (b "*long line*" :text rope)
+             (false (tuatara.text:rope-indexed-p (tuatara.buffer:buffer-text b)))
+             (tuatara.display:add-replacements b :test (lambda (buffer from to) (declare (ignore buffer from to)) '()))
+             (let ((scanned 0))
+               (sb-int:encapsulate 'tuatara.text:rope-find-line-end 'scanned
+                                   (lambda (original rope &rest arguments
+                                            &key (start 0) (end (tuatara.text:rope-octet-length rope)))
+                                     (incf scanned (max 0 (- end start)))
+                                     (apply original rope arguments)))
+               (unwind-protect (tuatara.display::window-hidden b 0 60 6 nil nil)
+                 (sb-int:unencapsulate 'tuatara.text:rope-find-line-end 'scanned))
+               (true (<= scanned (* 8 60 6)) "~a octets looked at" scanned)))
+        (tuatara.text:close-mapping mapping)))))
+
 (define-test (display fold-past-a-cut-off-line-keeps-its-row)
   ;; lines not wrapped: a fold beginning in the part of a line cut off at the right edge takes the row on
   ;; past it, as in a window wide enough to show the whole line, and no row begins inside it
@@ -1683,6 +1703,21 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
   (let ((marked (format nil "ab~cc" (code-char #x301))))
     (is equal (list (subseq marked 0 1) (subseq marked 1 3) (subseq marked 3))
         (tuatara.display:fill-words (list marked) 1 :cut t))))
+
+(define-test (display fill-words-keep-spaces)
+  ;; a text split at single spaces keeps its runs of spaces, so the lines joined by a space give it back
+  (flet ((fill-text (text column)
+           (tuatara.display:fill-words (uiop:split-string text :separator " ") column :keep-spaces t)))
+    (is equal '("a  b" "c") (fill-text "a  b c" 5))
+    (is equal '("a   b") (fill-text "a   b" 9))
+    (is equal '("a" "  b") (fill-text "a   b" 4))
+    (is equal '("  a b  ") (fill-text "  a b  " 9))
+    (is equal '("    ") (fill-text "    " 9))
+    (is equal '("  ") (fill-text "  " 9))
+    (false (fill-text "" 9))
+    (is equal '("a b c") (fill-text "a b c" 9))
+    ;; without the key, runs collapse as before
+    (is equal '("a b") (tuatara.display:fill-words (uiop:split-string "a  b" :separator " ") 9))))
 
 (define-test (display fill-words-cut-in-linear-time)
   ;; a word of a million characters with no space, cut to a narrow width, takes time that grows with it alone

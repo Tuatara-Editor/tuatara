@@ -27,7 +27,7 @@ sbcl_sha256=5391773774b94554a015db9f992370d06937fb6f0cdb0b2142281aebef9e96c1
 # the version is the one lisp/terminal/library.pin names
 zig_version="$(sed -n 's/^zig[[:space:]]*//p' "$root/lisp/terminal/library.pin")"
 zig_url="https://ziglang.org/download/$zig_version/zig-x86_64-linux-$zig_version.tar.xz"
-zig_sha256=1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+zig_sha256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 
 . "$root/tools/fetch.sh"
 fetch() { checked_download "$@" || exit 1; }

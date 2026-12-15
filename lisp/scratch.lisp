@@ -155,25 +155,30 @@ file.
 \(SUBSTITUTE-COMMAND-KEYS) and each paragraph of its comment filled to
 *FILL-COLUMN* (FILL-LINES), the blank lines between paragraphs and after it kept.
 Only the comment's marker and spaces begin each line, so a word starting with *
-stays whole."
-  (let ((paragraphs (cl-ppcre:split "\\n\\n" (string-right-trim '(#\Newline) (substitute-command-keys text)))))
-    (format nil "~{~{~a~^~%~}~^~%~%~}~%~%"
-            (mapcar (lambda (paragraph)
-                      (fill-lines (cl-ppcre:split "\\n" paragraph) *fill-column* "; #"))
-                    paragraphs))))
+stays whole. The keys written in are the text's TEXT-SPANS."
+  (let ((paragraphs (cl-ppcre:split "\\n\\n" (string-right-trim '(#\Newline)
+                                                                (substitute-command-keys text :marks t)))))
+    (values (unmark-keys (format nil "~{~{~a~^~%~}~^~%~%~}~%~%"
+                                 (mapcar (lambda (paragraph)
+                                           (fill-lines (cl-ppcre:split "\\n" paragraph) *fill-column* "; #"
+                                                       :marks t))
+                                         paragraphs))))))
 
 (defun make-scratch-buffer (name &optional (kind name))
   "Make the scratch buffer NAME as KIND, the name of one of *SCRATCH-BUFFERS*,
-says: in its mode, holding its first text, or the text kept from the session
-before (*SCRATCH-TEXT-KEPT*), with point after it and nothing to undo; a plain
+says: in its mode, holding its first text, the keys it names shown as keys
+until it is changed, or the text kept from the session before
+\(*SCRATCH-TEXT-KEPT*), with point after it and nothing to undo; a plain
 empty buffer when KIND is none of them. Return it."
   (let ((entry (assoc kind *scratch-buffers* :test #'string=)))
     (if (null entry)
         (tuatara.buffer:make-buffer name)
         (destructuring-bind (mode text) (rest entry)
           (let* ((kept (and (string= name kind) (kept-scratch-text name)))
-                 (b (tuatara.buffer:make-buffer name :text (or kept (filled-scratch-header text)))))
+                 (text (or kept (filled-scratch-header text)))
+                 (b (tuatara.buffer:make-buffer name :text text)))
             (set-major-mode b mode)
+            (show-keys-written-in b 0 text)
             (setf (tuatara.buffer:buffer-point b) (tuatara.buffer:buffer-size b))
             ;; the first text is not a change you made
             (tuatara.buffer:forget-history b)

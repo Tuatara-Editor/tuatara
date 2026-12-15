@@ -1819,6 +1819,17 @@
   ;; The first line a record like the rest, not a header naming the columns.
   ;; Not set: t.
   ;; (setf *csv-header* nil)
+
+  ;; Every CSV and TSV file shown in columns, as M-x csv-column-mode does in
+  ;; one. Not set: nil.
+  ;; (setf *global-csv-column-mode* t)
+
+  ;; Columns by major mode, before the global setting. Not set: none.
+  ;; (setf *csv-column-modes* '((tsv-mode . t)))
+
+  ;; The most columns a field takes in columns; a wider one is cut with an
+  ;; ellipsis. Not set: 40.
+  ;; (setf *csv-column-limit* 60)
   )
 
 ;;;; ================================================================

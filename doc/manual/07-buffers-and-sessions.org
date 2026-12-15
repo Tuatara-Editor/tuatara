@@ -162,6 +162,8 @@ a phone number to keep in front of you for a minute, a few lines you may
 throw away. Tuatara has two buffers for this. They have no file, so they
 are never saved, and Tuatara has no file to ask about when you quit. Their
 text is not kept: it goes when Tuatara quits, as the first lines of each say.
+The keys those lines name are the ones bound now, coloured as keys are in
+help until you change those lines.
 To keep it, save it to a file with ~C-x C-s~, or set =*scratch-text-kept*= to
 =t=: their text is then written to the state directory with the auto-saves
 and as Tuatara quits, and put back when they are made at the next start. A

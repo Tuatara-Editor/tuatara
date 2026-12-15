@@ -760,6 +760,7 @@ A sum over several parts of a file, as a PDF's signature covers two, is
 that the parts need not be joined first. =*pdf-string-limit*= is the most of a
 PDF string the reader keeps. A file written in pieces takes back what it wrote
 past a point with =truncate-fd=, and the next piece goes on from there. Words
-are filled into lines with =fill-words=, which changes nothing in them, and
+are filled into lines with =fill-words=, which changes nothing in them (with =:keep-spaces=, a text
+split at single spaces keeps its runs of spaces), and
 =abbreviation-ending-p= says whether a text, up to a place in it, ends in an
 abbreviation whose full stop ends no sentence.

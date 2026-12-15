@@ -92,6 +92,128 @@ the editor TUATARA.COMMAND:*EDITOR* is bound to."
       (true (some (lambda (span) (string= "M-q" (subseq text (first span) (second span)))) spans))
       (true (tuatara.frontend.fake:fake-frame-showing f "M-q")))))
 
+(define-test (keys-in-text marks-read-from-the-editor-alone)
+  ;; a name given as an argument shows each character it has: marks of keys in it are written out, never read
+  (with-editor-session (editor "" :width 80 :height 8)
+    (let ((name (format nil "a~cb~cc" (code-char #xFDD0) (code-char #xFDD1))))
+      (flet ((said (control &rest arguments)
+               (let ((text (apply #'tuatara.command:message control arguments)))
+                 (list text (tuatara.command:text-spans (tuatara.command:editor-message editor))))))
+        (is equal '("Wrote a<FDD0>b<FDD1>c" nil) (said "Wrote ~a" name))
+        (is equal '("Wrote a<FDD0>b<FDD1>c, C-x C-f" ((23 30 :help-key-binding)))
+            (said "Wrote ~a, \\[find-file]" name))
+        (is equal '("a<FDD0>b<FDD1>c" nil) (said "~{~a~}" (list name)))
+        ;; keys the editor wrote into an argument are keys
+        (is equal '("C-x C-f a<FDD0>b<FDD1>c" ((0 7 :help-key-binding)))
+            (said "~a ~a" (tuatara.command:substitute-command-keys "\\[find-file]" :marks t) name))
+        (is equal '("Wrote a<FDD0>b<FDD1>c, C-x C-f" ((23 30 :help-key-binding)))
+            (said "~{~a~}" (list (tuatara.command:format-with-keys nil "Wrote ~a, \\[find-file]" name))))
+        ;; a key MARK-KEY wrote, as the recorded keys' message gives the quit key
+        (is equal '("Quit with C-g" ((10 13 :help-key-binding))) (said "Quit with ~a" (tuatara.command:mark-key "C-g")))
+        ;; marks in the text SUBSTITUTE-COMMAND-KEYS is given are its characters, never keys
+        (is equal '("a<FDD0>b<FDD1>c C-x C-f" ((16 23 :help-key-binding)))
+            (said "~a" (tuatara.command:substitute-command-keys (format nil "~a \\[find-file]" name) :marks t)))))))
+
+(define-test (keys-in-text help-pages-show-keys)
+  ;; help made through a stream shows the keys it names as keys, never as the codes of their marks
+  (with-editor-session (editor "" :width 100 :height 30)
+    (loop for (command named) in '((describe-bindings "\\[find-file]")
+                                   (describe-capture-template-settings "\\[org-capture]")
+                                   (list-digraphs "\\[insert-digraph]")
+                                   (describe-buffer-places "\\[describe-function]"))
+          do (funcall (find-symbol (symbol-name command) '#:tuatara.defaults))
+             (let* ((b (tuatara.buffer:find-buffer "*Help*"))
+                    (text (tuatara.buffer:buffer-string b))
+                    (key (tuatara.command:substitute-command-keys named)))
+               (false (find-if #'tuatara.command:key-mark-p text) "~(~a~)" command)
+               (false (search "<FDD0>" text) "~(~a~)" command)
+               (false (search "<FDD1>" text) "~(~a~)" command)
+               (true (find-if (lambda (span)
+                                (and (eq (third span) :help-key-binding)
+                                     (string= key (tuatara.text:octets-string (tuatara.text:string-octets text)
+                                                                              :start (first span) :end (second span)))))
+                              (tuatara.defaults::made-spans-list b))
+                     "~(~a~) shows ~a as a key" command key)))))
+
+(defvar *keys-test-file-name* nil
+  "A file's name for the tests of keys named in text.")
+
+(define-test (keys-in-text outside-words-shown-as-they-are)
+  ;; what a file or a server says shows every character it has: the marks of keys in it are written out
+  (let ((name (format nil "a~cb~cc.pdf" (code-char #xFDD0) (code-char #xFDD1))))
+    ;; C-u C-x = on such a character
+    (multiple-value-bind (f editor) (run-keys "" :text (format nil "~cb~cc" (code-char #xFDD0) (code-char #xFDD1)))
+      (declare (ignore f))
+      (let ((tuatara.command:*editor* editor))
+        (tuatara.defaults::describe-char)
+        (let ((b (tuatara.buffer:find-buffer "*Help*")))
+          (true (uiop:string-prefix-p "<FDD0> at point" (tuatara.buffer:buffer-string b)))
+          (false (find :help-key-binding (tuatara.defaults::made-spans-list b) :key #'third)))))
+    ;; a variable's value in its help
+    (with-editor-session (editor)
+      (let ((*keys-test-file-name* name))
+        (let ((text (tuatara.defaults::pieces-text
+                     (tuatara.defaults::describe-variable-pieces '*keys-test-file-name*) :keys t)))
+          (true (search "a<FDD0>b<FDD1>c.pdf" text)))))
+    ;; a language server's words, in help and in the completion box
+    (is string= "a<FDD0>b<FDD1>c.pdf" (tuatara.lsp::markup-text name))
+    ;; a mail's words filled as help is
+    (is string= (format nil "a<FDD0>b<FDD1>c.pdf \\[find-file]~%")
+        (with-output-to-string (out)
+          (tuatara.defaults::write-filled out "" (format nil "~a \\[find-file]" name) :keys nil)))
+    (is string= "a<FDD0>b<FDD1>c.pdf" (tuatara.command:escape-key-marks name))))
+
+(define-test (keys-in-text hint-echoed-without-copies)
+  ;; a reminder echoed on each key formats once: no copies of it beyond writing it out for the echo area
+  (with-editor-session (editor)
+    (let* ((hint (tuatara.command:substitute-command-keys tuatara.defaults::*linear-selection-hint* :marks t))
+           (arguments (list hint))
+           (echoed (octets-per-call (lambda () (tuatara.command::echo-area-text "~a" arguments))))
+           (written (octets-per-call (lambda ()
+                                       (tuatara.command:unmark-keys
+                                        (tuatara.command:escape-controls (format nil "~a" hint)))))))
+      (true (< echoed (+ written 256)) "~d octets a key, ~d to write it out" echoed written))))
+
+(define-test (keys-in-text marks-without-a-backslash-not-read)
+  ;; a mark in a text that names no keys is a character of it, wherever keys are written in
+  (with-editor-session (editor)
+    (let* ((name (format nil "a~cb~cc.pdf" (code-char #xFDD0) (code-char #xFDD1)))
+           (plain "a<FDD0>b<FDD1>c.pdf")
+           (path (pathname (format nil "/tmp/~a" name))))
+      (is string= plain (tuatara.command:substitute-command-keys name))
+      (is string= plain (tuatara.command:substitute-command-keys name :marks t))
+      (is string= (format nil "~a~%" plain)
+          (with-output-to-string (out) (tuatara.defaults::write-filled out "" name)))
+      ;; a fact of the health report, a grammar's place or an init file's error
+      (let ((tuatara.defaults::*health-pieces* '()))
+        (tuatara.defaults::health-put name)
+        (is string= plain (car (first tuatara.defaults::*health-pieces*))))
+      ;; a pathname is formatted once unless its name holds a mark, and then the mark is written out
+      (false (tuatara.command::stray-marks-p #p"/tmp/notes.org"))
+      (true (tuatara.command::stray-marks-p path))
+      (is string= (format nil "C-x C-f /tmp/~a" plain)
+          (tuatara.command:unmark-keys (tuatara.command:format-with-keys nil "\\[find-file] ~a" path))))))
+
+(define-test (keys-in-text editor-keys-kept-when-written-again)
+  ;; text the editor wrote keys into keeps them when keys are written into it again or it is made by a stream
+  (with-editor-session (editor)
+    (let ((once (tuatara.command:format-with-keys nil "\\[find-file] ~a" "\\`C-g'")))
+      (multiple-value-bind (text spans)
+          (tuatara.command:unmark-keys (tuatara.command:substitute-command-keys once :marks t))
+        (is string= "C-x C-f C-g" text)
+        (is equal '((0 7 :help-key-binding) (8 11 :help-key-binding)) spans)))
+    ;; a setting's values naming a key, in its help
+    (unwind-protect
+         (progn
+           (setf (get '*keys-test-file-name* 'tuatara.runtime::setting-values) "a name \\[find-file] reads")
+           (multiple-value-bind (text spans)
+               (tuatara.defaults::pieces-text
+                (tuatara.defaults::describe-variable-pieces '*keys-test-file-name*) :keys t)
+             (true (search "Values: a name C-x C-f reads" text))
+             (false (search "<FDD" text))
+             (true (find :help-key-binding spans :key #'third))))
+      (remprop '*keys-test-file-name* 'tuatara.runtime::setting-values))))
+
 (defun docstring-references (text)
   "The keys TEXT, a docstring, names: a list of (KIND NAME), KIND :COMMAND for
 \\[NAME], :KEYMAP for \\<NAME> and \\{NAME}, :KEYS for \\`NAME'."
@@ -353,7 +475,8 @@ new ones are, and keep the keys the old ones had.")
                                   ("register-manager" "C-x r l") ("search-filter-list" "C-x / l")
                                   ("search-filter-remove-all" "C-x / r")
                                   ("search-filter-show-records" "C-x / f")
-                                  ("search-filter-hide-records" "C-x / h"))
+                                  ("search-filter-hide-records" "C-x / h")
+                                  ("selected-filter-hide-records" "C-x / H"))
           do (is string= keys (tuatara.command:substitute-command-keys (format nil "\\[~a]" command))))))
 
 (define-test (command-families managers)

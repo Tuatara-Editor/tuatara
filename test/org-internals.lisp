@@ -192,7 +192,8 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
       (is string= (format nil "* TODO Task~%SCHEDULED: <2026-10-05 Mon +1w>~%:PROPERTIES:~%:LAST_REPEAT: [2026-10-01 Thu 18:00]~%:END:~%Body~%:LOGBOOK:~%- State \"DONE\"       from \"TODO\"       [2026-10-01 Thu 18:00]~%- old~%:END:~%")
           (after "C-c C-t" (format nil "* TODO Task~%SCHEDULED: <2026-09-28 Mon +1w>~%~a" body)))
       (is string= (format nil "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%Body~%:LOGBOOK:~%- Rescheduled from \"[2026-09-28 Mon]\" on [2026-10-01 Thu 18:00]~%- old~%:END:~%")
-          (after "C-c C-s 2 0 2 6 - 1 0 - 0 5 RET" (format nil "* TODO Task~%SCHEDULED: <2026-09-28 Mon>~%~a" body)))
+          (after "C-c C-s 2 0 2 6 - 1 0 - 0 5 RET RET"
+                 (format nil "* TODO Task~%SCHEDULED: <2026-09-28 Mon>~%~a" body)))
       ;; none yet: one made after the planning line and properties, before another drawer
       (is string= (format nil "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%:PROPERTIES:~%:ID: x~%:END:~%:LOGBOOK:~%CLOCK: [2026-10-01 Thu 18:00]--[2026-10-01 Thu 18:00] =>  0:00~%:END:~%:NOTES:~%x~%:END:~%")
           (after "C-c C-x I C-c C-x O"

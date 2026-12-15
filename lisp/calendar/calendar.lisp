@@ -446,9 +446,13 @@ a date asked for reads (READ-DATE-TEXT: fri, +3d, oct 3); NIL for none."
             (t (values (ignoring-errors-reported ("reading the date ~a" text) (read-date-text text (org-today)))))))))
 
 (define-command calendar-goto-date (:cursors :once)
-  "Move point to a date asked for: 2026-12-24, 2026-12, or as any date asked
-for is read (tomorrow, fri, +3d, dec 24)."
-  (let ((day (calendar-read-day (read-string "Go to date: "))))
+  "Move point to a date asked for (READ-DATE), the day shown as it is typed:
+2026-12-24, 2026-12, or as any date asked for is read (tomorrow, fri, +3d,
+dec 24)."
+  (let ((day (nth-value 1 (read-date "Go to date: " :reader #'calendar-read-day
+                                                    :shown (lambda (day &rest time)
+                                                             (declare (ignore time))
+                                                             (format-day "%F %a" day))))))
     (if day (calendar-show-day (current-buffer) day :centre t) (message "That is no date"))))
 
 (defun calendar-two-digit-year (digits)
@@ -480,8 +484,12 @@ CALENDAR-READ-DAY reads it, its month. NIL for none."
 (define-command calendar-other-month (:cursors :once)
   "Show the months around a month asked for, point on its first day: jan '27
 \(or jan 27, january 2027) for January 2027, jan for this year's, 2027-03,
-or a date (2027-03-14, fri, +3m) for its month."
-  (let ((day (calendar-read-month (read-string "Month (jan '27, 2027-03): "))))
+or a date (2027-03-14, fri, +3m) for its month, the month shown as it is
+typed (READ-DATE)."
+  (let ((day (nth-value 1 (read-date "Month (jan '27, 2027-03): " :reader #'calendar-read-month
+                                                                 :shown (lambda (day &rest time)
+                                                                          (declare (ignore time))
+                                                                          (format-day "%B %Y" day))))))
     (if day
         (calendar-show-day (current-buffer) day :centre t)
         (message "That is no month: jan '27, january 2027 or 2027-03"))))
@@ -502,16 +510,31 @@ year."
 
 ;;; A date asked for
 
-(defun date-parts-typed (input today empty now)
+(defun date-parts-typed (input today empty now &key on reader)
   "The day number, hour, minute, end hour and end minute INPUT names as
 READ-DATE-TEXT reads it from TODAY, a time from now from the universal time
-NOW, a list; EMPTY, such a list, when INPUT is blank and EMPTY is given."
-  (if (and empty (zerop (length (string-trim '(#\Space #\Tab) input))))
-      empty
-      (multiple-value-list (read-date-text input today now))))
+NOW, a list; EMPTY, such a list, when INPUT is blank and EMPTY is given.
+With ON, a day number, INPUT is a time on that day (14:00, 10:00-11:30,
+3pm), the day alone when blank and EMPTY is not given, or a time from now
+when ON is today; a time from now on another day is (:REFUSED). With
+READER, a function of INPUT giving a day number or NIL, the day is read by
+it in place of READ-DATE-TEXT, no time with it."
+  (let ((blank (zerop (length (string-trim '(#\Space #\Tab) input)))))
+    (cond ((and blank empty) empty)
+          (reader (list (funcall reader input) nil nil nil nil))
+          ((null on) (multiple-value-list (read-date-text input today now)))
+          (blank (list on nil nil nil nil))
+          ((from-now-time input now)
+           (if (= on today) (multiple-value-list (read-date-text input today now)) (list :refused)))
+          (t (let ((parts (multiple-value-list (read-date-text (format nil "~a ~a" (format-day "%F" on) input) today))))
+               ;; only a time: a day typed here, or one counted on from ON, names none
+               (if (and (eql (first parts) on) (second parts)) parts (list nil)))))))
+
+(defparameter *time-from-now-refusal* "A time from now (90m) is for today only: give the time of day"
+  "What the time question of READ-DATE says of a time from now typed for a day other than today.")
 
 (defun read-date (prompt &key (now (get-universal-time)) (shown #'date-time-text) follow other typed keymap details
-                            empty)
+                            empty on reader (initial ""))
   "Ask PROMPT for a date, read as READ-DATE-TEXT reads it (tomorrow, fri, +3d,
 sep 30, 2026-12-24 14:00, 3pm, 50m from now), the date it reads shown below
 as it is typed, as SHOWN, a function of its day number, hour, minute, end
@@ -528,14 +551,23 @@ minute; when what was typed is no date, what OTHER read of it, or NIL.
 DETAILS are shown beside the question while it is asked
 \(CALL-WITH-QUESTION-DETAILS). EMPTY, when given, a list of a day number,
 hour, minute, end hour and end minute, is what nothing typed names, in place
-of today."
+of today.
+With ON, a day number, the question asks the time on that day: 14:00, a
+span 10:00-11:30, 3pm, or nothing for the day alone (or EMPTY). A time from
+now (90m, 1h30m) is taken when ON is today; for another day it is refused,
+the reason shown below, and :REFUSED returned when it is taken all the same.
+READER, when given, a function of what is typed giving a day number or NIL,
+reads the day in place of READ-DATE-TEXT. INITIAL is the text the question
+starts with, as if typed."
   (let* ((today (nth-value 0 (time-day now)))
          (chosen (completing-read prompt
                                   (lambda (input)
                                     (if (and typed (funcall typed input))
                                         '()
-                                        (let ((parts (date-parts-typed input today empty now)))
-                                          (cond ((first parts)
+                                        (let ((parts (date-parts-typed input today empty now :on on :reader reader)))
+                                          (cond ((eq (first parts) :refused)
+                                                 (list (make-candidate *time-from-now-refusal* :value parts)))
+                                                ((first parts)
                                                  (when follow (apply follow parts))
                                                  (list (make-candidate (apply shown parts)
                                                                        :value parts :annotation "RET takes it")))
@@ -544,10 +576,11 @@ of today."
                                                    (and value (list (make-candidate words
                                                                                     :value (list :other value)
                                                                                     :annotation "RET takes it")))))))))
-                                  :filter nil :keymap keymap :details details)))
+                                  :filter nil :keymap keymap :details details :initial initial)))
     (cond ((and (consp chosen) (eq (first chosen) :other)) (second chosen))
-          (t (let ((parts (if (consp chosen) chosen (date-parts-typed chosen today empty now))))
-               (cond ((first parts)
+          (t (let ((parts (if (consp chosen) chosen (date-parts-typed chosen today empty now :on on :reader reader))))
+               (cond ((eq (first parts) :refused) :refused)
+                     ((first parts)
                       (destructuring-bind (day hour minute end-hour end-minute) parts
                         (values (day-universal-time day (or hour 0) (or minute 0))
                                 day hour minute end-hour end-minute)))

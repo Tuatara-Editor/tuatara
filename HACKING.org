@@ -26,8 +26,8 @@
   alone, and downloads one it lacks over plain HTTP: run
   =tools/lisp-archives.sh lock= on it once.
 - A C and C++ compiler, git and make, for the tree-sitter grammars.
-- Zig 0.17.0, the version =lisp/terminal/library.pin= names, for the terminal
-  library: =https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz=,
+- Zig 0.17.1, the version =lisp/terminal/library.pin= names, for the terminal
+  library: =https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz=,
   unpacked anywhere (one directory, no installation) and put first on =PATH=.
   Its SHA-256 is in =tools/ci-setup.sh=, which checks it before using it for a
   release; check yours the same way (=sha256sum=). A distribution's Zig of

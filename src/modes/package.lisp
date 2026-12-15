@@ -16,7 +16,7 @@ generic function specialised on the mode class.")
            #:mode-modal-class #:mode-enter #:mode-exit #:mode-syntax-highlights #:mode-marks-point-p #:mode-wraps-p
            #:mode-keeps-place-p #:mode-line-extra #:mode-comment-syntax #:mode-block-comment-syntax
            #:mode-comment-style
-           #:mode-indent-lines
+           #:mode-indent-lines #:mode-code-blocks
            #:mode-info-p #:mode-info-name #:mode-info-parent #:mode-info-doc #:mode-info-lighter
            #:mode-info-keymap #:mode-info-modal-class #:mode-info-hooks #:mode-precedence #:shebang-interpreter
            #:names-mode-p #:mode-setting #:mode-value #:buffer-setting))

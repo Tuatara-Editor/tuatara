@@ -1356,10 +1356,11 @@ window once, making nothing."
 window's text rows and its mode line, the selected window's in :mode-line and
 the others' in :mode-line-inactive, a divider between windows side by side,
 the bottom panel (echo area, or the minibuffer with its candidates, or the key
-hints), and the cursor. Nothing here waits for a large file's lines to be
-counted: what needs them shows without them meanwhile. While recorded keys
-play, only the candidates of a question are brought up to date: nothing is
-drawn. While a window shows a secret buffer (FRAME-SECRET-P), a failure in
+hints), and the cursor; every window again when laying one out changed what
+another was shown in place of its text (*REPLACEMENTS-GENERATION*). Nothing
+here waits for a large file's lines to be counted: what needs them shows
+without them meanwhile. While recorded keys play, only the candidates of a
+question are brought up to date: nothing is drawn. While a window shows a secret buffer (FRAME-SECRET-P), a failure in
 drawing is reported without its text."
   ;; what fails while a secret buffer is shown is reported without its text
   (let ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* (frame-secret-p editor))))
@@ -1375,8 +1376,15 @@ drawing is reported without its text."
              (screen (make-array tree-rows :initial-element '()))
              (width (frame-width frame))
              (*frame-images* '()))
-        (dolist (window (editor-windows editor))
-          (window-pieces editor window (eq window selected) screen))
+        (let ((generation tuatara.display:*replacements-generation*))
+          (dolist (window (editor-windows editor))
+            (window-pieces editor window (eq window selected) screen))
+          ;; a window laid out later changed what one before it was shown in place of its text
+          (unless (eql generation tuatara.display:*replacements-generation*)
+            (fill screen '())
+            (setf *frame-images* '())
+            (dolist (window (editor-windows editor))
+              (window-pieces editor window (eq window selected) screen))))
         (let ((boxes (popup-boxes editor tree-rows minibuffer-row))
               (kept (kept-screen-rows frontend tree-rows)))
           (tuatara.frontend:frontend-begin-frame frontend)

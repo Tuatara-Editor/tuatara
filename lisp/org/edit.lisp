@@ -939,14 +939,15 @@ does not repeat."
 
 (defun org-move-asked ()
   "Ask for the day to move one time of the repeating entry point is under to,
-its time too if it changes (READ-ORG-DATE), and move it (ORG-MOVE-OCCURRENCE).
+its time too if it changes (ORG-ASK-DATE), and move it (ORG-MOVE-OCCURRENCE).
 Refused when the headline is gone once the date is given."
   (with-org-structure (parse buffer tree text position)
     (let ((headline (org-current-headline tree position)))
       (if (null headline)
           (message "Not in a subtree")
           (multiple-value-bind (ts parse headline position)
-              (org-ask-about-headline parse headline (lambda () (read-org-date "Move this time to: "))
+              (org-ask-about-headline parse headline
+                                      (lambda () (org-ask-date "Move this time to: " #'identity :repeat nil))
                                       "The headline is no longer there: nothing moved"
                                       :skip (lambda (ts) (not (org-ts-p ts))))
             (if (org-ts-p ts)

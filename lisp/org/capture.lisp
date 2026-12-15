@@ -182,14 +182,23 @@ is."
     (:olp (format nil "under ~a" (org-olp-text target)))
     (t (format nil "~s" target))))
 
+(defvar *org-capture-repeat* nil
+  "While a template is filled in (ORG-CAPTURE-FILL), a cons: the function
+that opens the repeat menu asked for at a %^t or %^T (ORG-ASK-DATE's
+second value with LATER), and where in the text the date goes; NIL in it
+till one is asked for.")
+
 (defun org-capture-fill (template &key link selection target-buffer day)
   "TEMPLATE with its %-escapes filled in (*ORG-CAPTURE-ESCAPES* lists them),
-asking for what it asks, in order, as three values: the text, where %? is
-in it (its end when it has none), and whether it filled in a date (%t, %T,
-%^t or %^T). LINK is (LINK LABEL) for %a, SELECTION the text for %i,
+asking for what it asks, in order, as four values: the text, where %? is
+in it (its end when it has none), whether it filled in a date (%t, %T,
+%^t or %^T), and when the repeat menu was asked for at a %^t or %^T, a
+cons of the function opening it on a buffer and a place, and where in the
+text the date goes. LINK is (LINK LABEL) for %a, SELECTION the text for %i,
 TARGET-BUFFER the file whose tags %^g offers first, DAY a day number that %t
 and %T give instead of today."
-  (let ((now (org-now)) (point nil) (dated nil) (i 0) (n (length template)))
+  (let ((now (org-now)) (point nil) (dated nil) (i 0) (n (length template))
+        (*org-capture-repeat* (cons nil nil)))
     (values
      (with-output-to-string (out)
        (loop while (< i n)
@@ -201,12 +210,14 @@ and %T give instead of today."
                       (when (find letter "tT") (setf dated t))
                       (multiple-value-bind (text after)
                           (org-capture-escape template (1+ i) now link selection target-buffer day)
-                        (if (eq text :point)
-                            (setf point (file-position out))
-                            (write-string text out))
+                        (case text
+                          (:point (setf point (file-position out)))
+                          (:repeat (setf (cdr *org-capture-repeat*) (file-position out)))
+                          (t (write-string text out)))
                         (setf i after))))))
      point
-     dated)))
+     dated
+     (and (car *org-capture-repeat*) *org-capture-repeat*))))
 
 (defun org-capture-escape (template at now link selection target-buffer day)
   "What the %-escape of TEMPLATE whose letter is at AT is filled in with, and
@@ -233,10 +244,13 @@ capture; LINK, SELECTION, TARGET-BUFFER and DAY are as ORG-CAPTURE-FILL has them
 (defun org-capture-question (template at target-buffer)
   "What a %^ escape of TEMPLATE, the rest of it beginning at AT, is filled in
 with, asked for, and the index after it, as two values: for %^g tags, those used
-in TARGET-BUFFER and the agenda offered. For %^t and %^T a date, asked as
-\\[org-time-stamp] asks it, again till one is read, written as an active
-timestamp, several days chosen in the calendar one after another. For %^{Prompt}
-an answer. For %^{Prompt|one|two} one of those."
+in TARGET-BUFFER and the agenda offered. For %^t and %^T a day, then its time
+\(nothing for the day alone), asked as \\[org-time-stamp] asks them (ORG-ASK-DATE), a
+repeat in words taken too, again till a day is read, written as an active
+timestamp, several days chosen in the calendar one after another; :REPEAT
+when the repeat menu is asked for, to be opened on the capture buffer
+\(*ORG-CAPTURE-REPEAT*), which writes the date there. For %^{Prompt} an
+answer. For %^{Prompt|one|two} one of those."
   (let ((letter (and (< at (length template)) (char template at)))
         (close (position #\} template :start at)))
     (cond ((eql letter #\g)
@@ -244,10 +258,22 @@ an answer. For %^{Prompt|one|two} one of those."
              (values (if tags (format nil ":~{~a~^:~}:" tags) "") (1+ at))))
           ((member letter '(#\t #\T))
            ;; asked again till a date is given: an entry planned with none would be missing from the agenda
-           (let ((date (loop for prompt = "When: " then "No date read, when: "
-                             for date = (read-org-date prompt :repeating t :several t)
-                             when date return date)))
-             (values (if (org-ts-p date) (org-ts-text date) date) (1+ at))))
+           (let* ((pending *org-capture-repeat*)
+                  (deferred nil)
+                  (then (lambda (date)
+                          (let ((text (if (org-ts-p date) (org-ts-text date) date)))
+                            ;; from the repeat menu, once the capture buffer is shown: written at its place
+                            (if deferred
+                                (when text
+                                  (tuatara.buffer:buffer-insert (current-buffer) (point) text))
+                                text))))
+                  (text (loop for prompt = "When: " then "No date read, when: "
+                              do (multiple-value-bind (text open)
+                                     (org-ask-date prompt then :several t :later t
+                                                               :repeat (if (and pending (null (car pending))) t :words))
+                                   (cond (open (setf (car pending) open deferred t) (return :repeat))
+                                         (text (return text)))))))
+             (values text (1+ at))))
           ((and (eql letter #\{) close)
            (destructuring-bind (&optional prompt &rest choices)
                (uiop:split-string (subseq template (1+ at) close) :separator "|")
@@ -393,7 +419,7 @@ the capture is for that day (ORG-CAPTURE-ON-DAY)."
                              (search "%^g" (capture-template-text template))
                              (ignoring-errors-reported ("reading ~a to capture into" (second target))
                                (org-capture-target-buffer target)))))
-    (multiple-value-bind (text point dated)
+    (multiple-value-bind (text point dated repeat)
         (org-capture-fill (capture-template-text template) :link (and (first link) link)
                                                            :selection (org-capture-selection origin)
                                                            :target-buffer target-buffer
@@ -417,7 +443,11 @@ elsewhere, \\[org-capture-kill] throws it away: ~a, ~a"
         (pop-to-buffer buffer)
         (setf (tuatara.buffer:buffer-point buffer)
               (tuatara.text:string-octet-length (subseq text 0 (or point (length text)))))
-        (set-modal-state :insert buffer)))))
+        (set-modal-state :insert buffer)
+        (when repeat
+          (funcall (car repeat) buffer
+                   (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
+                                             (tuatara.text:string-octet-length (subseq text 0 (cdr repeat))))))))))
 
 (defun org-capture-chosen (&optional day)
   "Capture with the template whose key is pressed next, from the current

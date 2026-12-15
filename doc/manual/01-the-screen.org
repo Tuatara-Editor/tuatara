@@ -548,6 +548,14 @@ a row is written once with a count, as in =Saved [3 times]=. The buffer is
 read-only, and it holds the last 1000 lines. Messages said while a password or
 other secret was at hand are shown but not kept.
 
+Only the keys Tuatara writes into a message are coloured as keys. A file's
+name in a message shows every character it has: U+FDD0 and U+FDD1, which
+Tuatara uses within its own text to mark where a key begins and ends, show as
+=<FDD0>= and =<FDD1>=. Help made from what a file or a language server says,
+such as ~C-u C-x =~ on such a character, shows them the same way, as does the
+health report (~M-x check-health~) for a directory's name or an error in the
+init file.
+
 ~C-h e~ opens the log across the bottom of the frame, 30% of the height,
 with the cursor in it. It is a read-only buffer, so ~q~ closes it. The log
 is the place to look when a message went by too fast.
@@ -635,9 +643,12 @@ takes one key. A password is typed with stars shown, and is never kept.
 A prompt is kept short: the thing asked about and the keys that answer it, as
 in =Trust ~/repo? (y, l or n)=. What each answer does, warnings and anything
 longer show in a window at the bottom of the frame, called =*Question*=, while
-the question waits. The window goes when the question ends, whether you
-answer it, give it up with ~C-g~ or an error ends it. The questions of
-packages show their details the same way.
+the question waits. The keys it names are the ones bound now, coloured as
+keys are in help, and a file's name in it shows every character it has.
+What it says can change as you type: a reason the last answer was refused
+goes once you type something. The window goes when the question ends,
+whether you answer it, give it up with ~C-g~ or an error ends it. The
+questions of packages show their details the same way.
 
 A question that offers a text to start with selects it, so that typing
 replaces it and ~RET~ takes it.

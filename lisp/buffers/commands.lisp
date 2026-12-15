@@ -369,12 +369,13 @@ save to), every change then written to its auto-saved copy."
           (if (ask-list-question (yes-or-no-p*)
                 (list-question "Save" "changed buffer" changed
                                :name-of #'tuatara.buffer:buffer-name
-                               :details (format nil "Before ~a: ~a~@[~%~%~a~]~%~%y    saves them~%~
-                                                     n    leaves them; ~a takes the changes back~%C-g  stays"
-                                                going (names-shown changed :name-of #'tuatara.buffer:buffer-name
-                                                                           :separator :words)
-                                                (and lost (lost-changes-count-words lost))
-                                                (substitute-command-keys "\\[recover-file]"))))
+                               :details (list (format nil "Before ~a: ~a~@[~%~%~a~]~%~%y    saves them~%~
+                                                           n    leaves them; "
+                                                      going (names-shown changed :name-of #'tuatara.buffer:buffer-name
+                                                                                 :separator :words)
+                                                      (and lost (lost-changes-count-words lost)))
+                                              (cons (substitute-command-keys "\\[recover-file]") :help-key-binding)
+                                              (format nil " takes the changes back~%C-g  stays"))))
               (progn (save-buffers-saying (remove-if-not #'tuatara.buffer:buffer-file changed) nil)
                      ;; the saves end before the editor does, never cut short by its exit
                      (if (not (wait-for-saving (running-jobs)))

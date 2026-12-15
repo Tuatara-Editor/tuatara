@@ -274,8 +274,8 @@ calendar."
                            :width 100
                            :height 24)
                (values (session-text editor) f editor))))
-      ;; S-<right> twice: two days on, written at the prompt
-      (multiple-value-bind (text f editor) (scheduled "S-<right> S-<right> RET")
+      ;; S-<right> twice: two days on, written at the prompt; RET at the time question leaves the day alone
+      (multiple-value-bind (text f editor) (scheduled "S-<right> S-<right> RET RET")
         (true (search "SCHEDULED: <2026-10-05 Mon>" text))
         ;; the calendar was shown while it asked, and goes with the question
         (true (tuatara.frontend.fake:fake-frame-showing f "October 2026"))
@@ -297,17 +297,17 @@ calendar."
             (false (with-face (aref spans row) :cursor-inactive)))))
       ;; a time typed stays; a week, a month and a year on
       (true (search "SCHEDULED: <2026-10-10 Sat 14:00>" (scheduled "1 4 : 0 0 S-<down> RET")))
-      (true (search "SCHEDULED: <2026-11-03 Tue>" (scheduled "M-S-<right> RET")))
-      (true (search "SCHEDULED: <2027-10-03 Sun>" (scheduled "M-S-<down> RET")))
+      (true (search "SCHEDULED: <2026-11-03 Tue>" (scheduled "M-S-<right> RET RET")))
+      (true (search "SCHEDULED: <2027-10-03 Sun>" (scheduled "M-S-<down> RET RET")))
       ;; what is typed moves the calendar, and the keys go on from there
-      (true (search "SCHEDULED: <2026-10-10 Sat>" (scheduled "f r i S-<right> RET")))
+      (true (search "SCHEDULED: <2026-10-10 Sat>" (scheduled "f r i S-<right> RET RET")))
       ;; C-. back to today
-      (true (search "SCHEDULED: <2026-10-03 Sat>" (scheduled "S-<right> C-. RET")))
+      (true (search "SCHEDULED: <2026-10-03 Sat>" (scheduled "S-<right> C-. RET RET")))
       ;; read as every date asked for is read
       (true (search "SCHEDULED: <2026-10-04 Sun 15:00>" (scheduled "t o m o r r o w SPC 3 p m RET")))
       ;; off: no calendar
       (let ((tuatara-user:*org-read-date-popup-calendar* nil))
-        (multiple-value-bind (text f) (scheduled "+ 2 d RET")
+        (multiple-value-bind (text f) (scheduled "+ 2 d RET RET")
           (true (search "SCHEDULED: <2026-10-05 Mon>" text))
           (false (tuatara.frontend.fake:fake-frame-showing f "October 2026")))))))
 
@@ -318,21 +318,21 @@ calendar."
              (multiple-value-bind (f editor)
                  (run-keys (format nil "M-x o r g - m o d e RET ~a ~a" command keys) :text text :width 120 :height 24)
                (values (session-text editor) f editor))))
-      ;; the calendar's keys choose the day, RET writes it at the prompt, RET there takes it
+      ;; the calendar's keys choose the day, RET takes it, RET at the time question leaves the day alone
       (multiple-value-bind (text f editor) (asked "l l RET RET")
         (true (search "SCHEDULED: <2026-10-05 Mon>" text) "~a" text)
         (true (tuatara.frontend.fake:fake-frame-showing f "Schedule: 2026-10-05 Mon"))
         (true (tuatara.frontend.fake:fake-frame-showing f "h j k l move, m marks"))
         (is = 1 (length (tuatara.command:editor-windows editor))))
-      ;; a week on, and a time added at the prompt
+      ;; a week on, and a time given at the time question
       (true (search "SCHEDULED: <2026-10-10 Sat 14:00>" (asked "j RET SPC 1 4 : 0 0 RET")))
       ;; one day where the question takes one: the mark moves to the day marked last
       (true (search "SCHEDULED: <2026-10-04 Sun>" (asked "m l m RET RET")))
       ;; any other key begins the date at the prompt, the calendar's keys typed as text after it
-      (true (search "SCHEDULED: <2026-10-09 Fri>" (asked "f r i RET")))
-      (true (search "SCHEDULED: <2026-10-05 Mon>" (asked "+ 2 d RET")))
+      (true (search "SCHEDULED: <2026-10-09 Fri>" (asked "f r i RET RET")))
+      (true (search "SCHEDULED: <2026-10-05 Mon>" (asked "+ 2 d RET RET")))
       ;; several days where the question takes several: runs as ranges, the others a timestamp
-      ;; each, the time written after the last day given to all
+      ;; each, the one time asked given to all
       (let ((text (asked "m l m l l m l m j m RET SPC 1 4 : 0 0 - 1 5 : 0 0 RET" "C-c ." "Meeting")))
         (true (search (concatenate 'string "<2026-10-03 Sat 14:00-15:00>--<2026-10-04 Sun 14:00-15:00> "
                                    "<2026-10-06 Tue 14:00-15:00>--<2026-10-07 Wed 14:00-15:00> "
@@ -344,7 +344,10 @@ calendar."
         (true (search "<2026-10-03 Sat 09:00-10:00> <2026-10-05 Mon 09:00-10:00>--<2026-10-06 Tue 09:00-10:00>Meeting" text)
               "~a" text))
       ;; timestamps written out side by side, as a note has them, are several days too
-      (let ((text (asked "m l l m RET C-u < 2 0 2 6 - 1 0 - 0 3 SPC S a t SPC 0 9 : 0 0 - 1 0 : 0 0 > SPC < 2 0 2 6 - 1 0 - 0 5 SPC M o n SPC 0 9 : 0 0 - 1 0 : 0 0 > - - < 2 0 2 6 - 1 0 - 0 6 SPC T u e SPC 0 9 : 0 0 - 1 0 : 0 0 > RET" "C-c ." "Meeting")))
+      (let ((text (asked (format nil "~a RET" (typed-keys (concatenate 'string "<2026-10-03 Sat 09:00-10:00> "
+                                                                       "<2026-10-05 Mon 09:00-10:00>--"
+                                                                       "<2026-10-06 Tue 09:00-10:00>")))
+                         "C-c ." "Meeting")))
         (true (search "<2026-10-03 Sat 09:00-10:00> <2026-10-05 Mon 09:00-10:00>--<2026-10-06 Tue 09:00-10:00>Meeting" text)
               "~a" text))
       ;; u takes a mark off

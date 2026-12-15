@@ -11,19 +11,56 @@ shows nothing and calls FUNCTION.")
     (declare (ignore details))
     (funcall function)))
 
+(defvar *question-details-refresh* nil
+  "While details given as a function are shown beside a question
+\(CALL-WITH-QUESTION-DETAILS): a function of the text typed that shows them
+again when they have changed; NIL otherwise.")
+
+(defun refresh-question-details (typed)
+  "Show the details beside the question asked now again when, given as a
+function, they give others for TYPED, the text typed so far. Called before
+each drawing of a typed question. Complexity: O(1) and nothing made while
+they stay the same."
+  (when *question-details-refresh*
+    (funcall *question-details-refresh* typed)))
+
 (defun call-with-question-details (details function)
   "Call FUNCTION, which asks a question at a short prompt, with DETAILS, the
 words a prompt has no room for: what its answers do, warnings, anything
 longer. DETAILS is a string or a list of pieces as PIECES-TEXT takes them,
-such as (\"Warning\" . :warning). They are shown in a window at the bottom
-of the frame, as tall as they need up to half of it, while the question is
-asked, and go when it ends, however it ends: answered, given up with
-\\`C-g', an error, the frame closed. With no DETAILS, or no editor running,
-FUNCTION alone. Every question function takes them as :DETAILS and calls this.
-FUNCTION's values."
+such as (\"Warning\" . :warning); a key is shown as a key in a piece of its
+own, (KEY . :help-key-binding). Their text is shown as it is: marks of keys
+in it (SUBSTITUTE-COMMAND-KEYS with :MARKS) are never read, so a name from a
+file shows every character it has. DETAILS may also be a function of the text typed so far giving those: they are shown
+again whenever it gives others (not EQ to the last), so that what is said
+can change as the answer is typed, a reason for a refusal gone once
+something is typed. It is called before each drawing and should be quick,
+giving the same object while nothing changes. They are shown in a window at
+the bottom of the frame, as tall as they need up to half of it, while the
+question is asked, and go when it ends, however it ends: answered, given up
+with \\`C-g', an error, the frame closed. With no DETAILS, or no editor
+running, FUNCTION alone. Every question function takes them as :DETAILS and
+calls this. FUNCTION's values."
   (if (and details *editor*)
       (host-call-with-details tuatara.runtime:*host* details function)
-      (funcall function)))
+      ;; the details of a question this one is asked inside are not this one's
+      (let ((*question-details-refresh* nil))
+        (funcall function))))
+
+(defun details-lines (&rest parts)
+  "PARTS, each details as CALL-WITH-QUESTION-DETAILS takes them (a string or
+a list of pieces) or NIL, one after another, each part from a new line: one
+string when every part is a string, else one list of pieces; NIL when every
+part is NIL. Complexity: O(pieces)."
+  (let ((given (remove nil parts)))
+    (if (every #'stringp given)
+        (and given (format nil "~{~a~^~%~}" given))
+        (let ((pieces '()))
+          (dolist (part given)
+            (when pieces (push (string #\Newline) pieces))
+            (dolist (piece (if (listp part) part (list part)))
+              (push piece pieces)))
+          (nreverse pieces)))))
 
 (defmacro asking-with-details ((details) &body body)
   "Run BODY, which asks a question, with DETAILS shown beside it
@@ -176,10 +213,16 @@ start to the end. True when there was such text."
       (replace-minibuffer-text (min start length) length "")
       t)))
 
+(defvar *question-last-command* nil
+  "While a question is asked: the command its last key ran
+\(HANDLE-MINIBUFFER-KEY); NIL before any, and after a key typed into the
+answer or bound to nothing.")
+
 (defun handle-minibuffer-key (editor key)
   "Act on KEY, typed while EDITOR's minibuffer reads. A key that begins a
 sequence is kept for the next; the command a sequence is bound to (the
-question's own keys first) runs; a character bound to nothing is typed into
+question's own keys first) runs, KEY its EDITOR-THIS-KEY meanwhile, and is
+kept as *QUESTION-LAST-COMMAND*; a character bound to nothing is typed into
 the answer. The text offered stops being selected after any key but those
 that end the question. A mark of what a deletion deletes goes with any key
 but the command that set it (MARK-MINIBUFFER-DELETION). An error in the
@@ -193,8 +236,14 @@ on; \\`C-g' still ends it."
            (let ((command (find-command binding))
                  (marked *minibuffer-deletion-mark*))
              (if command
-                 (call-in-question binding command)
-                 (message "No command ~a" binding))
+                 ;; the command finds the key that ran it, as a command outside a question does
+                 (let ((outer (editor-this-key editor)))
+                   (setf (editor-this-key editor) key)
+                   (unwind-protect (call-in-question binding command)
+                     (setf (editor-this-key editor) outer
+                           *question-last-command* binding)))
+                 (progn (setf *question-last-command* nil)
+                        (message "No command ~a" binding)))
              (unless (member binding '(minibuffer-finish minibuffer-submit-input minibuffer-cancel))
                (setf *minibuffer-initial-selected* nil))
              ;; a mark the command set stays for the next key
@@ -204,11 +253,13 @@ on; \\`C-g' still ends it."
                 (characterp (tuatara.frontend:key-base key))
                 (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key)))
            (drop-offered-text)
-           (setf *minibuffer-deletion-mark* nil)
+           (setf *minibuffer-deletion-mark* nil
+                 *question-last-command* nil)
            (let ((typed (string (tuatara.frontend:key-base key))))
              (minibuffer-insert typed)
              (when *minibuffer-hidden* (wipe-string typed))))
-          (t (setf (editor-pending editor) '())))))
+          (t (setf (editor-pending editor) '()
+                   *question-last-command* nil)))))
 
 (defun call-in-question (what function &rest arguments)
   "Call FUNCTION with ARGUMENTS for WHAT, a name for messages, while a
@@ -353,6 +404,7 @@ CHANGED called once with it there."
         (working nil)
         (*minibuffer-initial-selected* (and select-initial (plusp (length initial))))
         (*minibuffer-deletion-mark* nil)
+        (*question-last-command* nil)
         (*minibuffer-question-keymap* keymap)
         (*minibuffer-history* (and history (list history -1 nil))))
     (when (editor-minibuffer-active editor) (refuse "The minibuffer is already in use."))
@@ -389,6 +441,7 @@ CHANGED called once with it there."
                                   (editor-minibuffer-count editor) count)
                             (when prompt
                               (setf (editor-minibuffer-prompt editor) (values (escape-controls prompt))))))
+                        (refresh-question-details (editor-minibuffer-text editor))
                         (redisplay-or-say editor)
                         (let* ((completion (editor-completion editor))
                                (source (and completion (completion-source completion))))
@@ -522,10 +575,8 @@ simply waits."
       (return-from wait-while-interruptibly t))
     (flet ((running-p (seconds) (funcall running-p seconds))
            (show ()
-             (let ((text (format nil "~a ~a" (if (functionp message) (funcall message) message)
-                                 (substitute-command-keys (if stop
-                                                              "(\\`C-g' stops it)"
-                                                              "(\\`C-g' stops waiting)") :marks t))))
+             (let ((text (format-with-keys nil (if stop "~a (\\`C-g' stops it)" "~a (\\`C-g' stops waiting)")
+                                           (if (functionp message) (funcall message) message))))
                (setf next (tuatara.runtime:deadline-in 1/5))
                (unless (equal text shown)
                  (setf shown text)

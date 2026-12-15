@@ -38,6 +38,7 @@ background, colouring and moving by syntax.")
            #:map-query-matches #:query-non-local #:disable-query-pattern #:query-starts #:query-source
            ;; syntax trees of buffers, and their colours
            #:syntax #:syntax-p #:syntax-buffer #:buffer-syntax #:parse-state #:attach-syntax #:detach-syntax
+           #:with-text-syntax
            #:syntax-tree #:syntax-grammar
            #:syntax-rope #:syntax-broken #:parse-memory-limit #:parse-time-limit #:host-say-syntax-fault
            #:host-say-syntax-slow #:*syntax-time-limit* #:*syntax-time-per-megabyte* #:*syntax-memory-limit*

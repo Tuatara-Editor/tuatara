@@ -584,7 +584,7 @@ core's own host, nothing.")
   "The words naming the keys that repeat COMMAND by themselves right after it
 \(DEFINE-REPEAT-KEYS), or NIL when none do."
   (let ((entry (gethash command *repeat-maps*)))
-    (and entry (format nil "Repeat with ~{~a~^, ~}" (mapcar #'mark-key (cdr entry))))))
+    (and entry (format-with-keys nil "Repeat with ~{~a~^, ~}" (mapcar #'mark-key (cdr entry))))))
 
 (defun capture-backtrace (&key stop)
   "The calls under way now, innermost first, as a list of strings, as

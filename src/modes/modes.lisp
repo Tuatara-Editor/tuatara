@@ -267,16 +267,30 @@ then what begins and what ends a comment that has an end
         (multiple-value-bind (opener closer) (mode-block-comment-syntax mode)
           (values nil nil opener closer)))))
 
-(defgeneric mode-indent-lines (mode buffer start end &optional blank-lines)
-  (:documentation "How MODE indents the lines of BUFFER from the one holding octet START to the
-one holding END: a list of (LINE-START . COLUMN), in order, for each line whose
+(defgeneric mode-indent-lines (mode text syntax start end &optional blank-lines)
+  (:documentation "How MODE indents the lines of TEXT, a rope, from the one holding octet START
+to the one holding END, SYNTAX being TEXT's syntax tree (a TUATARA.SYNTAX:SYNTAX)
+or NIL: a list of (LINE-START . COLUMN), in order, for each line whose
 indentation should become COLUMN, positions as the text is now and each column
 worked out as if the lines before it were already indented; lines left out
 stay as they are, blank ones among them unless BLANK-LINES. :NONE when MODE
 has no rules for indenting.")
-  (:method (mode buffer start end &optional blank-lines)
-    (declare (ignore mode buffer start end blank-lines))
+  (:method (mode text syntax start end &optional blank-lines)
+    (declare (ignore mode text syntax start end blank-lines))
     :none))
+
+(defgeneric mode-code-blocks (mode buffer start end &optional wait)
+  (:documentation "The stretches of BUFFER, in MODE, holding code in a language of its own (a
+note's source blocks) that reach the lines from the one holding octet START to
+the one holding END: a list in order of (FROM TO CODE-MODE), the code's lines
+beginning at octet FROM and ending before octet TO, where the line after the
+last begins, CODE-MODE the name of the major mode that edits the language.
+Code in a language no mode edits is left out. NIL, as for most modes, when
+there is none. With WAIT, a reading of BUFFER that is behind its text is
+waited for; without, what it has not read yet is left out.")
+  (:method (mode buffer start end &optional wait)
+    (declare (ignore mode buffer start end wait))
+    nil))
 
 (defgeneric mode-line-extra (mode buffer)
   (:documentation "Extra text MODE shows in the mode line for BUFFER (the CSV column at point,

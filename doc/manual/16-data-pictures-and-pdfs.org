@@ -134,6 +134,30 @@ number, and columns are offered by number. Press it again to make the first
 line the header once more. If none of your files has a header, set
 =*csv-header*= to =nil=.
 
+*** Columns lined up
+
+~M-x csv-column-mode~ shows the fields in columns, as =column -s, -t= would
+print the file. After each field come blanks up to where the next column
+begins. The separator stays at the start of those blanks; a tab or a space
+is shown as blanks alone. The mode line says =Columns= while it is on.
+
+The file itself is not changed. The blanks are only on the screen, so the
+cursor, search and editing work on the text as it is written. The cursor
+moves from the separator to the first letter of the next field in one step.
+
+A column is as wide as the widest field seen in it since you turned the mode
+on, the header too while ~C-x / L~ keeps it at the top. Columns grow as you
+scroll and meet wider fields, and never narrow, so they stand still while you
+read. Turn the mode off and on again, or revert the file, and they are
+measured afresh. A field wider than =*csv-column-limit*= columns, 40 unless
+set, is cut short with =…= standing for the rest; with the cursor in that
+rest, the cursor stands on the =…=. Two windows on the same file, and the
+lines a filter leaves (~C-x / h~), are set in the same columns.
+
+Only the lines on the screen are read, so a file of many gigabytes opens and
+scrolls as quickly as a small one. To line up every CSV and TSV file, set
+=*global-csv-column-mode*= to =t= in your init file.
+
 #+begin_try Try it, with a club's members
 1. Press ~C-x C-f~, type =~/members.csv= and press ~RET~. Press ~i~ and type
    the five lines of figure 16.1, each ended with ~RET~. Press ~C-g~ and save
@@ -149,13 +173,17 @@ line the header once more. If none of your files has a header, set
 6. Press ~C-x / t~. The echo area says the first line is a record like the
    rest, and the mode line shows =col 2= with no name. Press ~C-x / t~ again
    to make it the header.
+7. Press ~M-x~, type =csv-column-mode= and press ~RET~. The towns now start
+   in one column, and the mode line says =Columns=. Press ~l~ along the first
+   line: the cursor jumps from each comma to the next field. Run the command
+   again to see the file as written.
 #+end_try
 
 *** Commands, settings and faces for tables
 
-#+table: commands csv-mode tsv-mode csv-define-separator list-toggle-header list-toggle-header-lock
+#+table: commands csv-mode tsv-mode csv-define-separator list-toggle-header list-toggle-header-lock csv-column-mode global-csv-column-mode
 
-#+table: settings *csv-separator* *csv-header* *list-header-lock*
+#+table: settings *csv-separator* *csv-header* *list-header-lock* *global-csv-column-mode* *csv-column-modes* *csv-column-limit*
 
 #+table: faces :csv-column-0 :csv-column-1 :csv-column-2 :csv-column-3 :csv-column-4 :csv-column-5 :csv-column-6 :csv-column-7 :csv-separator
 
@@ -188,6 +216,14 @@ taken off before the pattern is tried, so you never have to type them.
 
 ~C-x / h~ is the opposite. It hides the records that match and shows the rest.
 Use it to get things out of the way, such as the cancelled orders.
+
+When the records to hide have nothing in common, select them and press
+~C-x / H~. It hides the records the selection takes, or those of every cursor
+or the rows of a rectangle, and with nothing selected the record at point. A
+record whose quoted field runs over several lines is hidden whole. ~C-u C-x / H~
+keeps only those records instead. They stay hidden as you add or delete
+records before, between or after them. Reading the file again or sorting it
+takes this filter away, and a message says so.
 
 While a filter is on, the mode line says by what the table is filtered and how
 many records are left, as in =Filtered by kiwi: 12 of 1,000 records=. A second
@@ -232,7 +268,7 @@ words, apart by spaces.
    other three are shown. Press ~C-x / r~ again.
 #+end_try
 
-#+table: commands log-mode search-filter-show-records search-filter-hide-records search-filter-regex search-filter-list search-filter-remove search-filter-remove-all list-keep-records list-delete-records
+#+table: commands log-mode search-filter-show-records search-filter-hide-records selected-filter-hide-records search-filter-regex search-filter-list search-filter-remove search-filter-remove-all list-keep-records list-delete-records
 
 #+table: settings *line-record-modes*
 

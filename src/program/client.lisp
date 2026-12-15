@@ -348,11 +348,11 @@ in."
 
 (defun window-lines (lines width)
   "LINES as rows of a window WIDTH columns wide: each line filled at its
-spaces into rows no wider than WIDTH (a word wider than that cut), an empty
-line kept as an empty row."
+spaces (a run of them kept) into rows no wider than WIDTH (a word wider than
+that cut), an empty line kept as an empty row."
   (loop for line in lines
-        for words = (uiop:split-string line :separator " ")
-        append (or (tuatara.display:fill-words (remove "" words :test #'string=) (max 10 width) :cut t)
+        append (or (tuatara.display:fill-words (uiop:split-string line :separator " ") (max 10 width)
+                                          :cut t :keep-spaces t)
                    (list ""))))
 
 (defun show-words (frontend lines)

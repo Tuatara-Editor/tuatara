@@ -708,7 +708,7 @@ switches it off.
 The commands and what they show, with the keys they have, are in the table
 below. Some of them are shown in other chapters. Here they are together.
 
-#+table: commands current-line-mode current-column-mode colour-codes-mode soft-wrap-mode display-fill-column-mode centred-text-mode invisible-characters-mode text-direction-mode inline-pictures-mode global-current-line-mode global-soft-wrap-mode global-display-fill-column-mode global-centred-text-mode global-current-column-mode global-colour-codes-mode global-invisible-characters-mode global-text-direction-mode global-inline-pictures-mode
+#+table: commands current-line-mode current-column-mode colour-codes-mode soft-wrap-mode display-fill-column-mode centred-text-mode invisible-characters-mode text-direction-mode inline-pictures-mode csv-column-mode global-current-line-mode global-soft-wrap-mode global-display-fill-column-mode global-centred-text-mode global-current-column-mode global-colour-codes-mode global-invisible-characters-mode global-text-direction-mode global-inline-pictures-mode global-csv-column-mode
 
 Text that is written from right to left, such as Hebrew and Arabic, is
 shown in the order it is read. Arabic, Persian and Urdu letters join as they
@@ -775,8 +775,11 @@ The pairs, each with what it shows:
   pictures an Org note links to among its lines, as chapter 14 describes.
   Off unless set, and never in a file opened safely:
   =(setf *inline-pictures-modes* '((org-mode . t)))=.
+- =*global-csv-column-mode*= and =*csv-column-modes*= line up the fields of
+  CSV and TSV files in columns, as chapter 16 describes. Off unless set:
+  =(setf *csv-column-modes* '((tsv-mode . t)))= lines up TSV files only.
 
-#+table: settings *global-current-line-mode* *current-line-modes* *global-soft-wrap-mode* *soft-wrap-modes* *soft-wrap-at-fill-column* *global-display-fill-column-mode* *display-fill-column-modes* *global-centred-text-mode* *centred-text-modes* *centred-text-width* *global-current-column-mode* *current-column-modes* *global-colour-codes-mode* *colour-codes-modes* *global-invisible-characters-mode* *invisible-characters-modes* *global-text-direction-mode* *text-direction-modes* *global-inline-pictures-mode* *inline-pictures-modes*
+#+table: settings *global-current-line-mode* *current-line-modes* *global-soft-wrap-mode* *soft-wrap-modes* *soft-wrap-at-fill-column* *global-display-fill-column-mode* *display-fill-column-modes* *global-centred-text-mode* *centred-text-modes* *centred-text-width* *global-current-column-mode* *current-column-modes* *global-colour-codes-mode* *colour-codes-modes* *global-invisible-characters-mode* *invisible-characters-modes* *global-text-direction-mode* *text-direction-modes* *global-inline-pictures-mode* *inline-pictures-modes* *global-csv-column-mode* *csv-column-modes*
 
 The faces paint the line, the column and the characters. The first three
 are the same colour unless you set them apart.

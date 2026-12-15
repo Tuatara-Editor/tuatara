@@ -105,10 +105,17 @@ none."
 with SPANS, each (START END FACE), over it."
   (lambda (window) (declare (ignore window)) (values text spans)))
 
-(defun add-replacements (buffer key function)
+(defvar *replacements-generation* 0
+  "A count a source of display replacements (ADD-REPLACEMENTS) moves on when
+what it gave for some text no longer holds though the text is as it was: a
+window laid out while it moved is laid out again.")
+
+(defun add-replacements (buffer key function &key when)
   "Have BUFFER's windows show what FUNCTION gives in place of parts of its
 text, beside what other sources show, until REMOVE-REPLACEMENTS is called
-with KEY.
+with KEY. With WHEN, a function of BUFFER, the source shows nothing while
+WHEN is false of it, and BUFFER's windows are laid out as if it were not
+there (a display toggle switched off).
 
 KEY names the source and is compared by EQL: a keyword such as :mode for the
 major mode's own or :hints for a language server's, or a fresh cons for a
@@ -117,12 +124,21 @@ source each question has of its own, as a replacement's preview.
 FUNCTION is called with BUFFER and a START and an END octet. It returns a
 list of (START END TEXT FACE), sorted by START, each shown as TEXT in FACE
 instead of the octets from START to END. Links are shown so, by their
-descriptions; START and END alike show text between two characters.
+descriptions; START and END alike show text between two characters. When what
+it gave before no longer holds, though the text is as it was (a CSV's columns
+widened by a record read later), it moves *REPLACEMENTS-GENERATION* on: the
+windows laid out meanwhile are laid out again.
 
 A source added again under its KEY takes the place of the one before."
   (let ((sources (remove key (tuatara.buffer:buffer-local buffer :display-replacements) :key #'car)))
     (setf (tuatara.buffer:buffer-local buffer :display-replacements)
-          (append sources (list (cons key function))))))
+          (append sources (list (list* key function when))))))
+
+(defun replacement-source-on-p (source buffer)
+  "True when SOURCE, (KEY FUNCTION . WHEN) as ADD-REPLACEMENTS keeps it, shows
+something in BUFFER now: it has no WHEN, or WHEN is true of BUFFER."
+  (let ((when (cddr source)))
+    (or (null when) (funcall when buffer))))
 
 (defun remove-replacements (buffer key)
   "Have BUFFER's windows no longer show what the source added as KEY gives
@@ -132,21 +148,27 @@ A source added again under its KEY takes the place of the one before."
 
 (defun buffer-replacements-p (buffer &optional key)
   "True when BUFFER's windows show something in place of parts of its text
-\(ADD-REPLACEMENTS), from the source KEY when given."
+\(ADD-REPLACEMENTS), from the source KEY when given: a source added with
+WHEN counts only while WHEN is true of BUFFER."
   (let ((sources (tuatara.buffer:buffer-local buffer :display-replacements)))
-    (and (if key (assoc key sources) sources) t)))
+    (if key
+        (let ((source (assoc key sources)))
+          (and source (replacement-source-on-p source buffer)))
+        (and (some (lambda (source) (replacement-source-on-p source buffer)) sources) t))))
 
 (defun buffer-replacements (buffer start end)
   "What BUFFER's windows show in place of its text from START below END, from
-every source ADD-REPLACEMENTS added, as one list of (START END TEXT FACE)
-sorted by START; not to be changed, a source's own list given as it is when
-there is one source alone."
+every source ADD-REPLACEMENTS added that shows something now, as one list of
+\(START END TEXT FACE) sorted by START; not to be changed, a source's own list
+given as it is when there is one source alone."
   (let ((sources (tuatara.buffer:buffer-local buffer :display-replacements)))
     (if (null (rest sources))
-        (and sources (funcall (cdr (first sources)) buffer start end))
+        (and sources (replacement-source-on-p (first sources) buffer)
+             (funcall (second (first sources)) buffer start end))
         (let ((all '()))
           (dolist (source sources all)
-            (setf all (merge 'list all (copy-list (funcall (cdr source) buffer start end)) #'< :key #'car)))))))
+            (when (replacement-source-on-p source buffer)
+              (setf all (merge 'list all (copy-list (funcall (second source) buffer start end)) #'< :key #'car))))))))
 
 (defun window-header-rows (window)
   "The rows at the top of WINDOW its buffer's header line takes: one while the
@@ -472,7 +494,8 @@ shown is laid out."
             :direction (text-direction-of buffer)
             :bidi (or (window-bidi window) (setf (window-bidi window) (make-bidi-cache)))
             :spares (and spares (window-spare-rows window))
-            :hidden (let ((*layout-probe* (and end t))) (window-hidden buffer start (window-width window) height end))
+            :hidden (let ((*layout-probe* (and end t)))
+                      (window-hidden buffer start (window-width window) height end wrap))
             :prefix (let ((function (tuatara.buffer:buffer-local buffer :line-prefix-function)))
                       (and function
                            (lambda (line-start continuation) (funcall function buffer line-start continuation))))
@@ -586,40 +609,67 @@ it is given. O(log n + WIDTH × HEIGHT) in the folds."
           until (and end (>= (car fold) end))
           collect fold)))
 
-(defun window-hidden (buffer start width height &optional end)
+(defun window-hidden (buffer start width height &optional end (wrap t))
   "What a window showing BUFFER from START, WIDTH by HEIGHT, does not show as
 it is, for LAYOUT's HIDDEN. It is BUFFER's folds and the lines search filters
 hide, as far as the window could reach (FOLDS-IN-REACH, HIDDEN-IN-REACH), and
 what it shows in place of its text (BUFFER-REPLACEMENTS, each (START
-END TEXT FACE)) from START on, as far as the window could reach or to END. The
-replacements are asked for each stretch shown between the folds alone, never
-the text they hide. One inside a fold is left out."
+END TEXT FACE)) from START on, as far as the window could reach or to END:
+8 x WIDTH x HEIGHT octets, and in a window that does not WRAP its lines, no
+further than the end of the HEIGHT-th line shown. The replacements are asked
+for each stretch shown between the folds alone, never the text they hide, and
+for all of them again when a source moved *REPLACEMENTS-GENERATION* on
+meanwhile. One inside a fold is left out. Complexity: O(log n) in the folds,
+and O(HEIGHT log n + WIDTH x HEIGHT) for the ends of the lines shown, looked
+for no further than the window could reach, besides what the sources take."
   (let* ((bounds (hidden-bounds buffer))
          (folds (and (tuatara.buffer:buffer-local buffer :folds) (folds-in-reach buffer start width height end)))
          (folds (if bounds (merge 'list folds (hidden-in-reach bounds start height) #'< :key #'car) folds))
          (replacing (buffer-replacements-p buffer)))
     (if (not replacing)
         folds
-        (let* ((budget (* 8 (max 1 width) (max 1 height)))
+        (let* ((rope (tuatara.buffer:buffer-text buffer))
+               (budget (* 8 (max 1 width) (max 1 height)))
+               ;; a window cutting its lines shows a row a line, one more for a fold's own
+               (lines (and (not wrap) (1+ (max 1 height))))
                (limit (or end (tuatara.buffer:buffer-size buffer)))
                ;; the stretches shown between the folds, as far as the window could reach:
-               ;; that many shown octets, never the text the folds and filters hide
+               ;; that many shown octets and lines, never the text the folds and filters hide
                (shown (let ((at start) (out '()))
-                        (dolist (fold folds)
-                          (when (>= at limit) (return))
-                          (when (> (cdr fold) at)
-                            (when (> (car fold) at)
-                              (let ((to (min (car fold) (+ at budget) limit)))
-                                (push (cons at to) out)
-                                (decf budget (- to at))
-                                (when (<= budget 0) (return))))
-                            (setf at (cdr fold))))
-                        (when (and (plusp budget) (< at limit))
-                          (push (cons at (min limit (+ at budget))) out))
+                        (block stretches
+                          (flet ((take (to)
+                                   (let ((to (min to (+ at budget))))
+                                     ;; line by line, as far as the lines left, never looking past TO
+                                     (when lines
+                                       (loop for line-end = (tuatara.text:rope-find-line-end rope :start at :end to)
+                                               then (tuatara.text:rope-find-line-end rope :start (1+ line-end) :end to)
+                                             while line-end
+                                             do (when (zerop (decf lines))
+                                                  (setf to (1+ line-end))
+                                                  (return))))
+                                     (push (cons at to) out)
+                                     (decf budget (- to at))
+                                     (when (or (<= budget 0) (eql lines 0))
+                                       (return-from stretches)))))
+                            (dolist (fold folds)
+                              (when (>= at limit) (return-from stretches))
+                              (when (> (cdr fold) at)
+                                (when (> (car fold) at)
+                                  (take (min (car fold) limit)))
+                                (setf at (cdr fold))))
+                            (when (< at limit)
+                              (take limit))))
                         (nreverse out)))
-               (replacements (loop for (from . to) in shown
-                                   when (< from to)
-                                     nconc (copy-list (buffer-replacements buffer from to))))
+               (replacements (flet ((ask ()
+                                      (loop for (from . to) in shown
+                                            when (< from to)
+                                              nconc (copy-list (buffer-replacements buffer from to)))))
+                               (let* ((generation *replacements-generation*)
+                                      (asked (ask)))
+                                 ;; a later stretch changed what an earlier one was given
+                                 (if (and (rest shown) (/= generation *replacements-generation*))
+                                     (ask)
+                                     asked))))
                ;; those inside a fold left out, both lists being in order
                (kept (let ((rest folds) (out '()))
                        (dolist (r replacements (nreverse out))
@@ -861,7 +911,8 @@ where rows are used again."
 
 (defun window-point-position (window)
   "Two values: row and column of point in WINDOW's last layout, or NIL when
-point is not visible. In the hex view, the hex point's: on its hex digits, the
+point is not visible; point inside text shown as something else (a CSV's
+field cut short) on where that begins (REPLACED-START). In the hex view, the hex point's: on its hex digits, the
 second when the first was typed (:HEX-NIBBLE), or on its character in the text
 beside them when typing goes there (:HEX-COLUMN :TEXT)."
   (let ((buffer (window-buffer window)))
@@ -876,7 +927,8 @@ beside them when typing goes there (:HEX-COLUMN :TEXT)."
                    (values row (1+ column)))
                   (t (values row column)))))
         ;; on a row drawn large, its column counted in the window's own (LARGE-COLUMN)
-        (multiple-value-bind (row column) (point-row-column (window-rows window) (window-point window))
+        (multiple-value-bind (row column) (point-row-column (window-rows window)
+                                                            (replaced-start buffer (window-point window)))
           (if row
               (values row (large-column column (text-scale (row-scale (aref (window-rows window) row)))))
               nil)))))
@@ -1033,12 +1085,43 @@ line is drawn large; one at least."
                 (:right (+ prefix (second floating)))
                 (t prefix))))))
 
+(defun shown-skip-columns (buffer line-start from column limit end &key (tab-width 8) crlf invisible)
+  "Where a row of BUFFER's line beginning at LINE-START that skips LIMIT
+columns starts showing, walking from FROM, which stands at COLUMN, no further
+than END nor the line's end, as SKIP-COLUMNS finds it, but for the text
+BUFFER's display replacements show (BUFFER-REPLACEMENTS), whose columns count
+in place of those of the octets they stand for, as the window's rows count
+them, one begun before FROM drawn whole at FROM. Returns that position and its
+column; past a replacement the edge cuts, the end of what it stands for.
+Complexity: that of SKIP-COLUMNS, and of the replacements asked for from FROM
+to END."
+  (let ((rope (tuatara.buffer:buffer-text buffer))
+        (at from))
+    (flet ((skip (to)
+             (skip-columns rope line-start at column limit to :tab-width tab-width :crlf crlf :invisible invisible)))
+      (when (buffer-replacements-p buffer)
+        (dolist (entry (buffer-replacements buffer from end))
+          (destructuring-bind (start stop &optional text &rest more) entry
+            (declare (ignore more))
+            (when (and text (or (>= start at) (> stop at)))
+              (when (>= start end) (return))
+              (multiple-value-bind (to reached) (if (< start at) (values at column) (skip start))
+                (when (or (>= reached limit) (< to start))
+                  (return-from shown-skip-columns (values to reached)))
+                (setf column (+ reached (string-columns (shown-name text)))
+                      at (min end (max start stop)))
+                (when (>= column limit)
+                  (return-from shown-skip-columns (values at column))))))))
+      (skip end))))
+
 (defun keep-point-column-visible (window)
   "Scroll WINDOW sideways, its lines being cut off at the edge, so that the
 character at point shows whole: point's column inside the room the line has
 \(LINE-ROOM), less the columns of *FOLD-ELLIPSIS* where a fold begins further
 on the line, whose ellipsis may stand at the edge. O(log n) in the folds, and
-O(*SCREEN-COLUMN-REACH*) at most for the columns of point's line."
+O(*SCREEN-COLUMN-REACH*) at most for the columns of point's line, besides the
+replacements of point's line asked for (BUFFER-REPLACEMENTS), once and again
+for each time the room is halved."
   (let* ((buffer (window-buffer window))
          (rope (tuatara.buffer:buffer-text buffer))
          (point (replaced-start buffer (window-point window)))
@@ -1046,7 +1129,8 @@ O(*SCREEN-COLUMN-REACH*) at most for the columns of point's line."
          (tab-width (tab-width-of buffer))
          (crlf (tuatara.buffer:buffer-crlf-p buffer))
          (invisible (invisible-characters-of buffer))
-         (column (line-screen-column rope line-start point :tab-width tab-width :crlf crlf :invisible invisible))
+         (column (nth-value 1 (shown-skip-columns buffer line-start line-start 0 most-positive-fixnum point
+                                                  :tab-width tab-width :crlf crlf :invisible invisible)))
          (fold (fold-from buffer point))
          (room (max 1 (- (line-room window line-start)
                          (if (and fold (< (car fold) (cdr fold))
@@ -1068,12 +1152,17 @@ O(*SCREEN-COLUMN-REACH*) at most for the columns of point's line."
       (loop for back = (- column (window-hscroll window)) then (floor back 2)
             do (setf (window-hscroll window) (- column back))
                (multiple-value-bind (start at)
-                   (skip-columns rope line-start line-start 0 (window-hscroll window) point
-                                 :tab-width tab-width :crlf crlf :invisible invisible)
-                 (let ((shown (- (nth-value 1 (scan-columns rope start after tab-width
-                                                            :column at :limit (+ at room 1) :crlf crlf
-                                                            :invisible invisible))
-                                 at)))
+                   (shown-skip-columns buffer line-start line-start 0 (window-hscroll window) point
+                                       :tab-width tab-width :crlf crlf :invisible invisible)
+                 ;; what is shown in place of the text before point counted as it is drawn
+                 (let* ((before (and (buffer-replacements-p buffer)
+                                     (nth-value 1 (shown-skip-columns buffer line-start start at (+ at room 1) point
+                                                                      :tab-width tab-width :crlf crlf
+                                                                      :invisible invisible))))
+                        (shown (- (nth-value 1 (scan-columns rope (if before point start) after tab-width
+                                                             :column (or before at) :limit (+ at room 1) :crlf crlf
+                                                             :invisible invisible))
+                                  at)))
                    (when (or (zerop back) (if (= after point) (< shown room) (<= shown room)))
                      (return))))))))
 
@@ -1092,9 +1181,10 @@ octets, or has nothing more of the line that way."
              (line-end (tuatara.text:rope-line-end rope point))
              (hscroll (window-hscroll window))
              (target (max 0 (+ hscroll (* direction (max 1 (1- (line-room window line-start)))))))
-             (position (skip-columns rope line-start line-start 0 target line-end
-                                     :tab-width (tab-width-of buffer) :crlf (tuatara.buffer:buffer-crlf-p buffer)
-                                     :invisible (invisible-characters-of buffer))))
+             (position (shown-skip-columns buffer line-start line-start 0 target line-end
+                                           :tab-width (tab-width-of buffer)
+                                           :crlf (tuatara.buffer:buffer-crlf-p buffer)
+                                           :invisible (invisible-characters-of buffer))))
         (when (and (/= target hscroll) (or (minusp direction) (< position line-end)))
           (setf (window-hscroll window) target
                 (window-point window) position)

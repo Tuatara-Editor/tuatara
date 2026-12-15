@@ -251,6 +251,73 @@ face. O(size of the text)."
             (setf octets end)))))
     (values (get-output-stream-string out) (nreverse spans) (nreverse buttons))))
 
+;;; Keys written into a buffer's text
+
+(defun show-keys-written-in (buffer start text)
+  "Show the keys written into TEXT (TEXT-SPANS, as UNMARK-KEYS gives them),
+which stands in BUFFER from octet START, in their face over the colours of
+BUFFER's mode, for as long as that text stays as it is: once any of it is
+changed they are shown no more. Text put in before it or after it moves them
+along. Nothing for a TEXT without keys. Complexity: O(length of TEXT)."
+  (let ((spans (text-spans text)))
+    (when spans
+      (let* ((version (tuatara.buffer:buffer-version buffer))
+             (octets (tuatara.text:string-octets text))
+             (octet-at (tuatara.text:make-octet-counter text)))
+        (push (list (tuatara.text:make-anchor version start :bias :after)
+                    (tuatara.text:make-anchor version (+ start (length octets)))
+                    octets
+                    (loop for (from to face) in spans
+                          collect (list (funcall octet-at from) (funcall octet-at to) face))
+                    nil nil)
+              (tuatara.buffer:buffer-local buffer 'keys-written-in))
+        (setf (tuatara.buffer:buffer-local buffer 'keys-written-in-shown) nil)))))
+
+(defun keys-written-in-now (buffer)
+  "The keys written into BUFFER's text (SHOW-KEYS-WRITTEN-IN) whose text is
+as it was, each (START END FACE) in octets, in order; the others forgotten.
+The list is kept for the buffer's text as it is now and given again while
+that stays so. Complexity: O(1) for the text seen before, else O(length of
+the texts with keys); nothing made while they stay where they were."
+  (let ((entries (tuatara.buffer:buffer-local buffer 'keys-written-in)))
+    (when entries
+      (let ((version (tuatara.buffer:buffer-version buffer))
+            (shown (tuatara.buffer:buffer-local buffer 'keys-written-in-shown)))
+        (if (and shown (eq (car shown) version))
+            (cdr shown)
+            (let ((live '()) (moved nil))
+              (dolist (entry entries)
+                (destructuring-bind (from to octets spans at ranges) entry
+                  (declare (ignore spans ranges))
+                  (let ((start (anchor-in buffer from)) (end (anchor-in buffer to)))
+                    (when (and start end
+                               (tuatara.text:rope-octets-equal-p (tuatara.buffer:buffer-text buffer) start end octets))
+                      (push entry live)
+                      (unless (eql start at)
+                        (setf moved t (fifth entry) start
+                              (sixth entry) (loop for (a b face) in (fourth entry)
+                                                  collect (list (+ start a) (+ start b) face))))))))
+              (let ((ranges (if (or moved (/= (length live) (length entries)) (null shown))
+                                (sort (loop for entry in live nconc (copy-list (sixth entry))) #'< :key #'first)
+                                (cdr shown))))
+                (unless (= (length live) (length entries))
+                  (setf (tuatara.buffer:buffer-local buffer 'keys-written-in) (nreverse live)))
+                (if shown
+                    (setf (car shown) version (cdr shown) ranges)
+                    (setf (tuatara.buffer:buffer-local buffer 'keys-written-in-shown) (cons version ranges)))
+                ranges)))))))
+
+(defun keys-written-in-highlights (editor window rows)
+  "The keys written into the text WINDOW shows (KEYS-WRITTEN-IN-NOW), to be
+painted over the colours of its mode: a function of *HIGHLIGHT-FUNCTIONS*."
+  (declare (ignore editor rows))
+  (keys-written-in-now (tuatara.display:window-buffer window)))
+
+(defun install-keys-written-in ()
+  "Show the keys written into buffers' text (SHOW-KEYS-WRITTEN-IN) in their
+face, over the syntax colours and under the selection."
+  (add-highlight-function 'keys-written-in-highlights :lasting))
+
 (defun list-entry-at (&optional (buffer (current-buffer)) (position (tuatara.buffer:buffer-point buffer)))
   "The entry RENDER-PIECES was given for the line of BUFFER (the current
 buffer when not given) holding POSITION (point when not given), or NIL on a

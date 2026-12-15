@@ -109,6 +109,15 @@ for the environment a program is started with. Packages have uiop's getenv from 
    ("src/package.lisp" "names the removing calls only, to have them called and not copied in"))
   "A file is renamed or removed by the file layer (src/io), and in the few other files that clean up what they made.")
 
+(define-chokepoint dates-asked-one-way
+  ((("read-org-date" "read-date")))
+  (("lisp/api.lisp" "exports READ-DATE to packages")
+   ("lisp/calendar/calendar.lisp" "READ-DATE itself, and the calendar's own questions: Go to date and a month")
+   ("lisp/org/repeat-menu.lisp" "ORG-ASK-DATE, the one way a date for the agenda is asked")
+   ("lisp/org/schedule.lisp" "READ-ORG-DATE, the inner part of ORG-ASK-DATE, and its time question"))
+  "Every question asking a date for the agenda goes through ORG-ASK-DATE; READ-ORG-DATE and READ-DATE are called
+only where they are made and by the calendar's own questions.")
+
 (defun colour-literal-p (string)
   "True when STRING, the text of a string literal, is a colour written as #rgb, #rrggbb or #rrggbbaa."
   (and (cl-ppcre:scan "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$" string) t))

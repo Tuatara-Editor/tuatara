@@ -146,7 +146,8 @@ next day."
     tuatara.display:readable-text-colour tuatara.display:add-theme-function tuatara.display:remove-theme-function
     ;; painting a window's text, and which of it is hidden
     tuatara.command:add-highlight-function tuatara.command:remove-highlight-function tuatara.display:shown-ranges
-    tuatara.display:window-buffer tuatara.display:unhidden-parts tuatara.io:buffer-known-line-number
+    tuatara.display:window-buffer tuatara.display:unhidden-parts tuatara.display:folds-now
+    tuatara.display:folds-hide-line-p tuatara.io:buffer-known-line-number
     tuatara.io:buffer-known-line-position tuatara.buffer:buffer-column tuatara.buffer:buffer-column-position
     ;; the editor and its buffers
     current-buffer tuatara.command:selected-window-buffer message buffer-list tuatara.command:prefix-argument
@@ -195,7 +196,7 @@ next day."
     preview-entry entry-preview-width entry-preview-keys list-toggle-preview side-preview-note
     ;; menus, help and switches
     tuatara.command:define-menu tuatara.command:menu-arguments tuatara.command:keep-menu-open show-help
-    show-help-pieces write-filled *help-column* tuatara.display:fill-words
+    show-help-pieces write-filled *help-column* tuatara.display:fill-words tuatara.command:escape-key-marks
     define-display-toggle
     ;; work in the background
     tuatara.runtime:job tuatara.runtime:start-job-thread tuatara.runtime:job-check-stop tuatara.runtime:job-cancel

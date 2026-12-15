@@ -330,9 +330,9 @@ or a daily repeat, every how many for one that comes daily, weekly, monthly or y
 
 (defun read-repeat-start (prompt &key initial)
   "Ask PROMPT for the day a repeat starts, and a time with it, as dates are
-asked for, the calendar below (READ-ORG-DATE); 2026-11-02, or 2026-11-02 10:00,
+asked for, the calendar below (ORG-ASK-DATE); 2026-11-02, or 2026-11-02 10:00,
 or INITIAL when nothing is read."
-  (let ((ts (read-org-date prompt)))
+  (let ((ts (org-ask-date prompt #'identity :repeat nil)))
     (if (org-ts-p ts)
         (format nil "~a~@[ ~a~]" (format-day "%F" (org-ts-day-number ts)) (org-ts-time-text ts))
         (or initial ""))))
@@ -373,7 +373,7 @@ INITIAL, what it said."
                                            (make-candidate "After a number of times" :value :times))
                               :require-match t :keep-order t)))
     (case how
-      (:day (let ((ts (read-org-date "Ends on: ")))
+      (:day (let ((ts (org-ask-date "Ends on: " #'identity :time nil :repeat nil)))
               (if (org-ts-p ts) (format-day "%F" (org-ts-day-number ts)) "")))
       (:times (let ((typed (read-string "How many times: " :initial "10" :select-initial t :trim t)))
                 (if (cl-ppcre:scan "^\\d{1,4}$" typed) (format nil "~ax" typed) "")))
@@ -437,22 +437,39 @@ day, so that the prompt opens the repeat menu from them.")
 (pushnew '*org-date-repeat-asked* *question-variables*)
 
 (define-command org-date-repeat-menu (:interactive nil)
-  "At the date prompt of \\[org-schedule], \\[org-deadline] and \\[org-time-stamp]: leave
-it for the menu of a repeat (REPEAT-MENU), started from what was typed, or the
-calendar's day."
-  (if (null *org-date-repeat-asked*)
-      (message "Only at the date prompt of a schedule, deadline or timestamp")
-      (progn (setf (first *org-date-repeat-asked*) t
-                   (second *org-date-repeat-asked*) (editor-minibuffer-text *editor*)
-                   (third *org-date-repeat-asked*) (and (org-date-calendar-live)
-                                                        (calendar-date-at *org-date-calendar*)))
-             (finish-minibuffer))))
+  "At the date or time question of \\[org-schedule], \\[org-deadline] and \\[org-time-stamp]:
+leave it for the menu of a repeat (REPEAT-MENU), started from what was
+typed, or the calendar's day; at the time question, from its day and the
+time typed."
+  (let ((day *org-date-time-day*))
+    (cond ((null *org-date-repeat-asked*)
+           (message "Only at the date question of a schedule, deadline or timestamp"))
+          (day
+           (setf (first *org-date-repeat-asked*) t
+                 (second *org-date-repeat-asked*)
+                 (format nil "~a ~a" (format-day "%F" day) (editor-minibuffer-text *editor*))
+                 (third *org-date-repeat-asked*) day
+                 *org-date-left* t)
+           (finish-minibuffer))
+          (t
+           (setf (first *org-date-repeat-asked*) t
+                 (second *org-date-repeat-asked*) (editor-minibuffer-text *editor*)
+                 (third *org-date-repeat-asked*) (and (org-date-calendar-live)
+                                                      (calendar-date-at *org-date-calendar*))
+                 *org-date-left* t)
+           (finish-minibuffer)))))
 
 (sb-ext:defglobal **org-repeat-date-prompt-keymap**
     (let ((keymap (make-keymap :name "org-repeat-date-prompt" :parent **org-date-prompt-keymap**)))
       (define-key keymap "C-r" 'org-date-repeat-menu)
       keymap)
   "The keys of the date prompt that takes repeats, those of every Org date prompt and the minibuffer's besides.")
+
+(sb-ext:defglobal **org-repeat-time-keymap**
+    (let ((keymap (make-keymap :name "org-repeat-time")))
+      (define-key keymap "C-r" 'org-date-repeat-menu)
+      keymap)
+  "The keys of the time question that follows a date question taking repeats, the minibuffer's besides.")
 
 (defvar *org-after-date-written* nil
   "While a command asks a date for an entry from the agenda, a function of no
@@ -474,42 +491,67 @@ kept while the buffer changed: where it is now."
         (setf (tuatara.buffer:buffer-point buffer) (min position (tuatara.buffer:buffer-size buffer)))
         (funcall function)))))
 
-(defun org-ask-date (prompt then &key several current)
-  "Ask PROMPT (Schedule, with no colon) for a date, a repeat in words too, with
-SEVERAL several days (READ-ORG-DATE), the key of the repeat menu named beside
-it, and call THEN with what it read (an ORG-TS, the text of a
-timestamp by rule or of several timestamps, or NIL);
-or, when \\[org-date-repeat-menu] is typed, open the repeat menu from what
-was typed, else from CURRENT on the calendar's day, THEN called when it
-writes, in the buffer and at the place the question was asked for. CURRENT,
-an ORG-TS or NIL, is the date the question starts from (READ-ORG-DATE)."
+(defun org-ask-date (prompt then &key several current (time t) (repeat t) later)
+  "Ask PROMPT, such as Schedule:, for a day, then for its time with TIME
+\(READ-ORG-DATE), and call THEN with what it read (an ORG-TS, the text of a
+timestamp by rule or of several timestamps, or NIL), returning what THEN
+returns. With SEVERAL, several days may be chosen, one time asked for all.
+With REPEAT true a repeat in words is read too; with REPEAT T besides, the
+key of the repeat menu is named beside both questions, and when
+\\[org-date-repeat-menu] is typed the repeat menu opens from what was typed,
+else from CURRENT on the calendar's day, THEN called when it writes, in the
+buffer and at the place the question was asked for. With LATER, the menu
+is not opened: a second value, a function of a buffer and a place in it (a
+position or an anchor), opens it to call THEN there. CURRENT, an ORG-TS or
+NIL, is the date the question starts from (READ-ORG-DATE)."
   (let* ((asked (list nil nil nil))
-         (value (let ((*org-date-repeat-asked* asked))
-                  (read-org-date (format nil "~a: " prompt)
-                                 :repeating t :several several :keymap **org-repeat-date-prompt-keymap**
-                                 :current current
-                                 :details (substitute-command-keys "\\[org-date-repeat-menu] opens the menu of a repeat"
-                                                                   :keymap **org-repeat-date-prompt-keymap**)))))
+         (menu (eq repeat t))
+         (value (let ((*org-date-repeat-asked* (and menu asked)))
+                  (read-org-date prompt
+                                 :repeating repeat :several several :time time :current current
+                                 :keymap (and menu **org-repeat-date-prompt-keymap**)
+                                 :time-keymap (and menu **org-repeat-time-keymap**)
+                                 :details (and menu
+                                               (list (cons (substitute-command-keys
+                                                            "\\[org-date-repeat-menu]"
+                                                            :keymap **org-repeat-date-prompt-keymap**)
+                                                           :help-key-binding)
+                                                     " opens the menu of a repeat"))))))
     (if (first asked)
         (let* ((text (let ((typed (string-trim " " (or (second asked) "")))) (and (plusp (length typed)) typed)))
                (day (or (third asked) (and current (org-ts-day-number current)) (org-today)))
-               (buffer (current-buffer))
-               ;; the place kept as the text changes while the menu is open
-               (place (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
-                                                (tuatara.buffer:buffer-point buffer)))
                (after *org-after-date-written*)
-               (occurrence *org-agenda-occurrence*))
-          (open-menu (menu-named 'repeat-menu)
-                     :arguments (repeat-arguments-of (cond (text (or (org-read-date-text text (org-now))
-                                                                     (org-words-repeat text (org-now))))
-                                                           ;; nothing typed: the date it has, on the calendar's day
-                                                           (current (org-ts-set-day (copy-org-ts current) day)))
-                                                     day)
-                     :closed (lambda () (setf *repeat-menu-target* nil)))
-          (setf *repeat-menu-target*
-                (lambda (value)
-                  (org-call-where buffer place (lambda ()
-                                                    (let ((*org-agenda-occurrence* occurrence))
-                                                      (funcall then value))))
-                  (when after (funcall after)))))
+               (occurrence *org-agenda-occurrence*)
+               (open (lambda (buffer place)
+                       (open-menu (menu-named 'repeat-menu)
+                                  :arguments (repeat-arguments-of
+                                              (cond (text (let ((ts (org-read-date-text text (org-now))))
+                                                            (cond ((null ts) (org-words-repeat text (org-now)))
+                                                                  ;; a day typed alone keeps the time it has
+                                                                  ((and current (org-ts-hour current)
+                                                                        (null (org-ts-hour ts)))
+                                                                   (org-date-ts (org-ts-day-number ts)
+                                                                                (org-ts-hour current)
+                                                                                (org-ts-minute current)
+                                                                                (org-ts-end-hour current)
+                                                                                (org-ts-end-minute current)))
+                                                                  (t ts))))
+                                                    ;; nothing typed: the date it has, on the calendar's day
+                                                    (current (org-ts-set-day (copy-org-ts current) day)))
+                                              day)
+                                  :closed (lambda () (setf *repeat-menu-target* nil)))
+                       (setf *repeat-menu-target*
+                             (lambda (value)
+                               (org-call-where buffer place
+                                               (lambda ()
+                                                 (let ((*org-agenda-occurrence* occurrence))
+                                                   (funcall then value))))
+                               (when after (funcall after)))))))
+          (if later
+              (values nil open)
+              (let ((buffer (current-buffer)))
+                ;; the place kept as the text changes while the menu is open
+                (funcall open buffer (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
+                                                               (tuatara.buffer:buffer-point buffer)))
+                nil)))
         (funcall then value))))

@@ -14,7 +14,8 @@
 
 (in-package #:tuatara.defaults)
 
-(define-record (display-toggle (:constructor make-display-toggle (name label key lookup global modes values word never))
+(define-record (display-toggle (:constructor make-display-toggle (name label key lookup global modes values word never
+                                                                switched))
                               (:copier nil) (:predicate nil))
   "A way of showing text made by define-display-toggle. It holds its NAME and
 the LABEL its messages begin with. KEY is the buffer-local key a buffer's own
@@ -23,7 +24,9 @@ the names of its global setting and of its modes list. VALUES are the values
 it takes when on, each (VALUE WORD), WORD words or a function of the buffer,
 or NIL for every buffer, that returns them. WORD is what the mode line shows
 while it is on, or NIL for none. NEVER, NIL or a list (FUNCTION WHERE) as
-define-display-toggle's UNLESS, says where it cannot work."
+define-display-toggle's UNLESS, says where it cannot work. SWITCHED, NIL or a
+function, is called with the buffer once it is switched there, or with NIL
+once it is switched for every buffer."
   (name nil :documentation "The name of TOGGLE.")
   (label nil :documentation "The label the messages of TOGGLE begin with.")
   (key nil :documentation "The buffer-local key a buffer's own choice of TOGGLE is kept under.")
@@ -34,7 +37,9 @@ define-display-toggle's UNLESS, says where it cannot work."
           :documentation "The values TOGGLE takes when on, each (VALUE WORD), or WORDS or a function of the buffer, or
 NIL for every buffer, that returns them.")
   (word nil :documentation "What the mode line shows while TOGGLE is on, NIL for nothing.")
-  (never nil :documentation "Where TOGGLE cannot work: NIL, or a list (FUNCTION WHERE)."))
+  (never nil :documentation "Where TOGGLE cannot work: NIL, or a list (FUNCTION WHERE).")
+  (switched nil :documentation "NIL, or the function called with the buffer TOGGLE is switched in, NIL for
+every buffer."))
 
 (defvar *display-toggles* '()
   "Every way of showing text define-display-toggle has made, as
@@ -72,6 +77,8 @@ wrap off in every buffer. Every frame shows the change."
     (if everywhere
         (set-setting (display-toggle-global toggle) value)
         (choose-display (current-buffer) name value))
+    (when (display-toggle-switched toggle)
+      (funcall (display-toggle-switched toggle) (and (not everywhere) (current-buffer))))
     ;; the frames not worked in show it too
     (incf *display-generation*)
     (message "~a ~a~:[~; in every buffer~]" (display-toggle-label toggle)
@@ -140,7 +147,7 @@ entry, and VALUES-DOC the list of values that ends it."
 
 (defmacro define-display-toggle (name label doc &key command lookup global default global-doc what example
                                                      (values '((t "on"))) values-doc mode-line unless where
-                                                     default-modes)
+                                                     default-modes switched)
   "Define NAME, a way of showing a buffer's text that is switched on and off:
 LOOKUP, a function of a buffer (the current one unless given) true where it is
 on, or the value it takes there of VALUES: the buffer's own choice, made with
@@ -163,6 +170,7 @@ each, for the documentation of both settings. WORD is said after LABEL once it
 is set: words, or the name of a function of the buffer (NIL when set for every
 buffer) that returns them, where what it does differs from buffer to buffer.
 MODE-LINE is the word the mode line shows while it is on, or NIL for none.
+SWITCHED, a function's name, is called with the buffer switched (NIL: all).
 Defined by a package (its Lisp package uses TUATARA), GLOBAL and *NAME-MODES*
 are settings of the package, as DEFINE-PACKAGE-SETTING makes them, so NAME and
 GLOBAL begin with the package's name."
@@ -213,7 +221,8 @@ GLOBAL begin with the package's name."
                             what-capital global command modes count-doc)
          (switch-display ',name :everywhere t))
        (setf *display-toggles*
-             (cons (make-display-toggle ',name ,label ,key ',lookup ',global ',modes ',values ,mode-line ',unless)
+             (cons (make-display-toggle ',name ,label ,key ',lookup ',global ',modes ',values ,mode-line ',unless
+                                        ',switched)
                    (remove ',name *display-toggles* :key #'display-toggle-name)))
        ',name)))
 

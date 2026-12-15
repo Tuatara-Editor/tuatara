@@ -180,7 +180,8 @@ and the columns it takes, the face it shows in and the major mode. And in a
 buffer parsed with tree-sitter the syntax node it is in, with the nodes around
 it, and the colouring rules that capture it, innermost first, the one whose
 colour shows marked."
-  (show-help (describe-char-text (current-buffer) (point))))
+  ;; the names of the character, its syntax nodes and rules come from elsewhere: nothing in them is a key
+  (show-help (escape-key-marks (describe-char-text (current-buffer) (point)))))
 
 (defun install-char-help ()
   "Bind \\[what-cursor-position] to \\`C-x ='."

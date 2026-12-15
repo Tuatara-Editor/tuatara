@@ -243,8 +243,8 @@ command, the listing going on, kept for next time."
                               :message "Listing the journal..." :name "tuatara journal entries"))
 
 (defun journal-read-day ()
-  "Ask for a date as Org's date prompt reads one (READ-ORG-DATE), the calendar below; its day number, or NIL."
-  (let ((ts (read-org-date "Journal entry for: ")))
+  "Ask for a day as Org's date question asks one (ORG-ASK-DATE), the calendar below; its day number, or NIL."
+  (let ((ts (org-ask-date "Journal entry for: " #'identity :time nil :repeat nil)))
     (and ts (org-ts-day-number ts))))
 
 (defun journal-open-entry-asked (&key new)

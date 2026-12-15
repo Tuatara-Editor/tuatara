@@ -84,15 +84,15 @@ the day DAY, that window staying selected; true when a window was made for it."
 (define-setting *org-read-date-in-calendar* t
   "Whether Org's date question begins in the calendar shown below it.
 The question is that of \\[org-schedule], \\[org-deadline], \\[org-time-stamp]
-and a capture template's %^T; the calendar is shown as
+and a capture template's %^t and %^T; the calendar is shown as
 *ORG-READ-DATE-POPUP-CALENDAR* says.
 - t: it begins in the calendar. \\`h' \\`l' and the arrows move its day a
   day, \\`j' \\`k' a week, \\`m' marks the day, \\`u' takes the mark off.
-  \\`RET' writes the days chosen at the prompt, where a time (14:00-15:00) or
-  a repeat is added, \\`RET' then taking it. Several days are marked where the
-  question takes several (\\[org-time-stamp], %^T): days one after another
-  make a range, the others a timestamp each. Any other key begins the date at
-  the prompt (fri, +3d).
+  \\`RET' takes the days chosen, and the time is asked next. Several days are
+  marked where the question takes several (\\[org-time-stamp], %^T): days
+  one after another make a range, the others a timestamp each. Any other key
+  begins the date at the prompt (fri, +3d), and so does a word begun with
+  one of those letters (mon, jul 4, last friday): the calendar is put back.
 - nil: it begins at the prompt."
   :values boolean)
 
@@ -118,11 +118,13 @@ prompt yet (*ORG-READ-DATE-IN-CALENDAR*): its ORG-DATE-CHOICE; NIL otherwise.")
     ("m" org-date-choose-mark) ("u" org-date-choose-unmark)
     ("RET" org-date-choose-write))
   "The keys of Org's date question while it is answered in the calendar
-\(*ORG-READ-DATE-IN-CALENDAR*), before the question's own: each (KEY COMMAND).")
+\(*ORG-READ-DATE-IN-CALENDAR*), before the question's own: each (KEY COMMAND).
+A plain letter among them runs through ORG-DATE-CHOOSE-LETTER, so that a
+date typed from that letter on is typed all the same.")
 
 (defparameter *org-date-choosing-details*
   (concatenate 'string "In the calendar, till a key of the date is typed: h j k l move, m marks, u unmarks, "
-               "RET writes the days chosen at the prompt.")
+               "RET takes the days chosen.")
   "What the keys of Org's date question do while it is answered in the
 calendar, shown beside the question (*ORG-DATE-CHOOSE-KEYS*).")
 
@@ -178,6 +180,58 @@ the prompt, with the question's own keys; the marks stay shown with KEEP-MARKS."
         (setf (org-date-choice-marked choice) '()))
       (org-date-choice-shown choice))))
 
+;;; A date typed from a calendar key on
+
+(defvar *org-date-choose-run* nil
+  "While Org's date question is answered in the calendar: the letters of its
+keys typed one after another just now, with no other key between them
+\(*QUESTION-LAST-COMMAND*), as (TEXT BEFORE AFTER), TEXT the letters, BEFORE and AFTER the calendar's marked days and day before the first
+and after the last (ORG-DATE-CHOOSE-STATE); NIL otherwise.")
+(pushnew '*org-date-choose-run* *question-variables*)
+
+(defun org-date-choose-state (choice)
+  "What the calendar of Org's date question holds for CHOICE now: its marked
+days and its day, a list."
+  (list (copy-list (org-date-choice-marked choice))
+        (and (org-date-calendar-live) (calendar-date-at *org-date-calendar*))))
+
+(defun org-date-choose-type (choice text before)
+  "End answering Org's date question in the calendar with TEXT typed at the
+prompt, as if typed there. With BEFORE, an ORG-DATE-CHOOSE-STATE, the
+calendar is put back as it was then first."
+  (when before
+    (setf (org-date-choice-marked choice) (first before))
+    (when (and (second before) (org-date-calendar-live))
+      (calendar-show-day *org-date-calendar* (second before))))
+  (setf *org-date-choose-run* nil)
+  (org-date-choosing-end)
+  (minibuffer-insert text))
+
+(define-command org-date-choose-letter (:cursors :once)
+  "In Org's date question, answered in the calendar: the plain letter typed.
+A letter of the calendar's keys (*ORG-DATE-CHOOSE-KEYS*) does what its key
+does, unless the letters typed just before it and it begin a word the
+question reads (mon, jul, last): the calendar is then put back as it was
+before those letters and they are typed at the prompt. Any other letter is
+typed at the prompt, with the calendar's letters before it when together
+they begin such a word."
+  (let* ((choice *org-date-choosing*)
+         (key (editor-this-key *editor*))
+         (char (and key (tuatara.frontend:key-base key))))
+    (when (and choice (characterp char))
+      (let* ((letter (string char))
+             (command (second (assoc letter *org-date-choose-keys* :test #'string=)))
+             (now (org-date-choose-state choice))
+             (run (let ((run *org-date-choose-run*))
+                    (and run (eq *question-last-command* 'org-date-choose-letter) (equal (third run) now) run)))
+             (text (concatenate 'string (if run (first run) "") letter)))
+        (cond ((and run (org-date-word-start-p text)) (org-date-choose-type choice text (second run)))
+              (command
+               (funcall command)
+               (when *org-date-choosing*
+                 (setf *org-date-choose-run* (list text (if run (second run) now) (org-date-choose-state choice)))))
+              (t (org-date-choose-type choice letter nil)))))))
+
 (defun org-date-choose-move (days &optional (months 0))
   "Move the calendar of the date question DAYS days and MONTHS months on from its day."
   (when (org-date-calendar-live)
@@ -207,15 +261,15 @@ the one marked."
       (org-date-choice-shown choice))))
 
 (define-command org-date-choose-write (:cursors :once)
-  "In Org's date question, answered in the calendar: write the days chosen at
-the prompt (the calendar's day when none is marked), to add a time or a
-repeat to; RET there takes it."
+  "In Org's date question, answered in the calendar: take the days chosen (the
+calendar's day when none is marked); the time is asked next."
   (let ((choice *org-date-choosing*))
     (when choice
       (let ((text (org-date-choice-text choice)))
         (org-date-choosing-end :keep-marks t)
         (setf (editor-minibuffer-text *editor*) text
-              (editor-minibuffer-point *editor*) (length text))))))
+              (editor-minibuffer-point *editor*) (length text))
+        (finish-minibuffer)))))
 
 (defun org-read-several-dates (text today)
   "TEXT, days apart by commas and runs of days FIRST--LAST, as the date question
@@ -246,12 +300,12 @@ when TEXT is one day alone, or not such."
 (defun org-date-prompt-other (typed &key repeating several)
   "What Org's date prompt reads of TYPED when it is no date, and the words
 shown for it, as two values; NIL for nothing: several days as the calendar
-writes them, (:SEVERAL TEXT), with SEVERAL; a timestamp typed whole, an
+writes them, (:SEVERAL TYPED), with SEVERAL; a timestamp typed whole, an
 ORG-TS; with REPEATING, a timestamp by rule typed whole, its text, or a repeat
 in words (ORG-WORDS-REPEAT)."
   (let ((dates (and several (org-read-several-dates typed (org-today))))
         (ts (org-read-ts typed)))
-    (cond (dates (values (list :several dates) dates))
+    (cond (dates (values (list :several typed) dates))
           (ts (values ts (org-ts-text ts)))
           ((and repeating (org-read-rule typed)) (values typed typed))
           (repeating (let ((value (org-words-repeat typed (org-now))))
@@ -270,59 +324,117 @@ was before they came."
                                                                  :stacked))
                                   (funcall function)))))
 
-(defun org-date-parts-with-time (parts current)
-  "PARTS, a day number, hour, minute, end hour and end minute (the hour NIL for
-none), given the time of CURRENT, an ORG-TS or NIL, when they name none."
-  (destructuring-bind (day &optional hour minute end-hour end-minute) parts
-    (if (and (null hour) current (org-ts-hour current))
-        (list day (org-ts-hour current) (org-ts-minute current) (org-ts-end-hour current) (org-ts-end-minute current))
-        (list day hour minute end-hour end-minute))))
+(defvar *org-date-time-day* nil
+  "While Org's time question is asked (ORG-DATE-TIME-QUESTION): the day
+number it asks the time on; NIL otherwise.")
+(pushnew '*org-date-time-day* *question-variables*)
 
-(defun read-org-date (prompt &key repeating several keymap details current)
-  "Ask PROMPT for a date as any date is asked for (READ-DATE), what it reads
+(defvar *org-date-left* nil
+  "True once Org's date or time question is left for the repeat menu
+\(ORG-DATE-REPEAT-MENU): nothing more is asked.")
+(pushnew '*org-date-left* *question-variables*)
+
+(defparameter *org-date-time-details*
+  "14:00, 10:00-11:30, 3pm, or today 90m from now; nothing for the day alone."
+  "What Org's time question takes, shown beside it.")
+
+(defun org-date-time-question (prompt day &key current keymap details)
+  "Ask PROMPT the time on the day number DAY (READ-DATE with :ON): 14:00, a
+span, 3pm, on today a time from now (90m), or nothing for the day alone.
+The time of CURRENT, an ORG-TS, when it has one, is there to begin with as
+if typed. A time from now on another day, or no time, is refused and asked
+again, the reason shown first beside the question until something is
+typed. The day number, hour, minute, end hour and end minute, a list.
+DETAILS are shown after what the question takes, and KEYMAP holds its own
+keys."
+  (let ((*org-date-time-day* day)
+        (initial (or (and current (time-range-text (org-ts-hour current) (org-ts-minute current)
+                                                   (org-ts-end-hour current) (org-ts-end-minute current)))
+                     ""))
+        (refusal nil))
+    (loop
+      (multiple-value-bind (time at hour minute end-hour end-minute)
+          (read-org-date-with-details
+           (let* ((takes (details-lines *org-date-time-details* details))
+                  (shown (if refusal (details-lines (list (cons refusal :warning)) takes) takes)))
+             ;; the reason goes once something is typed, and stays gone
+             (lambda (typed)
+               (when (plusp (length typed)) (setf shown takes))
+               shown))
+           (lambda ()
+             (read-date prompt :now (org-now) :on day :keymap keymap :initial initial
+                               :shown (lambda (&rest parts) (org-ts-text (apply #'org-date-ts parts))))))
+        (cond (*org-date-left* (return (list day nil nil nil nil)))
+              ((eq time :refused) (setf refusal *time-from-now-refusal* initial ""))
+              ((null time) (setf refusal "That is no time: 14:00, 10:00-11:30, 3pm" initial ""))
+              (t (return (list at hour minute end-hour end-minute))))))))
+
+(defun org-several-dates-at-time (typed ask)
+  "The timestamps of several days TYPED as the date question reads them
+\(ORG-READ-SEVERAL-DATES), the time named by ASK, a function of the first
+day giving a day number, hour, minute, end hour and end minute, given to
+every day when TYPED names none."
+  (let ((dates (org-read-several-dates typed (org-today))))
+    (if (or (null ask) (find-time-range typed))
+        dates
+        (let ((parts (funcall ask (org-ts-day-number (org-read-ts (subseq dates 0 (1+ (position #\> dates))))))))
+          (org-read-several-dates (format nil "~a~@[ ~a~]" typed (apply #'time-range-text (rest parts)))
+                                  (org-today))))))
+
+(defun read-org-date (prompt &key repeating several (time t) keymap time-keymap details current)
+  "Ask PROMPT for a day as any date is asked for (READ-DATE), what it reads
 shown as it is typed as the timestamp it makes, and the calendar below, its
-day marked (*ORG-READ-DATE-POPUP-CALENDAR*); a timestamp typed whole
-\(<2026-10-05 Mon 09:00 +1w>) is taken as it is. With REPEATING, a repeat in
-words is read too (ORG-WORDS-REPEAT: every week 10:00, first monday every
-month), and a timestamp by rule typed whole. The keys that move the
-calendar are those of **ORG-DATE-PROMPT-KEYMAP**, or of KEYMAP when given,
-whose parent it is. With SEVERAL, several days are read too, as the
-calendar writes them (ORG-READ-SEVERAL-DATES). Begun in the calendar as
-*ORG-READ-DATE-IN-CALENDAR* says, the calendar's keys then shown beside the
-prompt with DETAILS, the question's own keys, after them. The ORG-TS, the
-text of a timestamp by rule or of several timestamps, or NIL when what was
-typed is no date. With CURRENT, an ORG-TS, the question starts from it: the
-calendar shows its day, nothing typed is its day and time, and a day typed
-with no time takes its time."
+day marked (*ORG-READ-DATE-POPUP-CALENDAR*); with TIME, the time is asked
+next as a question of its own (ORG-DATE-TIME-QUESTION, its keys those of
+TIME-KEYMAP). A day typed with its time (fri 14:00, 90m), or a timestamp
+typed whole (<2026-10-05 Mon 09:00 +1w>), is taken as it is, no time asked.
+With REPEATING, a repeat in words is read too (ORG-WORDS-REPEAT: every week
+10:00, first monday every month), and a timestamp by rule typed whole. The
+keys that move the calendar are those of **ORG-DATE-PROMPT-KEYMAP**, or of
+KEYMAP when given, whose parent it is. With SEVERAL, several days are read
+too, as the calendar writes them (ORG-READ-SEVERAL-DATES), one time asked
+for all of them. Begun in the calendar as *ORG-READ-DATE-IN-CALENDAR* says,
+the calendar's keys then shown beside the prompt with DETAILS, the
+question's own keys, after them. The ORG-TS, the text of a timestamp by rule
+or of several timestamps, or NIL when what was typed is no date. With
+CURRENT, an ORG-TS, the question starts from it: the calendar shows its day,
+nothing typed is its day, and the time question begins with its time typed
+in, which RET keeps and erasing it leaves the day alone."
   (let* ((window (and *org-read-date-popup-calendar*
                       (org-date-calendar-show (if current (org-ts-day-number current) (org-today)))))
-         (timed (lambda (parts) (org-date-parts-with-time parts current)))
          (*org-date-calendar* (and *org-read-date-popup-calendar* (calendar-buffer)))
+         (*org-date-left* nil)
+         (*org-date-choose-run* nil)
          (keymap (or keymap **org-date-prompt-keymap**))
          (*org-date-choosing* (and *org-date-calendar* *org-read-date-in-calendar*
                                    (make-org-date-choice :several several :prompt prompt :keymap keymap)))
          (first-keys (if *org-date-choosing*
                          (let ((choosing (make-keymap :name "org-date-choose" :parent keymap)))
                            (define-keys choosing *org-date-choose-keys*)
+                           ;; a date typed from a calendar key's letter on is typed all the same
+                           (loop for code from (char-code #\a) to (char-code #\z)
+                                 do (define-key choosing (string (code-char code)) 'org-date-choose-letter))
                            choosing)
                          keymap))
          (asking (if *org-date-choosing*
                      (lambda () (org-date-choosing-prompt prompt))
-                     prompt)))
+                     prompt))
+         (ask-time (and time
+                        (lambda (day)
+                          (org-date-time-question (format nil "~a~a at: " prompt (format-day "%F %a" day)) day
+                                                  :current current :keymap time-keymap :details details)))))
     (unwind-protect
-         (multiple-value-bind (time day hour minute end-hour end-minute)
+         (multiple-value-bind (value day hour minute end-hour end-minute)
              (read-org-date-with-details
-              (let ((lines (remove nil (list (and *org-date-choosing* *org-date-choosing-details*) details))))
-                (and lines (format nil "~{~a~^~%~}" lines)))
+              (details-lines (and *org-date-choosing* *org-date-choosing-details*) details)
               (lambda ()
                 (read-date asking :now (org-now)
-                                  :empty (and current (funcall timed (list (org-ts-day-number current))))
-                                  :shown (lambda (&rest parts)
-                                           (org-ts-text (apply #'org-date-ts (funcall timed parts))))
+                                  :empty (and current (list (org-ts-day-number current) nil nil nil nil))
+                                  :shown (lambda (&rest parts) (org-ts-text (apply #'org-date-ts parts)))
                                   :follow (lambda (&rest parts)
                                             ;; the calendar's day is the answer while it is chosen there
                                             (unless *org-date-choosing*
-                                              (org-date-calendar-follow (apply #'org-date-ts (funcall timed parts)))))
+                                              (org-date-calendar-follow (apply #'org-date-ts parts))))
                                   ;; a key typed while the calendar is answered in begins the date at the prompt;
                                   ;; nothing is offered to take till then
                                   :typed (lambda (input)
@@ -331,9 +443,12 @@ with no time takes its time."
                                   :other (lambda (typed)
                                            (org-date-prompt-other typed :repeating repeating :several several))
                                   :keymap first-keys)))
-           (cond ((or (org-ts-p time) (stringp time)) time)
-                 ((and (consp time) (eq (first time) :several)) (second time))
-                 (t (and time (apply #'org-date-ts (funcall timed (list day hour minute end-hour end-minute)))))))
+           (cond ((or (org-ts-p value) (stringp value)) value)
+                 ((and (consp value) (eq (first value) :several))
+                  (org-several-dates-at-time (second value) (and (not *org-date-left*) ask-time)))
+                 ((null value) nil)
+                 ((or hour (null ask-time) *org-date-left*) (org-date-ts day hour minute end-hour end-minute))
+                 (t (apply #'org-date-ts (funcall ask-time day)))))
       (when (org-date-calendar-live)
         (setf (tuatara.buffer:buffer-local *org-date-calendar* 'calendar-chosen) nil))
       ;; the window made for the calendar goes with the question
@@ -402,6 +517,24 @@ words it stands for when it is one of every day, week, month or year.")
   "True when TEXT holds a word a repeat in words is begun with (every,
 each, daily ...: *ORG-REPEAT-OPENING-WORDS*)."
   (and (cl-ppcre:scan *org-repeat-opening-scanner* text) t))
+
+(defparameter *org-date-words*
+  (append (map 'list #'string-downcase *weekday-names*) (map 'list #'string-downcase *month-names*)
+          '("today" "tomorrow" "yesterday" "last" "weekday" "weekdays" "workday" "workdays" "weekend" "weekends")
+          (mapcar #'first *org-repeat-opening-words*) (mapcar #'car *org-repeat-counts*))
+  "The words Org's date question reads that a date or a repeat may begin
+with: the names of the weekdays and months, today, tomorrow and yesterday,
+the words a repeat in words begins with, and the counts and last of first
+monday or last friday.")
+
+(defun org-date-word-start-p (text)
+  "True when TEXT, letters typed, begin one of the words Org's date question
+reads (*ORG-DATE-WORDS*), in any case: mo begins monday, ju june and july.
+Complexity: O(words); nothing made."
+  (let ((length (length text)))
+    (and (plusp length)
+         (loop for word in *org-date-words*
+                 thereis (and (<= length (length word)) (string-equal text word :end2 length))))))
 
 (defun org-words-repeat (input now)
   "INPUT, a repeat in words, read at the universal time NOW, as
@@ -609,12 +742,10 @@ typed is 1 March."
   (format nil "[~a]" (subseq timestamp 1 (1- (length timestamp)))))
 
 (defun org-ts-keep-from (new old)
-  "NEW, an ORG-TS, given the time, the repeater and the warning of OLD (an
-ORG-TS or NIL) where it has none of its own."
+  "NEW, an ORG-TS, given the repeater and the warning of OLD (an ORG-TS or
+NIL) where it has none of its own. Its time is its own: the time question
+begins with OLD's time typed in, so a day alone was asked for."
   (when old
-    (when (and (org-ts-hour old) (not (org-ts-hour new)))
-      (setf (org-ts-hour new) (org-ts-hour old) (org-ts-minute new) (org-ts-minute old)
-            (org-ts-end-hour new) (org-ts-end-hour old) (org-ts-end-minute new) (org-ts-end-minute old)))
     (unless (org-ts-repeater new)
       (setf (org-ts-repeater new) (org-ts-repeater old) (org-ts-repeat-value new) (org-ts-repeat-value old)
             (org-ts-repeat-unit new) (org-ts-repeat-unit old)))
@@ -796,7 +927,7 @@ repeat."
                           event))
           (t (case (org-occurrence-choice "Schedule")
                (:this (org-move-asked))
-               (:series (org-ask-date "Schedule" (lambda (ts) (if ts (org-plan "SCHEDULED" ts) (org-no-date)))
+               (:series (org-ask-date "Schedule: " (lambda (ts) (if ts (org-plan "SCHEDULED" ts) (org-no-date)))
                                       :current (org-entry-date "SCHEDULED"))))))))
 
 (define-command org-deadline ()
@@ -806,7 +937,7 @@ line, a repeater and warning it had kept. With \\[universal-argument], take it a
 The question starts from the deadline the task has."
   (if (prefix-argument)
       (org-plan "DEADLINE" nil)
-      (org-ask-date "Deadline" (lambda (ts) (if ts (org-plan "DEADLINE" ts) (org-no-date)))
+      (org-ask-date "Deadline: " (lambda (ts) (if ts (org-plan "DEADLINE" ts) (org-no-date)))
                     :current (org-entry-date "DEADLINE"))))
 
 (defun org-timestamp-around (text position)
@@ -822,13 +953,12 @@ is none."
 (defun org-insert-timestamp (active)
   "Ask for a date and put it in at point as a timestamp, ACTIVE <...> or
 inactive [...]; on a timestamp or just after it (ORG-TIMESTAMP-AROUND), put it
-in that one's place, its repeater and warning kept, and its time when none
-was typed. An active one may be several days chosen in the calendar, put in
+in that one's place, its repeater and warning kept. An active one may be several days chosen in the calendar, put in
 one after another (*ORG-READ-DATE-IN-CALENDAR*), or a date by rule; either
 takes the place of the timestamp at point whole. On a timestamp the question
 starts from it."
   (org-ask-date
-   (if active "Date" "Inactive date")
+   (if active "Date: " "Inactive date: ")
    (lambda (ts)
      (cond
        ((null ts) (org-no-date))

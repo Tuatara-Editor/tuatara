@@ -224,7 +224,8 @@ the parse thread is given.")
 (defmethod print-object ((syntax syntax) stream)
   (print-unreadable-object (syntax stream :type t :identity t)
     (format stream "~a of ~a~:[~; parsing~]~:[~; broken~]~:[~; too big~]"
-            (grammar-name (syntax-grammar syntax)) (tuatara.buffer:buffer-name (syntax-buffer syntax))
+            (grammar-name (syntax-grammar syntax))
+            (let ((buffer (syntax-buffer syntax))) (if buffer (tuatara.buffer:buffer-name buffer) "a text"))
             (syntax-job syntax) (syntax-broken syntax) (syntax-too-big syntax))))
 
 (defun buffer-syntax (buffer)

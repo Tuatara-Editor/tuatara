@@ -113,57 +113,59 @@
     (flet ((date-keys (date)
              (format nil "~{~a~^ ~}" (map 'list (lambda (c) (if (char= c #\Space) "SPC" (string c))) date))))
       (loop for (keys text expected)
-              in `((,(format nil "C-c C-s ~a RET" (date-keys "2026-10-05"))
+              in `((,(format nil "C-c C-s ~a RET RET" (date-keys "2026-10-05"))
                      "* TODO Task~%Body~%"
                      "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%Body~%")
                    (,(format nil "C-c C-s ~a RET" (date-keys "2026-10-05 14:00"))
                      "* TODO Task~%"
                      "* TODO Task~%SCHEDULED: <2026-10-05 Mon 14:00>~%")
-                   (,(format nil "C-c C-s ~a RET" (date-keys "2026-10-05"))
+                   (,(format nil "C-c C-s ~a RET RET" (date-keys "2026-10-05"))
                      "* TODO Task~%DEADLINE: <2026-10-09 Fri>~%"
                      "* TODO Task~%SCHEDULED: <2026-10-05 Mon> DEADLINE: <2026-10-09 Fri>~%")
-                   (,(format nil "C-c C-d ~a RET" (date-keys "2026-10-09"))
+                   (,(format nil "C-c C-d ~a RET RET" (date-keys "2026-10-09"))
                      "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%"
                      "* TODO Task~%DEADLINE: <2026-10-09 Fri> SCHEDULED: <2026-10-05 Mon>~%")
-                   (,(format nil "C-c C-s ~a RET" (date-keys "2026-10-05"))
+                   (,(format nil "C-c C-s ~a RET RET" (date-keys "2026-10-05"))
                      "* DONE Task~%CLOSED: [2026-09-30 Wed 10:00]~%"
                      "* DONE Task~%SCHEDULED: <2026-10-05 Mon>~%")
-                   (,(format nil "C-c C-s ~a RET" (date-keys "2026-10-07")) "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%"
+                   (,(format nil "C-c C-s ~a RET RET" (date-keys "2026-10-07"))
+                    "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%"
                     "* TODO Task~%SCHEDULED: <2026-10-07 Wed>~%:LOGBOOK:~%- Rescheduled from \"[2026-10-05 Mon]\" on [2026-10-01 Thu 18:00]~%:END:~%")
-                   (,(format nil "C-c C-s s ~a RET" (date-keys "2026-10-07"))
+                   (,(format nil "C-c C-s s ~a RET RET" (date-keys "2026-10-07"))
                      "* TODO Task~%SCHEDULED: <2026-10-05 Mon +1w>~%"
                     "* TODO Task~%SCHEDULED: <2026-10-07 Wed +1w>~%:LOGBOOK:~%- Rescheduled from \"[2026-10-05 Mon +1w]\" on [2026-10-01 Thu 18:00]~%:END:~%")
-                   (,(format nil "C-c C-d ~a RET" (date-keys "2026-10-12"))
+                   (,(format nil "C-c C-d ~a RET RET" (date-keys "2026-10-12"))
                      "* TODO Task~%DEADLINE: <2026-10-09 Fri -3d>~%"
                     "* TODO Task~%DEADLINE: <2026-10-12 Mon -3d>~%:LOGBOOK:~%- New deadline from \"[2026-10-09 Fri -3d]\" on [2026-10-01 Thu 18:00]~%:END:~%")
                    ("C-u C-c C-s" "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%Body~%"
                     "* TODO Task~%:LOGBOOK:~%- Not scheduled, was \"[2026-10-05 Mon]\" on [2026-10-01 Thu 18:00]~%:END:~%Body~%")
                    ("C-u C-c C-d" "* TODO Task~%DEADLINE: <2026-10-09 Fri> SCHEDULED: <2026-10-05 Mon>~%"
                     "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%:LOGBOOK:~%- Removed deadline, was \"[2026-10-09 Fri]\" on [2026-10-01 Thu 18:00]~%:END:~%")
-                   (,(format nil "C-c C-s ~a RET" (date-keys "2026-10-05"))
+                   (,(format nil "C-c C-s ~a RET RET" (date-keys "2026-10-05"))
                      "* TODO Task~%:PROPERTIES:~%:ID: x~%:END:~%"
                      "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%:PROPERTIES:~%:ID: x~%:END:~%")
                    ;; C-c . and C-c ! put a timestamp in at point, or change the one point is on
-                   (,(format nil "j C-c . ~a RET" (date-keys "2026-10-05")) "* Task~%~%" "* Task~%<2026-10-05 Mon>~%")
+                   (,(format nil "j C-c . ~a RET RET" (date-keys "2026-10-05"))
+                    "* Task~%~%" "* Task~%<2026-10-05 Mon>~%")
                    (,(format nil "j C-c ! ~a RET" (date-keys "2026-10-05 14:00"))
                      "* Task~%~%"
                      "* Task~%[2026-10-05 Mon 14:00]~%")
-                   (,(format nil "j C-c . ~a RET" (date-keys "2026-10-07"))
+                   (,(format nil "j C-c . ~a RET RET" (date-keys "2026-10-07"))
                      "* Task~%<2026-10-05 Mon +1w>~%"
                      "* Task~%<2026-10-07 Wed +1w>~%")
-                   (,(format nil "g l C-c . ~a RET" (date-keys "2026-10-07"))
+                   (,(format nil "g l C-c . ~a RET RET" (date-keys "2026-10-07"))
                      "* Meet <2026-10-05 Mon>~%"
                      "* Meet <2026-10-07 Wed>~%")
                    ;; on a planning line's date: that date changed, no second put in
-                   (,(format nil "j g l C-c . ~a RET" (date-keys "2026-10-07"))
+                   (,(format nil "j g l C-c . ~a RET RET" (date-keys "2026-10-07"))
                      "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%"
                     "* TODO Task~%SCHEDULED: <2026-10-07 Wed>~%")
-                   ;; its time kept when none is typed
-                   (,(format nil "j g l C-c . ~a RET" (date-keys "2026-10-07"))
+                   ;; its time there as typed, kept by RET
+                   (,(format nil "j g l C-c . ~a RET RET" (date-keys "2026-10-07"))
                      "* Task~%<2026-10-05 Mon 09:00>~%"
                      "* Task~%<2026-10-07 Wed 09:00>~%")
                    ;; one date of a range alone
-                   (,(format nil "j C-c . ~a RET" (date-keys "2026-10-01"))
+                   (,(format nil "j C-c . ~a RET RET" (date-keys "2026-10-01"))
                      "* Task~%<2026-10-05 Mon>--<2026-10-06 Tue>~%"
                     "* Task~%<2026-10-01 Thu>--<2026-10-06 Tue>~%"))
             do (is string= (format nil expected) (org-text-after keys (format nil text)) "~a on ~s" keys text))
@@ -174,7 +176,7 @@
       ;; one u undoes it
       (is string=
           (format nil "* TODO Task~%")
-          (org-text-after (format nil "C-c C-s ~a RET u" (date-keys "2026-10-05")) (format nil "* TODO Task~%"))))))
+          (org-text-after (format nil "C-c C-s ~a RET RET u" (date-keys "2026-10-05")) (format nil "* TODO Task~%"))))))
 
 (defun org-agenda-test-rows (items)
   "ITEMS as the rows of test/org/agenda/agenda.expected: (DAY TYPE EXTRA TIME TODO TITLE TAGS CATEGORY)."
@@ -684,9 +686,9 @@ help left out."
                             (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "tasks.org"))))))
           ;; scheduled, a deadline (C-c C-d), tags (C-c C-q), a note (C-c C-z)
           (true (search (format nil "* TODO Plain scheduled~%SCHEDULED: <2026-10-09 Fri>")
-                        (after "SPC a a t C-c C-s 2 0 2 6 - 1 0 - 0 9 RET")))
+                        (after "SPC a a t C-c C-s 2 0 2 6 - 1 0 - 0 9 RET RET")))
           (true (search (format nil "* TODO Plain scheduled~%DEADLINE: <2026-10-20 Tue> SCHEDULED: <2026-09-30 Wed>")
-                        (after "SPC a a t C-c C-d 2 0 2 6 - 1 0 - 2 0 RET")))
+                        (after "SPC a a t C-c C-d 2 0 2 6 - 1 0 - 2 0 RET RET")))
           (true (search (format nil "* TODO Plain scheduled~55@a~%" ":urgent:")
                         (after "SPC a a t C-c C-q u r g e n t RET")))
           (true (search (format nil "SCHEDULED: <2026-09-30 Wed>~%- Note taken on [2026-10-01 Thu 18:00] \\\\~%  Called back~%")
@@ -1220,7 +1222,7 @@ help left out."
 (define-modal-test (org schedule-keeps-point-in-the-entry-text)
   ;; C-c C-s with point in the text under a task leaves point there, not on the headline's first star
   (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 18 1 10 2026)))
-    (multiple-value-bind (f editor) (run-keys "M-x o r g - m o d e RET j l l C-c C-s 2 0 2 6 - 1 0 - 0 5 RET"
+    (multiple-value-bind (f editor) (run-keys "M-x o r g - m o d e RET j l l C-c C-s 2 0 2 6 - 1 0 - 0 5 RET RET"
                                               :text (format nil "* TODO Task~%Body text~%") :width 100 :height 10)
       (declare (ignore f))
       (is string= "Body text" (org-line-of-point editor))
@@ -1234,7 +1236,7 @@ help left out."
 
 (define-modal-test (org rule-deadline-refusal-names-its-own-key)
   ;; a deadline by rule given one date is refused, the key that takes a deadline away named
-  (let ((f (run-keys "M-x o r g - m o d e RET C-c C-d 2 0 2 6 - 1 0 - 0 5 RET"
+  (let ((f (run-keys "M-x o r g - m o d e RET C-c C-d 2 0 2 6 - 1 0 - 0 5 RET RET"
                      :text (format nil "* TODO Pay~%DEADLINE: <%%(diary-cyclic 7 10 27 2026)>~%")
                      :width 400 :height 10)))
     (true (tuatara.frontend.fake:fake-frame-showing f "C-c C-d takes it away"))))
@@ -1866,20 +1868,20 @@ help left out."
                            - [X] one~%- [X] two~%- [ ] three~%- [ ] four~%"))
         (moved nil))
     (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 9 26 10 2026)))
-      (setf moved (org-text-after "C-c C-s t + 1 RET" task))
+      (setf moved (org-text-after "C-c C-s t + 1 RET RET" task))
       (is string= (format nil "* TODO Quarterly report [2/4]~%SCHEDULED: <%%(and (diary-block 10 26 2026 10 26 2037) (diary-date '(1 4 7 10) 26 t))>~%~
                                - State \"MOVED\"      for [2026-10-26 Mon] to [2026-10-27 Tue] [2026-10-26 Mon 09:00]~%~
                                - [X] one~%- [X] two~%- [ ] three~%- [ ] four~%")
           moved)
       (is string= (format nil "* TODO Gym~%SCHEDULED: <2026-10-28 Wed +1w>~%")
-          (org-text-after "C-c C-s s w e d RET" (format nil "* TODO Gym~%SCHEDULED: <2026-10-26 Mon +1w>~%")))
+          (org-text-after "C-c C-s s w e d RET RET" (format nil "* TODO Gym~%SCHEDULED: <2026-10-26 Mon +1w>~%")))
       (is string= task (org-text-after "C-c C-s x" task))
       ;; a time of its own typed goes with it; none, its own kept
       (true (search "for [2026-10-26 Mon 07:00] to [2026-10-27 Tue 18:00]"
                     (org-text-after "C-c C-s t t u e SPC 1 8 : 0 0 RET"
                                     (format nil "* TODO Gym~%SCHEDULED: <2026-10-26 Mon 07:00 +1w>~%"))))
       (true (search "for [2026-10-26 Mon 07:00] to [2026-10-27 Tue 07:00]"
-                    (org-text-after "C-c C-s t t u e RET"
+                    (org-text-after "C-c C-s t t u e RET RET"
                                     (format nil "* TODO Gym~%SCHEDULED: <2026-10-26 Mon 07:00 +1w>~%")))))
     ;; done the day it went to: for the day it was, its checkboxes cleared, the next as the rule says
     (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 15 27 10 2026)))
@@ -1933,7 +1935,7 @@ help left out."
   (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 9 26 10 2026))
         (task (format nil
                       "* TODO Check the mail~%SCHEDULED: <%%(memq (calendar-day-of-week date) '(1 2 3 4 5)) 09:00>~%")))
-    (is string= task (org-text-after "C-c C-s s m o n RET" task))
+    (is string= task (org-text-after "C-c C-s s m o n RET RET" task))
     (true (search "repeats by rule" (messages-text)))
     (is string= (format nil "* TODO Check the mail~%SCHEDULED: <2026-10-26 Mon 09:00 +1w>~%")
         (org-text-after "C-c C-s s e v e r y SPC m o n d a y SPC 9 : 0 0 RET" task))
@@ -2002,7 +2004,7 @@ help left out."
       (run-keys (list "M-x o r g - a g e n d a - l i s t RET"
                       (lambda ()
                         (loop while (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*) do (sleep 0.01)))
-                      :tick "j j j C-c C-s t f r i RET")
+                      :tick "j j j C-c C-s t f r i RET RET")
                 :width 100 :height 30)
       (is string= (format nil "* TODO Pay bills~%SCHEDULED: <2026-10-27 Tue +1d>~%- State \"MOVED\"      for [2026-10-28 Wed] to [2026-10-30 Fri] [2026-10-27 Tue 09:00]~%")
           (tuatara.buffer:buffer-string (tuatara.io:visit-file (namestring path)))))))
@@ -2225,10 +2227,10 @@ help left out."
   (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
         (task (format nil "* TODO Ring Ngaio~%SCHEDULED: <2026-11-29 Sun 18:00> DEADLINE: <2026-12-04 Fri 12:00>~%")))
     (flet ((written (keys) (org-text-after keys task)))
-      (is string= task (written "C-c C-s RET"))
-      (is string= task (written "C-c C-d RET"))
+      (is string= task (written "C-c C-s RET RET"))
+      (is string= task (written "C-c C-d RET RET"))
       (is string= (format nil "* TODO Ring Ngaio~%SCHEDULED: <2026-11-27 Fri 18:00> DEADLINE: <2026-12-04 Fri 12:00>~%")
-          (written "C-c C-s f r i RET"))
+          (written "C-c C-s f r i RET RET"))
       (is string= (format nil "* TODO Ring Ngaio~%SCHEDULED: <2026-11-29 Sun 18:00 +1w> ~
                                DEADLINE: <2026-12-04 Fri 12:00>~%")
           (written (format nil "C-c C-s C-r r ~a RET RET" (typed-keys "Weekly")))))))
@@ -2241,6 +2243,134 @@ help left out."
     (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-25 Wed 23:41>~%")
         (org-text-after "C-c C-s 1 h 3 m RET" (format nil "* TODO Tea~%")))))
 
+(define-test (org date-question-asks-the-time-next)
+  ;; a day alone ends the date question; the time is asked next, empty, or with the time the entry has typed in
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
+        (task (format nil "* TODO Tea~%")))
+    (flet ((scheduled (keys) (org-text-after (format nil "C-c C-s ~a" keys) task)))
+      (true (tuatara.frontend.fake:fake-frame-showing
+             (run-keys "M-x o r g - m o d e RET C-c C-s f r i RET" :text task :width 100 :height 12)
+             "Schedule: 2026-11-27 Fri at: "))
+      (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-27 Fri 14:00>~%") (scheduled "f r i RET 1 4 : 0 0 RET"))
+      (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-27 Fri 10:00-11:30>~%")
+          (scheduled "f r i RET 1 0 : 0 0 - 1 1 : 3 0 RET"))
+      (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-27 Fri 15:00>~%") (scheduled "f r i RET 3 p m RET"))
+      (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-27 Fri>~%") (scheduled "f r i RET RET"))
+      ;; a day typed with its time is taken whole
+      (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-27 Fri 09:00>~%") (scheduled "f r i SPC 9 : 0 0 RET")))
+    ;; the time it has is there as typed
+    (true (tuatara.frontend.fake:fake-frame-showing
+           (run-keys "M-x o r g - m o d e RET C-c C-s f r i RET"
+                     :text (format nil "* TODO Tea~%SCHEDULED: <2026-11-29 Sun 18:00>~%") :width 100 :height 12)
+           "<2026-11-27 Fri 18:00>"))))
+
+(define-test (org time-from-now-on-today-only)
+  ;; at the time question 90m is taken on today; on another day it is refused, the reason shown, and asked again
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
+        (task (format nil "* TODO Tea~%")))
+    (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-25 Wed 09:30>~%")
+        (org-text-after "C-c C-s t o d a y RET 9 0 m RET" task))
+    (true (tuatara.frontend.fake:fake-frame-showing
+           (run-keys "M-x o r g - m o d e RET C-c C-s t o m o r r o w RET 9 0 m" :text task :width 120 :height 12)
+           "for today only"))
+    (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-26 Thu 14:00>~%")
+        (org-text-after "C-c C-s t o m o r r o w RET 9 0 m RET 1 4 : 0 0 RET" task))))
+
+(define-test (org time-question-begins-with-the-entrys-time)
+  ;; the entry's time is in the time question as typed: RET keeps it, erased the day is left alone
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
+        (task (format nil "* TODO Tea~%SCHEDULED: <2026-11-29 Sun 18:00>~%")))
+    (true (tuatara.frontend.fake:fake-frame-showing
+           (run-keys "M-x o r g - m o d e RET C-c C-s f r i RET" :text task :width 100 :height 12)
+           "Schedule: 2026-11-27 Fri at: 18:00"))
+    (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-27 Fri 18:00>~%")
+        (org-text-after "C-c C-s f r i RET RET" task))
+    (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-27 Fri>~%")
+        (org-text-after "C-c C-s f r i RET DEL DEL DEL DEL DEL RET" task))))
+
+(define-test (org refused-time-keeps-its-reason)
+  ;; a time from now refused on another day: the time asked again, the reason still beside it
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
+        (beside nil))
+    (run-keys (list "M-x o r g - m o d e RET C-c C-s t o m o r r o w RET 9 0 m RET"
+                    (lambda ()
+                      (let ((question (tuatara.buffer:find-buffer "*Question*")))
+                        (setf beside (and question (tuatara.buffer:buffer-string question)))))
+                    "C-g")
+              :text (format nil "* TODO Tea~%") :width 120 :height 24)
+    (true (search "for today only" (or beside "")) "~s" beside)))
+
+(define-test (org refused-time-reason-goes-once-typed)
+  ;; the reason for a refused time is beside the question until something is typed, and stays gone after
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
+        (seen '()))
+    (flet ((look () (push (first (question-details-faces)) seen)))
+      (run-keys (list "M-x o r g - m o d e RET C-c C-s t o m o r r o w RET 9 0 m RET" #'look "1" #'look "DEL" #'look
+                      "C-g")
+                :text (format nil "* TODO Tea~%") :width 120 :height 24))
+    (destructuring-bind (refused typed erased) (reverse seen)
+      (true (search "for today only" refused) "~s" refused)
+      (false (search "for today only" typed) "~s" typed)
+      (false (search "for today only" erased) "~s" erased)
+      (true (search "14:00, 10:00-11:30" typed) "~s" typed))))
+
+(define-test (org date-question-details-key-as-key)
+  ;; the repeat menu's key named beside the date question shows as a key
+  (let ((seen nil))
+    (run-keys (list "M-x o r g - m o d e RET C-c C-s" (lambda () (setf seen (question-details-faces))) "C-g")
+              :text (format nil "* TODO Tea~%") :width 120 :height 24)
+    (let ((at (search "C-r opens" (first seen))))
+      (true at "~s" seen)
+      (true (find (list at (+ at 3) :help-key-binding) (second seen) :test #'equal) "~s" seen))))
+
+(define-test (org typed-date-from-a-calendar-key)
+  ;; a date typed at the day question is typed, whatever calendar key its first letter is; the keys alone still work
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
+        (tuatara-user:*org-read-date-in-calendar* t)
+        (task (format nil "* TODO Tea~%")))
+    (flet ((asked (keys)
+             (multiple-value-bind (f editor)
+                 (run-keys (format nil "M-x o r g - m o d e RET C-c C-s ~a" keys) :text task :width 120 :height 24)
+               (values (session-text editor) f))))
+      (loop for (typed day) in '(("mon" "2026-11-30 Mon") ("wed" "2026-12-02 Wed") ("jul 4" "2027-07-04 Sun")
+                                 ("may 1" "2027-05-01 Sat"))
+            do (is string= (format nil "* TODO Tea~%SCHEDULED: <~a>~%" day)
+                   (asked (format nil "~a RET RET" (typed-keys typed))) "~a" typed))
+      (true (tuatara.frontend.fake:fake-frame-showing (nth-value 1 (asked (typed-keys "last"))) "Schedule: last"))
+      ;; the calendar's keys: a week on, marked, taken; a day on
+      (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-12-02 Wed>~%") (asked "j m RET RET"))
+      (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-26 Thu>~%") (asked "l RET RET")))))
+
+(define-test (org calendar-letters-apart-stay-keys)
+  ;; calendar letters with another key between them stay calendar keys, never a word begun at the prompt
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
+        (tuatara-user:*org-read-date-in-calendar* t))
+    (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-12-02 Wed>~%")
+        (session-text (nth-value 1 (run-keys "M-x o r g - m o d e RET C-c C-s j <f12> u RET RET"
+                                             :text (format nil "* TODO Tea~%") :width 120 :height 24))))))
+
+(define-test (org date-word-start-makes-nothing)
+  ;; reading whether letters begin a word of the date question makes no garbage
+  (true (tuatara.defaults::org-date-word-start-p "ju"))
+  (false (tuatara.defaults::org-date-word-start-p "jj"))
+  (is = 0 (tuatara.bench::least-garbage (lambda () (tuatara.defaults::org-date-word-start-p "ju")) :times 100)))
+
+(define-test (org several-days-one-time)
+  ;; several days typed at the date question: one time question, its time given to every day
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026)))
+    (is string= "<2026-11-27 Fri 09:00> <2026-11-30 Mon 09:00>Meeting"
+        (org-text-after (format nil "C-c . ~a RET 0 9 : 0 0 RET" (typed-keys "2026-11-27, 2026-11-30")) "Meeting"))))
+
+(define-test (org repeat-menu-from-the-time-question)
+  ;; C-r at the time question opens the repeat menu on the day chosen and the time typed
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
+        (task (format nil "* TODO Tea~%")))
+    (true (tuatara.frontend.fake:fake-frame-showing
+           (run-keys "M-x o r g - m o d e RET C-c C-s f r i RET" :text task :width 120 :height 24)
+           "C-r opens the menu of a repeat"))
+    (is string= (format nil "* TODO Tea~%SCHEDULED: <2026-11-27 Fri 14:00 +1w>~%")
+        (org-text-after (format nil "C-c C-s f r i RET 1 4 : 0 0 C-r r ~a RET RET" (typed-keys "Weekly")) task))))
+
 (define-test (org reminder-schedule-takes-its-time)
   ;; a reminder has one time: scheduling it starts from the time in its text, which goes into SCHEDULED:
   (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026))
@@ -2248,13 +2378,13 @@ help left out."
     (flet ((written (keys) (org-text-after keys reminder)))
       (is string= (format nil "* Call the plumber :reminder:notify:~%SCHEDULED: <2026-11-29 Sun 18:00>~%~
                                Before the week starts.~%")
-          (written "C-c C-s s u n RET"))
+          (written "C-c C-s s u n RET RET"))
       (is string= (format nil "* Call the plumber :reminder:notify:~%SCHEDULED: <2026-11-29 Sun 18:00 +1w>~%~
                                Before the week starts.~%")
           (written (format nil "C-c C-s s u n C-r r ~a RET RET" (typed-keys "Weekly")))))
     ;; a task keeps the time in its text: an event's time is not when it is planned
     (is string= (format nil "* TODO Slides~%SCHEDULED: <2026-11-27 Fri>~%<2026-11-30 Mon 14:00>~%")
-        (org-text-after "C-c C-s f r i RET" (format nil "* TODO Slides~%<2026-11-30 Mon 14:00>~%")))))
+        (org-text-after "C-c C-s f r i RET RET" (format nil "* TODO Slides~%<2026-11-30 Mon 14:00>~%")))))
 
 (define-test (org reminder-schedule-moves-one-stamp)
   ;; scheduling a reminder takes out of its text only the timestamp that goes into SCHEDULED:, a range as one,
@@ -2262,15 +2392,15 @@ help left out."
   (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 25 11 2026)))
     (is string= (format nil "* Multi :reminder:~%SCHEDULED: <2026-11-29 Sun 18:00>~%~
                              and <2026-12-01 Tue 09:00> and <2026-11-25 Wed>--<2026-11-27 Fri>~%")
-        (org-text-after "C-c C-s s u n RET"
+        (org-text-after "C-c C-s s u n RET RET"
                         (format nil "* Multi :reminder:~%<2026-11-25 Wed 18:00> and <2026-12-01 Tue 09:00> ~
                                      and <2026-11-25 Wed>--<2026-11-27 Fri>~%")))
     (is string= (format nil "* Stay :reminder:~%SCHEDULED: <2026-11-29 Sun 18:00>~%Away until then.~%")
-        (org-text-after "C-c C-s s u n RET"
+        (org-text-after "C-c C-s s u n RET RET"
                         (format nil "* Stay :reminder:~%<2026-11-28 Sat 18:00>--<2026-11-30 Mon 18:00>~%~
                                      Away until then.~%")))
     (is string= (format nil "* Again :reminder:~%SCHEDULED: <2026-11-29 Sun 18:00>~%Ring after <2026-12-01 Tue>.~%")
-        (org-text-after "C-c C-s s u n RET"
+        (org-text-after "C-c C-s s u n RET RET"
                         (format nil "* Again :reminder:~%SCHEDULED: <2026-11-26 Thu 18:00>~%~
                                      Ring after <2026-12-01 Tue>.~%")))))
 

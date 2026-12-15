@@ -227,8 +227,11 @@ TUATARA.PACKAGES:DECLARE-PACKAGE-NEEDS. Only looks for programs, runs none."
   "The report being written: its pieces, newest first, each (TEXT . FACE).")
 
 (defun health-put (text &optional face)
-  "Add TEXT to the report being written, shown in FACE when given."
-  (push (cons text face) *health-pieces*))
+  "Add TEXT to the report being written, shown in FACE when given. A mark of a
+key in TEXT, from a file's name or an error's words, is written as its code
+\(ESCAPE-KEY-MARKS), never read as a key: the report's keys come written in
+\(SUBSTITUTE-COMMAND-KEYS), not marked. Complexity: O(length of TEXT)."
+  (push (cons (escape-key-marks text) face) *health-pieces*))
 
 (defun health-newline ()
   "Add a line end to the report being written."

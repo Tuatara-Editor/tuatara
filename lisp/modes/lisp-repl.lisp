@@ -98,8 +98,10 @@ editor: made with a prompt the first time, as it was after."
   (let* ((working (current-buffer))
          (b (find-or-make-buffer "*Lisp REPL*" :mode 'lisp-repl-mode
                                           :made (lambda (b)
-                                                  (tuatara.buffer:buffer-insert
-                                                   b 0 (substitute-command-keys *lisp-repl-banner*))
+                                                  (let ((banner (unmark-keys (substitute-command-keys
+                                                                              *lisp-repl-banner* :marks t))))
+                                                    (tuatara.buffer:buffer-insert b 0 banner)
+                                                    (show-keys-written-in b 0 banner))
                                                   (lisp-repl-insert-prompt b)
                                                   (tuatara.buffer:forget-history b)
                                                   (tuatara.buffer:buffer-mark-saved b)))))

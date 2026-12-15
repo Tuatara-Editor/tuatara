@@ -109,7 +109,7 @@ it names written in (SUBSTITUTE-COMMAND-KEYS), or one that changes files
   (let ((reason (command-refusal-reason command)))
     (case reason
       (:elsewhere
-       (format nil "~(~a~) works in ~{~a~^, ~} only" command
+       (format-with-keys nil "~(~a~) works in ~{~a~^, ~} only" command
                (mapcar (lambda (entry) (substitute-command-keys (cdr entry) :marks t))
                        (gethash command *mode-commands*))))
       (:safe

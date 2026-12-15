@@ -164,12 +164,14 @@ or a list of them), as one Markdown text: a MarkedString's code in a fence."
 
 (defun markup-text (contents)
   "CONTENTS, what a server says of a thing (MARKUP-SOURCE), as plain text: code
-fences taken out, blank lines kept single."
+fences taken out, blank lines kept single, nothing in it read as a key where
+help or the completion box shows it (ESCAPE-KEY-MARKS)."
   (let ((text (markup-source contents)))
-    (string-trim '(#\Newline #\Space)
-                 (cl-ppcre:regex-replace-all "\\n{3,}"
-                                             (cl-ppcre:regex-replace-all "(?m)^```\\w*\\s*$" text "")
-                                             (format nil "~%~%")))))
+    (escape-key-marks
+     (string-trim '(#\Newline #\Space)
+                  (cl-ppcre:regex-replace-all "\\n{3,}"
+                                              (cl-ppcre:regex-replace-all "(?m)^```\\w*\\s*$" text "")
+                                              (format nil "~%~%"))))))
 
 ;;; Completion
 

@@ -412,6 +412,16 @@ full. A list whose entries have named parts, as a mailbox's messages have
 headers, offers those parts in place of its columns: the filter then looks at
 that part of each entry alone, and an entry without it is no match.
 
+~C-x / H~ hides records with no pattern at all: the ones the selection takes,
+those of every cursor, the rows of a rectangle, or the record at point. With
+~C-u~ first it keeps only those and hides the rest. The records are held by
+where they are, so they stay the ones hidden as you add or delete records
+around them. A record kept with ~C-u~ that you delete whole goes from the
+filter; undoing the deletion brings it back hidden. The list of filters names
+the filter by how many records it holds now, as =3 chosen records hidden=.
+Reading the file again or sorting it replaces the whole text, and then this
+filter goes, with a message.
+
 Two keys delete instead of hide. ~C-x / k~ keeps the records that match and
 deletes the others. ~C-x / d~ deletes the ones that match. Both can be undone
 with ~u~ (non-modal: ~C-x u~). ~C-x / t~ makes the first line of a file of records
@@ -436,7 +446,7 @@ see. Press ~C-x / r~ to see everything again.
 5. Press ~C-x / r~. Every buffer is back.
 #+end_try
 
-#+table: commands search-filter-regex search-filter-list search-filter-remove search-filter-remove-all search-filter-toggle-apart search-filter-show-records search-filter-hide-records list-keep-records list-delete-records list-toggle-header list-toggle-header-lock
+#+table: commands search-filter-regex search-filter-list search-filter-remove search-filter-remove-all search-filter-toggle-apart search-filter-show-records search-filter-hide-records selected-filter-hide-records list-keep-records list-delete-records list-toggle-header list-toggle-header-lock
 
 #+table: settings *line-record-modes* *csv-header*
 

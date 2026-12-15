@@ -818,6 +818,12 @@ point, so that no text of it shares a line with them. Point is left after them."
 
 ;;; Indenting lines
 
+(defvar *typed-line* nil
+  "True while the line being indented was just begun (by \\`RET' or NORMAL state's
+\\<normal>\\[tuatara-open-below]): a node that ends on the line before reaches
+on to it where the indentation rules allow (@extend), so that the new line is
+indented as inside that node.")
+
 (defun line-indentation (buffer line)
   "The number of spaces and tabs the line starting at LINE in BUFFER begins
 with, whether the line holds nothing else, and the column its text starts at
@@ -832,6 +838,159 @@ leaves that line out."
       (tuatara.buffer:buffer-forward-char buffer end -1)
       end))
 
+(defun code-block-window (rope from to first stop width)
+  "Which lines of a block of code in ROPE from octet FROM below TO are read to
+indent its lines from the one starting at FIRST to the one starting at STOP,
+and the column they are read from, as three values: where the lines read
+begin and end, and the block's own indentation, the column its first line
+holding more than blanks begins at (that of the line opening the block when it
+has none), a tab going to the next of the stops WIDTH columns apart. A line at
+that column or less is one of the code's top level. The lines read begin at
+the block's start or at the nearest such line above FIRST with a blank line
+before it, where a definition or statement of the top level begins, and end
+after the first such line below STOP, so that the language reads the whole of
+what holds the lines. They reach at most *INJECTION-REACH* octets each way,
+past which they begin at the nearest line of the top level above FIRST, else
+at the least indented line, and are read from its column or FIRST's, the
+smaller. So the block's own indentation and the first line read come from the
+block, wherever in a long block the lines are. Complexity: O(the lines looked
+at)."
+  (let* ((reach tuatara.syntax:*injection-reach*)
+         (base (loop for line = from then (1+ (tuatara.text:rope-line-end rope line))
+                     while (and (< line to) (<= (- line from) reach))
+                     do (multiple-value-bind (count blank column) (rope-line-blanks rope line width)
+                          (declare (ignore count))
+                          (unless blank (return column)))
+                     finally (return (nth-value 2 (rope-line-blanks rope (tuatara.text:rope-line-start
+                                                                          rope (max 0 (1- from)))
+                                                                    width)))))
+         (cut nil)
+         (low (loop with nearest = nil and least = first and least-column = most-positive-fixnum and below = nil
+                    for line = first then above
+                    while (> line from)
+                    for above = (tuatara.text:rope-line-start rope (1- line))
+                    while (<= (- first above) reach)
+                    do (multiple-value-bind (count blank column) (rope-line-blanks rope above width)
+                         (declare (ignore count))
+                         (cond (blank (when below (return below)))
+                               (t (when (< column least-column) (setf least above least-column column))
+                                  (when (and (<= column base) (null nearest)) (setf nearest above))))
+                         (setf below (and (not blank) (<= column base) above)))
+                    finally (return (cond ((<= line from) from)
+                                          (nearest)
+                                          ((= least first) first)
+                                          (t (multiple-value-bind (count blank column)
+                                                 (rope-line-blanks rope first width)
+                                               (declare (ignore count))
+                                               (setf cut (max base (if blank
+                                                                       least-column
+                                                                       (min least-column column)))))
+                                             least)))))
+         (high (loop with after = (1+ (tuatara.text:rope-line-end rope stop))
+                     for line = after then (1+ (tuatara.text:rope-line-end rope line))
+                     while (and (< line to) (<= (- line after) reach))
+                     do (multiple-value-bind (count blank column) (rope-line-blanks rope line width)
+                          (declare (ignore count))
+                          (when (and (not blank) (<= column base))
+                            (return (min to (1+ (tuatara.text:rope-line-end rope line))))))
+                     finally (return (min to line)))))
+    (values low high (or cut base))))
+
+(defun code-block-indents (buffer from to code-mode start end blank-lines)
+  "How the lines of a block of code in BUFFER from octet FROM below TO, in a
+language of its own (MODE-CODE-BLOCKS) edited in the major mode CODE-MODE, are
+indented from the line holding START to the one holding END, as
+MODE-INDENT-LINES gives it: by CODE-MODE's rules, the block's lines read as
+the text of a file of that language, with the block's own indentation, the
+column its first line holding more than blanks begins at, kept as the column
+they begin from; a line less indented than that is set in to it. Only the
+lines around those indented that make up the code holding them are read
+\(CODE-BLOCK-WINDOW), from the column it gives. :NONE when CODE-MODE has no
+rules for indenting; none while the program parsing BUFFER's text is
+starting, for a language whose rules need a syntax tree. Complexity: O(the
+lines read), and one parse of them where the language's rules need a syntax
+tree."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (width (tab-columns))
+         (first (tuatara.text:rope-line-start rope start))
+         (stop (tuatara.text:rope-line-start rope end)))
+    (multiple-value-bind (low high base) (code-block-window rope from to first stop width)
+      (let* ((octets (tuatara.text:rope-octets rope :start low :end high))
+             ;; each line's start in OCTETS and where it ends there, after its newline
+             (lines (loop for line = 0 then until
+                          while (< line (length octets))
+                          for until = (let ((newline (position 10 octets :start line)))
+                                        (if newline (1+ newline) (length octets)))
+                          collect (cons line until)))
+             ;; where each line's text begins in OCTETS, the block's own indentation taken away
+             (kept (mapcar (lambda (line)
+                             (blanks-reach octets (car line) (cdr line) width base))
+                           lines))
+             (code (let ((made (make-array (loop for (nil . until) in lines
+                                                 for keep in kept
+                                                 sum (- until keep))
+                                           :element-type '(unsigned-byte 8)))
+                         (at 0))
+                     (loop for (nil . until) in lines
+                           for keep in kept
+                           do (replace made octets :start1 at :start2 keep :end2 until)
+                              (incf at (- until keep)))
+                     (tuatara.text:make-rope made)))
+             (code-starts (let ((at 0))
+                            (map 'vector (lambda (line keep) (prog1 at (incf at (- (cdr line) keep)))) lines kept)))
+             (starts (map 'vector (lambda (line) (+ low (car line))) lines))
+             (mode (make-instance code-mode))
+             (language (mode-language mode))
+             (grammar (and language (not (tuatara.io:safe-visit-p buffer)) (grammar-on-p language)
+                           (tuatara.syntax:find-grammar (language-grammar language)))))
+        (flet ((indents (syntax)
+                 (mode-indent-lines mode code syntax
+                                    (svref code-starts (position first starts))
+                                    (svref code-starts (position stop starts))
+                                    blank-lines)))
+          (let ((changes (if (and grammar (plusp (length code-starts)))
+                             ;; no syntax tree while the parsing program starts: the lines stay as they are
+                             (tuatara.syntax:with-text-syntax (syntax grammar code buffer)
+                               (if syntax (indents syntax) '()))
+                             (indents nil))))
+            (if (eq changes :none)
+                :none
+                (loop with i = 0
+                      for (line . column) in changes
+                      do (loop until (= (svref code-starts i) line) do (incf i))
+                      collect (cons (svref starts i) (+ base column))))))))))
+
+(defun mode-line-indents (buffer start end blank-lines)
+  "How BUFFER's major mode indents its lines from the one holding START to the
+one holding END, as MODE-INDENT-LINES gives it; the lines of a block of code
+in a language of its own (MODE-CODE-BLOCKS, a note's source blocks) are
+indented as that language's mode indents them (CODE-BLOCK-INDENTS). :NONE
+when there are no rules for indenting any of the lines."
+  (let* ((mode (buffer-major-mode buffer))
+         (rope (tuatara.buffer:buffer-text buffer))
+         ;; a line just begun is not waited on: it is indented by the parse there is
+         (blocks (mode-code-blocks mode buffer start end (not *typed-line*))))
+    (flet ((own (from to) (mode-indent-lines mode rope (ready-syntax buffer) from to blank-lines)))
+      (if (null blocks)
+          (own start end)
+          (let ((line (tuatara.text:rope-line-start rope start))
+                (stop (tuatara.text:rope-line-start rope end))
+                (changes '())
+                (ruled nil))
+            (flet ((take (found)
+                     (unless (eq found :none)
+                       (setf ruled t changes (revappend found changes)))))
+              (loop for (from to code-mode) in blocks
+                    for inside = (max line from)
+                    do (when (< line from)
+                         (take (own line (min stop (1- from)))))
+                       (when (and (< inside to) (<= inside stop))
+                         (take (code-block-indents buffer from to code-mode inside (min stop (1- to)) blank-lines)))
+                       (setf line (max line to)))
+              (when (<= line stop)
+                (take (own line stop))))
+            (if ruled (nreverse changes) :none))))))
+
 (defun indent-lines (buffer start end &key blank-lines group)
   "Indent the lines of BUFFER from the one holding START to the one ending the
 range below END, each to the column its mode gives: each line as if those
@@ -839,14 +998,16 @@ before it were already indented. Blank lines are left alone unless
 BLANK-LINES, and a line already at its column keeps its spaces and tabs; the
 others are indented with spaces, or tabs and spaces where BUFFER wants tabs
 (INDENTATION-TEXT). One undoable change, joining the one before when GROUP.
-Returns how many lines changed, :NONE when the mode has no rules for
-indenting, or :TOO-LARGE, having said so, for more text than is indented at
-once (TOO-LARGE-HERE-P)."
+The lines of a block of code in a language of its own, a note's source
+block, are indented as that language's mode indents them, from the block's
+own indentation (MODE-LINE-INDENTS). Returns how many lines changed, :NONE
+when the mode has no rules for indenting, or :TOO-LARGE, having said so, for
+more text than is indented at once (TOO-LARGE-HERE-P)."
   (when (too-large-here-p start end "Indenting")
     (return-from indent-lines :too-large))
   (let* ((last (range-last-place buffer start end))
          (changes (let ((*tab-columns* (buffer-tab-width buffer)))
-                    (mode-indent-lines (buffer-major-mode buffer) buffer start last blank-lines))))
+                    (mode-line-indents buffer start last blank-lines))))
     (if (eq changes :none)
         :none
         (let ((edits (loop for (line . column) in changes
@@ -868,12 +1029,6 @@ indents it (Lisp, Rust and shell scripts among them).
 - t: indent new lines (the standard).
 - nil: keep new lines at column 0."
   :values boolean)
-
-(defvar *typed-line* nil
-  "True while the line being indented was just begun (by \\`RET' or NORMAL state's
-\\<normal>\\[tuatara-open-below]): a node that ends on the line before reaches
-on to it where the indentation rules allow (@extend), so that the new line is
-indented as inside that node.")
 
 (defun indent-typed-line (buffer &key group)
   "Indent the line of BUFFER holding point, blank or not, as its mode indents
