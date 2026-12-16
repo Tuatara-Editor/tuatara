@@ -17,25 +17,32 @@
   "The smallest node of SYNTAX's tree spanning octets START below END, then
 each node around it out to the root, as a list of TREE-NODE; NIL when there
 is no tree, or when its helper does not answer within +QUICK-ANSWER-WAIT+."
-  (let ((tree (syntax-tree syntax))
-        (symbols (grammar-symbols (syntax-grammar syntax))))
-    (when tree
-      (with-call (call (tree-helper tree) +op-ancestry+)
-        (call-u32 call (tree-number tree)) (call-u32 call start) (call-u32 call end)
-        ;; a helper late once, as under load, is not ended for it: this step finds nothing
-        (when (eql 0 (call-send call :seconds +quick-answer-wait+ :late :drop))
-          ;; each node around the one before it, all within the text
-          (loop with bytes = (tuatara.text:rope-octet-length (syntax-rope syntax))
-                with low = most-positive-fixnum and high = -1
-                for i from 0 below (min +deepest+ (floor (call-in-size call) 20))
-                collect (flet ((at (k) (reply-u32 call (+ (* 5 i) k))))
-                          (unless (and (<= (at 0) (min low (at 1))) (<= (max high (at 0)) (at 1) bytes))
-                            (reply-overrun call))
-                          (setf low (at 0) high (at 1))
-                          (make-tree-node (at 0) (at 1)
-                                          ;; the symbols past the grammar's own are tree-sitter's errors
-                                          (if (< (at 2) (length symbols)) (aref symbols (at 2)) "ERROR")
-                                          (logbitp 0 (at 3)) (at 4) (logbitp 1 (at 3)) (at 2)))))))))
+  (let ((tree (syntax-tree syntax)))
+    (and tree (tree-ancestry tree (syntax-grammar syntax) (tuatara.text:rope-octet-length (syntax-rope syntax))
+                             start end))))
+
+(defun tree-ancestry (tree grammar bytes start end)
+  "The smallest node of TREE, a tree in GRAMMAR of a text of BYTES octets,
+spanning octets START below END, then each node around it out to the root
+\(at most +DEEPEST+), as a list of TREE-NODE; NIL when its helper does not
+answer within +QUICK-ANSWER-WAIT+. Any thread may ask, for a tree it holds.
+Complexity: one request, O(the nodes given)."
+  (let ((symbols (grammar-symbols grammar)))
+    (with-call (call (tree-helper tree) +op-ancestry+)
+      (call-u32 call (tree-number tree)) (call-u32 call start) (call-u32 call end)
+      ;; a helper late once, as under load, is not ended for it: this step finds nothing
+      (when (eql 0 (call-send call :seconds +quick-answer-wait+ :late :drop))
+        ;; each node around the one before it, all within the text
+        (loop with low = most-positive-fixnum and high = -1
+              for i from 0 below (min +deepest+ (floor (call-in-size call) 20))
+              collect (flet ((at (k) (reply-u32 call (+ (* 5 i) k))))
+                        (unless (and (<= (at 0) (min low (at 1))) (<= (max high (at 0)) (at 1) bytes))
+                          (reply-overrun call))
+                        (setf low (at 0) high (at 1))
+                        (make-tree-node (at 0) (at 1)
+                                        ;; the symbols past the grammar's own are tree-sitter's errors
+                                        (if (< (at 2) (length symbols)) (aref symbols (at 2)) "ERROR")
+                                        (logbitp 0 (at 3)) (at 4) (logbitp 1 (at 3)) (at 2))))))))
 
 (defun select-node (syntax start end how)
   "The octets a named node of SYNTAX's tree starts and ends at, as two values,

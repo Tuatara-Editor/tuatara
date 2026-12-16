@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.66"
+  :version "0.90.67"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -88,9 +88,9 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "questions") (:file "commands") (:file "extended-command") (:file "sentences")
                          (:file "line-jobs") (:file "rewrites") (:file "simple") (:file "pairs") (:file "comments")
                          (:file "paren") (:file "case") (:file "mouse") (:file "font") (:file "font-list")
-                         (:file "selection") (:file "lists") (:file "narrowing") (:file "sort") (:file "records")
-                         (:file "enchant") (:file "toggles") (:file "spellcheck") (:file "windows") (:file "frames")
-                         (:file "own-files") (:file "snippets") (:file "fill") (:file "current-line")
+                         (:file "selection") (:file "asked-scope") (:file "lists") (:file "narrowing") (:file "sort")
+                         (:file "records") (:file "enchant") (:file "toggles") (:file "spellcheck") (:file "windows")
+                         (:file "frames") (:file "own-files") (:file "snippets") (:file "fill") (:file "current-line")
                          (:file "current-column") (:file "colour-codes") (:file "soft-wrap") (:file "centred-text")
                          (:file "display-fill-column") (:file "csv-column") (:file "recorded-keys") (:file "shown-files")
                          (:file "conflicts")))

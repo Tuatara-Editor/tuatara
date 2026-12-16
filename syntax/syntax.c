@@ -335,11 +335,12 @@ bool tuatara_tree_has_error(const TSTree *tree) {
   return ts_node_has_error(ts_tree_root_node(tree));
 }
 
-/* Set CURSOR running QUERY over the nodes of TREE between octets START and END. */
+/* Set CURSOR running QUERY over the nodes of TREE between octets START and
+   END, its progress told to OPTIONS (which must last while it runs). */
 void tuatara_query(TSQueryCursor *cursor, const TSQuery *query, const TSTree *tree,
-                   uint32_t start, uint32_t end) {
+                   uint32_t start, uint32_t end, const TSQueryCursorOptions *options) {
   ts_query_cursor_set_byte_range(cursor, start, end);
-  ts_query_cursor_exec(cursor, query, ts_tree_root_node(tree));
+  ts_query_cursor_exec_with_options(cursor, query, ts_tree_root_node(tree), options);
 }
 
 /* The next match of CURSOR: stores its pattern's index in *PATTERN and up to

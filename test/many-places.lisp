@@ -15,6 +15,17 @@ work in the background the one before began is done."
   "The frontend after KEYS are typed on TEXT, as MANY-TEXT types them."
   (run-keys-in-turns (if (listp keys) keys (list keys)) :text text :width 100 :height 10))
 
+(defun many-said (keys text)
+  "What *Messages* gained while KEYS were typed on TEXT, as MANY-FRAME types
+them: every message said, also one a later message replaced on the screen.
+A full log drops its oldest lines as new ones come, so what was said is
+found after a line of its own written first, not after the size the log had."
+  (let ((marker (format nil "many-said begins ~d" (random most-positive-fixnum))))
+    (tuatara.command:log-message marker)
+    (many-frame keys text)
+    (let ((log (tuatara.buffer:buffer-string (tuatara.command::messages-buffer))))
+      (subseq log (or (search marker log :from-end t) (length log))))))
+
 (define-modal-test (many-places one-question-past-the-limit)
   ;; t and c on a rectangle ask the one question past their limits, with one setting
   (let ((tuatara-user:*split-limit-ask* t)
@@ -132,16 +143,17 @@ work in the background the one before began is done."
   (is string= "Writing at the other lines" (tuatara.defaults::job-words :type :doing "the other lines"))
   (is string= "Unwrapping" (tuatara.defaults::job-words :unwrap :doing))
   (is string= "cut the rectangle" (tuatara.defaults::job-words :cut :verb "the rectangle"))
-  ;; and as they start, in the background
+  ;; and as they start, in the background; a fast job's end may replace these words on the screen at once, and
+  ;; *Messages* may be full, as late in a whole run
+  (loop repeat tuatara.command:*messages-kept* for n from 0
+        do (tuatara.command:log-message (format nil "filler ~d ~a" n (make-string 200 :initial-element #\x))))
   (let ((text (format nil "one two~%one two~%")))
     (let ((tuatara-user:*cursors-limit* 1))
-      (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("V j t d" "") text)
-                                                      "Deleting the other lines in the background")))
+      (true (search "Deleting the other lines in the background" (many-said '("V j t d" "") text))))
     (let ((tuatara.defaults::*rewrite-threshold* 0))
-      (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("l m v j y g g P" "") text)
-                                                      "Pasting the rectangle's 2 rows in the background"))
-      (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("l m v j y g g m v j P" "") text)
-                                                      "Pasting the rectangle's 2 rows in the background")))
+      (true (search "Pasting the rectangle's 2 rows in the background" (many-said '("l m v j y g g P" "") text)))
+      (true (search "Pasting the rectangle's 2 rows in the background"
+                    (many-said '("l m v j y g g m v j P" "") text))))
     ;; and how they ended, one way
     (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("% s z RET" "") text) "Nothing matched z"))
     (let ((tuatara.defaults::*rewrite-threshold* 0))

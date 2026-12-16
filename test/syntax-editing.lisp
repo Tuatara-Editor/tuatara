@@ -812,6 +812,12 @@ bound to the fake frontend and the editor; the file and its buffer go afterwards
                                                           :separator '(#\Newline))
                            collect (and (plusp (length line)) base) collect line)
                      base)))
+      ;; the grammars loaded first: a file opened while its grammar loads, in
+      ;; the background, is not parsed yet, and > says so and leaves it
+      (dolist (language '("bash" "lisp" "python"))
+        (true (tuatara.syntax:find-grammar
+               (tuatara.defaults::language-grammar (tuatara.defaults::org-src-language language)))
+              "the ~a grammar is loaded" language))
       (loop for (language extension code)
               in `(("bash" "sh" ,(format nil "f() {~%if true; then~%echo a~%  fi~%}~%"))
                    ("lisp" "lisp" ,(format nil "(defun f (x)~%(when x~%(print x)~%      x))~%"))
@@ -1200,3 +1206,478 @@ bound to the fake frontend and the editor; the file and its buffer go afterwards
                (true (< (length after) (length before)) "the name's colour dropped"))))
       (tuatara.syntax:detach-syntax buffer)
       (tuatara.buffer:kill-buffer buffer))))
+
+;; Python blocks of a note as LONG-SOURCE-BLOCK-KEEPS-ITS-GRAMMARS and
+;; TWO-LONG-SOURCE-BLOCKS-COLOURED have them
+
+(defun docstring-block (octets)
+  "A Python block of a note of about OCTETS octets, nearly all of them a
+docstring of a word on each line, between a function first and a function second."
+  (with-output-to-string (s)
+    (format s "#+begin_src python~%  def first():~%      \"\"\"~%")
+    (dotimes (i (floor octets 13)) (format s "      Words.~%"))
+    (format s "      \"\"\"~%      return 1~%~%  def second(x):~%      if x:~%        y = x~%")
+    (format s "      return 2~%#+end_src~%")))
+
+(defun code-block (name octets)
+  "A Python block of a note of about OCTETS octets: a function NAME of as many
+lines of code as that takes, returning NAME's length."
+  (with-output-to-string (s)
+    (format s "#+begin_src python~%  def ~a():~%" name)
+    (dotimes (i (floor octets 17)) (format s "      x = x + ~d~%" (mod i 10)))
+    (format s "      return ~d~%#+end_src~%" (length name))))
+
+(defun line-of (text part)
+  "The number of the line of TEXT, from 0, that first holds PART."
+  (count #\Newline text :end (search part text)))
+
+(defun note-coloured-after-a-change (text line rows)
+  "Open a note holding TEXT, change line LINE (from 0) at its end, and once its code is
+coloured for the text as it then is, in a frame drawn after (or a grammar
+turned off), check that no grammar is off for it and that each of ROWS, each
+\(SHOWN . WORD), has the first row of the screen showing SHOWN show WORD in a
+language's colour."
+  (let ((tuatara.syntax:*syntax-wait* 10) (tuatara.defaults::*rules-wait* 30)
+        ;; the buffer's version and the frames drawn when its code was first
+        ;; coloured for good for it, nothing of it left to the background
+        (coloured nil))
+    (true (tuatara.syntax:find-grammar "python"))
+    (sb-int:encapsulate 'tuatara.defaults::org-src-cached-highlights 'seen
+                        (lambda (function buffer &rest arguments)
+                          (multiple-value-bind (ranges whole) (apply function buffer arguments)
+                            (when (and whole tuatara.command:*editor*
+                                       (not (eql (car coloured) (tuatara.buffer:buffer-version buffer))))
+                              (setf coloured (cons (tuatara.buffer:buffer-version buffer)
+                                                   (tuatara.frontend.fake:fake-frames
+                                                    (tuatara.command::frame-frontend
+                                                     (tuatara.command::editor-frame tuatara.command:*editor*))))))
+                            (values ranges whole))))
+    (unwind-protect
+         (flet ((shown ()
+                  (tuatara.display:window-buffer (tuatara.command:editor-window tuatara.command:*editor*)))
+                (settled (f)
+                  ;; a grammar turned off, or the code coloured for the text as it is and drawn after
+                  (let ((buffer (tuatara.display:window-buffer
+                                 (tuatara.command:editor-window tuatara.command:*editor*))))
+                    (or (tuatara.syntax::faulted-names buffer)
+                        (and coloured (eql (car coloured) (tuatara.buffer:buffer-version buffer))
+                             (> (tuatara.frontend.fake:fake-frames f) (cdr coloured)))))))
+           (with-file-session ((f editor)
+                               (list (lambda ()
+                                       (let ((buffer (shown)))
+                                         (setf (tuatara.buffer:buffer-point buffer)
+                                               (tuatara.buffer:buffer-goto-line buffer line))))
+                                     "A x C-g" (session-awaited #'settled))
+                               text "org")
+             (false (tuatara.syntax::faulted-names (tuatara.display:window-buffer
+                                                    (tuatara.command:editor-window editor))))
+             (loop for (part . word) in rows
+                   for row = (loop for row from 0 below (length (tuatara.frontend.fake:fake-screen f))
+                                   when (search part (tuatara.frontend.fake:fake-screen-line f row))
+                                     return row)
+                   do (true row "~s shown" part)
+                      (when row
+                        (true (org-row-coloured-p f row word) "~s coloured in ~s" word part)))))
+      (sb-int:unencapsulate 'tuatara.defaults::org-src-cached-highlights 'seen))))
+
+;; a note holding a Python block of 150 KB or 1 MB, most of it a docstring,
+;; shown at its top and seven eighths in: the code read around what is shown
+;; (INJECTION-WINDOW) begins or ends inside the docstring, where its lines
+;; are read as one name after another, a.b.c, each holding the next,
+;; thousands deep; their matches are no fault of the program parsing it:
+;; every grammar stays on for the note, and its code is coloured again after
+;; a change, in a frame drawn once it is (it was all turned off)
+(define-test (syntax long-source-block-keeps-its-grammars)
+  (dolist (kilobytes '(150 1024))
+    (let ((text (docstring-block (* kilobytes 1024))))
+      (true (> (length text) (* kilobytes 1024)))
+      (note-coloured-after-a-change text (line-of text "      \"\"\"") '(("def first" . "def")))
+      ;; far in, the code read begins inside the docstring
+      (note-coloured-after-a-change text (floor (* 7 (count #\Newline text)) 8) '(("Words.x" . "Words"))))))
+
+;; two long blocks of a note, the end of the one shown above the start of the
+;; other: both coloured
+(define-test (syntax two-long-source-blocks-coloured)
+  (let ((text (concatenate 'string (code-block "one" (* 100 1024)) (code-block "three" (* 100 1024)))))
+    (note-coloured-after-a-change text (1+ (line-of text "  def three"))
+                                  '(("return 3" . "return") ("def three" . "def")))))
+
+;; ten blocks of a note in view, each one line of a name 5,000 deep: their
+;; colours are worked out in the background and shown in the end, and no
+;; frame drawn meanwhile spends more than a moment on them on the editor's
+;; thread, waiting and matching together (it spent seconds on each block)
+(define-test (syntax deep-blocks-coloured-within-a-frame)
+  (let* ((tuatara.defaults::*rules-wait* 30)
+         (text (with-output-to-string (s)
+                 (dotimes (i 10)
+                   (format s "#+begin_src python~%  x = a")
+                   (dotimes (j 5000) (write-string ".a" s))
+                   (format s "~%#+end_src~%"))))
+         (here sb-thread:*current-thread*)
+         ;; the seconds the code's colours took on this thread, the editor's, for each frame drawn
+         (spent (make-hash-table)))
+    (true (tuatara.syntax:find-grammar "python"))
+    (true (tuatara.defaults::rules-at-hand (tuatara.defaults::org-src-language "python") :wait 60))
+    (sb-int:encapsulate 'tuatara.defaults::org-src-cached-highlights 'timed
+                        (lambda (function &rest arguments)
+                          (let ((began (get-internal-real-time)))
+                            (multiple-value-prog1 (apply function arguments)
+                              (when (and (eq sb-thread:*current-thread* here) tuatara.command:*editor*)
+                                (incf (gethash (tuatara.frontend.fake:fake-frames
+                                                (tuatara.command::frame-frontend
+                                                 (tuatara.command::editor-frame tuatara.command:*editor*)))
+                                               spent 0)
+                                      (tuatara.runtime:seconds-since began)))))))
+    (flet ((coloured-p (f row)
+             ;; a language's colour over the block's on ROW
+             (find-if (lambda (span) (and (listp (second span)) (member :org-block (second span))
+                                          (not (eq (first (second span)) :org-block))))
+                      (org-row-faces f row))))
+      (unwind-protect
+           (with-test-directory (directory)
+             (let ((path (merge-pathnames "deep.org" directory)))
+               (with-open-file (o path :direction :output) (write-string text o))
+               (let ((f (run-keys (list (session-awaited (lambda (f) (and (coloured-p f 1) (coloured-p f 28)))
+                                                         :seconds 60))
+                                  :file path :width 80 :height 40)))
+                 (true (coloured-p f 1) "the first block coloured")
+                 (true (coloured-p f 28) "the last block coloured"))))
+        (sb-int:unencapsulate 'tuatara.defaults::org-src-cached-highlights 'timed))
+      (let ((most (loop for seconds being the hash-values of spent maximize seconds)))
+        (true (plusp (hash-table-count spent)) "colours asked")
+        ;; at most the moment waited for parses and the quick matches, with room to spare
+        (true (< most 0.5) "~,3f s in one frame" most)))))
+
+;; Commands whose matches of the code were given up on the editor's thread,
+;; run again once they are found in the background (HOST-MATCHES-LATER)
+
+(defun deep-rust-text (depth)
+  "Rust text of a function, its lines not indented, one of them a field
+chain DEPTH deep."
+  (with-output-to-string (s)
+    (format s "fn f() {~%let x = a")
+    (dotimes (i depth) (write-string ".a" s))
+    (format s ";~%if x {~%return;~%}~%}~%")))
+
+(defun session-on-deep-rust (actions &key (depth 3000) (text (deep-rust-text depth)) (type "rs"))
+  "Run ACTIONS, a list of keys and functions as RUN-KEYS takes them, in a
+session on a file of TYPE holding TEXT, a Rust file of DEEP-RUST-TEXT unless
+given, once its syntax tree is made, the editor's thread given 1 ms for
+matches; the buffer's text, as it was at the end."
+  (let ((path (records-file text :type type))
+        (buffer nil))
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001)
+               (tuatara.defaults::*rules-wait* 30))
+           (run-keys (list* (lambda ()
+                              (setf buffer (tuatara.command:current-buffer))
+                              (loop repeat 600
+                                    for language = (tuatara.buffer:buffer-local buffer :syntax-pending)
+                                    until (or (null language) (tuatara.syntax:buffer-syntax buffer))
+                                    do (tuatara.defaults::start-parsing buffer language) (sleep 0.05))
+                              (let ((syntax (tuatara.syntax:buffer-syntax buffer)))
+                                (if syntax
+                                    (parse-done syntax)
+                                    (true (tuatara.syntax:buffer-helper buffer))))
+                              (true (tuatara.defaults::language-compiled-query (language-named 'rust) :indent)))
+                            actions)
+                     :file path :width 100 :height 10)
+           (tuatara.buffer:buffer-string buffer))
+      (kill-records buffer path))))
+
+(defun command-run (command)
+  "A test session action running COMMAND as its keys would."
+  (lambda () (tuatara.command:run-command tuatara.command:*editor* command)))
+
+(defun line-indents (text)
+  "The blanks each line of TEXT begins with, counted, all of a blank line's."
+  (loop for line in (uiop:split-string (string-right-trim '(#\Newline) text) :separator '(#\Newline))
+        collect (or (position #\Space line :test-not #'char=) (length line))))
+
+(define-test (syntax indent-done-in-the-background)
+  ;; indenting deep code whose matches take longer than the editor's thread
+  ;; gives them: worked out in the background and applied once found, one
+  ;; step to undo
+  (let ((found 0) (undone nil))
+    (sb-int:encapsulate 'tuatara.syntax:matches-found 'counted
+                        (lambda (function &rest arguments) (incf found) (apply function arguments)))
+    (unwind-protect
+         (let ((text (session-on-deep-rust
+                      (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                            (command-run 'tuatara.defaults::indent-region)
+                            (session-awaited
+                             (lambda (f)
+                               (declare (ignore f))
+                               (= 4 (second (line-indents (tuatara.buffer:buffer-string
+                                                           (tuatara.command:current-buffer))))))
+                             :then (list (lambda ()
+                                           (setf undone (tuatara.buffer:buffer-string
+                                                         (tuatara.command:current-buffer))))
+                                         (command-run 'tuatara.defaults::undo)
+                                         (lambda ()
+                                           (setf undone (list undone (tuatara.buffer:buffer-string
+                                                                      (tuatara.command:current-buffer)))))))))))
+           (declare (ignore text))
+           (true (plusp found) "matches found in the background")
+           (is equal '(0 4 4 8 4 0) (line-indents (first undone)) "indented")
+           (is equal (deep-rust-text 3000) (second undone) "one step undone"))
+      (sb-int:unencapsulate 'tuatara.syntax:matches-found 'counted))))
+
+(define-test (syntax indent-later-dropped-when-edited)
+  ;; the text changed while its indenting is worked out in the background:
+  ;; the result is dropped, nothing indented
+  (let ((found 0))
+    (sb-int:encapsulate 'tuatara.syntax:matches-found 'slow
+                        (lambda (function &rest arguments) (incf found) (sleep 0.5) (apply function arguments)))
+    (unwind-protect
+         (let ((text (session-on-deep-rust
+                      (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                            (command-run 'tuatara.defaults::indent-region)
+                            (lambda () (tuatara.buffer:buffer-insert (tuatara.command:current-buffer) 0 "// "))
+                            (session-awaited (lambda (f)
+                                               (declare (ignore f))
+                                               (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer)
+                                                                              :running t))))))))
+           (true (plusp found) "worked out in the background")
+           (is equal (concatenate 'string "// " (deep-rust-text 3000)) text))
+      (sb-int:unencapsulate 'tuatara.syntax:matches-found 'slow))))
+
+(define-test (syntax describe-char-done-in-the-background)
+  ;; describing a character in deep code, its rules' matches given up on the
+  ;; editor's thread: described once they are found in the background
+  (let ((found 0))
+    (sb-int:encapsulate 'tuatara.syntax:matches-found 'counted
+                        (lambda (function &rest arguments) (incf found) (apply function arguments)))
+    (unwind-protect
+         (session-on-deep-rust
+          ;; inside the field chain
+          (list (lambda () (setf (tuatara.buffer:buffer-point (tuatara.command:current-buffer)) 120))
+                (command-run 'tuatara.defaults::describe-char)
+                (session-awaited (lambda (f)
+                                   (declare (ignore f))
+                                   (find-if (lambda (buffer) (search "Help" (tuatara.buffer:buffer-name buffer)))
+                                            (tuatara.command:buffer-list))))
+                (lambda ()
+                  (true (plusp found) "matches found in the background"))))
+      (sb-int:unencapsulate 'tuatara.syntax:matches-found 'counted))))
+
+(define-test (syntax block-indent-done-in-the-background)
+  ;; indenting the deep Rust code of an Org note's source block, its matches
+  ;; given up on the editor's thread: worked out in the background on the
+  ;; block's own text and applied once found
+  (let ((found 0))
+    (sb-int:encapsulate 'tuatara.syntax:matches-found 'counted
+                        (lambda (function &rest arguments) (incf found) (apply function arguments)))
+    (unwind-protect
+         (let ((text (session-on-deep-rust
+                      (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                            (command-run 'tuatara.defaults::indent-region)
+                            (session-awaited (lambda (f)
+                                               (declare (ignore f))
+                                               (= 4 (third (line-indents (tuatara.buffer:buffer-string
+                                                                          (tuatara.command:current-buffer))))))))
+                      :text (format nil "#+begin_src rust~%~a#+end_src~%" (deep-rust-text 3000))
+                      :type "org")))
+           (true (plusp found) "matches found in the background")
+           (is equal '(0 0 4 4 8 4 0 0) (line-indents text) "indented"))
+      (sb-int:unencapsulate 'tuatara.syntax:matches-found 'counted))))
+
+(define-test (syntax new-line-indented-from-the-background)
+  ;; RET where the matches of the code are not found in the editor's moment
+  ;; (each asked on its thread given up the first time, as the short time
+  ;; does in deep code): the new line is made at once, with the line before's
+  ;; indentation, and indented as the code wants once its matches are found
+  ;; in the background; one undo takes back both
+  (let* ((original (format nil "fn f() {~%    if x {~%    }~%}~%"))
+         ;; the end of the line of the condition
+         (at (search (format nil "~%    }") original))
+         (here sb-thread:*current-thread*)
+         (found 0)
+         (first-indent nil)
+         (undone nil))
+    (sb-int:encapsulate 'tuatara.syntax:matches-found 'counted
+                        (lambda (function &rest arguments) (incf found) (sleep 0.2) (apply function arguments)))
+    (sb-int:encapsulate 'tuatara.syntax:map-query-matches 'given-up-here
+                        (lambda (function each query tree rope start end &rest keys)
+                          (if (and (eq sb-thread:*current-thread* here) (not (getf keys :partial))
+                                   (not (nth-value 1 (tuatara.syntax:found-matches query tree rope start end))))
+                              (tuatara.syntax::give-up-matches query tree rope start end nil t)
+                              (apply function each query tree rope start end keys))))
+    (flet ((indents () (line-indents (tuatara.buffer:buffer-string (tuatara.command:current-buffer)))))
+      (unwind-protect
+           (session-on-deep-rust
+            (list (lambda () (setf (tuatara.buffer:buffer-point (tuatara.command:current-buffer)) at))
+                  (command-run 'tuatara.defaults::newline)
+                  (lambda () (setf first-indent (third (indents))))
+                  (session-awaited (lambda (f) (declare (ignore f)) (= 8 (third (indents))))
+                                   :then (list (command-run 'tuatara.defaults::undo)
+                                               (lambda ()
+                                                 (setf undone (tuatara.buffer:buffer-string
+                                                               (tuatara.command:current-buffer)))))))
+            :text original)
+        (sb-int:unencapsulate 'tuatara.syntax:map-query-matches 'given-up-here)
+        (sb-int:unencapsulate 'tuatara.syntax:matches-found 'counted))
+      (true (plusp found) "matches found in the background")
+      (is eql 4 first-indent "the line before's indentation at once")
+      (is equal original undone "one undo"))))
+
+
+
+(defun call-giving-up-once (nth function)
+  "Call FUNCTION with the NTH request for matches on this thread, not for
+colours, given up as the editor's short time gives them up, once."
+  (let ((here sb-thread:*current-thread*) (asked 0))
+    (sb-int:encapsulate 'tuatara.syntax:map-query-matches 'given-up-once
+                        (lambda (original each query tree rope start end &rest keys)
+                          (if (and (eq sb-thread:*current-thread* here) (not (getf keys :partial))
+                                   (= nth (incf asked)))
+                              (tuatara.syntax::give-up-matches query tree rope start end nil t)
+                              (apply original each query tree rope start end keys))))
+    (unwind-protect (funcall function)
+      (sb-int:unencapsulate 'tuatara.syntax:map-query-matches 'given-up-once))))
+
+(defun lists-moved-later (selecting)
+  "Point and mark, and whether the region is active, after C-u 3 C-M-n from the
+start of a Lisp line of five lists, the region from there active with
+SELECTING, the matches of its second step given up once."
+  (let ((seen nil))
+    (call-giving-up-once
+     2 (lambda ()
+         (session-on-deep-rust
+          (list (lambda ()
+                  (let ((buffer (tuatara.command:current-buffer)))
+                    (setf (tuatara.buffer:buffer-point buffer) 0)
+                    (when selecting
+                      (setf (tuatara.buffer:buffer-mark buffer) 0
+                            (tuatara.buffer:buffer-mark-active-p buffer) t))))
+                (lambda ()
+                  (tuatara.command:set-prefix tuatara.command:*editor* 3 t)
+                  (tuatara.command:run-command tuatara.command:*editor* 'tuatara.defaults::forward-list))
+                (session-awaited (lambda (f)
+                                   (declare (ignore f))
+                                   (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer) :running t)))
+                                 :then (list (lambda ()
+                                               (let ((buffer (tuatara.command:current-buffer)))
+                                                 (setf seen (list (tuatara.buffer:buffer-point buffer)
+                                                                  (tuatara.buffer:buffer-mark buffer)
+                                                                  (tuatara.buffer:buffer-mark-active-p buffer))))))))
+          :text (format nil "(a) (b) (c) (d) (e)~%") :type "lisp")))
+    seen))
+
+(define-test (syntax count-run-again-from-where-it-began)
+  ;; C-u 3 C-M-n whose second step's matches are given up: run again from
+  ;; where it began, ending three lists on, not four
+  (is equal '(11 nil nil) (lists-moved-later nil)))
+
+(define-test (syntax selection-extended-once)
+  ;; the same with the region active: the selection is extended over three
+  ;; lists from where it began, once
+  (is equal '(11 0 t) (lists-moved-later t)))
+
+(define-test (syntax recorded-keys-refuse-at-once)
+  ;; while recorded keys play, a command whose matches are given up is
+  ;; refused at once, nothing put off for later
+  (let ((jobs :unseen) (said nil))
+    (let ((text (session-on-deep-rust
+                 (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                       (lambda ()
+                         (let ((editor tuatara.command:*editor*))
+                           ;; as though keys played
+                           (sb-int:encapsulate 'tuatara.command::keys-playing-p 'playing (constantly t))
+                           (unwind-protect (tuatara.command:run-command editor 'tuatara.defaults::indent-region)
+                             (sb-int:unencapsulate 'tuatara.command::keys-playing-p 'playing))
+                           (setf jobs (tuatara.runtime:jobs-of (tuatara.command:current-buffer) :running t)
+                                 said (tuatara.command:editor-message editor))))))))
+      (is eq nil jobs)
+      (true (search "too long" (princ-to-string said)) "~s" said)
+      (is equal (deep-rust-text 3000) text))))
+
+(define-test (syntax matches-job-taken-in-between-commands)
+  ;; indenting put off for the background, ended while another command takes
+  ;; in jobs of its own (TAKE-IN-SOON): taken in only once that command is
+  ;; done, not inside it
+  (let ((inside nil))
+    (let ((text (session-on-deep-rust
+                 (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                       (command-run 'tuatara.defaults::indent-region)
+                       (lambda ()
+                         (let ((buffer (tuatara.command:current-buffer)))
+                           (tuatara.command::run-command-body
+                            'a-test-command
+                            (lambda ()
+                              (loop repeat 1000
+                                    while (find-if #'tuatara.runtime:job-running-p
+                                                   (tuatara.runtime:jobs-of buffer))
+                                    do (sleep 0.01))
+                              (tuatara.defaults::take-in-soon
+                               (tuatara.defaults::work-later buffer "a test's own work" (lambda () 1) #'identity)
+                               5)
+                              (setf inside (tuatara.buffer:buffer-string buffer)))
+                            buffer)))
+                       (session-awaited (lambda (f)
+                                          (declare (ignore f))
+                                          (= 4 (second (line-indents (tuatara.buffer:buffer-string
+                                                                      (tuatara.command:current-buffer)))))))))))
+      (is equal (deep-rust-text 3000) inside "not indented inside the other command")
+      (is equal '(0 4 4 8 4 0) (line-indents text)))))
+
+(define-test (syntax new-lines-hold-no-tree-copies)
+  ;; ten new lines while the indenting of the first is worked out in the
+  ;; background: each copy of the tree made for them is let go
+  (let ((here sb-thread:*current-thread*) (copies '()) (freed '()))
+    (sb-int:encapsulate 'tuatara.syntax:copy-tree-pointer 'counted
+                        (lambda (function tree)
+                          (let ((copy (funcall function tree)))
+                            (when (and copy (eq sb-thread:*current-thread* here)) (push copy copies))
+                            copy)))
+    (sb-int:encapsulate 'tuatara.syntax:free-tree 'counted
+                        (lambda (function tree) (push tree freed) (funcall function tree)))
+    (sb-int:encapsulate 'tuatara.syntax:matches-found 'slow
+                        (lambda (function &rest arguments) (sleep 0.5) (apply function arguments)))
+    (sb-int:encapsulate 'tuatara.syntax:map-query-matches 'given-up-here
+                        (lambda (function each query tree rope start end &rest keys)
+                          (if (and (eq sb-thread:*current-thread* here) (not (getf keys :partial))
+                                   (not (nth-value 1 (tuatara.syntax:found-matches query tree rope start end))))
+                              (tuatara.syntax::give-up-matches query tree rope start end nil t)
+                              (apply function each query tree rope start end keys))))
+    (unwind-protect
+         (session-on-deep-rust
+          (append (list (lambda () (setf (tuatara.buffer:buffer-point (tuatara.command:current-buffer)) 8)))
+                  (loop repeat 10 collect (command-run 'tuatara.defaults::newline))
+                  (list (session-awaited (lambda (f)
+                                           (declare (ignore f))
+                                           (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer)))))))
+          :text (format nil "fn f() {~%}~%"))
+      (sb-int:unencapsulate 'tuatara.syntax:map-query-matches 'given-up-here)
+      (sb-int:unencapsulate 'tuatara.syntax:matches-found 'slow)
+      (sb-int:unencapsulate 'tuatara.syntax:free-tree 'counted)
+      (sb-int:unencapsulate 'tuatara.syntax:copy-tree-pointer 'counted))
+    (true copies "copies made")
+    (true (every (lambda (copy) (member copy freed)) copies) "every copy let go")))
+
+(define-test (syntax one-job-for-a-command-given-again)
+  ;; indenting given up twice while a long command runs, its first job ended
+  ;; and waiting for that command to end: one job only
+  (let ((started 0))
+    (sb-int:encapsulate 'tuatara.syntax:matches-found 'counted
+                        (lambda (function &rest arguments) (incf started) (apply function arguments)))
+    (unwind-protect
+         (session-on-deep-rust
+          (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                (lambda ()
+                  (let ((buffer (tuatara.command:current-buffer)))
+                    ;; a long command: inside it, indenting given up twice, the first job ended meanwhile
+                    (tuatara.command::run-command-body
+                     'a-long-command
+                     (lambda ()
+                       (tuatara.command:run-command tuatara.command:*editor* 'tuatara.defaults::indent-region)
+                       (loop repeat 1000
+                             while (find-if #'tuatara.runtime:job-running-p (tuatara.runtime:jobs-of buffer))
+                             do (sleep 0.01))
+                       (tuatara.command:run-command tuatara.command:*editor* 'tuatara.defaults::indent-region))
+                     buffer)))
+                (session-awaited (lambda (f)
+                                   (declare (ignore f))
+                                   (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer)))))))
+      (sb-int:unencapsulate 'tuatara.syntax:matches-found 'counted))
+    (is = 1 started "jobs started")))

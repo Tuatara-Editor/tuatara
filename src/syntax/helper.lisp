@@ -188,7 +188,20 @@ for each parser it holds, and its own.")
 (defconstant +op-matches-many+ 21 "The matches of several queries in their trees at once.")
 (defconstant +op-children-many+ 22 "The children of several nodes at once, as +OP-CHILDREN+ gives them.")
 (defconstant +op-edits+ 23 "Tell a tree, or a copy of it, of edits made to its text.")
+(defconstant +op-version+ 24 "Never asked: the first message of a helper, written as it starts, giving its protocol.")
 (defconstant +op-read+ 64 "Asked by the helper of the editor while it parses: the octets of the text from one on.")
+
+(defconstant +status-too-large+ 2
+  "The status of a reply that would be larger than +REPLY-MOST+: nothing is given.")
+
+(defconstant +status-too-many+ 3
+  "The status of a reply that would give more matches than were asked for:
+nothing is given.")
+
+(defconstant +helper-protocol+ 4
+  "The number of what the helper's requests and replies hold, as
+syntax/helper.c numbers it (PROTOCOL): it goes up by one with every change to
+one of them, in both. A helper giving another is not used.")
 
 ;;; A helper
 
@@ -204,7 +217,9 @@ CONNECTIONS all it has. WRITE-LOCK is held while the first connection is
 written to, and while IDLE and CONNECTIONS change. QUERIES holds the numbers
 of the queries it has been given. LATE-READERS counts the replies come late
 read on now (+LATE-READERS-MOST+ at most). ALIVE is set until it ends, ENDED
-says what ended it, USED when it was last asked something."
+says what ended it, USED when it was last asked something. PROGRAM is the
+path it was started from, and CHECKED true once it is known to give
++HELPER-PROTOCOL+."
   (process nil :read-only t :documentation "The helper's process.")
   (fd -1 :type fixnum :read-only t :documentation "The helper's first connection.")
   (directories '() :read-only t :documentation "The grammar directories the helper was given.")
@@ -226,9 +241,12 @@ and the connections change.")
 counting.")
   (alive t :documentation "True until the helper ends.")
   (ended nil :documentation "What ended the helper: :CRASHED, :HUNG, :SLOW (honest
-work past its time), :BROKEN (a reply that cannot be right) or :STOPPED; NIL
-while it runs.")
-  (used (get-internal-real-time) :documentation "When the helper was last asked something, in internal time units."))
+work past its time), :BROKEN (a reply that cannot be right), :STALE (another
+protocol, HELPER-PROTOCOL-CHECKED-P) or :STOPPED; NIL while it runs.")
+  (used (get-internal-real-time) :documentation "When the helper was last asked something, in internal time units.")
+  (program nil :documentation "The path of the helper's program, when it was started from one.")
+  (checked t :documentation "True once the helper is known to give +HELPER-PROTOCOL+
+\(HELPER-PROTOCOL-CHECKED-P); NIL from its start until its first reply."))
 
 (defun helper-shared-p (helper)
   "True when HELPER parses the files of projects you trust."
@@ -591,6 +609,30 @@ says; NIL when the helper has +LATE-READERS-MOST+ replies read on already."
                                          :header-got header-got :body-got body-got))
                   (funcall function call)))))))
 
+(defun answer-text-asked (call input id size status deadline)
+  "Answer the request for text the parse running on CALL's connection makes,
+its header's SIZE, ID and STATUS read: the text it asks for, of INPUT, is
+given (GIVE-TEXT) by DEADLINE. :BROKEN when it is no such request, or asks
+for text past the end INPUT reads; else :LATE or :ENDED as FOREIGN-TRANSFER
+gives them, or what giving the text gave."
+  (if (not (and input (= size 8) (= status +op-read+)
+                (= id (logior +top-bit+ (parse-input-number input)))))
+      :broken
+      (let ((result (foreign-transfer (call-fd call) (call-in call) 8 :read deadline)))
+        (if (member result '(:late :ended))
+            result
+            (let ((number (sb-sys:sap-ref-32 (call-in call) 0))
+                  (byte (sb-sys:sap-ref-32 (call-in call) 4)))
+              (cond ((not (and (= number (parse-input-number input))
+                               (<= byte (min (parse-input-end input)
+                                             (tuatara.text:rope-octet-length (parse-input-rope input))))))
+                     :broken)
+                    (t
+                     ;; past what a parse reads: no more text, its end taken as the text's
+                     (when (> (parse-input-given input) (read-back-most input))
+                       (setf (parse-input-over input) t))
+                     (give-text call input id byte deadline))))))))
+
 (defun call-reply (call deadline most &key cancel input (late :hung) (header-got 0) (body-got 0))
   "Wait for the reply to CALL's request, sent whole, by DEADLINE: as
 CALL-SEND says, MOST, CANCEL, INPUT and LATE as there. HEADER-GOT and
@@ -635,21 +677,8 @@ reply read late is read on."
                  (if (logtest id +top-bit+)
                      ;; the parse asked on this connection, while it runs, asks for its
                      ;; text: anything else is not answered, and ends the helper
-                     (progn
-                       (unless (and input (= size 8) (= status +op-read+)
-                                    (= id (logior +top-bit+ (parse-input-number input))))
-                         (dead :broken))
-                       (moved (foreign-transfer fd (call-in call) 8 :read deadline))
-                       (let ((number (sb-sys:sap-ref-32 (call-in call) 0))
-                             (byte (sb-sys:sap-ref-32 (call-in call) 4)))
-                         (unless (and (= number (parse-input-number input))
-                                      (<= byte (min (parse-input-end input)
-                                                    (tuatara.text:rope-octet-length (parse-input-rope input)))))
-                           (dead :broken))
-                         ;; past what a parse reads: no more text, its end taken as the text's
-                         (when (> (parse-input-given input) (read-back-most input))
-                           (setf (parse-input-over input) t))
-                         (moved (give-text call input id byte deadline))))
+                     (let ((result (answer-text-asked call input id size status deadline)))
+                       (if (eq result :broken) (dead :broken) (moved result)))
                      (progn
                        (unless (and (= id 1) (<= size most)) (dead :broken))
                        ;; room made as the reply comes, at most twice what came before
@@ -669,6 +698,8 @@ reply read late is read on."
                                   (incf got part)))
                        (setf (call-in-size call) size
                              (call-open call) nil)
+                       ;; the helper's first reply: what it speaks is known by then
+                       (unless (helper-protocol-checked-p helper) (dead :stale))
                        (return (setf (call-status call) status)))))))))))
 
 (defmacro with-call ((call helper op) &body body)
@@ -758,6 +789,59 @@ is no sandbox, and KIND is :OWN, or none runs without one
        (or (eq kind :own) (not *syntax-helper-unconfined*))
        t))
 
+(sb-ext:defglobal **stale-helper-programs** '()
+  "The helper programs found to give another protocol than +HELPER-PROTOCOL+,
+each (PATH . WRITTEN): none is started again while it is as it was.")
+
+(defun stale-helper-program-p (program)
+  "True when PROGRAM, a helper program's path, was found to give another
+protocol, and has not been written since."
+  (let ((entry (assoc (uiop:native-namestring program) **stale-helper-programs** :test #'string=)))
+    (and entry (eql (cdr entry) (ignore-errors (file-write-date program))))))
+
+(defun note-stale-helper (program protocol)
+  "Note that the helper program PROGRAM (its path, or NIL) gave PROTOCOL (a
+number, or NIL for none) and not +HELPER-PROTOCOL+: said in the debug log,
+and PROGRAM not started again until it is written anew, when the time it
+was written is known (STALE-HELPER-PROGRAM-P)."
+  (let ((written (and program (ignore-errors (file-write-date program)))))
+    (when written
+      (sb-thread:with-mutex (**helpers-lock**)
+        (push (cons (uiop:native-namestring program) written) **stale-helper-programs**)))
+    (tuatara.runtime:debug-report
+     :error "syntax helper ~a gives protocol ~:[none~;~:*~d~], not ~d: it is not used, and no text is parsed"
+     (and program (uiop:native-namestring program)) protocol +helper-protocol+)))
+
+(defun read-helper-protocol (fd)
+  "The protocol number the helper wrote on its first connection, file
+descriptor (FD), as it started (+OP-VERSION+), read without waiting; NIL when
+none is there, or it is not that message."
+  (sb-alien:with-alien ((message (array (sb-alien:unsigned 32) 4)))
+    (let ((sap (sb-alien:alien-sap message)))
+      (and (logtest (poll-fd fd +pollin+ 0) +pollin+)
+           (eq t (foreign-transfer fd sap 16 :read (tuatara.runtime:deadline-in 0.1)))
+           (= (sb-sys:sap-ref-32 sap 0) 4) (= (sb-sys:sap-ref-32 sap 4) 0)
+           (= (sb-sys:sap-ref-32 sap 8) +op-version+)
+           (sb-sys:sap-ref-32 sap 12)))))
+
+(defun helper-protocol-checked-p (helper)
+  "True when HELPER gives +HELPER-PROTOCOL+, asked once a reply of it came. A
+helper writes its protocol on its first connection as it starts, before it
+reads anything, so that it is there by then, read without waiting. Else
+NIL, and its program noted (NOTE-STALE-HELPER): it is to be ended as
+:STALE. NIL, with nothing read or noted, for a helper ended meanwhile, whose
+first connection may be closed and its number another's."
+  (or (helper-checked helper)
+      (sb-thread:with-mutex ((helper-write-lock helper))
+        (cond ((helper-checked helper))
+              ;; its connection open while it is alive, which changes under this lock alone
+              ((not (helper-alive helper)) nil)
+              (t (let ((protocol (read-helper-protocol (helper-fd helper))))
+                   (if (eql protocol +helper-protocol+)
+                       (setf (helper-checked helper) t)
+                       (progn (note-stale-helper (helper-program helper) protocol)
+                              nil))))))))
+
 (defun start-helper (directories kind &key at-once held)
   "A new helper of KIND (see HELPER) loading grammars from DIRECTORIES, shut in
 by the sandbox; NIL when its program is not found, or when there is no sandbox:
@@ -767,7 +851,7 @@ not shut in. AT-ONCE, when another start is under way, or this one takes more
 than a moment, gives :BUSY (TUATARA.IO:IN-STARTER), which HELD says the caller
 holds already."
   (let ((program (syntax-helper-program directories)))
-    (when program
+    (when (and program (not (stale-helper-program-p program)))
       (multiple-value-bind (mine theirs) (socket-pair)
         (let* ((places (mapcar #'uiop:native-namestring (remove-if-not #'uiop:directory-exists-p directories)))
                (memory *syntax-helper-memory*)
@@ -811,6 +895,8 @@ holds already."
                       :parse "syntax helper (~(~a~)) started, ~
                               ~:[not shut in: no sandbox, *syntax-helper-unconfined* set~;shut in~]"
                       kind (eq how :shut-in))
+                     (setf (helper-program helper) program
+                           (helper-checked helper) nil)
                      helper))
                   (t
                    (sb-posix:close mine)
@@ -900,7 +986,7 @@ buffer's text is its own. Three different texts are three, by design."
           (t holder))))
 
 (defun end-helper (helper why &key (wait (waiting-allowed-p)))
-  "Mark HELPER as ended, WHY being :CRASHED, :HUNG, :SLOW, :BROKEN or
+  "Mark HELPER as ended, WHY being :CRASHED, :HUNG, :SLOW, :BROKEN, :STALE or
 :STOPPED: its process is ended, its end waited for here, or in another
 thread unless WAIT, which is true unless this thread must not wait (the
 editor's own, WAITING-ALLOWED-P); the calls waiting for it find it gone, and

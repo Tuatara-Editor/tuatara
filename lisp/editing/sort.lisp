@@ -1316,10 +1316,12 @@ where it was. Without a selection, does nothing and says so."
     (multiple-value-bind (start end)
         (selected-region-or-say b (sort-command-name 'sort-regexp-fields) :change t)
       (when (and start (not (sort-too-large-p b start end 'sort-regexp-fields)))
-        (let* ((record (multiple-value-call #'pattern-regex (read-pattern "sort the records")))
-               (key (multiple-value-bind (text regex) (read-pattern "sort them by the key" :initial "\\&")
-                      ;; \& and \1 to \9 name the record or its group, whichever the kind
-                      (if (cl-ppcre:scan "^\\\\[&1-9]$" text) text (pattern-regex text regex)))))
+        (multiple-value-bind (record key)
+            (with-asked-scope (b (list (cons start end)))
+              (values (multiple-value-call #'pattern-regex (read-pattern "sort the records"))
+                      (multiple-value-bind (text regex) (read-pattern "sort them by the key" :initial "\\&")
+                        ;; \& and \1 to \9 name the record or its group, whichever the kind
+                        (if (cl-ppcre:scan "^\\\\[&1-9]$" text) text (pattern-regex text regex)))))
           (if (zerop (length record))
               (say-not-run (sort-command-name 'sort-regexp-fields) "No pattern")
               (sort-in-memory-only b start end 'sort-regexp-fields "Sorting"

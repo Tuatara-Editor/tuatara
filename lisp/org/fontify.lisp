@@ -441,10 +441,12 @@ without, none come from such a part."
 (defun org-src-highlights (buffer rope blocks first last)
   "The colours of the code of BLOCKS (as *ORG-SRC-BLOCKS* has them) in their
 languages, from octet FIRST below LAST of ROPE, each language in its own
-colouring style; a block's code is read as far as *INJECTION-REACH* around
-what is shown. As a second value, NIL when a block was left plain because
-the program parsing BUFFER's text was not running yet: it is started in the
-background, and the editor redrawn once it is."
+colouring style; a block's code is read around what is shown as
+TUATARA.SYNTAX:INJECTION-WINDOW says. As a second value, NIL when a block was
+left plain because the program parsing BUFFER's text was not running yet: it
+is started in the background, and the editor redrawn once it is. Called within
+TUATARA.SYNTAX:CALL-WITH-INJECTIONS-KEPT, so that the code is parsed once for
+each change of the text, and on the editor's thread in the background."
   (let ((whole t))
     (values
      (loop for (name from to) in blocks
@@ -454,9 +456,8 @@ background, and the editor redrawn once it is."
            when (and language (< start end))
              append (multiple-value-bind (style level) (language-colouring language)
                       (unless (eq style :none)
-                        (let* ((reach tuatara.syntax:*injection-reach*)
-                               (window-from (tuatara.syntax:injection-cut rope (max from (- start reach))))
-                               (window-to (tuatara.text:rope-char-start rope (min to (+ end reach)))))
+                        (multiple-value-bind (window-from window-to)
+                            (tuatara.syntax:injection-window rope start end from to)
                           (when (< window-from window-to)
                             ;; parsed by the program parsing this buffer's text, as its own
                             (let ((helper (tuatara.syntax:buffer-helper-soon buffer)))
@@ -632,17 +633,27 @@ parses of the parts of it they show (ORG-VIEWS)."
 
 (defun org-src-cached-highlights (buffer rope first last)
   "ORG-SRC-HIGHLIGHTS for *ORG-SRC-BLOCKS* of BUFFER from octet FIRST below
-LAST, kept and given again while the text, the range, the blocks and the
-rules compiled are as they were; the last eight ranges asked for are kept,
-but not those made before the program parsing the code was running. True as
-a second value when the colours are kept."
-  (values (tuatara.syntax:keep-lately
-           (list (tuatara.buffer:buffer-version buffer) first last *org-src-blocks*
-                 (car tuatara.syntax:*rules-generation*))
-           (multiple-value-bind (ranges whole) (org-src-highlights buffer rope *org-src-blocks* first last)
-             (unless whole
-               (return-from org-src-cached-highlights (values ranges nil)))
-             ranges)
-           (tuatara.buffer:buffer-local buffer 'org-src-colours)
-           :most 8)
-          t))
+LAST, kept and given again while the text, the range, the blocks, the rules
+compiled and the code worked on in the background are as they were; the
+last eight ranges asked for are kept, but not those made before the program
+parsing the code was running. True as a second value when the colours are
+kept and no code is being parsed or coloured in the background, so that
+they are final."
+  (let ((version (tuatara.buffer:buffer-version buffer))
+        (whole t))
+    (multiple-value-bind (ranges later)
+        (flet ((colours (round)
+                 (setf whole t)
+                 (block made
+                   (tuatara.syntax:keep-lately
+                    (list version first last *org-src-blocks* (car tuatara.syntax:*rules-generation*) round)
+                    (multiple-value-bind (ranges complete) (org-src-highlights buffer rope *org-src-blocks* first last)
+                      (unless complete
+                        (setf whole nil)
+                        (return-from made ranges))
+                      ranges)
+                    (tuatara.buffer:buffer-local buffer 'org-src-colours)
+                    :most 8))))
+          (declare (dynamic-extent #'colours))
+          (tuatara.syntax:call-with-injections-kept buffer version #'colours))
+      (values ranges (and whole (not later))))))

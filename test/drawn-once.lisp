@@ -97,8 +97,84 @@ modal mode line makes nothing while it stays the same.")
           (declare (ignore face))
           (true (stringp text))
           (true (integerp pad)))
-        (is = (1- (tuatara.display:window-margin window))
+        ;; the separating column is the last piece
+        (is equal '(" " 0) (car (last first-row)))
+        (is = (tuatara.display:window-margin window)
             (loop for (text pad) in first-row sum (+ pad (length text))))))))
+
+;; the bar beside the rows a question acts on finds the first of its stretches shown once a frame, then
+;; moves on through them row by row, however many there are
+(define-test (drawn-once asked-scope-bar-once-a-frame)
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor)
+        (run-keys "" :text (format nil "~{l~a~%~}" (loop for i below 20000 collect i)) :height 40)
+      (declare (ignore f))
+      (let* ((window (tuatara.command:editor-window editor))
+             (b (tuatara.display:window-buffer window))
+             (rows (tuatara.display:window-rows window))
+             ;; a stretch on every other line of the buffer
+             (pieces (loop for line from 0 below 20000 by 2
+                           for start = (tuatara.buffer:buffer-goto-line b line)
+                           collect (cons start (1+ start))))
+             (calls 0))
+        (tuatara.defaults::with-asked-scope (b pieces)
+          (sb-int:encapsulate 'tuatara.defaults::first-piece-after 'counted
+                              (lambda (function &rest arguments) (incf calls) (apply function arguments)))
+          (unwind-protect
+               (let ((cells (tuatara.command::gutter-cells editor window rows)))
+                 (is equal '(t nil t nil)
+                     (loop for row in cells repeat 4
+                           collect (string= (car (car (last row))) (string (code-char #x258F))))))
+            (sb-int:unencapsulate 'tuatara.defaults::first-piece-after 'counted))
+          (is = 1 calls)
+          ;; with no scope the separating column makes nothing, the line numbers' cells alone (82
+          ;; octets a row measured); with one, a list cell a row marked
+          (let ((with (least-bytes (lambda () (tuatara.command::gutter-cells editor window rows)) 200))
+                (without (let ((tuatara.defaults::*asked-scope* nil))
+                           (least-bytes (lambda () (tuatara.command::gutter-cells editor window rows)) 200))))
+            (true (<= without (+ (* 88 (length rows)) 128)) "~,1f octets a frame without a scope, ~d rows"
+                  without (length rows))
+            (true (<= (- with without) (+ (* 16 (length rows)) 256)) "~,1f octets a frame, ~,1f without"
+                  with without)))))))
+
+;; the scope's two views over 100 million lines, a frame's worth of rows in the middle of the read-only
+;; test file: thousands of stretches spread through it, and a rectangle over all of it
+(define-test (drawn-once asked-scope-frame-at-100-million-lines)
+  (let ((path (concatenate 'string *large-test-files* "gigantic.csv"))
+        (tuatara-user:*line-numbers-default* :absolute))
+    (if (not (probe-file path))
+        (skip "gigantic.csv is not here" (true nil))
+        (multiple-value-bind (f editor) (run-keys "" :file path :width 160 :height 50)
+          (declare (ignore f))
+          (let* ((window (tuatara.command:editor-window editor))
+                 (b (tuatara.display:window-buffer window))
+                 (size (tuatara.buffer:buffer-size b))
+                 (rope (tuatara.buffer:buffer-text b))
+                 (middle (tuatara.text:rope-line-start rope (floor size 2)))
+                 ;; a stretch of ten octets every 64 KB of the file, some 175,000 of them
+                 (stretches (loop for at from 0 below size by 65536
+                                  collect (cons at (min size (+ at 10)))))
+                 (block (tuatara.defaults::make-block-scope 0 size 3 9 nil nil 8)))
+            (setf (tuatara.display:window-start window) middle)
+            (tuatara.display:window-layout window)
+            (let ((rows (tuatara.display:window-rows window)))
+              (true (< 40 (length rows)))
+              (dolist (scope (list stretches block))
+                (tuatara.defaults::with-asked-scope (b scope)
+                  (flet ((frame ()
+                           (tuatara.defaults::asked-scope-highlights editor window rows)
+                           (tuatara.command::gutter-cells editor window rows)))
+                    (frame)
+                    (let ((best most-positive-fixnum) (bytes 0))
+                      (dotimes (i 20)
+                        (multiple-value-bind (result seconds consed) (measuring (frame))
+                          (declare (ignore result))
+                          (when (< seconds best) (setf best seconds bytes consed))))
+                      ;; the views' part of a frame's 2 ms of layout, and a few KB
+                      (true (< best 0.001) "~,3f ms a frame for ~:[stretches~;a block~]"
+                            (* 1000 best) (tuatara.defaults::block-scope-p scope))
+                      (true (< bytes 65536) "~:d octets a frame for ~:[stretches~;a block~]"
+                            bytes (tuatara.defaults::block-scope-p scope))))))))))))
 
 (define-test (drawn-once past-text-line-once-a-frame)
   ;; the line after the text is found once a frame, each row's number only compared with it

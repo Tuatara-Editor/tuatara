@@ -170,6 +170,41 @@ the editor is busy, so that C-g can stop work and keys typed meanwhile are kept.
       (false (search "xyz" (session-text editor)))
       (true (uiop:string-prefix-p ";; Lisp to try out:" (session-text editor))))))
 
+(define-test (scratch kept-text-keeps-the-header-keys)
+  ;; kept text that begins with the header shows its keys as keys, as a fresh scratch does; one that does not,
+  ;; whose header was changed, shows none
+  (with-fresh-state
+    (let ((tuatara-user:*scratch-text-kept* t))
+      (fresh-start "i x y z C-g")
+      (true (cdr (assoc "*lisp-scratch*" (tuatara.defaults::state-list-entries tuatara.defaults::*scratch-texts*)
+                        :test #'string=)))
+      (let ((editor (nth-value 1 (fresh-start ""))))
+        (true (uiop:string-suffix-p (session-text editor) "xyz"))
+        (true (tuatara.defaults::keys-written-in-now (session-buffer editor))))
+      (tuatara.defaults::state-list-put tuatara.defaults::*scratch-texts*
+                                        (list (cons "*lisp-scratch*" (format nil "; other~%xyz"))))
+      (fresh-start "")
+      (false (tuatara.defaults::keys-written-in-now (tuatara.buffer:find-buffer "*lisp-scratch*"))))))
+
+(define-test (scratch revert-puts-back-the-first-text)
+  ;; revert-buffer in a scratch buffer, a numbered one too, puts back the first text with its keys, as one step
+  ;; undo takes back
+  (with-fresh-state
+    (let ((tuatara-user:*scratch-text-kept* nil)
+          (first (tuatara.defaults::filled-scratch-header
+                  (third (assoc "*lisp-scratch*" tuatara.defaults::*scratch-buffers* :test #'string=)))))
+      (let* ((editor (nth-value 1 (fresh-start "i x y z C-g M-x r e v e r t - b u f f e r RET")))
+             (b (session-buffer editor)))
+        (is string= first (tuatara.buffer:buffer-string b))
+        (true (tuatara.defaults::keys-written-in-now b))
+        (setf b (session-buffer (nth-value 1 (fresh-start "i x y z C-g M-x r e v e r t - b u f f e r RET M-x u n d o RET"))))
+        (is string= (concatenate 'string first "xyz") (tuatara.buffer:buffer-string b)))
+      (let ((numbered (tuatara.defaults::make-scratch-buffer "*lisp-scratch*<2>" "*lisp-scratch*")))
+        (tuatara.buffer:buffer-insert numbered (tuatara.buffer:buffer-size numbered) "abc")
+        (funcall (tuatara.buffer:buffer-local numbered :refill) numbered)
+        (is string= first (tuatara.buffer:buffer-string numbered))
+        (true (tuatara.defaults::keys-written-in-now numbered))))))
+
 (define-test (scratch text-kept-only-when-changed-and-short)
   ;; the first text is not kept, so a new header reaches users of the setting; a text over the limit is left out
   (with-fresh-state

@@ -169,7 +169,12 @@ To keep it, save it to a file with ~C-x C-s~, or set =*scratch-text-kept*= to
 and as Tuatara quits, and put back when they are made at the next start. A
 text that has not changed from its first lines is not written, and one over
 32 MB is not kept: the echo area says it is too long to keep, and the buffer
-starts afresh at the next start rather than with an older text.
+starts afresh at the next start rather than with an older text. A kept text
+that still begins with the first lines shows their keys as keys, as a new
+buffer does.
+
+~M-x revert-buffer~ in a scratch buffer puts back its first lines and drops
+the rest of the text; ~undo~ takes that back in one step.
 
 =*lisp-scratch*= is a buffer for Lisp, the language Tuatara is written in.
 You can use it as plain text too. Type a Lisp expression, such as =(+ 2 3)=,

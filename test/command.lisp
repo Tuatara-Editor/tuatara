@@ -87,6 +87,26 @@ for the editor woken there once, a function called there."
                  (tuatara.frontend.fake:fake-queue-keys f part)))))
       (tuatara.frontend.fake:fake-queue-keys f keys)))
 
+(defun session-awaited (test &key then (seconds 20))
+  "An action for a test session (QUEUE-TEST-KEYS) that waits until TEST, a
+function of the session's fake frontend, is true, queued again in its turn,
+the editor drawing between as it does when woken; for at most SECONDS from
+its first turn, the test failing past them (WAITED-IN-VAIN). THEN, keys or
+actions as QUEUE-TEST-KEYS takes them, are queued once it is done."
+  (let ((start nil))
+    (labels ((wait ()
+               (let ((f (tuatara.command::frame-frontend (tuatara.command::editor-frame tuatara.command:*editor*))))
+                 (unless start
+                   (setf start (get-internal-real-time)))
+                 (cond ((funcall test f))
+                       ((> (tuatara.runtime:seconds-since start) seconds) (waited-in-vain test seconds))
+                       (t (sleep 0.02)
+                          (tuatara.frontend.fake:fake-queue-event f #'wait)
+                          (return-from wait)))
+                 (when then
+                   (queue-test-keys f then)))))
+      #'wait)))
+
 (defmacro with-messages-said ((said) &body body)
   "Run BODY with *Messages* keeping every line said, and SAID, a function of
 none, giving the text said since BODY began; a log that keeps only its last

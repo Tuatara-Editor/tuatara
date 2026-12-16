@@ -217,7 +217,7 @@ so the two agree.
 
 #+table: settings *show-completion-count* *typing-pause*
 
-#+table: faces :match :search-current :search-other :search-outside-scope
+#+table: faces :match :search-current :search-other :search-outside-scope :asked-scope-bar
 
 When a region is active, a search stays inside it, and the text outside is faded
 (=:search-outside-scope=) so that you can see the limit. A pattern sees nothing
@@ -246,6 +246,16 @@ line's line break counts as part of it, so =x\n/= joins the line to the next; so
 does each cursor's line when the cursors select nothing, an empty one too. A
 replacement is a single change, so one ~u~ (non-modal: ~C-x u~) takes the whole
 thing back, however many places it changed.
+
+While the question is open the selection's own colour is hidden, so Tuatara
+shows what the replacement acts on another way. The text outside it is faded
+(=:search-outside-scope=), to the character, a rectangle's columns too. Beside
+each row it touches, a thin bar (=:asked-scope-bar=) stands in the column
+between the gutter and the text, so the text does not move. With no gutter
+(line numbers off and nothing else there) there is no bar, only the fading. The
+same marks show while ~s~ and ~f~ ask for their pattern, while
+=sort-regexp-fields= asks for its patterns, and while ~C-x r t~ and
+~C-u C-x r N~ ask about a rectangle.
 
 
 While you type, Tuatara shows what will happen. Each match that is going away

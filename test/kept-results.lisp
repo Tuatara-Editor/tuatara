@@ -94,9 +94,10 @@ code is not changed."
              (sb-int:unencapsulate name 'kept-results)
              (sb-int:encapsulate name 'kept-results
                                  (lambda (function &rest arguments)
-                                   (let ((result (apply function arguments)))
-                                     (check-kept-result words result (apply entries arguments))
-                                     result))))))
+                                   ;; every value given back, the list checked being the first
+                                   (let ((results (multiple-value-list (apply function arguments))))
+                                     (check-kept-result words (first results) (apply entries arguments))
+                                     (values-list results)))))))
 
 (watch-kept-results)
 
@@ -232,9 +233,7 @@ most five seconds, as the editor's tick would."
   "Wait, for at most 20 seconds, until the program parsing BUFFER's code runs
 \(TUATARA.SYNTAX:BUFFER-HELPER-SOON starts it in the background), so that
 the colours of an Org note's code are kept, as they are only once it runs."
-  (loop repeat 400
-        until (tuatara.syntax:buffer-helper-soon buffer)
-        do (sleep 0.05)))
+  (tuatara.runtime:wait-until (lambda () (tuatara.syntax:buffer-helper-soon buffer)) 20))
 
 (defun check-colouring-twice (name editor window ranges)
   "Show WINDOW of EDITOR at each of RANGES, (START . FOLD) with a part of FOLD

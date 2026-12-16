@@ -133,7 +133,7 @@ available unqualified, and the public API of TUATARA is used.")
            #:*global-inline-pictures-mode* #:*inline-pictures-modes* #:*inline-picture-width* #:*formula-preamble*
            #:*global-invisible-characters-mode* #:*invisible-characters-modes* #:*invisible-characters-when-safe*
            #:*global-text-direction-mode* #:*text-direction-modes* #:*text-direction-when-safe*
-           #:*global-csv-column-mode* #:*csv-column-modes* #:*csv-column-limit*
+           #:*global-csv-column-mode* #:*csv-column-modes* #:*csv-column-limit* #:*csv-column-hide-separator*
            ;; files visited lately
            #:*remember-recent-files* #:*recent-files-limit* #:*recent-files-auto-cleanup* #:*relative-age-limit*
            ;; pairs of delimiters

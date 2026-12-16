@@ -41,6 +41,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 #include <tree_sitter/api.h>
 
@@ -52,7 +53,8 @@ void tuatara_edit(TSTree *tree, uint32_t start, uint32_t old_end, uint32_t new_e
                   uint32_t start_row, uint32_t start_column, uint32_t old_end_row, uint32_t old_end_column,
                   uint32_t new_end_row, uint32_t new_end_column);
 bool tuatara_tree_has_error(const TSTree *tree);
-void tuatara_query(TSQueryCursor *cursor, const TSQuery *query, const TSTree *tree, uint32_t start, uint32_t end);
+void tuatara_query(TSQueryCursor *cursor, const TSQuery *query, const TSTree *tree, uint32_t start, uint32_t end,
+                   const TSQueryCursorOptions *options);
 int32_t tuatara_next_match(TSQueryCursor *cursor, uint32_t *pattern, uint32_t *captures, uint32_t max);
 int32_t tuatara_ancestry(const TSTree *tree, uint32_t start, uint32_t end, uint32_t *out, uint32_t max);
 int32_t tuatara_select_node(const TSTree *tree, uint32_t start, uint32_t end, int32_t how, uint32_t *out);
@@ -76,7 +78,10 @@ enum {
   OP_QUERY,           /* query, grammar name, source -> 0, captures, patterns, ... or 1, offset, kind */
   OP_QUERY_DELETE,    /* query -> */
   OP_DISABLE,         /* query, pattern -> */
-  OP_MATCHES,         /* query, tree, start, end -> matches: pattern, count, count x (capture, start, end, symbol) */
+  OP_MATCHES,         /* query, tree, start, end, most, ms, floor -> matches: pattern, count, count x (capture,
+                         start, end, symbol), only those with a capture touching the octets start below end
+                         (TOUCHES); more than most, far more left out (SCANNED), or not found in ms
+                         milliseconds: TOO_MANY */
   OP_ANCESTRY,        /* tree, start, end -> count x (start, end, symbol, flags, named children) */
   OP_SELECT,          /* tree, start, end, how -> found, start, end */
   OP_CHILDREN,        /* tree, start, end, symbol, named, from, to -> count or -1, count x (start, end) */
@@ -84,21 +89,38 @@ enum {
   OP_RESET,           /* parser -> */
   OP_MEMORY,          /* -> held (64 bits), memory back (0/1), left (64 bits) */
   OP_CONNECT,         /* on the first connection, with a socket's descriptor -> (no reply) */
-  OP_PARSE_RANGES,    /* texts in other languages: n, then for each a tree already made, or 0 then
+  OP_PARSE_RANGES,    /* texts in other languages: n, the milliseconds the matches of all may take, those
+                         each one's may take, floor (SCANNED), then for each a tree already made, or 0 then
                          its grammar's name, count, count x six numbers, limit ms, budget (64 bits);
-                         and the queries to run on the tree: n, n x (query, start, end); after them
+                         and the queries to run on the tree: n, n x (query, start, end, most); after them
                          the text: the octet it starts at, its length and its octets (no length:
                          asked for as a parse's is) -> for each, tree or 0, why, then for each query
                          its matches, after their octets (as OP_MATCHES gives them) */
-  OP_MATCHES_MANY,    /* n, n x (query, tree, start, end) -> for each, its matches after their octets */
+  OP_MATCHES_MANY,    /* n, ms, floor, n x (query, tree, start, end, most) -> for each, its matches after their
+                         octets, all found in ms milliseconds or each part not found TOO_MANY_LENGTH */
   OP_CHILDREN_MANY,   /* n, n x (tree, start, end, symbol, named, from, to) -> for each, as OP_CHILDREN gives */
   OP_EDITS,           /* tree, copy (0/1), n, n x (start, old end, new end, and the row and column of
                          each), in order -> with copy 1, a copy of the tree after them, else 0 */
+  OP_VERSION,         /* never asked: what the first message says, PROTOCOL, written on the first connection
+                         as this program starts, before anything is read */
   OP_READ = 64,       /* asked of the editor: parser, octet -> the octets */
 };
 
-/* How a request went, in its reply's third number. */
-enum { DONE = 0, REFUSED = 1, TOO_LARGE = 2 };
+/* How a request went, in its reply's third number: TOO_LARGE when the reply
+   would pass REPLY_MOST, TOO_MANY when a part has more matches than asked
+   for. */
+enum { DONE = 0, REFUSED = 1, TOO_LARGE = 2, TOO_MANY = 3 };
+
+/* The number of what requests and replies hold, written as this program
+   starts (OP_VERSION). It goes up by one with every change to an op's
+   request or reply, and the editor's +HELPER-PROTOCOL+
+   (src/syntax/helper.lisp) with it: the editor uses no helper that gives
+   another. */
+#define PROTOCOL 4
+
+/* The octets given for a part's matches in place of them when there are
+   more than the request allows (TOO_MANY). */
+#define TOO_MANY_LENGTH 0xfffffffeu
 
 /* The most octets a reply may hold, as the editor takes them. */
 #ifndef REPLY_MOST
@@ -562,34 +584,103 @@ typedef struct {
 
 static pthread_mutex_t grammar_lock = PTHREAD_MUTEX_INITIALIZER;
 
-/* Put in OUT the matches of QUERY in TREE from START below END, as OP_MATCHES
-   gives them, after their octets when SIZED (all ones when the query or the
-   tree is not known). */
-static void put_matches(Out *out, Answering *a, Query *q, TSTree *tree, uint32_t start, uint32_t end, bool sized) {
+/* Now on the monotonic clock, in nanoseconds. */
+static uint64_t now_ns(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+}
+
+/* When the matches of a request must be found by: DEADLINE, on the clock of
+   NOW_NS; OVER once it passed, and a cursor was stopped. */
+typedef struct {
+  uint64_t deadline;
+  bool over;
+} Deadline;
+
+/* MS milliseconds from now, as a Deadline. */
+static Deadline deadline_in(uint32_t ms) {
+  return (Deadline){now_ns() + (uint64_t)ms * 1000000u, false};
+}
+
+/* The cursor's check, after each hundred of its operations, against its
+   DEADLINE (TSQueryCursorState's payload): true, to stop it, once that
+   passed. A cursor step may take time with the depth of the tree, so its
+   work is held by time, not counted. */
+static bool deadline_passed(TSQueryCursorState *state) {
+  Deadline *deadline = state->payload;
+  if (!deadline->over && now_ns() > deadline->deadline) deadline->over = true;
+  return deadline->over;
+}
+
+/* True when the octets FROM below TO touch the part START below END: they
+   share an octet, or, when either holds none, one lies within the other or
+   at its edge. */
+static bool touches(uint32_t from, uint32_t to, uint32_t start, uint32_t end) {
+  if (from == to || start == end) return from <= end && to >= start;
+  return from < end && to > start;
+}
+
+/* Put in OUT the matches of QUERY in TREE from START below END with a
+   capture touching that part (TOUCHES), as OP_MATCHES gives them, after
+   their octets when SIZED (all ones when the query or the tree is not
+   known). More than MOST of them, more given by the cursor than SCANNED
+   (four times MOST, or FLOOR when that is more), those left out counted, or
+   not all found by DEADLINE: none put (after SIZED, TOO_MANY_LENGTH in place
+   of their octets), and false; else true. The editor gives a FLOOR of
+   millions, its time holding what they cost. */
+static bool put_matches(Out *out, Answering *a, Query *q, TSTree *tree, uint32_t start, uint32_t end, uint32_t most,
+                        uint32_t floor, Deadline *deadline, bool sized) {
   /* nothing more once the reply is too large: it is refused whole */
-  if (out->too_large) return;
+  if (out->too_large) return true;
   uint32_t at = out->size;
   if (sized) out_u32(out, 0);
-  if (out->too_large) return;
+  if (out->too_large) return true;
   /* rules of another language, or a part of the text ending before it starts: no matches */
   if (!q || !tree || ts_tree_language(tree) != q->language || start > end) {
     if (sized) memcpy(out->data + at, &(uint32_t){0xffffffffu}, 4);
-    return;
+    return true;
   }
-  TSQuery *query = q->query;
-  tuatara_query(a->cursor, query, tree, start, end);
-  uint32_t pattern;
+  uint32_t pattern, kept = 0;
+  uint64_t scanned = 0, scanned_most = (uint64_t)most * 4;
+  if (scanned_most < floor) scanned_most = floor;
+  /* the cursor holds OPTIONS while it runs, here alone */
+  TSQueryCursorOptions options = {deadline, deadline_passed};
+  tuatara_query(a->cursor, q->query, tree, start, end, &options);
   int32_t count;
+  bool too_many = false;
   while (!out->too_large && (count = tuatara_next_match(a->cursor, &pattern, a->numbers, 64)) >= 0) {
     uint32_t n = count < 64 ? (uint32_t)count : 64;
+    /* a match whose nodes touch the part only where nothing is captured: left out */
+    bool kept_match = false;
+    for (uint32_t i = 0; i < n && !kept_match; i++)
+      kept_match = touches(a->numbers[4 * i + 1], a->numbers[4 * i + 2], start, end);
+    if (++scanned > scanned_most || (kept_match && kept == most)) {
+      too_many = true;
+      break;
+    }
+    /* the cursor's own checks may all fall on matches, which skip them */
+    if ((scanned & 255) == 0 && now_ns() > deadline->deadline) {
+      deadline->over = true;
+      break;
+    }
+    if (!kept_match) continue;
+    kept++;
     out_u32(out, pattern);
     out_u32(out, n);
     out_put(out, a->numbers, n * 16);
+  }
+  if (too_many || deadline->over) {
+    if (out->too_large) return true;
+    out->size = sized ? at + 4 : at;
+    if (sized) memcpy(out->data + at, &(uint32_t){TOO_MANY_LENGTH}, 4);
+    return false;
   }
   if (sized && !out->too_large) {
     uint32_t size = out->size - at - 4;
     memcpy(out->data + at, &size, 4);
   }
+  return true;
 }
 
 /* Answer on connection C request ID, asking HOW with BODY of SIZE octets
@@ -692,7 +783,7 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
   }
   case OP_PARSE_RANGES: {
     /* first where each text's part of the request starts, and where the text given starts */
-    uint32_t n = W(0), at = 4;
+    uint32_t n = W(0), at = 16;
     uint32_t starts[256], asks[256], made_count = 0;
     Held *made[256];
     if (n > 256) { status = REFUSED; break; }
@@ -713,11 +804,13 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
       asks[i] = at;
       uint32_t asked = at + 4 <= size ? word(body, size, at / 4) : 0;
       if (asked > 64) { good = false; break; }
-      at += 4 + asked * 12;
+      at += 4 + asked * 16;
       if (at > size) good = false;
     }
     if (!good || at + 8 > size) { status = REFUSED; break; }
     uint32_t given_from = word(body, size, at / 4), given = word(body, size, at / 4 + 1);
+    /* the time left for the matches of all the texts, in nanoseconds */
+    uint64_t left = (uint64_t)W(1) * 1000000u;
     const char *given_text = given > 0 && given <= size - at - 8 ? body + at + 8 : NULL;
     for (uint32_t i = 0; i < n && !out.too_large; i++) {
       uint32_t item = starts[i];
@@ -728,7 +821,7 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
       uint32_t asked = word(body, size, asks[i] / 4);
       Held *asked_queries[64];
       for (uint32_t j = 0; j < asked; j++)
-        asked_queries[j] = hold(&queries, word(body, size, asks[i] / 4 + 1 + 3 * j), false);
+        asked_queries[j] = hold(&queries, word(body, size, asks[i] / 4 + 1 + 4 * j), false);
       if (word(body, size, item / 4) != 0) {
         given_tree = hold(&trees, word(body, size, item / 4), false);
         tree = given_tree ? given_tree->item : NULL;
@@ -789,11 +882,18 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
         out_u32(&out, number);
       }
       out_u32(&out, why);
+      /* each text's matches their own time, from when they are looked for, within what is left of
+         the time of all: the parses not counted */
+      uint64_t started = now_ns(), own = (uint64_t)W(2) * 1000000u;
+      Deadline deadline = {started + (own < left ? own : left), false};
       for (uint32_t j = 0; j < asked; j++) {
         put_matches(&out, a, tree && asked_queries[j] ? asked_queries[j]->item : NULL, tree,
-                    word(body, size, item / 4 + 2 + 3 * j), word(body, size, item / 4 + 3 + 3 * j), true);
+                    word(body, size, item / 4 + 2 + 4 * j), word(body, size, item / 4 + 3 + 4 * j),
+                    word(body, size, item / 4 + 4 + 4 * j), W(3), &deadline, true);
         let_go(&queries, asked_queries[j]);
       }
+      uint64_t spent = now_ns() - started;
+      left -= spent < left ? spent : left;
       let_go(&trees, given_tree);
     }
     /* a reply refused as too large: the trees it would have named let go */
@@ -910,19 +1010,24 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
   case OP_MATCHES: {
     Held *q = hold(&queries, W(0), false);
     Held *tree = hold(&trees, W(1), false);
-    if (q && tree) put_matches(&out, a, q->item, tree->item, W(2), W(3), false);
-    else status = REFUSED;
+    if (!q || !tree) status = REFUSED;
+    else {
+      Deadline deadline = deadline_in(W(5));
+      if (!put_matches(&out, a, q->item, tree->item, W(2), W(3), W(4), W(6), &deadline, false)) status = TOO_MANY;
+    }
     let_go(&trees, tree);
     let_go(&queries, q);
     break;
   }
   case OP_MATCHES_MANY: {
     uint32_t n = W(0);
-    if (n > 64 || size < 4 + n * 16) { status = REFUSED; break; }
+    if (n > 64 || size < 12 + n * 20) { status = REFUSED; break; }
+    Deadline deadline = deadline_in(W(1));
     for (uint32_t i = 0; i < n; i++) {
-      Held *q = hold(&queries, W(1 + 4 * i), false);
-      Held *tree = hold(&trees, W(2 + 4 * i), false);
-      put_matches(&out, a, q ? q->item : NULL, tree ? tree->item : NULL, W(3 + 4 * i), W(4 + 4 * i), true);
+      Held *q = hold(&queries, W(3 + 5 * i), false);
+      Held *tree = hold(&trees, W(4 + 5 * i), false);
+      put_matches(&out, a, q ? q->item : NULL, tree ? tree->item : NULL, W(5 + 5 * i), W(6 + 5 * i), W(7 + 5 * i),
+                  W(2), &deadline, true);
       let_go(&trees, tree);
       let_go(&queries, q);
     }
@@ -1065,8 +1170,10 @@ int main(int argc, char **argv) {
      may take is held to a limit, and each place keeps much in reserve */
   mallopt(M_ARENA_MAX, 2);
   /* the first connection: the editor hands the others over it, and stops
-     parses with it; this program ends when it ends */
+     parses with it; this program ends when it ends. What it speaks written
+     on it first, so that it is there to be read once anything is answered */
   Connection first = {.fd = 0};
+  if (!send_message(&first, 0, OP_VERSION, &(uint32_t){PROTOCOL}, 4)) return 0;
   pthread_attr_t attributes;
   pthread_attr_init(&attributes);
   pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);

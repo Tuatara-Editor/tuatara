@@ -221,7 +221,7 @@ lists it (DIRECTORY-LISTING); none once the most files are found."
 (defun formatted-block-files (params denote &key (omit t) (regexp :regexp))
   "The files a dynamic block's PARAMS name: those whose path from *FORMATTED-FILE-DIRECTORY* the REGEXP
 parameter matches (all when it has none), the file of the block left out
-with OMIT, then those whose full path :NOT-REGEXP matches left out, the
+with OMIT, then those whose path from there :NOT-REGEXP matches left out, the
 directories :EXCLUDED-DIRS-REGEXP matches not looked in (FORMATTED-BLOCK-SCANNER
 reads them, DENOTE saying how). :BAD when one of them is no regular expression."
   (let ((matching (and regexp (formatted-block-scanner params regexp denote)))
@@ -233,7 +233,7 @@ reads them, DENOTE saying how). :BAD when one of them is no regular expression."
         (loop for file in (formatted-block-listing excluded)
               when (and (or (null matching) (cl-ppcre:scan matching (cdr file)))
                         (not (and own (string= own (car file))))
-                        (not (and leaving (cl-ppcre:scan leaving (car file)))))
+                        (not (and leaving (cl-ppcre:scan leaving (cdr file)))))
               collect file))))
 
 ;;; Names, kinds and titles
@@ -338,11 +338,12 @@ DESCRIPTION; with ID-ONLY, or with no DESCRIPTION, the identifier alone."
   "The date IDENTIFIER (20260106T090000) stands for, 2026-01-06, or NIL when it is not a date."
   (and identifier (identifier-at-start-p identifier) (identifier-date identifier)))
 
-(defun formatted-link-lines (files id-only include-date)
+(defun formatted-link-lines (files id-only include-date &optional denote)
   "The lines of a block of links to FILES, (PATH . RELATIVE) each: - and a link, labelled as FORMATTED-LINK-DESCRIPTION
 labels it, the titles as their notes write them, each read as a note of its
-own kind; with INCLUDE-DATE the title and the date of its identifier; with
-ID-ONLY the identifier alone."
+own kind; with INCLUDE-DATE that label and the date of its identifier, or with
+DENOTE, as Denote has it, the title alone and the date; with ID-ONLY the
+identifier alone."
   (with-output-to-string (out)
     (loop with count = (max 1 (length files))
           for file in files
@@ -351,13 +352,17 @@ ID-ONLY the identifier alone."
           (let ((description
                  (cond (id-only nil)
                        (include-date
-                        (let* ((title (formatted-link-title file))
+                        (let* ((title (if denote (formatted-link-title file) (formatted-link-description file)))
                                (date (formatted-identifier-date (formatted-identifier file))))
                           (if date (format nil "~a (~a)" title date) title)))
                        (t (formatted-link-description file)))))
             (format out "- ~a~%" (formatted-denote-link file description id-only))))))
 
 ;;; Sorting
+
+(defparameter *formatted-sort-components* '("identifier" "title" "keywords" "signature" "last-modified" "random")
+  "What a block of files with formatted names can be sorted by: a part of
+their names, when they last changed, or chance.")
 
 (defun formatted-block-sorted (files component reverse)
   "FILES, (PATH . RELATIVE) each, sorted by COMPONENT: \"title\", \"keywords\",
@@ -523,21 +528,22 @@ be read."
                          "")
                      (formatted-escape-code text))))))
 
-(defun formatted-heading-contents (file add-links exclude-tags)
+(defun formatted-heading-contents (file add-links exclude-tags &optional denote)
   "The text of FILE, (PATH . RELATIVE), an Org note, as a block of files'
 text under headlines holds it: its front matter, up to the first
 empty line, left out and its #+title made a headline above its own, which go
-one level down, its #+filetags that headline's tags unless EXCLUDE-TAGS, the
-title a link to it with ADD-LINKS; each #+ beginning a line escaped. A note
+one level down, its #+filetags that headline's tags unless EXCLUDE-TAGS (with
+DENOTE a space still after the title, as Denote leaves it), the title a link
+to it with ADD-LINKS; each #+ beginning a line escaped. A note
 with no title or no tags gets no headline. NIL when it cannot be read."
   (let ((text (formatted-file-text file)))
     (when text
       (multiple-value-bind (title tags) (formatted-front-matter text :org)
-        (let* ((tags (cond (exclude-tags "") (tags (format nil ":~{~a:~}" tags))))
+        (let* ((tags (cond ((and exclude-tags denote) " ") (exclude-tags "") (tags (format nil " :~{~a:~}" tags))))
                (body (formatted-without-front-matter text t))
                (heading (cond ((not (and title tags)) "")
-                              (add-links (format nil "* ~a ~a~%~%" (formatted-denote-link file title nil) tags))
-                              (t (format nil "* ~a ~a~%~%" title tags))))
+                              (add-links (format nil "* ~a~a~%~%" (formatted-denote-link file title nil) tags))
+                              (t (format nil "* ~a~a~%~%" title tags))))
                ;; the tags put in their column first, then the note's own headlines a level down
                (aligned (and title tags (not exclude-tags)))
                (heading (if aligned (formatted-tags-aligned heading) heading))
@@ -606,11 +612,12 @@ is; NIL when there is none of the first."
                                   files)))
     (and parent (cons parent children))))
 
-(defun formatted-sequence-lines (files depth)
+(defun formatted-sequence-lines (files depth denote)
   "The lines of a sequence block of FILES with sequences: in the order of
 their sequences, those within DEPTH levels of the first (all with no DEPTH),
 each a list item indented by two for each level below it, its link labelled
-by its sequence, a colon and its label."
+as FORMATTED-LINK-DESCRIPTION labels it (its sequence and title), or with
+DENOTE, as Denote has it, by its sequence, a colon and that label."
   (let* ((sorted (stable-sort (copy-list files) #'string< :key (lambda (file)
                                                                  (formatted-sequence-key (formatted-signature file)))))
          (root (length (formatted-sequence-parts (formatted-signature (first sorted)))))
@@ -624,7 +631,9 @@ by its sequence, a colon and its label."
         (let ((sequence (formatted-signature file)))
           (format out "~a- ~a~%"
                   (spaces (* 2 (- (length (formatted-sequence-parts sequence)) root)))
-                  (formatted-denote-link file (format nil "~a: ~a" sequence (formatted-link-description file))
+                  (formatted-denote-link file (if denote
+                                                  (format nil "~a: ~a" sequence (formatted-link-description file))
+                                                  (formatted-link-description file))
                                          nil)))))))
 
 ;;; The writers
@@ -645,31 +654,56 @@ one of its patterns is no regular expression the block is not made
 (defun formatted-sorted-as-asked (params files)
   "FILES sorted as a block's PARAMS say with :sort-by-component and
 :reverse-sort (FORMATTED-BLOCK-SORTED)."
-  (formatted-block-sorted files (formatted-param params :sort-by-component) (formatted-param params :reverse-sort)))
+  (let ((component (formatted-param params :sort-by-component)))
+    (when (and component (not (member component *formatted-sort-components* :test #'equal)))
+      (message "The block's :sort-by-component ~a is not one of ~{~a~^, ~}: the order is left as it is"
+               component *formatted-sort-components*))
+    (formatted-block-sorted files component (formatted-param params :reverse-sort))))
 
-(defun formatted-links-of (params files)
+(defun formatted-links-of (params files denote)
   "The lines of a block of links to FILES, as the block's PARAMS ask for them
-(FORMATTED-LINK-LINES): with :id-only the identifiers alone, with
-:include-date the dates of the notes."
-  (formatted-link-lines files (formatted-param params :id-only) (formatted-param params :include-date)))
+(FORMATTED-LINK-LINES, DENOTE saying whose labels): with :id-only the
+identifiers alone, with :include-date the dates of the notes."
+  (formatted-link-lines files (formatted-param params :id-only) (formatted-param params :include-date) denote))
 
 (defun formatted-links-text (params denote)
   "The text of a block of links to the files its PARAMS name (DENOTE as
 FORMATTED-BLOCK-TEXT takes it)."
   (concatenate 'string (formatted-block-name-line params)
-               (formatted-links-of params (formatted-sorted-as-asked params (formatted-files-asked params denote)))))
+               (formatted-links-of params (formatted-sorted-as-asked params (formatted-files-asked params denote))
+                                   denote)))
+
+(defun formatted-text-outside-block (params)
+  "The text of the note whose block is made, the block's own contents (the
+:content PARAMS give) left out, so that the links it wrote before are not
+read as the note's own; the whole text when they are not found where the
+block begins (*DBLOCK-POSITION*)."
+  (let* ((text (org-parse-text *dblock-own*))
+         (content (getf params :content))
+         (start (and *dblock-position* (stringp content)
+                     (let ((line-end (position #\Newline text :start *dblock-position*)))
+                       (and line-end (1+ line-end)))))
+         (end (and start (+ start (length content)))))
+    (if (and end (<= end (length text)) (string= content text :start2 start :end2 end))
+        (concatenate 'string (subseq text 0 start) (subseq text end))
+        text)))
 
 (defun formatted-missing-links-text (params denote)
   "The text of a block of links to the files its PARAMS name that the note
-does not link to yet; under its denote- name (DENOTE), none for a note that
-links to none of them."
-  (let* ((linked (formatted-linked-identifiers (org-parse-text *dblock-own*) :org))
+does not link to yet, the block's own links not counted; under its denote-
+name (DENOTE), as Denote has it: every link of the note counted, the block's
+too, and none for a note that links to none of them."
+  (let* ((linked (formatted-linked-identifiers (if denote
+                                                   (org-parse-text *dblock-own*)
+                                                   (formatted-text-outside-block params))
+                                               :org))
          (missing (remove-if (lambda (file) (gethash (formatted-identifier file) linked))
                              (formatted-files-asked params denote))))
     (concatenate 'string (formatted-block-name-line params)
                  (formatted-links-of params (if (and denote (zerop (hash-table-count linked)))
                                                 '()
-                                                (formatted-sorted-as-asked params missing))))))
+                                                (formatted-sorted-as-asked params missing))
+                                    denote))))
 
 (defun formatted-backlinks-text (params denote)
   "The text of a block of links to the files that link to the note it is in,
@@ -692,9 +726,11 @@ and said, when the note has no identifier or the headline no CUSTOM_ID."
                                                                (formatted-files-asked params denote :regexp nil))
                                   (formatted-backlinks identifier
                                                        (formatted-files-asked params denote :regexp nil :omit nil)))))
-                   (if found
-                       (formatted-links-of params (formatted-sorted-as-asked params found))
-                       (string #\Newline)))))))))
+                   (cond ((null found) (string #\Newline))
+                         (denote (formatted-links-of params (formatted-sorted-as-asked params found) denote))
+                         (t (concatenate 'string (formatted-block-name-line params)
+                                         (formatted-links-of params (formatted-sorted-as-asked params found)
+                                                             denote)))))))))))
 
 (defun formatted-texts-text (params pieces separator)
   "The text of a block of files' text: PIECES, each file's, joined with
@@ -718,16 +754,28 @@ characters of them, the files past that never read, and said to be."
                (push piece pieces)))
     (nreverse pieces)))
 
+(defun formatted-regexp-given-p (params)
+  "True when a block of notes' text has the :regexp its PARAMS need; else
+NIL, said, and the block is left as it is: without one it would hold the
+text of every note."
+  (or (formatted-param params :regexp)
+      (progn (message "The block ~a needs a :regexp naming the notes whose text it holds" (getf params :name))
+             nil)))
+
 (defun formatted-files-text (params denote)
   "The text of a block holding the text of the notes its PARAMS name (a
 :regexp needed), parted by its :file-separator, their front matter left out as
 :no-front-matter says, each with a link to it first with :add-links."
-  (if (null (formatted-param params :regexp))
-      ""
+  (if (not (formatted-regexp-given-p params))
+      nil
       (let ((no-front-matter (formatted-param params :no-front-matter))
             (add-links (formatted-param params :add-links))
             (separator (let ((s (formatted-param params :file-separator)))
-                         (cond ((null s) "") ((stringp s) s) (t *formatted-separator*)))))
+                         (cond ((null s) "")
+                               ((not (stringp s)) *formatted-separator*)
+                               ;; a line of its own, so that it never runs into the next note's first line
+                               ((or denote (string= s "")) s)
+                               (t (ensure-final-newline s))))))
         (formatted-texts-text params
                               (formatted-pieces (remove-if-not #'formatted-file-kind
                                                                (formatted-sorted-as-asked
@@ -739,8 +787,8 @@ characters of them, the files past that never read, and said to be."
 (defun formatted-files-as-headings-text (params denote)
   "The text of a block holding the Org notes its PARAMS name (a :regexp
 needed), each under a headline of its title (FORMATTED-HEADING-CONTENTS)."
-  (if (null (formatted-param params :regexp))
-      ""
+  (if (not (formatted-regexp-given-p params))
+      nil
       (let ((add-links (formatted-param params :add-links))
             (exclude-tags (formatted-param params :exclude-tags)))
         (formatted-texts-text params
@@ -748,7 +796,7 @@ needed), each under a headline of its title (FORMATTED-HEADING-CONTENTS)."
                                                                (formatted-sorted-as-asked
                                                                 params (formatted-files-asked params denote)))
                                                 (lambda (file)
-                                                  (formatted-heading-contents file add-links exclude-tags)))
+                                                  (formatted-heading-contents file add-links exclude-tags denote)))
                               ""))))
 
 (defun formatted-sequence-text (params denote)
@@ -765,23 +813,39 @@ that sequence."
            nil)
           ((null family) (string #\Newline))
           (t (concatenate 'string (formatted-block-name-line params)
-                          (formatted-sequence-lines family (formatted-param params :depth)))))))
+                          (formatted-sequence-lines family (formatted-param params :depth) denote))))))
 
 (defparameter *formatted-block-kinds*
-  '(("links" . formatted-links-text) ("missing-links" . formatted-missing-links-text)
-    ("backlinks" . formatted-backlinks-text) ("files" . formatted-files-text)
-    ("files-as-headings" . formatted-files-as-headings-text) ("sequence" . formatted-sequence-text))
+  (let ((chosen '(:not-regexp :excluded-dirs-regexp :sort-by-component :reverse-sort)))
+    `(("links" formatted-links-text :regexp ,@chosen :id-only :include-date :block-name)
+      ("missing-links" formatted-missing-links-text :regexp ,@chosen :id-only :include-date :block-name)
+      ("backlinks" formatted-backlinks-text ,@chosen :id-only :include-date :this-heading-only :block-name)
+      ("files" formatted-files-text :regexp ,@chosen :no-front-matter :file-separator :add-links :block-name)
+      ("files-as-headings" formatted-files-as-headings-text :regexp ,@chosen :add-links :exclude-tags :block-name)
+      ("sequence" formatted-sequence-text :sequence :depth :not-regexp :excluded-dirs-regexp :block-name)))
   "The kinds of dynamic blocks of files with formatted names, each with the
-function making its text: each kind is the writer formatted-KIND, and
-denote-KIND too.")
+function making its text and the parameters it reads: each kind is the writer
+formatted-KIND, and denote-KIND too.")
+
+(defun formatted-unread-parameters (kind params)
+  "The parameters of a block of KIND its PARAMS give a value, other than NIL,
+that its kind does not read though another kind does: written by mistake."
+  (let ((reads (cddr (assoc kind *formatted-block-kinds* :test #'string=)))
+        (known (remove-duplicates (loop for entry in *formatted-block-kinds* append (cddr entry)))))
+    (loop for (key value) on params by #'cddr
+          when (and (member key known) (not (member key reads)) (formatted-param (list key value) key))
+            collect key)))
 
 (defun formatted-block-text (kind params denote)
   "The text of a dynamic block of files with formatted names of KIND (one of
 *FORMATTED-BLOCK-KINDS*) its PARAMS ask for; DENOTE when the block has its
 denote- name (its regular expressions in Org's regexp syntax). NIL, and said,
 when it cannot be made: the block is then left as it is."
+  (let ((unread (formatted-unread-parameters kind params)))
+    (when unread
+      (message "The block ~a does not read ~{~(~s~)~^, ~}" (getf params :name) unread)))
   (catch 'formatted-block-refused
-    (funcall (cdr (assoc kind *formatted-block-kinds* :test #'string=)) params denote)))
+    (funcall (second (assoc kind *formatted-block-kinds* :test #'string=)) params denote)))
 
 (loop for (kind) in *formatted-block-kinds*
       do (let ((kind kind))
@@ -807,10 +871,6 @@ matches listed as it is typed; NIL, and said, when it is no regular expression."
 the order its #+BEGIN: line gives them: none left out, its files sorted by
 SORT (NIL for the block's own order), then MORE."
   (list* :regexp regex :not-regexp nil :excluded-dirs-regexp nil :sort-by-component sort :reverse-sort nil more))
-
-(defparameter *formatted-sort-components* '("identifier" "title" "keywords" "signature" "last-modified" "random")
-  "What a block of files with formatted names can be sorted by: a part of
-their names, when they last changed, or chance.")
 
 (defun read-formatted-sort-component ()
   "Ask what a block's files are to be sorted by (*FORMATTED-SORT-COMPONENTS*),

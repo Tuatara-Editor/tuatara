@@ -465,6 +465,291 @@ case writes it."
       (false (span-has-face-p (aref spans 0) :search-outside-scope))
       (true (span-has-face-p (aref spans 1) :search-outside-scope)))))
 
+;;; What a question acts on, while its selection is hidden: the rest faded, a bar beside its rows
+
+(defun asked-scope-bar-rows (screen)
+  "The indices of the rows of SCREEN with the asked scope's bar in them."
+  (loop for row across screen
+        for i from 0
+        when (find (code-char #x258F) row) collect i))
+
+(define-modal-test (incremental-search asked-scope-bar-beside-the-line)
+  ;; while r r asks about the line, a bar stands between the line numbers and the text beside that line
+  ;; alone, in the separating column, so the text does not move; the other lines are faded
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor) (run-keys "j r r o" :text (format nil "foo~%boo~%zoo") :width 80)
+      (declare (ignore editor))
+      (multiple-value-bind (screen spans) (tuatara.frontend.fake:fake-frame-with f "Regex replace on this line: o")
+        (true screen)
+        (is equal '(1) (asked-scope-bar-rows screen))
+        (let ((bar (position (code-char #x258F) (aref screen 1))))
+          (is = (1+ bar) (search "boo" (aref screen 1)))
+          (is = (1+ bar) (search "foo" (aref screen 0)))
+          (true (face-at-column-p (aref spans 1) bar :asked-scope-bar))
+          (false (face-at-column-p (aref spans 0) bar :asked-scope-bar)))
+        (true (span-has-face-p (aref spans 0) :search-outside-scope))
+        (false (span-has-face-p (aref spans 1) :search-outside-scope))
+        (true (span-has-face-p (aref spans 2) :search-outside-scope)))))
+  ;; with no gutter there is no bar, the fading alone, the text where it was
+  (multiple-value-bind (f editor) (run-keys "j r r o" :text (format nil "foo~%boo~%zoo") :width 80)
+    (declare (ignore editor))
+    (multiple-value-bind (screen spans) (tuatara.frontend.fake:fake-frame-with f "Regex replace on this line: o")
+      (true screen)
+      (is equal '() (asked-scope-bar-rows screen))
+      (is = 0 (search "boo" (aref screen 1)))
+      (true (span-has-face-p (aref spans 0) :search-outside-scope))
+      (false (span-has-face-p (aref spans 1) :search-outside-scope)))))
+
+(define-modal-test (incremental-search asked-scope-gone-after-the-question)
+  ;; the bar and the fading last as long as the question; after RET or C-g neither is left
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (dolist (keys '("j r r o / 0 RET" "j r r o C-g"))
+      (multiple-value-bind (f editor) (run-keys keys :text (format nil "foo~%boo~%zoo") :width 80)
+        (true (tuatara.frontend.fake:fake-frame-showing f "Regex replace on this line"))
+        (let ((window (tuatara.command:editor-window editor)))
+          (is equal '() (asked-scope-bar-rows (tuatara.frontend.fake:fake-screen f)))
+          (false (tuatara.defaults::asked-scope-highlights editor window (tuatara.display:window-rows window))))))))
+
+(define-test (incremental-search asked-scope-of-a-region-search)
+  ;; a search limited to the region marks the region's rows, and fades what lies outside it to the character
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor)
+        (run-keys "C-n C-f C-SPC C-n C-n C-s o" :text (format nil "foo~%boo~%zoo~%moo~%loo") :width 80)
+      (declare (ignore editor))
+      (multiple-value-bind (screen spans) (tuatara.frontend.fake:fake-frame-with f "search forward in the region")
+        (true screen)
+        (is equal '(1 2 3) (asked-scope-bar-rows screen))
+        (let ((text (search "boo" (aref screen 1))))
+          (true (face-at-column-p (aref spans 1) text :search-outside-scope))
+          (false (face-at-column-p (aref spans 1) (1+ text) :search-outside-scope))
+          (false (face-at-column-p (aref spans 3) text :search-outside-scope))
+          (true (face-at-column-p (aref spans 3) (1+ text) :search-outside-scope)))))))
+
+(define-modal-test (incremental-search asked-scope-of-a-split)
+  ;; s asks about the line at point as r r does: its row marked, the others faded
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor) (run-keys "j j s o" :text (format nil "foo~%boo~%zoo") :width 80)
+      (declare (ignore editor))
+      (multiple-value-bind (screen spans) (tuatara.frontend.fake:fake-frame-with f "split on")
+        (true screen)
+        (is equal '(2) (asked-scope-bar-rows screen))
+        (true (span-has-face-p (aref spans 0) :search-outside-scope))
+        (false (span-has-face-p (aref spans 2) :search-outside-scope))))))
+
+(define-test (incremental-search asked-scope-of-a-sort)
+  ;; sort-regexp-fields asks for its patterns with the selection's rows marked
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor)
+        (run-keys "C-n C-SPC C-n C-n M-x s o r t - r e g e x p - f i e l d s RET"
+                  :text (format nil "c~%b~%a~%d~%") :width 120)
+      (declare (ignore editor))
+      (multiple-value-bind (screen spans) (tuatara.frontend.fake:fake-frame-with f "sort the records")
+        (true screen)
+        (is equal '(1 2) (asked-scope-bar-rows screen))
+        (true (span-has-face-p (aref spans 0) :search-outside-scope))
+        (true (span-has-face-p (aref spans 3) :search-outside-scope))))))
+
+(define-test (incremental-search asked-scope-of-a-rectangle)
+  ;; the text for a rectangle is asked for with its columns standing out on each of its rows, exactly,
+  ;; and a bar beside every row of it, a short one too
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor)
+        (run-keys "C-f C-f C-SPC C-n C-n C-n C-f C-f C-x r t"
+                  :text (format nil "abcdef~%ghijkl~%m~%nopqrs~%tuvwxy") :width 80)
+      (declare (ignore editor))
+      (multiple-value-bind (screen spans) (tuatara.frontend.fake:fake-frame-with f "String rectangle")
+        (true screen)
+        (is equal '(0 1 2 3) (asked-scope-bar-rows screen))
+        (let ((text (search "abcdef" (aref screen 0))))
+          (true (face-at-column-p (aref spans 0) (+ text 1) :search-outside-scope))
+          (false (face-at-column-p (aref spans 0) (+ text 2) :search-outside-scope))
+          (false (face-at-column-p (aref spans 0) (+ text 3) :search-outside-scope))
+          (true (face-at-column-p (aref spans 0) (+ text 4) :search-outside-scope))
+          (true (face-at-column-p (aref spans 2) text :search-outside-scope))
+          (false (face-at-column-p (aref spans 3) (+ text 3) :search-outside-scope))
+          (true (face-at-column-p (aref spans 4) (+ text 3) :search-outside-scope)))))))
+
+(define-test (incremental-search asked-scope-pieces-and-rows)
+  ;; stretches lying apart fade what lies between them; an empty one marks the row it stands in, and a
+  ;; stretch ending where a line starts does not mark that line
+  (multiple-value-bind (f editor) (run-keys "" :text (format nil "aaaa~%bbbb~%cccc~%dddd~%eeee"))
+    (declare (ignore f))
+    (let* ((window (tuatara.command:editor-window editor))
+           (b (tuatara.display:window-buffer window))
+           (rows (tuatara.display:window-rows window)))
+      (tuatara.defaults::with-asked-scope (b (list (cons 1 3) (cons 6 10) (cons 17 17)))
+        (is equal '((0 1 :search-outside-scope) (3 6 :search-outside-scope) (10 24 :search-outside-scope))
+            (tuatara.defaults::asked-scope-highlights editor window rows))
+        (let ((ahead (tuatara.defaults::asked-scope-bar-prepare editor window rows)))
+          (is equal '(t t nil t nil)
+              (loop for r below 5
+                    collect (and (tuatara.defaults::asked-scope-bar-cell editor window (aref rows r) ahead)
+                                 t))))))))
+
+(define-modal-test (incremental-search asked-scope-bar-on-the-last-line)
+  ;; the empty line after the last line break is a row of its own: r r and s there mark it, as the
+  ;; fading says, and a rectangle starting on it marks it too
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (dolist (keys '("j j r r o" "j j s o"))
+      (multiple-value-bind (f editor) (run-keys keys :text (format nil "foo~%boo~%") :width 80)
+        (declare (ignore editor))
+        (let ((screen (or (tuatara.frontend.fake:fake-frame-with f "replace on this line")
+                          (tuatara.frontend.fake:fake-frame-with f "split on"))))
+          (true screen)
+          (is equal '(2) (asked-scope-bar-rows screen)))))
+    ;; a last line with no line break, its line empty at the very end
+    (multiple-value-bind (f editor) (run-keys "j j r r o" :text (format nil "foo~%boo~%") :width 80)
+      (declare (ignore f))
+      (let* ((window (tuatara.command:editor-window editor))
+             (b (tuatara.display:window-buffer window))
+             (rows (tuatara.display:window-rows window))
+             (size (tuatara.buffer:buffer-size b)))
+        (tuatara.defaults::with-asked-scope
+            (b (tuatara.defaults::make-block-scope size size 0 3 nil nil 8))
+          (let ((ready (tuatara.defaults::asked-scope-bar-prepare editor window rows)))
+            (true (tuatara.defaults::asked-scope-bar-cell editor window (aref rows (1- (length rows))) ready)))
+          (is equal (list (list 0 size :search-outside-scope))
+              (tuatara.defaults::asked-scope-highlights editor window rows)))))))
+
+(define-modal-test (incremental-search asked-scope-of-a-jump-in-a-large-block)
+  ;; f over a rectangle too large to gather shows its block as s does
+  (let ((tuatara-user:*line-numbers-default* :absolute)
+        (tuatara.defaults::*rectangle-rows-in-memory* 2))
+    (dolist (keys '("m v j j l l f" "m v j j l l s"))
+      (multiple-value-bind (f editor)
+          (run-keys keys :text (format nil "abcdef~%ghijkl~%mnopqr~%stuvwx") :width 80)
+        (declare (ignore editor))
+        (let ((screen (or (tuatara.frontend.fake:fake-frame-with f "jump to")
+                          (tuatara.frontend.fake:fake-frame-with f "split on"))))
+          (true screen)
+          (is equal '(0 1 2) (asked-scope-bar-rows screen)))))))
+
+(define-test (incremental-search asked-scope-past-the-text-end)
+  ;; stretches taken when the question opened are taken no further than the text's end, should an
+  ;; edit meanwhile have made it shorter: a block reaching past it fades exactly its columns there
+  (multiple-value-bind (f editor) (run-keys "" :text (format nil "abcd~%efgh"))
+    (declare (ignore f))
+    (let* ((window (tuatara.command:editor-window editor))
+           (b (tuatara.display:window-buffer window))
+           (rows (tuatara.display:window-rows window)))
+      (tuatara.defaults::with-asked-scope (b (tuatara.defaults::make-block-scope 0 400 1 3 nil nil 8))
+        (is equal '((0 1 :search-outside-scope) (3 6 :search-outside-scope) (8 9 :search-outside-scope))
+            (tuatara.defaults::asked-scope-highlights editor window rows))
+        (let ((ready (tuatara.defaults::asked-scope-bar-prepare editor window rows)))
+          (is equal '(t t) (loop for r below 2
+                                 collect (and (tuatara.defaults::asked-scope-bar-cell editor window (aref rows r)
+                                                                                      ready)
+                                              t)))))
+      (tuatara.defaults::with-asked-scope (b (list (cons 6 300)))
+        (is equal '((0 6 :search-outside-scope))
+            (tuatara.defaults::asked-scope-highlights editor window rows)))
+      ;; a stretch wholly past the end is faded and has no bar
+      (tuatara.defaults::with-asked-scope (b (list (cons 2 3) (cons 30 40)))
+        (is equal '((0 2 :search-outside-scope) (3 9 :search-outside-scope))
+            (tuatara.defaults::asked-scope-highlights editor window rows))
+        (let ((ready (tuatara.defaults::asked-scope-bar-prepare editor window rows)))
+          (is equal '(t nil) (loop for r below 2
+                                   collect (and (tuatara.defaults::asked-scope-bar-cell editor window (aref rows r)
+                                                                                        ready)
+                                                t))))))))
+
+(define-test (incremental-search asked-scope-pieces-shared-with-the-search)
+  ;; the stretches a replacement's matches are lit in are the vector the scope shown keeps, not a copy
+  ;; made each frame; and showing a scope of several stretches does not work out the search's bounds
+  (multiple-value-bind (f editor) (run-keys "" :text (format nil "aa~%bb~%cc"))
+    (declare (ignore f))
+    (let* ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
+           (stretches (list (cons 0 2) (cons 6 8))))
+      (tuatara.defaults::with-asked-scope (b stretches)
+        (is eq (tuatara.defaults::asked-scope-pieces tuatara.defaults::*asked-scope*)
+            (tuatara.defaults::scope-pieces-vector stretches)))
+      (let ((state (tuatara.defaults::make-search-state 0 t t nil (list :selected stretches :selected-scope t
+                                                                         :selected-words "x" :flags "")
+                                                       nil))
+            (calls 0))
+        (sb-int:encapsulate 'tuatara.defaults::search-scope 'counted
+                            (lambda (function &rest arguments) (incf calls) (apply function arguments)))
+        (unwind-protect
+             (let ((tuatara.command::*current-buffer* b))
+               (tuatara.defaults::with-asked-scope (b nil)
+                 (tuatara.defaults::search-show-scope state)
+                 (is eq stretches (tuatara.defaults::asked-scope-source tuatara.defaults::*asked-scope*))))
+          (sb-int:unencapsulate 'tuatara.defaults::search-scope 'counted))
+        (is = 0 calls)))))
+
+(define-test (incremental-search asked-scope-nested-questions)
+  ;; a question asked inside another shows its own scope while it lasts, and the outer one's again after
+  (multiple-value-bind (f editor) (run-keys "" :text (format nil "aa~%bb~%cc"))
+    (declare (ignore f))
+    (let ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
+          (outer (list (cons 0 2)))
+          (inner (list (cons 6 8))))
+      (tuatara.defaults::with-asked-scope (b outer)
+        (tuatara.defaults::with-asked-scope (b inner)
+          (is eq inner (tuatara.defaults::asked-scope-source tuatara.defaults::*asked-scope*)))
+        (is eq outer (tuatara.defaults::asked-scope-source tuatara.defaults::*asked-scope*)))
+      (false tuatara.defaults::*asked-scope*))))
+
+(define-modal-test (incremental-search asked-scope-of-banked-lines)
+  ;; r r over banked lines apart marks each, the lines between them faded
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor) (run-keys "m l j j m l r r o" :text (format nil "foo~%boo~%zoo~%moo") :width 80)
+      (declare (ignore editor))
+      (multiple-value-bind (screen spans) (tuatara.frontend.fake:fake-frame-with f "Regex replace in")
+        (true screen)
+        (is equal '(0 2) (asked-scope-bar-rows screen))
+        (true (span-has-face-p (aref spans 1) :search-outside-scope))
+        (true (span-has-face-p (aref spans 3) :search-outside-scope))))))
+
+(define-test (incremental-search asked-scope-bar-one-column)
+  ;; the bar is U+258F, one column wide, the one character drawn beside the rows
+  (is string= (string (code-char #x258F)) tuatara.defaults::*asked-scope-bar*)
+  (is = 1 (tuatara.display:string-columns tuatara.defaults::*asked-scope-bar*)))
+
+(define-modal-test (incremental-search asked-scope-more-places)
+  ;; f marks the line it looks on; a wrapped line has the bar on each of its rows; every window on the
+  ;; buffer shows the scope; once the question is over the last frame shows neither bar nor fading
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor) (run-keys "j f o" :text (format nil "foo~%boo~%zoo") :width 80)
+      (declare (ignore editor))
+      (is equal '(1) (asked-scope-bar-rows (tuatara.frontend.fake:fake-frame-with f "jump to"))))
+    (multiple-value-bind (f editor)
+        (run-keys "C-x T l j r r o" :text (format nil "foo~%~a~%zoo" (make-string 100 :initial-element #\o))
+                                    :width 40 :height 10)
+      (declare (ignore editor))
+      (is equal '(1 2 3) (asked-scope-bar-rows (tuatara.frontend.fake:fake-frame-with f "replace on this line"))))
+    (multiple-value-bind (f editor) (run-keys "C-x 2 j r r o" :text (format nil "foo~%boo~%zoo") :width 80
+                                                                :height 16)
+      (declare (ignore editor))
+      (is = 2 (length (asked-scope-bar-rows (tuatara.frontend.fake:fake-frame-with f "replace on this line")))))
+    (multiple-value-bind (f editor) (run-keys "j r r o C-g" :text (format nil "foo~%boo~%zoo") :width 80)
+      (declare (ignore editor))
+      (let ((screen (tuatara.frontend.fake:fake-screen f))
+            (spans (tuatara.frontend.fake:fake-spans f)))
+        (is equal '() (asked-scope-bar-rows screen))
+        (false (some (lambda (row) (span-has-face-p row :search-outside-scope)) (coerce spans 'list)))))))
+
+(define-test (incremental-search asked-scope-of-rectangle-numbers-and-narrowing)
+  ;; C-u C-x r N marks the rectangle's rows while it asks, and a number refused leaves nothing marked;
+  ;; in the part shown of a narrowed buffer a region search marks the region's rows alone
+  (let ((tuatara-user:*line-numbers-default* :absolute))
+    (multiple-value-bind (f editor)
+        (run-keys "C-SPC C-n C-n C-f C-u C-x r N" :text (format nil "abc~%def~%ghi~%jkl") :width 80)
+      (declare (ignore editor))
+      (is equal '(0 1 2) (asked-scope-bar-rows (tuatara.frontend.fake:fake-frame-with f "Number to count from"))))
+    (multiple-value-bind (f editor)
+        (run-keys "C-SPC C-n C-f C-u C-x r N x y RET" :text (format nil "abc~%def~%ghi") :width 80)
+      (declare (ignore editor))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Not a whole number"))
+      (is equal '() (asked-scope-bar-rows (tuatara.frontend.fake:fake-screen f))))
+    (multiple-value-bind (f editor)
+        (run-keys "C-n C-SPC C-n C-n C-n C-x x n M-< C-n C-SPC C-n C-s o"
+                  :text (format nil "a~%foo~%boo~%zoo~%moo~%b") :width 80)
+      (declare (ignore editor))
+      (let ((screen (tuatara.frontend.fake:fake-frame-with f "search forward in the region")))
+        (true screen)
+        (is equal '(1) (asked-scope-bar-rows screen))))))
+
 (define-modal-test (incremental-search replacing-keys)
   ;; M-% opens the prompt for replacing: RET after the text goes on to the replacement
   (multiple-value-bind (f editor) (run-keys "M-% f o o" :text "foo x foo" :width 100)

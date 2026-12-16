@@ -583,6 +583,921 @@
     (true painted)
     (is equal settled painted)))
 
+(defun colours-as-the-editor (buffer syntax name &optional parts)
+  "The colours of BUFFER's text in PARTS, by default the whole of it, its
+SYNTAX's, by the rules of the language NAME in the rich style, worked out as
+the editor's thread does in one frame (on a thread that must not wait); true
+as a second value while work on them is under way in the background."
+  (let* ((language (language-named name))
+         (query (tuatara.defaults::language-compiled-query language :colouring))
+         (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only))))
+    (multiple-value-bind (injections locals)
+        (tuatara.defaults::language-highlighting language :rich 3
+                                                 (tuatara.defaults::language-compiled-query language :injection)
+                                                 (tuatara.defaults::language-compiled-query language :locals))
+      (values (tuatara.syntax:with-quick-budget
+                (tuatara.syntax:syntax-highlights syntax query (tuatara.defaults::query-faces query :rich 3)
+                                                  (or parts
+                                                      (list (cons 0 (tuatara.text:rope-octet-length
+                                                                     (tuatara.buffer:buffer-text buffer)))))
+                                                  injections locals))
+              (let ((kept (tuatara.buffer:buffer-local buffer :injections-kept)))
+                (and kept (tuatara.syntax::injections-kept-job kept) t))))))
+
+(defun buffer-parsed-as (text name)
+  "A buffer holding TEXT, parsed whole by the grammar of the language NAME,
+and its syntax, as two values."
+  (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*as-the-editor*") :text text))
+         (syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar
+                                                       (tuatara.defaults::language-grammar (language-named name))))))
+    (parse-done syntax)
+    (values buffer syntax)))
+
+(define-test (syntax main-colours-once-after-texts-parsed-later)
+  ;; the comments of a Lisp text, read as text in another language, parsed
+  ;; in the background and taken in within the moment waited for: only they
+  ;; are coloured again, the text's own colours worked out once
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (format nil "(defun f (x) x) ; note one~%(defun g (y) y) ; note two~%") 'lisp)
+    (let ((query (tuatara.defaults::language-compiled-query (language-named 'lisp) :colouring))
+          (main 0))
+      (sb-int:encapsulate 'tuatara.syntax:rich-highlights 'counted
+                          (lambda (function &rest arguments)
+                            (when (eq query (first arguments)) (incf main))
+                            (apply function arguments)))
+      (unwind-protect
+           (let ((tuatara.syntax:*syntax-wait* 30))
+             (multiple-value-bind (colours later) (colours-as-the-editor buffer syntax 'lisp)
+               (true colours)
+               (false later "the comments parsed in the moment waited"))
+             (is = 1 main "the text's own colours worked out ~d times" main))
+        (sb-int:unencapsulate 'tuatara.syntax:rich-highlights 'counted)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (syntax deeper-texts-parsed-in-the-background)
+  ;; Rust in a doc comment's code block, two deep in texts in other
+  ;; languages: no text at any depth is parsed on the editor's thread, and
+  ;; all are parsed in the background in the end
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (format nil "/// Adds.~%///~%/// ```~%/// let total = add(1, 2);~%/// ```~%~
+                                     fn add(a: u8, b: u8) -> u8 { a + b }~%")
+                        'rust)
+    (let ((here sb-thread:*current-thread*)
+          (parsed-here 0))
+      (sb-int:encapsulate 'tuatara.syntax::parse-texts 'counted
+                          (lambda (function rope parses &rest more)
+                            (when (and (eq sb-thread:*current-thread* here)
+                                       (some (lambda (parse) (null (tuatara.syntax::text-parse-tree parse))) parses))
+                              (incf parsed-here))
+                            (apply function rope parses more)))
+      (unwind-protect
+           (let ((deadline (tuatara.runtime:deadline-in 30)))
+             (loop while (and (nth-value 1 (colours-as-the-editor buffer syntax 'rust))
+                              (not (tuatara.runtime:deadline-passed-p deadline)))
+                   do (sleep 0.02))
+             ;; once more for the deeper text found once the first was parsed
+             (loop while (and (nth-value 1 (colours-as-the-editor buffer syntax 'rust))
+                              (not (tuatara.runtime:deadline-passed-p deadline)))
+                   do (sleep 0.02))
+             (is = 0 parsed-here "texts parsed on the editor's thread")
+             (let ((table (tuatara.syntax::injections-kept-table
+                           (tuatara.buffer:buffer-local buffer :injections-kept))))
+               (true (>= (loop for value being the hash-values of table count (tuatara.syntax:tree-p value)) 2)
+                     "the doc comment and the Rust in it parsed")))
+        (sb-int:unencapsulate 'tuatara.syntax::parse-texts 'counted)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(defun deep-python-text (depth)
+  "Python text whose third line is a name DEPTH deep, a.a.a ..., in a function."
+  (with-output-to-string (s)
+    (format s "def f(x):~%    if x:~%        y = a")
+    (dotimes (i depth) (write-string ".a" s))
+    (format s "~%        return y~%    return 0~%")))
+
+(define-test (syntax indent-refused-when-matches-given-up)
+  ;; indenting code whose rules' matches are not all found in the time the
+  ;; editor's thread gives them is refused, with nothing changed: no line set
+  ;; to column 0 for want of the matches
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 3000) 'python)
+    (unwind-protect
+         (let* ((tuatara.syntax::*quick-matches-time* 0.001)
+                (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p
+                                                             (this-thread-only)))
+                (rope (tuatara.buffer:buffer-text buffer))
+                (changes (handler-case (tuatara.defaults::tree-indent-lines
+                                        rope syntax (language-named 'python) 0 (tuatara.text:rope-octet-length rope))
+                           (tuatara.syntax:matches-given-up () :refused))))
+           (is eq :refused changes))
+      (tuatara.buffer:kill-buffer buffer))))
+
+;; the work in the background on a file's own colours held until let go
+(defvar *own-colours-held* nil
+  "While a list (THREAD BUFFER), the work on a file's own colours on threads
+other than THREAD waits, while BUFFER, when given, still has what is kept
+for its colours; for the tests of a result dropped.")
+
+(defvar *own-colours-elsewhere* '()
+  "The texts whose own colours were worked out away from the thread of
+WITH-OWN-COLOURS-HELD, one for each time, while it runs.")
+
+(defvar *own-colours-starts* '()
+  "Where the own colours worked out away from the thread of
+WITH-OWN-COLOURS-HELD start, one for each time, while it runs.")
+
+(defvar *own-colours-thread* nil
+  "The thread running WITH-OWN-COLOURS-HELD, or NIL.")
+
+(defun own-colours-held (function &rest arguments)
+  "OWN-COLOURS with FUNCTION, held as *OWN-COLOURS-HELD* says, ten seconds at
+most, and its text noted in *OWN-COLOURS-ELSEWHERE* when away from the
+thread of WITH-OWN-COLOURS-HELD."
+  (let ((thread *own-colours-thread*))
+    (when (and thread (not (eq thread sb-thread:*current-thread*)))
+      (push (second arguments) *own-colours-elsewhere*)
+      (push (nth 7 arguments) *own-colours-starts*)))
+  (loop for (thread buffer) = *own-colours-held*
+        while (and thread (not (eq thread sb-thread:*current-thread*))
+                   (or (null buffer) (tuatara.buffer:buffer-local buffer :injections-kept)))
+        repeat 1000
+        do (sleep 0.01))
+  (apply function arguments))
+
+(defmacro with-own-colours-held ((buffer) &body body)
+  "Run BODY with the work in the background on a file's own colours held
+\(OWN-COLOURS-HELD) while *OWN-COLOURS-HELD* says, set here to hold it while
+BUFFER, when true, has what is kept for its colours; let go after."
+  `(progn
+     (sb-int:encapsulate 'tuatara.syntax::own-colours 'held #'own-colours-held)
+     (setf *own-colours-elsewhere* '() *own-colours-starts* '()
+           ;; the global values, seen by the work in the background
+           *own-colours-thread* sb-thread:*current-thread*
+           *own-colours-held* (list sb-thread:*current-thread* ,buffer))
+     (unwind-protect (progn ,@body)
+       (setf *own-colours-held* nil *own-colours-thread* nil)
+       (sb-int:unencapsulate 'tuatara.syntax::own-colours 'held))))
+
+(defun own-colours-job (buffer)
+  "The work on BUFFER's own colours under way in the background, or NIL."
+  (let* ((kept (tuatara.buffer:buffer-local buffer :injections-kept))
+         (job (and kept (tuatara.syntax::injections-kept-job kept))))
+    (and job
+         (find-if (lambda (item) (eq :own (first (tuatara.syntax::layer-work-key (first item)))))
+                  (tuatara.syntax::injected-parse-items job))
+         job)))
+
+(defun colours-until-final (function)
+  "Call FUNCTION, giving the colours and whether work on them is under way in
+the background, until it is no longer, sixty seconds at most: its last
+colours."
+  (let ((deadline (tuatara.runtime:deadline-in 60)))
+    (loop for (colours pending) = (multiple-value-list (funcall function))
+          while (and pending (not (tuatara.runtime:deadline-passed-p deadline)))
+          do (sleep 0.02)
+          finally (return colours))))
+
+(defun background-done (buffer)
+  "Wait until no work on BUFFER's colours is under way in the background or
+waits to be, sixty seconds at most."
+  (let ((kept (tuatara.buffer:buffer-local buffer :injections-kept))
+        (deadline (tuatara.runtime:deadline-in 60)))
+    (loop for job = (and kept (tuatara.syntax::injections-kept-job kept))
+          while (and job (not (tuatara.syntax::injected-parse-finished job))
+                     (not (tuatara.runtime:deadline-passed-p deadline)))
+          do (sleep 0.05))))
+
+(defun matches-asked (function)
+  "Call FUNCTION, counting the requests for matches sent on this thread and the
+seconds waited for them: FUNCTION's value, the count and the seconds."
+  (let ((here sb-thread:*current-thread*) (requests 0) (waited 0))
+    (sb-int:encapsulate 'tuatara.syntax::call-send 'counted
+                        (lambda (function call &rest arguments)
+                          (let ((op (sb-sys:sap-ref-32 (tuatara.syntax::call-out call) 8))
+                                (began (get-internal-real-time)))
+                            (multiple-value-prog1 (apply function call arguments)
+                              (when (and (eq sb-thread:*current-thread* here)
+                                         (member op (list tuatara.syntax::+op-matches+
+                                                          tuatara.syntax::+op-matches-many+)))
+                                (incf requests)
+                                (incf waited (tuatara.runtime:seconds-since began)))))))
+    (unwind-protect (values (funcall function) requests waited)
+      (sb-int:unencapsulate 'tuatara.syntax::call-send 'counted))))
+
+(defun deep-rows-text (count depth &optional (width 0))
+  "Python text of COUNT lines, each a name DEPTH deep, a.a.a ..., given to x,
+then as many statements y = 1 as make the line at least WIDTH characters
+long."
+  (with-output-to-string (s)
+    (dotimes (i count)
+      (let ((line (with-output-to-string (l)
+                    (write-string "x = a" l)
+                    (dotimes (j depth) (write-string ".a" l)))))
+        (write-string line s)
+        (loop repeat (ceiling (max 0 (- width (length line))) 7) do (write-string "; y = 1" s))
+        (terpri s)))))
+
+(defun row-parts (buffer)
+  "The first 80 octets of each line of BUFFER, an ASCII text, as parts."
+  (let ((text (tuatara.buffer:buffer-string buffer)))
+    (loop for at = 0 then (1+ (position #\Newline text :start at))
+          while (< at (length text))
+          collect (cons at (+ at 80)))))
+
+(defun deep-functions-text (count depth)
+  "Python text of COUNT functions, each returning a name DEPTH deep."
+  (with-output-to-string (s)
+    (dotimes (i count)
+      (format s "def f~d():~%    return a" i)
+      (dotimes (j depth) (write-string ".a" s))
+      (terpri s))))
+
+(defun coloured-at-p (colours at)
+  "True when one of COLOURS, the lists of the parts, begins at octet AT."
+  (some (lambda (part) (find at part :key #'first)) colours))
+
+(define-test (syntax own-deep-colours-from-the-background)
+  ;; a file's own code nested deep, its matches missing the editor's short
+  ;; time: its colours are worked out in the background once, shown, and kept
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 3000) 'python)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001))
+           (multiple-value-bind (colours jobs)
+               (colouring-jobs-counted
+                (lambda () (colours-until-final (lambda () (colours-as-the-editor buffer syntax 'python)))))
+             (is = 1 jobs "colouring jobs")
+             (true (coloured-at-p colours (search "return y" (tuatara.buffer:buffer-string buffer)))
+                   "the code coloured")
+             (multiple-value-bind (again jobs-again)
+                 (colouring-jobs-counted
+                  (lambda () (multiple-value-list (colours-as-the-editor buffer syntax 'python))))
+               (false (second again) "final")
+               (is = 0 jobs-again "work asked again"))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax ordinary-file-coloured-at-once)
+  ;; ordinary code on the editor's thread: coloured whole in its first frame,
+  ;; as off it, with no work in the background
+  (let ((text (with-output-to-string (s)
+                (dotimes (i 100)
+                  (format s "def f~d(x, y):~%    total = x + y * ~d  # sum~%    return total~%" i i)))))
+    (multiple-value-bind (buffer syntax) (buffer-parsed-as text 'python)
+      (multiple-value-bind (other other-syntax) (buffer-parsed-as text 'python)
+        (unwind-protect
+             (let* ((language (language-named 'python))
+                    (query (tuatara.defaults::language-compiled-query language :colouring))
+                    (whole (list (cons 0 (length text))))
+                    (full (multiple-value-bind (injections locals)
+                              (tuatara.defaults::language-highlighting
+                               language :rich 3 (tuatara.defaults::language-compiled-query language :injection)
+                               (tuatara.defaults::language-compiled-query language :locals))
+                            (tuatara.syntax:syntax-highlights other-syntax query
+                                                              (tuatara.defaults::query-faces query :rich 3)
+                                                              whole injections locals))))
+               (multiple-value-bind (colours jobs)
+                   (colouring-jobs-counted
+                  (lambda () (multiple-value-list (colours-as-the-editor buffer syntax 'python))))
+                 (is = 0 jobs "colouring jobs")
+                 (false (second colours) "final")
+                 (true full)
+                 (is equal full (first colours))))
+          (tuatara.buffer:kill-buffer buffer)
+          (tuatara.buffer:kill-buffer other))))))
+
+(define-test (syntax own-hostile-colours-wait-short)
+  ;; a frame of eight parts, each a line of a file's own code holding a name
+  ;; 5,000 deep, whose matches take far longer than the editor's short time:
+  ;; the editor's thread asks for them once in the frame, the rest worked out
+  ;; in the background
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-rows-text 8 5000) 'python)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.03))
+           (multiple-value-bind (colours requests waited)
+               (matches-asked (lambda () (colours-as-the-editor buffer syntax 'python (row-parts buffer))))
+             (declare (ignore colours))
+             (is = 1 requests "requests for matches")
+             (true (< waited 1) "~,3f s waiting for matches" waited))
+           (background-done buffer))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax own-budget-holds-failed-stretches)
+  ;; the work in the background failing for every stretch: once it has failed
+  ;; too often, a frame asks for the own matches once in all, not once a
+  ;; part, and no more work is started for them
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-rows-text 8 5000) 'python)
+    (let ((here sb-thread:*current-thread*))
+      (sb-int:encapsulate 'tuatara.syntax::own-colours 'failing
+                          (lambda (function &rest arguments)
+                            (unless (eq sb-thread:*current-thread* here)
+                              (error "a failure made by the test"))
+                            (apply function arguments)))
+      (unwind-protect
+           (let ((tuatara.syntax::*quick-matches-time* 0.03)
+                 (parts (row-parts buffer)))
+             (dotimes (i 4)
+               (colours-as-the-editor buffer syntax 'python parts)
+               (background-done buffer)
+               (sleep 0.05))
+             (multiple-value-bind (result jobs)
+                 (colouring-jobs-counted
+                  (lambda ()
+                    (multiple-value-list
+                     (matches-asked (lambda () (colours-as-the-editor buffer syntax 'python parts))))))
+               (is = 1 (second result) "requests for matches")
+               (is = 0 jobs "colouring jobs")))
+        (sb-int:unencapsulate 'tuatara.syntax::own-colours 'failing)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (syntax own-stretches-in-view-final)
+  ;; twelve rows of deep code in view, each in a stretch of its own: once
+  ;; their colours are worked out in the background, frames show them all
+  ;; and start no more work
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (deep-rows-text 12 3000 (+ 1024 tuatara.syntax::*later-colours-stretch*)) 'python)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001)
+               (parts (row-parts buffer)))
+           (true (= 12 (length parts)))
+           (colours-until-final (lambda () (colours-as-the-editor buffer syntax 'python parts)))
+           (multiple-value-bind (frames jobs)
+               (colouring-jobs-counted
+                (lambda ()
+                  (loop repeat 3
+                        collect (multiple-value-list (colours-as-the-editor buffer syntax 'python parts))
+                        do (sleep 0.05))))
+             (is = 0 jobs "colouring jobs once final")
+             (false (some #'second frames) "final")
+             (is = 12 (length (first (first frames))) "rows coloured")
+             (false (tuatara.syntax::injections-kept-next (tuatara.buffer:buffer-local buffer :injections-kept))
+                    "work waiting")))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax long-part-coloured-stretch-by-stretch)
+  ;; a part of 300 KB of a file's own deep code, its matches missing the
+  ;; editor's short time: it is coloured to its end, stretch by stretch, and
+  ;; once final no more work is started
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-functions-text 50 3000) 'python)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001)
+               (last (search "def f49" (tuatara.buffer:buffer-string buffer))))
+           (true (> last (* 4 4 tuatara.syntax::*later-colours-stretch*)))
+           (true (coloured-at-p (colours-until-final (lambda () (colours-as-the-editor buffer syntax 'python))) last)
+                 "the last function coloured")
+           (multiple-value-bind (again jobs)
+               (colouring-jobs-counted
+                  (lambda () (multiple-value-list (colours-as-the-editor buffer syntax 'python))))
+             (false (second again) "final")
+             (is = 0 jobs "colouring jobs once final")))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax long-block-coloured-stretch-by-stretch)
+  ;; the same for a Python block of a Markdown file longer than a stretch:
+  ;; its text in another language is coloured to its end
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (format nil "# Notes~%~%```python~%~a```~%" (deep-functions-text 24 3000)) 'markdown)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001)
+               (last (search "def f23" (tuatara.buffer:buffer-string buffer))))
+           (true (> last (* 4 tuatara.syntax::*later-colours-stretch*)))
+           (true (coloured-at-p (colours-until-final (lambda () (colours-as-the-editor buffer syntax 'markdown))) last)
+                 "the last function coloured"))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(defun across-stretches-part (text)
+  "A part of TEXT shorter than a stretch of four *LATER-COLOURS-STRETCH* that
+crosses a multiple of it, ending just past a function's \"def\" that the
+stretch of its start does not hold: the part and where that \"def\" is."
+  (let ((piece (* 4 tuatara.syntax::*later-colours-stretch*))
+        (unit tuatara.syntax::*later-colours-stretch*))
+    (loop for at = (search "def" text :start2 piece) then (search "def" text :start2 (1+ at))
+          while at
+          do (let ((start (+ (- at piece) 60)))
+               (when (<= (+ (* unit (floor start unit)) piece) at)
+                 (return (values (cons start (+ at 50)) at)))))))
+
+(define-test (syntax own-part-across-stretches-coloured)
+  ;; a part of a file's own deep code shorter than a stretch but crossing the
+  ;; end of the one its start lies in: it is coloured past that end too
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-functions-text 24 3000) 'python)
+    (unwind-protect
+         (multiple-value-bind (part at) (across-stretches-part (tuatara.buffer:buffer-string buffer))
+           (true part)
+           (let ((tuatara.syntax::*quick-matches-time* 0.001))
+             (true (coloured-at-p (colours-until-final
+                                   (lambda () (colours-as-the-editor buffer syntax 'python (list part))))
+                                  at)
+                   "the function past the stretch coloured")))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax block-part-across-stretches-coloured)
+  ;; the same for a Python block of a Markdown file
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (format nil "# Notes~%~%```python~%~a```~%" (deep-functions-text 24 3000)) 'markdown)
+    (unwind-protect
+         (multiple-value-bind (part at) (across-stretches-part (tuatara.buffer:buffer-string buffer))
+           (true part)
+           (let ((tuatara.syntax::*quick-matches-time* 0.001))
+             (true (coloured-at-p (colours-until-final
+                                   (lambda () (colours-as-the-editor buffer syntax 'markdown (list part))))
+                                  at)
+                   "the function past the stretch coloured")))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax later-work-capped-newest-first)
+  ;; work gathered for the background while other work runs: the newest few
+  ;; are kept, the newest first
+  (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*capped*") :text "x"))
+         (kept (tuatara.syntax::make-injections-kept buffer))
+         (rope (tuatara.buffer:buffer-text buffer)))
+    (unwind-protect
+         (progn
+           (setf (tuatara.syntax::injections-kept-generation kept) 1)
+           (dotimes (i 40)
+             (tuatara.syntax::ask-later kept nil rope
+                                        (list (tuatara.syntax::make-layer-work :key (list :own i))
+                                              #'identity i (1+ i))))
+           (let ((items (tuatara.syntax::injected-parse-items (tuatara.syntax::injections-kept-next kept))))
+             (is = tuatara.syntax::*later-items-most* (length items))
+             (is = 39 (third (first items)) "the newest first")))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax stale-work-stops-between-stretches)
+  ;; the text edited while stretches of its own colours are worked out in
+  ;; one job: the job stops after the stretch under way
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (deep-rows-text 4 3000 (+ 1024 tuatara.syntax::*later-colours-stretch*)) 'python)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001)
+               (parts (row-parts buffer))
+               (old (tuatara.syntax::syntax-rope syntax)))
+           (with-own-colours-held (nil)
+             ;; the first stretch in a job of its own, the other three waiting for it
+             (colours-as-the-editor buffer syntax 'python parts)
+             (setf *own-colours-held* nil)
+             (background-done buffer)
+             (setf *own-colours-held* (list sb-thread:*current-thread*))
+             ;; the rest started together, held at the first
+             (let ((before (count old *own-colours-elsewhere*))
+                   (deadline (tuatara.runtime:deadline-in 10)))
+               (colours-as-the-editor buffer syntax 'python parts)
+               (loop while (and (= before (count old *own-colours-elsewhere*))
+                                (not (tuatara.runtime:deadline-passed-p deadline)))
+                     do (sleep 0.01)))
+             (let ((job (own-colours-job buffer))
+                   (under-way (count old *own-colours-elsewhere*)))
+               (true job "the colours worked out in the background")
+               (true (>= (count-if #'rest (tuatara.syntax::injected-parse-items job)) 2) "stretches in the job")
+               (tuatara.buffer:buffer-insert buffer 0 (format nil "# changed~%"))
+               (parse-done syntax)
+               (colours-as-the-editor buffer syntax 'python (list (first parts)))
+               (setf *own-colours-held* nil)
+               (background-done buffer)
+               (is = under-way (count old *own-colours-elsewhere*) "stretches of the text as it was worked on"))))
+      (background-done buffer)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax locals-found-in-the-background)
+  ;; where local names begin is asked once on the editor's thread for a part
+  ;; whose matches miss its time; the work in the background finds it itself
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 3000) 'python)
+    (let ((here sb-thread:*current-thread*) (asked 0))
+      (sb-int:encapsulate 'tuatara.syntax::call-send 'ancestry
+                          (lambda (function call &rest arguments)
+                            (when (and (eq sb-thread:*current-thread* here)
+                                       (= (sb-sys:sap-ref-32 (tuatara.syntax::call-out call) 8)
+                                          tuatara.syntax::+op-ancestry+))
+                              (incf asked))
+                            (apply function call arguments)))
+      (unwind-protect
+           (let ((tuatara.syntax::*quick-matches-time* 0.001))
+             (colours-as-the-editor buffer syntax 'python)
+             (true (own-colours-job buffer) "the colours worked out in the background")
+             (is = 1 asked "ancestry asked on the editor's thread")
+             (background-done buffer))
+        (sb-int:unencapsulate 'tuatara.syntax::call-send 'ancestry)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(defun slice-as-the-editor (buffer syntax start end)
+  "The colours of BUFFER's text from octet START below END, its SYNTAX's, by
+Python's rules, from a slice of it worked out as the editor's thread does;
+true as a second value while work on them is under way in the background."
+  (let* ((language (language-named 'python))
+         (query (tuatara.defaults::language-compiled-query language :colouring))
+         (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only))))
+    (values (tuatara.syntax::slice-highlights syntax query (tuatara.defaults::query-faces query :rich 3) start end
+                                              (tuatara.defaults::language-highlighting
+                                               language :rich 3
+                                               (tuatara.defaults::language-compiled-query language :injection)
+                                               nil))
+            (let ((kept (tuatara.buffer:buffer-local buffer :injections-kept)))
+              (and kept (tuatara.syntax::injections-kept-job kept) t)))))
+
+(define-test (syntax slice-parts-asked-when-budget-spent)
+  ;; slices of eight lines of deep code in one frame: once the first spends
+  ;; the frame's own time, the others are asked for in the background too,
+  ;; each slice parsed once, there, not left plain
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-rows-text 8 5000) 'python)
+    (let ((grammar (tuatara.syntax:syntax-grammar syntax)) (here sb-thread:*current-thread*) (parsed-here 0))
+      (sb-int:encapsulate 'tuatara.syntax::parse-ranges 'counted
+                          (lambda (function parsed &rest arguments)
+                            (when (and (eq parsed grammar) (eq sb-thread:*current-thread* here)) (incf parsed-here))
+                            (apply function parsed arguments)))
+      (unwind-protect
+           (let ((tuatara.syntax::*quick-matches-time* 0.03)
+                 (kept nil))
+             (with-own-colours-held (nil)
+               (tuatara.syntax:with-quick-budget
+                 (dolist (part (row-parts buffer))
+                   (slice-as-the-editor buffer syntax (car part) (cdr part))))
+               (setf kept (tuatara.buffer:buffer-local buffer :injections-kept))
+               (is = 8 (count-if (lambda (part)
+                                   (tuatara.syntax::own-pending-p kept (tuatara.syntax::injections-kept-own-key kept)
+                                                                  (car part) (cdr part)))
+                                 (row-parts buffer))
+                   "slices asked for in the background")
+               (is = 1 parsed-here "slices parsed on the editor's thread"))
+             (background-done buffer))
+        (sb-int:unencapsulate 'tuatara.syntax::parse-ranges 'counted)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (syntax scrolled-away-work-skipped)
+  ;; rows scrolled out of view while the work on their own colours waits:
+  ;; it is skipped, and the rows in view are worked on instead
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (deep-rows-text 8 3000 (+ 1024 tuatara.syntax::*later-colours-stretch*)) 'python)
+    (unwind-protect
+         (let* ((tuatara.syntax::*quick-matches-time* 0.001)
+                (parts (row-parts buffer))
+                (unit tuatara.syntax::*later-colours-stretch*)
+                (away (loop for (start) in (subseq parts 1 4) collect (* unit (floor start unit)))))
+           (with-own-colours-held (nil)
+             ;; the first row worked on, held; the next three wait
+             (colours-as-the-editor buffer syntax 'python (subseq parts 0 4))
+             ;; scrolled to the last four, three frames
+             (loop repeat 3 do (colours-as-the-editor buffer syntax 'python (subseq parts 4)))
+             (setf *own-colours-held* nil)
+             (colours-until-final (lambda () (colours-as-the-editor buffer syntax 'python (subseq parts 4))))
+             (is = 0 (count-if (lambda (start) (member start away)) *own-colours-starts*)
+                 "rows scrolled away worked on")
+             (true (>= (count-if-not (lambda (start) (member start away)) *own-colours-starts*) 4)
+                   "rows in view worked on")))
+      (background-done buffer)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax frame-number-moves-with-frames)
+  ;; colours asked outside a frame drawn, as describe-char asks them, take
+  ;; the number of the latest frame: only drawing one gives a new number
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 30) 'python)
+    (unwind-protect
+         (let ((before (car tuatara.syntax::**own-frames**)))
+           (slice-as-the-editor buffer syntax 0 40)
+           (is = before (car tuatara.syntax::**own-frames**) "without a frame")
+           (colours-as-the-editor buffer syntax 'python)
+           (is = (1+ before) (car tuatara.syntax::**own-frames**) "with one"))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax own-colours-before-failures)
+  ;; a failure counted for a short stretch does not hide colours kept for a
+  ;; wider one holding the same part
+  (let ((kept (tuatara.syntax::make-injections-kept nil))
+        (colours (tuatara.syntax::make-kept-layer nil nil nil 1 nil nil nil (list (list 120 130 :keyword)))))
+    (setf (tuatara.syntax::injections-kept-own kept)
+          (list (list 100 200 1 0 0) (list 0 16384 colours 0 1)))
+    (is eq colours (third (tuatara.syntax::own-entry kept 120 150 nil)))))
+
+(define-test (syntax honest-row-among-hostile-coloured)
+  ;; an honest row between rows of deep code, the frame's own time spent on
+  ;; the first: it is coloured in the end, as they are
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (let ((deep (deep-rows-text 1 3000 (+ 1024 tuatara.syntax::*later-colours-stretch*))))
+                          (with-output-to-string (s)
+                            (write-string deep s)
+                            (format s "def honest(x):~%    return x + 1~%")
+                            (loop repeat 1700 do (format s "# padding~%"))
+                            (write-string deep s)))
+                        'python)
+    (unwind-protect
+         (let* ((tuatara.syntax::*quick-matches-time* 0.001)
+                (text (tuatara.buffer:buffer-string buffer))
+                (honest (search "def honest" text))
+                (parts (list (cons 0 80) (cons honest (+ honest 40))
+                             (let ((last (search "x = a" text :from-end t))) (cons last (+ last 80))))))
+           (true (coloured-at-p (colours-until-final (lambda () (colours-as-the-editor buffer syntax 'python parts)))
+                                honest)
+                 "the honest row coloured"))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax slice-deep-colours-from-the-background)
+  ;; a slice of a file's own code nested deep, as a file too large to parse
+  ;; whole is coloured, its matches missing the editor's short time: its
+  ;; colours are worked out in the background from the slice parsed once
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 3000) 'python)
+    (let ((grammar (tuatara.syntax:syntax-grammar syntax)) (parses 0))
+      (sb-int:encapsulate 'tuatara.syntax::parse-ranges 'counted
+                          (lambda (function parsed &rest arguments)
+                            (when (eq parsed grammar) (incf parses))
+                            (apply function parsed arguments)))
+      (unwind-protect
+           (let ((tuatara.syntax::*quick-matches-time* 0.001)
+                 (end (tuatara.text:rope-octet-length (tuatara.buffer:buffer-text buffer))))
+             (multiple-value-bind (colours jobs)
+                 (colouring-jobs-counted
+                  (lambda () (colours-until-final (lambda () (slice-as-the-editor buffer syntax 0 end)))))
+               (is = 1 jobs "colouring jobs")
+               (is = 1 parses "slices parsed")
+               (true (coloured-at-p (list colours) (search "return y" (tuatara.buffer:buffer-string buffer)))
+                     "the code coloured")))
+        (sb-int:unencapsulate 'tuatara.syntax::parse-ranges 'counted)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (syntax slice-hostile-colours-wait-short)
+  ;; slices of eight lines of a file's own code, each a name 5,000 deep, in
+  ;; one frame: the editor's thread asks for their matches once in all
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-rows-text 8 5000) 'python)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.03))
+           (multiple-value-bind (colours requests waited)
+               (matches-asked (lambda ()
+                                (tuatara.syntax:with-quick-budget
+                                  (dolist (part (row-parts buffer))
+                                    (slice-as-the-editor buffer syntax (car part) (cdr part))))))
+             (declare (ignore colours))
+             (is = 1 requests "requests for matches")
+             (true (< waited 1) "~,3f s waiting for matches" waited))
+           (background-done buffer))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax own-colours-dropped-after-edit)
+  ;; the text edited while its own colours are worked out in the background:
+  ;; what that work found is not kept for the text as it is now, and the copy
+  ;; of the tree it was given is let go
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 3000) 'python)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001))
+           (with-own-colours-held (nil)
+             (colours-as-the-editor buffer syntax 'python)
+             (let ((job (own-colours-job buffer))
+                   (kept (tuatara.buffer:buffer-local buffer :injections-kept)))
+               (true job "the colours worked out in the background")
+               (tuatara.buffer:buffer-insert buffer 0 (format nil "# changed~%"))
+               (parse-done syntax)
+               (setf *own-colours-held* nil)
+               (let ((deadline (tuatara.runtime:deadline-in 30)))
+                 (loop until (or (null job) (tuatara.syntax::injected-parse-finished job)
+                                 (tuatara.runtime:deadline-passed-p deadline))
+                       do (sleep 0.01)))
+               (false (tuatara.syntax::take-in-injected-parse kept (tuatara.syntax:syntax-generation syntax))
+                      "the work kept for the text changed")
+               (false (tuatara.syntax::injections-kept-own kept) "colours kept")
+               (true (every (lambda (item) (or (null (fifth item)) (tuatara.syntax::tree-released (fifth item))))
+                            (tuatara.syntax::injected-parse-items job))
+                     "copies of the tree let go"))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax own-colours-dropped-when-killed)
+  ;; the buffer killed while its own colours are worked out in the
+  ;; background: the work ends and nothing of it is kept or woken for
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 3000) 'python)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001))
+           (with-own-colours-held (buffer)
+             (colours-as-the-editor buffer syntax 'python)
+             (let ((job (own-colours-job buffer))
+                   (kept (tuatara.buffer:buffer-local buffer :injections-kept)))
+               (true job "the colours worked out in the background")
+               (when job
+                 (tuatara.buffer:kill-buffer buffer)
+                 (let ((thread (tuatara.syntax::injected-parse-thread job)))
+                   (true (tuatara.runtime:join-within thread) "the work ended"))
+                 (false (tuatara.syntax::injections-kept-job kept) "work held")
+                 (false (tuatara.buffer:buffer-local buffer :injections-kept) "kept for the buffer")
+                 (false (tuatara.syntax::injections-kept-own kept) "colours kept")))))
+      (when (tuatara.buffer:live-buffer-p buffer)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (syntax trees-in-use-kept-while-colouring)
+  ;; the trees of texts in other languages are not let go while the colours of
+  ;; a text are worked out, however few are kept: Rust in a doc comment's code
+  ;; block, parsed as the comment is coloured
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (format nil "/// Adds.~%///~%/// ```~%/// let total = add(1, 2);~%/// ```~%~
+                                     fn add(a: u8, b: u8) -> u8 { a + b }~%")
+                        'rust)
+    (let ((inside 0) (freed-inside 0))
+      (sb-int:encapsulate 'tuatara.syntax::layers-highlights 'inside
+                          (lambda (function &rest arguments)
+                            (incf inside)
+                            (unwind-protect (apply function arguments) (decf inside))))
+      (sb-int:encapsulate 'tuatara.syntax:free-tree 'counted
+                          (lambda (function tree)
+                            (when (plusp inside) (incf freed-inside))
+                            (funcall function tree)))
+      (unwind-protect
+           (let ((tuatara.syntax:*syntax-wait* 30)
+                 (tuatara.syntax::*injected-trees-kept* 0))
+             (true (colours-as-the-editor buffer syntax 'rust))
+             (is = 0 freed-inside "trees let go while in use"))
+        (sb-int:unencapsulate 'tuatara.syntax::layers-highlights 'inside)
+        (sb-int:unencapsulate 'tuatara.syntax:free-tree 'counted)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(defun colouring-jobs-counted (function)
+  "Call FUNCTION, and count the work started in the background that works out
+colours of texts in other languages: FUNCTION's value and the count."
+  (let ((jobs 0))
+    (sb-int:encapsulate 'tuatara.syntax::start-injected-parse 'counted
+                        (lambda (start kept job)
+                          (let ((colours (some #'rest (tuatara.syntax::injected-parse-items job)))
+                                (started (funcall start kept job)))
+                            (when (and started colours) (incf jobs))
+                            started)))
+    (unwind-protect (values (funcall function) jobs)
+      (sb-int:unencapsulate 'tuatara.syntax::start-injected-parse 'counted))))
+
+(define-test (syntax short-deep-block-coloured-once)
+  ;; a Markdown file whose Python block, short and wholly in view, holds a
+  ;; name 5,000 deep: its colours are worked out in the background once,
+  ;; found again, and shown; the work is not asked again and again
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (with-output-to-string (s)
+                          (format s "# Notes~%~%```python~%def f(x):~%    y = a")
+                          (dotimes (i 5000) (write-string ".a" s))
+                          (format s "~%    return y~%```~%~%The end.~%"))
+                        'markdown)
+    (unwind-protect
+         (let ((tuatara.syntax::*quick-matches-time* 0.001))
+           (multiple-value-bind (colours jobs)
+               (colouring-jobs-counted
+                (lambda ()
+                  (let ((deadline (tuatara.runtime:deadline-in 30)))
+                    (loop for (colours pending) = (multiple-value-list (colours-as-the-editor buffer syntax 'markdown))
+                          while (and pending (not (tuatara.runtime:deadline-passed-p deadline)))
+                          do (sleep 0.02)
+                          finally (return colours)))))
+             (is = 1 jobs "colouring jobs")
+             ;; the deep line's colours, from the background
+             (let ((line (search "y = a" (tuatara.buffer:buffer-string buffer))))
+               (true (find-if (lambda (range) (<= line (first range) (+ line 10))) (first colours))
+                     "the deep line coloured"))
+             (multiple-value-bind (again pending) (colours-as-the-editor buffer syntax 'markdown)
+               (declare (ignore again))
+               (false pending "final"))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax colours-stretch-bounded)
+  ;; the stretch of a text whose colours are worked out in the background is
+  ;; at most four times *LATER-COLOURS-STRETCH* long, however long the part
+  (let ((size tuatara.syntax::*later-colours-stretch*))
+    (multiple-value-bind (from to) (tuatara.syntax::colours-stretch (list (cons 0 (* 100 size))) 100 (* 50 size))
+      (is = 0 from)
+      (is = (* 4 size) to))))
+
+(define-test (syntax released-tree-never-copied)
+  ;; a tree let go is not copied, its number perhaps another tree's by then;
+  ;; work gathered on trees let go is let go with them
+  (multiple-value-bind (tree rope parser) (parse-string "python" (format nil "x = 1~%"))
+    (declare (ignore rope))
+    (true tree)
+    (tuatara.syntax:free-tree tree)
+    (false (tuatara.syntax:copy-tree-pointer tree))
+    (release-parse tree parser))
+  (let ((kept (tuatara.syntax::make-injections-kept nil)))
+    (setf (tuatara.syntax::injections-kept-next kept) (tuatara.syntax::make-injected-parse 0 nil nil nil))
+    (tuatara.syntax::forget-injected-trees kept)
+    (false (tuatara.syntax::injections-kept-next kept))))
+
+(define-test (syntax indent-refused-without-an-answer)
+  ;; the program parsing not answering at all: indenting is refused and
+  ;; nothing changes, as when the matches are given up
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (format nil "def f(x):~%    if x:~%        return 1~%") 'python)
+    (unwind-protect
+         (let ((rope (tuatara.buffer:buffer-text buffer)))
+           ;; the rules compiled while the program answers
+           (true (tuatara.defaults::language-compiled-query (language-named 'python) :indent))
+           (sb-int:encapsulate 'tuatara.syntax::take-call 'none (constantly nil))
+           (unwind-protect
+                (is eq :refused (handler-case (tuatara.defaults::tree-indent-lines
+                                               rope syntax (language-named 'python) 0
+                                               (tuatara.text:rope-octet-length rope))
+                                  (tuatara.syntax:matches-given-up () :refused)))
+             (sb-int:unencapsulate 'tuatara.syntax::take-call 'none)))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax quick-time-held-for-a-frame)
+  ;; sixty parts of one frame, each a row of a long line of a Python block in
+  ;; a Markdown file, each line a name 2,000 deep: their matches on the
+  ;; editor's thread share one short time, not one each, and the nodes
+  ;; holding the block are asked for once, not for each part
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (with-output-to-string (s)
+                          (format s "```python~%")
+                          (dotimes (i 60)
+                            (write-string "x = a" s)
+                            (dotimes (j 2000) (write-string ".a" s))
+                            (terpri s))
+                          (format s "```~%"))
+                        'markdown)
+    (let* ((language (language-named 'markdown))
+           (query (tuatara.defaults::language-compiled-query language :colouring))
+           (text (tuatara.buffer:buffer-string buffer))
+           (parts (loop for at = (1+ (position #\Newline text)) then (1+ (position #\Newline text :start at))
+                        while (< at (- (length text) 4))
+                        collect (cons at (+ at 80))))
+           (here sb-thread:*current-thread*)
+           (spent 0) (most 0))
+      (true (= 60 (length parts)))
+      (sb-int:encapsulate 'tuatara.syntax::call-send 'timed
+                          (lambda (function call &rest arguments)
+                            (let ((op (sb-sys:sap-ref-32 (tuatara.syntax::call-out call) 8))
+                                  (began (get-internal-real-time)))
+                              (multiple-value-prog1 (apply function call arguments)
+                                (when (and (eq sb-thread:*current-thread* here)
+                                           (member op (list tuatara.syntax::+op-matches+
+                                                            tuatara.syntax::+op-parse-ranges+
+                                                            tuatara.syntax::+op-children-many+)))
+                                  (incf spent (tuatara.runtime:seconds-since began)))))))
+      (unwind-protect
+           (multiple-value-bind (injections locals)
+               (tuatara.defaults::language-highlighting language :rich 3
+                                                        (tuatara.defaults::language-compiled-query language :injection)
+                                                        (tuatara.defaults::language-compiled-query language :locals))
+             (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p
+                                                                (this-thread-only)))
+                   (tuatara.syntax::*quick-matches-time* 0.03))
+               ;; frames drawn while the blocks are parsed and coloured in the background
+               (loop repeat 10
+                     do (setf spent 0)
+                        (tuatara.syntax:with-quick-budget
+                          (tuatara.syntax:syntax-highlights syntax query (tuatara.defaults::query-faces query :rich 3)
+                                                            parts injections locals))
+                        (setf most (max most spent))
+                        (sleep 0.05)))
+             (true (< most 0.3) "~,3f s of matches in one frame" most))
+        (sb-int:unencapsulate 'tuatara.syntax::call-send 'timed)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (syntax no-thread-no-work-held)
+  ;; work in the background for which no thread can be had: nothing is held
+  ;; as under way, so that later work starts, and it is said in the debug log
+  (let ((kept (tuatara.syntax::make-injections-kept (tuatara.buffer:make-buffer
+                                                      (tuatara.buffer:unique-buffer-name "*no-thread*") :text "x")))
+        (job (tuatara.syntax::make-injected-parse 0 nil (tuatara.text:make-rope "") nil))
+        (said 0)
+        (debug tuatara.runtime::*debug-on*))
+    (setf (tuatara.syntax::injected-parse-items job)
+          (list (list (tuatara.syntax::make-layer-work :key (list "python" '((0 . 0)))))))
+    (setf tuatara.runtime::*debug-on* t)
+    (sb-int:encapsulate 'tuatara.runtime::queue-debug-report 'counted
+                        (lambda (function topic &rest arguments)
+                          (declare (ignore function arguments))
+                          (when (eq topic :job) (incf said))))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.runtime:make-guarded-thread
+                                    (lambda (&rest arguments)
+                                      (declare (ignore arguments))
+                                      (error "no thread to be had, made by the test"))))
+           (false (tuatara.syntax::start-injected-parse kept job))
+           (false (tuatara.syntax::injections-kept-job kept))
+           (is = 1 said))
+      (sb-int:unencapsulate 'tuatara.runtime::queue-debug-report 'counted)
+      (setf tuatara.runtime::*debug-on* debug)
+      (tuatara.buffer:kill-buffer (tuatara.syntax::injections-kept-buffer kept)))))
+
+(define-test (syntax slice-texts-parsed-in-the-background)
+  ;; the comments of a slice of a Lisp text, coloured on the editor's thread
+  ;; as a text too large to parse whole is: read as text in another language,
+  ;; they are parsed in the background, never on the editor's thread
+  (multiple-value-bind (buffer syntax)
+      (buffer-parsed-as (format nil "~{(defun f~d (x) x) ; note ~:*~d~%~}" (loop for i below 20 collect i)) 'lisp)
+    (let* ((language (language-named 'lisp))
+           (query (tuatara.defaults::language-compiled-query language :colouring))
+           (grammar (tuatara.syntax:syntax-grammar syntax))
+           (here sb-thread:*current-thread*)
+           (here-parsed 0) (elsewhere-parsed 0))
+      (sb-int:encapsulate 'tuatara.syntax::parse-texts 'counted
+                          (lambda (function rope parses &rest more)
+                            (when (some (lambda (parse)
+                                          (and (null (tuatara.syntax::text-parse-tree parse))
+                                               (not (eq grammar (tuatara.syntax::text-parse-grammar parse)))))
+                                        parses)
+                              (if (eq sb-thread:*current-thread* here) (incf here-parsed) (incf elsewhere-parsed)))
+                            (apply function rope parses more)))
+      (unwind-protect
+           (multiple-value-bind (injections locals)
+               (tuatara.defaults::language-highlighting language :rich 3
+                                                        (tuatara.defaults::language-compiled-query language :injection)
+                                                        (tuatara.defaults::language-compiled-query language :locals))
+             (declare (ignore locals))
+             (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p
+                                                                (this-thread-only))))
+               (loop repeat 20
+                     do (tuatara.syntax::slice-highlights syntax query (tuatara.defaults::query-faces query :rich 3)
+                                                          0 200 injections)
+                        (sleep 0.05)))
+             (is = 0 here-parsed "texts parsed on the editor's thread")
+             (true (plusp elsewhere-parsed) "texts parsed in the background"))
+        (sb-int:unencapsulate 'tuatara.syntax::parse-texts 'counted)
+        (tuatara.buffer:kill-buffer buffer)))))
+
 (define-test (syntax inner-text-not-parsed-coloured-later)
   ;; Rust code in a doc comment's code block, its parse given up once (too
   ;; slow): the doc comment's colours are not kept without it, so that the
@@ -592,11 +1507,12 @@
         (buffer nil) (failing t))
     (sb-int:encapsulate 'tuatara.syntax::parse-texts 'slow
                         (lambda (function rope parses then &rest more)
-                          ;; the parse of Rust inside the comment, given up the first time the
-                          ;; colours of the parsed text are worked out
-                          (if (and failing tuatara.syntax::*injected-colours* (some (lambda (parse)
-                                                   (string= "rust" (tuatara.syntax:grammar-name
-                                                                    (tuatara.syntax::text-parse-grammar parse))))
+                          ;; the parse of Rust inside the comment, given up the first time it is
+                          ;; parsed, in the background or not
+                          (if (and failing (some (lambda (parse)
+                                                   (and (null (tuatara.syntax::text-parse-tree parse))
+                                                        (string= "rust" (tuatara.syntax:grammar-name
+                                                                         (tuatara.syntax::text-parse-grammar parse)))))
                                                  parses))
                               (progn (setf failing nil)
                                      (funcall then (mapcar (lambda (parse) (declare (ignore parse)) (list nil :slow)) parses)))
@@ -1092,3 +2008,17 @@
       (let ((tuatara.syntax:*grammar-directories* (list grammars)))
         (true (tuatara.syntax::own-grammar-p "made-up"))
         (false (tuatara.syntax::own-grammar-p "other"))))))
+
+(define-test (syntax later-colours-take-in-only-a-function)
+  ;; a colour work's second value is taken in only when it is a function to call on the editor's thread
+  (let ((layer (tuatara.syntax::make-layer-work :name "python" :ranges (list (cons 0 3)) :key (list "python" 0)))
+        (rope (tuatara.text:make-rope "abc")))
+    (flet ((then-of (second)
+             (nth-value 1 (tuatara.syntax::later-colours
+                           rope (list layer (lambda (rope start end tree)
+                                              (declare (ignore rope start end tree))
+                                              (values '() second))
+                                      0 3 nil)))))
+      (false (then-of 42))
+      (false (then-of nil))
+      (true (functionp (then-of (lambda () nil)))))))

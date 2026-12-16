@@ -424,12 +424,7 @@ is."
                       :touching selected)
                      (if selected "the cursors' selections" "the cursors' lines"))))
           ((and (rectangle-live-p b) (large-rectangle-p b))
-           (let ((top (tuatara.buffer:buffer-line-start b (min (point) (tuatara.buffer:buffer-mark b))))
-                 (bottom (tuatara.buffer:buffer-line-start b (max (point) (tuatara.buffer:buffer-mark b)))))
-             (multiple-value-bind (left right) (rectangle-columns b)
-               (values (make-block-scope top (next-line-start b bottom) left right wide (buffer-crlf-p b)
-                                         (tuatara.display:tab-width-of b))
-                       (if wide "the block's rows" "the block")))))
+           (values (region-block-scope b wide) (if wide "the block's rows" "the block")))
           ((rectangle-live-p b)
            (values (mapcar (lambda (row)
                              (if wide
@@ -889,9 +884,13 @@ The looking is cut short when it takes longer than a moment, saying so."
     (multiple-value-bind (targets stretches words ends) (jump-targets b)
       (let ((regexp (multiple-value-call #'split-regexp
                       (unwind-protect
-                           (read-pattern "jump to" :escapes t
-                                                   :count (lambda (text regex)
-                                                            (scope-count counter b stretches text regex)))
+                           ;; a large rectangle's block, whose rows are not gathered, shown as split shows it
+                           (with-asked-scope (b (if (and (null stretches) (block-scope-p (cdr (first targets))))
+                                                    (cdr (first targets))
+                                                    stretches))
+                             (read-pattern "jump to" :escapes t
+                                                     :count (lambda (text regex)
+                                                              (scope-count counter b stretches text regex))))
                         (tuatara.runtime:stop-background-work (pattern-count-job counter)))))
             (count (or (prefix-count) 1)))
         (cond
@@ -1004,10 +1003,12 @@ further on, as BEGIN[\\s\\S]*?END around a large block, can be missed;
     (multiple-value-bind (scope words) (split-ranges)
       (let ((regexp (multiple-value-call #'split-regexp
                       (unwind-protect
-                           (read-pattern "split on" :escapes t
-                                                    :count (lambda (text regex)
-                                                             (scope-count counter b (if (block-scope-p scope) '() scope)
-                                                                          text regex)))
+                           (with-asked-scope (b scope)
+                             (read-pattern "split on" :escapes t
+                                                      :count (lambda (text regex)
+                                                               (scope-count counter b
+                                                                            (if (block-scope-p scope) '() scope)
+                                                                            text regex))))
                         (tuatara.runtime:stop-background-work (pattern-count-job counter))))))
         (cond
           ((zerop (length regexp)) (message "Nothing to split on"))

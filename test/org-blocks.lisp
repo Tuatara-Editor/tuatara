@@ -426,6 +426,17 @@
       ;; a note that links to none of them misses them all with Tuatara's name; none with Denote's, as Denote has it
       (is = 4 (length (links (made "#+BEGIN: formatted-missing-links :regexp \"_alpha\""))))
       (is = 0 (length (links (made "#+BEGIN: denote-missing-links :regexp \"_alpha\""))))
+      ;; made again, the missing links are the same: the block's own links are not the note's
+      (let ((once (made "#+BEGIN: formatted-missing-links :regexp \"_alpha\"")))
+        (is = 4 (length (links (org-text-after "C-c C-c" once)))))
+      ;; :not-regexp reads the path from the notes directory, as :regexp does, not the directories above it
+      (is = 4 (length (links (made "#+BEGIN: formatted-links :regexp \"_alpha\" :not-regexp \"formatted\""))))
+      ;; a block of notes' text with no :regexp says it needs one and is left as it was
+      (dolist (kind '("formatted-files" "formatted-files-as-headings"))
+        (let ((text (format nil "#+BEGIN: ~a~%old~%#+END:~%" kind)))
+          (multiple-value-bind (f editor) (run-keys "M-x o r g - m o d e RET C-c C-c" :text text :width 100 :height 12)
+            (is string= text (session-text editor) "~a" kind)
+            (true (tuatara.frontend.fake:fake-frame-showing f "needs a :regexp") "~a" kind))))
       ;; what is no regular expression, or a list as Emacs's rx writes one, leaves the block as it was, and says so
       (dolist (first '("#+BEGIN: formatted-links :regexp \"(unclosed\"" "#+BEGIN: denote-links :regexp \"\\\\(unclosed\""
                        "#+BEGIN: denote-links :regexp (or \"a\" \"b\")"))
@@ -443,6 +454,36 @@
       ;; a sequence no file has: said, the block as it was
       (let ((text (format nil "#+BEGIN: formatted-sequence :sequence \"9\" :depth 2~%old~%#+END:~%")))
         (is string= text (org-text-after "C-c C-c" text)))
+      ;; Tuatara's names label a note once, its signature kept with a date; Denote's keep Denote's labels
+      (let ((once (made "#+BEGIN: formatted-sequence :sequence \"1\" :depth 2")))
+        (true (search "[1  Alpha root]]" once) "~a" once)
+        (false (search "1: 1" once) "~a" once))
+      (true (search "[1=1  Beta child (2026-01-02)]]"
+                    (made "#+BEGIN: formatted-links :regexp \"beta-child\" :include-date t")))
+      ;; a separator goes on a line of its own; a headline with its tags left out ends with its title
+      (let ((joined (made "#+BEGIN: formatted-files :regexp \"beta-child|delta\" :file-separator \"===\"")))
+        (true (search (format nil "~%===~%") joined) "~a" joined))
+      (let ((headings (made "#+BEGIN: formatted-files-as-headings :regexp \"beta-child\" :exclude-tags t")))
+        (true (search (format nil "* Beta child~%") headings) "~a" headings))
+      ;; a sort word that is none is said, the order left
+      (multiple-value-bind (f editor)
+          (run-keys "M-x o r g - m o d e RET C-c C-c"
+                    :text (format nil "#+BEGIN: formatted-links :regexp \"_alpha\" :sort-by-component tilte~%#+END:~%")
+                    :width 100 :height 12)
+        (true (search "denote:" (session-text editor)))
+        (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "is not one of")))
+      ;; backlinks: a #+name: line with :block-name; a parameter the kind does not read is said
+      (with-test-directory (dir)
+        (let ((tuatara.defaults::*formatted-file-directory* (namestring dir))
+              (target (merge-pathnames "20260101T090000--target__x.org" dir)))
+          (alexandria:write-string-into-file "[[denote:20260101T090000]]" (merge-pathnames "20260102T090000--linker__x.org" dir))
+          (alexandria:write-string-into-file
+           (format nil "#+BEGIN: formatted-backlinks :block-name \"back\" :regexp \"x\"~%#+END:~%") target)
+          (multiple-value-bind (f editor) (run-keys "C-c C-c" :file (namestring target) :width 100 :height 12)
+            (let ((text (session-text editor)))
+              (true (search (format nil "#+name: back~%- [[denote:20260102T090000]") text) "~a" text))
+            (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "does not read :regexp")))
+          (forget-file-buffers)))
       ;; only notes' text is read into a block, never another kind of file
       (with-test-directory (dir)
         (let ((tuatara.defaults::*formatted-file-directory* (namestring dir)))
@@ -566,7 +607,7 @@
     ;; the files of a sequence, its file chosen and its levels given
     (let ((new (org-text-after "M-x i n s e r t - f o r m a t t e d - s e q u e n c e - b l o c k RET C-a C-k a l p h a RET C-a C-k 2 RET" "")))
       (true (search "#+BEGIN: formatted-sequence :sequence \"1\" :depth 2" new))
-      (true (search "  - [[denote:20260102T090000][1=1: 1=1  Beta child]]" new)))))
+      (true (search "  - [[denote:20260102T090000][1=1  Beta child]]" new)))))
 
 (define-test (org source-block-at)
   ;; a source block from its #+begin_src line to its #+end_src line, as the parse has it

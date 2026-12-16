@@ -100,6 +100,17 @@ the one called NAME left out when it is given."
         unless (and name (equal (getf p :name) name))
           sum (gutter-width editor window p)))
 
+(defvar *gutter-separator* nil
+  "What is drawn in the column between the gutter and the text, beside each
+row, or NIL for that column blank: a plist (:shown SHOWN-FN :prepare
+PREPARE-FN :cell CELL-FN). SHOWN-FN is called with (EDITOR WINDOW) and is
+true for anything to be drawn there in WINDOW; PREPARE-FN once a frame with
+\(EDITOR WINDOW ROWS); CELL-FN with (EDITOR WINDOW ROW READY), READY what
+PREPARE-FN gave, and returns a string of one character and its face, or NIL
+for the column blank beside ROW. The column is there only when a gutter
+provider takes columns of its own, so that the text never moves for it.
+Core's own: the bar beside the rows a question acts on.")
+
 (defun window-margin-for (editor window)
   "The margin WINDOW needs: the widths of the gutter providers plus one
 separating column when any is visible; none in the hex view, whose offsets
@@ -117,7 +128,10 @@ fold hiding more is looked past.")
 (defun gutter-cells (editor window rows)
   "For each row of ROWS, a list of (STRING PAD . FACE) gutter pieces, in provider
 order: STRING cut to the provider's width, PAD the spaces to put before it to
-fill that width."
+fill that width; the last piece the separating column's, one character, blank
+unless *GUTTER-SEPARATOR* draws there. A blank column adds no garbage to a
+row, and a piece drawn there is made once a frame for each text and face.
+Complexity: O(rows × providers)."
   (when *gutter-providers*
     (let* ((buffer (tuatara.display:window-buffer window))
            (widths (mapcar (lambda (p) (gutter-width editor window p)) *gutter-providers*))
@@ -125,28 +139,45 @@ fill that width."
                            for width in widths
                            collect (and (plusp width) (getf p :prepare)
                                        (tuatara.runtime:call-hook-function (getf p :prepare) editor window rows))))
+           (separator (let ((hook *gutter-separator*))
+                        (and hook (tuatara.runtime:call-hook-function (getf hook :shown) editor window) hook)))
+           (ready (and separator
+                       (tuatara.runtime:call-hook-function (getf separator :prepare) editor window rows)))
+           ;; the piece drawn last in the separating column, given again while its text and face stay
+           (drawn nil)
            ;; not waited for while the lines are counted: known where the count has passed
            (line (and (plusp (length rows))
                       (tuatara.io:buffer-known-line-number buffer (tuatara.display:row-start (aref rows 0))))))
       (loop for row across rows
             for index from 0
             collect (let ((row-line (if (tuatara.display:row-continuation-p row) nil line)))
-                      (prog1 (loop for p in *gutter-providers*
-                                   for width in widths
-                                   for ready in prepared
-                                   when (plusp width)
-                                     collect (multiple-value-bind (text face)
-                                                 (let ((cell (getf p :cell)))
-                                                   (if (getf p :prepare)
-                                                       (tuatara.runtime:call-hook-function
-                                                        cell editor window row row-line ready)
-                                                       (tuatara.runtime:call-hook-function
-                                                        cell editor window row row-line)))
-                                               ;; a cell that failed gives its error in the face's place
-                                               (when (typep face 'error) (setf face nil))
-                                               (let ((s (or text "")))
-                                                 (cons (if (> (length s) width) (subseq s 0 width) s)
-                                                       (cons (max 0 (- width (length s))) face)))))
+                      (prog1 (nconc
+                              (loop for p in *gutter-providers*
+                                    for width in widths
+                                    for ready in prepared
+                                    when (plusp width)
+                                      collect (multiple-value-bind (text face)
+                                                  (let ((cell (getf p :cell)))
+                                                    (if (getf p :prepare)
+                                                        (tuatara.runtime:call-hook-function
+                                                         cell editor window row row-line ready)
+                                                        (tuatara.runtime:call-hook-function
+                                                         cell editor window row row-line)))
+                                                ;; a cell that failed gives its error in the face's place
+                                                (when (typep face 'error) (setf face nil))
+                                                (let ((s (or text "")))
+                                                  (cons (if (> (length s) width) (subseq s 0 width) s)
+                                                        (cons (max 0 (- width (length s))) face)))))
+                              (multiple-value-bind (text face)
+                                  (and separator
+                                       (tuatara.runtime:call-hook-function (getf separator :cell)
+                                                                           editor window row ready))
+                                (if (and (stringp text) (= (length text) 1) (not (typep face 'error)))
+                                    (list (if (and drawn (eq (car drawn) text) (eq (cddr drawn) face))
+                                              drawn
+                                              (setf drawn (list* text 0 face))))
+                                    ;; shared, never changed: a blank column makes nothing
+                                    (load-time-value (list (list " " 0)) t))))
                         ;; the next line begins where the next row does not go on from this one:
                         ;; its own number where it is known, as lines hidden by a fold are skipped,
                         ;; counted on from this row when it is near
@@ -957,7 +988,7 @@ from PIECES, each (STRING PAD . FACE), its text in its faces, CURSOR (the face o
 another cursor after the end of its line, or NIL), the columns RULERS marks,
 each (AT FACE), and SHIFT, how far rows drawn large above move it down."
   (let* ((gutter (if (plusp margin)
-                     (let ((gutter (make-string (1+ (loop for (text pad) in pieces sum (+ pad (length text))))
+                     (let ((gutter (make-string (loop for (text pad) in pieces sum (+ pad (length text)))
                                                 :initial-element #\Space))
                            (at 0))
                        (loop for (text pad) in pieces
@@ -969,8 +1000,9 @@ each (AT FACE), and SHIFT, how far rows drawn large above move it down."
          (spans (append (and (plusp margin)
                              (let ((pos 0))
                                (loop for (text pad . face) in pieces
-                                     collect (prog1 (list pos (+ pos pad (length text)) face)
-                                               (incf pos (+ pad (length text)))))))
+                                     when face
+                                       collect (list pos (+ pos pad (length text)) face)
+                                     do (incf pos (+ pad (length text))))))
                         (mapcar (lambda (span)
                                   (list (+ (first span) (length gutter))
                                         (+ (second span) (length gutter))
@@ -1361,11 +1393,18 @@ another was shown in place of its text (*REPLACEMENTS-GENERATION*). Nothing
 here waits for a large file's lines to be counted: what needs them shows
 without them meanwhile. While recorded keys play, only the candidates of a
 question are brought up to date: nothing is drawn. While a window shows a secret buffer (FRAME-SECRET-P), a failure in
-drawing is reported without its text."
+drawing is reported without its text. The colours of texts in other languages
+drawn in the frame share one moment of the editor's time
+\(TUATARA.SYNTAX:WITH-QUICK-BUDGET), the rest worked out in the background."
+  (tuatara.syntax:with-quick-budget
+    (paint-frame editor)))
+
+(defun paint-frame (editor)
+  "Lay out EDITOR's windows and paint a frame, as REDISPLAY does."
   ;; what fails while a secret buffer is shown is reported without its text
   (let ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* (frame-secret-p editor))))
     (update-candidates editor)
-    (when (editor-keys-playing editor) (return-from redisplay nil))
+    (when (editor-keys-playing editor) (return-from paint-frame nil))
     (preview-selection editor)
     (popup-follow editor)
     (multiple-value-bind (panel minibuffer-row panel-column) (panel-rows editor)

@@ -1,4 +1,5 @@
 ;; Every face the Ao themes set, as each theme leaves it: (THEME FACE FG BG BOLD ITALIC UNDERLINE REVERSE DIM EXTEND INHERIT FONT HEIGHT (RESOLVED-FG RESOLVED-BG FLAGS)).
+(ao-dark :asked-scope-bar "#7533bd" nil nil nil nil nil nil nil nil nil nil ("#7533bd" "#080d15" nil))
 (ao-dark :attribute "#ffba00" nil nil nil nil nil nil nil nil nil nil ("#ffba00" "#080d15" nil))
 (ao-dark :banked-line "#dadada" "#4c1785" nil nil nil nil nil t nil nil nil ("#dadada" "#4c1785" nil))
 (ao-dark :builtin "#81be83" nil nil nil nil nil nil nil nil nil nil ("#81be83" "#080d15" nil))
@@ -230,6 +231,7 @@
 (ao-dark :display-fill-column nil "#254862" nil nil nil nil nil nil nil nil nil ("#dadada" "#254862" nil))
 (ao-dark :warning "#ffba00" nil t nil nil nil nil nil nil nil nil ("#ffba00" "#080d15" (:bold)))
 (ao-dark :wrap-indicator "#838a97" nil nil nil nil nil nil nil nil nil nil ("#838a97" "#080d15" nil))
+(ao-light :asked-scope-bar "#7533bd" nil nil nil nil nil nil nil nil nil nil ("#7533bd" "#ffffff" nil))
 (ao-light :attribute "#946c00" nil nil nil nil nil nil nil nil nil nil ("#946c00" "#ffffff" nil))
 (ao-light :banked-line "#ffffff" "#4c0f8d" nil nil nil nil nil t nil nil nil ("#ffffff" "#4c0f8d" nil))
 (ao-light :builtin "#3b7f3d" nil nil nil nil nil nil nil nil nil nil ("#3b7f3d" "#ffffff" nil))

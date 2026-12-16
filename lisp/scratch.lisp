@@ -164,24 +164,46 @@ stays whole. The keys written in are the text's TEXT-SPANS."
                                                        :marks t))
                                          paragraphs))))))
 
+(defun put-scratch-text (buffer text header)
+  "Make TEXT the whole of the scratch buffer BUFFER, point after it. When TEXT
+begins with HEADER, the scratch buffer's first text, exactly, the keys HEADER
+names are shown as keys. Complexity: O(length of TEXT)."
+  (tuatara.buffer:buffer-replace buffer 0 (tuatara.buffer:buffer-size buffer) text)
+  (when (uiop:string-prefix-p header text)
+    (show-keys-written-in buffer 0 header))
+  (setf (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-size buffer)))
+
+(defun revert-scratch-buffer (buffer)
+  "Put back the first text of the scratch buffer BUFFER, as it was made, the
+keys it names shown as keys: one step that undo takes back. Complexity:
+O(length of the text)."
+  (let ((header (filled-scratch-header (third (assoc (tuatara.buffer:buffer-local buffer 'scratch-kind)
+                                                      *scratch-buffers* :test #'string=)))))
+    (tuatara.buffer:widen-buffer buffer)
+    (put-scratch-text buffer header header)
+    (message "Put back the first text of ~a" (tuatara.buffer:buffer-name buffer))))
+
 (defun make-scratch-buffer (name &optional (kind name))
   "Make the scratch buffer NAME as KIND, the name of one of *SCRATCH-BUFFERS*,
 says: in its mode, holding its first text, the keys it names shown as keys
 until it is changed, or the text kept from the session before
 \(*SCRATCH-TEXT-KEPT*), with point after it and nothing to undo; a plain
-empty buffer when KIND is none of them. Return it."
+empty buffer when KIND is none of them. \\[revert-buffer] puts back the first
+text. Return it."
   (let ((entry (assoc kind *scratch-buffers* :test #'string=)))
     (if (null entry)
         (tuatara.buffer:make-buffer name)
         (destructuring-bind (mode text) (rest entry)
-          (let* ((kept (and (string= name kind) (kept-scratch-text name)))
-                 (text (or kept (filled-scratch-header text)))
-                 (b (tuatara.buffer:make-buffer name :text text)))
+          (let* ((header (filled-scratch-header text))
+                 (kept (and (string= name kind) (kept-scratch-text name)))
+                 (b (tuatara.buffer:make-buffer name)))
             (set-major-mode b mode)
-            (show-keys-written-in b 0 text)
-            (setf (tuatara.buffer:buffer-point b) (tuatara.buffer:buffer-size b))
+            (put-scratch-text b (or kept header) header)
+            (setf (tuatara.buffer:buffer-local b 'scratch-kind) kind
+                  (tuatara.buffer:buffer-local b :refill) 'revert-scratch-buffer)
             ;; the first text is not a change you made
             (tuatara.buffer:forget-history b)
+            (tuatara.buffer:buffer-mark-saved b)
             ;; the first text is not kept, so a later release's header reaches the setting's users
             (setf (tuatara.buffer:buffer-local b 'scratch-kept) (tuatara.buffer:buffer-content-number b))
             b)))))

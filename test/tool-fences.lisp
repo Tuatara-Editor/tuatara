@@ -229,6 +229,40 @@ unset, each in it set to its value there."
                "~a reached the system" (car route))))
     (false (probe-file elsewhere))))
 
+(define-test (tools large-test-files-read-only)
+  ;; the large test files may be read, never written: an opening to write or make, a rename and a delete in
+  ;; their directory are refused and noted, each tried on a name that is not there, so that nothing there
+  ;; could change were the fence to let it through; reading one is let be
+  (let* ((directory *large-test-files*)
+         (absent (concatenate 'string directory "fence-probe-never-there"))
+         (inside (concatenate 'string directory "fence-probe-no-directory/never"))
+         (routes (list (cons "open to write" (lambda () (sb-posix:open absent sb-posix:o-wronly)))
+                       (cons "open to make" (lambda () (sb-posix:open inside (logior sb-posix:o-wronly sb-posix:o-creat)
+                                                                      #o600)))
+                       (cons "write with Lisp" (lambda () (with-open-file (out inside :direction :output
+                                                                                         :if-does-not-exist :create)
+                                                            (write-line "never" out))))
+                       (cons "openat to write" (lambda () (tuatara.io::openat-octets
+                                                           tuatara.io::+at-fdcwd+ (tuatara.text:string-octets inside)
+                                                           (logior sb-posix:o-wronly sb-posix:o-creat) #o600)))
+                       (cons "rename" (lambda () (sb-posix:rename absent (concatenate 'string absent "-too"))))
+                       (cons "delete" (lambda () (sb-posix:unlink absent))))))
+    (dolist (route routes)
+      (let* ((before *real-home-reached*)
+             (reached (progn (handler-case (funcall (cdr route)) (error () nil))
+                             (ldiff *real-home-reached* before))))
+        (sb-thread:with-mutex (*real-home-lock*)
+          (setf *real-home-reached* (set-difference *real-home-reached* reached)))
+        (true (find-if (lambda (record) (uiop:string-prefix-p directory (second record))) reached)
+              "the fence let ~a through" (car route))))
+    (false (probe-file inside))
+    (let ((file (concatenate 'string directory "gigantic.csv")))
+      (when (probe-file file)
+        (let ((before *real-home-reached*))
+          (with-open-file (in file :element-type '(unsigned-byte 8))
+            (true (read-byte in nil)))
+          (is eq before *real-home-reached*))))))
+
 (define-test (tools real-home-guard-follows-dots)
   ;; a name that passes through the developer's home and climbs out of it with .. is judged where it leads, as
   ;; the system follows it: one out to the temporary directory is not theirs, from the home or from the

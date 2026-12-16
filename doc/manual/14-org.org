@@ -1791,6 +1791,12 @@ really =ini=, add it to your init file:
 
 A block begun =#+begin_src kitty= is then coloured as =ini=.
 
+The colours of a block are worked out in the background, so the note never waits
+for them while you type or scroll. A long block may show plain for a moment
+after it changes, and is coloured as soon as its colours are ready. Code nested
+very deep, such as a long docstring that the window cuts in two, takes longer;
+it is coloured in the end all the same.
+
 The code is indented as in a file of its language, too. In NORMAL state ~>~
 (non-modal: ~C-z >~) on a line of the block, or on the lines a selection
 touches, puts each line at its depth for that language, and so does ~C-M-\~
@@ -1848,20 +1854,6 @@ Tag a heading =TOC= and Tuatara keeps a table of contents under it, a list
 of links to the note's headings. It is made again each time you save. The
 tag can say more: =TOC_3= lists headings three levels deep. ~M-x
 org-update-toc~ makes it at any other time.
-
-*** Blocks that write themselves
-
-A dynamic block is a block whose contents Tuatara writes. The clock table of
-the section on clocking is one. ~C-c C-x x~ puts in a new one and asks which
-kind. Apart from the clock table, the kinds list or include your files with
-formatted names: links to those that match a pattern, links to the notes
-that link to this one, or the text of the matching files themselves. ~C-c
-C-c~ on a block's first line, or ~C-c C-x C-u~ anywhere in it, writes it
-again from how things stand now. ~M-x org-update-all-dblocks~ does that for
-every such block in the buffer. A block reads the notes you have open as
-they are now, edited or not; any other file you have open and changed, such as
-a data file, is read from disk, as last saved. A large one is then not copied
-while you wait.
 
 The tag has three parts, each of which can be left out. =TOC_3= says how
 deep. Without a number in the tag, a number after =toc:= on the note's
@@ -1927,6 +1919,865 @@ everywhere, =(setf *org-toc-style* "org")=; for one table, name it in its tag.
 Both follow ~RET~ on the link. Headings tagged =noexport=, those under a
 =COMMENT= heading, and keywords, priorities and tags in the titles are left
 out of either.
+
+*** Blocks that write themselves
+
+A dynamic block is a block whose text Tuatara writes for you, and writes again
+whenever you ask. It begins with a =#+BEGIN:= line that names a kind of block
+and gives its parameters, and it ends with a =#+END:= line. What lies between
+the two is the work of that kind's writer, made from the parameters and from
+your notes. Anything you type there is lost the next time the block is made
+again. Tuatara has seven kinds: the clock table, and six that list or gather
+your notes by the names of their files. You can add kinds of your own.
+
+**** Putting a block in and making it again
+
+~C-c C-x x~ (=org-dynamic-block-insert-dblock=) asks which kind you want, then
+whatever that kind needs to know, and writes the block. The =#+BEGIN:= line it
+writes holds the main parameters of the kind, each at its standard value, so
+that you can see what there is to change. The block goes on the line the cursor
+is on when that line is empty, and on a line of its own below it otherwise. It
+works in Org files only.
+
+~C-c C-c~ on the first line of a block, or ~C-c C-x C-u~ anywhere in it
+(=org-dblock-update=), makes the block again from how things stand now. With
+~C-u~ in front, ~C-c C-x C-u~ makes every dynamic block of the note again, as
+~M-x org-update-all-dblocks~ does, and all of them are one step to undo. The
+work is done in the background and the editor stays free meanwhile.
+
+A block that cannot be made is left as it was, and the echo area says why: no
+writer has that name, a regular expression is not one, the note has no
+identifier. A =#+BEGIN:= line inside a source block is code and is left alone.
+A block reads the notes you have open as they are now, edited or not; any other
+file you have open and changed, such as a data file, is read from disk, as last
+saved. A large one is then not copied while you wait.
+
+The parameters on the =#+BEGIN:= line are read as data and never run. Each is a
+keyword (=:regexp=) and its value: a number, a word, a string in quotes, or a
+list in brackets. The words =t= and =nil= mean yes and no. A file you were sent
+can name a writer, but it cannot make one.
+
+**** The clock table
+
+The block =clocktable= adds up the time recorded in =CLOCK:= lines, as the
+section on clocking above describes (=M-x org-clock-report= puts one in):
+
+#+begin_example
+,#+BEGIN: clocktable :scope file :maxlevel 2
+,#+END:
+#+end_example
+
+It takes Org's parameters (=:scope=, =:block=, =:maxlevel=, =:step=,
+=:formatter= and the rest), and it is made again like any other block. A clock
+table laid out your own way is described under "Writers of your own" below.
+
+**** Notes with formatted names
+
+The other six kinds work on notes whose file names are formatted: an
+identifier, then optionally a signature after ~==~, a title after ~--~ and
+keywords after ~__~. These are the notes in the directory named by
+=*formatted-file-directory*= (=~/= as standard, so set it to where your notes
+are: =(setf *formatted-file-directory* "~/notes/")=) and in the directories
+below it. The examples that follow use these six invented notes:
+
+#+begin_example
+20261001T090000--compost-heap__garden_soil.org
+20261002T101500--sweet-pea-trellis__garden_flowers.org
+20261003T143000--seed-order__garden_shopping.org
+20261004T080000==1--garden-year__garden.org
+20261005T120000==1=1--spring-jobs__garden_plan.org
+20261006T130000==1=1=1--sow-beans__garden_plan.org
+#+end_example
+
+The identifier is the date and time, =20261001T090000=; the signature (~1=1~)
+places a note in a sequence; the title is =compost-heap=, shown as "Compost
+heap" in links; the keywords are =garden= and =soil=. A block is made in the
+note that holds it. The kinds that list notes by name leave that note out of
+their lists (the sequence and backlinks blocks do not), and in the examples the
+note is =garden-year= unless said otherwise. The links are =denote:= links,
+written by identifier, so they stay good when a title is changed.
+
+The regular expression of a block, =:regexp=, matches the /names/ of the
+files: the part of the path below the notes directory, with the identifier,
+title, keywords and the ending (=.org=). It never looks inside a note: =beans=
+finds =sow-beans=, and not =seed-order=, though that note mentions beans. A
+pattern is read as a search is: case is ignored unless the pattern has a
+capital letter, and =_soil|_flowers= means either. Hidden files, backup
+files and files with no identifier in their names are left out, and so are
+links to directories. A pattern that is not a regular expression leaves the
+block as it was.
+
+A parameter the kind does not read, given a value, does nothing, and the echo
+area says =The block NAME does not read :KEY=. A =:sort-by-component= word
+that is not one of the six is said in the echo area the same way, and the
+order is left as it is.
+
+Without a sort, the files come in the order of a walk through the directories:
+the files of a subdirectory before those of the directory itself, each in the
+order of their names. Those that are not notes (a picture, say) can be listed in
+a block of links, labelled by the title of their names, but have no text to
+gather.
+
+The old names of the six kinds, =denote-links=, =denote-missing-links= and so
+on, make the same blocks, so that a note kept in Emacs with Denote stays the
+same in both. In those, regular expressions are read as Emacs reads them
+(=\(soil\|flowers\)=, case ignored). They write the labels and a few other
+things as Denote does, which the =formatted-= names have made plainer: a
+sequence label is =1: 1  Garden year=, =:include-date= puts the date after the
+title alone, =:exclude-tags= leaves a space after the heading, a
+=:file-separator= string is put in as written, and a backlinks block has no
+=#+name:= line. A new block is written with the =formatted-= name.
+
+***** formatted-links
+
+Links to the notes whose names match, one on each line. A link is labelled with
+the note's signature, two spaces and its title, or the title alone when it has
+no signature. The title is the one in the note's own front matter
+(=#+title:=), and the one in its name if it has none.
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_soil|_flowers"
+#+end_example
+
+makes
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_soil|_flowers"
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+,#+END:
+#+end_example
+
+~C-c C-x x~ writes the line with every parameter it reads:
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_soil|_flowers" :not-regexp nil :excluded-dirs-regexp nil :sort-by-component nil :reverse-sort nil :id-only nil :include-date nil
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+,#+END:
+#+end_example
+
+The parameters of the block:
+
+| Parameter                  | Takes                         | Standard             | What it changes |
+|----------------------------+-------------------------------+----------------------+-----------------|
+| =:regexp=                  | a string                      | none: every file     | Keeps the files whose names match |
+| =:not-regexp=              | a string                      | none                 | Leaves out the files whose path from the notes directory matches, as =:regexp= reads it |
+| =:excluded-dirs-regexp=    | a string                      | none                 | Does not look in the directories whose path below the notes directory matches |
+| =:sort-by-component=       | =identifier=, =title=, =keywords=, =signature=, =last-modified= or =random= | none: the order above | Sorts by that part of the names, or by when the file last changed (the latest first), or by chance. Another word sorts nothing, and the echo area says so |
+| =:reverse-sort=            | =t= or =nil=                  | =nil=                | Turns the order round, the order above too. =random= stays as it is |
+| =:id-only=                 | =t= or =nil=                  | =nil=                | Writes each link with no label |
+| =:include-date=            | =t= or =nil=                  | =nil=                | Adds the date of its identifier to each link's label, in brackets |
+| =:block-name=              | a string                      | none                 | Writes =#+name:= and the string above the list |
+
+The pattern is compared with the name alone. With =:regexp "beans"=:
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "beans"
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+,#+END:
+#+end_example
+
+Capital letters make a pattern exact. Of the two blocks =:regexp "Trellis"=
+and =:regexp "trellis"=, the first makes no list at all and the second finds
+the =sweet-pea-trellis= note.
+
+=:not-regexp= is useful to take away what a wider pattern found. The pattern
+=_garden= finds all five other notes, as they all have =garden= among their
+keywords. Adding =:not-regexp "plan"= leaves out the two with =plan= in their
+names, =spring-jobs= and =sow-beans=:
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_garden" :not-regexp "plan"
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261003T143000][Seed order]]
+,#+END:
+#+end_example
+
+=:excluded-dirs-regexp= keeps whole directories out. With a note
+=archive/20260901T090000--old-fence-plan__fence.org= beside the others,
+=:regexp "fence|trellis"= finds it in the first block below, and the second
+block does not look in =archive/=:
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "fence|trellis"
+- [[denote:20260901T090000][Old fence plan]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+,#+END:
+#+end_example
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "fence|trellis" :excluded-dirs-regexp "archive"
+- [[denote:20261002T101500][Sweet pea trellis]]
+,#+END:
+#+end_example
+
+=:sort-by-component= sorts. =title= goes by the title as it is written in the
+name (=compost-heap=), =keywords= by the keywords joined with =_=,
+=signature= and =identifier= by those parts. A note with none of the part
+comes after those that have one. With =:regexp "_garden"=:
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_garden" :sort-by-component title
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+,#+END:
+#+end_example
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_garden" :sort-by-component last-modified
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+,#+END:
+#+end_example
+
+The second is in the order of the modification times of the files, the latest
+first. =:reverse-sort t= turns either round; with =:sort-by-component title=
+the order of the first block above is reversed:
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_garden" :sort-by-component title :reverse-sort t
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261001T090000][Compost heap]]
+,#+END:
+#+end_example
+
+=:id-only t= and =:include-date t=:
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_soil|_flowers" :id-only t
+- [[denote:20261001T090000]]
+- [[denote:20261002T101500]]
+,#+END:
+#+end_example
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_soil|_flowers" :include-date t
+- [[denote:20261001T090000][Compost heap (2026-10-01)]]
+- [[denote:20261002T101500][Sweet pea trellis (2026-10-02)]]
+,#+END:
+#+end_example
+
+=:block-name= puts a name on the list, so that other parts of the note can use
+it:
+
+#+begin_example
+,#+BEGIN: formatted-links :regexp "_soil|_flowers" :block-name "garden-notes"
+,#+name: garden-notes
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+,#+END:
+#+end_example
+
+***** formatted-missing-links
+
+Links to the notes whose names match, like =formatted-links=, but only those the
+note does not link to yet: it leaves out each note whose identifier appears in a
+=denote:= link in the text of the note that holds the block. This is for
+finding the notes a hub note has not yet gathered. The links the block wrote
+itself are not counted, so made again it lists the same notes; under the old
+name =denote-missing-links= they are, as in Denote. Here =garden-year= links to
+the compost heap and no other note.
+
+#+begin_example
+,#+BEGIN: formatted-missing-links :regexp "_garden"
+#+end_example
+
+makes
+
+#+begin_example
+,#+BEGIN: formatted-missing-links :regexp "_garden"
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+,#+END:
+#+end_example
+
+It reads the same parameters as =formatted-links=, and each does the same
+there: =:regexp=, =:not-regexp=, =:excluded-dirs-regexp=, =:sort-by-component=,
+=:reverse-sort=, =:id-only=, =:include-date= and =:block-name=. For
+instance, with =:not-regexp "plan"=:
+
+#+begin_example
+,#+BEGIN: formatted-missing-links :regexp "_garden" :not-regexp "plan"
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261003T143000][Seed order]]
+,#+END:
+#+end_example
+
+and with =:sort-by-component title :reverse-sort t=:
+
+#+begin_example
+,#+BEGIN: formatted-missing-links :regexp "_garden" :sort-by-component title :reverse-sort t
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+- [[denote:20261003T143000][Seed order]]
+,#+END:
+#+end_example
+
+Here =:include-date t= adds the date to each label, the signature kept:
+
+#+begin_example
+,#+BEGIN: formatted-missing-links :regexp "_garden" :include-date t
+- [[denote:20261002T101500][Sweet pea trellis (2026-10-02)]]
+- [[denote:20261003T143000][Seed order (2026-10-03)]]
+- [[denote:20261005T120000][1=1  Spring jobs (2026-10-05)]]
+- [[denote:20261006T130000][1=1=1  Sow beans (2026-10-06)]]
+,#+END:
+#+end_example
+
+A link in the note to a place in another note (=[[denote:ID::#custom]]=) counts
+as a link to it.
+
+***** formatted-backlinks
+
+Links to the notes that link to this one, so that a note shows what points at
+it. The note that holds the block must have an identifier in its name; with
+none, the echo area says so and the block stays as it was. Here the block is in
+=compost-heap=. The =sweet-pea-trellis=, =garden-year= and =seed-order= notes
+link to it, =seed-order= to a place in it, the heading =Turning= with the
+=CUSTOM_ID= =turning=.
+
+#+begin_example
+,#+BEGIN: formatted-backlinks
+#+end_example
+
+makes
+
+#+begin_example
+,#+BEGIN: formatted-backlinks
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261004T080000][1  Garden year]]
+- [[denote:20261003T143000][Seed order]]
+,#+END:
+#+end_example
+
+The list is in this order: Org notes, then Markdown, then text; of each kind
+first those that link to the note itself, then those that link to a place in
+it, each group in the order of the files. That is why =seed-order= comes last.
+The note itself is not left out; one that links to itself is listed.
+
+~C-c C-x x~ writes the line:
+
+#+begin_example
+,#+BEGIN: formatted-backlinks :excluded-dirs-regexp nil :sort-by-component nil :reverse-sort nil :id-only nil :this-heading-only nil :include-date nil
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261004T080000][1  Garden year]]
+- [[denote:20261003T143000][Seed order]]
+,#+END:
+#+end_example
+
+| Parameter                  | Takes                         | Standard             | What it changes |
+|----------------------------+-------------------------------+----------------------+-----------------|
+| =:this-heading-only=       | =t= or =nil=                  | =nil=                | With =t=, lists the notes that link to the heading the block is under, by its =CUSTOM_ID=, and not to the note |
+| =:not-regexp=              | a string                      | none                 | As for =formatted-links=: leaves out the files whose path from the notes directory matches |
+| =:excluded-dirs-regexp=    | a string                      | none                 | As for =formatted-links= |
+| =:sort-by-component=       | as for =formatted-links=      | none: the order above | As for =formatted-links= |
+| =:reverse-sort=            | =t= or =nil=                  | =nil=                | As for =formatted-links= |
+| =:id-only=                 | =t= or =nil=                  | =nil=                | As for =formatted-links= |
+| =:include-date=            | =t= or =nil=                  | =nil=                | As for =formatted-links= |
+| =:block-name=              | a string                      | none                 | As for =formatted-links= |
+
+A =:regexp= on this block is not read, and the echo area says so. With
+=:this-heading-only t=, in a block under =* Turning=, only =seed-order= links to
+that heading:
+
+#+begin_example
+,#+BEGIN: formatted-backlinks :this-heading-only t
+- [[denote:20261003T143000][Seed order]]
+,#+END:
+#+end_example
+
+A heading with no =CUSTOM_ID= has nothing to link to, and the block is left as
+it was, with a message. Add the property to the heading first:
+
+#+begin_example
+,* Turning
+:PROPERTIES:
+:CUSTOM_ID: turning
+:END:
+#+end_example
+
+With =:sort-by-component title :reverse-sort t=:
+
+#+begin_example
+,#+BEGIN: formatted-backlinks :sort-by-component title :reverse-sort t
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261004T080000][1  Garden year]]
+,#+END:
+#+end_example
+
+The link to =garden-year= is labelled =1  Garden year=, its signature and its
+title. =:include-date t= adds the date to that label (and =:id-only t=
+leaves the label out):
+
+#+begin_example
+,#+BEGIN: formatted-backlinks :include-date t
+- [[denote:20261002T101500][Sweet pea trellis (2026-10-02)]]
+- [[denote:20261004T080000][1  Garden year (2026-10-04)]]
+- [[denote:20261003T143000][Seed order (2026-10-03)]]
+,#+END:
+#+end_example
+
+***** formatted-files
+
+The text of the notes whose names match, one after another in the block. Org,
+Markdown and text notes only; the text of any other kind of file is not
+copied. A note whose text is encrypted never is. Each line that begins with
+=#+= has an invisible zero-width space put in front of it, so that a note's
+keywords do not become keywords of the note that holds the block.
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed"
+#+end_example
+
+makes (each of the =#+= lines of the front matter begins with the invisible
+space)
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed"
+​#+title:      Sweet pea trellis
+​#+date:       [2026-10-02 Fri 10:15]
+​#+filetags:   :garden:flowers:
+​#+identifier: 20261002T101500
+
+,* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+​#+title:      Seed order
+​#+date:       [2026-10-03 Sat 14:30]
+​#+filetags:   :garden:shopping:
+​#+identifier: 20261003T143000
+
+,* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+~C-c C-x x~ asks for the regular expression, then for the order, and writes:
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed" :not-regexp nil :excluded-dirs-regexp nil :sort-by-component identifier :reverse-sort nil :no-front-matter nil :file-separator nil :add-links nil
+​#+title:      Sweet pea trellis
+​#+date:       [2026-10-02 Fri 10:15]
+​#+filetags:   :garden:flowers:
+​#+identifier: 20261002T101500
+
+,* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+​#+title:      Seed order
+​#+date:       [2026-10-03 Sat 14:30]
+​#+filetags:   :garden:shopping:
+​#+identifier: 20261003T143000
+
+,* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+| Parameter                  | Takes                         | Standard             | What it changes |
+|----------------------------+-------------------------------+----------------------+-----------------|
+| =:regexp=                  | a string                      | none; needed         | Keeps the notes whose names match. It must be there: without it the block is left as it was, and the echo area says so |
+| =:not-regexp=              | a string                      | none                 | As for =formatted-links= |
+| =:excluded-dirs-regexp=    | a string                      | none                 | As for =formatted-links= |
+| =:sort-by-component=       | as for =formatted-links=      | none (the line written by ~C-c C-x x~ has =identifier=) | As for =formatted-links= |
+| =:reverse-sort=            | =t= or =nil=                  | =nil=                | As for =formatted-links= |
+| =:no-front-matter=         | =t=, a number or =nil=        | =nil=                | =t= leaves out each note's front matter, up to and including its first empty line. A number leaves out that many lines |
+| =:file-separator=          | =t=, a string or =nil=        | =nil=                | What stands between the texts. =t= is a line of fifty hyphens with empty lines round it; a string is put on a line of its own, a line end being added when it has none |
+| =:add-links=               | =t=, =id-only= or =nil=       | =nil=                | Puts a list item with a link to the note before its text, and indents the text by two. =id-only= makes the link with no label |
+| =:block-name=              | a string                      | none                 | Writes =#+name:= and the string above the text |
+
+A block does not read =:id-only= or =:include-date=, and the echo area says so
+when one is given. With =:no-front-matter t=,
+the front matter, up to its first empty line, is left out:
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed" :no-front-matter t
+,* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+,* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+A number leaves out that many lines. =:no-front-matter 4= leaves out the four
+lines of the front matter and keeps the empty line after it, and =5= takes the
+empty line as well. With =4=:
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed" :no-front-matter 4
+
+,* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+
+,* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+=:file-separator t=:
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed" :no-front-matter t :file-separator t
+,* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+
+
+--------------------------------------------------
+
+
+,* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+A string is put in as it is, with a line end added when it has none, so that it
+stands on a line of its own. =\n= in a string is a line end, so
+=:file-separator "\n----\n"= leaves an empty line before the hyphens:
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed" :no-front-matter t :file-separator "\n----\n"
+,* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+
+----
+,* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+(=:file-separator "~~~~"= gives the line =~~~~= between the texts.)
+
+=:add-links t=:
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed" :no-front-matter t :add-links t
+- [[denote:20261002T101500][Sweet pea trellis]]
+
+  * Tying in
+  Tie the shoots in weekly. Feed them with the sieved
+  [[denote:20261001T090000][Compost heap]].
+- [[denote:20261003T143000][Seed order]]
+
+  * Seeds
+  Sweet peas, runner beans and dwarf beans.
+
+  * Soil
+  Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+and with =id-only=, the link has no label:
+
+#+begin_example
+,#+BEGIN: formatted-files :regexp "trellis|seed" :no-front-matter t :add-links id-only
+- [[denote:20261002T101500]]
+
+  * Tying in
+  Tie the shoots in weekly. Feed them with the sieved
+  [[denote:20261001T090000][Compost heap]].
+- [[denote:20261003T143000]]
+
+  * Seeds
+  Sweet peas, runner beans and dwarf beans.
+
+  * Soil
+  Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+=:not-regexp "seed"= and =:excluded-dirs-regexp "archive"= leave out notes as in
+=formatted-links=; =:sort-by-component= and =:reverse-sort= change the order the
+texts come in, and =:block-name "texts"= puts =#+name: texts= above the first.
+
+***** formatted-files-as-headings
+
+The text of the Org notes whose names match, each under a heading made of its
+title and tags, and with its own headings one level down. Org notes only. The
+note's front matter is left out. This is for gathering notes into one document
+you can fold and export.
+
+#+begin_example
+,#+BEGIN: formatted-files-as-headings :regexp "trellis|seed"
+#+end_example
+
+makes
+
+#+begin_example
+,#+BEGIN: formatted-files-as-headings :regexp "trellis|seed"
+,* Sweet pea trellis :garden:flowers:
+
+,** Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+,* Seed order :garden:shopping:
+
+,** Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,** Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+~C-c C-x x~ asks for the regular expression and the order, and writes the line
+with the parameters it reads:
+
+#+begin_example
+,#+BEGIN: formatted-files-as-headings :regexp "trellis|seed" :not-regexp nil :excluded-dirs-regexp nil :sort-by-component identifier :reverse-sort nil :add-links nil :exclude-tags nil
+,* Sweet pea trellis :garden:flowers:
+
+,** Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+,* Seed order :garden:shopping:
+
+,** Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,** Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+| Parameter                  | Takes                         | Standard             | What it changes |
+|----------------------------+-------------------------------+----------------------+-----------------|
+| =:regexp=                  | a string                      | none; needed         | Keeps the notes whose names match. Without it the block is left as it was, and the echo area says so |
+| =:not-regexp=              | a string                      | none                 | As for =formatted-links= |
+| =:excluded-dirs-regexp=    | a string                      | none                 | As for =formatted-links= |
+| =:sort-by-component=       | as for =formatted-links=      | none (the line written by ~C-c C-x x~ has =identifier=) | As for =formatted-links= |
+| =:reverse-sort=            | =t= or =nil=                  | =nil=                | As for =formatted-links= |
+| =:add-links=               | =t= or =nil=                  | =nil=                | Makes the title in each heading a link to the note. =id-only= is read as =t= |
+| =:exclude-tags=            | =t= or =nil=                  | =nil=                | Leaves out the =#+filetags:= of the note in its heading |
+| =:block-name=              | a string                      | none                 | Writes =#+name:= and the string above the text |
+
+A note with no title or no tags gets no heading of its own; its text is only
+moved down a level. The tags stand in the column =*org-tags-column*= says.
+With =:add-links t=:
+
+#+begin_example
+,#+BEGIN: formatted-files-as-headings :regexp "trellis|seed" :add-links t
+,* [[denote:20261002T101500][Sweet pea trellis]] :garden:flowers:
+
+,** Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+,* [[denote:20261003T143000][Seed order]] :garden:shopping:
+
+,** Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,** Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,#+END:
+#+end_example
+
+=:exclude-tags t= writes the headings with no tags, =* Sweet pea trellis= and
+=* Seed order=. =:reverse-sort t= puts =seed-order= before the trellis:
+
+#+begin_example
+,#+BEGIN: formatted-files-as-headings :regexp "trellis|seed" :reverse-sort t
+,* Seed order :garden:shopping:
+
+,** Seeds
+Sweet peas, runner beans and dwarf beans.
+
+,** Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+,* Sweet pea trellis :garden:flowers:
+
+,** Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+,#+END:
+#+end_example
+
+***** formatted-sequence
+
+A note whose signature is a sequence, and the notes under it. A sequence is a
+signature that begins with a digit and holds digits and letters, with ~=~
+between levels: ~1~, ~1=1~ and ~1=1=1~, or ~1~, ~1a~ and ~1a2~ written with
+letters. The notes of one sequence (or of one with letters) are in the same
+family; a block lists the sequence it names, and every note below it, one per
+line, indented by two columns for each level below the first.
+
+#+begin_example
+,#+BEGIN: formatted-sequence :sequence "1" :depth 2
+#+end_example
+
+makes
+
+#+begin_example
+,#+BEGIN: formatted-sequence :sequence "1" :depth 2
+- [[denote:20261004T080000][1  Garden year]]
+  - [[denote:20261005T120000][1=1  Spring jobs]]
+,#+END:
+#+end_example
+
+The label of a link is as in =formatted-links=: the signature, two spaces and
+the title. The block
+is made in =garden-year=, which is in its own list: this kind does not leave its
+own note out.
+
+~C-c C-x x~ asks for a note whose signature is a sequence, listing those found,
+then how many levels to list (two as standard), and writes the first line
+shown above.
+
+| Parameter                  | Takes                         | Standard             | What it changes |
+|----------------------------+-------------------------------+----------------------+-----------------|
+| =:sequence=                | a string, or a number         | none: every note that has a sequence | The sequence to list, ~1~ or ~1=1~. When no note has it, the echo area says so and the block is left as it was |
+| =:depth=                   | a number                      | none: every level    | How many levels to list, the first the sequence's own |
+| =:not-regexp=              | a string                      | none                 | As for =formatted-links= |
+| =:excluded-dirs-regexp=    | a string                      | none                 | As for =formatted-links= |
+| =:block-name=              | a string                      | none                 | Writes =#+name:= and the string above the list |
+
+The order is always the order of the sequences; =:sort-by-component=,
+=:reverse-sort=, =:regexp= and =:id-only= are not read, and the echo area says
+so when one is given. Without =:depth=, the whole family is listed:
+
+#+begin_example
+,#+BEGIN: formatted-sequence :sequence "1"
+- [[denote:20261004T080000][1  Garden year]]
+  - [[denote:20261005T120000][1=1  Spring jobs]]
+    - [[denote:20261006T130000][1=1=1  Sow beans]]
+,#+END:
+#+end_example
+
+=:depth 1= lists the note alone (=:depth 2= above stops before =sow-beans=).
+A sequence from lower down starts the list there:
+
+#+begin_example
+,#+BEGIN: formatted-sequence :sequence "1=1"
+- [[denote:20261005T120000][1=1  Spring jobs]]
+  - [[denote:20261006T130000][1=1=1  Sow beans]]
+,#+END:
+#+end_example
+
+With no =:sequence=, or with an empty one, every note with a sequence for a
+signature is listed from the first:
+
+#+begin_example
+,#+BEGIN: formatted-sequence
+- [[denote:20261004T080000][1  Garden year]]
+  - [[denote:20261005T120000][1=1  Spring jobs]]
+    - [[denote:20261006T130000][1=1=1  Sow beans]]
+,#+END:
+#+end_example
+
+**** Writers of your own
+
+=define-dblock-writer= in your init file makes a new kind of block. It takes a
+name, the =#+BEGIN:= line's parameters as a list of keywords and values
+(=:content= holds the block's text as it was), and returns the new text, each
+line ended with a line end. It runs away from the editor, on a thread of its
+own, and changes no buffer; what it says with =message= is shown once the block
+is put in.
+
+#+begin_src lisp
+(define-dblock-writer "hello" (params)
+  (format nil "Hello, ~a~%" (getf params :who)))
+#+end_src
+
+Then a note with
+
+#+begin_example
+,#+BEGIN: hello :who "the garden"
+,#+END:
+#+end_example
+
+has, after ~C-c C-c~ on its first line,
+
+#+begin_example
+,#+BEGIN: hello :who "the garden"
+Hello, the garden
+,#+END:
+#+end_example
+
+=define-clocktable-formatter= names a layout for a clock table's =:formatter=,
+as Org's =:formatter= does. It takes a name, then a function of two arguments:
+the tables (one =(FILE MINUTES ENTRIES)= for each file, an entry being =(LEVEL
+HEADLINE MINUTES PROPERTIES TAGS TIMESTAMP)=) and the parameters of the block,
+and returns the block's whole text, in place of the caption and the table.
+
+#+begin_src lisp
+(define-clocktable-formatter "minutes" (tables params)
+  (declare (ignore params))
+  (with-output-to-string (out)
+    (dolist (table tables)
+      (dolist (entry (third table))
+        (format out "~a: ~d minutes~%" (second entry) (third entry))))))
+#+end_src
+
+A note with these clocks:
+
+#+begin_example
+,* Chores
+,** Water the lemon
+:LOGBOOK:
+CLOCK: [2026-10-13 Tue 10:00]--[2026-10-13 Tue 10:45] =>  0:45
+:END:
+,** Clean the gutters
+:LOGBOOK:
+CLOCK: [2026-10-13 Tue 11:00]--[2026-10-13 Tue 11:20] =>  0:20
+:END:
+#+end_example
+
+and a block =#+BEGIN: clocktable :scope file :maxlevel 2 :formatter "minutes"=
+has this made:
+
+#+begin_example
+,* Chores
+,** Water the lemon
+:LOGBOOK:
+CLOCK: [2026-10-13 Tue 10:00]--[2026-10-13 Tue 10:45] =>  0:45
+:END:
+,** Clean the gutters
+:LOGBOOK:
+CLOCK: [2026-10-13 Tue 11:00]--[2026-10-13 Tue 11:20] =>  0:20
+:END:
+
+,#+BEGIN: clocktable :scope file :maxlevel 2 :formatter "minutes"
+Chores: 65 minutes
+Water the lemon: 45 minutes
+Clean the gutters: 20 minutes
+,#+END:
+#+end_example
 
 #+table: commands tangle-all-code-blocks tangle-this-code-block org-update-toc org-dynamic-block-insert-dblock org-dblock-update org-update-all-dblocks insert-formatted-links-block insert-formatted-missing-links-block insert-formatted-backlinks-block insert-formatted-files-block insert-formatted-files-as-headings-block insert-formatted-sequence-block
 

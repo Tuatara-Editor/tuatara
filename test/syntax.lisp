@@ -50,33 +50,39 @@ the parser. Release them with RELEASE-PARSE."
 (define-test (syntax injected-parse-handed-over-when-it-dies)
   ;; a parse of text in another language ended by a lack of memory is still handed over, each text
   ;; failed, so the next can start and nothing waits on it
-  (let ((syntax (tuatara.syntax::%make-syntax nil nil nil)))
+  (let ((kept (tuatara.syntax::make-injections-kept nil))
+        (job (tuatara.syntax::make-injected-parse 0 nil (tuatara.text:make-rope "") nil)))
+    (setf (tuatara.syntax::injected-parse-items job)
+          (list (list (tuatara.syntax::make-layer-work :key (list "python" '((0 . 0)))))))
     (with-functions-replaced ((tuatara.syntax::parse-texts (lambda (&rest arguments)
                                                              (declare (ignore arguments))
                                                              (error 'storage-condition))))
-      (tuatara.syntax::start-injected-parse syntax nil (tuatara.text:make-rope "") '())
-      (true (tuatara.syntax::take-in-injected-parse syntax :wait 5 :round nil))
-      (false (tuatara.syntax::syntax-injected-parse syntax)))))
+      (true (tuatara.syntax::start-injected-parse kept job))
+      ;; taken in for another text, so that no grammar is noted as failed
+      (false (tuatara.syntax::take-in-injected-parse kept 1 :wait 5 :round nil))
+      (true (tuatara.syntax::injected-parse-finished job))
+      (is equal '((nil :failed)) (tuatara.syntax::injected-parse-results job))
+      (false (tuatara.syntax::injections-kept-job kept)))))
 
 (define-test (syntax injected-parse-waited-for-with-the-lock)
   ;; a wait for a parse of text in another language whose time runs out while another holds the
   ;; lock (a timed wait then comes back without it) takes the lock again before it looks
-  (let* ((syntax (tuatara.syntax::%make-syntax nil nil nil))
-         (parse (tuatara.syntax::make-injected-parse 0 '() '() nil))
+  (let* ((kept (tuatara.syntax::make-injections-kept nil))
+         (parse (tuatara.syntax::make-injected-parse 0 nil nil nil))
          (letting-go nil)
          (holder nil))
-    (setf (tuatara.syntax::syntax-injected-parse syntax) parse
+    (setf (tuatara.syntax::injections-kept-job kept) parse
           holder (sb-thread:make-thread
                   (lambda ()
                     (sleep 0.05)
-                    (sb-thread:with-mutex ((tuatara.syntax::syntax-lock syntax))
+                    (sb-thread:with-mutex ((tuatara.syntax::injections-kept-lock kept))
                       (setf (tuatara.syntax::injected-parse-finished parse) t)
-                      (sb-thread:condition-broadcast (tuatara.syntax::syntax-done syntax))
+                      (sb-thread:condition-broadcast (tuatara.syntax::injections-kept-done kept))
                       ;; held past the waiter's time
                       (sleep 0.4)
                       (setf letting-go t)))))
     (unwind-protect
-         (progn (true (tuatara.syntax::take-in-injected-parse syntax :wait 0.2 :round nil))
+         (progn (true (tuatara.syntax::take-in-injected-parse kept 0 :wait 0.2 :round nil))
                 (true letting-go "looked before the lock was had"))
       (sb-thread:join-thread holder :default nil))))
 
@@ -546,11 +552,13 @@ octets, four values; NIL when FD has ended."
     (loop for n in numbers for i from 0 do (put-octets-u32 octets (* 4 i) n))
     octets))
 
-(defun call-with-fake-helper (answer function)
+(defun call-with-fake-helper (answer function &key (first-message nil started))
   "Call FUNCTION with a helper whose one connection a thread of the test's
 answers: ANSWER is called with the descriptor, the request's how and its body
 for each request, and writes what it likes; :NEVER for a helper that reads
-nothing. The helper is ended after."
+nothing. With FIRST-MESSAGE, the helper is one just started, its protocol
+not checked yet, and FIRST-MESSAGE, octets or NIL for none, is what it wrote
+on its first connection as it started. The helper is ended after."
   (multiple-value-bind (first first-theirs) (tuatara.syntax::socket-pair)
     (multiple-value-bind (mine theirs) (tuatara.syntax::socket-pair)
       (let* ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-say-helper-ended (constantly nil)))
@@ -567,6 +575,12 @@ nothing. The helper is ended after."
                       :name "fake syntax helper")))
         (sb-thread:with-mutex ((tuatara.syntax::helper-write-lock helper))
           (push call (tuatara.syntax::helper-idle helper)))
+        (when started
+          (setf (tuatara.syntax::helper-checked helper) nil)
+          (when first-message
+            (sb-sys:with-pinned-objects (first-message)
+              (tuatara.io:foreign-transfer first-theirs (sb-sys:vector-sap first-message) (length first-message)
+                                           :write nil))))
         (unwind-protect (funcall function helper)
           (tuatara.syntax::end-helper helper :stopped)
           (sb-thread:join-thread thread :default nil :timeout 5)
@@ -752,7 +766,8 @@ should not, drawn with the random state RANDOM."
 
 (define-test (syntax garbled-replies-end-the-helper)
   ;; a reply that cannot be right ends its helper, and what was asked gives
-  ;; nothing: never an error, never something outside the text
+  ;; nothing, or for matches is refused (MATCHES-GIVEN-UP): never another
+  ;; error, never something outside the text
   (let* ((random (sb-ext:seed-random-state 20261030))
          (grammar (tuatara.syntax:find-grammar "rust"))
          (query (tuatara.syntax:compile-query grammar "(identifier) @name"))
@@ -777,12 +792,14 @@ should not, drawn with the random state RANDOM."
                             (true (every (lambda (n) (<= 0 n bytes)) pairs))))))
                     (lambda (helper tree)
                       (setf (gethash (tuatara.syntax::query-number query) (tuatara.syntax::helper-queries helper)) t)
-                      (tuatara.syntax:map-query-matches
-                       (lambda (pattern captures count)
-                         (declare (ignore pattern))
-                         (dotimes (i count)
-                           (true (<= 0 (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i))) bytes))))
-                       query tree rope 0 bytes))
+                      (handler-case
+                          (tuatara.syntax:map-query-matches
+                           (lambda (pattern captures count)
+                             (declare (ignore pattern))
+                             (dotimes (i count)
+                               (true (<= 0 (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i))) bytes))))
+                           query tree rope 0 bytes)
+                        (tuatara.syntax:matches-given-up () nil)))
                     (lambda (helper tree)
                       (setf (gethash (tuatara.syntax::query-number query) (tuatara.syntax::helper-queries helper)) t)
                       (tuatara.syntax::parse-texts
@@ -791,12 +808,14 @@ should not, drawn with the random state RANDOM."
                                                                    (list (list query 0 bytes)) 1 nil))
                        (lambda (trees)
                          (is = 2 (length trees))
-                         (tuatara.syntax:map-query-matches
-                          (lambda (pattern captures count)
-                            (declare (ignore pattern))
-                            (dotimes (i count)
-                              (true (<= 0 (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i))) bytes))))
-                          query tree rope 0 bytes))
+                         (handler-case
+                             (tuatara.syntax:map-query-matches
+                              (lambda (pattern captures count)
+                                (declare (ignore pattern))
+                                (dotimes (i count)
+                                  (true (<= 0 (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i))) bytes))))
+                              query tree rope 0 bytes)
+                           (tuatara.syntax:matches-given-up () nil)))
                        :helper helper))
                     (lambda (helper tree) (declare (ignore tree)) (tuatara.syntax:helper-memory helper))
                     ;; with a buffer's syntax whose tree the helper holds

@@ -596,6 +596,18 @@ goes to the rectangle store alone."
   (unless (tuatara.buffer:buffer-mark buffer)
     (refuse "The mark is not set now, so there is no region")))
 
+(defun region-block-scope (buffer &optional wide)
+  "The rectangle between BUFFER's mark and point as a BLOCK-SCOPE, its rows
+read as they are come to: the block of columns on each line from one to the
+other, or with WIDE their whole lines. Complexity: O(1) in the rows."
+  (let ((top (tuatara.buffer:buffer-line-start buffer (min (tuatara.buffer:buffer-point buffer)
+                                                           (tuatara.buffer:buffer-mark buffer))))
+        (bottom (tuatara.buffer:buffer-line-start buffer (max (tuatara.buffer:buffer-point buffer)
+                                                              (tuatara.buffer:buffer-mark buffer)))))
+    (multiple-value-bind (left right) (rectangle-columns buffer)
+      (make-block-scope top (next-line-start buffer bottom) left right wide (buffer-crlf-p buffer)
+                        (tuatara.display:tab-width-of buffer)))))
+
 (defun call-on-region-rectangle (function)
   "Call FUNCTION with the buffer, its block of columns between the mark and
 point taken as its rectangle; the selection is let go afterwards."
@@ -640,7 +652,8 @@ given last time is offered. A rectangle over more text than
 *REWRITE-THRESHOLD* or more rows than *RECTANGLE-ROWS-IN-MEMORY* is rewritten
 in the background."
   (require-mark (current-buffer))
-  (let ((text (read-string "String rectangle: " :initial *last-rectangle-string* :select-initial t)))
+  (let ((text (with-asked-scope ((current-buffer) (region-block-scope (current-buffer)))
+                (read-string "String rectangle: " :initial *last-rectangle-string* :select-initial t))))
     (setf *last-rectangle-string* text)
     (call-on-region-rectangle
      (lambda (b)
@@ -756,33 +769,36 @@ the background."
   (require-mark (current-buffer))
   (let* ((b (current-buffer))
          (rows (rectangle-row-count b))
-         (ask (prefix-argument))
-         (first (if ask
-                    (let ((text (read-string "Number to count from: " :initial "1" :select-initial t)))
-                      (or (whole-number text)
-                          (refuse "Not a whole number: ~a" text)))
-                    1))
-         (default (format nil "%~dd~:[ ~;~]" (length (princ-to-string (+ first (max 0 (1- rows))))) replace))
-         (formatter (number-formatter (if ask (read-string "Format string: " :initial default) default))))
-    (call-on-region-rectangle
-     (lambda (b)
-       (check-writable b)
-       (let ((numbering (lambda (k) (tuatara.text:string-octets (funcall formatter (+ first k)))))
-             (kind (if replace :number :number-in)))
-         (if (large-rectangle-p b)
-             (start-rectangle-job b kind :numbering numbering)
-             (let* ((p (point))
-                    (line (tuatara.buffer:buffer-line-number b p))
-                    (column (tuatara.display:buffer-screen-column b p))
-                    (last (tuatara.buffer:buffer-line-number b (max p (tuatara.buffer:buffer-mark b))))
-                    (left (rectangle-columns b)))
-               (rows-change-now b kind :numbering numbering)
-               (cond (replace
-                      (goto (+ (line-screen-column-position b last left)
-                               (length (funcall numbering (max 0 (1- rows)))))))
-                     ;; point at or before the number stays before it
-                     ((<= column left)
-                      (goto (line-screen-column-position b line column)))))))))))
+         (ask (prefix-argument)))
+    (multiple-value-bind (first formatter)
+        (with-asked-scope (b (and ask (region-block-scope b)))
+          (let* ((first (if ask
+                            (let ((text (read-string "Number to count from: " :initial "1" :select-initial t)))
+                              (or (whole-number text)
+                                  (refuse "Not a whole number: ~a" text)))
+                            1))
+                 (default (format nil "%~dd~:[ ~;~]" (length (princ-to-string (+ first (max 0 (1- rows)))))
+                                  replace)))
+            (values first (number-formatter (if ask (read-string "Format string: " :initial default) default)))))
+      (call-on-region-rectangle
+       (lambda (b)
+         (check-writable b)
+         (let ((numbering (lambda (k) (tuatara.text:string-octets (funcall formatter (+ first k)))))
+               (kind (if replace :number :number-in)))
+           (if (large-rectangle-p b)
+               (start-rectangle-job b kind :numbering numbering)
+               (let* ((p (point))
+                      (line (tuatara.buffer:buffer-line-number b p))
+                      (column (tuatara.display:buffer-screen-column b p))
+                      (last (tuatara.buffer:buffer-line-number b (max p (tuatara.buffer:buffer-mark b))))
+                      (left (rectangle-columns b)))
+                 (rows-change-now b kind :numbering numbering)
+                 (cond (replace
+                        (goto (+ (line-screen-column-position b last left)
+                                 (length (funcall numbering (max 0 (1- rows)))))))
+                       ;; point at or before the number stays before it
+                       ((<= column left)
+                        (goto (line-screen-column-position b line column))))))))))))
 
 (define-command number-rectangle-lines ()
   "Number the lines of the rectangle between the mark and point: 1, 2, 3 and

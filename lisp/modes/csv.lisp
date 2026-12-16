@@ -20,6 +20,8 @@ the column at point with its header in the mode line, numbered from
 *COLUMN-NUMBER-START* (col 1 the first, as standard).
 Fields are separated by *CSV-SEPARATOR*, a comma unless set;
 \\<csv-mode>\\[csv-define-separator] sets the separator for the buffer.
+\\[csv-column-mode] sets the fields in columns, and \\[csv-column-widen] then
+shows the column at point whole.
 \\[list-toggle-header-lock] keeps the first line, the header, at the top of the
 window as the rest scrolls under it. \\[search-filter-regex] hides the records
 a pattern does not match, the mode line saying how many it leaves."
@@ -697,20 +699,27 @@ worked out once for the text, point, separator, header setting and
           (setf (tuatara.buffer:buffer-local buffer 'csv-mode-line) (list version point delimiter header start words))
           words))))
 
+(defun csv-field-at (buffer point)
+  "The index from 0 of the field of BUFFER, a CSV or TSV buffer, that POINT is
+in, a separator counting with the field before it: the fields counted from the
+start of its record (CSV-RECORD-START); NIL when POINT is more than
++CSV-SCAN-LIMIT+ octets into its record. Complexity: O(the octets from the
+record's start to POINT)."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (record (csv-record-start buffer (tuatara.text:rope-line-start rope point))))
+    (when (<= (- point record) +csv-scan-limit+)
+      (nth-value 1 (csv-scan rope record point (csv-delimiter buffer) 0 nil :ranges nil)))))
+
 (defun csv-column-words (buffer point)
   "What the mode line of BUFFER says of the column POINT is in: col 3 price,
-the fields counted from the start of its record (CSV-RECORD-START), the first
+the fields counted from the start of its record (CSV-FIELD-AT), the first
 numbered as *COLUMN-NUMBER-START* says; NIL on a record too long to read at
 every key."
-  (let* ((rope (tuatara.buffer:buffer-text buffer))
-         (line-start (tuatara.text:rope-line-start rope point))
-         (record (csv-record-start buffer line-start)))
-    (when (<= (- point record) +csv-scan-limit+)
-      (multiple-value-bind (r field) (csv-scan rope record point (csv-delimiter buffer) 0 nil :ranges nil)
-        (declare (ignore r))
-        (let ((header (and (list-header-p buffer) (csv-header-name buffer field))))
-          (format nil "col ~:d~@[ ~a~]" (user-count-number field :column)
-                  (and header (plusp (length header)) (tuatara.display:shorten-string header 24))))))))
+  (let ((field (csv-field-at buffer point)))
+    (when field
+      (let ((header (and (list-header-p buffer) (csv-header-name buffer field))))
+        (format nil "col ~:d~@[ ~a~]" (user-count-number field :column)
+                (and header (plusp (length header)) (tuatara.display:shorten-string header 24)))))))
 
 (define-command csv-define-separator (:cursors :once)
   "Ask for the character that separates the fields of this buffer and show
@@ -741,7 +750,8 @@ CSV buffer."
       (message "Fields separated by ~a" (csv-separator-name octet)))))
 
 (defun install-csv ()
-  "Give CSV buffers their key: \\`C-c C-s' sets the separator; its command works
-there alone."
-  (commands-for-mode 'csv-mode "CSV and TSV buffers" 'csv-define-separator)
-  (define-key (mode-keymap 'csv-mode) "C-c C-s" 'csv-define-separator))
+  "Give CSV buffers their keys: \\`C-c C-s' sets the separator, \\`C-c C-w' widens
+the column at point while it is set in columns; their commands work there
+alone."
+  (commands-for-mode 'csv-mode "CSV and TSV buffers" 'csv-define-separator 'csv-column-widen)
+  (define-keys (mode-keymap 'csv-mode) '(("C-c C-s" csv-define-separator) ("C-c C-w" csv-column-widen))))

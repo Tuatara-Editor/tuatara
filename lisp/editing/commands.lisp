@@ -1030,21 +1030,66 @@ indents it (Lisp, Rust and shell scripts among them).
 - nil: keep new lines at column 0."
   :values boolean)
 
-(defun indent-typed-line (buffer &key group)
+(defun indent-typed-line (buffer &key group fresh)
   "Indent the line of BUFFER holding point, blank or not, as its mode indents
 it, and put point where its text begins; nothing when the mode has no rules
 for indenting or *INDENT-NEW-LINES* is NIL. The change joins the undoable one
 before when GROUP. A blank line so indented is remembered, for
-FORGET-TYPED-INDENTATION."
+FORGET-TYPED-INDENTATION. A line just begun is indented by the syntax tree
+there is, unless FRESH, as INDENT-TYPED-LINE-NOW says. When the code around
+is not read in the editor's moment for it, the line takes the indentation of
+the line before it, and its own is worked out in the background
+\(MATCHES-LATER) and applied, joining the same undoable change, when nothing
+has changed meanwhile."
   (when *indent-new-lines*
-    (let ((line (tuatara.buffer:buffer-line-start buffer (point))))
-      (unless (eq (let ((*typed-line* t)) (indent-lines buffer line line :blank-lines t :group group)) :none)
-        (let ((line (tuatara.buffer:buffer-line-start buffer (point))))
-          (multiple-value-bind (width blank) (line-indentation buffer line)
-            (goto (+ line width))
-            (when (and blank (plusp width))
-              (setf (tuatara.buffer:buffer-local buffer 'typed-indentation)
-                    (cons (tuatara.buffer:buffer-text buffer) line)))))))))
+    (let ((copy nil))
+      (flet ((now ()
+               (handler-bind ((tuatara.syntax:matches-given-up
+                                (lambda (condition)
+                                  ;; copied before the tree read is let go: a block's own lasts only as long
+                                  (let ((request (tuatara.syntax:matches-given-up-request condition)))
+                                    (setf copy (and request (tuatara.syntax:copy-tree-pointer (second request))))))))
+                 (indent-typed-line-now buffer :group group :fresh fresh))))
+        (handler-case (now)
+          (tuatara.syntax:matches-given-up (condition)
+            (indent-as-line-before buffer)
+            (unless (and (tuatara.syntax:matches-given-up-request condition)
+                         (matches-later condition "indenting the new line"
+                                        ;; others given up then: another round
+                                        (lambda () (indent-typed-line buffer :group t :fresh t))
+                                        :buffer buffer :copy copy))
+              (when copy (tuatara.syntax:free-tree copy)))))))))
+
+(defun indent-typed-line-now (buffer &key group fresh)
+  "INDENT-TYPED-LINE's work, the line indented as its mode indents it,
+MATCHES-GIVEN-UP signalled when the code is not read in time; by the syntax
+tree there is, or with FRESH by one of the text as it is, waited for a
+moment."
+  (let ((line (tuatara.buffer:buffer-line-start buffer (point))))
+    (unless (eq (let ((*typed-line* (not fresh))) (indent-lines buffer line line :blank-lines t :group group)) :none)
+      (let ((line (tuatara.buffer:buffer-line-start buffer (point))))
+        (multiple-value-bind (width blank) (line-indentation buffer line)
+          (goto (+ line width))
+          (when (and blank (plusp width))
+            (setf (tuatara.buffer:buffer-local buffer 'typed-indentation)
+                  (cons (tuatara.buffer:buffer-text buffer) line))))))))
+
+(defun indent-as-line-before (buffer)
+  "Give the line of BUFFER holding point the indentation of the line before
+it, joining the undoable change before, and put point where its text begins."
+  (let* ((line (tuatara.buffer:buffer-line-start buffer (point)))
+         (before (and (plusp line) (tuatara.buffer:buffer-line-start buffer (1- line)))))
+    (when before
+      (multiple-value-bind (width) (line-indentation buffer line)
+        (multiple-value-bind (blanks blank column) (line-indentation buffer before)
+          (declare (ignore blanks blank))
+          (let* ((text (indentation-text buffer column))
+                 (octets (and (plusp (length text)) (tuatara.text:string-octets text))))
+            (unless (string= text (tuatara.buffer:buffer-string buffer :start line :end (+ line width)))
+              (tuatara.buffer:buffer-edit buffer (vector (tuatara.text:make-edit line (+ line width) octets))
+                                          :group t))))))
+    (multiple-value-bind (width) (line-indentation buffer (tuatara.buffer:buffer-line-start buffer (point)))
+      (goto (+ (tuatara.buffer:buffer-line-start buffer (point)) width)))))
 
 (defun forget-typed-indentation (buffer)
   "Take away the blanks INDENT-TYPED-LINE gave a blank line of BUFFER, as the

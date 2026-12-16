@@ -897,13 +897,17 @@ memory, or that memory ran short, and it was given up."
 (defmethod tuatara.syntax:host-say-helper-ended ((host defaults-host) helper)
   "Say that HELPER, a program running the grammars, ended while no parse ran
 in it (a parse that was running says so itself); its text is parsed again
-in a new one when it is next shown or edited."
+in a new one when it is next shown or edited. One from another build of
+Tuatara (:STALE) is not started again, and that is said instead."
   (when (zerop (car (tuatara.syntax:helper-parsing helper)))
-    (message "The program running the grammars ~(~a~); text is parsed again in a new one."
-             (case (tuatara.syntax:helper-ended helper)
-               (:hung "stopped answering and was ended")
-               (:broken "answered what cannot be right and was ended")
-               (t "ended")))))
+    (if (eq (tuatara.syntax:helper-ended helper) :stale)
+        (message "The program running the grammars is from another build of Tuatara: no text is parsed or ~
+                  coloured until it is built again with this one.")
+        (message "The program running the grammars ~(~a~); text is parsed again in a new one."
+                 (case (tuatara.syntax:helper-ended helper)
+                   (:hung "stopped answering and was ended")
+                   (:broken "answered what cannot be right and was ended")
+                   (t "ended"))))))
 
 (defun report-no-sandbox-for-grammars (trusted)
   "Say that text is not parsed, so not coloured, because there is no sandbox

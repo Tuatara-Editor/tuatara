@@ -3,33 +3,517 @@
 
 (in-package #:tuatara.tests)
 
+;; one match of one capture, for the first octet, repeated as a reply of
+;; LIES-HEAPED-UP-REPLY gives it
+(defparameter *one-match* (words 0 1 0 0 1 0))
+
+(defun lies-heaped-up-reply (octets)
+  "A helper's reply to a request for matches, OCTETS of matches of one capture
+each, as many as fit in them: written by halves, not consed match by match."
+  (let* ((match (length *one-match*))
+         (reply (make-array (* match (floor octets match)) :element-type '(unsigned-byte 8))))
+    (replace reply *one-match*)
+    (loop for done = match then (* 2 done)
+          while (< done (length reply))
+          do (replace reply reply :start1 done :end2 done))
+    reply))
+
 (define-test (syntax lying-matches-cost-little)
-  ;; a reply of more matches than the text asked about could have ends its
-  ;; helper at once; matches whose tests would read the whole text over and
-  ;; over fail those tests past what they may read, at once
+  ;; a reply of more matches than were asked for the part ends its helper at
+  ;; once, however large the text: one as large as a reply may be, for ten
+  ;; octets of a text of 4 MB, is not read; matches whose tests would read the
+  ;; whole text over and over fail those tests past what they may read, at once
   (let* ((grammar (tuatara.syntax:find-grammar "rust"))
          (query (tuatara.syntax:compile-query grammar "((identifier) @name (#match? @name \"^x\"))"))
          (rope (tuatara.text:string->rope (make-string (* 4 1024 1024) :initial-element #\x)))
-         (bytes (tuatara.text:rope-octet-length rope)))
-    (dolist (case (list (list 5000 10) (list 100 bytes)))
+         (bytes (tuatara.text:rope-octet-length rope))
+         (heaped (lies-heaped-up-reply (- tuatara.syntax::+reply-most+ 1024))))
+    (dolist (case (list (list 5000 10) (list (floor (length heaped) (length *one-match*)) 1) (list 100 bytes)))
       (destructuring-bind (matches width) case
-        (let ((reply (apply #'concatenate '(vector (unsigned-byte 8))
-                            (loop repeat matches collect (words 0 1 0 0 width 0))))
+        (let ((reply (if (= width 1)
+                         heaped
+                         (apply #'concatenate '(vector (unsigned-byte 8))
+                                (loop repeat matches collect (words 0 1 0 0 width 0)))))
               (seen 0) ended (began (get-internal-real-time)))
           (call-with-fake-helper
            (lambda (fd how body) (declare (ignore how body)) (fake-send fd 1 0 reply))
            (lambda (helper)
              (setf (gethash (tuatara.syntax::query-number query) (tuatara.syntax::helper-queries helper)) t)
+             (setf began (get-internal-real-time))
              (tuatara.syntax:map-query-matches (lambda (pattern captures count)
                                                  (declare (ignore pattern captures count))
                                                  (incf seen))
-                                               query (tuatara.syntax::%make-tree helper 1) rope 0 10)
+                                               query (tuatara.syntax::%make-tree helper 1) rope 0 10 :partial t)
              (setf ended (tuatara.syntax:helper-ended helper))))
-          (if (= matches 5000)
-              (is eq :broken ended "~s" case)
+          (if (< width bytes)
+              (is eq :broken ended "~s" (list (length reply) width))
               (progn (false ended) (is = 0 seen)))
-          (true (< seen matches))
+          (true (< seen (min matches 5000)) "~d matches taken" seen)
           (true (< (tuatara.runtime:seconds-since began) 2)))))))
+
+;; a Python name a.a.a ... 100,000 deep: every one of its parts holds the
+;; first line, and matches there, its name captured at its end, far past it
+(defparameter *deep-attributes*
+  (with-output-to-string (s)
+    (write-string "x = a" s)
+    (dotimes (i 100000) (write-string ".a" s))
+    (terpri s))
+  "A Python line of an attribute chain 100,000 deep.")
+
+(define-test (syntax matches-left-out-are-counted)
+  ;; matches touching the part asked about only where nothing is captured are
+  ;; left out, but counted: past four times the most taken, the part has too
+  ;; many, and the helper stops looking
+  (let ((noted 0) (seen 0))
+    (multiple-value-bind (tree rope parser) (parse-string "python" *deep-attributes*)
+      (sb-int:encapsulate 'tuatara.syntax::too-many-matches 'counted
+                          (lambda (function &rest arguments) (incf noted) (apply function arguments)))
+      (unwind-protect
+           (let ((query (tuatara.syntax:compile-query (tuatara.syntax:find-grammar "python")
+                                                      "(attribute attribute: (identifier) @property)")))
+             (true tree)
+             (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                 (declare (ignore pattern captures count))
+                                                 (incf seen))
+                                               query tree rope 0 10 :partial t)
+             (is = 1 noted "the part had too many")
+             (is = 0 seen)
+             (true (tuatara.syntax:helper-alive (tuatara.syntax::tree-helper tree))))
+        (sb-int:unencapsulate 'tuatara.syntax::too-many-matches 'counted)
+        (release-parse tree parser)))))
+
+(define-test (syntax quick-matches-on-a-thread-that-must-not-wait)
+  ;; a part of one line of the name 100,000 deep, asked on a thread that must
+  ;; not wait, as a command on the editor's own asks it: given up on within
+  ;; a few milliseconds, the helper kept; colours leave the part without its
+  ;; matches, anything else is refused, never handed what was found
+  (let ((noted 0) (seen 0))
+    (multiple-value-bind (tree rope parser) (parse-string "python" *deep-attributes*)
+      (sb-int:encapsulate 'tuatara.syntax::too-many-matches 'counted
+                          (lambda (function &rest arguments) (incf noted) (apply function arguments)))
+      (unwind-protect
+           (let ((query (tuatara.syntax:compile-query (tuatara.syntax:find-grammar "python")
+                                                      "(attribute attribute: (identifier) @property)")))
+             (true tree)
+             ;; the query given to the helper first, as it is once a buffer is coloured
+             (tuatara.syntax::ensure-query (tuatara.syntax::tree-helper tree) query)
+             (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p
+                                                                (this-thread-only)))
+                   (started (get-internal-real-time)))
+               (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                   (declare (ignore pattern captures count))
+                                                   (incf seen))
+                                                 query tree rope 0 10 :partial t)
+               (true (< (tuatara.runtime:seconds-since started) 0.2) "~,3f s"
+                     (tuatara.runtime:seconds-since started))
+               (fail (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                         (declare (ignore pattern captures count))
+                                                         (incf seen))
+                                                       query tree rope 0 10)
+                     'tuatara.syntax:matches-given-up))
+             (is = 2 noted)
+             (is = 0 seen)
+             (true (tuatara.syntax:helper-alive (tuatara.syntax::tree-helper tree))))
+        (sb-int:unencapsulate 'tuatara.syntax::too-many-matches 'counted)
+        (release-parse tree parser)))))
+
+(define-test (syntax quick-matches-held-to-their-time)
+  ;; the same short line two million times, every one a match of the whole
+  ;; text, far below the most taken for it: on a thread that must not wait
+  ;; the matches stop at *QUICK-MATCHES-TIME*, not at a count
+  (let ((noted 0))
+    (multiple-value-bind (tree rope parser)
+        (parse-string "python" (with-output-to-string (s) (dotimes (i 2000000) (write-line "a" s))))
+      (sb-int:encapsulate 'tuatara.syntax::too-many-matches 'counted
+                          (lambda (function &rest arguments) (incf noted) (apply function arguments)))
+      (unwind-protect
+           (let ((query (tuatara.syntax:compile-query (tuatara.syntax:find-grammar "python") "(identifier) @name"))
+                 (octets (tuatara.text:rope-octet-length rope)))
+             (true tree)
+             (tuatara.syntax::ensure-query (tuatara.syntax::tree-helper tree) query)
+             ;; two million matches are well within the most taken for the whole text
+             (true (> (tuatara.syntax::most-matches 0 octets) (* 4 2000000)))
+             (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p
+                                                                (this-thread-only)))
+                   (tuatara.syntax::*quick-matches-time* 0.03)
+                   (started (get-internal-real-time)))
+               (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                   (declare (ignore pattern captures count)))
+                                                 query tree rope 0 octets :partial t)
+               (true (< (tuatara.runtime:seconds-since started) 0.5) "~,3f s"
+                     (tuatara.runtime:seconds-since started)))
+             (is = 1 noted "the matches stopped at their time"))
+        (sb-int:unencapsulate 'tuatara.syntax::too-many-matches 'counted)
+        (release-parse tree parser)))))
+
+(defun python-docstring-text (octets)
+  "Python text of about OCTETS octets, nearly all of them a docstring of a
+word on each line, in a function first."
+  (with-output-to-string (s)
+    (format s "def first():~%    \"\"\"~%")
+    (dotimes (i (floor octets 11)) (format s "    Words.~%"))
+    (format s "    \"\"\"~%    return 1~%")))
+
+(defun python-docstring-buffer ()
+  "A buffer holding PYTHON-DOCSTRING-TEXT of 150 KB, its own helper started
+and Python's rules compiled."
+  (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*docstring*")
+                                            :text (python-docstring-text (* 150 1024)))))
+    (true (tuatara.syntax:buffer-helper buffer))
+    (true (funcall (tuatara.defaults::injection-resolver :rich 3) "python"))
+    buffer))
+
+(defun docstring-middle (text &optional (lines 0))
+  "Where the line LINES after the one seven eighths into TEXT, ASCII, begins
+and ends, as two values: in a 150 KB text, far enough in that the part read
+around it (INJECTION-WINDOW) begins inside the docstring."
+  (let ((at (1+ (or (position #\Newline text :end (floor (* 7 (length text)) 8) :from-end t) -1))))
+    (dotimes (i lines) (setf at (1+ (position #\Newline text :start at))))
+    (values at (1+ (position #\Newline text :start at)))))
+
+(defun docstring-middle-colours (buffer &optional (lines 0))
+  "The colours of the line LINES after the one DOCSTRING-MIDDLE finds in
+BUFFER's text, inside its docstring, read as Python as a text in another language in
+it, from as far around as INJECTION-WINDOW says, with what is kept for those
+\(CALL-WITH-INJECTIONS-KEPT) for its text as it is now, on a thread taken
+for the editor's; true as a second value while work on them goes on in the
+background or the colours are not final."
+  (let ((tuatara.syntax:*helper* (tuatara.syntax:buffer-helper buffer))
+        (tuatara.syntax:*parsing-buffer* buffer)
+        (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only)))
+        (rope (tuatara.buffer:buffer-text buffer))
+        (resolve (tuatara.defaults::injection-resolver :rich 3)))
+    (multiple-value-bind (start end) (docstring-middle (tuatara.text:rope-string rope) lines)
+      (multiple-value-bind (from to) (tuatara.syntax:injection-window rope start end)
+        (tuatara.syntax:call-with-injections-kept
+         buffer (tuatara.buffer:buffer-version buffer)
+         (lambda (round)
+           (declare (ignore round))
+           (copy-tree (tuatara.syntax:language-highlights resolve "python" (list (cons from to))
+                                                          rope start end))))))))
+
+(defun colouring-job (buffer)
+  "The work in the background on the texts in other languages of BUFFER when
+it works out colours, else NIL."
+  (let* ((kept (tuatara.buffer:buffer-local buffer :injections-kept))
+         (job (and kept (tuatara.syntax::injections-kept-job kept))))
+    (and job (some #'rest (tuatara.syntax::injected-parse-items job)) job)))
+
+(defun docstring-coloured-later (buffer &optional (seconds 30))
+  "Ask for the colours of DOCSTRING-MIDDLE-COLOURS of BUFFER until they are
+final, for at most SECONDS: the colours, and true as a second value when
+they were worked out in the background on the way."
+  (let ((deadline (tuatara.runtime:deadline-in seconds)) (later nil))
+    (loop
+      (multiple-value-bind (colours pending) (docstring-middle-colours buffer)
+        (when (colouring-job buffer) (setf later t))
+        (when (or (not pending) (tuatara.runtime:deadline-passed-p deadline))
+          (return (values colours later))))
+      (sleep 0.02))))
+
+(define-test (syntax colours-worked-out-in-the-background)
+  ;; near the end of a Python text 150 KB long, inside its docstring, read
+  ;; from within it: honest code thousands deep whose matches
+  ;; take longer than the editor's thread is given, so worked out in the
+  ;; background, shown once ready and kept, the next frame asking the helper
+  ;; nothing, nor a frame scrolled by a few lines
+  (let ((tuatara.syntax::*quick-matches-time* 0.005)
+        (buffer (python-docstring-buffer))
+        (asked 0))
+    (unwind-protect
+         (multiple-value-bind (colours later) (docstring-coloured-later buffer)
+           (true later "coloured in the background")
+           (true colours "the middle line coloured")
+           (sb-int:encapsulate 'tuatara.syntax::call-send 'counted
+                               (lambda (function &rest arguments) (incf asked) (apply function arguments)))
+           (unwind-protect
+                (progn
+                  (multiple-value-bind (again pending) (docstring-middle-colours buffer)
+                    (is equal colours again)
+                    (false pending))
+                  (multiple-value-bind (scrolled pending) (docstring-middle-colours buffer 5)
+                    (true scrolled "the line five down coloured")
+                    (false pending)
+                    (false (colouring-job buffer))))
+             (sb-int:unencapsulate 'tuatara.syntax::call-send 'counted))
+           (is = 0 asked "helper asked"))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax colours-from-the-background-dropped-when-stale)
+  ;; colours being worked out in the background for a text since changed, or
+  ;; for a buffer since killed, are not kept, and nothing waits on them
+  (let ((tuatara.syntax::*quick-matches-time* 0.005) (placed 0))
+    (sb-int:encapsulate 'tuatara.syntax::keep-placed 'counted
+                        (lambda (function &rest arguments) (incf placed) (apply function arguments)))
+    (dolist (how '(:edited :killed))
+      (let ((buffer (python-docstring-buffer))
+            (killed nil))
+        (unwind-protect
+             (let ((deadline (tuatara.runtime:deadline-in 30)))
+               (loop until (or (colouring-job buffer) (tuatara.runtime:deadline-passed-p deadline))
+                     do (docstring-middle-colours buffer) (sleep 0.02))
+               (let ((job (colouring-job buffer))
+                     (kept (tuatara.buffer:buffer-local buffer :injections-kept)))
+                 (true job "~a: coloured in the background" how)
+                 (when job
+                   (ecase how
+                     (:edited
+                      ;; a line put in at the top, and the text drawn again once the work is done:
+                      ;; the colours of the text before are let go
+                      (tuatara.buffer:buffer-insert buffer 0 (format nil "# new~%"))
+                      (sb-thread:join-thread (tuatara.syntax::injected-parse-thread job) :timeout 30 :default nil)
+                      (true (tuatara.syntax::injected-parse-finished job))
+                      (docstring-middle-colours buffer)
+                      (false (eq job (tuatara.syntax::injections-kept-job kept)))
+                      (is = 0 placed "colours kept"))
+                     (:killed
+                      (tuatara.buffer:kill-buffer buffer)
+                      (setf killed t)
+                      (false (tuatara.buffer:buffer-local buffer :injections-kept))
+                      (false (tuatara.syntax::injections-kept-job kept))
+                      (sb-thread:join-thread (tuatara.syntax::injected-parse-thread job) :timeout 30 :default nil)
+                      (true (tuatara.syntax::injected-parse-finished job))
+                      (is = 0 placed "colours kept"))))))
+          (unless killed (tuatara.buffer:kill-buffer buffer)))))
+    (sb-int:unencapsulate 'tuatara.syntax::keep-placed 'counted)))
+
+(define-test (syntax failed-colours-said-and-tried-again)
+  ;; the colours of a text failing in the background the first time: said in
+  ;; the debug log, not kept as final, worked out again and shown
+  (let ((tuatara.syntax::*quick-matches-time* 0.005)
+        (debug tuatara.runtime::*debug-on*)
+        (buffer (python-docstring-buffer))
+        (failing t) (said 0))
+    ;; debug mode on for the thread doing the work too
+    (setf tuatara.runtime::*debug-on* t)
+    (sb-int:encapsulate 'tuatara.syntax::later-colours 'failing
+                        (lambda (function &rest arguments)
+                          (when (shiftf failing nil) (error "a failure made by the test"))
+                          (apply function arguments)))
+    ;; the failure said in the debug log, debug mode on
+    (sb-int:encapsulate 'tuatara.runtime::queue-debug-report 'counted
+                        (lambda (function topic &rest arguments)
+                          (declare (ignore function arguments))
+                          (when (eq topic :job) (incf said))))
+    (unwind-protect
+         (multiple-value-bind (colours later) (docstring-coloured-later buffer)
+           (false failing)
+           (true later)
+           (true colours "coloured once tried again")
+           (true (plusp said) "the failure said"))
+      (sb-int:unencapsulate 'tuatara.syntax::later-colours 'failing)
+      (sb-int:unencapsulate 'tuatara.runtime::queue-debug-report 'counted)
+      (setf tuatara.runtime::*debug-on* debug)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax trees-let-go-when-work-fails)
+  ;; work in the background that fails after parsing texts lets go of the
+  ;; trees it made
+  (let* ((rope (tuatara.text:string->rope (format nil "x = 1~%y = 2~%")))
+         (grammar (tuatara.syntax:find-grammar "python"))
+         (helper (tuatara.syntax:kept-helper :shared))
+         (parse (tuatara.syntax::make-layer-work :grammar grammar :ranges (list (cons 0 6)) :key (list "python" 0)))
+         (colour (tuatara.syntax::make-layer-work :grammar grammar :ranges (list (cons 6 12)) :key (list "python" 6)))
+         (made '()) (freed '()))
+    (sb-int:encapsulate 'tuatara.syntax::parse-texts 'made
+                        (lambda (function &rest arguments)
+                          (let ((trees (apply function arguments)))
+                            (loop for (tree) in trees when tree do (push tree made))
+                            trees)))
+    (sb-int:encapsulate 'tuatara.syntax:free-tree 'freed
+                        (lambda (function tree) (push tree freed) (funcall function tree)))
+    (sb-int:encapsulate 'tuatara.syntax::later-colours 'failing
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (error "a failure made by the test")))
+    (unwind-protect
+         (progn
+           (fail (tuatara.syntax::injected-results (tuatara.syntax::make-injected-parse 0 helper rope nil)
+                                                   rope (list (list parse) (list colour nil 6 12)) helper))
+           (true made "a text parsed")
+           (true (every (lambda (tree) (member tree freed)) made) "its tree let go"))
+      (sb-int:unencapsulate 'tuatara.syntax::parse-texts 'made)
+      (sb-int:unencapsulate 'tuatara.syntax:free-tree 'freed)
+      (sb-int:unencapsulate 'tuatara.syntax::later-colours 'failing))))
+
+(define-test (syntax texts-kept-for-one-syntax-tree)
+  ;; what is kept for the texts in other languages of a buffer is for its
+  ;; syntax tree as it was: another tree, whose generations count afresh,
+  ;; finds none of it
+  (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*one-tree*") :text "x")))
+    (unwind-protect
+         (flet ((table-count ()
+                  (tuatara.syntax:call-with-injections-kept
+                   buffer 0 (lambda (round) (declare (ignore round))
+                              (hash-table-count tuatara.syntax::*injected-trees*)))))
+           (is = 0 (table-count))
+           (setf (gethash (list "python" '((0 . 1))) (tuatara.syntax::injections-kept-table
+                                                      (tuatara.buffer:buffer-local buffer :injections-kept)))
+                 :kept)
+           (is = 1 (table-count))
+           (setf (tuatara.buffer:buffer-local buffer :syntax) (tuatara.syntax::%make-syntax nil nil nil))
+           (is = 0 (table-count) "a new syntax tree, generation 0 again"))
+      (setf (tuatara.buffer:buffer-local buffer :syntax) nil)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax texts-kept-for-one-kind-of-count)
+  ;; what is kept for the texts in other languages of a buffer counted by its
+  ;; tree's generations is not used for its versions, nor the other way round
+  (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*one-kind*") :text "x")))
+    (unwind-protect
+         (flet ((table-count (kind)
+                  (tuatara.syntax:call-with-injections-kept
+                   buffer 0 (lambda (round) (declare (ignore round))
+                              (hash-table-count tuatara.syntax::*injected-trees*))
+                   :kind kind)))
+           (is = 0 (table-count :tree))
+           (setf (gethash (list "python" '((0 . 1))) (tuatara.syntax::injections-kept-table
+                                                      (tuatara.buffer:buffer-local buffer :injections-kept)))
+                 :kept)
+           (is = 1 (table-count :tree))
+           (is = 0 (table-count :version) "counted by versions"))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax failed-parse-taken-in-for-its-text)
+  ;; texts that failed to parse in the background, taken in for the text as it
+  ;; is: noted as failed for the buffer and kept as not parsed
+  (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*failed-parse*") :text "x"))
+         (kept (tuatara.syntax::buffer-injections buffer))
+         (grammar (tuatara.syntax::make-grammar "no-such-grammar-made-by-a-test" #() #()))
+         (key (list "nosuch" '((0 . 1))))
+         (job (tuatara.syntax::make-injected-parse 0 nil (tuatara.buffer:buffer-text buffer) nil)))
+    (unwind-protect
+         (progn
+           (setf (tuatara.syntax::injected-parse-items job)
+                 (list (list (tuatara.syntax::make-layer-work :grammar grammar :key key :ranges '((0 . 1))))))
+           (with-functions-replaced ((tuatara.syntax::parse-texts (lambda (&rest arguments)
+                                                                    (declare (ignore arguments))
+                                                                    (error 'storage-condition))))
+             (true (tuatara.syntax::start-injected-parse kept job))
+             (true (tuatara.syntax::take-in-injected-parse kept 0 :wait 5)))
+           (multiple-value-bind (tree known) (gethash key (tuatara.syntax::injections-kept-table kept))
+             (false tree)
+             (true known))
+           (true (member "no-such-grammar-made-by-a-test" (tuatara.syntax::faulted-names buffer) :test #'equal)))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(defun asked-once (helper)
+  "The status of one request asked of HELPER (CALL-SEND), :DEAD when it
+ended, or NIL when no connection to it could be had."
+  (tuatara.syntax::with-call (call helper tuatara.syntax::+op-has-error+)
+    (tuatara.syntax::call-u32 call 1)
+    (tuatara.syntax::call-send call)))
+
+(define-test (syntax helper-of-another-protocol-not-used)
+  ;; a helper just started is known by the protocol it wrote first, read once
+  ;; its first reply comes: another number, or none, and the reply is not
+  ;; taken, the helper ended as stale and its program not started again until
+  ;; written anew, unless the time it was written is not known
+  (with-test-directory (directory)
+    (let ((program (merge-pathnames "tuatara-syntax-helper" directory))
+          (gone (merge-pathnames "gone" directory))
+          (version (lambda (protocol) (words 4 0 tuatara.syntax::+op-version+ protocol)))
+          (before tuatara.syntax::**stale-helper-programs**))
+      (with-open-file (o program :direction :output) (write-string "" o))
+      (unwind-protect
+           (dolist (case (list (list (funcall version tuatara.syntax::+helper-protocol+) 0 program)
+                               (list (funcall version (1+ tuatara.syntax::+helper-protocol+)) :dead program)
+                               (list nil :dead program)
+                               (list nil :dead gone)))
+             (destructuring-bind (first expected path) case
+               (setf tuatara.syntax::**stale-helper-programs** before)
+               (call-with-fake-helper
+                (lambda (fd how body) (declare (ignore how body)) (fake-send fd 1 0 (words 0)))
+                (lambda (helper)
+                  (setf (tuatara.syntax::helper-program helper) path)
+                  (is eql expected (asked-once helper) "~s" case)
+                  (is eq (if (eql expected 0) nil :stale) (tuatara.syntax:helper-ended helper))
+                  (is eq (and (eql expected :dead) (eq path program))
+                      (tuatara.syntax::stale-helper-program-p path)))
+                :first-message first)))
+        (setf tuatara.syntax::**stale-helper-programs** before)))))
+
+(define-test (syntax helper-not-stale-without-a-reply)
+  ;; no connection to be had to a helper just started: nothing is asked, and
+  ;; it is not taken for one of another protocol
+  (let ((before tuatara.syntax::**stale-helper-programs**))
+    (call-with-fake-helper
+     (lambda (fd how body) (declare (ignore how body)) (fake-send fd 1 0 (words 0)))
+     (lambda (helper)
+       (sb-int:encapsulate 'tuatara.syntax::take-call 'none (constantly nil))
+       (unwind-protect
+            (progn (false (asked-once helper))
+                   (true (tuatara.syntax:helper-alive helper))
+                   (true (eq before tuatara.syntax::**stale-helper-programs**)))
+         (sb-int:unencapsulate 'tuatara.syntax::take-call 'none)))
+     :first-message nil)))
+
+(define-test (syntax ended-helper-not-taken-for-stale)
+  ;; a helper ended before its first reply was checked: its first connection,
+  ;; closed and its number perhaps another's, is not read, and its program not
+  ;; taken for one of another protocol
+  (with-test-directory (directory)
+    (let ((program (merge-pathnames "tuatara-syntax-helper" directory))
+          (before tuatara.syntax::**stale-helper-programs**))
+      (with-open-file (o program :direction :output) (write-string "" o))
+      (unwind-protect
+           (call-with-fake-helper
+            (lambda (fd how body) (declare (ignore how body)) (fake-send fd 1 0 (words 0)))
+            (lambda (helper)
+              (setf (tuatara.syntax::helper-program helper) program)
+              (tuatara.syntax::end-helper helper :stopped)
+              (false (tuatara.syntax::helper-protocol-checked-p helper))
+              (false (tuatara.syntax::stale-helper-program-p program)))
+            :first-message nil)
+        (setf tuatara.syntax::**stale-helper-programs** before)))))
+
+(define-test (syntax own-helper-started-without-asking)
+  ;; a helper started on a thread that must not wait, as the editor's own, is
+  ;; asked nothing there as it starts
+  (let ((here sb-thread:*current-thread*) (asked-here 0) (helper nil)
+        (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only))))
+    (sb-int:encapsulate 'tuatara.syntax::call-send 'counted
+                        (lambda (function &rest arguments)
+                          (when (eq sb-thread:*current-thread* here) (incf asked-here))
+                          (apply function arguments)))
+    (unwind-protect
+         (progn
+           (loop repeat 50
+                 do (setf helper (tuatara.syntax::start-own-helper :at-once t))
+                 until (tuatara.syntax::helper-p helper)
+                 do (sleep 0.1))
+           (true (tuatara.syntax::helper-p helper))
+           (is = 0 asked-here))
+      (sb-int:unencapsulate 'tuatara.syntax::call-send 'counted)
+      (when (tuatara.syntax::helper-p helper)
+        (tuatara.syntax::stop-helper helper)))))
+
+(define-test (syntax periodic-matches-held-to-their-time)
+  ;; the same short line two million times, every one a match: the matches of
+  ;; the whole text stop at their time, the clock read every few matches as
+  ;; well as by the cursor's own checks, which may all fall on matches
+  (let ((noted 0))
+    (multiple-value-bind (tree rope parser)
+        (parse-string "python" (with-output-to-string (s) (dotimes (i 2000000) (write-line "a" s))))
+      (sb-int:encapsulate 'tuatara.syntax::too-many-matches 'counted
+                          (lambda (function &rest arguments) (incf noted) (apply function arguments)))
+      (unwind-protect
+           (let* ((query (tuatara.syntax:compile-query (tuatara.syntax:find-grammar "python") "(identifier) @name"))
+                  (octets (tuatara.text:rope-octet-length rope))
+                  ;; the time given: half the editor's wait, a second a megabyte more
+                  (given (/ (tuatara.syntax::matches-limits (+ 0.2 (/ octets (* 1024 1024)))) 1000))
+                  (started (get-internal-real-time)))
+             (true tree)
+             (let ((tuatara.syntax:*syntax-helper-wait* 0.2))
+               (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                   (declare (ignore pattern captures count)))
+                                                 query tree rope 0 octets :partial t))
+             (is = 1 noted "the matches stopped at their time")
+             (true (< (tuatara.runtime:seconds-since started) (+ given 1)) "~,1f s for ~,1f s given"
+                   (tuatara.runtime:seconds-since started) given)
+             (true (tuatara.syntax:helper-alive (tuatara.syntax::tree-helper tree))))
+        (sb-int:unencapsulate 'tuatara.syntax::too-many-matches 'counted)
+        (release-parse tree parser)))))
 
 (define-test (syntax helper-ended-without-waiting-on-the-editors-thread)
   ;; a helper found dead by a question asked on the editor's thread is ended there, its end waited for elsewhere
@@ -309,7 +793,7 @@
                    (tuatara.syntax:map-query-matches (lambda (pattern captures count)
                                                        (declare (ignore pattern captures count))
                                                        (incf seen))
-                                                     query tree rope 0 (tuatara.text:rope-octet-length rope))
+                                                     query tree rope 0 (tuatara.text:rope-octet-length rope) :partial t)
                    (is = 0 seen)
                    (true (< (tuatara.runtime:seconds-since began) 1))
                    (true (tuatara.syntax:helper-alive helper))
@@ -317,7 +801,7 @@
                    (tuatara.syntax:map-query-matches (lambda (pattern captures count)
                                                        (declare (ignore pattern captures count))
                                                        (incf seen))
-                                                     query tree rope 0 40)
+                                                     query tree rope 0 40 :partial t)
                    (true (plusp seen))
                    (true (tuatara.syntax:helper-alive helper))
                    ;; text in another language whose matches are too many: its trees let go
@@ -405,7 +889,9 @@
          (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only)))
                (began (get-internal-real-time)))
            (tuatara.buffer:kill-buffer buffer)
-           (true (< (tuatara.runtime:seconds-since began) 0.05)))
+           ;; the room is held for 10 s: a kill that waited for it would take that long, one that did not
+           ;; takes well under 2 s even on a loaded machine
+           (true (< (tuatara.runtime:seconds-since began) 2)))
       (sb-thread:signal-semaphore letting-go)
       (sb-thread:join-thread holder :default nil))
     (false (tuatara.syntax:helper-alive helper))
@@ -507,7 +993,7 @@
          (tuatara.syntax:map-query-matches (lambda (pattern captures count)
                                              (declare (ignore pattern captures count))
                                              (incf seen))
-                                           query tree rope 0 20)
+                                           query tree rope 0 20 :partial t)
          (is = 0 seen)
          (true (tuatara.syntax:helper-alive helper))))))
   (let ((buffer (tuatara.buffer:make-buffer "*slow-whole*" :text "fn main() {}"))
@@ -522,7 +1008,7 @@
                 (setf (gethash (tuatara.syntax::query-number query) (tuatara.syntax::helper-queries helper)) t)
                 (tuatara.syntax:map-query-matches (lambda (&rest r) (declare (ignore r)))
                                                   query (tuatara.syntax::%make-tree helper 1)
-                                                  (tuatara.buffer:buffer-text buffer) 0 12))
+                                                  (tuatara.buffer:buffer-text buffer) 0 12 :partial t))
               (is eq :slow (tuatara.syntax:helper-ended helper))))
            (false (tuatara.syntax::grammar-off-p (tuatara.syntax:find-grammar "rust") buffer))
            (tuatara.syntax::note-faulted buffer :all)

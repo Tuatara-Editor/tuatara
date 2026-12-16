@@ -376,8 +376,10 @@ narrowed buffer, within the part shown."
 
 (defun search-pieces (state)
   "The stretches, (START . END) in order, that STATE's replacement is limited
-to when it is made of several (SEARCH-SCOPE); NIL for one."
-  (and (search-replacing-p state) (nth-value 3 (search-scope state))))
+to when it is made of several (SEARCH-SCOPE); NIL for one. Complexity: O(1)."
+  (let* ((preset (search-state-preset state))
+         (selected (getf preset :selected)))
+    (and (getf preset :selected-scope) (consp selected) (rest selected) selected)))
 
 (defun search-block (state)
   "The large rectangle STATE's replacement is limited to, a BLOCK-SCOPE, or NIL:
@@ -791,12 +793,12 @@ scope and the case flags. Typing into the replacement changes none of it."
 
 (defun search-highlights (editor window rows)
   "Highlight function: while a search runs, its matches in ROWS (SEARCH-RANGES),
-the current one too, and outside its scope dimmed. Only windows showing the
-buffer searched show them."
+the current one too. Only windows showing the buffer searched show them; what
+lies outside a limited scope is faded by SEARCH-SHOW-SCOPE."
   (declare (ignore editor))
   (let ((state *search*))
     (when (and state (plusp (length rows)) (eq (tuatara.display:window-buffer window) (current-buffer)))
-      (search-ranges state window rows :current t :scope t))))
+      (search-ranges state window rows :current t))))
 
 (defun lit-search-highlights (editor window rows)
   "Highlight function: after a search ended at a match, its matches in ROWS
@@ -861,7 +863,7 @@ too slow on this text to find them in a moment. The one way the matches lit on
 screen and the replacements shown beside them are found."
   ;; a large rectangle's rows are read only as the replacement comes to them
   (when (search-block state) (return-from matches-in-view nil))
-  (let* ((pieces (coerce (search-pieces state) 'simple-vector))
+  (let* ((pieces (scope-pieces-vector (search-pieces state)))
          (n (length pieces)))
     (flet ((first-piece (position)
              ;; the index of the first piece ending after POSITION
@@ -882,19 +884,16 @@ screen and the replacements shown beside them are found."
                            stretches)
                        :keep #'list))))
 
-(defun search-ranges (state window rows &key current scope)
+(defun search-ranges (state window rows &key current)
   "STATE's matches in ROWS of WINDOW as highlight ranges: with CURRENT its
 current match with :search-current, the others with :search-other. For a
 replacement, only the matches it will replace: those in its scope; while its
 question is open (REPLACE-GOING-P), with :replace-going, what takes their place
 shown beside them once the replacement is typed (SHOW-REPLACE-PREVIEW), the one
-asked at first still :search-current when each is asked at. With SCOPE, when the
-search or replacement is limited to a line or the region, the text outside it is
-shown with :search-outside-scope."
+asked at first still :search-current when each is asked at."
   (let* ((rope (tuatara.buffer:buffer-text (tuatara.display:window-buffer window)))
          (line (search-line-of state))
          (from (tuatara.display:row-start (aref rows 0)))
-         (to (tuatara.display:row-end (aref rows (1- (length rows)))))
          (match (and current (search-state-match state)))
          (preview (replace-going-p state))
          (ranges '()))
@@ -921,14 +920,6 @@ shown with :search-outside-scope."
                   (cdr match)
                   (if (and preview (not (find #\c (search-flags state)))) :replace-going :search-current))
             ranges))
-    ;; dim what lies outside a limited scope; first in the list, so matches win
-    (when scope
-      (multiple-value-bind (low high) (search-bounds state (tuatara.display:window-buffer window))
-        (when (< high to) (push (list (max from high) to :search-outside-scope) ranges))
-        (when (< from low) (push (list from (min low to) :search-outside-scope) ranges))
-        (loop for (a b) on (search-pieces state)
-              when (and b (< (cdr a) (car b)) (< (cdr a) to) (> (car b) from))
-                do (push (list (max from (cdr a)) (min to (car b)) :search-outside-scope) ranges))))
     ranges))
 
 (defun replace-going-p (state)
@@ -1202,9 +1193,24 @@ and how many there are (SEARCH-COUNT-WORDS)."
   ;; selection that moving point would reshape
   (when (search-state-region state)
     (setf (tuatara.buffer:buffer-mark-active-p (current-buffer)) (search-keeps-region-p state)))
+  (search-show-scope state)
   (let ((filtering (and (search-state-filtering state) (take-in-filter-jobs (search-state-filtering state))))
         (counting (update-search-count state)))
     (values (or (search-state-background state) filtering counting) (search-prompt state) (search-count-words state))))
+
+(defun search-show-scope (state)
+  "Show what STATE's search or replacement is limited to as what its question
+acts on (SHOW-ASKED-SCOPE): the line, the region or what was selected as it
+began, the rest faded and its rows marked; nothing when it is the whole
+buffer, or the part shown of a narrowed one. Complexity: O(1) while the
+scope stays the same."
+  (let ((b (current-buffer)))
+    (show-asked-scope b (or (search-block state)
+                            (search-pieces state)
+                            (multiple-value-bind (low high) (search-bounds state b)
+                              (multiple-value-bind (start end) (tuatara.buffer:buffer-bounds b)
+                                (and (not (and (= low start) (= high end)))
+                                     (list (cons low high)))))))))
 
 (defun search-loop (state &optional offered)
   "Run the incremental search: its string is typed in the minibuffer, OFFERED
@@ -1214,7 +1220,7 @@ buffer searched (or the list narrowed) at each change of it, the keys of
 \(*PATTERN-HISTORY*) brought back with \\<minibuffer>\\[minibuffer-previous-history] and \\[minibuffer-next-history].
 \\<search>\\[search-exit] carries it out (SEARCH-CARRY-OUT); \\[search-abort]
 goes back to where it began; what was typed is kept in the history either way."
-  (let* ((editor *editor*) (*search-in-loop* t)
+  (let* ((editor *editor*) (*search-in-loop* t) (*asked-scope* nil)
          (filtering (search-state-filtering state))
          (unpreview (and (search-replacing-p state) (show-replace-preview state (current-buffer)))))
     (setf *search* state *search-lit-shown* nil)

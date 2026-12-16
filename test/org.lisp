@@ -281,18 +281,16 @@ signs, not indented, drawers open."
 
 (defun org-code-parser-awaited ()
   "An action for a test session (QUEUE-TEST-KEYS) that waits until the program
-parsing the code of *scratch* runs, queued again in its turn for at most 20
-seconds; the editor draws after it as it does when woken."
-  (let ((start (get-internal-real-time)))
-    (labels ((wait ()
-               (let ((own (tuatara.buffer:buffer-local (tuatara.buffer:find-buffer "*scratch*") :syntax-helper)))
-                 (unless (or (and own (tuatara.syntax:helper-alive own))
-                             (> (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                   (sleep 0.02)
-                   (tuatara.frontend.fake:fake-queue-event
-                    (tuatara.command::frame-frontend (tuatara.command::editor-frame tuatara.command:*editor*))
-                    #'wait)))))
-      #'wait)))
+parsing the code of *scratch* runs and no work on its code is under way in
+the background, its colours then drawn (SESSION-AWAITED)."
+  (session-awaited (lambda (f)
+                     (declare (ignore f))
+                     (let* ((buffer (tuatara.buffer:find-buffer "*scratch*"))
+                            (own (tuatara.buffer:buffer-local buffer :syntax-helper))
+                            (kept (tuatara.buffer:buffer-local buffer :injections-kept)))
+                       (and own (tuatara.syntax:helper-alive own)
+                            kept (null (tuatara.syntax::injections-kept-job kept))
+                            (null (tuatara.syntax::injections-kept-next kept)))))))
 
 (defun org-row-org-faces (f row)
   "The faces of Org's own (and :comment) on ROW of the frontend F's last frame."

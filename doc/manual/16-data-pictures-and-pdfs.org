@@ -138,12 +138,17 @@ line the header once more. If none of your files has a header, set
 
 ~M-x csv-column-mode~ shows the fields in columns, as =column -s, -t= would
 print the file. After each field come blanks up to where the next column
-begins. The separator stays at the start of those blanks; a tab or a space
-is shown as blanks alone. The mode line says =Columns= while it is on.
+begins, and the separator itself is shown as the first of those blanks. The
+mode line says =Columns= while it is on. To see each separator at the start of
+its blanks instead, set =*csv-column-hide-separator*= to =nil=; a tab or a
+space is shown as a blank either way. Quotes around fields are always shown.
 
 The file itself is not changed. The blanks are only on the screen, so the
-cursor, search and editing work on the text as it is written. The cursor
-moves from the separator to the first letter of the next field in one step.
+cursor, search and editing work on the text as it is written. With the cursor
+on a separator, it stands on the blank that shows it, and deleting a character
+there deletes the separator. A search for a comma finds it there too. The
+cursor moves from the separator to the first letter of the next field in one
+step.
 
 A column is as wide as the widest field seen in it since you turned the mode
 on, the header too while ~C-x / L~ keeps it at the top. Columns grow as you
@@ -154,9 +159,18 @@ set, is cut short with =…= standing for the rest; with the cursor in that
 rest, the cursor stands on the =…=. Two windows on the same file, and the
 lines a filter leaves (~C-x / h~), are set in the same columns.
 
+To read such a field in full, put the cursor in its column and press
+~C-c C-w~; a separator counts with the field before it. That column is then
+shown whole, as wide as the widest field seen in it, and it grows as wider
+fields scroll into view; the other columns stay as they are. Press ~C-c C-w~
+in that column again to cut it at the limit once more. Turning the mode off,
+or reverting the file, cuts it again too.
+
 Only the lines on the screen are read, so a file of many gigabytes opens and
 scrolls as quickly as a small one. To line up every CSV and TSV file, set
-=*global-csv-column-mode*= to =t= in your init file.
+=*global-csv-column-mode*= to =t= in your init file. A file opened safely has
+no CSV mode, so its fields are not set in columns; ~M-x end-safe-visit~ opens
+it as usual.
 
 #+begin_try Try it, with a club's members
 1. Press ~C-x C-f~, type =~/members.csv= and press ~RET~. Press ~i~ and type
@@ -174,16 +188,16 @@ scrolls as quickly as a small one. To line up every CSV and TSV file, set
    rest, and the mode line shows =col 2= with no name. Press ~C-x / t~ again
    to make it the header.
 7. Press ~M-x~, type =csv-column-mode= and press ~RET~. The towns now start
-   in one column, and the mode line says =Columns=. Press ~l~ along the first
-   line: the cursor jumps from each comma to the next field. Run the command
-   again to see the file as written.
+   in one column, the commas are blanks, and the mode line says =Columns=.
+   Press ~l~ along the first line: the cursor jumps from each comma's blank
+   to the next field. Run the command again to see the file as written.
 #+end_try
 
 *** Commands, settings and faces for tables
 
-#+table: commands csv-mode tsv-mode csv-define-separator list-toggle-header list-toggle-header-lock csv-column-mode global-csv-column-mode
+#+table: commands csv-mode tsv-mode csv-define-separator list-toggle-header list-toggle-header-lock csv-column-mode global-csv-column-mode csv-column-widen
 
-#+table: settings *csv-separator* *csv-header* *list-header-lock* *global-csv-column-mode* *csv-column-modes* *csv-column-limit*
+#+table: settings *csv-separator* *csv-header* *list-header-lock* *global-csv-column-mode* *csv-column-modes* *csv-column-limit* *csv-column-hide-separator*
 
 #+table: faces :csv-column-0 :csv-column-1 :csv-column-2 :csv-column-3 :csv-column-4 :csv-column-5 :csv-column-6 :csv-column-7 :csv-separator
 

@@ -350,8 +350,8 @@ tables, formulas and agenda."
 
 (defun install-display-features (editor)
   "Install the features of the display into EDITOR: toggles, the line
-highlight, spelling, soft wrap, windows and frames, the calendar, fonts and the
-gutter."
+highlight, spelling, soft wrap, windows and frames, the calendar, fonts, the
+gutter, and what a question acts on."
   (install-display-toggles)
   (install-current-line)
   (install-current-column)
@@ -371,7 +371,8 @@ gutter."
   (install-font)
   (install-font-list)
   (install-line-numbers)
-  (install-vc-gutter editor))
+  (install-vc-gutter editor)
+  (install-asked-scope))
 
 (defun install-defaults (editor)
   "Install the standard bindings and the modal editing into EDITOR. Pass as :SETUP to RUN-EDITOR."

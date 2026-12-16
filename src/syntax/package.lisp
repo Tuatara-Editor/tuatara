@@ -35,7 +35,10 @@ background, colouring and moving by syntax.")
            #:compile-query #:query #:query-p #:query-grammar #:query-captures #:query-properties
            #:query-not-answered #:query-error #:query-error-kind #:query-error-line #:query-error-text
            #:query-error-grammar
-           #:map-query-matches #:query-non-local #:disable-query-pattern #:query-starts #:query-source
+           #:map-query-matches #:matches-given-up #:matches-given-up-request #:matches-found
+           #:*matches-at-hand* #:found-matches-entry #:found-matches
+           #:query-non-local #:disable-query-pattern #:query-starts
+           #:query-source
            ;; syntax trees of buffers, and their colours
            #:syntax #:syntax-p #:syntax-buffer #:buffer-syntax #:parse-state #:attach-syntax #:detach-syntax
            #:with-text-syntax
@@ -48,8 +51,9 @@ background, colouring and moving by syntax.")
            #:*syntax-refresh-delay* #:*syntax-refresh-keeps-tree* #:syntax-patched #:syntax-no-refresh
            #:*syntax-size-limit* #:*syntax-wait* #:*syntax-edit-limit*
            #:syntax-highlights #:keep-lately #:*colours-kept* #:luhn-p #:iban-check-p #:iban-length
-           #:*rules-generation* #:rich-highlights #:language-highlights #:injection-cut
-           #:*injection-reach*
+           #:*rules-generation* #:rich-highlights #:language-highlights #:injection-cut #:injection-window
+           #:with-quick-budget
+           #:*injection-reach* #:call-with-injections-kept
            ;; moving by the tree
            #:tree-node #:tree-node-p #:tree-node-start #:tree-node-end #:tree-node-name #:tree-node-named
            #:tree-node-children #:tree-node-broken #:tree-node-symbol #:node-child-ranges #:node-ancestry #:select-node

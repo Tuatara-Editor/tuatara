@@ -167,12 +167,15 @@ bracket, the brackets are counted within *SHOW-PAREN-REACH* octets."
   "The partner of the bracket at octet AT of BUFFER, two values: its octet
 and whether it is of AT's kind, or :TEXT or :NONE, as the syntax tree says
 \(TREE-BRACKET-PARTNER); else as counting brackets FORWARD or back finds
-\(COUNTED-BRACKET-PARTNER)."
+\(COUNTED-BRACKET-PARTNER). :NONE too when the strings and comments around
+it are not read in time (TUATARA.SYNTAX:MATCHES-GIVEN-UP)."
   (let ((syntax (ready-syntax buffer)))
-    (multiple-value-bind (partner same) (if syntax (tree-bracket-partner syntax at) :unknown)
-      (if (eq partner :unknown)
-          (counted-bracket-partner buffer syntax at forward)
-          (values partner same)))))
+    (handler-case
+        (multiple-value-bind (partner same) (if syntax (tree-bracket-partner syntax at) :unknown)
+          (if (eq partner :unknown)
+              (counted-bracket-partner buffer syntax at forward)
+              (values partner same)))
+      (tuatara.syntax:matches-given-up () :none))))
 
 (defvar *paren-shown* nil
   "What PAREN-HIGHLIGHTS found last, kept until point, the text or its syntax

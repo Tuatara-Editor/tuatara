@@ -7,16 +7,18 @@
 # trees and queries it holds, then often with its numbers, counts and lengths
 # made wrong, cut short or replaced by random octets, all from SEED. The text
 # a parse asks for is given from texts made to be hard on a parser. Fails
-# (exit 1) when the helper ends, or a reply does not answer the request it
-# follows; a connection the helper closes on a request it cannot read is
-# opened again. What the helper writes, its sanitizers' reports among it,
+# (exit 1) when the helper does not first say the protocol it speaks, it
+# ends, a reply does not answer the request it follows, or a reply of
+# matches is not made as the op says (CHECKED) or comes long after its
+# time; a connection the helper closes on a request it cannot read is opened
+# again. What the helper writes, its sanitizers' reports among it,
 # goes to LOG; the last requests sent, each its op and body in hexadecimal,
 # to LOG.last when the helper ends. With two, a second connection, from a
 # thread of its own, lets go of, edits, copies and runs the trees and queries
 # the first is using, all the while: as it parses, matches or reads them, or
 # makes large rules and answers with them.
 """Send the syntax helper requests made to be wrong; see the comment above."""
-import array, collections, itertools, random, socket, struct, subprocess, sys, threading
+import array, collections, itertools, random, socket, struct, subprocess, sys, threading, time
 
 helper, grammars, rounds, seed, log = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
 two = sys.argv[6:] == ['two']
@@ -25,10 +27,14 @@ rnd = random.Random(seed)
 OP_GRAMMAR, OP_PARSER, OP_PARSER_DELETE, OP_PARSE, OP_CANCEL = 1, 2, 3, 4, 5
 OP_COPY, OP_TREE_DELETE, OP_QUERY, OP_QUERY_DELETE, OP_DISABLE, OP_MATCHES = 7, 8, 9, 10, 11, 12
 OP_ANCESTRY, OP_SELECT, OP_CHILDREN, OP_HAS_ERROR, OP_RESET, OP_MEMORY, OP_CONNECT = 13, 14, 15, 16, 17, 18, 19
-OP_PARSE_RANGES, OP_MATCHES_MANY, OP_CHILDREN_MANY, OP_EDITS, OP_READ = 20, 21, 22, 23, 64
+OP_PARSE_RANGES, OP_MATCHES_MANY, OP_CHILDREN_MANY, OP_EDITS, OP_VERSION, OP_READ = 20, 21, 22, 23, 24, 64
 KNOWN = [OP_GRAMMAR, OP_PARSER, OP_PARSER_DELETE, OP_PARSE, OP_COPY, OP_TREE_DELETE, OP_QUERY, OP_QUERY_DELETE,
          OP_DISABLE, OP_MATCHES, OP_ANCESTRY, OP_SELECT, OP_CHILDREN, OP_HAS_ERROR, OP_RESET, OP_MEMORY,
          OP_PARSE_RANGES, OP_MATCHES_MANY, OP_CHILDREN_MANY, OP_EDITS]
+# what the helper says it speaks as it starts (OP_VERSION), and the statuses of a reply refused
+PROTOCOL, TOO_LARGE, TOO_MANY = 4, 2, 3
+# the octets given for a part's matches in place of them: none known, too many
+NO_MATCHES, TOO_MANY_LENGTH = 0xffffffff, 0xfffffffe
 
 # languages, with rules for them that capture much and test text
 LANGUAGES = {
@@ -64,12 +70,17 @@ class Ended(Exception):
 
 
 class Mismatch(Exception):
-    """A reply did not answer the request it followed."""
+    """A reply did not answer the request it followed, or is not made as its op says."""
 
 
 first, theirs = socket.socketpair()
 proc = subprocess.Popen([helper, grammars], stdin=theirs, stderr=open(log, 'ab'))
 theirs.close()
+first.settimeout(120)
+if first.recv(16, socket.MSG_WAITALL) != struct.pack('<4I', 4, 0, OP_VERSION, PROTOCOL):
+    print('the helper did not say first that it speaks protocol %d' % PROTOCOL)
+    proc.kill()
+    sys.exit(1)
 
 
 connecting = threading.Lock()
@@ -112,6 +123,9 @@ def request(op, body, connection=None, rnd=rnd):
     the random state RND, and return its status and reply."""
     connection = connection or conn
     number = next(serial.setdefault(connection, itertools.count(2)))
+    if op in (OP_EDITS, OP_TREE_DELETE):
+        # its nodes moved, or its number given to another: where they may end is no longer known
+        lengths[at_word(body, 0)] = None
     sent.append((op, body))
     connection.sendall(u(len(body), number, op) + body)
     while True:
@@ -129,6 +143,10 @@ def request(op, body, connection=None, rnd=rnd):
 
 
 parsers, trees, queries = {}, [], {}
+# the octets of the text each tree was parsed from, while its nodes cannot lie past them
+lengths = {}
+# the numbers of the queries holding the large rules
+large = set()
 using = []
 
 
@@ -148,11 +166,13 @@ def interfere(rnd):
         (OP_DISABLE, u(query, rnd.randrange(4))),
         (OP_QUERY, u(query, 4) + b'rust' + LANGUAGES['rust']),
         (OP_QUERY, u(query, 4) + b'rust' + LARGE_RULES),
-        (OP_MATCHES, u(query, tree, 0, n)),
+        (OP_MATCHES, u(query, tree, 0, n, rnd.choice([0, 3, 1 << 20, 0xfffffffd, 0xfffffffe]),
+                       rnd.choice([0, 50, 2000]), rnd.choice([0, 1 << 24]))),
         (OP_HAS_ERROR, u(tree)),
     ])
     status, data = request(op, body, other, rnd)
-    take(op, status, data)
+    checked(op, body, status, data)
+    take(op, status, data, body)
     stats['interfering'] += 1
 
 
@@ -212,10 +232,10 @@ def made_request():
     """A request of some op, made from what the helper holds, its body perhaps spoilt."""
     global text
     name = rnd.choice(list(LANGUAGES))
-    tree, query = a(trees), a(list(queries.values()))
+    tree, query = a(trees), a(list(queries.values()) + list(large))
     parser = parsers.get(name, 0)
     n = len(text)
-    op = rnd.choice(KNOWN + [0, 6, 24, 63, 65, rnd.randrange(1 << 32)])
+    op = rnd.choice(KNOWN + [0, 6, OP_VERSION, 63, 65, rnd.randrange(1 << 32)])
     if op in (OP_GRAMMAR, OP_PARSER):
         body = rnd.choice([name.encode(), b'../x', b'a' * 80, b'', b'rust\0'])
     elif op in (OP_PARSER_DELETE, OP_RESET):
@@ -238,7 +258,7 @@ def made_request():
     elif op == OP_DISABLE:
         body = u(query, word())
     elif op == OP_MATCHES:
-        body = u(query, tree, word(), word())
+        body = u(query, tree, word(), word(), most(), ms(), floor())
     elif op in (OP_ANCESTRY,):
         body = u(tree, word(), word())
     elif op == OP_SELECT:
@@ -249,7 +269,8 @@ def made_request():
         body = b''
     elif op == OP_MATCHES_MANY:
         k = rnd.choice([0, 1, 3, 64, 65, 1 << 31])
-        body = u(k) + b''.join(u(query, a([tree, word()]), word(), word()) for _ in range(min(k, 70)))
+        body = u(k, ms(), floor()) + b''.join(u(query, a([tree, word()]), word(), word(), most())
+                                              for _ in range(min(k, 70)))
     elif op == OP_CHILDREN_MANY:
         k = rnd.choice([0, 1, 5, 4096, 1 << 31])
         body = u(k) + b''.join(u(tree, 0, n, word(), 1, word(), word()) for _ in range(min(k, 20)))
@@ -269,9 +290,10 @@ def made_request():
                 parts.append(u(0, len(name)) + padded(name.encode()) + u(count) + b''.join(ranges)
                              + u(rnd.choice([0, 500])) + struct.pack('<Q', rnd.choice([0, 1 << 30])))
             asked = rnd.choice([0, 1, 2, 65])
-            parts.append(u(asked) + b''.join(u(query, word(), word()) for _ in range(min(asked, 3))))
+            parts.append(u(asked) + b''.join(u(query, word(), word(), most()) for _ in range(min(asked, 3))))
         given = text[:rnd.randrange(len(text) + 1)]
-        body = u(k) + b''.join(parts) + u(rnd.choice([0, word()]), rnd.choice([len(given), word()])) + given
+        body = (u(k, ms(), ms(), floor()) + b''.join(parts)
+                + u(rnd.choice([0, word()]), rnd.choice([len(given), word()])) + given)
     elif op == OP_EDITS:
         k = rnd.choice([0, 1, 2, 50, rnd.randrange(1 << 32)])
         records = []
@@ -296,8 +318,12 @@ def made_request():
     return op, body
 
 
-def take(op, status, data):
-    """Keep what a reply made: a parser, a tree, a query."""
+def take(op, status, data, body=b''):
+    """Keep what a reply to BODY made: a parser, a tree, a query."""
+    if op in (OP_QUERY, OP_QUERY_DELETE):
+        large.discard(at_word(body, 0))
+        if op == OP_QUERY and status == 0 and data[:4] == u(0) and body.endswith(LARGE_RULES):
+            large.add(at_word(body, 0))
     if status != 0:
         return
     if op == OP_PARSER and len(data) == 4:
@@ -305,8 +331,104 @@ def take(op, status, data):
     elif op in (OP_PARSE, OP_COPY, OP_EDITS) and len(data) >= 4:
         number = struct.unpack('<I', data[:4])[0]
         if number:
+            # a parse from no tree has its nodes in the text; a copy where its tree's are
+            lengths[number] = (len(text) if op == OP_PARSE and at_word(body, 1) == 0
+                               else lengths.get(at_word(body, 0)) if op == OP_COPY else None)
             with held:
                 trees.append(number)
+
+
+def at_word(body, i):
+    """The Ith 32-bit number of BODY, 0 past its end, as the helper reads it."""
+    return struct.unpack_from('<I', body, 4 * i)[0] if (i + 1) * 4 <= len(body) else 0
+
+
+def checked_matches(data, most, length, what):
+    """Fail unless DATA is whole matches as OP_MATCHES gives them, at most MOST of them, each capture's
+    node within LENGTH octets when that is known (not None); WHAT says which in the failure."""
+    at, count = 0, 0
+    while at < len(data):
+        if at + 8 > len(data):
+            raise Mismatch('%s: a match cut short at octet %d' % (what, at))
+        pattern, captures = struct.unpack_from('<II', data, at)
+        if captures > 64 or at + 8 + 16 * captures > len(data):
+            raise Mismatch('%s: a match of %d captures at octet %d past the reply' % (what, captures, at))
+        for i in range(captures):
+            _, start, end, _ = struct.unpack_from('<IIII', data, at + 8 + 16 * i)
+            if start > end or (length is not None and end > length):
+                raise Mismatch('%s: a capture from %d to %d in a text of %s octets' % (what, start, end, length))
+        at += 8 + 16 * captures
+        count += 1
+    if count > most:
+        raise Mismatch('%s: %d matches, %d asked for at most' % (what, count, most))
+
+
+def checked_sized(data, at, most, length, what):
+    """Check the matches after their octets at octet AT of DATA, as checked_matches does; where they end."""
+    if at + 4 > len(data):
+        raise Mismatch('%s: no octets of matches at octet %d' % (what, at))
+    size = struct.unpack_from('<I', data, at)[0]
+    if size in (NO_MATCHES, TOO_MANY_LENGTH):
+        return at + 4
+    if at + 4 + size > len(data):
+        raise Mismatch('%s: %d octets of matches past the reply' % (what, size))
+    checked_matches(data[at + 4:at + 4 + size], most, length, what)
+    return at + 4 + size
+
+
+def checked(op, body, status, data):
+    """Fail unless a reply of matches that went well is made as OP says, read from BODY as the helper reads it:
+    its parts' matches one after another to its end, each part's no more than its most."""
+    w = lambda i: at_word(body, i)
+    if op == OP_MATCHES and status in (TOO_LARGE, TOO_MANY) and data:
+        raise Mismatch('OP_MATCHES: status %d with %d octets' % (status, len(data)))
+    if status != 0:
+        return
+    if op == OP_MATCHES:
+        checked_matches(data, w(4), lengths.get(w(1)), 'OP_MATCHES')
+    elif op == OP_MATCHES_MANY:
+        at = 0
+        for i in range(w(0)):
+            at = checked_sized(data, at, w(7 + 5 * i), lengths.get(w(4 + 5 * i)), 'OP_MATCHES_MANY %d' % i)
+        if at != len(data):
+            raise Mismatch('OP_MATCHES_MANY: %d octets after the last part' % (len(data) - at))
+    elif op == OP_PARSE_RANGES:
+        # each text's part of the request, read as the helper reads it
+        at, parts = 16, []
+        for _ in range(w(0)):
+            given = w(at // 4)
+            if given == 0:
+                at += 8 + ((w(at // 4 + 1) + 3) & ~3)
+                at += 4 + w(at // 4) * 24 + 12
+            else:
+                at += 4
+            parts.append((at, lengths.get(given) if given else None))
+            at += 4 + w(at // 4) * 16
+        out = 0
+        for i, (asks, length) in enumerate(parts):
+            if out + 8 > len(data):
+                raise Mismatch('OP_PARSE_RANGES %d: no tree and why' % i)
+            out += 8
+            for j in range(w(asks // 4)):
+                out = checked_sized(data, out, w(asks // 4 + 4 + 4 * j), length, 'OP_PARSE_RANGES %d.%d' % (i, j))
+        if out != len(data):
+            raise Mismatch('OP_PARSE_RANGES: %d octets after the last text' % (len(data) - out))
+
+
+def floor():
+    """The fewest matches a part's cursor may give before it has too many: none, millions, as the editor asks,
+    or any."""
+    return rnd.choice([0, 1 << 24, word()])
+
+
+def ms():
+    """The milliseconds to give a request's matches: none, a few, or as long as the run lasts."""
+    return rnd.choice([0, 1, 50, 2000, 0xffffffff])
+
+
+def most():
+    """The most matches to ask for: often few, now and then the largest a request may give."""
+    return rnd.choice([0, 1, 2, 3, rnd.randrange(64), 4096, 0xfffffffd, 0xfffffffe, word()])
 
 
 # well-made first: a parser and rules for each language
@@ -330,7 +452,15 @@ for _ in range(rounds):
         # the tree a parse begins from and those given with texts, for the second connection
         using[:] = [w for w in struct.unpack('<%dI' % (len(body) // 4), body[:len(body) // 4 * 4])[:2]] \
             if op in (OP_PARSE, OP_PARSE_RANGES) else []
-        take(op, *request(op, body))
+        began = time.monotonic()
+        status, data = request(op, body)
+        took = time.monotonic() - began
+        checked(op, body, status, data)
+        # matches of the large rules given a few milliseconds come back within them, and a second
+        given = at_word(body, 5)
+        if op == OP_MATCHES and at_word(body, 0) in large and 1 <= given <= 50 and took > given / 1000 + 1:
+            raise Mismatch('OP_MATCHES: %.1f s for matches given %d ms' % (took, given))
+        take(op, status, data, body)
         if rnd.random() < 0.05 and parsers:
             # a parse stopped over the first connection, which has no reply
             with connecting:

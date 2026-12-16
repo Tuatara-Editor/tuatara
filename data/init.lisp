@@ -1830,6 +1830,10 @@
   ;; The most columns a field takes in columns; a wider one is cut with an
   ;; ellipsis. Not set: 40.
   ;; (setf *csv-column-limit* 60)
+
+  ;; Each separator shown as a blank in columns, as column -t prints a file;
+  ;; nil shows it at the start of the blanks after its field. Not set: t.
+  ;; (setf *csv-column-hide-separator* nil)
   )
 
 ;;;; ================================================================

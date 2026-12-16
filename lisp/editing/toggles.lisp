@@ -72,8 +72,9 @@ so in one form for every toggle: Soft wrap on, Line numbers relative, Soft
 wrap off in every buffer. Every frame shows the change."
   (let* ((toggle (find-display-toggle name))
          (never (display-toggle-never toggle)))
-    (when (and never value (not everywhere) (funcall (first never) (current-buffer)))
-      (refuse "~a does not work ~a." (display-toggle-label toggle) (second never)))
+    (let ((where (and never value (not everywhere) (funcall (first never) (current-buffer)))))
+      (when where
+        (refuse "~a does not work ~a." (display-toggle-label toggle) (if (stringp where) where (second never)))))
     (if everywhere
         (set-setting (display-toggle-global toggle) value)
         (choose-display (current-buffer) name value))
@@ -157,7 +158,7 @@ DEFAULT-MODES, a list of (MODE . VALUE) of the same kind, for modes the list
 leaves out; else GLOBAL, the setting for every buffer, DEFAULT unless the init
 file sets it (its docstring GLOBAL-DOC, or one made from WHAT). Never where
 UNLESS, a list (FUNCTION WHERE), says so of the buffer, WHERE saying where in
-words; at VALUE (its first value unless given), where WHERE, a list (FUNCTION
+words unless FUNCTION returns words of its own; at VALUE (its first value unless given), where WHERE, a list (FUNCTION
 WHERE VALUE), says so of a buffer that made no choice of its own, whatever its
 major mode and GLOBAL say. COMMAND, documented by DOC, switches it for the
 current buffer, and global-COMMAND for every buffer (SWITCH-DISPLAY); each says

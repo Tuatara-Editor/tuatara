@@ -518,12 +518,14 @@ the buffer such a question is about, waits for that question then.")
 true for JOB begun in a frame whose question waits, or of a buffer such a
 question is about (BUFFER-HELD-BY-QUESTION-P): what it takes in could change
 what that question asks about, so it is taken in once the question is
-answered."
+answered. True too while a command runs (*COMMAND-RUNNING*) for a job taken in
+only between commands (TUATARA.RUNTIME:JOB-BETWEEN-COMMANDS-P)."
   (let ((editor *editor*))
-    (and *taking-in-inside-question* editor
-         (or (buffer-held-by-question-p (tuatara.runtime:job-buffer job))
-             (let ((frame (tuatara.runtime:job-frame job)))
-               (and frame (frame-held frame) t))))))
+    (or (and *command-running* (tuatara.runtime:job-between-commands-p job))
+        (and *taking-in-inside-question* editor
+             (or (buffer-held-by-question-p (tuatara.runtime:job-buffer job))
+                 (let ((frame (tuatara.runtime:job-frame job)))
+                   (and frame (frame-held frame) t)))))))
 
 (defun run-free-frames-deferred (editor asking)
   "Do what waits to be done in the frames of EDITOR whose question does not

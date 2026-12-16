@@ -239,7 +239,8 @@ every editor session applies the startup theme, so tests about faces start clean
       (is eq 'tuatara.defaults::plain tuatara.display:*current-theme*)
       (is equal '(nil nil (:bold)) (multiple-value-list (tuatara.display:resolve-face-spec :keyword)))
       (is equal '(nil nil (:italic :dim)) (multiple-value-list (tuatara.display:resolve-face-spec :comment)))
-      (is equal '(nil nil (:reverse)) (multiple-value-list (tuatara.display:resolve-face-spec :mode-line))))))
+      (is equal '(nil nil (:reverse)) (multiple-value-list (tuatara.display:resolve-face-spec :mode-line)))
+      (is equal '(nil nil (:bold)) (multiple-value-list (tuatara.display:resolve-face-spec :asked-scope-bar))))))
 
 (define-test (themes list-and-help-headings)
   (dolist (b (copy-list tuatara.buffer:*buffers*))
@@ -259,6 +260,7 @@ every editor session applies the startup theme, so tests about faces start clean
       (tuatara.display:apply-theme 'ao-dark)
       (is equal '("#dadada" "#080d15" ()) (face :default))
       (is equal '("#838a97" "#080d15" ()) (face :search-outside-scope))      ; dimmed text
+      (is equal (second (face :region)) (first (face :asked-scope-bar)))      ; the selection's ground
       (is equal '("#dadada" "#2a1740" ()) (face :match))
       (is equal '("#fa7970" "#080d15" (:bold)) (face :raw-byte))             ; characters shown escaped
       (is equal '("#254862" "#080d15" ()) (face :hex-unprintable))           ; whitespace marks
@@ -267,6 +269,7 @@ every editor session applies the startup theme, so tests about faces start clean
       (tuatara.display:apply-theme 'ao-light)
       (is equal '("#222222" "#ffffff" ()) (face :default))
       (is equal '("#5d5d5d" "#ffffff" ()) (face :search-outside-scope))
+      (is equal (second (face :region)) (first (face :asked-scope-bar)))
       (is equal '("#222222" "#f3e8fd" ()) (face :match))
       (is equal '("#c5210f" "#ffffff" (:bold)) (face :raw-byte))
       (is equal '("#c1c1c1" "#ffffff" ()) (face :hex-unprintable))

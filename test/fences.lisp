@@ -40,6 +40,12 @@
 (defvar *real-home-names* (tuatara.io:home-directory-names)
   "The names of the developer's own home directory, as HOME gave it before the
 tests' made-up home took its place and as the file system has it.")
+(defvar *large-test-files*
+  (let ((named (concatenate 'string (first *real-home-names*) "Temporary/tuatara-testdata/")))
+    (or (ignore-errors (sb-ext:native-namestring (truename named))) named))
+  "The directory of the large files the tests read and never write, as the
+file system names it, ending with a slash: gigantic.csv, of 100 million lines, for the
+budgets checked at that size. A test of them is skipped where it is not.")
 (defvar *test-home-directory* (merge-pathnames "home/" *test-state-directory*)
   "The tests' made-up home directory: HOME and the XDG directories while the
 tests run, and where WITH-TEST-DIRECTORY makes their files.")
@@ -238,11 +244,25 @@ own work for it."
       (note-system-ssh-runs)
       (setf *test-running* before))))
 
+(defvar *real-home-read-only* (list *large-test-files*)
+  "The directories in the developer's home the tests may list, examine and
+open for reading, but never write, make, rename or remove anything in, each
+as the file system names it, ending with a slash: the large files the tests
+read (*LARGE-TEST-FILES*). The directories on the way to one may be examined,
+as those on the way to *REAL-HOME-ALLOWED*.")
+
+(defun real-home-writing-p (what)
+  "True when WHAT, as NOTE-REAL-HOME takes it, changes what it reaches:
+\"change\", or \"write\" for an opening that may write or make a file."
+  (member what '("change" "write") :test #'equal))
+
 (defun real-home-path-p (path &optional what)
   "True when PATH, a pathname or a native name, is the developer's own home or
 in it, and not in one of the places the tests may reach there; a relative name
 is taken from the current directory, and . and .. are taken out first, as the
-system would follow them. When WHAT is
+system would follow them. In a place the tests may only read
+\(*REAL-HOME-READ-ONLY*) it is true when WHAT writes (REAL-HOME-WRITING-P).
+When WHAT is
 \"examine\", a directory on the way to one of those places is not, nor what is
 in such a directory, as making or finding one examines each directory above it
 and what a project's root is told by there."
@@ -254,17 +274,20 @@ and what a project's root is told by there."
          (directory (and name (tuatara.io:slash-ended name))))
     (and directory
          (some (lambda (home) (uiop:string-prefix-p home directory)) *real-home-names*)
-         (or (notany (lambda (allowed) (uiop:string-prefix-p allowed directory)) *real-home-allowed*)
+         (or (and (notany (lambda (allowed) (uiop:string-prefix-p allowed directory)) *real-home-allowed*)
+                  (or (real-home-writing-p what)
+                      (notany (lambda (read) (uiop:string-prefix-p read directory)) *real-home-read-only*)))
              (some (lambda (kept) (uiop:string-prefix-p kept directory)) *real-home-kept-out*))
          (not (and (equal what "examine")
                    (let ((above (subseq directory 0 (1+ (position #\/ directory :end (1- (length directory))
                                                                                :from-end t)))))
-                     (some (lambda (allowed) (uiop:string-prefix-p above allowed)) *real-home-allowed*)))))))
+                     (flet ((under-p (place) (uiop:string-prefix-p above place)))
+                       (or (some #'under-p *real-home-allowed*) (some #'under-p *real-home-read-only*)))))))))
 
 (defun note-real-home (what path)
-  "Add PATH to *REAL-HOME-REACHED* as WHAT (\"list\", \"open\", \"examine\",
-\"change\") when it is in the developer's own home (REAL-HOME-PATH-P), and
-then return true."
+  "Add PATH to *REAL-HOME-REACHED* as WHAT (\"list\", \"open\", \"write\" for
+an opening that may write or make a file, \"examine\", \"change\") when it is
+in the developer's own home (REAL-HOME-PATH-P), and then return true."
   (when (real-home-path-p path what)
     (sb-thread:with-mutex (*real-home-lock*)
       (push (list what (if (pathnamep path) (namestring path) path) *test-running*) *real-home-reached*))
@@ -277,15 +300,24 @@ to reach (the others it takes being descriptors or flags). When one of them is
 in the developer's own home it is noted (NOTE-REAL-HOME) as WHAT, and the call
 is not made: REFUSED, a function of the name of FUNCTION and that path,
 gives what is returned in its place, as the system refuses one who may not
-look there."
+look there. WHAT may instead be a function of the call's arguments giving
+the word, for an opening whose flags say whether it writes (OPENING-WORD)."
   (let ((name (string-downcase (symbol-name function))))
     (sb-int:encapsulate function 'real-home
                         (lambda (real &rest arguments)
-                          (let ((reached (find-if (lambda (path) (note-real-home what path))
-                                                  (apply paths arguments))))
+                          (let* ((what (if (functionp what) (apply what arguments) what))
+                                 (reached (find-if (lambda (path) (note-real-home what path))
+                                                   (apply paths arguments))))
                             (if reached
                                 (funcall refused name reached)
                                 (apply real arguments)))))))
+
+(defun opening-word (flags)
+  "\"write\" when FLAGS, an opening's, may write or make a file (O_WRONLY,
+O_RDWR, O_CREAT or O_TRUNC), else \"open\"."
+  (if (logtest flags (logior sb-posix:o-wronly sb-posix:o-rdwr sb-posix:o-creat sb-posix:o-trunc))
+      "write"
+      "open"))
 
 (defun at-name (dirfd name)
   "As a list, the name NAME (a string, or octets) taken relative to the
@@ -336,15 +368,18 @@ the editor that signals on failure does."
                    (lambda (each fd path) (declare (ignore each fd)) (list path))
                    (file-system-refused "read"))
   (guard-real-home 'sb-posix:opendir "list" #'first-one #'syscall-refused)
-  (guard-real-home 'sb-unix:unix-open "open" #'first-one #'errno-refused)
+  (guard-real-home 'sb-unix:unix-open (lambda (path flags &rest more) (declare (ignore path more))
+                                         (opening-word flags))
+                   #'first-one #'errno-refused)
   (dolist (function '(sb-unix:unix-stat sb-unix:unix-lstat sb-unix:unix-access sb-unix:unix-realpath
                       sb-unix:unix-readlink))
     (guard-real-home function "examine" #'first-one #'errno-refused))
   (dolist (function '(sb-unix:unix-mkdir sb-unix:unix-unlink))
     (guard-real-home function "change" #'first-one #'errno-refused))
   (guard-real-home 'sb-unix:unix-rename "change" #'first-two #'errno-refused)
-  (dolist (function '(sb-posix:open sb-posix:creat))
-    (guard-real-home function "open" #'first-one #'syscall-refused))
+  (guard-real-home 'sb-posix:open (lambda (path flags &rest more) (declare (ignore path more)) (opening-word flags))
+                   #'first-one #'syscall-refused)
+  (guard-real-home 'sb-posix:creat "write" #'first-one #'syscall-refused)
   (dolist (function '(sb-posix:stat sb-posix:lstat sb-posix:access sb-posix:readlink sb-posix:chdir))
     (guard-real-home function "examine" #'first-one #'syscall-refused))
   (dolist (function '(sb-posix:unlink sb-posix:rmdir sb-posix:mkdir sb-posix:mkfifo sb-posix:chmod sb-posix:chown
@@ -353,7 +388,9 @@ the editor that signals on failure does."
   (guard-real-home 'sb-posix:rename "change" #'first-two #'syscall-refused)
   (guard-real-home 'sb-posix:link "change" #'first-two #'syscall-refused)
   (guard-real-home 'sb-posix:symlink "change" #'second-one #'syscall-refused)
-  (guard-real-home 'tuatara.io::openat-octets "open" #'at #'errno-refused)
+  (guard-real-home 'tuatara.io::openat-octets (lambda (dirfd name flags &rest more) (declare (ignore dirfd name more))
+                                                 (opening-word flags))
+                   #'at #'errno-refused)
   (guard-real-home 'tuatara.io::statx-fields "examine" #'at #'errno-refused)
   (guard-real-home 'tuatara.io::link-octets "examine" #'at #'nothing-refused)
   (dolist (function '(tuatara.io::real-path tuatara.io::statvfs-fields tuatara.io::path-xattr-p))
@@ -421,8 +458,10 @@ reaching the developer's own ~/.ssh (*REAL-HOME-REACHED*), and forget them."
 
 (defmacro with-real-home-unreached (&body body)
   "Run BODY, then check that nothing it did reached anything in the
-developer's own home (*REAL-HOME-REACHED*), naming what it reached if so."
+developer's own home (*REAL-HOME-REACHED*), the system's ssh run included,
+naming what it reached if so."
   (let ((before (gensym "BEFORE")))
     `(let ((,before *real-home-reached*))
        (multiple-value-prog1 (progn ,@body)
+         (note-system-ssh-runs)
          (is equal '() (ldiff *real-home-reached* ,before) "the developer's own home was reached")))))

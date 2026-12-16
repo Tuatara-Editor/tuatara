@@ -268,7 +268,13 @@ no helper."
 
 (defun copy-tree-pointer (tree)
   "A copy of TREE that another thread may use; cheap, as the two share their
-nodes. NIL when its helper has ended."
+nodes. NIL when its helper has ended, or TREE was let go (FREE-TREE): its
+number may be another tree's by then."
+  (unless (tree-released tree)
+    (copy-live-tree tree)))
+
+(defun copy-live-tree (tree)
+  "COPY-TREE-POINTER for TREE, not let go."
   (with-call (call (tree-helper tree) +op-copy+)
     (call-u32 call (tree-number tree))
     (when (eql 0 (call-send call))
@@ -1144,13 +1150,194 @@ QUERY in TREE from START below END being SIZE octets of CALL's reply from AT;
 NIL when there are none.")
 
 (defun most-matches (start end)
-  "The most matches a reply may give for the text from START below END: a
-few for each octet of it, and some, past which the reply cannot be right."
-  (+ (* 4 (max 0 (- end start))) 4096))
+  "The most matches of a query taken for the part of a text from START below
+END: four for each octet of it, plus 4096, never past #xFFFFFFFD. The
+helper gives none for a part with more, or with four times as many left out
+for not touching it (MAP-QUERY-MATCHES), and the part is then left without
+them (+TOO-MANY-MATCHES+)."
+  (min #xfffffffd (+ (* 4 (max 0 (- end start))) 4096)))
+
+(defconstant +scanned-floor+ (expt 2 24)
+  "The most matches the helper's cursor may give a part, those left out for
+not touching it counted, however few are taken for it (MOST-MATCHES): enough
+for every node holding a line of a tree millions deep to match a few
+patterns, their time (MATCHES-LIMITS) holding what they cost.")
+
+(defparameter *quick-matches-time* 0.03
+  "The seconds the helper is given to find the matches of a request asked on
+a thread that must not wait (WAITING-ALLOWED-P), such as the editor's own:
+past them a part is left without its matches (+TOO-MANY-MATCHES+). Colours
+that take longer, a buffer's own or those of text in another language, are
+worked out in the background (CALL-WITH-INJECTIONS-KEPT).")
+
+(defvar *quick-matches* :auto
+  "Whether the matches asked for get *QUICK-MATCHES-TIME* (MATCHES-LIMITS):
+true for them, NIL for the full time, :AUTO for them on a thread that must
+not wait (WAITING-ALLOWED-P) only. On the editor's thread a buffer's own
+colours, its texts in other languages and commands get the quick one, and
+what misses it is worked out in the background with the full time.")
+
+(defun quick-matches-p ()
+  "True when the matches asked for now get *QUICK-MATCHES-TIME*
+\(*QUICK-MATCHES*)."
+  (if (eq *quick-matches* :auto) (not (waiting-allowed-p)) *quick-matches*))
+
+(defvar *quick-matches-end* nil
+  "While the colours of texts in other languages are worked out on the
+editor's thread, for a frame or a buffer, a cell holding in its car the
+internal real time by which all the matches asked for them are to be found,
+*QUICK-MATCHES-TIME* from the first such request, NIL until it is made; NIL
+elsewhere, each request then given *QUICK-MATCHES-TIME* of its own.")
+
+(defun quick-budget-spent-p ()
+  "True when the time all the matches of a frame's texts in other languages
+may take (*QUICK-MATCHES-END*) has been spent."
+  (let ((end (and *quick-matches-end* (car *quick-matches-end*))))
+    (and end (tuatara.runtime:deadline-passed-p end))))
+
+(defun matches-limits (seconds &optional quick)
+  "The milliseconds the helper is given to find the matches of a request the
+editor waits SECONDS for, half of them, so that it says in time when it
+could not find them all (+TOO-MANY-MATCHES+); and the most matches its
+cursor may give a part however few are taken for it, +SCANNED-FLOOR+ (FLOOR
+in syntax/helper.c), as two values. With QUICK, for a thread that must not
+wait, the milliseconds are *QUICK-MATCHES-TIME*, or what is left until
+*QUICK-MATCHES-END* (at least 1), and the floor is 0: no more matches are
+looked at for a part than four times those taken for it (MOST-MATCHES)."
+  (if quick
+      (values (let ((cell *quick-matches-end*))
+                (if cell
+                    (max 1 (tuatara.runtime:milliseconds-left
+                            (or (car cell) (setf (car cell) (tuatara.runtime:deadline-in *quick-matches-time*)))))
+                    (max 1 (round (* 1000 *quick-matches-time*)))))
+              0)
+      (values (min #xffffffff (max 1 (round (* 500 seconds)))) +scanned-floor+)))
 
 (defun matches-reply-most (start end)
   "The most octets a reply of the matches for the text from START below END may hold."
   (* (most-matches start end) (+ 8 (* 16 +most-captures+))))
+
+(defconstant +too-many-matches+ #xfffffffe
+  "The octets a reply gives for the matches of a part in place of them when
+there are too many (MOST-MATCHES).")
+
+(sb-ext:defglobal **too-many-matches-said** (make-hash-table :test 'equal :synchronized t)
+  "The names of the grammars whose queries had too many matches for a part,
+said in the debug log.")
+
+(defvar *matches-given-up* nil
+  "A cell whose car TOO-MANY-MATCHES sets true, while it is bound to one by
+CALL-NOTING-GIVEN-UP; NIL elsewhere.")
+
+(defun call-noting-given-up (function)
+  "The values of FUNCTION, a function of no arguments, after a first value
+that is true when the matches of a part were given up within it
+\(TOO-MANY-MATCHES). A call around it noting them is told too."
+  (let* ((outer *matches-given-up*)
+         (noted (list nil))
+         (values (let ((*matches-given-up* noted)) (multiple-value-list (funcall function)))))
+    (when (and outer (car noted)) (setf (car outer) t))
+    (values-list (cons (car noted) values))))
+
+(define-condition matches-given-up (tuatara.runtime:refusal)
+  ((request :initarg :request :initform nil :reader matches-given-up-request
+            :documentation "What was asked when it was given up only for the short time of a thread that
+must not wait, (QUERY TREE ROPE START END) as MAP-QUERY-MATCHES takes them, to be asked again with the
+full time (MATCHES-FOUND); else NIL."))
+  (:documentation "The matches of a query for a part of a text not all found:
+too many of them, or not found in the time given (MAP-QUERY-MATCHES), or no
+answer at all. What was asked is refused, nothing done."))
+
+(setf (documentation 'matches-given-up-request 'function)
+      "What was asked when the matches were given up only for the short time
+of a thread that must not wait, (QUERY TREE ROPE START END) as
+MAP-QUERY-MATCHES takes them, to be asked again with the full time
+\(MATCHES-FOUND); else NIL.")
+
+(defun give-up-matches (query tree rope start end partial quick)
+  "Note that the matches of QUERY in TREE, of ROPE, for the part from START
+below END were not all found (TOO-MANY-MATCHES). Unless PARTIAL, refuse what
+asked for them (MATCHES-GIVEN-UP): a caller never acts on matches given up.
+With QUICK, they were given the short time only, and may be asked again with
+the full one."
+  (too-many-matches query start end)
+  (unless partial
+    (error 'matches-given-up
+           :format-control "The code here takes too long to read: nothing was done"
+           :format-arguments '()
+           :request (and quick (list query tree rope start end)))))
+
+(defvar *matches-at-hand* '()
+  "Matches found already, each as FOUND-MATCHES-ENTRY makes it:
+MAP-QUERY-MATCHES gives those asked again (FOUND-MATCHES) without asking for
+them, as a command run again once its matches were found in the background
+does.")
+
+(defparameter *same-text-most* (* 1024 1024)
+  "The most octets of two texts compared for matches found already
+\(FOUND-MATCHES): a longer text's matches are found again only for the same
+tree.")
+
+(defun found-matches-entry (request matches)
+  "An entry of *MATCHES-AT-HAND* for MATCHES, as MATCHES-FOUND gives them, of
+REQUEST, (QUERY TREE ROPE START END) as MATCHES-GIVEN-UP-REQUEST gives it."
+  (append request matches))
+
+(defun found-matches (query tree rope start end)
+  "The matches of QUERY for octets START below END of TREE, the tree of ROPE,
+in *MATCHES-AT-HAND*: found for that tree, or for a tree of another text of
+the same octets, as a block of code read anew is, no longer than
+*SAME-TEXT-MOST*; never for another tree of the same text, parsed again since.
+As a list, or NIL with NIL as a second value when there are none.
+Complexity: O(entries), and O(the text) for a text read anew."
+  (loop for entry in *matches-at-hand*
+        do (destructuring-bind (q tr r s e &rest matches) entry
+             (when (and (eq q query) (= s start) (= e end)
+                        (or (eq tr tree)
+                            ;; the same text parsed anew, never a tree of the same text parsed again since
+                            (and (not (eq r rope))
+                                 (let ((length (tuatara.text:rope-octet-length rope)))
+                                   (and (= length (tuatara.text:rope-octet-length r))
+                                        (<= length *same-text-most*)
+                                        (tuatara.text:rope-octets-equal-p
+                                         rope 0 length (tuatara.text:rope-octets r :start 0 :end length)))))))
+               (return (values matches t))))
+        finally (return (values nil nil))))
+
+(defparameter *matches-found-most* (* 1024 1024)
+  "The most numbers of the captures MATCHES-FOUND keeps, eight octets each:
+past them, what asked for them is refused.")
+
+(defun matches-found (query tree rope start end)
+  "The matches of QUERY in TREE, of ROPE, for octets START below END found
+with the full time, off the editor's thread, as a list of (PATTERN CAPTURES
+COUNT) for *MATCHES-AT-HAND*, CAPTURES a vector of their own; refused
+\(MATCHES-GIVEN-UP) when not all are found even so, or they would hold more
+than *MATCHES-FOUND-MOST* numbers. Complexity: O(the matches)."
+  (let ((found '())
+        (kept 0)
+        (*quick-matches* nil))
+    (map-query-matches (lambda (pattern captures count)
+                         (when (> (incf kept (+ 3 (* 4 count))) *matches-found-most*)
+                           (error 'matches-given-up
+                                  :format-control "The code here has too many parts to read: nothing was done"
+                                  :format-arguments '()))
+                         (push (list pattern (subseq captures 0 (* 4 count)) count) found))
+                       query tree rope start end)
+    (nreverse found)))
+
+(defun too-many-matches (query start end)
+  "Note that the part from START below END had too many matches of QUERY
+\(MOST-MATCHES), or not all were found in the time given, and is left
+without them: said in the debug log the first time for each grammar, and to
+CALL-NOTING-GIVEN-UP around it."
+  (let ((noted *matches-given-up*))
+    (when noted (setf (car noted) t)))
+  (let ((name (grammar-name (query-grammar query))))
+    (unless (gethash name **too-many-matches-said**)
+      (setf (gethash name **too-many-matches-said**) t)
+      (tuatara.runtime:debug-report :parse "too many matches of a ~a query for octets ~d to ~d: left without them"
+                                    name start end))))
 
 (define-record (text-parse (:constructor make-text-parse (grammar ranges tree queries limit budget)) (:copier nil))
   "Text in another language to parse with others in one request
@@ -1191,7 +1378,7 @@ counted against *CAPTURE-TEXT-LEFT*; else NIL, said once in the debug log."
 octets at AT of SAP, a reply of HELPER about the tree of ROPE from START below
 END, those passing their predicates. A reply that cannot be right (a pattern or
 a capture the query does not have, a node outside the text, more matches than
-the text asked about could have) ends HELPER, the rest of it left alone. Tests
+were asked for, MOST-MATCHES) ends HELPER, the rest of it left alone. Tests
 of text past what that text holds many times over are taken as not passing
 \(CAPTURE-TEXT-READ). A capture may lie outside the text asked about: a match's
 other nodes may lie far from the one that touches it."
@@ -1243,33 +1430,60 @@ at and their octets, as three values; NIL when they were not asked for."
                       (= (svref entries (+ i 2)) start) (= (svref entries (+ i 3)) end))
               return (values (car *prefetched*) (svref entries (+ i 4)) (svref entries (+ i 5)))))))
 
-(defun map-query-matches (function query tree rope start end)
+(defun map-query-matches (function query tree rope start end &key partial)
   "Call FUNCTION with (PATTERN CAPTURES COUNT) for each match of QUERY in TREE
-(the tree of ROPE) that touches octets START below END and passes its
-predicates; PATTERN is the pattern's number, and CAPTURES a fixnum vector
+(the tree of ROPE) with a capture touching octets START below END (they share
+an octet or, when either holds none, one lies within the other or at its
+edge) that passes its predicates; PATTERN is the pattern's number, and CAPTURES a fixnum vector
 holding COUNT captures as four numbers each: the capture's number, the octets
 its node starts and ends at, and the node's symbol. CAPTURES is reused for the
 next match and gone once MAP-QUERY-MATCHES returns, so it must not be kept.
-Matches with more than +MOST-CAPTURES+ captures are cut short. Nothing
-when the helper holding TREE has ended. The matches asked for ahead
-\(CALL-WITH-PREFETCHED-MATCHES) are taken from those."
+Matches with more than +MOST-CAPTURES+ captures are cut short. When there
+are more matches than are taken (MOST-MATCHES), or they are not found in
+time (*QUICK-MATCHES-TIME* on a thread that must not wait, as the editor's
+own: *QUICK-MATCHES*), or the helper holding TREE ends or does not answer,
+none is given and a MATCHES-GIVEN-UP refusal is signalled, so that nothing
+is done without them; with PARTIAL, for colours, the part is left without
+matches instead. The matches asked for ahead
+\(CALL-WITH-PREFETCHED-MATCHES) are taken from those,
+and those found already from *MATCHES-AT-HAND*."
   (declare (type function function))
   (let ((helper (tree-helper tree))
-        (start (max 0 start)) (end (max 0 end)))
+        (start (max 0 start)) (end (max 0 end))
+        (quick (quick-matches-p))
+        (found nil))
+    ;; found already, in the background
+    (when *matches-at-hand*
+      (multiple-value-bind (matches known) (found-matches query tree rope start end)
+        (when known
+          (loop for (pattern captures count) in matches
+                do (funcall function pattern captures count))
+          (return-from map-query-matches nil))))
     (multiple-value-bind (call at size) (prefetched-matches query tree start end)
       (if call
-          (unless (= size #xffffffff)
-            (decode-matches function query rope helper (call-in call) at size start end))
+          (case size
+            (#xffffffff)
+            (#.+too-many-matches+ (give-up-matches query tree rope start end partial nil))
+            (t (decode-matches function query rope helper (call-in call) at size start end)
+               (setf found t)))
           (when (ensure-query helper query)
             (with-call (call helper +op-matches+)
               (call-u32 call (query-number query)) (call-u32 call (tree-number tree))
-              (call-u32 call start) (call-u32 call end)
               ;; a whole text's matches may take a while: a second a megabyte more,
               ;; and past it given up as slow, not the helper's fault
-              (when (eql 0 (call-send call :most (matches-reply-most start end)
-                                           :seconds (+ *syntax-helper-wait* (/ (max 0 (- end start)) (* 1024 1024)))
-                                           :late :slow))
-                (decode-matches function query rope helper (call-in call) 0 (call-in-size call) start end))))))))
+              (let ((seconds (+ *syntax-helper-wait* (/ (max 0 (- end start)) (* 1024 1024)))))
+                (call-u32 call start) (call-u32 call end) (call-u32 call (most-matches start end))
+                (multiple-value-bind (ms floor) (matches-limits seconds quick)
+                  (call-u32 call ms) (call-u32 call floor))
+                (case (call-send call :most (matches-reply-most start end) :seconds seconds :late :slow)
+                  (0 (decode-matches function query rope helper (call-in call) 0 (call-in-size call) start end)
+                     (setf found t))
+                  (#.+status-too-many+ (give-up-matches query tree rope start end partial quick)))))))
+      ;; no answer at all: the helper ended, answered late, or could not hold the query
+      (unless (or found partial)
+        (error 'matches-given-up
+               :format-control "The program reading the code here stopped: nothing was done"
+               :format-arguments '())))))
 
 (defun prefetch-entries (call specs tree at)
   "The entries of *PREFETCHED* for SPECS, each (QUERY TREE START END), or
@@ -1281,13 +1495,13 @@ cannot hold them."
     (loop for spec in specs
           for i from 0 by 6
           for length = (and (<= (+ at 4) size) (sb-sys:sap-ref-32 (call-in call) at))
-          unless (and length (or (= length #xffffffff) (<= (+ at 4 length) size)))
+          unless (and length (or (>= length +too-many-matches+) (<= (+ at 4 length) size)))
             return nil
           do (let ((rest (if tree (cdr spec) (cddr spec))))
                (setf (svref entries i) (first spec) (svref entries (+ i 1)) (or tree (second spec))
                      (svref entries (+ i 2)) (max 0 (first rest)) (svref entries (+ i 3)) (max 0 (second rest))
                      (svref entries (+ i 4)) (+ at 4) (svref entries (+ i 5)) length))
-             (incf at (+ 4 (if (= length #xffffffff) 0 length)))
+             (incf at (+ 4 (if (>= length +too-many-matches+) 0 length)))
           finally (return entries))))
 
 (defun usable-specs (helper specs query-of)
@@ -1308,7 +1522,8 @@ is put to HELPER (ENSURE-QUERY) once; SPECS itself when all are kept."
 (defun call-with-prefetched-matches (helper specs function)
   "Call FUNCTION with the matches of each of SPECS, (QUERY TREE START END),
 those of TREEs HELPER holds, asked for ahead in one request, so that
-MAP-QUERY-MATCHES takes them from there; FUNCTION's values."
+MAP-QUERY-MATCHES takes them from there; FUNCTION's values. The request gets
+the time MATCHES-LIMITS gives (QUICK-MATCHES-P)."
   (let ((specs (usable-specs helper specs (lambda (spec) (and (second spec) (first spec)))))
         (ran nil))
     (if (or (null specs) (> (length specs) 64))
@@ -1316,9 +1531,12 @@ MAP-QUERY-MATCHES takes them from there; FUNCTION's values."
         (let ((result
                 (with-call (call helper +op-matches-many+)
                   (call-u32 call (length specs))
+                  (multiple-value-bind (ms floor) (matches-limits *syntax-helper-wait* (quick-matches-p))
+                    (call-u32 call ms) (call-u32 call floor))
                   (loop for (query tree start end) in specs
                         do (call-u32 call (query-number query)) (call-u32 call (tree-number tree))
-                           (call-u32 call (max 0 start)) (call-u32 call (max 0 end)))
+                           (call-u32 call (max 0 start)) (call-u32 call (max 0 end))
+                           (call-u32 call (most-matches (max 0 start) (max 0 end))))
                   (let ((entries (and (eql 0 (call-send call :most (loop for (nil nil start end) in specs
                                                                          sum (+ 4
                                                                                 (matches-reply-most (max 0 start)
@@ -1340,9 +1558,13 @@ it; a longer one is asked for as a parse asks for its text.")
 (defun write-text-parses (call rope parses asked)
   "Write the request of CALL parsing PARSES, TEXT-PARSEs of ROPE's text, and
 running on each the queries in the list of ASKED for it, each (QUERY START
-END); the seconds they may take in all."
-  (let ((low (tuatara.text:rope-octet-length rope)) (high 0) (seconds 0))
+END); the seconds the parses may take in all, the octet the texts end at,
+and the milliseconds their matches may take in all, as three values."
+  (let ((low (tuatara.text:rope-octet-length rope)) (high 0) (seconds 0)
+        (limits (multiple-value-list (matches-limits *syntax-helper-wait* (quick-matches-p)))))
     (call-u32 call (length parses))
+    ;; the matches of all, each text's no more than that, its parse not counted
+    (call-u32 call (first limits)) (call-u32 call (first limits)) (call-u32 call (second limits))
     (loop for parse in parses
           for queries in asked
           do (let ((tree (text-parse-tree parse)))
@@ -1367,7 +1589,8 @@ END); the seconds they may take in all."
                      (incf seconds (or limit 86400)))))
              (call-u32 call (length queries))
              (loop for (query start end) in queries
-                   do (call-u32 call (query-number query)) (call-u32 call (max 0 start)) (call-u32 call (max 0 end))))
+                   do (call-u32 call (query-number query)) (call-u32 call (max 0 start)) (call-u32 call (max 0 end))
+                      (call-u32 call (most-matches (max 0 start) (max 0 end)))))
     ;; the text itself, when it is not long, so that the parses need not ask for it
     (let ((length (if (< low high (+ low *given-text-most*)) (- high low) 0)))
       (call-u32 call low)
@@ -1376,7 +1599,7 @@ END); the seconds they may take in all."
         (call-room call length)
         (tuatara.text:rope-copy-to-sap rope low high (sb-sys:sap+ (call-out call) (call-out-size call)))
         (incf (call-out-size call) length)))
-    (values seconds high)))
+    (values seconds high (first limits))))
 
 (defun read-text-parses (call helper parses asked input)
   "The trees and why of each of PARSES from the reply of CALL from HELPER, as
@@ -1405,12 +1628,13 @@ NIL when the reply cannot be right, which ends HELPER."
                          (incf at 8)
                          (loop for (query start end) in queries
                                do (let ((length (if (<= (+ at 4) size) (sb-sys:sap-ref-32 sap at) (malformed))))
-                                    (unless (or (= length #xffffffff) (<= (+ at 4 length) size)) (malformed))
+                                    (unless (or (>= length +too-many-matches+) (<= (+ at 4 length) size))
+                                      (malformed))
                                     (setf (svref entries e) query (svref entries (+ e 1)) tree
                                           (svref entries (+ e 2)) (max 0 start) (svref entries (+ e 3)) (max 0 end)
                                           (svref entries (+ e 4)) (+ at 4) (svref entries (+ e 5)) length)
                                     (incf e 6)
-                                    (incf at (+ 4 (if (= length #xffffffff) 0 length)))))
+                                    (incf at (+ 4 (if (>= length +too-many-matches+) 0 length)))))
                          (list tree (and (null tree) (not given)
                                          (if (parse-input-over input)
                                              :slow
@@ -1429,13 +1653,15 @@ FUNCTION's values. Each is (NIL :CRASHED) when HELPER ended first."
          (asked (mapcar (lambda (parse) (usable-specs helper (text-parse-queries parse) #'first)) parses))
          (result
            (with-call (call helper +op-parse-ranges+)
-             (multiple-value-bind (seconds high) (write-text-parses call rope parses asked)
+             (multiple-value-bind (seconds high ms) (write-text-parses call rope parses asked)
                (setf input (make-parse-input rope high 0
                                              (loop for parse in parses
                                                    sum (loop for (start . end) in (text-parse-ranges parse)
                                                              sum (- end start)))))
+               ;; and the matches the time they are given, once for all
                (let ((status (while-parsing (helper)
-                               (call-send call :input input :seconds (+ seconds *syntax-helper-wait*)
+                               (call-send call :input input
+                                               :seconds (+ seconds *syntax-helper-wait* (/ ms 1000))
                                                :most (parses-reply-most parses)))))
                  (multiple-value-bind (trees entries)
                      (cond ((eq status :dead) nil)

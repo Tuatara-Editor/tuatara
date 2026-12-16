@@ -783,6 +783,25 @@ windows side by side, \"floated\" for an Org note's two pictures."
           ;; every event a window handed on named its frame, a new window's from its first
           (is equal '() (getf seen :unnamed))))))
 
+(define-test (gtk csv-columns-shown)
+  ;; a real window on a display of its own: a CSV set in columns, each separator a blank, and a long field
+  ;; shown whole by C-c C-w, as the terminal shows them
+  (if (null (tuatara.io:find-program "gtk4-broadwayd"))
+      (skip "gtk4-broadwayd is not installed here" (true nil))
+      (with-test-directory (dir :in-cache t)
+        (let* ((file (put-file (merge-pathnames "members.csv" dir)
+                               (format nil "id,name,note~%1,Alice,\"short, quoted\"~%~
+                                            22,Bo,A very long note that runs on well past the limit of the view~%")))
+               (seen (run-on-broadway dir "csv-columns.lisp" (namestring file) :out)))
+          (true seen "the window wrote nothing")
+          (false (getf seen :error) "~a" (getf seen :error))
+          (false (getf seen :timed-out) "the window gave up waiting")
+          (dolist (row '("id  name   note" "1   Alice  \"short, quoted\"" "22  Bo     A very long note that"))
+            (true (search row (getf seen :columns "")) "~s in ~s" row (getf seen :columns)))
+          (false (search "of the view" (getf seen :columns "")))
+          (true (search "Bo     A very long note that runs on well past the limit of the view" (getf seen :widened ""))
+                "~s" (getf seen :widened))))))
+
 (define-test (gtk desktop-font-followed)
   ;; with no font named, the window follows the desktop's monospace font as it changes, nothing typed after
   (if (null (tuatara.io:find-program "gtk4-broadwayd"))

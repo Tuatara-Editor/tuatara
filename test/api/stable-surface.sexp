@@ -2,7 +2,7 @@
 ;; ARGUMENTS (REQUIRED OPTIONAL KEYS REST OTHER-KEYS); (:setting NAME); (:init NAME KIND ARGUMENTS), the init
 ;; file's functions and macros; (:keywords LOAD-PACKAGE KEYWORDS); (:flag OPTION), the command line's
 ;; options; (:command PACKAGE NAME).
-(:version "0.90.66")
+(:version "0.90.67")
 (:api "*AFTER-SAVE-FUNCTIONS*" :variable)
 (:api "*BUFFERS-ASKED-ABOUT*" :variable)
 (:api "*BUILD*" :variable)
@@ -605,7 +605,7 @@
 (:api "WITH-NARROWING-KEPT" :macro (1 nil nil t nil))
 (:api "WITH-NARROWING-LIFTED" :macro (1 nil nil t nil))
 (:api "WITH-POINT-KEPT" :macro (1 nil nil t nil))
-(:api "WORK-LATER" :function (4 nil ("FAILED" "FINALLY") nil nil))
+(:api "WORK-LATER" :function (4 nil ("BETWEEN-COMMANDS" "FAILED" "FINALLY") nil nil))
 (:api "WRITE-FILLED" :function (3 nil ("COLUMN" "INDENT" "KEYS") nil nil))
 (:api "WRITE-NEW-FILE" :function (2 nil ("END" "MODE" "SYNC") nil nil))
 (:api "WRITE-OCTETS" :function (2 nil ("AT" "END" "PATH" "START") nil nil))
@@ -780,6 +780,7 @@
 (:command "TUATARA.DEFAULTS" "CSHARP-MODE")
 (:command "TUATARA.DEFAULTS" "CSS-MODE")
 (:command "TUATARA.DEFAULTS" "CSV-COLUMN-MODE")
+(:command "TUATARA.DEFAULTS" "CSV-COLUMN-WIDEN")
 (:command "TUATARA.DEFAULTS" "CSV-DEFINE-SEPARATOR")
 (:command "TUATARA.DEFAULTS" "CSV-MODE")
 (:command "TUATARA.DEFAULTS" "CUE-MODE")
@@ -2068,6 +2069,7 @@
 (:setting "*COMPLETE-PATHS-MODES*")
 (:setting "*COPY-OUT-DIRECTORY*")
 (:setting "*COPY-OUT-EVIDENCE-DIRECTORY*")
+(:setting "*CSV-COLUMN-HIDE-SEPARATOR*")
 (:setting "*CSV-COLUMN-LIMIT*")
 (:setting "*CSV-COLUMN-MODES*")
 (:setting "*CSV-HEADER*")

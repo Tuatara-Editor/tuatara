@@ -27,20 +27,6 @@ none.")
           :documentation "What JOB-MATCH-SHADING last told of a MATCH-REWRITE, (STRETCHES VERSION RANGES), kept
 while the stretches shown and the buffer's text (its version) stay the same; or NIL."))
 
-(define-record (block-scope (:constructor make-block-scope (top high left right wide crlf tab-width)) (:copier nil))
-  "A rectangle's rows as a split searches them, read as they come rather than
-gathered first: the lines starting from TOP below HIGH, between the columns
-LEFT and RIGHT on the screen (a tab TAB-WIDTH columns at most), or with WIDE
-their whole lines; carriage return and line feed (CRLF) when lines end with a
-carriage return and a newline."
-  (top 0 :documentation "The start of the first line of BLOCK-SCOPE.")
-  (high 0 :documentation "Where BLOCK-SCOPE ends: the lines read start below it.")
-  (left 0 :documentation "The column on the screen where BLOCK-SCOPE starts.")
-  (right 0 :documentation "The column on the screen where BLOCK-SCOPE ends.")
-  (wide nil :documentation "True when BLOCK-SCOPE takes whole lines.")
-  (crlf nil :documentation "True when a carriage return before a newline ends the lines of BLOCK-SCOPE.")
-  (tab-width 8 :documentation "The most columns a tab takes on the screen in BLOCK-SCOPE."))
-
 (defun hidden-left-words (count)
   "What is said of COUNT matches left alone because a fold hides them, after
 what a piece of work did: \"; N hidden in folds left alone\", or \"\" for none.

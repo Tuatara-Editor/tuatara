@@ -626,6 +626,53 @@ core's own host calls it once.")
     (declare (ignore command))
     (funcall function)))
 
+(defgeneric host-matches-later (host command condition state)
+  (:documentation "Have COMMAND, a command's name, run again once the matches CONDITION, a
+TUATARA.SYNTAX:MATCHES-GIVEN-UP, says were given up on are found in the background with the full time,
+as nothing it did is left to undo, when its buffer and STATE (HOST-COMMAND-STATE) are still as they
+were: true when that is under way. The defaults do so as a job (\\[jobs-manager]); the core's own host
+does not, the command refused.")
+  (:method ((host tuatara.runtime:host) command condition state)
+    (declare (ignore command condition state))
+    nil))
+
+(defgeneric host-command-state (host buffer)
+  (:documentation "What a command begun in BUFFER may change of it besides its text, to run it again
+from where it began (RUN-COMMAND-BODY), compared with EQUAL: the core's own host, point, the mark and
+whether the region is active.")
+  (:method ((host tuatara.runtime:host) buffer)
+    (list (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-mark buffer)
+          (tuatara.buffer:buffer-mark-active-p buffer))))
+
+(defgeneric host-restore-command-state (host buffer state)
+  (:documentation "Put BUFFER back as it was when STATE was taken (HOST-COMMAND-STATE): true when
+that could be done.")
+  (:method ((host tuatara.runtime:host) buffer state)
+    (destructuring-bind (point mark active) state
+      (setf (tuatara.buffer:buffer-mark buffer) mark
+            (tuatara.buffer:buffer-point buffer) point
+            (tuatara.buffer:buffer-mark-active-p buffer) active)
+      t)))
+
+(defvar *command-running* nil
+  "True while a command runs (RUN-COMMAND); NIL between commands.")
+
+(defvar *command-elsewhere* nil
+  "While a command runs, a cell: its car the buffer it began in, its cdr true
+once it has edited another buffer than that and *Messages*
+\(NOTE-COMMAND-ELSEWHERE).")
+
+(defun note-command-elsewhere (buffer edits)
+  "Note in *COMMAND-ELSEWHERE* that the command running edited BUFFER, when
+that is another buffer than the one it began in and *Messages*."
+  (declare (ignore edits))
+  (let ((cell *command-elsewhere*))
+    (when (and cell (not (cdr cell)) (not (eq buffer (car cell)))
+               (not (string= "*Messages*" (tuatara.buffer:buffer-name buffer))))
+      (setf (cdr cell) t))))
+
+(pushnew 'note-command-elsewhere tuatara.buffer:*before-edit-functions*)
+
 (defun call-command (command)
   "Run the command named COMMAND as its keys would (HOST-RUN-COMMAND), from
 inside a command that chose it, as \\[execute-extended-command] does."
@@ -696,6 +743,35 @@ beginning with it, or from a repeat key."
   (let ((after (gethash map *repeat-after*)))
     (or (null after) *repeat-key-run* (equal (first *this-command-keys*) after))))
 
+(defun run-command-body (command function buffer)
+  "Run FUNCTION, the body of the command named COMMAND, as HOST-RUN-COMMAND
+does, BUFFER the buffer it begins in. When the matches of the code it asks
+for are given up for the editor's short time before it has changed anything
+\(BUFFER's text, another buffer, the kill ring), BUFFER's point, mark and
+selection (HOST-COMMAND-STATE) are put back as they were when it began, and
+it is run again from there once the matches are found in the background
+\(HOST-MATCHES-LATER), when that is under way; never while recorded keys
+play. True when it finished, or is to be run again."
+  (let* ((host tuatara.runtime:*host*)
+         (version (tuatara.buffer:buffer-version buffer))
+         (state (host-command-state host buffer))
+         (kills (and *editor* (editor-kill-ring *editor*)))
+         (*command-running* t)
+         (*command-elsewhere* (list buffer)))
+    (block run
+      (handler-bind ((tuatara.syntax:matches-given-up
+                       (lambda (condition)
+                         (when (and (tuatara.syntax:matches-given-up-request condition)
+                                    (not (keys-playing-p))
+                                    (eq version (tuatara.buffer:buffer-version buffer))
+                                    (not (cdr *command-elsewhere*))
+                                    (eq kills (and *editor* (editor-kill-ring *editor*)))
+                                    (host-restore-command-state host buffer state)
+                                    (host-matches-later host command condition state))
+                           (return-from run t)))))
+        (host-run-command host command function)
+        t))))
+
 (defun run-command (editor command)
   "Run COMMAND (a symbol) with the editor context, catching errors into messages.
 An edit it makes in the buffer it runs in, reaching outside the part of it
@@ -706,7 +782,8 @@ Running out of stack or heap in a command also becomes a message where Steel
 Bank Common Lisp (SBCL) can recover, so the editor keeps running; running out
 of heap in the middle of a collection cannot be recovered, which is why large
 work keeps within a budget. A command that does not finish (an error, \\`C-g',
-a refusal) stops recorded keys that are playing."
+a refusal) stops recorded keys that are playing; one whose matches of the code
+were given up may be run again later (RUN-COMMAND-BODY)."
   (setf (editor-this-command editor) command
         (editor-repeat-map editor) nil)
   (unless (member command *not-repeatable*)
@@ -740,14 +817,13 @@ a refusal) stops recorded keys that are playing."
                        (tuatara.buffer:*narrowing-in-force* undo-buffer)
                        (*command-notes* (list '()))
                        (*command-undo-since* undo-since))
-                   (host-run-command tuatara.runtime:*host* command function)
-                   (setf finished t)))
+                   (setf finished (run-command-body command function undo-buffer))))
                (naming () (or (editor-this-command editor) command)))
           (flet ((shown (e trace)
                    (when (and trace (backtrace-shown-p))
                      (host-show-backtrace tuatara.runtime:*host* e trace))))
             (declare (dynamic-extent #'backtrace-shown-p #'call #'naming #'shown))
-            (call-with-guard #'call command 'run-command
+            (call-with-guard #'call command 'run-command-body
                              :naming #'naming :said #'identity :trace-wanted #'backtrace-shown-p
                              :shown #'shown)))))
     (unless finished (note-command-failed))

@@ -1,17 +1,17 @@
 ;;;; lisp/editing/csv-column.lisp --- A CSV or TSV shown in columns: csv-column-mode.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; As column -s, -t sets a file, but on the screen alone: each field is
-;;;; followed by blanks up to where the next column begins, the separator
-;;;; standing at the start of those blanks (a tab or a space only blanks). The
-;;;; text is never changed; the blanks are what the window shows in place of
-;;;; each separator (display replacements), so that point, search and editing
-;;;; work on the text as written. Fields are read as CSV mode reads them
-;;;; (DO-CSV-OCTETS), quotes holding separators and line breaks. A column is as
-;;;; wide as the widest field seen in it so far, the header too while it is
-;;;; kept at the top, and never narrows while the mode stays on, so that the
-;;;; columns stand still as the window scrolls. Only the records a window
-;;;; shows are read, so a file of any size costs the same.
+;;;; As column -t sets a file, but on the screen alone: each field is followed
+;;;; by blanks up to where the next column begins, the separator shown as the
+;;;; first of them, or standing at their start (*CSV-COLUMN-HIDE-SEPARATOR*; a
+;;;; tab or a space always a blank). The text is never changed; the blanks are
+;;;; what the window shows in place of each separator (display replacements),
+;;;; so that point, search and editing work on the text as written. Fields are
+;;;; read as CSV mode reads them (DO-CSV-OCTETS), quotes holding separators and
+;;;; line breaks. A column is as wide as the widest field seen in it so far, the
+;;;; header too while it is kept at the top, and never narrows while the mode
+;;;; stays on, so that the columns stand still as the window scrolls. Only the
+;;;; records a window shows are read, so a file of any size costs the same.
 
 (in-package #:tuatara.defaults)
 
@@ -23,22 +23,36 @@ ellipsis.
 - a whole number, 2 or more: that many columns."
   :values (integer 2 *))
 
+(define-setting *csv-column-hide-separator* t
+  "Whether \\[csv-column-mode] shows each separator as a blank, the columns
+then standing as column -t prints them. The separator is still in the text:
+point on it shows on that blank, and search and editing see it. Quotes around
+fields are shown either way.
+- t: each separator shown as a blank.
+- nil: each separator shown, at the start of the blanks after its field."
+  :values boolean)
+
 (defun csv-column-unsuited-p (buffer)
   "True when BUFFER is not a CSV or TSV buffer, where \\[csv-column-mode]
-cannot set its text in columns."
-  (not (typep (buffer-major-mode buffer) 'csv-mode)))
+cannot set its text in columns: \"in a file opened safely\" when it is a file
+opened safely, which has no major mode (\\[end-safe-visit] opens it as usual)."
+  (cond ((typep (buffer-major-mode buffer) 'csv-mode) nil)
+        ((tuatara.io:safe-visit-p buffer) "in a file opened safely")
+        (t t)))
 
 (define-display-toggle csv-column "CSV columns"
   "Show the fields of the current CSV or TSV buffer in columns, or as
 written: each followed by blanks up to where the next column begins, the
-separator at the start of those blanks (a tab or a space only blanks). A
+separator shown as the first of them, or at their start while
+*CSV-COLUMN-HIDE-SEPARATOR* is nil (a tab or a space always a blank). A
 column is as wide as the widest field seen in it since the mode was turned
 on, the header too while \\[list-toggle-header-lock] keeps it at the top,
 and never narrows, so that the columns stand still as the window scrolls;
 turning the mode off and on again, or reverting the file, measures them
 afresh. A field wider than *CSV-COLUMN-LIMIT* columns is cut with an
-ellipsis. The text itself is not changed: point, search and editing work on
-it as written. The mode line says Columns while it is on."
+ellipsis; \\<csv-mode>\\[csv-column-widen] shows the column at point whole. The
+text itself is not changed: point, search and editing work on it as written.
+The mode line says Columns while it is on."
   :command csv-column-mode :lookup csv-column-p
   :global *global-csv-column-mode*
   :what "set the fields of a CSV in columns, each as wide as the widest field seen in it"
@@ -63,6 +77,10 @@ columns: the fields after them are shown as written.")
   "The most octets read of the header record while it is kept at the top: the
 fields after them are measured with the rows under it.")
 
+(defconstant +csv-column-whole-limit+ 4096
+  "The most columns a field takes in a column shown whole
+\(\\<csv-mode>\\[csv-column-widen]): a wider one is cut there with an ellipsis.")
+
 (defconstant +csv-column-part-size+ 5
   "Fixnums kept for each piece of a field read (CSV-COLUMN-MEASURE): its
 column, its start, its end, its kind and the screen columns it takes.")
@@ -84,7 +102,7 @@ the header and three windows on a wide file all stay kept: past it, those
 asked for longest ago are let go, the latest stretch always kept.")
 
 (define-record (csv-column-result (:constructor make-csv-column-result
-                                      (version stamp tab-width limit invisible crlf from stop tails))
+                                      (version stamp tab-width limit hide invisible crlf from stop tails))
                                   (:copier nil) (:predicate nil))
   "The replacements CSV-COLUMN-REPLACEMENTS worked out for the records of a
 buffer read from FROM below STOP, and what they hold for: the text's version,
@@ -93,6 +111,7 @@ the widths' stamp and the settings they were made under."
   (stamp 0 :type fixnum :documentation "The stamp of the widths they were padded to (CSV-COLUMN-STATE-STAMP).")
   (tab-width 8 :type fixnum :documentation "The tab width they were measured with.")
   (limit 0 :type fixnum :documentation "The value of *CSV-COLUMN-LIMIT* they were cut at.")
+  (hide nil :documentation "The value of *CSV-COLUMN-HIDE-SEPARATOR* they were made under.")
   (invisible nil :documentation "How characters that draw nothing were shown when they were measured.")
   (crlf nil :documentation "True when a carriage return and a newline ended a line when they were measured.")
   (from 0 :type fixnum :documentation "The start of the record they were read from.")
@@ -101,12 +120,16 @@ the widths' stamp and the settings they were made under."
          :documentation "Each tail of the list of replacements, (START END TEXT FACE), in order: the Ith holds the
 Ith on."))
 
-(define-record (csv-column-state (:constructor make-csv-column-state (generation delimiter))
+(define-record (csv-column-state (:constructor make-csv-column-state
+                                     (generation delimiter
+                                      &aux (mark (if (member delimiter '(9 32)) "" (string (code-char delimiter))))))
                                  (:copier nil) (:predicate nil))
   "What a buffer keeps while \\[csv-column-mode] sets it in columns."
   (generation 0 :type fixnum
               :documentation "The value of *CSV-COLUMN-GENERATION* the widths were measured under.")
   (delimiter 44 :type fixnum :documentation "The octet the fields were separated by.")
+  (mark "," :type simple-string
+        :documentation "The separator as it is shown before the blanks after a field: empty for a tab or a space.")
   (widths (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0)
           :documentation "The columns of each column's widest field seen, the first column's first.")
   (starts (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0)
@@ -115,8 +138,14 @@ Ith on."))
   (parts (make-array 256 :element-type 'fixnum :adjustable t :fill-pointer 0)
          :documentation "The pieces of the fields last read, +CSV-COLUMN-PART-SIZE+ fixnums each.")
   (header-version nil :documentation "The text version whose header was last measured, or NIL.")
-  (blanks (make-array 64 :initial-element nil)
-          :documentation "The texts shown in place of a separator, kept by how many blanks follow it.")
+  (whole (make-array 0 :element-type 'bit) :type simple-bit-vector
+         :documentation "The columns shown whole (CSV-COLUMN-WIDEN): a 1 at the index from 0 of each.")
+  (blanks (make-array 64 :initial-element nil) :type simple-vector
+          :documentation "The texts shown in place of a separator, kept by how many blanks follow it: each a piece
+of BLANKS-RUN, shared, not a copy.")
+  (blanks-mark "" :type simple-string :documentation "What the texts kept in BLANKS begin with.")
+  (blanks-run "" :type simple-string
+              :documentation "BLANKS-MARK followed by blanks, as many as the most asked for: the text BLANKS share.")
   (kept '() :documentation "The results worked out lately (CSV-COLUMN-RESULT), the one used last first."))
 
 (defun csv-column-switched (buffer)
@@ -144,15 +173,29 @@ let go of the widths measured."
   (when (tuatara.text:batch-swap batch)
     (setf (tuatara.buffer:buffer-local buffer 'csv-column-state) nil)))
 
+(defun csv-column-whole-p (state field)
+  "True when column FIELD (its index from 0) of STATE's is shown whole
+\(CSV-COLUMN-WIDEN). Complexity: O(1)."
+  (declare (type fixnum field))
+  (let ((whole (csv-column-state-whole state)))
+    (and (< field (length whole)) (= 1 (sbit whole field)))))
+
+(defun csv-column-field-limit (state field limit)
+  "The most columns a piece of field FIELD (its index from 0) takes in STATE's
+columns: +CSV-COLUMN-WHOLE-LIMIT+ for a column shown whole, else LIMIT.
+Complexity: O(1)."
+  (declare (type fixnum field limit))
+  (if (csv-column-whole-p state field) +csv-column-whole-limit+ limit))
+
 (defun csv-column-measure (state buffer from stop limit &key one)
   "Read the records of BUFFER from FROM, a record's start, below STOP, as CSV
 mode reads them, with ONE the first alone, into STATE's parts: for each piece
 of a field, its column, its start, its end, its kind (0 ended by a separator,
 1 by a line break inside quotes, 2 by the record's end, 3 by STOP) and its
-screen columns, no more than LIMIT; and widen STATE's widths to those
-columns. A piece wider than LIMIT is kept with its end negated, -1 - END.
-Complexity: O(the octets read), the columns of each piece counted no further
-than LIMIT."
+screen columns, no more than the field's limit (CSV-COLUMN-FIELD-LIMIT); and
+widen STATE's widths to those columns. A piece wider than its limit is kept
+with its end negated, -1 - END. Complexity: O(the octets read), the columns
+of each piece counted no further than its limit."
   (declare (type fixnum from stop limit))
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (delimiter (csv-column-state-delimiter state))
@@ -166,8 +209,9 @@ than LIMIT."
     (flet ((add (end kind)
              (declare (type fixnum end kind))
              (multiple-value-bind (at columns line-end)
-                 (tuatara.display:scan-columns rope piece-start end tab-width :limit limit :crlf crlf
-                                                                              :invisible invisible)
+                 (tuatara.display:scan-columns rope piece-start end tab-width
+                                               :limit (csv-column-field-limit state field limit)
+                                               :crlf crlf :invisible invisible)
                (declare (type fixnum at columns))
                (let ((wide (and (< at end) (not line-end))))
                  (vector-push-extend field parts)
@@ -193,18 +237,35 @@ than LIMIT."
       (when (< piece-start stop)
         (add stop 3)))))
 
-(defun csv-column-blanks (state pad)
+(defun csv-column-shown-mark (state)
+  "What a separator of STATE's is shown as before the blanks after its field:
+nothing while *CSV-COLUMN-HIDE-SEPARATOR* is true, the separator then standing
+as the first blank, else the separator (CSV-COLUMN-STATE-MARK)."
+  (if *csv-column-hide-separator* "" (csv-column-state-mark state)))
+
+(defun csv-column-blanks (state pad mark)
   "The text shown in place of a separator of STATE's followed by PAD blanks:
-the separator and the blanks, or for a tab or a space the blanks alone. Kept
-for each PAD, so that a frame makes none it made before."
-  (declare (type fixnum pad))
-  (let* ((blanks (csv-column-state-blanks state))
-         (delimiter (csv-column-state-delimiter state))
-         (glyph (if (or (= delimiter 9) (= delimiter 32)) "" (string (code-char delimiter)))))
-    (flet ((make () (concatenate 'string glyph (tuatara.text:spaces pad))))
-      (if (< pad (length blanks))
-          (or (svref blanks pad) (setf (svref blanks pad) (make)))
-          (make)))))
+MARK (CSV-COLUMN-SHOWN-MARK) and the blanks. Each is the start of one run of
+blanks STATE keeps (CSV-COLUMN-STATE-BLANKS-RUN), shared, not a copy, and is
+kept for its PAD, so that a frame makes none it made before and what is kept
+grows only with the most blanks asked for. Complexity: O(PAD) when the run
+grows, O(1) after."
+  (declare (type fixnum pad) (type simple-string mark))
+  (let ((blanks (csv-column-state-blanks state))
+        (run (csv-column-state-blanks-run state))
+        (size (+ (length mark) pad)))
+    (declare (type simple-string run) (type fixnum size))
+    (unless (and (eq mark (csv-column-state-blanks-mark state)) (<= size (length run)))
+      ;; a new run, as long again as the last at least: the pieces of the last let go
+      (setf run (concatenate 'string mark (tuatara.text:spaces (max pad (* 2 (- (length run) (length mark))))))
+            (csv-column-state-blanks-run state) run
+            (csv-column-state-blanks-mark state) mark)
+      (fill blanks nil))
+    (unless (< pad (length blanks))
+      (setf blanks (replace (make-array (max (1+ pad) (* 2 (length blanks))) :initial-element nil) blanks)
+            (csv-column-state-blanks state) blanks))
+    (or (svref blanks pad)
+        (setf (svref blanks pad) (make-array size :element-type 'character :displaced-to run)))))
 
 (defun csv-column-starts (state)
   "STATE's starts, where each column begins on the screen, worked out again
@@ -221,11 +282,13 @@ of the one before."
 
 (defun csv-column-entries (state buffer limit)
   "What a window shows in place of the text of BUFFER whose pieces of fields
-STATE's parts hold (CSV-COLUMN-MEASURE): each separator as itself and the
-blanks up to the next column's start, and the rest of each piece wider than LIMIT as an
-ellipsis, as (START END TEXT FACE) in order; each tail of that list in a
-vector, the first the whole list. Complexity: O(the pieces), and the columns
-of each piece cut counted to LIMIT."
+STATE's parts hold (CSV-COLUMN-MEASURE): each separator as blanks up to the
+next column's start, the first of them the separator itself while
+*CSV-COLUMN-HIDE-SEPARATOR* is nil (CSV-COLUMN-SHOWN-MARK), and the rest of
+each piece wider than its limit (CSV-COLUMN-FIELD-LIMIT) as an ellipsis, as
+\(START END TEXT FACE) in order; each tail of that list in a vector, the
+first the whole list. Complexity: O(the pieces), and the columns of each
+piece cut counted to its limit."
   (declare (type fixnum limit))
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (parts (csv-column-state-parts state))
@@ -233,7 +296,8 @@ of each piece cut counted to LIMIT."
          (tab-width (tuatara.display:tab-width-of buffer))
          (crlf (tuatara.buffer:buffer-crlf-p buffer))
          (invisible (tuatara.display:invisible-characters-of buffer))
-         (glyph (if (member (csv-column-state-delimiter state) '(9 32)) 0 1))
+         (mark (csv-column-shown-mark state))
+         (glyph (length mark))
          (out (list nil)) (tail out) (count 0)
          ;; the screen column where the piece read next begins
          (column 0))
@@ -251,8 +315,10 @@ of each piece cut counted to LIMIT."
                       (shown (if (minusp stored)
                                  ;; cut a column short of LIMIT, the sign taking that column
                                  (multiple-value-bind (cut columns)
-                                     (tuatara.display:scan-columns rope piece-start piece-end tab-width
-                                                                   :limit (1- limit) :crlf crlf :invisible invisible)
+                                     (tuatara.display:scan-columns
+                                      rope piece-start piece-end tab-width
+                                      :limit (1- (csv-column-field-limit state field limit)) :crlf crlf
+                                      :invisible invisible)
                                    (emit cut piece-end *csv-column-cut-sign* :fold-ellipsis)
                                    (1+ columns))
                                  (aref parts (+ i 4)))))
@@ -263,7 +329,7 @@ of each piece cut counted to LIMIT."
                                                (aref starts (1+ field))
                                                (+ column +csv-column-gap+))
                                            column glyph))))
-                        (emit piece-end (1+ piece-end) (csv-column-blanks state pad) nil)
+                        (emit piece-end (1+ piece-end) (csv-column-blanks state pad mark) nil)
                         (incf column (+ glyph pad))))
                    ((1 2) (setf column 0))))))
     (let ((tails (make-array count)))
@@ -299,21 +365,21 @@ given)."
 
 (defun csv-column-replacements (buffer start end)
   "What a window shows in place of the text of BUFFER, a CSV or TSV buffer
-set in columns (\\[csv-column-mode]), from START below END: each separator
-as itself followed by blanks up to where the next column begins, and the
-rest of a field wider than *CSV-COLUMN-LIMIT* as an ellipsis, each (START
-END TEXT FACE) that overlaps START below END, in order. The header, while it
-is kept at the top, is read each time the text changes, no more than
-+CSV-COLUMN-HEADER-REACH+ octets of it. Each stretch asked for is answered
-from one read before that holds it, while the text, the widths and the
-settings are as they were (*CSV-COLUMN-RESULTS-KEPT*); else the records from
-the one holding START are read, no more than +CSV-COLUMN-REACH+ octets of
-them, a column's width growing to its widest field read, never narrowing. Complexity: O(log replacements kept) for a
-stretch held, O(the octets read) for one read."
+set in columns (\\[csv-column-mode]), from START below END, as
+CSV-COLUMN-ENTRIES makes them: each (START END TEXT FACE) that overlaps START
+below END, in order. The header, while it is kept at the top, is read each
+time the text changes, no more than +CSV-COLUMN-HEADER-REACH+ octets of it.
+Each stretch asked for is answered from one read before that holds it, while
+the text, the widths and the settings are as they were
+\(*CSV-COLUMN-RESULTS-KEPT*); else the records from the one holding START are
+read, no more than +CSV-COLUMN-REACH+ octets of them, a column's width
+growing to its widest field read, never narrowing. Complexity: O(log
+replacements kept) for a stretch held, O(the octets read) for one read."
   (declare (type fixnum start end))
   (let* ((state (csv-column-state buffer))
          (version (tuatara.buffer:buffer-version buffer))
          (limit *csv-column-limit*)
+         (hide (and *csv-column-hide-separator* t))
          (tab-width (tuatara.display:tab-width-of buffer))
          (invisible (tuatara.display:invisible-characters-of buffer))
          (crlf (tuatara.buffer:buffer-crlf-p buffer))
@@ -333,6 +399,7 @@ stretch held, O(the octets read) for one read."
                                  (= (csv-column-result-stamp result) (csv-column-state-stamp state))
                                  (= (csv-column-result-tab-width result) tab-width)
                                  (= (csv-column-result-limit result) limit)
+                                 (eq (csv-column-result-hide result) hide)
                                  (eq (csv-column-result-invisible result) invisible)
                                  (eq (csv-column-result-crlf result) crlf)
                                  (<= (csv-column-result-from result) start)
@@ -350,7 +417,7 @@ stretch held, O(the octets read) for one read."
                (setf (fill-pointer (csv-column-state-parts state)) 0)
                (csv-column-measure state buffer record stop limit)
                (let* ((stamp-now (csv-column-state-stamp state))
-                      (result (make-csv-column-result version stamp-now tab-width limit invisible crlf record stop
+                      (result (make-csv-column-result version stamp-now tab-width limit hide invisible crlf record stop
                                                       (csv-column-entries state buffer limit))))
                  ;; widened: what was given before for this text is padded too narrow now
                  (when (and (/= stamp-now stamp)
@@ -374,6 +441,37 @@ stretch held, O(the octets read) for one read."
                                             (when (> entries cap) (loop-finish))
                                          and collect r)))))
                  (csv-column-answer result start end))))))))
+
+(define-command csv-column-widen (:cursors :once)
+  "Show the column point is in whole, as wide as its widest field seen, while
+\\[csv-column-mode] sets this buffer in columns; run again in that column, cut
+it at *CSV-COLUMN-LIMIT* columns again. Only the records the windows show are
+read, as before, so the column widens further as wider fields come into
+view, and never narrows while it is shown whole. The choice is this buffer's
+until the mode is turned off or the file is reverted. A field wider than
+4096 columns is still cut."
+  (let* ((buffer (current-buffer))
+         (field (if (csv-column-p buffer)
+                    (csv-field-at buffer (tuatara.buffer:buffer-point buffer))
+                    (refuse "This buffer is not set in columns (~a)" "csv-column-mode")))
+         (state (csv-column-state buffer))
+         (widths (csv-column-state-widths state))
+         (whole (and field (csv-column-whole-p state field))))
+    (unless field
+      (refuse "Point is too far into its record to tell its column"))
+    (let ((bits (csv-column-state-whole state)))
+      (unless (< field (length bits))
+        (setf bits (replace (make-array (1+ field) :element-type 'bit :initial-element 0) bits)
+              (csv-column-state-whole state) bits))
+      (setf (sbit bits field) (if whole 0 1)))
+    (when (and whole (< field (fill-pointer widths)))
+      (setf (aref widths field) (min (aref widths field) *csv-column-limit*)))
+    ;; what was worked out before is padded and cut as it was: measured again, the header too
+    (setf (csv-column-state-header-version state) nil)
+    (incf (csv-column-state-stamp state))
+    (incf tuatara.display:*replacements-generation*)
+    (message "Column ~:d ~:[shown whole~;cut at ~d columns~]"
+             (user-count-number field :column) whole *csv-column-limit*)))
 
 (defmethod mode-enter :after ((mode csv-mode) buffer)
   "Have BUFFER's windows set its fields in columns while \\[csv-column-mode]

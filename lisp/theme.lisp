@@ -183,9 +183,16 @@ page, which shows through; where it has none, the place is turned about
 \(reverse video)."
   :inherit :search-current)
 (define-face :search-outside-scope
-  "Text outside the scope of a search or replacement limited to a line or the
-region, faded so that the scope stands out."
+  "Text outside what a question acts on while its selection is hidden: a
+search or replacement limited to a line or the region, a split, a sort of
+the selection's records, a text for a rectangle; faded so that the scope
+stands out."
   :dim t)
+(define-face :asked-scope-bar
+  "The bar between the gutter and the text beside each row a question acts on
+while its selection is hidden (as :search-outside-scope fades the rest): in
+the colour of the selection's ground where the theme gives one, else bold."
+  :bold t)
 (define-face :replace-going
   "A match a replacement being typed (r r, r q) takes away, shown before RET
 beside what takes its place: as a difference shows text taken away, on a
@@ -569,6 +576,7 @@ window paints where nothing else gives a colour."
   (:region-secondary :underline t) (:split-cursor :reverse t) (:split-cursor-insert :reverse t :underline t)
   (:cursor :reverse t)
   (:search-current :reverse t :bold t) (:search-other :underline t :bold nil) (:search-outside-scope :dim t)
+  (:asked-scope-bar :bold t)
   (:paren-match :bold t :underline t) (:paren-mismatch :reverse t)
   (:minibuffer-prompt :bold t) (:completion-annotation :dim t)
   (:popup :reverse t) (:popup-current :bold t :underline t) (:popup-annotation :dim t) (:popup-bar :underline t)
@@ -683,6 +691,7 @@ steel-blue mode line. From the Ao theme by the same author."
   (:search-current :reverse nil :bold nil :fg search-text :bg search-ground)
   (:search-other :bold nil :underline nil :fg highlight-text :bg search-other-ground)
   (:search-outside-scope :dim nil :fg text-dim)
+  (:asked-scope-bar :bold nil :fg selection)
   (:match :bold nil :fg text :bg match-ground)
   (:paren-match :fg cursor :bg paren-ground) (:paren-mismatch :fg highlight-text :bg error-ground)
   (:job-queued :bg blue-subtle)

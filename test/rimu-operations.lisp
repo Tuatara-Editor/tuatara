@@ -2780,10 +2780,19 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       (drain-debug-reports))))
 
 (define-test (rimu-operations another-machine-refused-for-make-and-archive)
-  ;; a name typed for another machine is never made or written as a local path
+  ;; a name typed for another machine is never made or written as a local path; the ssh run meanwhile, on a thread
+  ;; of its own, is a stand-in that refuses, so nothing reads the developer's own ~/.ssh
   (with-operations-tree (dir)
-    (let ((f (ops-session dir (format nil "+ C-a C-k ~a C-j" (rimu-typed "/ssh:nowhere:/made/")))))
-      (true (tuatara.frontend.fake:fake-frame-showing f "does not make directories on another machine")))
-    (let ((f (ops-session dir (format nil "g f a . t x t RET c C-a C-k ~a C-j" (rimu-typed "/ssh:nowhere:/a.tar.gz"))
-                          :width 300)))
-      (true (tuatara.frontend.fake:fake-frame-showing f "does not archive files on another machine")))))
+    (let ((old tuatara.defaults::*ssh-program*))
+      (setf tuatara.defaults::*ssh-program*
+            (put-program (here dir "ssh") (format nil "#!/bin/sh~%echo 'ssh: nowhere is not known' >&2~%exit 255~%")))
+      (unwind-protect
+           (with-real-home-unreached
+             (let ((f (ops-session dir (format nil "+ C-a C-k ~a C-j" (rimu-typed "/ssh:nowhere:/made/")))))
+               (true (tuatara.frontend.fake:fake-frame-showing f "does not make directories on another machine")))
+             (let ((f (ops-session dir (format nil "g f a . t x t RET c C-a C-k ~a C-j"
+                                               (rimu-typed "/ssh:nowhere:/a.tar.gz"))
+                                   :width 300)))
+               (true (tuatara.frontend.fake:fake-frame-showing f "does not archive files on another machine"))))
+        (tuatara.defaults::close-remote-links)
+        (setf tuatara.defaults::*ssh-program* old)))))

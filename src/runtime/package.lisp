@@ -54,7 +54,8 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:job #:job-p #:job-buffer #:job-status #:job-error #:job-cancel #:current-job-cancel
            #:job-thread #:job-started #:job-wake
            #:job-frame #:job-wake-editor #:job-process #:job-program-started
-           #:*jobs* #:*job* #:host-job-started #:host-job-waits-p #:host-take-in-job #:host-wait-for-job
+           #:*jobs* #:*job* #:host-job-started #:host-job-waits-p
+           #:job-between-commands-p #:host-take-in-job #:host-wait-for-job
            #:host-end-program
            #:*job-buffer-name* #:job-buffer-name #:job-stopped #:job-running-p #:job-check-stop
            #:job-percent #:job-doing #:define-job-words #:job-state-words #:job-description #:job-verb #:job-left-words

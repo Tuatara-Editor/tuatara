@@ -696,7 +696,12 @@ function of the words saying why it gave nothing (WORK-LATER)."
   (then nil :documentation "The function LATER-JOB calls on the editor's thread with what its work returned.")
   (failed nil :documentation "The function LATER-JOB calls on the editor's thread with why its work gave
 nothing, or NIL.")
-  (result nil :documentation "What the work of LATER-JOB returned, once done."))
+  (result nil :documentation "What the work of LATER-JOB returned, once done.")
+  (between-commands nil :documentation "True when LATER-JOB is taken in only between commands."))
+
+(defmethod tuatara.runtime:job-between-commands-p ((job later-job))
+  "True for JOB made to be taken in only between commands (WORK-LATER)."
+  (later-job-between-commands job))
 
 (tuatara.runtime:define-job-words later-job
   :at-exit :quiet
@@ -705,7 +710,7 @@ nothing, or NIL.")
   :verb (later-job-words job)
   :left-words "not done")
 
-(defun work-later (buffer words work then &key failed finally)
+(defun work-later (buffer words work then &key failed finally between-commands)
   "Run WORK, a function of no arguments, in the background as a job of BUFFER
 \(NIL for none), WORDS saying what it does (\"reading the colours\") in the
 mode line's P sign and \\[jobs-manager]; then call THEN with what WORK
@@ -715,15 +720,110 @@ without FAILED they are said in the echo area. Neither is called once BUFFER
 has been killed. FINALLY, a function of no arguments, is called there last
 in every case, a killed BUFFER or the job forgotten too, once WORK has
 returned or will never begin (TUATARA.RUNTIME:WHEN-JOB-TAKEN-IN), to let go
-of what WORK took. Returns the job, for TAKE-IN-SOON. Called on the editor's
-thread. Complexity: O(1); returns at once."
-  (let ((job (tuatara.runtime:start-job-thread (make-later-job buffer words work then failed)
+of what WORK took. With BETWEEN-COMMANDS, THEN is called only between
+commands, never inside one taking jobs in (TAKE-IN-SOON). Returns the job,
+for TAKE-IN-SOON. Called on the editor's thread. Complexity: O(1); returns at
+once."
+  (let ((job (tuatara.runtime:start-job-thread (let ((job (make-later-job buffer words work then failed)))
+                                                 (setf (later-job-between-commands job) between-commands)
+                                                 job)
                                                (lambda (job)
                                                  (setf (later-job-result job) (funcall (later-job-work job))))
                                                :name "tuatara work")))
     (when finally
       (tuatara.runtime:when-job-taken-in job finally))
     job))
+
+(defparameter *matches-later-rounds* 8
+  "How many times one piece of work is done again after its matches of the
+code were found in the background (MATCHES-LATER), each time asking for
+others: past that it is refused.")
+
+(defun matches-later (condition words again &key (buffer (current-buffer)) copy
+                                                 (state (lambda () (tuatara.buffer:buffer-point buffer))))
+  "Find the matches of the code CONDITION, a TUATARA.SYNTAX:MATCHES-GIVEN-UP,
+says were given up on the editor's thread in the background, with the full
+time, on a copy of the syntax tree, as a job of BUFFER said in WORDS
+\(WORK-LATER), taken in between commands; then call AGAIN, a function of no
+arguments, with them at hand (TUATARA.SYNTAX:*MATCHES-AT-HAND*), when BUFFER
+is still the one shown with its text as it was and STATE, a function of no
+arguments (its point unless given), giving what it gave now (EQUAL), else
+say it was not done. True when that is
+under way, or such work for WORDS is there already, running or waiting to
+be taken in (said then). NIL, nothing
+started, past *MATCHES-LATER-ROUNDS* rounds, for matches asked once already,
+or when the tree cannot be copied. COPY, when given, is a copy of the tree
+made already (TUATARA.SYNTAX:COPY-TREE-POINTER), let go once done with, or at
+once when nothing is started."
+  (let ((request (tuatara.syntax:matches-given-up-request condition))
+        (at-hand tuatara.syntax:*matches-at-hand*))
+    (cond ((find-if (lambda (job) (and (later-job-p job) (equal words (later-job-words job))))
+                    ;; running, or ended and waiting for a command to end
+                    (tuatara.runtime:jobs-of buffer))
+           (message "Still ~a" words)
+           (when copy (tuatara.syntax:free-tree copy))
+           t)
+          ((or (>= (length at-hand) *matches-later-rounds*)
+               (nth-value 1 (apply #'tuatara.syntax:found-matches request)))
+           (when copy (tuatara.syntax:free-tree copy))
+           nil)
+          (t
+           (destructuring-bind (query tree rope start end) request
+             (let ((copy (or copy (tuatara.syntax:copy-tree-pointer tree))))
+               (when copy
+                 (let ((version (tuatara.buffer:buffer-version buffer))
+                       (now (funcall state)))
+                   (work-later buffer words
+                               (lambda () (tuatara.syntax:matches-found query copy rope start end))
+                               (lambda (matches)
+                                 (if (and (eq buffer (current-buffer))
+                                          (eq version (tuatara.buffer:buffer-version buffer))
+                                          (equal now (funcall state)))
+                                     (let ((tuatara.syntax:*matches-at-hand*
+                                             (cons (tuatara.syntax:found-matches-entry request matches) at-hand)))
+                                       (funcall again))
+                                     (message "~@(~a~) was not done: the text changed meanwhile" words)))
+                               :finally (lambda () (tuatara.syntax:free-tree copy))
+                               :between-commands t)
+                   (echo "~@(~a~) in the background" words)
+                   t))))))))
+
+(defmethod tuatara.command:host-matches-later ((host defaults-host) command condition state)
+  "Run COMMAND again, its prefix argument and key as they were, once the
+matches CONDITION says were given up on are found in the background
+\(MATCHES-LATER), when the buffer's point, mark and selection are still
+STATE (TUATARA.COMMAND:HOST-COMMAND-STATE)."
+  (let ((prefix (prefix-given))
+        (key (editor-this-key *editor*))
+        (buffer (current-buffer)))
+    (matches-later condition (format nil "reading the code for ~(~a~)" command)
+                   (lambda ()
+                     (let ((typed (editor-this-key *editor*)))
+                       (set-prefix *editor* (car prefix) (cdr prefix))
+                       (setf (editor-this-key *editor*) key)
+                       (unwind-protect (run-command *editor* command)
+                         (setf (editor-this-key *editor*) typed)
+                         (set-prefix *editor* nil))))
+                   :buffer buffer
+                   :state (lambda () (tuatara.command:host-command-state host buffer)))))
+
+(defmethod tuatara.command:host-command-state ((host defaults-host) buffer)
+  "The point, mark and active region of BUFFER, and its line selection, its
+cursors and its rectangle, so that a command may be run again from where it
+began (TUATARA.COMMAND:RUN-COMMAND-BODY)."
+  (list (call-next-method)
+        (line-selection-anchor buffer)
+        (and (split-here-p buffer) :cursors)
+        (and (rectangle-live-p buffer) :rectangle)))
+
+(defmethod tuatara.command:host-restore-command-state ((host defaults-host) buffer state)
+  "Put BUFFER's point, mark, active region and line selection back as STATE
+has them; NIL, nothing put back, while it has cursors or a rectangle, or had
+them then."
+  (destructuring-bind (core line cursors rectangle) state
+    (unless (or cursors rectangle (split-here-p buffer) (rectangle-live-p buffer))
+      (setf (tuatara.buffer:buffer-local buffer 'line-selection-anchor) line)
+      (call-next-method host buffer core))))
 
 (defmethod tuatara.runtime:job-take-in ((job later-job))
   "Give what JOB's work returned to the function waiting for it, or say why it

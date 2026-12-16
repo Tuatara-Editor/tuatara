@@ -67,15 +67,13 @@
 (defun vc-session (keys file)
   "Run KEYS on FILE once the version-control marks, worked out in the
 background, are in; return the frontend and the editor."
-  (let ((f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8))
-        (start (get-internal-real-time)))
-    (labels ((wait ()
-               (if (and (some (lambda (b) (tuatara.buffer:buffer-local b 'tuatara.defaults::vc-refresh))
-                              tuatara.buffer:*buffers*)
-                        (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'wait))
-                   (tuatara.frontend.fake:fake-queue-keys f keys))))
-      (tuatara.frontend.fake:fake-queue-event f #'wait))
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
+    (tuatara.frontend.fake:fake-queue-event
+     f (session-awaited (lambda (f)
+                          (declare (ignore f))
+                          (notany (lambda (b) (tuatara.buffer:buffer-local b 'tuatara.defaults::vc-refresh))
+                                  tuatara.buffer:*buffers*))
+                        :then keys :seconds 10))
     (let ((editor (tuatara.command:run-editor f :files (list file) :setup #'tuatara.defaults:install-defaults)))
       (values f editor))))
 
@@ -368,3 +366,11 @@ background, are in; return the frontend and the editor."
   (is = 2 (tuatara.defaults::digit-count 10))
   (is = 5 (tuatara.defaults::digit-count 99999))
   (is = 6 (tuatara.defaults::digit-count 100000)))
+
+(define-test (gutter separating-column-core-s-own)
+  ;; the column between the gutter and the text is drawn by core alone: a package's provider takes
+  ;; columns of its own, and add-gutter-provider has no key for that column
+  (is equal '(name width cell &key prepare first)
+      (mapcar (lambda (x) (if (symbolp x) (intern (symbol-name x) :tuatara.tests) x))
+              (sb-introspect:function-lambda-list 'tuatara.command:add-gutter-provider)))
+  (true (getf tuatara.command::*gutter-separator* :cell)))

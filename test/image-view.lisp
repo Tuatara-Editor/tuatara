@@ -14,29 +14,24 @@ in the background, type KEYS; CELL-PIXELS has the frontend show pictures.
 With SETTLE, a function, it is called with the buffer shown after the keys,
 and the session waits again for what is drawn. Returns the frontend and the
 editor."
-  (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels cell-pixels))
-        (start (get-internal-real-time)))
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels cell-pixels)))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text "")
     (tuatara.frontend.fake:fake-queue-keys f (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed (namestring file))))
-    (labels ((busy ()
-               (some #'tuatara.defaults::image-draw-job-p tuatara.runtime:*jobs*))
-             (wait (then)
-               (if (and (busy) (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f (lambda () (wait then))))
-                   (funcall then)))
-             (check ()
-               (wait (lambda ()
-                       (when keys (tuatara.frontend.fake:fake-queue-keys f keys))
-                       (when settle
-                         (tuatara.frontend.fake:fake-queue-event
-                          f (lambda ()
-                              (funcall settle (tuatara.display:window-buffer
-                                               (tuatara.command:editor-window tuatara.command:*editor*)))
-                              (setf start (get-internal-real-time))
-                              (wait (constantly nil)))))))))
-      (tuatara.frontend.fake:fake-queue-event f #'check))
+    (flet ((drawn (f)
+             (declare (ignore f))
+             (notany #'tuatara.defaults::image-draw-job-p tuatara.runtime:*jobs*)))
+      (tuatara.frontend.fake:fake-queue-event
+       f (session-awaited #'drawn
+                          :then (append (and keys (list keys))
+                                        (and settle
+                                             (list (lambda ()
+                                                     (funcall settle (tuatara.display:window-buffer
+                                                                      (tuatara.command:editor-window
+                                                                       tuatara.command:*editor*)))
+                                                     (tuatara.frontend.fake:fake-queue-event
+                                                      f (session-awaited #'drawn)))))))))
     (values f (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                             :buffer (tuatara.buffer:find-buffer "*scratch*")))))
 

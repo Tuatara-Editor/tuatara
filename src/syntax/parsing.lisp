@@ -199,19 +199,11 @@ up: it is not tried again.")
 for, as KEPT-COLOURS keeps them.")
   (capture-table nil :documentation "The table colours are sorted out in, used
 again (*CAPTURE-TABLE*).")
-  (injected-colours nil :documentation "The colours of texts in other languages
-kept by their text (*INJECTED-COLOURS*), or NIL.")
   (local-room nil :documentation "The room local names are sorted out in, used
 again (*LOCAL-ROOM*), or NIL.")
   (edit-log (make-array (* 2 *edits-logged*) :initial-element nil) :read-only t
             :documentation "The latest edits, the generation each made and its batch (LOG-EDIT).")
   (edits-logged 0 :type fixnum :documentation "How many edits were logged (LOG-EDIT).")
-  (injected nil :documentation "The trees of text in other languages kept for the
-colours, as (GENERATION . TABLE), or NIL.")
-  (injected-parse nil :documentation "The texts in other languages being parsed in the background for the
-colours (INJECTED-PARSE), or NIL.")
-  (injected-round 0 :type fixnum :documentation "A number that changes whenever trees of text in other
-languages parsed in the background are taken in, for caches.")
   (worker nil :documentation "The thread that parses the text, or NIL while none is needed.")
   (next nil :documentation "The parse handed to the parse thread and not yet taken up, or NIL.")
   (ending nil :documentation "True once the parse thread is to end.")
@@ -294,8 +286,7 @@ editor's own thread."
       (when (syntax-tree syntax)
         (setf (syntax-tree syntax) nil (syntax-current syntax) nil)
         (incf (syntax-generation syntax)))
-      (setf (syntax-injected syntax) nil
-            (syntax-parser syntax) nil
+      (setf (syntax-parser syntax) nil
             (syntax-edits syntax) '()
             (syntax-helper syntax) nil))))
 
@@ -825,11 +816,7 @@ BUFFER's file stays mapped for it (BUFFER-LENT-P)."
                (tuatara.runtime:left-running worker "A parse"))))
       (when (and (syntax-tree syntax) (not running))
         (free-tree (syntax-tree syntax)))
-      (forget-injected-trees syntax)
-      (let ((thread (abandon-injected-parse syntax)))
-        (unless (tuatara.runtime:join-within thread)
-          (setf (tuatara.buffer:buffer-lent-p buffer) t)
-          (tuatara.runtime:left-running thread "A parse of text in another language")))
+      (forget-buffer-injections buffer)
       (setf (syntax-tree syntax) nil)
       ;; a parser left alone after its grammar failed is not touched again
       (unless (or running (null (syntax-parser syntax)))

@@ -23,6 +23,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:quit #:keyboard-quit-signal #:editor #:editor-p #:make-editor #:*editor* #:current-buffer
            #:selected-window-buffer
            #:*current-buffer* #:with-buffer-current #:buffer-list #:host-command-refusal #:sandbox-outcome-words
+           #:host-matches-later #:host-command-state #:host-restore-command-state #:*command-running*
            #:sandbox-shown-paths #:host-run-command #:call-command #:once-at-cursors-p #:alias-target
            #:editor-host #:current-window
            #:repeat-hint #:message #:say-with-command-messages #:*messages-gathered* #:*exit-functions* #:*exit-code*
@@ -70,7 +71,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:*after-tick-functions*
            #:*title-functions* #:*background-work* #:*tick-interval* #:run-tick-functions
            #:*gutter-providers* #:add-gutter-provider #:gutter-width #:gutter-width-except #:window-margin-for
-           #:gutter-cells #:*ruler-functions*
+           #:gutter-cells #:*gutter-separator* #:*ruler-functions*
            #:editor-minibuffer-prompt #:editor-minibuffer-text #:editor-minibuffer-point
            ;; windows
            #:editor-windows #:frames-windows

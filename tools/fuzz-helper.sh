@@ -8,13 +8,16 @@
 # (tools/fuzz-helper.py), from SEED (the time unless given, or $FUZZ_SEED),
 # said with the result, so that a failure is made again with --seed: over
 # one connection, then over two, the second letting go of, editing and using
-# what the first is using while a parse there waits for its text. Fails
-# (exit 1) on the first report of a sanitizer, the helper ending, or a reply
-# that answers another request. The run is held to 30 minutes of the
-# processor, 4 GB of memory as the sanitizer counts it and an hour in all, at
-# a low priority, in the container $FUZZ_CONTAINER (tuatara-langs unless
-# given), whose compiler has the sanitizers' libraries. Needs tools/grammars.sh
-# run first. The log is build/fuzz/helper.log.
+# what the first is using while a parse there waits for its text; then once
+# more over one, the helper built to refuse replies past 64 KB, so that a
+# reply too large meets parts with too many matches. Fails (exit 1) on the
+# first report of a sanitizer, the helper ending, or a reply that answers
+# another request or is not made as its op says. Each pass is held to 30
+# minutes of the processor, 4 GB of memory as the sanitizer counts it and an
+# hour in all, at a low priority, in the container $FUZZ_CONTAINER
+# (tuatara-langs unless given), whose compiler has the sanitizers'
+# libraries. Needs tools/grammars.sh run first. The log is
+# build/fuzz/helper.log.
 # Usage: tools/fuzz-helper.sh [-n ROUNDS] [--seed SEED]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -39,9 +42,13 @@ mkdir -p "$work"
 . tools/inside.sh
 export TUATARA_CONTAINER="${FUZZ_CONTAINER:-tuatara-langs}"
 inside bash -euo pipefail tools/fuzz-helper-inside.sh build "$ts" "$PWD" "$work"
-for connections in one two; do
+mkdir -p "$work/small"
+inside bash -euo pipefail tools/fuzz-helper-inside.sh build "$ts" "$PWD" "$work/small" -DREPLY_MOST=65536u
+for pass in "one $work" "two $work" "one $work/small"; do
+  connections=${pass%% *} helper=${pass#* }
+  label="helper, $connections connection(s)${helper#"$work"}"
   start=$(date +%s)
-  if inside bash -euo pipefail tools/fuzz-helper-inside.sh fuzz "$work/tuatara-syntax-helper" "$PWD/build/grammars" \
+  if inside bash -euo pipefail tools/fuzz-helper-inside.sh fuzz "$helper/tuatara-syntax-helper" "$PWD/build/grammars" \
      "$rounds" "$seed" "$log" "$PWD/tools/fuzz-helper.py" "$connections" >> "$log.summary" 2>&1; then
     status=0
   else
@@ -51,9 +58,9 @@ for connections in one two; do
   rm -f "$log.summary"
   why=$(grep -a -m1 -E "ERROR: AddressSanitizer|runtime error:|SUMMARY:" "$log" || true)
   if [ "$status" -ne 0 ] || [ -n "$why" ]; then
-    echo "helper, $connections connection(s): FAILED with seed $seed" \
+    echo "$label: FAILED with seed $seed" \
       "($([ "$status" -eq 124 ] && echo "no end in an hour" || echo "exit $status")${why:+: $why}; $said), see $log"
     exit 1
   fi
-  echo "helper, $connections connection(s): passed, $said ($(( $(date +%s) - start )) s)"
+  echo "$label: passed, $said ($(( $(date +%s) - start )) s)"
 done

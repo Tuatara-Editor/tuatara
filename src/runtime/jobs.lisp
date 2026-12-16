@@ -84,6 +84,12 @@ for another to be answered. Without a command loop, never.")
     (declare (ignore job))
     nil))
 
+(defgeneric job-between-commands-p (job)
+  (:documentation "True when JOB, ended, is taken in only between commands, never inside one
+\(HOST-JOB-WAITS-P): its taking in runs a command of its own.")
+  (:method ((job job))
+    nil))
+
 (defgeneric host-wait-for-job (host job words)
   (:documentation "Wait for JOB, begun for what the editor is doing now, to end, the editor
 answering keys meanwhile and showing WORDS, a string, once it takes a while;
