@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.66</small>
+<small>for version 0.90.67</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -244,7 +244,8 @@ so the two agree.</p>
 <tr><td><code>:match</code></td><td>A match found by search or replace.</td></tr>
 <tr><td><code>:search-current</code></td><td>The current match of an incremental search.</td></tr>
 <tr><td><code>:search-other</code></td><td>The other matches of the current search in view.</td></tr>
-<tr><td><code>:search-outside-scope</code></td><td>Text outside the scope of a search or replacement limited to a line or the region, faded so that the scope stands out.</td></tr>
+<tr><td><code>:search-outside-scope</code></td><td>Text outside what a question acts on while its selection is hidden: a search or replacement limited to a line or the region, a split, a sort of the selection's records, a text for a rectangle; faded so that the scope stands out.</td></tr>
+<tr><td><code>:asked-scope-bar</code></td><td>The bar between the gutter and the text beside each row a question acts on while its selection is hidden (as :search-outside-scope fades the rest): in the colour of the selection's ground where the theme gives one, else bold.</td></tr>
 </tbody></table></div>
 <p>When a region is active, a search stays inside it, and the text outside is faded
 (<code>:search-outside-scope</code>) so that you can see the limit. A pattern sees nothing
@@ -270,6 +271,15 @@ line's line break counts as part of it, so <code>x\n/</code> joins the line to t
 does each cursor's line when the cursors select nothing, an empty one too. A
 replacement is a single change, so one <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes the whole
 thing back, however many places it changed.</p>
+<p>While the question is open the selection's own colour is hidden, so Tuatara
+shows what the replacement acts on another way. The text outside it is faded
+(<code>:search-outside-scope</code>), to the character, a rectangle's columns too. Beside
+each row it touches, a thin bar (<code>:asked-scope-bar</code>) stands in the column
+between the gutter and the text, so the text does not move. With no gutter
+(line numbers off and nothing else there) there is no bar, only the fading. The
+same marks show while <kbd>s</kbd> and <kbd>f</kbd> ask for their pattern, while
+<code>sort-regexp-fields</code> asks for its patterns, and while <kbd>C-x r t</kbd> and
+<kbd>C-u C-x r N</kbd> ask about a rectangle.</p>
 <p>While you type, Tuatara shows what will happen. Each match that is going away
 is lit as <code>:replace-going</code>, and the new text stands beside it in
 <code>:replace-coming</code>, before you press <kbd>RET</kbd>. Look before you press it.

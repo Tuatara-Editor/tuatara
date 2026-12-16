@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.66</small>
+<small>for version 0.90.67</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -706,7 +706,7 @@ below. Some of them are shown in other chapters. Here they are together.</p>
 <tr><td>none</td><td><kbd>C-x T i</kbd></td><td><code>invisible-characters-mode</code></td><td>Show the characters that draw nothing in the current buffer as their codes, or stop: the byte-order mark as &lt;FEFF&gt;, a zero-width space as &lt;200B&gt;, the soft hyphen, the joiners, the word joiner, the marks that set the direction text is drawn in and the tags the same way, in the :invisible-character face, each taking the columns its code takes.</td></tr>
 <tr><td>none</td><td><kbd>M-x text-direction-mode</kbd></td><td><code>text-direction-mode</code></td><td>Show the lines of the current buffer that hold right-to-left text (Hebrew, Arabic and the others) in the order they are read, or each line's characters in the order they are stored.</td></tr>
 <tr><td>none</td><td><kbd>C-x T p</kbd></td><td><code>inline-pictures-mode</code></td><td>Show the pictures the current buffer links to among its lines, and its formulas as LaTeX sets them, or the text as written.</td></tr>
-<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator at the start of those blanks (a tab or a space only blanks).</td></tr>
+<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator shown as the first of them, or at their start while <strong>CSV-COLUMN-HIDE-SEPARATOR</strong> is nil (a tab or a space always a blank).</td></tr>
 <tr><td>none</td><td><kbd>M-x global-current-line-mode</kbd></td><td><code>global-current-line-mode</code></td><td>Highlight the line point is on, in every buffer, or stop, while the editor runs (<strong>GLOBAL-CURRENT-LINE-MODE</strong> in the init file keeps it); a buffer that chose with C-x T h, and the modes <strong>CURRENT-LINE-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-soft-wrap-mode</kbd></td><td><code>global-soft-wrap-mode</code></td><td>Wrap long lines at a word's edge, at the fill column, in every buffer, or stop, while the editor runs (<strong>GLOBAL-SOFT-WRAP-MODE</strong> in the init file keeps it); a buffer that chose with C-x T l, and the modes <strong>SOFT-WRAP-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-display-fill-column-mode</kbd></td><td><code>global-display-fill-column-mode</code></td><td>Mark the fill column with a line down the window, in every buffer, or stop, while the editor runs (<strong>GLOBAL-DISPLAY-FILL-COLUMN-MODE</strong> in the init file keeps it); a buffer that chose with C-x T v, and the modes <strong>DISPLAY-FILL-COLUMN-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>

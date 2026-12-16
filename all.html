@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.66</small>
+<small>for version 0.90.67</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.66, every chapter on one page</p>
+<p class="lead">for version 0.90.67, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -800,7 +800,9 @@ and as an underline in a terminal.</p>
 numbers appear in it when you ask: <kbd>M-x toggle-line-numbers</kbd> goes through none,
 absolute and relative, where relative numbers show how many lines away each
 line is. Where a long line wraps, the gutter shows a mark beside the extra
-rows.</p>
+rows. While a command asks about what is selected, as <kbd>r r</kbd> does, a thin bar
+beside each row it acts on stands in the column between the gutter and the
+text (chapter 6).</p>
 <p>Tuatara has no tab bar. Buffers are reached by name (<kbd>C-x b</kbd>) or from the list
 (<kbd>C-x C-b</kbd>). A window can have a header line at its top. A file of records,
 such as a CSV, can keep its first row, the header, at the top of the window
@@ -3122,7 +3124,8 @@ so the two agree.</p>
 <tr><td><code>:match</code></td><td>A match found by search or replace.</td></tr>
 <tr><td><code>:search-current</code></td><td>The current match of an incremental search.</td></tr>
 <tr><td><code>:search-other</code></td><td>The other matches of the current search in view.</td></tr>
-<tr><td><code>:search-outside-scope</code></td><td>Text outside the scope of a search or replacement limited to a line or the region, faded so that the scope stands out.</td></tr>
+<tr><td><code>:search-outside-scope</code></td><td>Text outside what a question acts on while its selection is hidden: a search or replacement limited to a line or the region, a split, a sort of the selection's records, a text for a rectangle; faded so that the scope stands out.</td></tr>
+<tr><td><code>:asked-scope-bar</code></td><td>The bar between the gutter and the text beside each row a question acts on while its selection is hidden (as :search-outside-scope fades the rest): in the colour of the selection's ground where the theme gives one, else bold.</td></tr>
 </tbody></table></div>
 <p>When a region is active, a search stays inside it, and the text outside is faded
 (<code>:search-outside-scope</code>) so that you can see the limit. A pattern sees nothing
@@ -3148,6 +3151,15 @@ line's line break counts as part of it, so <code>x\n/</code> joins the line to t
 does each cursor's line when the cursors select nothing, an empty one too. A
 replacement is a single change, so one <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes the whole
 thing back, however many places it changed.</p>
+<p>While the question is open the selection's own colour is hidden, so Tuatara
+shows what the replacement acts on another way. The text outside it is faded
+(<code>:search-outside-scope</code>), to the character, a rectangle's columns too. Beside
+each row it touches, a thin bar (<code>:asked-scope-bar</code>) stands in the column
+between the gutter and the text, so the text does not move. With no gutter
+(line numbers off and nothing else there) there is no bar, only the fading. The
+same marks show while <kbd>s</kbd> and <kbd>f</kbd> ask for their pattern, while
+<code>sort-regexp-fields</code> asks for its patterns, and while <kbd>C-x r t</kbd> and
+<kbd>C-u C-x r N</kbd> ask about a rectangle.</p>
 <p>While you type, Tuatara shows what will happen. Each match that is going away
 is lit as <code>:replace-going</code>, and the new text stands beside it in
 <code>:replace-coming</code>, before you press <kbd>RET</kbd>. Look before you press it.
@@ -3741,7 +3753,11 @@ To keep it, save it to a file with <kbd>C-x C-s</kbd>, or set <code>*scratch-tex
 and as Tuatara quits, and put back when they are made at the next start. A
 text that has not changed from its first lines is not written, and one over
 32 MB is not kept: the echo area says it is too long to keep, and the buffer
-starts afresh at the next start rather than with an older text.</p>
+starts afresh at the next start rather than with an older text. A kept text
+that still begins with the first lines shows their keys as keys, as a new
+buffer does.</p>
+<p><kbd>M-x revert-buffer</kbd> in a scratch buffer puts back its first lines and drops
+the rest of the text; <kbd>undo</kbd> takes that back in one step.</p>
 <p><code>*lisp-scratch*</code> is a buffer for Lisp, the language Tuatara is written in.
 You can use it as plain text too. Type a Lisp expression, such as <code>(+ 2 3)</code>,
 and press <kbd>C-x C-e</kbd> with the cursor after it, and Tuatara runs it. <kbd>C-j</kbd> puts
@@ -8395,6 +8411,20 @@ block by its language (chapter 14, &quot;Blocks and code&quot;).
 line that is not a blank.</p>
 <p>Lines inside a comment or a string that began on an earlier line are left as
 they are, because their blanks are part of the text.</p>
+<p>Code nested very deep, such as a chain of thousands of names, can take longer to
+read than the editor gives a key. Indenting it is then done in the background,
+and so are moving over lists, selecting, the outline and <kbd>M-x describe-char</kbd>
+there. The job shows as <code>P</code> on the mode line and in <kbd>C-x j</kbd>, and the command
+takes effect when it is done, from where it began, as one step to undo. While a
+keyboard macro plays, such a command is refused instead. If you change the text
+or move the cursor meanwhile, the result is dropped and the echo area says so.
+If even the background cannot read the code, the command says so and changes
+nothing. A new line begun with <kbd>RET</kbd> in such code is made at once, with the
+indentation of the line before it; its own indentation follows from the
+background, and one undo takes back the new line and its indentation together.</p>
+<p>The colours of such code are worked out in the background too, so scrolling and
+typing never wait for them. The lines show plain for a moment and are coloured
+when the colours are ready; they keep them until the text changes.</p>
 <h3 id="13-writing-code--tabs-and-spaces"><span class="num">13.2.1</span> Tabs and spaces</h3>
 <p>A <em>tab stop</em> is a column that a tab character moves to. Tuatara puts them 4
 columns apart. <code>*tab-width*</code> changes that. Indentation is made of spaces unless
@@ -11700,6 +11730,11 @@ really <code>ini</code>, add it to your init file:</p>
 <pre class="ex">(push '(&quot;kitty&quot; . &quot;ini&quot;) *org-src-languages*)
 </pre>
 <p>A block begun <code>#+begin_src kitty</code> is then coloured as <code>ini</code>.</p>
+<p>The colours of a block are worked out in the background, so the note never waits
+for them while you type or scroll. A long block may show plain for a moment
+after it changes, and is coloured as soon as its colours are ready. Code nested
+very deep, such as a long docstring that the window cuts in two, takes longer;
+it is coloured in the end all the same.</p>
 <p>The code is indented as in a file of its language, too. In NORMAL state <kbd>&gt;</kbd>
 (non-modal: <kbd>C-z &gt;</kbd>) on a line of the block, or on the lines a selection
 touches, puts each line at its depth for that language, and so does <kbd>C-M-\</kbd>
@@ -11748,18 +11783,6 @@ t)</code>.</p>
 of links to the note's headings. It is made again each time you save. The
 tag can say more: <code>TOC_3</code> lists headings three levels deep. <kbd>M-x
 org-update-toc</kbd> makes it at any other time.</p>
-<h3 id="14-org--blocks-that-write-themselves"><span class="num">14.13.3</span> Blocks that write themselves</h3>
-<p>A dynamic block is a block whose contents Tuatara writes. The clock table of
-the section on clocking is one. <kbd>C-c C-x x</kbd> puts in a new one and asks which
-kind. Apart from the clock table, the kinds list or include your files with
-formatted names: links to those that match a pattern, links to the notes
-that link to this one, or the text of the matching files themselves. <kbd>C-c
-C-c</kbd> on a block's first line, or <kbd>C-c C-x C-u</kbd> anywhere in it, writes it
-again from how things stand now. <kbd>M-x org-update-all-dblocks</kbd> does that for
-every such block in the buffer. A block reads the notes you have open as
-they are now, edited or not; any other file you have open and changed, such as
-a data file, is read from disk, as last saved. A large one is then not copied
-while you wait.</p>
 <p>The tag has three parts, each of which can be left out. <code>TOC_3</code> says how
 deep. Without a number in the tag, a number after <code>toc:</code> on the note's
 <code>#+options:</code> line says it, so that <code>#+options: toc:3</code> gives a plain <code>TOC</code> tag
@@ -11815,6 +11838,697 @@ everywhere, <code>(setf *org-toc-style* &quot;org&quot;)</code>; for one table, 
 Both follow <kbd>RET</kbd> on the link. Headings tagged <code>noexport</code>, those under a
 <code>COMMENT</code> heading, and keywords, priorities and tags in the titles are left
 out of either.</p>
+<h3 id="14-org--blocks-that-write-themselves"><span class="num">14.13.3</span> Blocks that write themselves</h3>
+<p>A dynamic block is a block whose text Tuatara writes for you, and writes again
+whenever you ask. It begins with a <code>#+BEGIN:</code> line that names a kind of block
+and gives its parameters, and it ends with a <code>#+END:</code> line. What lies between
+the two is the work of that kind's writer, made from the parameters and from
+your notes. Anything you type there is lost the next time the block is made
+again. Tuatara has seven kinds: the clock table, and six that list or gather
+your notes by the names of their files. You can add kinds of your own.</p>
+<h4 id="14-org--putting-a-block-in-and-making-it-again"><span class="num">14.13.3.1</span> Putting a block in and making it again</h4>
+<p><kbd>C-c C-x x</kbd> (<code>org-dynamic-block-insert-dblock</code>) asks which kind you want, then
+whatever that kind needs to know, and writes the block. The <code>#+BEGIN:</code> line it
+writes holds the main parameters of the kind, each at its standard value, so
+that you can see what there is to change. The block goes on the line the cursor
+is on when that line is empty, and on a line of its own below it otherwise. It
+works in Org files only.</p>
+<p><kbd>C-c C-c</kbd> on the first line of a block, or <kbd>C-c C-x C-u</kbd> anywhere in it
+(<code>org-dblock-update</code>), makes the block again from how things stand now. With
+<kbd>C-u</kbd> in front, <kbd>C-c C-x C-u</kbd> makes every dynamic block of the note again, as
+<kbd>M-x org-update-all-dblocks</kbd> does, and all of them are one step to undo. The
+work is done in the background and the editor stays free meanwhile.</p>
+<p>A block that cannot be made is left as it was, and the echo area says why: no
+writer has that name, a regular expression is not one, the note has no
+identifier. A <code>#+BEGIN:</code> line inside a source block is code and is left alone.
+A block reads the notes you have open as they are now, edited or not; any other
+file you have open and changed, such as a data file, is read from disk, as last
+saved. A large one is then not copied while you wait.</p>
+<p>The parameters on the <code>#+BEGIN:</code> line are read as data and never run. Each is a
+keyword (<code>:regexp</code>) and its value: a number, a word, a string in quotes, or a
+list in brackets. The words <code>t</code> and <code>nil</code> mean yes and no. A file you were sent
+can name a writer, but it cannot make one.</p>
+<h4 id="14-org--the-clock-table"><span class="num">14.13.3.2</span> The clock table</h4>
+<p>The block <code>clocktable</code> adds up the time recorded in <code>CLOCK:</code> lines, as the
+section on clocking above describes (<code>M-x org-clock-report</code> puts one in):</p>
+<pre class="ex">#+BEGIN: clocktable :scope file :maxlevel 2
+#+END:
+</pre>
+<p>It takes Org's parameters (<code>:scope</code>, <code>:block</code>, <code>:maxlevel</code>, <code>:step</code>,
+<code>:formatter</code> and the rest), and it is made again like any other block. A clock
+table laid out your own way is described under &quot;Writers of your own&quot; below.</p>
+<h4 id="14-org--notes-with-formatted-names"><span class="num">14.13.3.3</span> Notes with formatted names</h4>
+<p>The other six kinds work on notes whose file names are formatted: an
+identifier, then optionally a signature after <kbd>==</kbd>, a title after <kbd>--</kbd> and
+keywords after <kbd>__</kbd>. These are the notes in the directory named by
+<code>*formatted-file-directory*</code> (<code>~/</code> as standard, so set it to where your notes
+are: <code>(setf *formatted-file-directory* &quot;~/notes/&quot;)</code>) and in the directories
+below it. The examples that follow use these six invented notes:</p>
+<pre class="ex">20261001T090000--compost-heap__garden_soil.org
+20261002T101500--sweet-pea-trellis__garden_flowers.org
+20261003T143000--seed-order__garden_shopping.org
+20261004T080000==1--garden-year__garden.org
+20261005T120000==1=1--spring-jobs__garden_plan.org
+20261006T130000==1=1=1--sow-beans__garden_plan.org
+</pre>
+<p>The identifier is the date and time, <code>20261001T090000</code>; the signature (<kbd>1=1</kbd>)
+places a note in a sequence; the title is <code>compost-heap</code>, shown as &quot;Compost
+heap&quot; in links; the keywords are <code>garden</code> and <code>soil</code>. A block is made in the
+note that holds it. The kinds that list notes by name leave that note out of
+their lists (the sequence and backlinks blocks do not), and in the examples the
+note is <code>garden-year</code> unless said otherwise. The links are <code>denote:</code> links,
+written by identifier, so they stay good when a title is changed.</p>
+<p>The regular expression of a block, <code>:regexp</code>, matches the <em>names</em> of the
+files: the part of the path below the notes directory, with the identifier,
+title, keywords and the ending (<code>.org</code>). It never looks inside a note: <code>beans</code>
+finds <code>sow-beans</code>, and not <code>seed-order</code>, though that note mentions beans. A
+pattern is read as a search is: case is ignored unless the pattern has a
+capital letter, and <code>_soil|_flowers</code> means either. Hidden files, backup
+files and files with no identifier in their names are left out, and so are
+links to directories. A pattern that is not a regular expression leaves the
+block as it was.</p>
+<p>A parameter the kind does not read, given a value, does nothing, and the echo
+area says <code>The block NAME does not read :KEY</code>. A <code>:sort-by-component</code> word
+that is not one of the six is said in the echo area the same way, and the
+order is left as it is.</p>
+<p>Without a sort, the files come in the order of a walk through the directories:
+the files of a subdirectory before those of the directory itself, each in the
+order of their names. Those that are not notes (a picture, say) can be listed in
+a block of links, labelled by the title of their names, but have no text to
+gather.</p>
+<p>The old names of the six kinds, <code>denote-links</code>, <code>denote-missing-links</code> and so
+on, make the same blocks, so that a note kept in Emacs with Denote stays the
+same in both. In those, regular expressions are read as Emacs reads them
+(<code>\(soil\|flowers\)</code>, case ignored). They write the labels and a few other
+things as Denote does, which the <code>formatted-</code> names have made plainer: a
+sequence label is <code>1: 1  Garden year</code>, <code>:include-date</code> puts the date after the
+title alone, <code>:exclude-tags</code> leaves a space after the heading, a
+<code>:file-separator</code> string is put in as written, and a backlinks block has no
+<code>#+name:</code> line. A new block is written with the <code>formatted-</code> name.</p>
+<h5 id="14-org--formatted-links"><span class="num">14.13.3.3.1</span> formatted-links</h5>
+<p>Links to the notes whose names match, one on each line. A link is labelled with
+the note's signature, two spaces and its title, or the title alone when it has
+no signature. The title is the one in the note's own front matter
+(<code>#+title:</code>), and the one in its name if it has none.</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_soil|_flowers&quot;
+</pre>
+<p>makes</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_soil|_flowers&quot;
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+#+END:
+</pre>
+<p><kbd>C-c C-x x</kbd> writes the line with every parameter it reads:</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_soil|_flowers&quot; :not-regexp nil :excluded-dirs-regexp nil :sort-by-component nil :reverse-sort nil :id-only nil :include-date nil
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+#+END:
+</pre>
+<p>The parameters of the block:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Parameter</th><th>Takes</th><th>Standard</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:regexp</code></td><td>a string</td><td>none: every file</td><td>Keeps the files whose names match</td></tr>
+<tr><td><code>:not-regexp</code></td><td>a string</td><td>none</td><td>Leaves out the files whose path from the notes directory matches, as <code>:regexp</code> reads it</td></tr>
+<tr><td><code>:excluded-dirs-regexp</code></td><td>a string</td><td>none</td><td>Does not look in the directories whose path below the notes directory matches</td></tr>
+<tr><td><code>:sort-by-component</code></td><td><code>identifier</code>, <code>title</code>, <code>keywords</code>, <code>signature</code>, <code>last-modified</code> or <code>random</code></td><td>none: the order above</td><td>Sorts by that part of the names, or by when the file last changed (the latest first), or by chance. Another word sorts nothing, and the echo area says so</td></tr>
+<tr><td><code>:reverse-sort</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>Turns the order round, the order above too. <code>random</code> stays as it is</td></tr>
+<tr><td><code>:id-only</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>Writes each link with no label</td></tr>
+<tr><td><code>:include-date</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>Adds the date of its identifier to each link's label, in brackets</td></tr>
+<tr><td><code>:block-name</code></td><td>a string</td><td>none</td><td>Writes <code>#+name:</code> and the string above the list</td></tr>
+</tbody></table></div>
+<p>The pattern is compared with the name alone. With <code>:regexp &quot;beans&quot;</code>:</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;beans&quot;
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+#+END:
+</pre>
+<p>Capital letters make a pattern exact. Of the two blocks <code>:regexp &quot;Trellis&quot;</code>
+and <code>:regexp &quot;trellis&quot;</code>, the first makes no list at all and the second finds
+the <code>sweet-pea-trellis</code> note.</p>
+<p><code>:not-regexp</code> is useful to take away what a wider pattern found. The pattern
+<code>_garden</code> finds all five other notes, as they all have <code>garden</code> among their
+keywords. Adding <code>:not-regexp &quot;plan&quot;</code> leaves out the two with <code>plan</code> in their
+names, <code>spring-jobs</code> and <code>sow-beans</code>:</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_garden&quot; :not-regexp &quot;plan&quot;
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261003T143000][Seed order]]
+#+END:
+</pre>
+<p><code>:excluded-dirs-regexp</code> keeps whole directories out. With a note
+<code>archive/20260901T090000--old-fence-plan__fence.org</code> beside the others,
+<code>:regexp &quot;fence|trellis&quot;</code> finds it in the first block below, and the second
+block does not look in <code>archive/</code>:</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;fence|trellis&quot;
+- [[denote:20260901T090000][Old fence plan]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+#+END:
+</pre>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;fence|trellis&quot; :excluded-dirs-regexp &quot;archive&quot;
+- [[denote:20261002T101500][Sweet pea trellis]]
+#+END:
+</pre>
+<p><code>:sort-by-component</code> sorts. <code>title</code> goes by the title as it is written in the
+name (<code>compost-heap</code>), <code>keywords</code> by the keywords joined with <code>_</code>,
+<code>signature</code> and <code>identifier</code> by those parts. A note with none of the part
+comes after those that have one. With <code>:regexp &quot;_garden&quot;</code>:</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_garden&quot; :sort-by-component title
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+#+END:
+</pre>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_garden&quot; :sort-by-component last-modified
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+#+END:
+</pre>
+<p>The second is in the order of the modification times of the files, the latest
+first. <code>:reverse-sort t</code> turns either round; with <code>:sort-by-component title</code>
+the order of the first block above is reversed:</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_garden&quot; :sort-by-component title :reverse-sort t
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261001T090000][Compost heap]]
+#+END:
+</pre>
+<p><code>:id-only t</code> and <code>:include-date t</code>:</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_soil|_flowers&quot; :id-only t
+- [[denote:20261001T090000]]
+- [[denote:20261002T101500]]
+#+END:
+</pre>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_soil|_flowers&quot; :include-date t
+- [[denote:20261001T090000][Compost heap (2026-10-01)]]
+- [[denote:20261002T101500][Sweet pea trellis (2026-10-02)]]
+#+END:
+</pre>
+<p><code>:block-name</code> puts a name on the list, so that other parts of the note can use
+it:</p>
+<pre class="ex">#+BEGIN: formatted-links :regexp &quot;_soil|_flowers&quot; :block-name &quot;garden-notes&quot;
+#+name: garden-notes
+- [[denote:20261001T090000][Compost heap]]
+- [[denote:20261002T101500][Sweet pea trellis]]
+#+END:
+</pre>
+<h5 id="14-org--formatted-missing-links"><span class="num">14.13.3.3.2</span> formatted-missing-links</h5>
+<p>Links to the notes whose names match, like <code>formatted-links</code>, but only those the
+note does not link to yet: it leaves out each note whose identifier appears in a
+<code>denote:</code> link in the text of the note that holds the block. This is for
+finding the notes a hub note has not yet gathered. The links the block wrote
+itself are not counted, so made again it lists the same notes; under the old
+name <code>denote-missing-links</code> they are, as in Denote. Here <code>garden-year</code> links to
+the compost heap and no other note.</p>
+<pre class="ex">#+BEGIN: formatted-missing-links :regexp &quot;_garden&quot;
+</pre>
+<p>makes</p>
+<pre class="ex">#+BEGIN: formatted-missing-links :regexp &quot;_garden&quot;
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+#+END:
+</pre>
+<p>It reads the same parameters as <code>formatted-links</code>, and each does the same
+there: <code>:regexp</code>, <code>:not-regexp</code>, <code>:excluded-dirs-regexp</code>, <code>:sort-by-component</code>,
+<code>:reverse-sort</code>, <code>:id-only</code>, <code>:include-date</code> and <code>:block-name</code>. For
+instance, with <code>:not-regexp &quot;plan&quot;</code>:</p>
+<pre class="ex">#+BEGIN: formatted-missing-links :regexp &quot;_garden&quot; :not-regexp &quot;plan&quot;
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261003T143000][Seed order]]
+#+END:
+</pre>
+<p>and with <code>:sort-by-component title :reverse-sort t</code>:</p>
+<pre class="ex">#+BEGIN: formatted-missing-links :regexp &quot;_garden&quot; :sort-by-component title :reverse-sort t
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261005T120000][1=1  Spring jobs]]
+- [[denote:20261006T130000][1=1=1  Sow beans]]
+- [[denote:20261003T143000][Seed order]]
+#+END:
+</pre>
+<p>Here <code>:include-date t</code> adds the date to each label, the signature kept:</p>
+<pre class="ex">#+BEGIN: formatted-missing-links :regexp &quot;_garden&quot; :include-date t
+- [[denote:20261002T101500][Sweet pea trellis (2026-10-02)]]
+- [[denote:20261003T143000][Seed order (2026-10-03)]]
+- [[denote:20261005T120000][1=1  Spring jobs (2026-10-05)]]
+- [[denote:20261006T130000][1=1=1  Sow beans (2026-10-06)]]
+#+END:
+</pre>
+<p>A link in the note to a place in another note (<code>[[denote:ID::#custom]]</code>) counts
+as a link to it.</p>
+<h5 id="14-org--formatted-backlinks"><span class="num">14.13.3.3.3</span> formatted-backlinks</h5>
+<p>Links to the notes that link to this one, so that a note shows what points at
+it. The note that holds the block must have an identifier in its name; with
+none, the echo area says so and the block stays as it was. Here the block is in
+<code>compost-heap</code>. The <code>sweet-pea-trellis</code>, <code>garden-year</code> and <code>seed-order</code> notes
+link to it, <code>seed-order</code> to a place in it, the heading <code>Turning</code> with the
+<code>CUSTOM_ID</code> <code>turning</code>.</p>
+<pre class="ex">#+BEGIN: formatted-backlinks
+</pre>
+<p>makes</p>
+<pre class="ex">#+BEGIN: formatted-backlinks
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261004T080000][1  Garden year]]
+- [[denote:20261003T143000][Seed order]]
+#+END:
+</pre>
+<p>The list is in this order: Org notes, then Markdown, then text; of each kind
+first those that link to the note itself, then those that link to a place in
+it, each group in the order of the files. That is why <code>seed-order</code> comes last.
+The note itself is not left out; one that links to itself is listed.</p>
+<p><kbd>C-c C-x x</kbd> writes the line:</p>
+<pre class="ex">#+BEGIN: formatted-backlinks :excluded-dirs-regexp nil :sort-by-component nil :reverse-sort nil :id-only nil :this-heading-only nil :include-date nil
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261004T080000][1  Garden year]]
+- [[denote:20261003T143000][Seed order]]
+#+END:
+</pre>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Parameter</th><th>Takes</th><th>Standard</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:this-heading-only</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>With <code>t</code>, lists the notes that link to the heading the block is under, by its <code>CUSTOM_ID</code>, and not to the note</td></tr>
+<tr><td><code>:not-regexp</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code>: leaves out the files whose path from the notes directory matches</td></tr>
+<tr><td><code>:excluded-dirs-regexp</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:sort-by-component</code></td><td>as for <code>formatted-links</code></td><td>none: the order above</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:reverse-sort</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:id-only</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:include-date</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:block-name</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code></td></tr>
+</tbody></table></div>
+<p>A <code>:regexp</code> on this block is not read, and the echo area says so. With
+<code>:this-heading-only t</code>, in a block under <code>* Turning</code>, only <code>seed-order</code> links to
+that heading:</p>
+<pre class="ex">#+BEGIN: formatted-backlinks :this-heading-only t
+- [[denote:20261003T143000][Seed order]]
+#+END:
+</pre>
+<p>A heading with no <code>CUSTOM_ID</code> has nothing to link to, and the block is left as
+it was, with a message. Add the property to the heading first:</p>
+<pre class="ex">* Turning
+:PROPERTIES:
+:CUSTOM_ID: turning
+:END:
+</pre>
+<p>With <code>:sort-by-component title :reverse-sort t</code>:</p>
+<pre class="ex">#+BEGIN: formatted-backlinks :sort-by-component title :reverse-sort t
+- [[denote:20261002T101500][Sweet pea trellis]]
+- [[denote:20261003T143000][Seed order]]
+- [[denote:20261004T080000][1  Garden year]]
+#+END:
+</pre>
+<p>The link to <code>garden-year</code> is labelled <code>1  Garden year</code>, its signature and its
+title. <code>:include-date t</code> adds the date to that label (and <code>:id-only t</code>
+leaves the label out):</p>
+<pre class="ex">#+BEGIN: formatted-backlinks :include-date t
+- [[denote:20261002T101500][Sweet pea trellis (2026-10-02)]]
+- [[denote:20261004T080000][1  Garden year (2026-10-04)]]
+- [[denote:20261003T143000][Seed order (2026-10-03)]]
+#+END:
+</pre>
+<h5 id="14-org--formatted-files"><span class="num">14.13.3.3.4</span> formatted-files</h5>
+<p>The text of the notes whose names match, one after another in the block. Org,
+Markdown and text notes only; the text of any other kind of file is not
+copied. A note whose text is encrypted never is. Each line that begins with
+<code>#+</code> has an invisible zero-width space put in front of it, so that a note's
+keywords do not become keywords of the note that holds the block.</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot;
+</pre>
+<p>makes (each of the <code>#+</code> lines of the front matter begins with the invisible
+space)</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot;
+​#+title:      Sweet pea trellis
+​#+date:       [2026-10-02 Fri 10:15]
+​#+filetags:   :garden:flowers:
+​#+identifier: 20261002T101500
+
+* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+​#+title:      Seed order
+​#+date:       [2026-10-03 Sat 14:30]
+​#+filetags:   :garden:shopping:
+​#+identifier: 20261003T143000
+
+* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p><kbd>C-c C-x x</kbd> asks for the regular expression, then for the order, and writes:</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot; :not-regexp nil :excluded-dirs-regexp nil :sort-by-component identifier :reverse-sort nil :no-front-matter nil :file-separator nil :add-links nil
+​#+title:      Sweet pea trellis
+​#+date:       [2026-10-02 Fri 10:15]
+​#+filetags:   :garden:flowers:
+​#+identifier: 20261002T101500
+
+* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+​#+title:      Seed order
+​#+date:       [2026-10-03 Sat 14:30]
+​#+filetags:   :garden:shopping:
+​#+identifier: 20261003T143000
+
+* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Parameter</th><th>Takes</th><th>Standard</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:regexp</code></td><td>a string</td><td>none; needed</td><td>Keeps the notes whose names match. It must be there: without it the block is left as it was, and the echo area says so</td></tr>
+<tr><td><code>:not-regexp</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:excluded-dirs-regexp</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:sort-by-component</code></td><td>as for <code>formatted-links</code></td><td>none (the line written by <kbd>C-c C-x x</kbd> has <code>identifier</code>)</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:reverse-sort</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:no-front-matter</code></td><td><code>t</code>, a number or <code>nil</code></td><td><code>nil</code></td><td><code>t</code> leaves out each note's front matter, up to and including its first empty line. A number leaves out that many lines</td></tr>
+<tr><td><code>:file-separator</code></td><td><code>t</code>, a string or <code>nil</code></td><td><code>nil</code></td><td>What stands between the texts. <code>t</code> is a line of fifty hyphens with empty lines round it; a string is put on a line of its own, a line end being added when it has none</td></tr>
+<tr><td><code>:add-links</code></td><td><code>t</code>, <code>id-only</code> or <code>nil</code></td><td><code>nil</code></td><td>Puts a list item with a link to the note before its text, and indents the text by two. <code>id-only</code> makes the link with no label</td></tr>
+<tr><td><code>:block-name</code></td><td>a string</td><td>none</td><td>Writes <code>#+name:</code> and the string above the text</td></tr>
+</tbody></table></div>
+<p>A block does not read <code>:id-only</code> or <code>:include-date</code>, and the echo area says so
+when one is given. With <code>:no-front-matter t</code>,
+the front matter, up to its first empty line, is left out:</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot; :no-front-matter t
+* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p>A number leaves out that many lines. <code>:no-front-matter 4</code> leaves out the four
+lines of the front matter and keeps the empty line after it, and <code>5</code> takes the
+empty line as well. With <code>4</code>:</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot; :no-front-matter 4
+
+* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+
+* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p><code>:file-separator t</code>:</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot; :no-front-matter t :file-separator t
+* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+
+
+--------------------------------------------------
+
+
+* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p>A string is put in as it is, with a line end added when it has none, so that it
+stands on a line of its own. <code>\n</code> in a string is a line end, so
+<code>:file-separator &quot;\n----\n&quot;</code> leaves an empty line before the hyphens:</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot; :no-front-matter t :file-separator &quot;\n----\n&quot;
+* Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+
+----
+* Seeds
+Sweet peas, runner beans and dwarf beans.
+
+* Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p>(<code>:file-separator &quot;~~~~&quot;</code> gives the line <code>~~~~</code> between the texts.)</p>
+<p><code>:add-links t</code>:</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot; :no-front-matter t :add-links t
+- [[denote:20261002T101500][Sweet pea trellis]]
+
+  * Tying in
+  Tie the shoots in weekly. Feed them with the sieved
+  [[denote:20261001T090000][Compost heap]].
+- [[denote:20261003T143000][Seed order]]
+
+  * Seeds
+  Sweet peas, runner beans and dwarf beans.
+
+  * Soil
+  Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p>and with <code>id-only</code>, the link has no label:</p>
+<pre class="ex">#+BEGIN: formatted-files :regexp &quot;trellis|seed&quot; :no-front-matter t :add-links id-only
+- [[denote:20261002T101500]]
+
+  * Tying in
+  Tie the shoots in weekly. Feed them with the sieved
+  [[denote:20261001T090000][Compost heap]].
+- [[denote:20261003T143000]]
+
+  * Seeds
+  Sweet peas, runner beans and dwarf beans.
+
+  * Soil
+  Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p><code>:not-regexp &quot;seed&quot;</code> and <code>:excluded-dirs-regexp &quot;archive&quot;</code> leave out notes as in
+<code>formatted-links</code>; <code>:sort-by-component</code> and <code>:reverse-sort</code> change the order the
+texts come in, and <code>:block-name &quot;texts&quot;</code> puts <code>#+name: texts</code> above the first.</p>
+<h5 id="14-org--formatted-files-as-headings"><span class="num">14.13.3.3.5</span> formatted-files-as-headings</h5>
+<p>The text of the Org notes whose names match, each under a heading made of its
+title and tags, and with its own headings one level down. Org notes only. The
+note's front matter is left out. This is for gathering notes into one document
+you can fold and export.</p>
+<pre class="ex">#+BEGIN: formatted-files-as-headings :regexp &quot;trellis|seed&quot;
+</pre>
+<p>makes</p>
+<pre class="ex">#+BEGIN: formatted-files-as-headings :regexp &quot;trellis|seed&quot;
+* Sweet pea trellis :garden:flowers:
+
+** Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+* Seed order :garden:shopping:
+
+** Seeds
+Sweet peas, runner beans and dwarf beans.
+
+** Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p><kbd>C-c C-x x</kbd> asks for the regular expression and the order, and writes the line
+with the parameters it reads:</p>
+<pre class="ex">#+BEGIN: formatted-files-as-headings :regexp &quot;trellis|seed&quot; :not-regexp nil :excluded-dirs-regexp nil :sort-by-component identifier :reverse-sort nil :add-links nil :exclude-tags nil
+* Sweet pea trellis :garden:flowers:
+
+** Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+* Seed order :garden:shopping:
+
+** Seeds
+Sweet peas, runner beans and dwarf beans.
+
+** Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Parameter</th><th>Takes</th><th>Standard</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:regexp</code></td><td>a string</td><td>none; needed</td><td>Keeps the notes whose names match. Without it the block is left as it was, and the echo area says so</td></tr>
+<tr><td><code>:not-regexp</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:excluded-dirs-regexp</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:sort-by-component</code></td><td>as for <code>formatted-links</code></td><td>none (the line written by <kbd>C-c C-x x</kbd> has <code>identifier</code>)</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:reverse-sort</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:add-links</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>Makes the title in each heading a link to the note. <code>id-only</code> is read as <code>t</code></td></tr>
+<tr><td><code>:exclude-tags</code></td><td><code>t</code> or <code>nil</code></td><td><code>nil</code></td><td>Leaves out the <code>#+filetags:</code> of the note in its heading</td></tr>
+<tr><td><code>:block-name</code></td><td>a string</td><td>none</td><td>Writes <code>#+name:</code> and the string above the text</td></tr>
+</tbody></table></div>
+<p>A note with no title or no tags gets no heading of its own; its text is only
+moved down a level. The tags stand in the column <code>*org-tags-column*</code> says.
+With <code>:add-links t</code>:</p>
+<pre class="ex">#+BEGIN: formatted-files-as-headings :regexp &quot;trellis|seed&quot; :add-links t
+* [[denote:20261002T101500][Sweet pea trellis]] :garden:flowers:
+
+** Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+* [[denote:20261003T143000][Seed order]] :garden:shopping:
+
+** Seeds
+Sweet peas, runner beans and dwarf beans.
+
+** Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+#+END:
+</pre>
+<p><code>:exclude-tags t</code> writes the headings with no tags, <code>* Sweet pea trellis</code> and
+<code>* Seed order</code>. <code>:reverse-sort t</code> puts <code>seed-order</code> before the trellis:</p>
+<pre class="ex">#+BEGIN: formatted-files-as-headings :regexp &quot;trellis|seed&quot; :reverse-sort t
+* Seed order :garden:shopping:
+
+** Seeds
+Sweet peas, runner beans and dwarf beans.
+
+** Soil
+Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
+* Sweet pea trellis :garden:flowers:
+
+** Tying in
+Tie the shoots in weekly. Feed them with the sieved
+[[denote:20261001T090000][Compost heap]].
+#+END:
+</pre>
+<h5 id="14-org--formatted-sequence"><span class="num">14.13.3.3.6</span> formatted-sequence</h5>
+<p>A note whose signature is a sequence, and the notes under it. A sequence is a
+signature that begins with a digit and holds digits and letters, with <kbd>=</kbd>
+between levels: <kbd>1</kbd>, <kbd>1=1</kbd> and <kbd>1=1=1</kbd>, or <kbd>1</kbd>, <kbd>1a</kbd> and <kbd>1a2</kbd> written with
+letters. The notes of one sequence (or of one with letters) are in the same
+family; a block lists the sequence it names, and every note below it, one per
+line, indented by two columns for each level below the first.</p>
+<pre class="ex">#+BEGIN: formatted-sequence :sequence &quot;1&quot; :depth 2
+</pre>
+<p>makes</p>
+<pre class="ex">#+BEGIN: formatted-sequence :sequence &quot;1&quot; :depth 2
+- [[denote:20261004T080000][1  Garden year]]
+  - [[denote:20261005T120000][1=1  Spring jobs]]
+#+END:
+</pre>
+<p>The label of a link is as in <code>formatted-links</code>: the signature, two spaces and
+the title. The block
+is made in <code>garden-year</code>, which is in its own list: this kind does not leave its
+own note out.</p>
+<p><kbd>C-c C-x x</kbd> asks for a note whose signature is a sequence, listing those found,
+then how many levels to list (two as standard), and writes the first line
+shown above.</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Parameter</th><th>Takes</th><th>Standard</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:sequence</code></td><td>a string, or a number</td><td>none: every note that has a sequence</td><td>The sequence to list, <kbd>1</kbd> or <kbd>1=1</kbd>. When no note has it, the echo area says so and the block is left as it was</td></tr>
+<tr><td><code>:depth</code></td><td>a number</td><td>none: every level</td><td>How many levels to list, the first the sequence's own</td></tr>
+<tr><td><code>:not-regexp</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:excluded-dirs-regexp</code></td><td>a string</td><td>none</td><td>As for <code>formatted-links</code></td></tr>
+<tr><td><code>:block-name</code></td><td>a string</td><td>none</td><td>Writes <code>#+name:</code> and the string above the list</td></tr>
+</tbody></table></div>
+<p>The order is always the order of the sequences; <code>:sort-by-component</code>,
+<code>:reverse-sort</code>, <code>:regexp</code> and <code>:id-only</code> are not read, and the echo area says
+so when one is given. Without <code>:depth</code>, the whole family is listed:</p>
+<pre class="ex">#+BEGIN: formatted-sequence :sequence &quot;1&quot;
+- [[denote:20261004T080000][1  Garden year]]
+  - [[denote:20261005T120000][1=1  Spring jobs]]
+    - [[denote:20261006T130000][1=1=1  Sow beans]]
+#+END:
+</pre>
+<p><code>:depth 1</code> lists the note alone (<code>:depth 2</code> above stops before <code>sow-beans</code>).
+A sequence from lower down starts the list there:</p>
+<pre class="ex">#+BEGIN: formatted-sequence :sequence &quot;1=1&quot;
+- [[denote:20261005T120000][1=1  Spring jobs]]
+  - [[denote:20261006T130000][1=1=1  Sow beans]]
+#+END:
+</pre>
+<p>With no <code>:sequence</code>, or with an empty one, every note with a sequence for a
+signature is listed from the first:</p>
+<pre class="ex">#+BEGIN: formatted-sequence
+- [[denote:20261004T080000][1  Garden year]]
+  - [[denote:20261005T120000][1=1  Spring jobs]]
+    - [[denote:20261006T130000][1=1=1  Sow beans]]
+#+END:
+</pre>
+<h4 id="14-org--writers-of-your-own"><span class="num">14.13.3.4</span> Writers of your own</h4>
+<p><code>define-dblock-writer</code> in your init file makes a new kind of block. It takes a
+name, the <code>#+BEGIN:</code> line's parameters as a list of keywords and values
+(<code>:content</code> holds the block's text as it was), and returns the new text, each
+line ended with a line end. It runs away from the editor, on a thread of its
+own, and changes no buffer; what it says with <code>message</code> is shown once the block
+is put in.</p>
+<pre class="ex"><code class="language-lisp">(define-dblock-writer &quot;hello&quot; (params)
+  (format nil &quot;Hello, ~a~%&quot; (getf params :who)))
+</code></pre>
+<p>Then a note with</p>
+<pre class="ex">#+BEGIN: hello :who &quot;the garden&quot;
+#+END:
+</pre>
+<p>has, after <kbd>C-c C-c</kbd> on its first line,</p>
+<pre class="ex">#+BEGIN: hello :who &quot;the garden&quot;
+Hello, the garden
+#+END:
+</pre>
+<p><code>define-clocktable-formatter</code> names a layout for a clock table's <code>:formatter</code>,
+as Org's <code>:formatter</code> does. It takes a name, then a function of two arguments:
+the tables (one <code>(FILE MINUTES ENTRIES)</code> for each file, an entry being <code>(LEVEL
+HEADLINE MINUTES PROPERTIES TAGS TIMESTAMP)</code>) and the parameters of the block,
+and returns the block's whole text, in place of the caption and the table.</p>
+<pre class="ex"><code class="language-lisp">(define-clocktable-formatter &quot;minutes&quot; (tables params)
+  (declare (ignore params))
+  (with-output-to-string (out)
+    (dolist (table tables)
+      (dolist (entry (third table))
+        (format out &quot;~a: ~d minutes~%&quot; (second entry) (third entry))))))
+</code></pre>
+<p>A note with these clocks:</p>
+<pre class="ex">* Chores
+** Water the lemon
+:LOGBOOK:
+CLOCK: [2026-10-13 Tue 10:00]--[2026-10-13 Tue 10:45] =&gt;  0:45
+:END:
+** Clean the gutters
+:LOGBOOK:
+CLOCK: [2026-10-13 Tue 11:00]--[2026-10-13 Tue 11:20] =&gt;  0:20
+:END:
+</pre>
+<p>and a block <code>#+BEGIN: clocktable :scope file :maxlevel 2 :formatter &quot;minutes&quot;</code>
+has this made:</p>
+<pre class="ex">* Chores
+** Water the lemon
+:LOGBOOK:
+CLOCK: [2026-10-13 Tue 10:00]--[2026-10-13 Tue 10:45] =&gt;  0:45
+:END:
+** Clean the gutters
+:LOGBOOK:
+CLOCK: [2026-10-13 Tue 11:00]--[2026-10-13 Tue 11:20] =&gt;  0:20
+:END:
+
+#+BEGIN: clocktable :scope file :maxlevel 2 :formatter &quot;minutes&quot;
+Chores: 65 minutes
+Water the lemon: 45 minutes
+Clean the gutters: 20 minutes
+#+END:
+</pre>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -13757,11 +14471,16 @@ line the header once more. If none of your files has a header, set
 <h3 id="16-data-pictures-and-pdfs--columns-lined-up"><span class="num">16.1.5</span> Columns lined up</h3>
 <p><kbd>M-x csv-column-mode</kbd> shows the fields in columns, as <code>column -s, -t</code> would
 print the file. After each field come blanks up to where the next column
-begins. The separator stays at the start of those blanks; a tab or a space
-is shown as blanks alone. The mode line says <code>Columns</code> while it is on.</p>
+begins, and the separator itself is shown as the first of those blanks. The
+mode line says <code>Columns</code> while it is on. To see each separator at the start of
+its blanks instead, set <code>*csv-column-hide-separator*</code> to <code>nil</code>; a tab or a
+space is shown as a blank either way. Quotes around fields are always shown.</p>
 <p>The file itself is not changed. The blanks are only on the screen, so the
-cursor, search and editing work on the text as it is written. The cursor
-moves from the separator to the first letter of the next field in one step.</p>
+cursor, search and editing work on the text as it is written. With the cursor
+on a separator, it stands on the blank that shows it, and deleting a character
+there deletes the separator. A search for a comma finds it there too. The
+cursor moves from the separator to the first letter of the next field in one
+step.</p>
 <p>A column is as wide as the widest field seen in it since you turned the mode
 on, the header too while <kbd>C-x / L</kbd> keeps it at the top. Columns grow as you
 scroll and meet wider fields, and never narrow, so they stand still while you
@@ -13770,9 +14489,17 @@ measured afresh. A field wider than <code>*csv-column-limit*</code> columns, 40 
 set, is cut short with <code>…</code> standing for the rest; with the cursor in that
 rest, the cursor stands on the <code>…</code>. Two windows on the same file, and the
 lines a filter leaves (<kbd>C-x / h</kbd>), are set in the same columns.</p>
+<p>To read such a field in full, put the cursor in its column and press
+<kbd>C-c C-w</kbd>; a separator counts with the field before it. That column is then
+shown whole, as wide as the widest field seen in it, and it grows as wider
+fields scroll into view; the other columns stay as they are. Press <kbd>C-c C-w</kbd>
+in that column again to cut it at the limit once more. Turning the mode off,
+or reverting the file, cuts it again too.</p>
 <p>Only the lines on the screen are read, so a file of many gigabytes opens and
 scrolls as quickly as a small one. To line up every CSV and TSV file, set
-<code>*global-csv-column-mode*</code> to <code>t</code> in your init file.</p>
+<code>*global-csv-column-mode*</code> to <code>t</code> in your init file. A file opened safely has
+no CSV mode, so its fields are not set in columns; <kbd>M-x end-safe-visit</kbd> opens
+it as usual.</p>
 <div class="try">
 <h3>Try it, with a club's members</h3>
 <ol>
@@ -13791,9 +14518,9 @@ scrolls as quickly as a small one. To line up every CSV and TSV file, set
    rest, and the mode line shows <code>col 2</code> with no name. Press <kbd>C-x / t</kbd> again
    to make it the header.</li>
 <li>Press <kbd>M-x</kbd>, type <code>csv-column-mode</code> and press <kbd>RET</kbd>. The towns now start
-   in one column, and the mode line says <code>Columns</code>. Press <kbd>l</kbd> along the first
-   line: the cursor jumps from each comma to the next field. Run the command
-   again to see the file as written.</li>
+   in one column, the commas are blanks, and the mode line says <code>Columns</code>.
+   Press <kbd>l</kbd> along the first line: the cursor jumps from each comma's blank
+   to the next field. Run the command again to see the file as written.</li>
 </ol>
 </div>
 <h3 id="16-data-pictures-and-pdfs--commands-settings-and-faces-for-tables"><span class="num">16.1.6</span> Commands, settings and faces for tables</h3>
@@ -13807,8 +14534,9 @@ scrolls as quickly as a small one. To line up every CSV and TSV file, set
 <tr><td>none</td><td><kbd>C-c C-s</kbd></td><td><code>csv-define-separator</code></td><td>Ask for the character that separates the fields of this buffer and show them separated by it.</td></tr>
 <tr><td>none</td><td><kbd>C-x / t</kbd></td><td><code>list-toggle-header</code></td><td>Take the first line of a file of records as its header, or as a record like the rest; the same again switches back; with a count, a header when it is positive, a record when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>C-x / L</kbd></td><td><code>list-toggle-header-lock</code></td><td>Keep the first line of a file of records, its header, at the top of the window as the rest scrolls under it, coloured as it is below; the same again lets it scroll away; with a count, kept when it is positive, let go when it is zero or less.</td></tr>
-<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator at the start of those blanks (a tab or a space only blanks).</td></tr>
+<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator shown as the first of them, or at their start while <strong>CSV-COLUMN-HIDE-SEPARATOR</strong> is nil (a tab or a space always a blank).</td></tr>
 <tr><td>none</td><td><kbd>M-x global-csv-column-mode</kbd></td><td><code>global-csv-column-mode</code></td><td>Set the fields of a CSV in columns, each as wide as the widest field seen in it, in every buffer, or stop, while the editor runs (<strong>GLOBAL-CSV-COLUMN-MODE</strong> in the init file keeps it); a buffer that chose with M-x csv-column-mode, and the modes <strong>CSV-COLUMN-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-w</kbd></td><td><code>csv-column-widen</code></td><td>Show the column point is in whole, as wide as its widest field seen, while M-x csv-column-mode sets this buffer in columns; run again in that column, cut it at <strong>CSV-COLUMN-LIMIT</strong> columns again.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -13821,6 +14549,7 @@ scrolls as quickly as a small one. To line up every CSV and TSV file, set
 <tr><td><code>*global-csv-column-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to set the fields of a CSV in columns, each as wide as the widest field seen in it, in every buffer (nil unless set); a buffer's own M-x csv-column-mode, and the list for its major mode in <strong>CSV-COLUMN-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*csv-column-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers set the fields of a CSV in columns, each as wide as the widest field seen in it, or not: a list of (MODE .</td></tr>
 <tr><td><code>*csv-column-limit*</code></td><td><code>40</code></td><td>a whole number, 2 or more</td><td>The most columns a field takes while M-x csv-column-mode sets a CSV in columns.</td></tr>
+<tr><td><code>*csv-column-hide-separator*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x csv-column-mode shows each separator as a blank, the columns then standing as column -t prints them.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -17025,7 +17754,7 @@ below. Some of them are shown in other chapters. Here they are together.</p>
 <tr><td>none</td><td><kbd>C-x T i</kbd></td><td><code>invisible-characters-mode</code></td><td>Show the characters that draw nothing in the current buffer as their codes, or stop: the byte-order mark as &lt;FEFF&gt;, a zero-width space as &lt;200B&gt;, the soft hyphen, the joiners, the word joiner, the marks that set the direction text is drawn in and the tags the same way, in the :invisible-character face, each taking the columns its code takes.</td></tr>
 <tr><td>none</td><td><kbd>M-x text-direction-mode</kbd></td><td><code>text-direction-mode</code></td><td>Show the lines of the current buffer that hold right-to-left text (Hebrew, Arabic and the others) in the order they are read, or each line's characters in the order they are stored.</td></tr>
 <tr><td>none</td><td><kbd>C-x T p</kbd></td><td><code>inline-pictures-mode</code></td><td>Show the pictures the current buffer links to among its lines, and its formulas as LaTeX sets them, or the text as written.</td></tr>
-<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator at the start of those blanks (a tab or a space only blanks).</td></tr>
+<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator shown as the first of them, or at their start while <strong>CSV-COLUMN-HIDE-SEPARATOR</strong> is nil (a tab or a space always a blank).</td></tr>
 <tr><td>none</td><td><kbd>M-x global-current-line-mode</kbd></td><td><code>global-current-line-mode</code></td><td>Highlight the line point is on, in every buffer, or stop, while the editor runs (<strong>GLOBAL-CURRENT-LINE-MODE</strong> in the init file keeps it); a buffer that chose with C-x T h, and the modes <strong>CURRENT-LINE-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-soft-wrap-mode</kbd></td><td><code>global-soft-wrap-mode</code></td><td>Wrap long lines at a word's edge, at the fill column, in every buffer, or stop, while the editor runs (<strong>GLOBAL-SOFT-WRAP-MODE</strong> in the init file keeps it); a buffer that chose with C-x T l, and the modes <strong>SOFT-WRAP-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-display-fill-column-mode</kbd></td><td><code>global-display-fill-column-mode</code></td><td>Mark the fill column with a line down the window, in every buffer, or stop, while the editor runs (<strong>GLOBAL-DISPLAY-FILL-COLUMN-MODE</strong> in the init file keeps it); a buffer that chose with C-x T v, and the modes <strong>DISPLAY-FILL-COLUMN-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
@@ -17616,6 +18345,7 @@ type the word.</p>
 <tr><td><code>*complete-paths-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers list a path's directory as it is typed, or not, whatever <strong>COMPLETE-PATHS</strong> says.</td></tr>
 <tr><td><code>*copy-out-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when it cannot go beside that file: the file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), or nothing may be written beside it.</td></tr>
 <tr><td><code>*copy-out-evidence-directory*</code></td><td><code>:downloads</code></td><td>:downloads, or a directory's name</td><td>No longer used: <strong>COPY-OUT-DIRECTORY</strong> now says where a file made from one that is evidence (<strong>EVIDENCE-DIRECTORIES</strong>) is offered.</td></tr>
+<tr><td><code>*csv-column-hide-separator*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x csv-column-mode shows each separator as a blank, the columns then standing as column -t prints them.</td></tr>
 <tr><td><code>*csv-column-limit*</code></td><td><code>40</code></td><td>a whole number, 2 or more</td><td>The most columns a field takes while M-x csv-column-mode sets a CSV in columns.</td></tr>
 <tr><td><code>*csv-column-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers set the fields of a CSV in columns, each as wide as the widest field seen in it, or not: a list of (MODE .</td></tr>
 <tr><td><code>*csv-header*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the first line of the files CSV mode shows is their header, naming the columns.</td></tr>
@@ -18066,7 +18796,8 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x r M-w</kbd></td><td><code>copy-rectangle-as-kill</code></td><td>Copy the rectangle between the mark and point to the rectangle store that C-x r y pastes from, the text staying as it is.</td></tr>
 <tr><td><kbd>y</kbd></td><td><kbd>C-z y</kbd></td><td><code>copy-selection-or-char</code></td><td>Copy the selection, or COUNT characters at point when nothing is selected.</td></tr>
 <tr><td>none</td><td><kbd>M-=</kbd></td><td><code>count-words</code></td><td>Say how many lines, sentences, words and characters the selection has, or the whole buffer without one (the part shown of a narrowed one): &quot;Region has 2 lines, 2 sentences, 9 words, and 48 characters&quot;.</td></tr>
-<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator at the start of those blanks (a tab or a space only blanks).</td></tr>
+<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator shown as the first of them, or at their start while <strong>CSV-COLUMN-HIDE-SEPARATOR</strong> is nil (a tab or a space always a blank).</td></tr>
+<tr><td>none</td><td><kbd>C-c C-w</kbd></td><td><code>csv-column-widen</code></td><td>Show the column point is in whole, as wide as its widest field seen, while M-x csv-column-mode sets this buffer in columns; run again in that column, cut it at <strong>CSV-COLUMN-LIMIT</strong> columns again.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-s</kbd></td><td><code>csv-define-separator</code></td><td>Ask for the character that separates the fields of this buffer and show them separated by it.</td></tr>
 <tr><td>none</td><td><kbd>C-x T c</kbd></td><td><code>current-column-mode</code></td><td>Highlight the column point is in, down the window, in the current buffer, or stop: in the :current-column face (the :current-line face's colour unless set apart), over the backgrounds of the text (a source block's, the selection's) and under the line point is on, past the end of short lines too, in the selected window.</td></tr>
 <tr><td>none</td><td><kbd>C-x T h</kbd></td><td><code>current-line-mode</code></td><td>Highlight the line point is on in the current buffer, or stop: every row of it, out to the window's edge, in the :current-line face, under the syntax colours and the selection, in the selected window.</td></tr>

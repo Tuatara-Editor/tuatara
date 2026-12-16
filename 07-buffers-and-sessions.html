@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.66</small>
+<small>for version 0.90.67</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -200,7 +200,11 @@ To keep it, save it to a file with <kbd>C-x C-s</kbd>, or set <code>*scratch-tex
 and as Tuatara quits, and put back when they are made at the next start. A
 text that has not changed from its first lines is not written, and one over
 32 MB is not kept: the echo area says it is too long to keep, and the buffer
-starts afresh at the next start rather than with an older text.</p>
+starts afresh at the next start rather than with an older text. A kept text
+that still begins with the first lines shows their keys as keys, as a new
+buffer does.</p>
+<p><kbd>M-x revert-buffer</kbd> in a scratch buffer puts back its first lines and drops
+the rest of the text; <kbd>undo</kbd> takes that back in one step.</p>
 <p><code>*lisp-scratch*</code> is a buffer for Lisp, the language Tuatara is written in.
 You can use it as plain text too. Type a Lisp expression, such as <code>(+ 2 3)</code>,
 and press <kbd>C-x C-e</kbd> with the cursor after it, and Tuatara runs it. <kbd>C-j</kbd> puts

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.66</small>
+<small>for version 0.90.67</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -175,6 +175,20 @@ block by its language (chapter 14, &quot;Blocks and code&quot;).
 line that is not a blank.</p>
 <p>Lines inside a comment or a string that began on an earlier line are left as
 they are, because their blanks are part of the text.</p>
+<p>Code nested very deep, such as a chain of thousands of names, can take longer to
+read than the editor gives a key. Indenting it is then done in the background,
+and so are moving over lists, selecting, the outline and <kbd>M-x describe-char</kbd>
+there. The job shows as <code>P</code> on the mode line and in <kbd>C-x j</kbd>, and the command
+takes effect when it is done, from where it began, as one step to undo. While a
+keyboard macro plays, such a command is refused instead. If you change the text
+or move the cursor meanwhile, the result is dropped and the echo area says so.
+If even the background cannot read the code, the command says so and changes
+nothing. A new line begun with <kbd>RET</kbd> in such code is made at once, with the
+indentation of the line before it; its own indentation follows from the
+background, and one undo takes back the new line and its indentation together.</p>
+<p>The colours of such code are worked out in the background too, so scrolling and
+typing never wait for them. The lines show plain for a moment and are coloured
+when the colours are ready; they keep them until the text changes.</p>
 <h3 id="tabs-and-spaces"><span class="num">13.2.1</span> Tabs and spaces</h3>
 <p>A <em>tab stop</em> is a column that a tab character moves to. Tuatara puts them 4
 columns apart. <code>*tab-width*</code> changes that. Indentation is made of spaces unless

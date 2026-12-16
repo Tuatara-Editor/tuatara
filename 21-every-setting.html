@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.66</small>
+<small>for version 0.90.67</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -88,6 +88,7 @@ type the word.</p>
 <tr><td><code>*complete-paths-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers list a path's directory as it is typed, or not, whatever <strong>COMPLETE-PATHS</strong> says.</td></tr>
 <tr><td><code>*copy-out-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when it cannot go beside that file: the file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), or nothing may be written beside it.</td></tr>
 <tr><td><code>*copy-out-evidence-directory*</code></td><td><code>:downloads</code></td><td>:downloads, or a directory's name</td><td>No longer used: <strong>COPY-OUT-DIRECTORY</strong> now says where a file made from one that is evidence (<strong>EVIDENCE-DIRECTORIES</strong>) is offered.</td></tr>
+<tr><td><code>*csv-column-hide-separator*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x csv-column-mode shows each separator as a blank, the columns then standing as column -t prints them.</td></tr>
 <tr><td><code>*csv-column-limit*</code></td><td><code>40</code></td><td>a whole number, 2 or more</td><td>The most columns a field takes while M-x csv-column-mode sets a CSV in columns.</td></tr>
 <tr><td><code>*csv-column-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers set the fields of a CSV in columns, each as wide as the widest field seen in it, or not: a list of (MODE .</td></tr>
 <tr><td><code>*csv-header*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the first line of the files CSV mode shows is their header, naming the columns.</td></tr>

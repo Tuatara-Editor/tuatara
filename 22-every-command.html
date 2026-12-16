@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.66</small>
+<small>for version 0.90.67</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -143,7 +143,8 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x r M-w</kbd></td><td><code>copy-rectangle-as-kill</code></td><td>Copy the rectangle between the mark and point to the rectangle store that C-x r y pastes from, the text staying as it is.</td></tr>
 <tr><td><kbd>y</kbd></td><td><kbd>C-z y</kbd></td><td><code>copy-selection-or-char</code></td><td>Copy the selection, or COUNT characters at point when nothing is selected.</td></tr>
 <tr><td>none</td><td><kbd>M-=</kbd></td><td><code>count-words</code></td><td>Say how many lines, sentences, words and characters the selection has, or the whole buffer without one (the part shown of a narrowed one): &quot;Region has 2 lines, 2 sentences, 9 words, and 48 characters&quot;.</td></tr>
-<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator at the start of those blanks (a tab or a space only blanks).</td></tr>
+<tr><td>none</td><td><kbd>M-x csv-column-mode</kbd></td><td><code>csv-column-mode</code></td><td>Show the fields of the current CSV or TSV buffer in columns, or as written: each followed by blanks up to where the next column begins, the separator shown as the first of them, or at their start while <strong>CSV-COLUMN-HIDE-SEPARATOR</strong> is nil (a tab or a space always a blank).</td></tr>
+<tr><td>none</td><td><kbd>C-c C-w</kbd></td><td><code>csv-column-widen</code></td><td>Show the column point is in whole, as wide as its widest field seen, while M-x csv-column-mode sets this buffer in columns; run again in that column, cut it at <strong>CSV-COLUMN-LIMIT</strong> columns again.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-s</kbd></td><td><code>csv-define-separator</code></td><td>Ask for the character that separates the fields of this buffer and show them separated by it.</td></tr>
 <tr><td>none</td><td><kbd>C-x T c</kbd></td><td><code>current-column-mode</code></td><td>Highlight the column point is in, down the window, in the current buffer, or stop: in the :current-column face (the :current-line face's colour unless set apart), over the backgrounds of the text (a source block's, the selection's) and under the line point is on, past the end of short lines too, in the selected window.</td></tr>
 <tr><td>none</td><td><kbd>C-x T h</kbd></td><td><code>current-line-mode</code></td><td>Highlight the line point is on in the current buffer, or stop: every row of it, out to the window's edge, in the :current-line face, under the syntax colours and the selection, in the selected window.</td></tr>
