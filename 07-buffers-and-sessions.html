@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.67</small>
+<small>for version 0.90.68</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -254,8 +254,9 @@ alone goes on to the next, and so on until you press another key, so
 <p>The buffer list shows the wheel too. A column headed <code>W</code> holds a buffer's place
 on the wheel, 1 for the first, and nothing for a buffer that is not on it. In
 the list <kbd>w</kbd> puts the buffer on the cursor's line on the wheel, after those
-already there, or takes it off if it is on it. With buffers marked it acts on
-all of them. A buffer you kill leaves the wheel.</p>
+already there, or takes it off if it is on it. <kbd>C-x C a</kbd> and <kbd>C-x C d</kbd> there
+put that buffer on and take it off, never the list itself. With buffers marked
+each of these acts on all of them. A buffer you kill leaves the wheel.</p>
 <p>When Tuatara runs in the background and several programs are attached to it
 (chapter 18), each of them has a wheel of its own. <kbd>C-x B</kbd>, <kbd>C-x C a</kbd>, <kbd>C-x C d</kbd>
 and the list's key act on the wheel of the one you work in, and a buffer you
@@ -272,8 +273,8 @@ next time.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>C-x B</kbd></td><td><code>buffer-wheel-next</code></td><td>Show the next buffer on your wheel after this one, in the order they were put on it, going round to the first after the last.</td></tr>
-<tr><td>none</td><td><kbd>C-x C a</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it.</td></tr>
-<tr><td>none</td><td><kbd>C-x C d</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel.</td></tr>
+<tr><td>none</td><td><kbd>C-x C a</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
+<tr><td>none</td><td><kbd>C-x C d</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
 </tbody></table></div>
 <h2 id="saving-and-killing-buffers"><span class="num">7.4</span> Saving and killing buffers</h2>
 <p>Killing a buffer removes it from memory. If it visited a file, the file stays

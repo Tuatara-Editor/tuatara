@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.67</small>
+<small>for version 0.90.68</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.67, every chapter on one page</p>
+<p class="lead">for version 0.90.68, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -800,7 +800,7 @@ and as an underline in a terminal.</p>
 numbers appear in it when you ask: <kbd>M-x toggle-line-numbers</kbd> goes through none,
 absolute and relative, where relative numbers show how many lines away each
 line is. Where a long line wraps, the gutter shows a mark beside the extra
-rows. While a command asks about what is selected, as <kbd>r r</kbd> does, a thin bar
+rows. While a command asks about what is selected, as <kbd>r r</kbd> does, a bar <code>▍</code>
 beside each row it acts on stands in the column between the gutter and the
 text (chapter 6).</p>
 <p>Tuatara has no tab bar. Buffers are reached by name (<kbd>C-x b</kbd>) or from the list
@@ -3154,7 +3154,7 @@ thing back, however many places it changed.</p>
 <p>While the question is open the selection's own colour is hidden, so Tuatara
 shows what the replacement acts on another way. The text outside it is faded
 (<code>:search-outside-scope</code>), to the character, a rectangle's columns too. Beside
-each row it touches, a thin bar (<code>:asked-scope-bar</code>) stands in the column
+each row it touches, a bar <code>▍</code> (<code>:asked-scope-bar</code>) stands in the column
 between the gutter and the text, so the text does not move. With no gutter
 (line numbers off and nothing else there) there is no bar, only the fading. The
 same marks show while <kbd>s</kbd> and <kbd>f</kbd> ask for their pattern, while
@@ -3807,8 +3807,9 @@ alone goes on to the next, and so on until you press another key, so
 <p>The buffer list shows the wheel too. A column headed <code>W</code> holds a buffer's place
 on the wheel, 1 for the first, and nothing for a buffer that is not on it. In
 the list <kbd>w</kbd> puts the buffer on the cursor's line on the wheel, after those
-already there, or takes it off if it is on it. With buffers marked it acts on
-all of them. A buffer you kill leaves the wheel.</p>
+already there, or takes it off if it is on it. <kbd>C-x C a</kbd> and <kbd>C-x C d</kbd> there
+put that buffer on and take it off, never the list itself. With buffers marked
+each of these acts on all of them. A buffer you kill leaves the wheel.</p>
 <p>When Tuatara runs in the background and several programs are attached to it
 (chapter 18), each of them has a wheel of its own. <kbd>C-x B</kbd>, <kbd>C-x C a</kbd>, <kbd>C-x C d</kbd>
 and the list's key act on the wheel of the one you work in, and a buffer you
@@ -3825,8 +3826,8 @@ next time.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>C-x B</kbd></td><td><code>buffer-wheel-next</code></td><td>Show the next buffer on your wheel after this one, in the order they were put on it, going round to the first after the last.</td></tr>
-<tr><td>none</td><td><kbd>C-x C a</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it.</td></tr>
-<tr><td>none</td><td><kbd>C-x C d</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel.</td></tr>
+<tr><td>none</td><td><kbd>C-x C a</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
+<tr><td>none</td><td><kbd>C-x C d</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
 </tbody></table></div>
 <h2 id="07-buffers-and-sessions--saving-and-killing-buffers"><span class="num">7.4</span> Saving and killing buffers</h2>
 <p>Killing a buffer removes it from memory. If it visited a file, the file stays
@@ -18735,9 +18736,9 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>c</kbd>, <kbd>C-c c</kbd></td><td><code>bookmark-set-categories</code></td><td>Say which categories the bookmark on the current line is in, or the marked ones (&gt;) are, the sections holding them unfolded first: those used already offered, new ones typed, several apart by commas; the bookmark's own written in first, to change.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-b</kbd></td><td><code>buffer-manager</code></td><td>List every live buffer in <strong>Buffers</strong>, those used most recently first, in a section for each project (a directory holding .git or .project, <strong>PROJECT-ROOT-MARKERS</strong>), the project of the buffer used last first, then one for those in none.</td></tr>
 <tr><td>none</td><td><kbd>M-g o</kbd></td><td><code>buffer-outline</code></td><td>Go to a heading of the current buffer, chosen from a list of them: Org's headings, Lisp's comments of three semicolons and top-level forms, and in a language parsed with tree-sitter its definitions and headings (a function, a type, a Markdown heading), each shown as its line after its number, in the order of the text.</td></tr>
-<tr><td>none</td><td><kbd>C-x C a</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it.</td></tr>
+<tr><td>none</td><td><kbd>C-x C a</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
 <tr><td>none</td><td><kbd>C-x B</kbd></td><td><code>buffer-wheel-next</code></td><td>Show the next buffer on your wheel after this one, in the order they were put on it, going round to the first after the last.</td></tr>
-<tr><td>none</td><td><kbd>C-x C d</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel.</td></tr>
+<tr><td>none</td><td><kbd>C-x C d</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
 <tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd></td><td><code>buffer-wheel-toggle</code></td><td>Put the marked buffers (&gt;) on the buffer wheel (C-x B), or with none marked the buffer on the current line; any of them already on it are taken off instead when every one of them is.</td></tr>
 <tr><td>none</td><td><kbd>C-c K</kbd></td><td><code>buffers-keep-client</code></td><td>Make the client whose group the cursor is in, in the buffer list, the one that stays when its last buffer is closed, in place of the one <strong>CLIENT-KEPT-WITHOUT-BUFFERS</strong> names, until it ends.</td></tr>
 <tr><td>none</td><td><kbd>s</kbd>, <kbd>C-c s</kbd></td><td><code>buffers-save</code></td><td>Save the marked buffers (&gt;) that have a file, or with none marked the buffer on the current line.</td></tr>
