@@ -1,8 +1,10 @@
 # Builds a release from a version tag, as tools/release.sh, tools/appimage.sh
 # and tools/distro-packages.sh build one anywhere, and makes a draft of it:
-# the AppImage (with Ubuntu 26.04's libraries), the Fedora, Ubuntu and Arch
-# packages (each installed and run in its own system first), the sources,
-# those of the libraries the AppImage bundles, and SHA256SUMS. The AppImage's
+# for x86_64 and for aarch64, each built on a machine of its own processor,
+# the AppImage (with Ubuntu 26.04's libraries) and the Fedora and Ubuntu
+# packages, and for x86_64 the Arch package (each installed and run in its
+# own system first); the sources, those of the libraries each AppImage
+# bundles, and SHA256SUMS of every file. The AppImage's
 # libraries come from its Ubuntu image in podman, which this runner's system
 # need not match. The draft is published by hand, once "What
 # changed" is written; a 0.x version is marked a pre-release. Run by hand
@@ -26,8 +28,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build and check every file
-    runs-on: ubuntu-24.04
+    name: Build and check every file (${{ matrix.processor }})
+    strategy:
+      # each processor runs to its end, so one run shows what fails on both
+      fail-fast: false
+      matrix:
+        include:
+          - processor: x86_64
+            runner: ubuntu-24.04
+          - processor: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     permissions:
       contents: read
@@ -65,22 +76,24 @@ jobs:
       - name: The AppImage
         run: tools/appimage.sh
 
-      - name: The Fedora, Ubuntu and Arch packages, each installed and run
+      - name: The packages of this processor, each installed and run
         run: tools/distro-packages.sh --check
 
-      - name: SHA256SUMS
+      # the sources are the same on both processors: x86_64's are the release's
+      - name: The files
+        env:
+          PROCESSOR: ${{ matrix.processor }}
         run: |
           mkdir dist
-          name=Tuatara-x86_64.AppImage
+          name=Tuatara-$PROCESSOR.AppImage
           cp build/$name build/$name.libraries.txt build/release/$name.library-sources.tar.zst dist/
-          cp build/packages/* build/release/tuatara-sources.tar.zst dist/
-          cd dist
-          sha256sum * > SHA256SUMS
-          cat SHA256SUMS
+          cp build/packages/* dist/
+          if [ "$PROCESSOR" = x86_64 ]; then cp build/release/tuatara-sources.tar.zst dist/; fi
+          ls -l dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release
+          name: release-${{ matrix.processor }}
           path: dist/
           if-no-files-found: error
           retention-days: 14
@@ -102,8 +115,15 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release
+          pattern: release-*
+          merge-multiple: true
           path: dist
+
+      - name: SHA256SUMS
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Draft
         env:

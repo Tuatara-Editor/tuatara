@@ -471,7 +471,7 @@ case writes it."
   "The indices of the rows of SCREEN with the asked scope's bar in them."
   (loop for row across screen
         for i from 0
-        when (find (code-char #x258F) row) collect i))
+        when (search tuatara.defaults::*asked-scope-bar* row) collect i))
 
 (define-modal-test (incremental-search asked-scope-bar-beside-the-line)
   ;; while r r asks about the line, a bar stands between the line numbers and the text beside that line
@@ -482,7 +482,7 @@ case writes it."
       (multiple-value-bind (screen spans) (tuatara.frontend.fake:fake-frame-with f "Regex replace on this line: o")
         (true screen)
         (is equal '(1) (asked-scope-bar-rows screen))
-        (let ((bar (position (code-char #x258F) (aref screen 1))))
+        (let ((bar (search tuatara.defaults::*asked-scope-bar* (aref screen 1))))
           (is = (1+ bar) (search "boo" (aref screen 1)))
           (is = (1+ bar) (search "foo" (aref screen 0)))
           (true (face-at-column-p (aref spans 1) bar :asked-scope-bar))
@@ -702,8 +702,8 @@ case writes it."
         (true (span-has-face-p (aref spans 3) :search-outside-scope))))))
 
 (define-test (incremental-search asked-scope-bar-one-column)
-  ;; the bar is U+258F, one column wide, the one character drawn beside the rows
-  (is string= (string (code-char #x258F)) tuatara.defaults::*asked-scope-bar*)
+  ;; the bar is U+258D, one column wide, the one character drawn beside the rows
+  (is string= (string (code-char #x258D)) tuatara.defaults::*asked-scope-bar*)
   (is = 1 (tuatara.display:string-columns tuatara.defaults::*asked-scope-bar*)))
 
 (define-modal-test (incremental-search asked-scope-more-places)

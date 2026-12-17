@@ -246,12 +246,14 @@ or is not installed here; what it says as a second value."
       (false (probe-file started)))))
 
 (define-test (tools appimage-runtime-pinned)
-  ;; the runtime put at the front of every AppImage: a fixed release, checked by its SHA-256
+  ;; the runtime put at the front of every AppImage: a fixed release for the machine's processor, checked by its
+  ;; SHA-256, one for each processor a release is built on
   (let ((text (uiop:read-file-string (tools-script "appimage.sh"))))
-    (true (cl-ppcre:scan "(?m)^runtime_url=https://github\\.com/AppImage/type2-runtime/releases/download/[0-9]{8}/runtime-x86_64$" text))
-    (true (cl-ppcre:scan "(?m)^runtime_sha256=[0-9a-f]{64}$" text))
-    (true (search "fetch \"$runtime_url\" \"$tools_dir/runtime-x86_64\" \"$runtime_sha256\"" text))
-    (true (search "--runtime-file \"$tools_dir/runtime-x86_64\"" text))))
+    (true (cl-ppcre:scan "(?m)^runtime_url=\"https://github\\.com/AppImage/type2-runtime/releases/download/[0-9]{8}/runtime-\\$processor\"$" text))
+    (is = 2 (length (cl-ppcre:all-matches-as-strings "(?m)^ +runtime_sha256=[0-9a-f]{64} ;;$" text)))
+    (true (search "runtime=\"$tools_dir/runtime-$processor\"" text))
+    (true (search "fetch \"$runtime_url\" \"$runtime\" \"$runtime_sha256\"" text))
+    (true (search "--runtime-file \"$runtime\"" text))))
 
 (define-test (tools grammars-compiled-one-way)
   ;; tools/grammars.sh and tools/fuzz-grammars.sh compile a grammar alike, the
@@ -1489,7 +1491,7 @@ printf 'Source: foo\\nChecksums-Sha256:\\n %s 4 foo_1.0.orig.tar.xz\\nFiles:\\n 
     (true (search "library_sources=\"$root/build/release/$name.library-sources.tar.zst\"" appimage))
     (true (search "# Their sources, at exactly these versions: $(basename \"$library_sources\")" appimage))
     ;; the AppImage with its manifest and the sources of its libraries; no legacy one
-    (true (search "name=Tuatara-x86_64.AppImage" workflow))
+    (true (search "name=Tuatara-$PROCESSOR.AppImage" workflow))
     (true (search "cp build/$name build/$name.libraries.txt build/release/$name.library-sources.tar.zst dist/"
                   workflow))
     (false (search "legacy" workflow))
@@ -2111,9 +2113,9 @@ echo \"$packager\"" set (tools-script "distro-packages.sh"))))))
       (false (search "somebody" default))))
   (with-test-directory (directory)
     (write-test-file directory "lisp/terminal/library.pin" (format nil "zig	9.9.9~%"))
-    (is string= "https://ziglang.org/download/9.9.9/zig-x86_64-linux-9.9.9.tar.xz"
+    (is string= "https://ziglang.org/download/9.9.9/zig-aarch64-linux-9.9.9.tar.xz"
         (string-trim '(#\Newline)
-                     (bash-output (format nil "root='~a'
+                     (bash-output (format nil "root='~a' processor=aarch64
 eval \"$(grep -E '^zig_(version|url)=' '~a')\"
 echo \"$zig_url\"" (string-right-trim "/" (uiop:native-namestring directory)) (tools-script "ci-setup.sh")))))))
 

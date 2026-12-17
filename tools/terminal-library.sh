@@ -8,8 +8,9 @@
 # headers say of the enumerations and structures the emulator reads
 # (lisp/terminal/layout.c, run with the C compiler), and libtuatara-terminal.so
 # (lisp/terminal/shim.c, built by Zig for TARGET too); a release carries it in
-# terminal/ beside the program, built for each processor (TARGET,
-# x86_64-linux-gnu.2.28 unless given), so no one compiles it but us. Beside
+# terminal/ beside the program, built for each processor (TARGET, this
+# machine's processor with glibc 2.28, as x86_64-linux-gnu.2.28 or
+# aarch64-linux-gnu.2.28, unless given), so no one compiles it but us. Beside
 # Ghostty's licence (LICENSE-ghostty), those of what the library compiles in go
 # in build/terminal/licenses/: simdutf's, Highway's, Wuffs's, uucode's (with
 # those of the Unicode data and the UTF-8 decoder it carries) and Zig's (its
@@ -25,11 +26,12 @@ if [ "${1:-}" = --stamp ]; then say_stamp=1; shift; fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/tools/fetch.sh"
 pin="$root/lisp/terminal/library.pin"
-target="${1:-x86_64-linux-gnu.2.28}"
+native="$(uname -m)-linux-gnu.2.28"
+target="${1:-$native}"
 field() { awk -F'\t' -v k="$1" '$1 == k { print $2 }' "$pin"; }
 repository="$(field repository)" commit="$(field commit)" zig_wanted="$(field zig)" version="$(field version)"
 out="$root/build/terminal"
-[ "$target" = "x86_64-linux-gnu.2.28" ] || out="$root/build/terminal-$target"
+[ "$target" = "$native" ] || out="$root/build/terminal-$target"
 sources="$root/build/terminal-sources"
 stamp="$out/.built-from"
 # Raise it when the steps below change what is built; rewording this file does not call for a build.

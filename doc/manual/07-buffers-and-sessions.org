@@ -218,8 +218,9 @@ alone goes on to the next, and so on until you press another key, so
 The buffer list shows the wheel too. A column headed =W= holds a buffer's place
 on the wheel, 1 for the first, and nothing for a buffer that is not on it. In
 the list ~w~ puts the buffer on the cursor's line on the wheel, after those
-already there, or takes it off if it is on it. With buffers marked it acts on
-all of them. A buffer you kill leaves the wheel.
+already there, or takes it off if it is on it. ~C-x C a~ and ~C-x C d~ there
+put that buffer on and take it off, never the list itself. With buffers marked
+each of these acts on all of them. A buffer you kill leaves the wheel.
 
 When Tuatara runs in the background and several programs are attached to it
 (chapter 18), each of them has a wheel of its own. ~C-x B~, ~C-x C a~, ~C-x C d~

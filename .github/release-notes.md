@@ -6,16 +6,16 @@ Tuatara, an editor in Common Lisp after the ideas of Emacs, for the terminal and
 
 ## Getting it
 
-For x86-64 Linux. Download what you need and `SHA256SUMS`, and check them first:
+For x86-64 (x86_64) and ARM (aarch64) Linux; `uname -m` says which you have. Download what you need and `SHA256SUMS`, and check them first:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-**AppImage** is one file, nothing installed. `Tuatara-x86_64.AppImage` is for systems with glibc 2.43 or later (Ubuntu 26.04, Fedora 44 and newer); its window follows the desktop's light or dark style. `ldd --version` says which glibc you have. It needs GTK 4.20 or later too. Run it like this:
+**AppImage** is one file, nothing installed. `Tuatara-x86_64.AppImage` and `Tuatara-aarch64.AppImage` are for systems with glibc 2.43 or later (Ubuntu 26.04, Fedora 44 and newer); its window follows the desktop's light or dark style. `ldd --version` says which glibc you have. It needs GTK 4.20 or later too. Run it like this:
 
 ```sh
-chmod +x Tuatara-x86_64.AppImage
+chmod +x Tuatara-x86_64.AppImage        # or Tuatara-aarch64.AppImage
 ./Tuatara-x86_64.AppImage FILE          # in this terminal
 ./Tuatara-x86_64.AppImage --gui FILE    # in a window of its own
 ./Tuatara-x86_64.AppImage --install-desktop
@@ -24,9 +24,9 @@ chmod +x Tuatara-x86_64.AppImage
 **Packages**, installed with the system's own package manager, which brings the libraries Tuatara needs:
 
 ```sh
-sudo dnf install ./tuatara-@VERSION@-*.x86_64.rpm         # Fedora 44 and newer
-sudo apt install ./tuatara_@VERSION@*_amd64.deb           # Ubuntu 26.04 and newer
-sudo pacman -U tuatara-@VERSION@*-x86_64.pkg.tar.zst      # Arch
+sudo dnf install ./tuatara-@VERSION@-*.x86_64.rpm         # Fedora 44 and newer (aarch64.rpm on ARM)
+sudo apt install ./tuatara_@VERSION@*_amd64.deb           # Ubuntu 26.04 and newer (_arm64.deb on ARM)
+sudo pacman -U tuatara-@VERSION@*-x86_64.pkg.tar.zst      # Arch, x86_64 only
 ```
 
 Then `tuatara FILE` starts it in the terminal and `tuatara --gui FILE` in a window; it is in the desktop's applications too.
@@ -43,6 +43,6 @@ Open an issue with the **bug** label: what you did, what you expected and what h
 
 ## Sources and licences
 
-Tuatara is GPL-3.0-or-later. `tuatara-sources.tar.zst` holds the sources this release is built from: Tuatara, the Lisp libraries compiled into it, Ghostty's terminal library, and tree-sitter with every grammar at its pinned commit. The licences of SBCL, of those libraries and of every grammar go with every file of the release (`licenses/` and `grammars/licenses/`), and are in `/usr/share/licenses/tuatara/` once a package is installed. The AppImage bundles libraries of Ubuntu 26.04 (GTK 4, GLib, Cairo, Pango and what they need, many under the LGPL): `Tuatara-x86_64.AppImage.libraries.txt` lists each with its exact version, and `Tuatara-x86_64.AppImage.library-sources.tar.zst` holds the source of each at that version. Their licences are inside the AppImage, in `licenses/libraries/`.
+Tuatara is GPL-3.0-or-later. `tuatara-sources.tar.zst` holds the sources this release is built from: Tuatara, the Lisp libraries compiled into it, Ghostty's terminal library, and tree-sitter with every grammar at its pinned commit. The licences of SBCL, of those libraries and of every grammar go with every file of the release (`licenses/` and `grammars/licenses/`), and are in `/usr/share/licenses/tuatara/` once a package is installed. The AppImage bundles libraries of Ubuntu 26.04 (GTK 4, GLib, Cairo, Pango and what they need, many under the LGPL): `Tuatara-x86_64.AppImage.libraries.txt` (and the aarch64 one) lists each with its exact version, and `Tuatara-x86_64.AppImage.library-sources.tar.zst` (and the aarch64 one) holds the source of each at that version. Their licences are inside the AppImage, in `licenses/libraries/`.
 
 Built on GitHub from the tag `@VERSION@` (commit `@COMMIT@`).

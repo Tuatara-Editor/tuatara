@@ -17,7 +17,10 @@ tools/terminal-library.sh
 tmp=/var/tmp/tuatara-work
 inside bash -c '. tools/inside.sh; [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && chmod 700 "$1"
   private_directory "$1"' private "$tmp"
+# ASDF finds Tuatara's systems in this tree alone, whatever source registry
+# the machine has: a worktree tests itself, and a new machine needs none.
 # A 4 GB heap: SBCL's default of 1 GB fills up late in the run, and the tests
 # that check for room before large edits then fail though they pass alone.
-inside env TMPDIR="$tmp/" TUATARA_TEST_MODAL="${TUATARA_TEST_MODAL:-}" sbcl --dynamic-space-size 4GB --non-interactive \
-  --load test/run.lisp
+inside env TMPDIR="$tmp/" TUATARA_TEST_MODAL="${TUATARA_TEST_MODAL:-}" \
+  CL_SOURCE_REGISTRY="(:source-registry (:tree \"$(pwd)/\") :ignore-inherited-configuration)" \
+  sbcl --dynamic-space-size 4GB --non-interactive --load test/run.lisp

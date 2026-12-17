@@ -1,0 +1,52 @@
+# Runs the whole test suite, tools/test.sh, on x86_64 and on aarch64, each on a
+# machine of its own processor, by hand (Actions, Tests, Run workflow) on the
+# branch chosen. It runs as a developer runs it, in the development container
+# tools/toolbox-setup.sh makes (Fedora, with the packages
+# tools/fedora-packages.txt lists), the home directory and the account's
+# systemd shared with it. The large test files are not there, so the tests
+# that read them are skipped.
+name: Tests
+
+on:
+  workflow_dispatch:
+
+# The suite runs code of others (the Lisp libraries, the grammars' builds) and
+# needs only to read the repository.
+permissions: {}
+
+concurrency:
+  group: tests-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  suite:
+    name: The test suite (${{ matrix.processor }})
+    strategy:
+      # each processor runs to its end, so one run shows what fails on both
+      fail-fast: false
+      matrix:
+        include:
+          - processor: x86_64
+            runner: ubuntu-24.04
+          - processor: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Zig and toolbox
+        run: tools/ci-setup.sh --tests
+
+      - name: The development container
+        run: tools/toolbox-setup.sh
+
+      - name: Quicklisp with the pinned libraries
+        run: tools/lisp-archives.sh install "$HOME/quicklisp"
+
+      - name: The suite
+        run: tools/test.sh

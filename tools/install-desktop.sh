@@ -17,8 +17,8 @@
 # copied to ~/.local/bin/tuatara (tuatara in a terminal starts it there), the
 # entry and the icons taken from inside it, so that this script and the
 # AppImage are all another computer needs. --remove takes that copy away too.
-# The AppImage runs this itself: Tuatara-x86_64.AppImage --install-desktop, or
-# --remove-desktop.
+# The AppImage runs this itself: Tuatara-x86_64.AppImage or
+# Tuatara-aarch64.AppImage with --install-desktop, or --remove-desktop.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"

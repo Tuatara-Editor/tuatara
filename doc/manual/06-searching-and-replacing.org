@@ -250,7 +250,7 @@ thing back, however many places it changed.
 While the question is open the selection's own colour is hidden, so Tuatara
 shows what the replacement acts on another way. The text outside it is faded
 (=:search-outside-scope=), to the character, a rectangle's columns too. Beside
-each row it touches, a thin bar (=:asked-scope-bar=) stands in the column
+each row it touches, a bar =▍= (=:asked-scope-bar=) stands in the column
 between the gutter and the text, so the text does not move. With no gutter
 (line numbers off and nothing else there) there is no bar, only the fading. The
 same marks show while ~s~ and ~f~ ask for their pattern, while

@@ -798,7 +798,7 @@ The gutter is on the left edge of a window. It is empty as standard. Line
 numbers appear in it when you ask: ~M-x toggle-line-numbers~ goes through none,
 absolute and relative, where relative numbers show how many lines away each
 line is. Where a long line wraps, the gutter shows a mark beside the extra
-rows. While a command asks about what is selected, as ~r r~ does, a thin bar
+rows. While a command asks about what is selected, as ~r r~ does, a bar =▍=
 beside each row it acts on stands in the column between the gutter and the
 text (chapter 6).
 

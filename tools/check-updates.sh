@@ -122,7 +122,7 @@ xargs -P 8 -d '\n' -n 1 bash -c 'IFS=$'"'"'\t'"'"' read -r n r c <<<"$1"; check_
   < "$work/grammar-pins" | sort > "$work/grammars"
 
 # the tree-sitter program: its release, from the address it is fetched from
-cli_url="$(awk -F'\t' '$1 == "tree-sitter-cli" { print $2 }' "$root/syntax/grammars.tsv")"
+cli_url="$(awk -F'\t' '$1 == "tree-sitter-cli" { print $2; exit }' "$root/syntax/grammars.tsv")"
 cli_pinned="$(sed -n 's|.*/releases/download/\([^/]*\)/.*|\1|p' <<<"$cli_url")"
 cli_newest="$(https_git ls-remote --tags https://github.com/tree-sitter/tree-sitter 2>/dev/null | newest_tag || true)"
 

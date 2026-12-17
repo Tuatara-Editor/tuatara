@@ -1279,6 +1279,21 @@ at the top shows it, without its line end."
      (is equal (list b) (tuatara.defaults::buffer-wheel nil)))
    "wa" "wb"))
 
+(define-test (buffers wheel-keys-in-the-buffer-list-act-on-the-line)
+  ;; in the buffer list C-x C a and C-x C d put on and take off the buffer of the
+  ;; line, never the list itself, which it does not show
+  (call-with-wheel-buffers
+   (lambda (a b)
+     (setf (tuatara.defaults::buffer-wheel nil) (list b))
+     (fresh-list-session "C-x C-b C-s w a RET C-x C a" :width 100 :height 20)
+     (is equal (list b a) (tuatara.defaults::buffer-wheel nil))
+     ;; a buffer on the wheel already is not put on it again
+     (fresh-list-session "C-x C-b C-s w a RET C-x C a" :width 100 :height 20)
+     (is equal (list b a) (tuatara.defaults::buffer-wheel nil))
+     (fresh-list-session "C-x C-b C-s w b RET C-x C d" :width 100 :height 20)
+     (is equal (list a) (tuatara.defaults::buffer-wheel nil)))
+   "wa" "wb"))
+
 (define-test (buffers wheels-of-two-clients-are-separate)
   ;; each client of an editor running in the background has a wheel of its own, the one of an editor of its
   ;; own another; C-x C a, C-x B and a killed buffer act on the client's in the frame they are run in

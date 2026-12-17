@@ -82,13 +82,19 @@ from the rope up to the init file.
 3. *Install it* with your system's own package manager, which also brings
    the libraries Tuatara needs:
 
-   | System                                  | Download                      | Install                                       |
-   |-----------------------------------------+-------------------------------+-----------------------------------------------|
-   | Fedora 44 and newer                     | =tuatara-….x86_64.rpm=        | =sudo dnf install ./tuatara-*.x86_64.rpm=     |
-   | Ubuntu 26.04 and newer                  | =tuatara_…_amd64.deb=         | =sudo apt install ./tuatara_*_amd64.deb=      |
-   | Arch                                    | =tuatara-…-x86_64.pkg.tar.zst= | =sudo pacman -U tuatara-*-x86_64.pkg.tar.zst= |
-   | Omarchy                                 | =tuatara-…-x86_64.pkg.tar.zst= | =sudo pacman -U tuatara-*-x86_64.pkg.tar.zst= |
-   | Anything else, or nothing installed     | =Tuatara-x86_64.AppImage=     | see /The AppImages/ below                     |
+   | System                  | Download (x86_64)                | Download (aarch64)          |
+   |-------------------------+----------------------------------+-----------------------------|
+   | Fedora 44 and newer     | =tuatara-….x86_64.rpm=           | =tuatara-….aarch64.rpm=     |
+   | Ubuntu 26.04 and newer  | =tuatara_…_amd64.deb=            | =tuatara_…_arm64.deb=       |
+   | Arch, Omarchy           | =tuatara-…-x86_64.pkg.tar.zst=   | none, use the AppImage      |
+   | Anything else           | =Tuatara-x86_64.AppImage=        | =Tuatara-aarch64.AppImage=  |
+
+   Which column is yours? =uname -m= says =x86_64= or =aarch64=. The install
+   commands are =sudo dnf install ./tuatara-*.rpm=,
+   =sudo apt install ./tuatara_*.deb= and
+   =sudo pacman -U tuatara-*-x86_64.pkg.tar.zst=; the AppImage is described
+   in /The AppImages/ below. Arch has no official aarch64 system, so there is
+   no Arch package for it.
 
 4. *Start it.* In a terminal, =tuatara= runs it in that terminal and
    =tuatara --gui= in a window of its own; it is also among your desktop's
@@ -128,11 +134,12 @@ needs FUSE 2 for it first: =sudo pacman -S fuse2=.
 ** The AppImages
 
 One file, nothing installed, for a system the packages above do not cover.
-=Tuatara-x86_64.AppImage= is for glibc 2.43 and GTK 4.20 or later (Ubuntu
-26.04, Fedora 44 and newer; =ldd --version= says which glibc you have). It
-brings GTK 4.20 or later, so its window follows the desktop's light or dark
-style, in the Ao theme's light or dark colours, unless your init file names a
-theme.
+=Tuatara-x86_64.AppImage= and =Tuatara-aarch64.AppImage= are for the two
+processors (=uname -m= says which you have); each is for glibc 2.43 and GTK
+4.20 or later (Ubuntu 26.04, Fedora 44 and newer; =ldd --version= says which
+glibc you have). It brings GTK 4.20 or later, so its window follows the
+desktop's light or dark style, in the Ao theme's light or dark colours, unless
+your init file names a theme.
 
 Tuatara 0.90.40 was the last release with a legacy AppImage, for older
 systems (glibc 2.39 to 2.42); it is in
@@ -142,7 +149,7 @@ older system, use a package.
 On Arch and Omarchy, install FUSE 2 first (=sudo pacman -S fuse2=).
 
 #+begin_example
-chmod +x Tuatara-x86_64.AppImage
+chmod +x Tuatara-x86_64.AppImage        # or Tuatara-aarch64.AppImage
 ./Tuatara-x86_64.AppImage FILE          # in this terminal
 ./Tuatara-x86_64.AppImage --gui FILE    # in a window of its own
 ./Tuatara-x86_64.AppImage --install-desktop
@@ -154,13 +161,14 @@ from the legacy AppImage of 0.90.40. The manual's chapter 20 says more about
 the desktop entry and the window's title bar.
 
 The libraries the AppImage brings (GTK 4 and what it needs) are Ubuntu
-26.04's, at their newest versions on the day it was built. Each release has =Tuatara-x86_64.AppImage.libraries.txt=,
-also inside the AppImage as =licenses/bundled-libraries.txt=: every bundled
-library with its package, exact version and SHA-256, so it can be checked
-against security advisories. The libraries come with their sources, as many of
-their licences (the LGPL among them) ask:
-=Tuatara-x86_64.AppImage.library-sources.tar.zst=, a file of the same release,
-holds the Ubuntu source package of each, at exactly the version bundled.
+26.04's, at their newest versions on the day it was built. Each release has
+=Tuatara-x86_64.AppImage.libraries.txt= and the same for aarch64, also inside
+the AppImage as =licenses/bundled-libraries.txt=: every bundled library with
+its package, exact version and SHA-256, so it can be checked against security
+advisories. The libraries come with their sources, as many of their licences
+(the LGPL among them) ask: =Tuatara-x86_64.AppImage.library-sources.tar.zst=
+and the same for aarch64, files of the same release, hold the Ubuntu source
+package of each, at exactly the version bundled.
 
 ** Building the files yourself
 
@@ -243,7 +251,7 @@ keys, faces and themes.
 
 * Status
 
-Version 0.90.67, a pre-release: in daily use by its author, its parts tested
+Version 0.90.68, a pre-release: in daily use by its author, its parts tested
 (=tools/test.sh=, about 225,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 

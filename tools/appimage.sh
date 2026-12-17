@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # tools/appimage.sh --- Make Tuatara into one AppImage.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Make build/Tuatara-x86_64.AppImage: one file that runs Tuatara on another
-# computer, in its terminal or in a window of its own, nothing installed.
+# Make build/Tuatara-PROCESSOR.AppImage, PROCESSOR being this machine's
+# (x86_64 or aarch64): one file that runs Tuatara on another computer of that
+# processor, in its terminal or in a window of its own, nothing installed.
 # tools/distro-packages.sh makes Fedora, Ubuntu and Arch packages of the same.
 #   - It holds Tuatara as tools/release.sh lays it out (the program, grammars,
 #     the terminal library, the grammars' rules, icons) and the libraries of
@@ -23,7 +24,7 @@
 #     and brought up to date with apt-get upgrade at every build.
 #   - The package and exact version of every library taken, with the image's
 #     digest and the build tools' hashes, are written to the manifest
-#     build/Tuatara-x86_64.AppImage.libraries.txt, a release file that is also
+#     build/Tuatara-PROCESSOR.AppImage.libraries.txt, a release file that is also
 #     inside the AppImage (tuatara/licenses/bundled-libraries.txt, with each
 #     library package's copyright file in tuatara/licenses/libraries/), so
 #     that a library can be checked against advisories.
@@ -31,7 +32,7 @@
 #     fetched there too (tools/library-sources.sh, apt checking it against
 #     Ubuntu's signed index and it against its .dsc) and packed, sorted and
 #     with fixed times and owners, into
-#     build/release/Tuatara-x86_64.AppImage.library-sources.tar.zst, the
+#     build/release/Tuatara-PROCESSOR.AppImage.library-sources.tar.zst, the
 #     release file the manifest names.
 # Usage: tools/appimage.sh
 set -euo pipefail
@@ -40,7 +41,8 @@ cd "$root"
 . tools/containers.sh
 . tools/fetch.sh
 [ $# -eq 0 ] || { echo "Usage: tools/appimage.sh" >&2; exit 2; }
-name=Tuatara-x86_64.AppImage
+processor="$(uname -m)"
+name="Tuatara-$processor.AppImage"
 base_image="$ubuntu_image"
 container=tuatara-appimage-libs
 tools_dir="$root/build/appimage-tools"
@@ -51,17 +53,24 @@ library_sources="$root/build/release/$name.library-sources.tar.zst"
 excludelist_commit=15a64c20dc23a0154622ba25829364323903b6b5
 excludelist_url=https://raw.githubusercontent.com/AppImageCommunity/pkg2appimage/$excludelist_commit/excludelist
 excludelist_sha256=50db0f894f34b169c47a5cbc0c17dbab61e9edebca5bc8269a1e6ac1bf4bdad9
-appimagetool_url=https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-appimagetool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
-runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
-runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+appimagetool_url="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$processor.AppImage"
+runtime_url="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$processor"
+case "$processor" in
+  x86_64) appimagetool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d ;;
+  aarch64) appimagetool_sha256=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+           runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 ;;
+  *) echo "tools/appimage.sh: no AppImage is made for $processor" >&2; exit 1 ;;
+esac
+appimagetool="$tools_dir/appimagetool-$processor.AppImage"
+runtime="$tools_dir/runtime-$processor"
 
 fetch() { checked_download "$@" || exit 1; }
 mkdir -p "$tools_dir"
 fetch "$excludelist_url" "$tools_dir/excludelist" "$excludelist_sha256"
-fetch "$appimagetool_url" "$tools_dir/appimagetool-x86_64.AppImage" "$appimagetool_sha256"
-fetch "$runtime_url" "$tools_dir/runtime-x86_64" "$runtime_sha256"
-chmod +x "$tools_dir/appimagetool-x86_64.AppImage"
+fetch "$appimagetool_url" "$appimagetool" "$appimagetool_sha256"
+fetch "$runtime_url" "$runtime" "$runtime_sha256"
+chmod +x "$appimagetool"
 
 tools/release.sh >/dev/null
 rm -rf "$root/build/appimage"
@@ -154,8 +163,8 @@ cp data/icons/hicolor/256x256/apps/tuatara.png "$appdir/tuatara.png"
 ln -s tuatara.png "$appdir/.DirIcon"
 
 rm -f "$out"
-ARCH=x86_64 "$tools_dir/appimagetool-x86_64.AppImage" --appimage-extract-and-run --no-appstream \
-  --runtime-file "$tools_dir/runtime-x86_64" "$appdir" "$out" >/dev/null
+ARCH="$processor" "$appimagetool" --appimage-extract-and-run --no-appstream \
+  --runtime-file "$runtime" "$appdir" "$out" >/dev/null
 echo "$out"
 echo "$manifest"
 echo "$library_sources"

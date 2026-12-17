@@ -1,0 +1,50 @@
+# tools/fedora-packages.txt --- The Fedora packages Tuatara is built and tested with.
+# Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+# Read by tools/toolbox-setup.sh for the development container and by
+# tools/ci-setup.sh for the test suite's machine on GitHub: one name a line,
+# what follows a # left out.
+
+# Building: SBCL, the compilers and git
+sbcl
+git
+gcc
+gcc-c++
+make
+pkg-config
+# Running: GTK 4 and ncurses
+gtk4
+ncurses-libs
+# The programs the features use: the sandbox, pictures, PDFs, archives,
+# spelling, Office documents, Outlook mailboxes, messages drawn as they look,
+# the clipboard
+bubblewrap
+ImageMagick
+poppler-utils
+bsdtar
+7zip
+enchant2
+hunspell
+hunspell-en
+libreoffice-writer
+libreoffice-calc
+libreoffice-impress
+libpst
+weasyprint
+wl-clipboard
+xclip
+ImageMagick-heic
+libheif-tools
+nuspell
+gnupg2
+openssl
+# What the tests run beside them, which a toolbox has and a bare Fedora lacks
+util-linux
+procps-ng
+diffutils
+file
+zip
+unzip
+cpio
+python3
+glibc-langpack-en
+mesa-dri-drivers

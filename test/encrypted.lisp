@@ -977,9 +977,9 @@ nothing more."
           (tuatara.defaults::*modal-editing* nil))
       (put-program program (format nil "#!/bin/sh~%[ \"$1\" = --dump-options ] && exit 0~%fd=~%while [ $# -gt 0 ]; do~%  ~
                                           [ \"$1\" = --status-fd ] && fd=$2~%  shift~%done~%cat > /dev/null~%~
-                                          eval \"printf '%s\\\\n' '[GNUPG:] NEWSIG' ~
+                                          printf '%s\\n' '[GNUPG:] NEWSIG' ~
                                           '[GNUPG:] GOODSIG 42C0A0291C34DD19 Ana Kowhai' ~
-                                          '[GNUPG:] NEWSIG' '[GNUPG:] BADSIG 1C34DD1942C0A029 Bo Tawa' >&$fd\"~%~
+                                          '[GNUPG:] NEWSIG' '[GNUPG:] BADSIG 1C34DD1942C0A029 Bo Tawa' > /dev/fd/$fd~%~
                                           exit 1~%"))
       (put-file post "text")
       ;; set, not bound, for the job's thread to see it
@@ -1254,8 +1254,8 @@ nothing more."
             (put-program (merge-pathnames "gpg" dir)
                          (format nil "#!/bin/sh~%[ \"$1\" = --dump-options ] && exit 0~%fd=~%~
                                       while [ $# -gt 0 ]; do [ \"$1\" = --status-fd ] && fd=$2; shift; done~%~
-                                      eval \"printf '[GNUPG:] GOODSIG 42C0A0291C34DD19 \\303\\205sa Berg\\\\n~
-                                      [GNUPG:] BADSIG 1C34DD1942C0A029 Bo \\377\\\\n' >&$fd\"~%"))))
+                                      printf '[GNUPG:] GOODSIG 42C0A0291C34DD19 \\303\\205sa Berg\\n~
+                                      [GNUPG:] BADSIG 1C34DD1942C0A029 Bo \\377\\n' > /dev/fd/$fd~%"))))
       (let ((statuses (nth-value 1 (tuatara.defaults::gpg-run (list "--verify") :asker :agent :seconds 10))))
         (is equal '("GOODSIG 42C0A0291C34DD19 Åsa Berg" "BADSIG 1C34DD1942C0A029 Bo ?") statuses)))))
 

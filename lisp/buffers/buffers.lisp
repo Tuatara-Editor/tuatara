@@ -427,6 +427,11 @@ nothing to choose."
              (buffers-render list)
              (message "Client ~d stays when its last buffer is closed" (client-number section))))))
 
+(defmethod mode-wheel-buffers ((mode buffers-mode) list)
+  "The marked buffers (>), or with none marked the buffer on the current line,
+never the list itself."
+  (list-acted-on list))
+
 (define-command buffer-wheel-toggle (:cursors :once)
   "Put the marked buffers (>) on the buffer wheel (\\[buffer-wheel-next]), or with
 none marked the buffer on the current line; any of them already on it are taken

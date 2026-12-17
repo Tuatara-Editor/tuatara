@@ -204,25 +204,43 @@ so for the buffer on the line."
         (message "The buffer wheel is empty")
         (show-buffer (nth (if here (mod (1+ here) (length wheel)) 0) wheel)))))
 
+(defgeneric mode-wheel-buffers (mode buffer)
+  (:documentation "The buffers \\[buffer-wheel-add] and \\[buffer-wheel-remove]
+act on in BUFFER, of major mode MODE: BUFFER itself, or in a list of buffers
+those it points at.")
+  (:method (mode buffer) (declare (ignore mode)) (list buffer)))
+
 (define-command buffer-wheel-add (:cursors :once)
   "Put this buffer on the wheel, after the ones already on it, so that
-\\[buffer-wheel-next] reaches it. Each client of an editor running in the
-background has a wheel of its own. A buffer that a session can keep
-\(*KEEP-SESSION*) is on the wheel again when the session is opened again."
-  (let ((buffer (current-buffer)))
-    (if (member buffer (buffer-wheel))
-        (message "~a is on the buffer wheel already" (tuatara.buffer:buffer-name buffer))
-        (progn (setf (buffer-wheel) (append (buffer-wheel) (list buffer)))
-               (message "~a put on the buffer wheel, place ~d" (tuatara.buffer:buffer-name buffer)
-                        (length (buffer-wheel)))))))
+\\[buffer-wheel-next] reaches it; in the buffer list, the marked buffers, or
+with none marked the buffer on the current line. Each client of an editor
+running in the background has a wheel of its own. A buffer that a session can
+keep (*KEEP-SESSION*) is on the wheel again when the session is opened again."
+  (let* ((targets (mode-wheel-buffers (buffer-major-mode (current-buffer)) (current-buffer)))
+         (new (remove-if (lambda (b) (member b (buffer-wheel))) targets)))
+    (cond ((null targets) (message "No buffer on this line"))
+          ((null new)
+           (message "~:[~*~a is~;~d buffers are~] on the buffer wheel already"
+                    (rest targets) (length targets) (tuatara.buffer:buffer-name (first targets))))
+          (t (setf (buffer-wheel) (append (buffer-wheel) new))
+             (if (rest new)
+                 (message "~d buffers put on the buffer wheel" (length new))
+                 (message "~a put on the buffer wheel, place ~d" (tuatara.buffer:buffer-name (first new))
+                          (length (buffer-wheel))))))))
 
 (define-command buffer-wheel-remove (:cursors :once)
-  "Take this buffer off the wheel."
-  (let ((buffer (current-buffer)))
-    (cond ((member buffer (buffer-wheel))
-           (buffer-wheel-take-off buffer)
-           (message "~a taken off the buffer wheel" (tuatara.buffer:buffer-name buffer)))
-          (t (message "~a is not on the buffer wheel" (tuatara.buffer:buffer-name buffer))))))
+  "Take this buffer off the wheel; in the buffer list, the marked buffers, or
+with none marked the buffer on the current line."
+  (let* ((targets (mode-wheel-buffers (buffer-major-mode (current-buffer)) (current-buffer)))
+         (on (remove-if-not (lambda (b) (member b (buffer-wheel))) targets)))
+    (cond ((null targets) (message "No buffer on this line"))
+          ((null on)
+           (message "~:[~*~a is~;~d buffers are~] not on the buffer wheel"
+                    (rest targets) (length targets) (tuatara.buffer:buffer-name (first targets))))
+          (t (dolist (b on) (buffer-wheel-take-off b))
+             (if (rest on)
+                 (message "~d buffers taken off the buffer wheel" (length on))
+                 (message "~a taken off the buffer wheel" (tuatara.buffer:buffer-name (first on))))))))
 
 (defvar *kill-buffer-query-functions* '()
   "Functions of a buffer asked before it is killed; each returns true to go

@@ -15,7 +15,10 @@
 # daemon), written by the program itself, and the icons; each is made by its
 # system's own tools (rpmbuild, dpkg-deb, makepkg) in a container of the
 # system's image pinned in tools/containers.sh, kept between runs. They are for
-# Fedora 44, Ubuntu 26.04 and later, and Arch as it is.
+# Fedora 44, Ubuntu 26.04 and later, and Arch as it is, each for this
+# machine's processor (x86_64 or aarch64). Arch has no aarch64 system of its
+# own (Arch Linux ARM is another project), so on aarch64 there is no Arch
+# package and Fedora and Ubuntu are made when none is named.
 #
 # The version is Tuatara's (tuatara.asd) with the day and commit it is made
 # from, as each system writes a snapshot's; the packager is TUATARA_PACKAGER
@@ -28,7 +31,7 @@
 # terminal on a Rust file, which must show the file's mode line and colour
 # its code; the container is removed after.
 # Usage: tools/distro-packages.sh [--check] [fedora] [ubuntu] [arch]
-# (all three when none is named)
+# (all three when none is named, Fedora and Ubuntu on aarch64)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -43,7 +46,19 @@ for argument in "$@"; do
     *) echo "Usage: tools/distro-packages.sh [--check] [fedora] [ubuntu] [arch]" >&2; exit 1 ;;
   esac
 done
-[ ${#systems[@]} -gt 0 ] || systems=(fedora ubuntu arch)
+processor="$(uname -m)"
+case "$processor" in
+  x86_64) deb_processor=amd64 ;;
+  aarch64) deb_processor=arm64 ;;
+  *) echo "tools/distro-packages.sh: no packages are made for $processor" >&2; exit 1 ;;
+esac
+if [ ${#systems[@]} -eq 0 ]; then
+  systems=(fedora ubuntu)
+  [ "$processor" = aarch64 ] || systems+=(arch)
+elif [ "$processor" = aarch64 ] && [[ " ${systems[*]} " = *" arch "* ]]; then
+  echo "tools/distro-packages.sh: Arch has no aarch64 system to make a package for" >&2
+  exit 1
+fi
 
 out="$root/build/packages"
 stage="$out/root"
@@ -58,10 +73,10 @@ packager="${TUATARA_PACKAGER:-Tuatara Editor <tuatara-editor@users.noreply.githu
 rpm_release="0.${day}git$commit"
 deb_version="$version~git$day.$commit"
 arch_version="$version.r$day.g$commit"
-rpm_file="tuatara-$version-$rpm_release.x86_64.rpm"
+rpm_file="tuatara-$version-$rpm_release.$processor.rpm"
 # the file's name with . for the ~, which GitHub takes out of the names of a release's files
-deb_file="tuatara_${deb_version//\~/.}_amd64.deb"
-arch_file="tuatara-$arch_version-1-x86_64.pkg.tar.zst"
+deb_file="tuatara_${deb_version//\~/.}_$deb_processor.deb"
+arch_file="tuatara-$arch_version-1-$processor.pkg.tar.zst"
 package_file() { case "$1" in fedora) echo "$rpm_file" ;; ubuntu) echo "$deb_file" ;; arch) echo "$arch_file" ;; esac; }
 summary="Text editor for the terminal and the desktop"
 description="Tuatara edits text in the terminal and in a window of its own: Org
@@ -130,7 +145,7 @@ Release: $rpm_release
 Summary: $summary
 License: $licences
 Packager: $packager
-ExclusiveArch: x86_64
+ExclusiveArch: $processor
 AutoProv: no
 Requires: gtk4 ncurses-libs openssl-libs libzstd libstdc++
 Recommends: enchant2 bubblewrap ImageMagick poppler-utils git-core >= 2.41 man-db groff-base libnotify bsdtar 7zip
@@ -159,7 +174,7 @@ cp -a /tmp/package/root/. %{buildroot}/
 EOF
   podman exec "$container" rpmbuild -bb --quiet --define "_topdir /tmp/package/rpm" /tmp/package/tuatara.spec
   rm -f "$out"/tuatara-*.rpm
-  podman cp "$container:/tmp/package/rpm/RPMS/x86_64/$rpm_file" "$out/"
+  podman cp "$container:/tmp/package/rpm/RPMS/$processor/$rpm_file" "$out/"
 }
 
 ubuntu() {
@@ -179,7 +194,7 @@ ubuntu() {
   podman exec -i "$container" sh -c "cat > $deb/DEBIAN/control" <<EOF
 Package: tuatara
 Version: $deb_version
-Architecture: amd64
+Architecture: $deb_processor
 Maintainer: $packager
 Installed-Size: $(du -sk "$stage" | cut -f1)
 Depends: libc6 (>= 2.43), libgtk-4-1, libncursesw6, libssl3t64 | libssl3, libzstd1, libstdc++6
@@ -207,7 +222,7 @@ pkgname=tuatara
 pkgver=$arch_version
 pkgrel=1
 pkgdesc="$summary"
-arch=(x86_64)
+arch=($processor)
 license=('${licences// AND /' '}')
 depends=(glibc gcc-libs gtk4 cairo ncurses openssl zstd)
 optdepends=('enchant: spelling'

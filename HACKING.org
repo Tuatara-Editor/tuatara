@@ -27,8 +27,9 @@
   =tools/lisp-archives.sh lock= on it once.
 - A C and C++ compiler, git and make, for the tree-sitter grammars.
 - Zig 0.17.1, the version =lisp/terminal/library.pin= names, for the terminal
-  library: =https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz=,
-  unpacked anywhere (one directory, no installation) and put first on =PATH=.
+  library: =https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz=
+  (=zig-aarch64-linux-0.17.1.tar.xz= on an ARM machine), unpacked anywhere
+  (one directory, no installation) and put first on =PATH=.
   Its SHA-256 is in =tools/ci-setup.sh=, which checks it before using it for a
   release; check yours the same way (=sha256sum=). A distribution's Zig of
   another version is refused.
@@ -38,7 +39,8 @@
   enchant and hunspell for spelling.
 
 On Fedora Atomic (Silverblue, Kinoite), =tools/toolbox-setup.sh= makes a toolbox
-container called =tuatara= with all of these but Zig and Quicklisp, and the
+container called =tuatara= with all of these but Zig and Quicklisp (the
+packages =tools/fedora-packages.txt= lists), and the
 scripts below run their Lisp and C work in it by themselves when it is there
 (=tools/inside.sh=). Elsewhere they run on the system itself.
 
@@ -140,7 +142,9 @@ source package of every bundled library at exactly that version
 file against Ubuntu's signed index, and the script again against its =.dsc=,
 either stopping the build on a file that differs. It is a release file too, so
 that a release carries its libraries' sources itself, whatever Ubuntu's archive
-keeps.
+keeps. The file names carry the machine's processor (=uname -m=, x86_64 or
+aarch64; amd64 or arm64 in the Debian package's), and there is no Arch package
+on aarch64.
 
 A release carries the Lisp sources in =source/= beside the program, for the
 links in help to where a name is defined.
@@ -164,8 +168,8 @@ install=), installs and runs each package, and makes a draft release with
 =SHA256SUMS= and the notes of =.github/release-notes.md=; "What changed" is
 written there before it is published. Run by hand from the Actions tab, it
 builds the files of a branch without releasing them. The Lisp libraries are
-checked against =tools/lisp-archives.sha256= by =tools/lisp-archives.sh=,
-the same check every local build makes. To use a library new to Tuatara, run
+checked against =tools/lisp-archives.sha256= by =tools/lisp-archives.sh=, the
+same check every local build makes. To use a library new to Tuatara, run
 =tools/lisp-archives.sh add LIBRARY= (a Quicklisp project name): it downloads
 the archive over HTTPS from the Quicklisp set =tools/lisp-archives.sh= names,
 checks it against the size and MD5 of the index, and appends its line to
@@ -192,6 +196,12 @@ so the Emacs keys and the commands behind them are tested alone. A test that
 types =SPC= or the keys of NORMAL state on purpose, or reads the state in the
 mode line, is defined with =define-modal-test= (instead of =define-test=), which
 runs it with the layer on whatever the setting. Both runs are to be clean.
+
+GitHub runs the whole suite on x86_64 and on aarch64
+(=.github/workflows/tests.yml=) when started by hand from the Actions tab, on
+any branch. It runs as it does here, in the container =tools/toolbox-setup.sh=
+makes (=tools/ci-setup.sh --tests= installs toolbox first), without the large
+test files, so the tests that read those are skipped there.
 
 One group or one test runs from a Lisp session with the tests loaded:
 =(ql:quickload :tuatara/tests)= then =(parachute:test 'tuatara.tests::terminal)=.

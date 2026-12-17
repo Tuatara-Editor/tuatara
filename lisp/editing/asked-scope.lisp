@@ -137,9 +137,9 @@ shown), for a block the lines shown."
         (when (< at to) (push (list at to :search-outside-scope) ranges))
         (nreverse ranges)))))
 
-(defparameter *asked-scope-bar* (string (code-char #x258F))
-  "The bar drawn beside each row the question being asked acts on: a thin
-line at the left of its column (U+258F), one column wide.")
+(defparameter *asked-scope-bar* (string (code-char #x258D))
+  "The bar drawn beside each row the question being asked acts on: a line
+three-eighths of its column wide at the column's left (U+258D).")
 
 (defun asked-scope-bar-shown-p (editor window)
   "True while a question asks about the text WINDOW shows (*ASKED-SCOPE*),

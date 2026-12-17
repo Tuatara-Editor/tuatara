@@ -15,11 +15,13 @@ get_cli() {  # download the tree-sitter program from $1 unless it is there, chec
     echo "$2" > "$cli.sha256"
   fi
 }
+# the tree-sitter program of this machine's processor, as its release names it
+case "$(uname -m)" in x86_64) cli_processor=x64 ;; aarch64) cli_processor=arm64 ;; *) cli_processor="$(uname -m)" ;; esac
 # first everything is fetched, the grammars before what they require
 while IFS=$'\t' read -r name url commit license subpath; do
   echo "  $name ($license) at ${commit:0:12}" >&2
   case "$name" in
-    tree-sitter-cli) get_cli "$url" "${commit#sha256:}" ;;
+    tree-sitter-cli) [ "${url##*-linux-}" != "$cli_processor.gz" ] || get_cli "$url" "${commit#sha256:}" ;;
     *) fetch_commit "$sources/$name" "$url" "$commit" || exit 1 ;;
   esac
 done < <(grammar_manifest)

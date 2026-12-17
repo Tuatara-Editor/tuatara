@@ -124,7 +124,7 @@ modal mode line makes nothing while it stays the same.")
                (let ((cells (tuatara.command::gutter-cells editor window rows)))
                  (is equal '(t nil t nil)
                      (loop for row in cells repeat 4
-                           collect (string= (car (car (last row))) (string (code-char #x258F))))))
+                           collect (string= (car (car (last row))) tuatara.defaults::*asked-scope-bar*))))
             (sb-int:unencapsulate 'tuatara.defaults::first-piece-after 'counted))
           (is = 1 calls)
           ;; with no scope the separating column makes nothing, the line numbers' cells alone (82

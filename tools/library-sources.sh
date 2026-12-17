@@ -17,13 +17,13 @@
 # library whose installed version is another, a source apt cannot fetch, or a
 # file that differs from its .dsc, stops it.
 # APPIMAGE is the AppImage's file name the README names (default
-# Tuatara-x86_64.AppImage); DOC_DIR (default /usr/share/doc) is where the
+# Tuatara-PROCESSOR.AppImage of this machine); DOC_DIR (default /usr/share/doc) is where the
 # copyright files are.
 # Usage: tools/library-sources.sh OUTDIR LIB_TSV [APPIMAGE]
 set -euo pipefail
 out="$1"
 table="$2"
-appimage="${3:-Tuatara-x86_64.AppImage}"
+appimage="${3:-Tuatara-$(uname -m).AppImage}"
 system="$(. /etc/os-release && echo "$NAME $VERSION_ID")"
 docs="${DOC_DIR:-/usr/share/doc}"
 mkdir -p "$out"

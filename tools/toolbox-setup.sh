@@ -21,15 +21,8 @@ if ! container_exists "$name"; then
   toolbox --assumeyes create --distro fedora --release "$release" "$name"
 fi
 # --skip-unavailable: a renamed package must not abort the whole install; the check below reports gaps.
-# Building: SBCL, the compilers and git. Running: GTK 4, ncurses, and the programs
-# the features use (the sandbox, pictures, PDFs, archives, spelling, Office documents, Outlook mailboxes and messages
-# drawn as they look, the clipboard).
-toolbox run --container "$name" sudo dnf install -y --skip-unavailable \
-  sbcl git gcc gcc-c++ make pkg-config \
-  gtk4 ncurses-libs \
-  bubblewrap ImageMagick poppler-utils bsdtar 7zip \
-  enchant2 hunspell hunspell-en \
-  libreoffice-writer libreoffice-calc libreoffice-impress libpst weasyprint wl-clipboard xclip
+mapfile -t packages < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$here/fedora-packages.txt")
+toolbox run --container "$name" sudo dnf install -y --skip-unavailable "${packages[@]}"
 
 # csvdt, which the csvdt package runs and its tests run for real, is no Fedora package: its own
 # release's RPM, pinned and checked against the SHA-256 the release publishes (SHA256SUMS-rpms)
