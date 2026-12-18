@@ -447,9 +447,9 @@ question as PATTERN/REPLACEMENT."
             ;; the least of a few readings, other threads' work left out
             (dolist (way (list #'in-string #'in-rope))
               (let ((consed (loop repeat 3
-                                  minimize (let ((before (sb-ext:get-bytes-consed)))
+                                  minimize (let ((before (bytes-consed)))
                                              (funcall way)
-                                             (- (sb-ext:get-bytes-consed) before)))))
+                                             (- (bytes-consed) before)))))
                 (true (< consed (* 64 1024)) "~a over 5,000 lines consed ~:d octets" pattern consed)))))))))
 
 (define-test (search-constructs large-repeats-compiled-in-little-room)

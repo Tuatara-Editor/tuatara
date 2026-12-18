@@ -367,9 +367,9 @@
            (rows (tuatara.display:layout rope 0 20 200)))
       (tuatara.display:apply-highlights rows highlights)
       (setf rows (tuatara.display:layout rope 0 20 200))
-      (let ((before (sb-ext:get-bytes-consed)))
+      (let ((before (bytes-consed)))
         (tuatara.display:apply-highlights rows highlights)
-        (let ((made (- (sb-ext:get-bytes-consed) before)))
+        (let ((made (- (bytes-consed) before)))
           (true (< made 1024) "~d octets made painting" made))))))
 
 (define-test (display rows-drawn-large)
@@ -798,9 +798,9 @@
                (tuatara.display::window-hidden b start 40 10)
                ;; the least of three: a collection may count once in a while
                (loop repeat 3
-                     minimize (let ((before (sb-ext:get-bytes-consed)))
+                     minimize (let ((before (bytes-consed)))
                                 (loop repeat 10 do (tuatara.display::window-hidden b start 40 10))
-                                (/ (- (sb-ext:get-bytes-consed) before) 10)))))))
+                                (/ (- (bytes-consed) before) 10)))))))
     (let ((small (octets-per-call 500))
           (large (octets-per-call 5000)))
       (true (< large (* 2 (max small 4096))) "~d octets a call against ~d" large small))))
@@ -829,11 +829,11 @@
                     (progn
                       (tuatara.display:fold-hiding b 0)
                       (loop repeat 3
-                            minimize (let ((before (sb-ext:get-bytes-consed)))
+                            minimize (let ((before (bytes-consed)))
                                        (loop repeat 20
                                              do (tuatara.buffer:buffer-insert b (tuatara.buffer:buffer-size b) "x")
                                                 (tuatara.display:fold-hiding b 0))
-                                       (/ (- (sb-ext:get-bytes-consed) before) 20))))
+                                       (/ (- (bytes-consed) before) 20))))
                  (tuatara.buffer:kill-buffer b)))))
       (let ((few (garbage-per-edit 200)) (many (garbage-per-edit 2000)))
         (true (< many (+ few 4096)) "~d octets an edit with 2,000 folds against ~d with 200" many few)))
@@ -922,9 +922,9 @@
         (tuatara.display:hide-ranges b bounds)
         (tuatara.display:hidden-bounds b)
         (tuatara.buffer:buffer-insert b (tuatara.buffer:buffer-size b) "y")
-        (let* ((before (sb-ext:get-bytes-consed))
+        (let* ((before (bytes-consed))
                (bounds (tuatara.display:hidden-bounds b))
-               (made (- (sb-ext:get-bytes-consed) before)))
+               (made (- (bytes-consed) before)))
           (is = (* 2 count) (length bounds))
           (true (< made (* 3/2 8 2 count)) "~d octets made for ~d stretches" made count))))))
 
@@ -1431,9 +1431,9 @@ HEADER lines, as search filters hide them."
   (flet ((consed (function)
            (funcall function)
            (loop repeat 3
-                 minimize (let ((before (tuatara.bench::bytes-consed)))
+                 minimize (let ((before (bytes-consed)))
                             (funcall function)
-                            (- (tuatara.bench::bytes-consed) before)))))
+                            (- (bytes-consed) before)))))
     (is = 0 (consed (lambda () (dotimes (i 100)
                                  (tuatara.display:char-display #\Tab (mod i 8) 8)
                                  (tuatara.display:char-display (code-char 1) 0 8)
@@ -1461,9 +1461,9 @@ for each, its layout and colours left out."
              (sb-int:encapsulate name 'scroll-garbage
                                  (lambda (function &rest arguments)
                                    (if counting
-                                       (let ((before (tuatara.bench::bytes-consed)))
+                                       (let ((before (bytes-consed)))
                                          (multiple-value-prog1 (apply function arguments)
-                                           (incf octets (* sign (- (tuatara.bench::bytes-consed) before)))))
+                                           (incf octets (* sign (- (bytes-consed) before)))))
                                        (apply function arguments))))))
       (count-octets 'tuatara.command::window-pieces 1)
       (dolist (name '(tuatara.command::lay-out-window tuatara.command::window-highlights-for
@@ -1510,9 +1510,9 @@ for each, its layout and colours left out."
   (let ((row (make-string 4000 :initial-element #\k)))
     (flet ((fastest (function)
              (loop repeat 7
-                   minimize (let ((start (tuatara.bench::monotonic-seconds)))
+                   minimize (let ((start (monotonic-seconds)))
                               (dotimes (i 2000) (funcall function))
-                              (- (tuatara.bench::monotonic-seconds) start)))))
+                              (- (monotonic-seconds) start)))))
       (let ((fit (fastest (lambda () (tuatara.command::fit-to-columns row 4010))))
             (count (fastest (lambda () (tuatara.display:string-columns row)))))
         (true (< fit (* 3/2 count)) "fitting took ~,1f µs, counting ~,1f µs" (* 500 fit) (* 500 count))))))
@@ -1554,10 +1554,10 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
              (loop repeat 3
                    minimize (progn
                               (sb-ext:gc :full t)
-                              (let ((start (tuatara.bench::bytes-consed)))
+                              (let ((start (bytes-consed)))
                                 (run-keys (append before (loop repeat times append keys)) :text text :width 100
                                                                                            :height height)
-                                (- (tuatara.bench::bytes-consed) start))))))
+                                (- (bytes-consed) start))))))
       (/ (- (octets 120) (octets 40)) (* 80.0 (length keys))))))
 
 (define-test (display garbage-of-a-key-within-budget)
@@ -1658,11 +1658,11 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
   ;; folds that all overlap are merged into one range with work growing with their number, not its square
   (flet ((consed (count)
            (let ((ranges (loop for i below count collect (list i (+ i 10) (list i))))
-                 (start (sb-ext:get-bytes-consed)))
+                 (start (bytes-consed)))
              (multiple-value-bind (out members) (tuatara.display::merge-fold-ranges ranges)
                (is = 1 (length out))
                (is = count (length (svref members 0))))
-             (- (sb-ext:get-bytes-consed) start))))
+             (- (bytes-consed) start))))
     (consed 100)
     (let ((small (consed 400)) (large (consed 3200)))
       (true (< large (* 20 small)) "~d octets for 400, ~d for 3200" small large))))

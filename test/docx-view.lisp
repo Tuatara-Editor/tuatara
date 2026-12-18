@@ -70,9 +70,9 @@ and long.xml deflated (fixed and dynamic codes), stored.bin stored."
          (text (make-array size :element-type '(unsigned-byte 8) :initial-element 65))
          (packed (stored-deflate-data text)))
     (is equalp text (tuatara.defaults::inflate packed :size size))
-    (let ((before (sb-ext:get-bytes-consed)))
+    (let ((before (bytes-consed)))
       (tuatara.defaults::inflate packed :size size)
-      (let ((made (- (sb-ext:get-bytes-consed) before)))
+      (let ((made (- (bytes-consed) before)))
         (true (< made (* 3/2 size)) "~:d octets made for ~:d" made size)))))
 
 (define-test (docx-view xml-read)
@@ -832,9 +832,9 @@ macros besides."
       (fail (tuatara.text:xml-parse (nested 21))))
     ;; a tag whose name runs on past the end asked about is not read on there
     (let* ((xml (concatenate 'string "<w:p>x</w:p><w:p" (make-string (* 8 1024 1024) :initial-element #\p)))
-           (before (sb-ext:get-bytes-consed))
+           (before (bytes-consed))
            (found (mapcar #'first (tuatara.text:xml-top-elements xml 0 16)))
-           (made (- (sb-ext:get-bytes-consed) before)))
+           (made (- (bytes-consed) before)))
       (is equal '("w:p") found)
       (true (< made (* 1024 1024)) "~:d octets made" made))
     (let ((tuatara.text:*xml-most-elements* 10))
@@ -1014,9 +1014,9 @@ macros besides."
 (define-test (docx-view zip-pieced-entries-share-their-room)
   (let ((entries (loop for i below 32
                        collect (list (format nil "~d.txt" i) (lambda (put) (funcall put "small")) :method :stored)))
-        (before (sb-ext:get-bytes-consed)))
+        (before (bytes-consed)))
     (tuatara.io:zip-write entries (lambda (octets) (declare (ignore octets))))
-    (let ((made (- (sb-ext:get-bytes-consed) before)))
+    (let ((made (- (bytes-consed) before)))
       (true (< made (* 4 1024 1024)) "~:d octets made" made))))
 
 ;; an entry given in pieces has no zip64 field, which some programs refuse, and sizes of 4 octets after it

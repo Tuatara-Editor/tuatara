@@ -85,10 +85,10 @@
            (true (tuatara.runtime:wait-until (lambda () (= (car begun) 50)) 10))
            (mapc #'tuatara.runtime:forget-job jobs)
            (tuatara.runtime::end-forgotten-jobs)
-           (let ((before (sb-ext:get-bytes-consed)))
+           (let ((before (bytes-consed)))
              ;; the count is taken a region at a time: far below the 32 MB two lists a call would make
              (dotimes (i 20000) (tuatara.runtime::end-forgotten-jobs))
-             (true (< (- (sb-ext:get-bytes-consed) before) (* 8 1024 1024)))))
+             (true (< (- (bytes-consed) before) (* 8 1024 1024)))))
       (sb-thread:signal-semaphore go-on 50)
       (dolist (job jobs) (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil))
       (tuatara.runtime::end-forgotten-jobs))))

@@ -1386,7 +1386,8 @@ emoji after a joiner (U+200D), or the second regional indicator of a flag,
 REGIONAL being how many run up to BEFORE, BEFORE among them. A control
 character, a line's end and a raw byte join nothing. Complexity: O(1)."
   (declare (type fixnum before after regional))
-  (if (and (< before #x300) (< after #x300))
+  (if (or (and (< before #x300) (< after #x300))
+          (raw-byte-code-p before) (raw-byte-code-p after))
       nil
       (let ((b (sb-unicode:grapheme-break-class (code-char before)))
             (a (sb-unicode:grapheme-break-class (code-char after))))

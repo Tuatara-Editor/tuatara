@@ -85,9 +85,9 @@ the frontend and the editor."
                           (loop repeat (* megabytes 1024 1024 1/16) do (write-line "a,b,c,d,e,f,g,h" out))))))
              (tuatara.defaults::conflict-find-all rope)
              (loop repeat 5
-                   minimize (let ((before (sb-ext:get-bytes-consed)))
+                   minimize (let ((before (bytes-consed)))
                               (tuatara.defaults::conflict-find-all rope)
-                              (- (sb-ext:get-bytes-consed) before))))))
+                              (- (bytes-consed) before))))))
     (let ((small (consed 1)) (large (consed 9)))
       (true (< (/ (- large small) 8) 1024) "~:d octets for each megabyte more" (round (- large small) 8)))))
 
@@ -251,9 +251,9 @@ the frontend and the editor."
                                  (tuatara.defaults::conflict-watch buffer)
                                  (assert (= count (length (tuatara.defaults::conflict-list buffer)))))
                                (loop repeat 5
-                                     minimize (let ((before (sb-ext:get-bytes-consed)))
+                                     minimize (let ((before (bytes-consed)))
                                                 (loop repeat 1000 do (tuatara.buffer:buffer-replace buffer at at "x"))
-                                                (round (- (sb-ext:get-bytes-consed) before) 1000))))
+                                                (round (- (bytes-consed) before) 1000))))
                           (tuatara.buffer:kill-buffer buffer)))))
                (- (consed t) (consed nil))))))
     (let ((few (following 500)) (many (following 4000)))

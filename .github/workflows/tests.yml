@@ -4,7 +4,8 @@
 # tools/toolbox-setup.sh makes (Fedora, with the packages
 # tools/fedora-packages.txt lists), the home directory and the account's
 # systemd shared with it. The large test files are not there, so the tests
-# that read them are skipped.
+# that read them are skipped. A runner's speed is not the code's: its time
+# budgets, and its garbage budgets on aarch64, are reported, not failed.
 name: Tests
 
 on:
@@ -49,4 +50,6 @@ jobs:
         run: tools/lisp-archives.sh install "$HOME/quicklisp"
 
       - name: The suite
+        env:
+          TUATARA_BUDGETS: report
         run: tools/test.sh

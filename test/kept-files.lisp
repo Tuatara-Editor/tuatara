@@ -577,9 +577,9 @@ those left out written empty, then a field of its own."
                (tuatara.defaults::state-list-put list (loop for i below n collect (list (format nil "b~d" i) "/p" i "" () nil)))
                (tuatara.defaults::finish-state-writes)
                (tuatara.defaults::state-list-entries list)
-               (let ((before (sb-ext:get-bytes-consed)))
+               (let ((before (bytes-consed)))
                  (dotimes (i 100) (tuatara.defaults::state-list-past-limit list 1))
-                 (/ (- (sb-ext:get-bytes-consed) before) 100))))))
+                 (/ (- (bytes-consed) before) 100))))))
     (let ((few (octets-a-count 1000)) (many (octets-a-count 20000)))
       (true (< (- many few) 1024) "~,1f octets a count of 20000, ~,1f of 1000" many few))))
 

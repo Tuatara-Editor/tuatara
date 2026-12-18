@@ -722,9 +722,9 @@ was put in force. With HELD, a key waits to be handled while another is queued n
                (tuatara:face-attribute (tuatara:colour-face :fg 1) :fg))
            ;; asked for again once made: no garbage, counted once the other threads are quiet
            (tuatara.bench::wait-for-others-quiet)
-           (let ((before (tuatara.bench::bytes-consed)))
+           (let ((before (bytes-consed)))
              (loop repeat 100000 do (tuatara:colour-face :fg "#123456"))
-             (let ((made (- (tuatara.bench::bytes-consed) before)))
+             (let ((made (- (bytes-consed) before)))
                (true (< made 4096) "~:d octets for 100,000 calls" made))))
       (tuatara.display:apply-theme theme))))
 

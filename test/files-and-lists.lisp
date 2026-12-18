@@ -503,11 +503,11 @@ which gives the directory, or :FAILED when it is refused."
           (true (tuatara.defaults::path-question-entry-p "rest" "/x/"))
           (false (tuatara.defaults::path-question-entry-p "res" "/x/"))
           (is = 0 (loop repeat 3
-                        minimize (let ((before (sb-ext:get-bytes-consed)))
+                        minimize (let ((before (bytes-consed)))
                                    (dotimes (i 1000)
                                      (tuatara.defaults::branch-point "report" candidates
                                                                      :key #'tuatara.command:candidate-string))
-                                   (- (sb-ext:get-bytes-consed) before)))))))))
+                                   (- (bytes-consed) before)))))))))
 
 (define-test (files-and-lists archive-paths-outermost)
   ;; of the paths packed, one within a directory also given goes with the directory, one given twice once, in

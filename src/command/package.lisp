@@ -3,7 +3,7 @@
 
 (defpackage #:tuatara.command
   (:use #:cl #:alexandria)
-  (:import-from #:tuatara.runtime #:define-record #:refuse #:define-setting #:quit #:quit-words)
+  (:import-from #:tuatara.runtime #:define-record #:refuse #:define-setting #:quit #:quit-words #:publish)
   (:import-from #:tuatara-user #:*use-system-clipboard* #:*cursor-shape* #:*cursor-colour* #:message #:current-buffer
                 #:*split-cursor-shape* #:*split-cursor-colour*
                 #:*messages-kept* #:*mode-line-name-limit* #:*gui-title* #:place-buffers #:*split-height-threshold*

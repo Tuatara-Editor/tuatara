@@ -1216,12 +1216,12 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
   ;; (4 octets a character); 9 octets a character when it was read a character at a time
   (let* ((size (* 8 1024 1024))
          (consed (loop repeat 3
-                       minimize (let ((before (sb-ext:get-bytes-consed)))
+                       minimize (let ((before (bytes-consed)))
                                   (let ((text (tuatara.io:program-output (list (tuatara.io:find-program "head") "-c"
                                                                                (princ-to-string size) "/dev/zero")
                                                                          :seconds 30)))
                                     (is = size (length text)))
-                                  (- (sb-ext:get-bytes-consed) before)))))
+                                  (- (bytes-consed) before)))))
     (true (< (- consed (* 4 size)) (* 3 size)) "~,1f octets made for each octet of output" (/ consed size))))
 
 (define-test (sandbox command-words)

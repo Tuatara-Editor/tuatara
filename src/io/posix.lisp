@@ -1285,8 +1285,10 @@ a pipe already full is awake enough. Nothing is made on the heap."
   nil)
 
 (defun drain-wake-pipe (pipe)
-  "Empty PIPE (MAKE-WAKE-PIPE) of the wakes written to it."
+  "Empty PIPE (MAKE-WAKE-PIPE) of the wakes written to it. Nothing is made on
+the heap."
   (let ((octets (make-array 64 :element-type '(unsigned-byte 8))))
+    (declare (dynamic-extent octets))
     (with-octets-sap (sap octets)
       (loop while (plusp (%read (car pipe) sap 64)))))
   nil)

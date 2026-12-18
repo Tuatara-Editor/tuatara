@@ -433,21 +433,18 @@ never the list itself."
   (list-acted-on list))
 
 (define-command buffer-wheel-toggle (:cursors :once)
-  "Put the marked buffers (>) on the buffer wheel (\\[buffer-wheel-next]), or with
-none marked the buffer on the current line; any of them already on it are taken
-off instead when every one of them is. The W column of the list shows the
-place of each on the wheel."
-  (act-on-list (current-buffer)
-               (lambda (list targets)
-                 (let ((off (every (lambda (b) (member b (buffer-wheel))) targets)))
-                   (setf (buffer-wheel)
-                         (if off
-                             (remove-if (lambda (b) (member b targets)) (buffer-wheel))
-                             (append (buffer-wheel) (remove-if (lambda (b) (member b (buffer-wheel))) targets))))
-                   (buffers-render list :keep)
-                   (message "~[~;1 buffer~:;~:*~d buffers~] ~:[put on~;taken off~] the buffer wheel"
-                            (length targets) off)))
-               "buffer"))
+  "Put this buffer on the buffer wheel (\\[buffer-wheel-next]), or take it off
+when it is on it already. In the buffer list, the marked buffers (>), or with
+none marked the buffer on the current line: taken off when every one of them
+is on the wheel, else put on. The W column of the list shows the place of
+each on the wheel."
+  (let ((targets (wheel-targets)))
+    (when targets
+      (if (every (lambda (b) (member b (buffer-wheel))) targets)
+          (wheel-take-off targets)
+          (wheel-put-on targets))
+      (when (typep (buffer-major-mode (current-buffer)) 'buffers-mode)
+        (buffers-render (current-buffer) :keep)))))
 
 (define-command buffers-save (:cursors :once)
   "Save the marked buffers (>) that have a file, or with none marked the
@@ -560,10 +557,8 @@ each has."
   (entry-list-keys 'buffers-mode "the buffer list (\\[buffer-manager])")
   (define-keys *buffers-keymap* '(("s" buffers-save) ("w" buffer-wheel-toggle) ("C-c K" buffers-keep-client)))
   (define-keys *global-keymap* '(("C-x C-b" buffer-manager) ("C-x p k" kill-project-buffers)
-                                 ("C-x B" buffer-wheel-next) ("C-x C a" buffer-wheel-add)
-                                 ("C-x C d" buffer-wheel-remove)))
+                                 ("C-x B" buffer-wheel-next) ("C-x C" buffer-wheel-toggle)))
   (define-repeat-keys '(("B" buffer-wheel-next)))
   (pushnew 'buffer-wheels-forget tuatara.buffer:*kill-buffer-functions*))
 
-(commands-for-mode 'buffers-mode "the buffer list (\\[buffer-manager])" 'buffers-save 'buffer-wheel-toggle
-                   'buffers-keep-client)
+(commands-for-mode 'buffers-mode "the buffer list (\\[buffer-manager])" 'buffers-save 'buffers-keep-client)

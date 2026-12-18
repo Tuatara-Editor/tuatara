@@ -303,11 +303,13 @@ unset, each in it set to its value there."
   (let* ((path (format nil "~a/~a"
                        (string-right-trim "/" (first *real-home-names*)) (make-string 300 :initial-element #\q)))
          (before *real-home-reached*)
-         (outcome (handler-case (sb-posix:stat path) (sb-posix:syscall-error (condition) condition)))
+         ;; opened, not looked at: what is in the home may be looked at on the way to a place the tests may reach
+         (outcome (handler-case (sb-posix:open path sb-posix:o-rdonly) (sb-posix:syscall-error (condition) condition)))
          (reached (ldiff *real-home-reached* before)))
     (sb-thread:with-mutex (*real-home-lock*)
       (setf *real-home-reached* (set-difference *real-home-reached* reached)))
-    (is = 1 (length reached))
+    (is = 1 (length reached) "~a not fenced: the homes are ~s, the places allowed in them ~s"
+        path *real-home-names* *real-home-allowed*)
     (is eql sb-posix:eacces (sb-posix:syscall-errno outcome))))
 
 (define-test (tools fences-say-quicklisp-is-missing)
@@ -454,3 +456,23 @@ unset, each in it set to its value there."
     (true own)
     (true (search "parachute" (namestring (sb-introspect:definition-source-pathname
                                           (sb-introspect:find-definition-source own)))))))
+
+(define-test (tools budgets-reported-only-where-asked)
+  ;; with TUATARA_BUDGETS=report a check failed after its test measured time is shown as skipped; one after
+  ;; it measured garbage too fails on x86-64; nothing is softened unless asked
+  (true tuatara.bench::*measured* "each test notes what it measures")
+  (is equal '() (car tuatara.bench::*measured*))
+  (flet ((status (reported measured)
+           (let ((tuatara.bench::*budgets-reported-only* reported)
+                 (tuatara.bench::*measured* (list measured))
+                 (check (let ((parachute::*parent* nil) (parachute::*context* nil))
+                          (make-instance 'parachute:comparison-result :expression '(over budget)
+                                                                      :body (lambda () nil) :expected t
+                                                                      :comparison 'eq))))
+             (let ((parachute::*parent* nil) (parachute::*context* nil))
+               (parachute:eval-in-context (make-instance 'parachute:quiet :expression 'budgets) check))
+             (parachute:status check))))
+    (is eq :skipped (status t '(:time)))
+    (is eq :failed (status nil '(:time)))
+    (is eq :failed (status t '()))
+    (is eq (if (member :x86-64 *features*) :failed :skipped) (status t '(:time :garbage)))))

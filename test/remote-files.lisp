@@ -17,7 +17,8 @@ ends that connection and fails the work in hand, and nothing a server says is ru
 (defun sftp-server-program ()
   "OpenSSH's sftp-server, here or on the machine the toolbox runs on; NIL when neither has it."
   (find-if (lambda (path) (probe-file path))
-           '("/usr/libexec/openssh/sftp-server" "/usr/lib/openssh/sftp-server" "/run/host/usr/libexec/openssh/sftp-server")))
+           '("/usr/libexec/openssh/sftp-server" "/usr/lib/openssh/sftp-server"
+             "/run/host/usr/libexec/openssh/sftp-server" "/run/host/usr/lib/openssh/sftp-server")))
 
 (defmacro with-stand-in-sftp ((dir log &key answers machine before) &body body)
   "Run BODY with DIR bound to a new test directory, the files \"there\", and

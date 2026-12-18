@@ -66,7 +66,10 @@ makes one when none is kept; KEEP-P, a function of one, says whether one given
 back is worth keeping."
   (make nil :type function :documentation "The function of none making one of SPARES when none is kept.")
   (keep-p nil :type function :documentation "The function saying whether one given back to SPARES is kept.")
-  (items '() :documentation "The ones SPARES keeps.")
+  (items (make-array 4 :adjustable t :fill-pointer 0)
+   :type (and vector (not simple-array))
+   :documentation "The ones SPARES keeps, in a vector that grows only when more are given back than
+it ever held, so that taking and giving back make nothing.")
   (lock (sb-thread:make-mutex :name "tuatara spares") :documentation "The lock guarding SPARES's items."))
 
 (setf (documentation 'make-spares 'function) "Return SPARES that makes each with MAKE and keeps
@@ -74,13 +77,15 @@ those KEEP-P is true of.")
 
 (defun take-spare (spares)
   "One of SPARES, kept or newly made."
-  (or (sb-thread:with-mutex ((spares-lock spares)) (pop (spares-items spares)))
+  (or (sb-thread:with-mutex ((spares-lock spares))
+        (let ((items (spares-items spares)))
+          (and (plusp (fill-pointer items)) (vector-pop items))))
       (funcall (spares-make spares))))
 
 (defun give-back-spare (spares item)
   "Keep ITEM in SPARES to be used again, when it is worth keeping."
   (when (funcall (spares-keep-p spares) item)
-    (sb-thread:with-mutex ((spares-lock spares)) (push item (spares-items spares))))
+    (sb-thread:with-mutex ((spares-lock spares)) (vector-push-extend item (spares-items spares))))
   nil)
 
 (defmacro with-spare ((var spares) &body body)

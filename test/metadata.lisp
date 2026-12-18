@@ -217,17 +217,17 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
                          (png-chunk "IHDR" (octets-of (be-octets 1 4) (be-octets 1 4) 8 6 0 0 0))
                          (png-chunk "tEXt" (octets-of "Comment" 0 (make-array (* 4 1024 1024) :initial-element 65)))
                          (png-chunk "IEND" #())))
-         (before (sb-ext:get-bytes-consed))
+         (before (bytes-consed))
          (note (format nil "~{~a~}" (tuatara:octets-metadata png :png))))
-    (true (< (- (sb-ext:get-bytes-consed) before) (* 4 1024 1024)) "~:d octets made"
-          (- (sb-ext:get-bytes-consed) before))
+    (true (< (- (bytes-consed) before) (* 4 1024 1024)) "~:d octets made"
+          (- (bytes-consed) before))
     (note-has note "- Comment :: AAAA"))
   (let* ((xmp (octets-of #xFF #xD8 "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
                          (make-array (* 5 1024 1024) :initial-element 32) "</x:xmpmeta>"))
-         (before (sb-ext:get-bytes-consed))
+         (before (bytes-consed))
          (note (format nil "~{~a~}" (tuatara:octets-metadata xmp :jpeg))))
-    (true (< (- (sb-ext:get-bytes-consed) before) (* 4 1024 1024)) "~:d octets made"
-          (- (sb-ext:get-bytes-consed) before))
+    (true (< (- (bytes-consed) before) (* 4 1024 1024)) "~:d octets made"
+          (- (bytes-consed) before))
     (note-has note "- Not read :: ")
     (note-has note "(*metadata-xmp-most*)"))
   (let ((png (octets-of #x89 "PNG" 13 10 26 10
@@ -242,9 +242,9 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
          (png (apply #'octets-of #x89 "PNG" 13 10 26 10
                      (png-chunk "IHDR" (octets-of (be-octets 1 4) (be-octets 1 4) 8 6 0 0 0))
                      (append (loop repeat 3000 collect text) (list (png-chunk "IEND" #())))))
-         (before (sb-ext:get-bytes-consed))
+         (before (bytes-consed))
          (note (format nil "~{~a~}" (tuatara:octets-metadata png :png)))
-         (made (- (sb-ext:get-bytes-consed) before)))
+         (made (- (bytes-consed) before)))
     (true (< made (* 64 1024 1024)) "~:d octets made" made)
     (true (< (length note) (* 1200 1024)) "a note of ~:d characters" (length note))
     (note-has note "- Not read :: 1,000 texts more")))
@@ -1148,7 +1148,11 @@ OPERANDS FROM END), and how many it counted, as two values."
       (let ((shown (tuatara.buffer:find-buffer "*Metadata: kea.jpg*")))
         (true shown)
         (when shown
-          (note-has (tuatara.buffer:buffer-string shown) "- Accessed :: 2000-01-01")
+          ;; the day in the zone the test runs in
+          (note-has (tuatara.buffer:buffer-string shown)
+                    (multiple-value-bind (s m h day month year) (decode-universal-time (+ 946681200 2208988800))
+                      (declare (ignore s m h))
+                      (format nil "- Accessed :: ~d-~2,'0d-~2,'0d" year month day)))
           (note-has (tuatara.buffer:buffer-string shown) "- Make :: Kea Cameras")
           (true (tuatara.buffer:buffer-local shown :read-only))
           (tuatara.buffer:kill-buffer shown)))

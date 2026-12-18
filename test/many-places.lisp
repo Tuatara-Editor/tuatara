@@ -212,15 +212,16 @@ nothing drawn."
                   b (coerce (loop for k below places collect (tuatara.text:make-edit (incf at 1) at x))
                             'simple-vector)))))
         (key)
-        (let ((before (sb-ext:get-bytes-consed)))
+        (let ((before (bytes-consed)))
           (dotimes (i keys) (key))
-          (setf made (- (sb-ext:get-bytes-consed) before)))))
+          (setf made (- (bytes-consed) before)))))
     (/ made keys 1.0)))
 
 (define-test (many-places typing-makes-little-a-place)
   ;; what a key typed at many places makes for one more place, nothing drawn: its edit, of five slots in
   ;; 48 octets, and its share of the change kept and the text made, about 106 octets (122 when an edit
   ;; took 64)
+  (measures :garbage)
   (is = 48 (sb-ext:primitive-object-size (tuatara.text:make-edit 0 0 (tuatara.text:string-octets "x"))))
   (let* ((few (octets-made-typing 1000 40))
          (many (octets-made-typing 2000 40))

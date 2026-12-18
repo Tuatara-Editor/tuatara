@@ -179,9 +179,9 @@
   (is = 8 (tuatara.display::hex-offset-digits 0))
   (is = 8 (tuatara.display::hex-offset-digits #xffffffff))
   (is = 9 (tuatara.display::hex-offset-digits #x100000000))
-  (let ((before (sb-ext:get-bytes-consed)))
+  (let ((before (bytes-consed)))
     (loop for total from 0 below 1000 do (tuatara.display::hex-offset-digits total))
-    (let ((made (- (sb-ext:get-bytes-consed) before)))
+    (let ((made (- (bytes-consed) before)))
       (is = 0 made))))
 
 (define-test (hex-and-sums octets-shown-in-hex)

@@ -661,9 +661,9 @@ in, each event naming the frame that display names."
   (let ((watch (tuatara.runtime::make-settings-watch)))
     (tuatara.runtime::settings-moved-p watch)
     (flet ((garbage (count)
-             (let ((before (sb-ext:get-bytes-consed)))
+             (let ((before (bytes-consed)))
                (dotimes (i count) (tuatara.runtime::settings-moved-p watch))
-               (- (sb-ext:get-bytes-consed) before))))
+               (- (bytes-consed) before))))
       (garbage 100)
       ;; the count is every thread's: another's garbage can only raise it, so the least of a few rounds
       (let ((per-look (loop repeat 5
@@ -680,9 +680,9 @@ second frame waiting its turn on it."
       (sb-int:encapsulate name 'ticks-garbage
                           (lambda (function &rest arguments)
                             (if counting
-                                (let ((before (tuatara.bench::bytes-consed)))
+                                (let ((before (bytes-consed)))
                                   (multiple-value-prog1 (apply function arguments)
-                                    (incf octets (- (tuatara.bench::bytes-consed) before))))
+                                    (incf octets (- (bytes-consed) before))))
                                 (apply function arguments)))))
     (unwind-protect
          (run-keys (list (if hidden "C-x 5 2 C-x 5 o i" "i")

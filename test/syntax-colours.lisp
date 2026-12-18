@@ -678,7 +678,7 @@ and its syntax, as two values."
   ;; indenting code whose rules' matches are not all found in the time the
   ;; editor's thread gives them is refused, with nothing changed: no line set
   ;; to column 0 for want of the matches
-  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 3000) 'python)
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (deep-python-text 30000) 'python)
     (unwind-protect
          (let* ((tuatara.syntax::*quick-matches-time* 0.001)
                 (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p
@@ -1696,9 +1696,9 @@ colours of texts in other languages: FUNCTION's value and the count."
     (flet ((consed (function)
              (funcall function)
              (loop repeat 3
-                   minimize (let ((before (tuatara.bench::bytes-consed)))
+                   minimize (let ((before (bytes-consed)))
                               (funcall function)
-                              (- (tuatara.bench::bytes-consed) before)))))
+                              (- (bytes-consed) before)))))
       (unwind-protect
            (let ((syntax (tuatara.syntax:attach-syntax buffer grammar))
                  (tuatara.syntax:*syntax-wait* 30))
@@ -1945,10 +1945,10 @@ colours of texts in other languages: FUNCTION's value and the count."
          (sum 0))
     (declare (type fixnum sum))
     (is = (ldb (byte 62 0) (tuatara.text:rope-hash rope 690 710)) (tuatara.syntax::name-hash rope 690 710))
-    (let ((before (sb-ext:get-bytes-consed)))
+    (let ((before (bytes-consed)))
       (dotimes (i count)
         (setf sum (logxor sum (ldb (byte 62 0) (tuatara.text:rope-hash rope 690 (+ 700 (mod i 300)))))))
-      (let ((made (- (sb-ext:get-bytes-consed) before)))
+      (let ((made (- (bytes-consed) before)))
         (true (< made 4096) "~d octets made for ~d hashes" made count)))))
 
 (define-test (syntax text-in-another-language-parsed-in-the-background)

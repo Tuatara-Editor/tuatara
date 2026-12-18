@@ -1220,9 +1220,9 @@ be shown 4 columns by 2 rows, then prints ready and waits."
                           (loop repeat 3
                                 minimize (progn
                                            (unless (eq rows :none) (type-one))
-                                           (let ((before (tuatara.bench::bytes-consed)))
+                                           (let ((before (bytes-consed)))
                                              (tuatara.terminal-emulator::terminal-refresh buffer e :all (eq rows :all))
-                                             (- (tuatara.bench::bytes-consed) before))))))
+                                             (- (bytes-consed) before))))))
                  (is equal '(50 50) (typed t))
                  (loop repeat 3
                        do (destructuring-bind (read made) (typed nil)

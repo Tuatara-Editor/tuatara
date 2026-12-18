@@ -223,9 +223,9 @@ second value."
                (sb-int:encapsulate name 'garbage-per-key
                                    (lambda (function &rest arguments)
                                      (if counting
-                                         (let ((before (tuatara.bench::bytes-consed)))
+                                         (let ((before (bytes-consed)))
                                            (multiple-value-prog1 (apply function arguments)
-                                             (incf octets (* sign (- (tuatara.bench::bytes-consed) before)))))
+                                             (incf octets (* sign (- (bytes-consed) before)))))
                                          (apply function arguments)))))))
       (count-octets measured 1)
       (count-octets less -1))
@@ -1669,13 +1669,13 @@ in every thread."
                                      (values -1 0))))
                               (tuatara.frontend.tui::%nodelay (lambda (window on) (declare (ignore window on)) 0)))
       (loop repeat 5
-            do (let ((before (tuatara.bench::bytes-consed)))
+            do (let ((before (bytes-consed)))
                  (loop repeat runs
                        do (setf *read-script* (or sequence "") *read-at* 0)
                           (if sequence
                               (tuatara.frontend.tui::wide-char-event f nil 0 27)
                               (tuatara.frontend.tui::wide-char-event f nil 0 120)))
-                 (let ((made (floor (- (tuatara.bench::bytes-consed) before) runs)))
+                 (let ((made (floor (- (bytes-consed) before) runs)))
                    (setf least (if least (min least made) made))))))
     least))
 

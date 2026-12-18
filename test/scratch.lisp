@@ -723,9 +723,9 @@ does not take: longer than the editor waits for an evaluation it stopped to end.
   (let ((big (make-string 20000000 :initial-element #\a)))
     (dolist (show (list #'tuatara.defaults::format-values
                         (lambda (values) (tuatara.defaults::lisp-completion-value-preview (first values)))))
-      (let ((before (sb-ext:get-bytes-consed)))
+      (let ((before (bytes-consed)))
         (true (search "aaa" (funcall show (list (vector big)))))
-        (true (< (- (sb-ext:get-bytes-consed) before) 4000000) "~:d octets" (- (sb-ext:get-bytes-consed) before))))))
+        (true (< (- (bytes-consed) before) 4000000) "~:d octets" (- (bytes-consed) before))))))
 
 (define-test (scratch too-long-let-go-once)
   ;; a text too long to keep lets the kept one go once, not at every pause: the list's file is not written

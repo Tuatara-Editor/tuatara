@@ -1044,9 +1044,9 @@ read and let go of."
                  (sb-int:encapsulate name 'remote-garbage
                                      (lambda (function frontend &rest arguments)
                                        (if (and counting (typep frontend 'tuatara.frontend:remote-frontend))
-                                           (let ((before (sb-ext:get-bytes-consed)))
+                                           (let ((before (bytes-consed)))
                                              (multiple-value-prog1 (apply function frontend arguments)
-                                               (incf octets (* sign (- (sb-ext:get-bytes-consed) before)))))
+                                               (incf octets (* sign (- (bytes-consed) before)))))
                                            (apply function frontend arguments))))))
       (unwind-protect
            (let ((tuatara.command::*frame-at-least-every* 0))
@@ -1429,9 +1429,9 @@ what it sets is undone after."
     (setf (tuatara.frontend::remote-settings-sent remote) (tuatara.frontend::settings-now))
     (flet ((garbage (count)
              (sb-ext:gc :full t)
-             (let ((before (sb-ext:get-bytes-consed)))
+             (let ((before (bytes-consed)))
                (dotimes (i count) (tuatara.frontend:frontend-settings-changed remote))
-               (- (sb-ext:get-bytes-consed) before))))
+               (- (bytes-consed) before))))
       (garbage 100)
       ;; the count is every thread's: another's garbage can only raise it, so the least of a few rounds
       (let ((per-look (loop repeat 5

@@ -62,9 +62,9 @@ a keyword, with where it stood: (NAME . POSITION)."
   (let ((buffer (tuatara.buffer:make-buffer "definitions" :text (format nil "~{(d~a)~%~}" (loop for i below 50 collect i)))))
     (unwind-protect
          (let* ((end (tuatara.buffer:buffer-size buffer))
-                (before (sb-ext:get-bytes-consed)))
+                (before (bytes-consed)))
            (dotimes (i 40) (tuatara.defaults::bracket-definition-start buffer end 3))
-           (let ((made (- (sb-ext:get-bytes-consed) before)))
+           (let ((made (- (bytes-consed) before)))
              (true (< made (* 40 65536)) "~:d octets made by 40 calls" made)))
       (tuatara.buffer:kill-buffer buffer))))
 
@@ -748,11 +748,11 @@ struct S {
     (with-test-buffer (b "*latex-long*" :text (format nil "\\begin{document}~%~a\\begin{itemize}~%~%" filler))
       (let ((size (tuatara.buffer:buffer-size b)))
         (is equal (list "itemize" (- size 17)) (multiple-value-list (tuatara.defaults::latex-open-environment b size)))
-        (let ((before (sb-ext:get-bytes-consed)))
+        (let ((before (bytes-consed)))
           (tuatara.buffer:buffer-insert b size "x")
           (dotimes (i 5)
             (tuatara.defaults::latex-open-environment b (tuatara.buffer:buffer-size b)))
-          (true (< (- (sb-ext:get-bytes-consed) before) (* 4 1024 1024)))))))
+          (true (< (- (bytes-consed) before) (* 4 1024 1024)))))))
   (with-test-buffer (b "*latex-verbatims*"
                        :text (with-output-to-string (s) (dotimes (i 8000) (format s "\\begin{verbatim}~%"))))
     (let ((start (get-internal-real-time)))

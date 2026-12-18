@@ -195,9 +195,9 @@ editor running in the background, or none, has the one wheel of the editor."
   "Show the next buffer on your wheel after this one, in the order they were
 put on it, going round to the first after the last. From a buffer that is not
 on the wheel, show the first. Right after it, \\`B' alone goes on to the next.
-\\[buffer-wheel-add] puts the buffer on the wheel and \\[buffer-wheel-remove]
-takes it off; in the buffer list, \\<buffers-mode>\\[buffer-wheel-toggle] does
-so for the buffer on the line."
+\\[buffer-wheel-toggle] puts the buffer on the wheel, or takes it off when it is
+on it; in the buffer list, it does so for the marked buffers or the one on the
+line, as \\<buffers-mode>\\[buffer-wheel-toggle] does there."
   (let* ((wheel (buffer-wheel))
          (here (position (current-buffer) wheel)))
     (if (null wheel)
@@ -210,16 +210,17 @@ act on in BUFFER, of major mode MODE: BUFFER itself, or in a list of buffers
 those it points at.")
   (:method (mode buffer) (declare (ignore mode)) (list buffer)))
 
-(define-command buffer-wheel-add (:cursors :once)
-  "Put this buffer on the wheel, after the ones already on it, so that
-\\[buffer-wheel-next] reaches it; in the buffer list, the marked buffers, or
-with none marked the buffer on the current line. Each client of an editor
-running in the background has a wheel of its own. A buffer that a session can
-keep (*KEEP-SESSION*) is on the wheel again when the session is opened again."
-  (let* ((targets (mode-wheel-buffers (buffer-major-mode (current-buffer)) (current-buffer)))
-         (new (remove-if (lambda (b) (member b (buffer-wheel))) targets)))
-    (cond ((null targets) (message "No buffer on this line"))
-          ((null new)
+(defun wheel-targets ()
+  "The buffers the wheel commands act on here (MODE-WHEEL-BUFFERS), or NIL
+after saying there is none."
+  (or (mode-wheel-buffers (buffer-major-mode (current-buffer)) (current-buffer))
+      (progn (message "No buffer on this line") nil)))
+
+(defun wheel-put-on (targets)
+  "Put TARGETS, buffers, on the wheel after those on it, leaving those on it
+already where they are, and say so."
+  (let ((new (remove-if (lambda (b) (member b (buffer-wheel))) targets)))
+    (cond ((null new)
            (message "~:[~*~a is~;~d buffers are~] on the buffer wheel already"
                     (rest targets) (length targets) (tuatara.buffer:buffer-name (first targets))))
           (t (setf (buffer-wheel) (append (buffer-wheel) new))
@@ -228,19 +229,31 @@ keep (*KEEP-SESSION*) is on the wheel again when the session is opened again."
                  (message "~a put on the buffer wheel, place ~d" (tuatara.buffer:buffer-name (first new))
                           (length (buffer-wheel))))))))
 
-(define-command buffer-wheel-remove (:cursors :once)
-  "Take this buffer off the wheel; in the buffer list, the marked buffers, or
-with none marked the buffer on the current line."
-  (let* ((targets (mode-wheel-buffers (buffer-major-mode (current-buffer)) (current-buffer)))
-         (on (remove-if-not (lambda (b) (member b (buffer-wheel))) targets)))
-    (cond ((null targets) (message "No buffer on this line"))
-          ((null on)
+(defun wheel-take-off (targets)
+  "Take those of TARGETS, buffers, that are on the wheel off it, and say so."
+  (let ((on (remove-if-not (lambda (b) (member b (buffer-wheel))) targets)))
+    (cond ((null on)
            (message "~:[~*~a is~;~d buffers are~] not on the buffer wheel"
                     (rest targets) (length targets) (tuatara.buffer:buffer-name (first targets))))
           (t (dolist (b on) (buffer-wheel-take-off b))
              (if (rest on)
                  (message "~d buffers taken off the buffer wheel" (length on))
                  (message "~a taken off the buffer wheel" (tuatara.buffer:buffer-name (first on))))))))
+
+(define-command buffer-wheel-add (:cursors :once)
+  "Put this buffer on the wheel, after the ones already on it, so that
+\\[buffer-wheel-next] reaches it; in the buffer list, the marked buffers, or
+with none marked the buffer on the current line. Each client of an editor
+running in the background has a wheel of its own. A buffer that a session can
+keep (*KEEP-SESSION*) is on the wheel again when the session is opened again."
+  (let ((targets (wheel-targets)))
+    (when targets (wheel-put-on targets))))
+
+(define-command buffer-wheel-remove (:cursors :once)
+  "Take this buffer off the wheel; in the buffer list, the marked buffers, or
+with none marked the buffer on the current line."
+  (let ((targets (wheel-targets)))
+    (when targets (wheel-take-off targets))))
 
 (defvar *kill-buffer-query-functions* '()
   "Functions of a buffer asked before it is killed; each returns true to go

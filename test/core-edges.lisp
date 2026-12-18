@@ -21,6 +21,15 @@ ended)."
       (unless ended (sb-thread:terminate-thread thread))
       (values result ended))))
 
+(defun processor-float-traps-p ()
+  "True when this processor can trap a floating-point overflow: the trap,
+once set, is there (many ARM processors have none)."
+  (let ((modes (sb-int:get-floating-point-modes)))
+    (unwind-protect
+         (progn (sb-int:set-floating-point-modes :traps '(:overflow))
+                (and (member :overflow (getf (sb-int:get-floating-point-modes) :traps)) t))
+      (apply #'sb-int:set-floating-point-modes modes))))
+
 (define-test (core-edges editor-runs-with-lisp-float-traps)
   ;; the editor has the float traps Lisp code is written for, whatever the thread that starts it masked (a
   ;; window's thread masks them all), and the starting thread has its own back after
@@ -35,17 +44,21 @@ ended)."
                                                           (lambda ()
                                                             (getf (sb-int:get-floating-point-modes) :traps)))))))
       (is eq nil (getf (sb-int:get-floating-point-modes) :traps)))
-    (is equal '(:divide-by-zero :invalid :overflow) (sort (copy-list inside) #'string<))
-    (is equal '(:divide-by-zero :invalid :overflow) (sort (copy-list made) #'string<))))
+    (if (processor-float-traps-p)
+        (progn (is equal '(:divide-by-zero :invalid :overflow) (sort (copy-list inside) #'string<))
+               (is equal '(:divide-by-zero :invalid :overflow) (sort (copy-list made) #'string<)))
+        (skip "This processor has no floating-point traps" (true inside) (true made)))))
 
 (define-test (core-edges float-error-named-by-what-overflowed)
   ;; a division by zero noted while the traps were masked, by a library say, does not name the overflow after
   (let ((zero (read-from-string "0d0")) (big (read-from-string "1d308")))
     (sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
       (is = sb-ext:double-float-positive-infinity (/ 1d0 zero))
-      (is eq 'floating-point-overflow
-          (tuatara.runtime:with-lisp-float-traps
-            (handler-case (* big 10d0) (arithmetic-error (e) (type-of e))))))))
+      (if (processor-float-traps-p)
+          (is eq 'floating-point-overflow
+              (tuatara.runtime:with-lisp-float-traps
+                (handler-case (* big 10d0) (arithmetic-error (e) (type-of e)))))
+          (skip "This processor has no floating-point traps" (true nil))))))
 
 (define-test (core-edges appending-through-a-link-refused)
   ;; a link where the file should be is refused as a file error, not a type error
@@ -562,9 +575,9 @@ ended)."
 three runs of CALLS calls."
   (funcall function)
   (loop repeat 3
-        minimize (let ((before (sb-ext:get-bytes-consed)))
+        minimize (let ((before (bytes-consed)))
                    (loop repeat calls do (funcall function))
-                   (floor (- (sb-ext:get-bytes-consed) before) calls))))
+                   (floor (- (bytes-consed) before) calls))))
 
 (define-test (core-edges screen-column-found-without-garbage)
   ;; going up or down a line finds the goal column on the screen making nothing
@@ -802,6 +815,11 @@ three runs of CALLS calls."
           (sb-posix:close out)))
       (true (>= calls 3) "~d" calls)
       (is = (* 33 1024 1024) (sb-posix:stat-size (sb-posix:stat to))))))
+
+(define-test (core-edges spares-taken-and-given-back-without-garbage)
+  ;; a kept buffer taken and given back, as each read of text does, makes nothing once it is kept
+  (let ((spares (tuatara.runtime:make-spares (lambda () (make-array 16 :element-type '(unsigned-byte 8))))))
+    (is = 0 (octets-per-call (lambda () (tuatara.runtime:with-spare (block spares) (aref block 0)))))))
 
 (define-test (core-edges names-and-wakes-without-garbage)
   ;; a random name draws its bits from the system, and waking a thread makes nothing
@@ -1277,11 +1295,11 @@ true when the helper answered in time."
          (octets (tuatara.io:zip-octets (list (cons "big.bin" big))))
          (entry (copy-list (first (tuatara.io:zip-entries octets)))))
     (setf (getf entry :size) 10)
-    (let* ((before (sb-ext:get-bytes-consed))
+    (let* ((before (bytes-consed))
            (refused (handler-case (progn (tuatara.io:zip-entry-octets octets entry) nil)
                       (tuatara.defaults::zip-error () t))))
       (true refused)
-      (let ((made (- (sb-ext:get-bytes-consed) before)))
+      (let ((made (- (bytes-consed) before)))
         (true (< made (* 8 1024 1024)) "~:d octets made" made))))
   (let ((said (handler-case (progn (tuatara.io:zip-octets (list (cons (make-string 70000 :initial-element #\a) "x")))
                                    nil)

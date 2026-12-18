@@ -229,8 +229,8 @@ stays so."
                      (frame-window frame) (tuatara.display:make-window buffer :width (max 1 width)
                                                                               :height (max 1 (- height 2)))))
              (keep-window-point (frame-window frame))
-             (setf (editor-frames editor) (append (editor-frames editor) (list frame))
-                   added t))
+             (publish (editor-frames editor) (append (editor-frames editor) (list frame)))
+             (setf added t))
         (when (and new (not added))
           (tuatara.runtime:ignoring-errors-reported ("stopping a frontend whose frame could not be opened")
             (tuatara.frontend:frontend-stop frontend)))))
@@ -329,8 +329,8 @@ frontend then names in its events in its place."
     (when (and (eq frame (editor-frame editor)) (not (frame-minibuffer-active frame)) (not *key-question*))
       (select-frame editor (first left)))
     (let ((heir (if (eq frame (editor-frame editor)) (first left) (editor-frame editor))))
-      (setf (editor-frames editor) left
-            (frame-deleted frame) t
+      (publish (editor-frames editor) left)
+      (setf (frame-deleted frame) t
             (frame-deferred heir) (append (frame-deferred heir)
                                           (remove-if-not #'functionp (shiftf (frame-deferred frame) '())))))
     (let* ((frontend (frame-frontend frame))

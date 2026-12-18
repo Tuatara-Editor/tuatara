@@ -286,6 +286,7 @@ as it is now, as a filter added or taken away has them."
   ;; the places of 2,000 runs (as many as there may be cursors) carried to the text now on the editor thread,
   ;; as a change reaching hidden lines has them: within a key's time after one edit, and growing by little more
   ;; than a run's mapping for each edit made since
+  (measures :time)
   (let* ((count 4001)
          (text (format nil "name,n~%~{r~d,x~%~}" (loop for i from 1 to count collect i)))
          (one 0) (many 0))

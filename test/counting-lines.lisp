@@ -1001,9 +1001,9 @@ how many times it was called, as two values."
     (sb-int:encapsulate 'tuatara.text:read-ahead 'garbage
                         (lambda (function &rest arguments)
                           (incf calls)
-                          (let ((before (sb-ext:get-bytes-consed)))
+                          (let ((before (bytes-consed)))
                             (multiple-value-prog1 (apply function arguments)
-                              (incf octets (- (sb-ext:get-bytes-consed) before))))))
+                              (incf octets (- (bytes-consed) before))))))
     (unwind-protect
          (multiple-value-bind (f editor) (run-keys keys :file path :width 80 :height 20)
            (declare (ignore f))

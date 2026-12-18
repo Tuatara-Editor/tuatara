@@ -320,7 +320,7 @@ and fourth values."
 the octets it consed."
   (loop repeat 3
         minimize (if bytes
-                     (let ((before (sb-ext:get-bytes-consed))) (funcall function) (- (sb-ext:get-bytes-consed) before))
+                     (let ((before (bytes-consed))) (funcall function) (- (bytes-consed) before))
                      (let ((before (thread-cpu-time))) (funcall function) (- (thread-cpu-time) before)))))
 
 (define-test (emulator layout-read-at-once)
@@ -537,11 +537,11 @@ they run in Tuatara's own program, which runs no scripts as SBCL does."
     (is = (cdr (assoc ":up" (tuatara.terminal-emulator::vt :keys) :test #'string=))
         (tuatara.terminal-emulator::physical-key up))
     (true (plusp (tuatara.terminal-emulator::physical-key a)))
-    (let ((before (sb-ext:get-bytes-consed)))
+    (let ((before (bytes-consed)))
       (dotimes (i 100000)
         (tuatara.terminal-emulator::physical-key up))
       ;; other threads may make a little meanwhile: far less than a name made of each key
-      (true (< (- (sb-ext:get-bytes-consed) before) 2000000)))))
+      (true (< (- (bytes-consed) before) 2000000)))))
 
 (define-test (emulator reader-ends-before-the-terminal-closes)
   ;; a program left holding the terminal (one of a session of its own) writing once the terminal is

@@ -2585,11 +2585,11 @@ holds it, a (STRING . FACE), or NIL."
                      (tuatara.defaults::rimu-entry-mark buffer entry marks)))
         ;; a key made for each look was some 100 octets
         (let ((consed (loop repeat 3
-                            minimize (let ((before (sb-ext:get-bytes-consed)))
+                            minimize (let ((before (bytes-consed)))
                                        (dotimes (i 100000)
                                          (loop for entry across entries
                                                do (tuatara.defaults::rimu-entry-mark buffer entry marks)))
-                                       (- (sb-ext:get-bytes-consed) before)))))
+                                       (- (bytes-consed) before)))))
           (true (< consed (* 100000 (length entries) 8)) "~:d octets for ~:d looks" consed (* 100000 (length entries))))))))
 
 (define-test (rimu column-failure-reported)

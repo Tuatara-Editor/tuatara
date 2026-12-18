@@ -365,7 +365,7 @@ A session file not of its own kind is left alone, nothing in it evaluated. Off, 
       (ignore-errors (delete-file (tuatara.defaults::session-path)))
       (forget-session-buffers)
       ;; two.txt put on the wheel first, then one.txt, which is shown last
-      (session-start (format nil "C-x C-f C-a C-k ~a RET C-x C a C-x C-f C-a C-k ~a RET C-x C a"
+      (session-start (format nil "C-x C-f C-a C-k ~a RET C-x C C-x C-f C-a C-k ~a RET C-x C"
                              (rimu-typed two) (rimu-typed one)))
       (let* ((kept (alexandria:read-file-into-string (tuatara.defaults::session-path)))
              (lines (uiop:split-string kept :separator '(#\Newline)))

@@ -44,9 +44,9 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
            (is equal '("content") (tuatara.defaults::org-startup-options buffer))
            ;; the least of a few readings, other threads' work left out: a copy of the text is 3 MB or more each time
            (let ((consed (loop repeat 3
-                               minimize (let ((before (sb-ext:get-bytes-consed)))
+                               minimize (let ((before (bytes-consed)))
                                           (tuatara.defaults::org-startup-options buffer)
-                                          (- (sb-ext:get-bytes-consed) before)))))
+                                          (- (bytes-consed) before)))))
              (true (< consed (* 256 1024)) "consed ~:d octets" consed)))
       (tuatara.buffer:kill-buffer buffer)))
   ;; the last word of a kind says, as in Org: folding and the indented view
@@ -677,9 +677,9 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
                                      (org-internals-filler (* lines 64))))
                   (tree (tuatara.defaults::org-parse text)))
              (loop repeat 3
-                   minimize (let ((before (sb-ext:get-bytes-consed)))
+                   minimize (let ((before (bytes-consed)))
                               (tuatara.defaults::dblock-at tree text 3)
-                              (- (sb-ext:get-bytes-consed) before))))))
+                              (- (bytes-consed) before))))))
     ;; for each line more of the note: a copy of it, with the lines split again, before
     (let ((per-line (/ (- (consed 40000) (consed 10000)) 30000)))
       (true (< per-line 1) "~,1f octets a line" per-line))))
@@ -725,9 +725,9 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
              (is equal "sub"
                  (tuatara.defaults::org-property (tuatara.defaults::org-headline-on-line tree text at) :raw-value))
              (loop repeat 3
-                   minimize (let ((before (sb-ext:get-bytes-consed)))
+                   minimize (let ((before (bytes-consed)))
                               (tuatara.defaults::org-headline-on-line tree text at)
-                              (- (sb-ext:get-bytes-consed) before))))))
+                              (- (bytes-consed) before))))))
     (let ((per-headline (/ (- (consed 20000) (consed 2000)) 36000)))
       (true (< per-headline 1) "~,1f octets a headline" per-headline))))
 
@@ -822,9 +822,9 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
                                                             (org-internals-filler octets)))))
              (unwind-protect
                   (loop repeat 3
-                        minimize (let ((before (sb-ext:get-bytes-consed)))
+                        minimize (let ((before (bytes-consed)))
                                    (tuatara.defaults::markdown-follow-link buffer)
-                                   (- (sb-ext:get-bytes-consed) before)))
+                                   (- (bytes-consed) before)))
                (tuatara.buffer:kill-buffer buffer)))))
     ;; for each megabyte more of text: a copy was megabytes, nothing now
     (let ((per-megabyte (/ (- (consed (* 4 1024 1024)) (consed (* 1024 1024))) 3)))

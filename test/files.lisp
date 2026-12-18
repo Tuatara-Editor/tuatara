@@ -38,7 +38,9 @@ is found read already by another that commits the same."
 time spent collecting garbage: what work in the thread costs however busy the
 rest of the machine is and however full the heap the tests before it left,
 for a bound on work that does not wait for another thread or program. The
-garbage the work makes is bounded by counting it, not by this."
+garbage the work makes is bounded by counting it, not by this. Notes that the
+test running measures time (MEASURES)."
+  (measures :time)
   (multiple-value-bind (seconds nanoseconds) (sb-unix:clock-gettime sb-unix:clock-thread-cputime-id)
     (- (+ (* seconds internal-time-units-per-second)
           (floor (* nanoseconds internal-time-units-per-second) 1000000000))
@@ -208,6 +210,16 @@ program writing in place does, and wait for it. Returns the seconds it took."
   "The magic number of the file system holding DIRECTORY."
   (let ((fd (sb-posix:open (namestring directory) sb-posix:o-rdonly)))
     (unwind-protect (tuatara.io:fd-file-system fd) (sb-posix:close fd))))
+
+(defmacro as-if-blocks-shared ((directory) &body body)
+  "Run BODY as though the file system holding DIRECTORY shared blocks between
+files, whatever it is: nothing is cloned to find out."
+  (let ((devices (gensym "DEVICES")))
+    `(let* ((,devices (make-hash-table :synchronized t))
+            (tuatara.io::*block-sharing-file-systems* (list (directory-magic ,directory)))
+            (tuatara.io::*block-sharing-devices* ,devices))
+       (setf (gethash (tuatara.io:stamp-dev (tuatara.io:path-stamp ,directory)) ,devices) t)
+       ,@body)))
 
 (defparameter *lines-text* (format nil "~{line ~d~%~}" (loop for i below 3000 collect i))
   "A text of some 30,000 octets for the tests of large files, with the size limits turned down.")
@@ -492,7 +504,7 @@ buffer. Returns the slice."
   (with-test-directory (dir :in-cache t)
     (let ((path (put-file (merge-pathnames "a.txt" dir) "x")))
       ;; beside the file where its file system shares blocks, for a save to share them
-      (let ((tuatara.io::*block-sharing-file-systems* (list (directory-magic dir))))
+      (as-if-blocks-shared (dir)
         (is equal dir (tuatara.io:scratch-directory path)))
       ;; elsewhere (exFAT on a USB stick) in the cache directory, when it has the room
       (let ((tuatara.io::*block-sharing-file-systems* '()))
@@ -516,7 +528,7 @@ that BUFFER's mapping holds."
           (tuatara.io:*memory-read-limit* 1024)
           (tuatara.io:*snapshot-free-margin* 0))
       ;; a copy of the file goes beside it where blocks are shared (a clone), else to the cache
-      (let ((tuatara.io::*block-sharing-file-systems* (list (directory-magic dir))))
+      (as-if-blocks-shared (dir)
         (is equal dir (tuatara.io::snapshot-directory path :local)))
       (let ((tuatara.io::*block-sharing-file-systems* '()))
         (is equal (tuatara.io:cache-directory) (tuatara.io::snapshot-directory path :local))
@@ -706,10 +718,26 @@ second value."
     (is equalp #(104 105) (tuatara.io:sap-octets sap))
     (true (tuatara.runtime:null-pointer-p (tuatara.runtime:null-pointer)))))
 
+(defun mounted-read-only-p (file)
+  "True when /proc/self/mounts says FILE, a native name from the root, lies
+on a drive mounted read-only: the last mounted at the longest place holding
+it has ro among its options."
+  (let ((best nil) (longest -1))
+    (dolist (line (tuatara.defaults::mount-table-lines "/proc/self/mounts") best)
+      (let* ((fields (tuatara.text:split-words line '(#\Space)))
+             (place (and (third fields) (tuatara.defaults::mount-field (second fields))))
+             (n (length place)))
+        (when (and place (>= n longest)
+                   (or (string= place "/")
+                       (and (< n (length file)) (string= place file :end2 n) (char= (char file n) #\/))))
+          (setf longest n
+                best (and (member "ro" (tuatara.text:split-words (fourth fields) '(#\,)) :test #'string=) t)))))))
+
 (define-test (visiting-and-saving read-only-mount)
-  ;; in the toolbox the host's /usr is mounted read-only: nothing can change a
+  ;; in the toolbox on Fedora Atomic the host's /usr is mounted read-only: nothing can change a
   ;; file there, so a large one is mapped without a copy, and saving there fails cleanly
-  (let ((file (find-if #'probe-file '("/run/host/usr/bin/bash" "/run/host/usr/bin/ls"))))
+  (let ((file (find-if (lambda (file) (and (probe-file file) (mounted-read-only-p file)))
+                       '("/run/host/usr/bin/bash" "/run/host/usr/bin/ls"))))
     (if (null file)
         (skip "No read-only mount to try" (true t))
         (let ((fd (sb-posix:open file sb-posix:o-rdonly)))
@@ -1013,10 +1041,10 @@ second value."
                ;; a size said of a file, which may lie, makes no vector larger than MOST allows (what other
                ;; threads make meanwhile counted too, far less than the gigabyte asked)
                (sb-posix:lseek fd 0 sb-posix:seek-set)
-               (let ((before (sb-ext:get-bytes-consed)))
+               (let ((before (bytes-consed)))
                  (is equalp (tuatara.text:string-octets "kept+next")
                      (tuatara:read-fd-octets fd :size-hint (* 1024 1024 1024) :most 100))
-                 (true (< (- (sb-ext:get-bytes-consed) before) (* 64 1024 1024)))))
+                 (true (< (- (bytes-consed) before) (* 64 1024 1024)))))
           (sb-posix:close fd)))
       ;; lines added at the end, the file made when it is not there
       (let ((journal (tuatara.io:path-join directory "journal")))
@@ -2289,15 +2317,16 @@ length, and a line inserted near the end. Returns the text it has then."
             (tuatara.io:save-buffer-file b)
             (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
             (is string= (concatenate 'string "first " *long-lines-text*) (file-text path))))
-        ;; where blocks are shared, a new file as before
+        ;; where blocks are shared, a new file as before (a file system that really shares them)
         (put-file path *long-lines-text*)
         (let ((inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
               (tuatara.io::*block-sharing-file-systems* (list (directory-magic dir))))
-          (with-visited (b path)
-            (let ((new (edit-far-apart b)))
-              (tuatara.io:save-buffer-file b)
-              (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
-              (is string= new (file-text path)))))
+          (when (tuatara.io::shares-blocks-p dir)
+            (with-visited (b path)
+              (let ((new (edit-far-apart b)))
+                (tuatara.io:save-buffer-file b)
+                (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
+                (is string= new (file-text path))))))
         (tuatara.io:finish-leases)
         ;; in the background as well, where the save's own thread sees no shared blocks
         (put-file path *long-lines-text*)

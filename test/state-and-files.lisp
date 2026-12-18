@@ -799,9 +799,9 @@ file of text; their native names, as two values."
     (let* ((list tuatara.defaults::*recent-files*)
            (path (tuatara.defaults::state-list-path list :known t)))
       (is string= path (tuatara.defaults::state-list-path list :known t))
-      (is = 0 (let ((before (tuatara.bench::bytes-consed)))
+      (is = 0 (let ((before (bytes-consed)))
                 (dotimes (i 1000) (tuatara.defaults::state-list-path list :known t))
-                (- (tuatara.bench::bytes-consed) before)))
+                (- (bytes-consed) before)))
       ;; the environment changed: worked out anew
       (with-test-directory (other)
         (sb-posix:setenv "XDG_STATE_HOME" (namestring other) 1)
@@ -833,9 +833,9 @@ file of text; their native names, as two values."
                                        (apply function arguments))))
                (unwind-protect
                     (is = 0 (loop repeat 3
-                                  minimize (let ((before (tuatara.bench::bytes-consed)))
+                                  minimize (let ((before (bytes-consed)))
                                              (dotimes (i 1000) (tuatara.defaults::buffer-in-trusted-project-p buffer))
-                                             (- (tuatara.bench::bytes-consed) before))))
+                                             (- (bytes-consed) before))))
                  (sb-int:unencapsulate 'tuatara.io:path-stamp 'trust-counted))
                (true (< stamps 4) "~d files looked at" stamps)
                ;; trusted here: at once

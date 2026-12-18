@@ -763,9 +763,9 @@ PLACE-BUFFERS call, made after the defaults."
       (tuatara.command::frame-secret-p editor)
       ;; the least of a few tries: work going on in other threads meanwhile is counted too
       (is = 0 (loop repeat 5
-                    minimize (let ((before (sb-ext:get-bytes-consed)))
+                    minimize (let ((before (bytes-consed)))
                                (dotimes (i 1000) (tuatara.command::frame-secret-p editor))
-                               (- (sb-ext:get-bytes-consed) before)))))))
+                               (- (bytes-consed) before)))))))
 
 (define-test (windows shrunk-to-the-rows-shown)
   ;; shrink-window-if-larger-than-buffer counts the rows a wrapped line takes, and only the part shown of a

@@ -18,6 +18,7 @@
 
 (define-test (smoke harness-reports-budget)
   (let ((tuatara.bench:*benchmarks* '())
+        (tuatara.bench::*budgets-reported-only* nil)
         (tuatara.bench::*benchmark-passes* 2))
     (define-benchmark within (:budget-ms 1000 :reps 1) (+ 1 1))
     (true (run-benchmarks :stream (make-broadcast-stream)))
@@ -27,6 +28,7 @@
 (define-test (smoke harness-runs-over-budget-again)
   ;; over budget once, as under a moment of load, then within: run again, within budget; over every time: over
   (let ((tuatara.bench:*benchmarks* '())
+        (tuatara.bench::*budgets-reported-only* nil)
         (tuatara.bench::*benchmark-passes* 2)
         (calls 0))
     (define-benchmark slow-once (:budget-ms 20 :reps 1) (when (= 1 (incf calls)) (sleep 0.05)))
@@ -37,7 +39,8 @@
 
 (define-test (smoke harness-holds-to-most-bytes)
   ;; a benchmark within its time but consing past its most bytes is over
-  (let ((tuatara.bench:*benchmarks* '()))
+  (let ((tuatara.bench:*benchmarks* '())
+        (tuatara.bench::*budgets-reported-only* nil))
     (define-benchmark small (:most-bytes 1000000 :reps 1) (make-array 1000 :element-type '(unsigned-byte 8)))
     (true (run-benchmarks :stream (make-broadcast-stream)))
     (define-benchmark large (:most-bytes 1000 :reps 1) (make-array 100000 :element-type '(unsigned-byte 8)))

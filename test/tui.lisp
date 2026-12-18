@@ -207,9 +207,9 @@
         (flet ((consed (count)
                  (let ((spans (loop for k below count collect (list (* k 5) (+ (* k 5) 3) :bold))))
                    (tuatara.frontend:frontend-put-row f 0 text :face :mode-line :spans spans)
-                   (let ((before (tuatara.bench::bytes-consed)))
+                   (let ((before (bytes-consed)))
                      (dotimes (k 100) (tuatara.frontend:frontend-put-row f 0 text :face :mode-line :spans spans))
-                     (/ (- (tuatara.bench::bytes-consed) before) 100)))))
+                     (/ (- (bytes-consed) before) 100)))))
           (tuatara.frontend:frontend-put-row f 0 text :face :mode-line :spans '((0 3 :bold)))
           ;; the row's text, then spaces to the edge
           (is string=

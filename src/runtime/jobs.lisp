@@ -521,22 +521,17 @@ and background work (CALL-AS-LONG-WORK). Returns JOB."
         (job-wake-editor job))))
   job)
 
-(defun publish-jobs (jobs)
-  "Make JOBS, a list just made, *JOBS*: its conses and the jobs in it are
-written out before the list is, so that a thread reading *JOBS* without the
-lock sees them whole. Called with **JOBS-LOCK** held."
-  (sb-thread:barrier (:write))
-  (setf *jobs* jobs))
-
 (defun remember-job (job)
-  "Add JOB to the end of *JOBS*."
+  "Add JOB to the end of *JOBS*, for threads reading it without the lock too
+\(PUBLISH)."
   (sb-thread:with-mutex (**jobs-lock**)
-    (publish-jobs (append *jobs* (list job)))))
+    (publish *jobs* (append *jobs* (list job)))))
 
 (defun drop-job (job)
-  "Take JOB out of *JOBS*."
+  "Take JOB out of *JOBS*, for threads reading it without the lock too
+\(PUBLISH)."
   (sb-thread:with-mutex (**jobs-lock**)
-    (publish-jobs (remove job *jobs*))))
+    (publish *jobs* (remove job *jobs*))))
 
 (defun run-job-endings (job)
   "Call the functions waiting for JOB to end (WHEN-JOB-TAKEN-IN), each once,

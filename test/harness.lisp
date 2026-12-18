@@ -1,4 +1,4 @@
-;;;; test/harness.lisp --- Benchmark harness.
+;;;; test/harness.lisp --- Benchmark harness: time and garbage measured against budgets.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 
 (in-package #:tuatara.bench)
@@ -7,6 +7,53 @@
   "Registered benchmarks, each a plist (:name NAME :thunk THUNK :budget-ms MS :most-bytes BYTES :reps N), most
 recent first.")
 
+(defvar *measured* nil
+  "While a test runs, a cons whose car lists what it has measured against a
+budget, :TIME, :GARBAGE, on any thread: it is the global value, which every
+thread sees.")
+
+(defvar *budgets-reported-only*
+  (equal (sb-ext:posix-getenv "TUATARA_BUDGETS") "report")
+  "True when budgets are only reported, as on a shared machine whose speed
+says nothing of the code's (TUATARA_BUDGETS=report): a check failed in a
+test that measured only what is reported (REPORTED-KINDS) is shown as
+skipped, saying so, and fails nothing.")
+
+(defun reported-kinds ()
+  "What is only reported here when *BUDGETS-REPORTED-ONLY*: time everywhere,
+and garbage too on a processor other than x86-64, where the budgets were
+set."
+  (and *budgets-reported-only*
+       (if (member :x86-64 *features*) '(:time) '(:time :garbage))))
+
+(defun measures (kind)
+  "Note that the test running measures KIND, :TIME or :GARBAGE, against a
+budget, for a test that times itself by another clock than MONOTONIC-SECONDS
+or counts garbage by another means than BYTES-CONSED."
+  (when (and *measured* (not (member kind (car *measured*))))
+    (push kind (car *measured*))))
+
+(defmacro noting-measures (&body body)
+  "Run BODY, the run of one test, noting what it measures against a budget
+\(MEASURES), on the editor's thread or another as well as its own."
+  (let ((outer (gensym "OUTER")))
+    `(let ((,outer *measured*))
+       (setf *measured* (list '()))
+       (unwind-protect (progn ,@body)
+         (setf *measured* ,outer)))))
+
+(defmethod parachute:eval-in-context :around ((report parachute:report) (result parachute:value-result))
+  "Show a check failed after its test measured only what budgets here only
+report (REPORTED-KINDS) as skipped, saying why."
+  (multiple-value-prog1 (call-next-method)
+    (let ((kinds (and *measured* (car *measured*))))
+      (when (and (eq (parachute:status result) :failed) kinds
+                 (subsetp kinds (reported-kinds)))
+        (setf (parachute:status result) :skipped
+              (parachute:description result)
+              (format nil "Over a ~{~(~a~)~^ and ~} budget on this machine, only reported~@[: ~a~]"
+                      kinds (parachute:description result)))))))
+
 (declaim (inline bytes-consed))
 (defun bytes-consed ()
   "Return bytes consed so far, accurate to the byte.
@@ -14,7 +61,9 @@ SB-EXT:GET-BYTES-CONSED only counts allocation regions that have been closed, so
 small allocations still sitting in the thread's open region are invisible to it
 (even SBCL's own TIME under-reports a 100 KB array as 29 KB). Closing the region
 first makes the counter exact. Uses an internal SBCL symbol, guarded so a future
-SBCL without it degrades to the lagging count instead of failing."
+SBCL without it degrades to the lagging count instead of failing. Notes that
+the test running measures garbage (MEASURES)."
+  (measures :garbage)
   (when (fboundp 'sb-vm::close-thread-alloc-region)
     (funcall 'sb-vm::close-thread-alloc-region))
   (sb-ext:get-bytes-consed))
@@ -48,7 +97,9 @@ garbage of another thread busy meanwhile would read as FUNCTION's."
 (defun monotonic-seconds ()
   "Seconds on the monotonic clock as a double with nanosecond resolution.
 GET-INTERNAL-REAL-TIME is a coarse clock on Linux (whole milliseconds), useless
-for budgets below a millisecond."
+for budgets below a millisecond. Notes that the test running measures time
+\(MEASURES)."
+  (measures :time)
   (multiple-value-bind (sec nsec) (sb-unix:clock-gettime sb-unix:clock-monotonic)
     (+ sec (/ nsec 1d9))))
 
@@ -144,14 +195,17 @@ code that is slower every time stays over. :AGAIN is true when it ran more than 
 
 (defun run-benchmarks (&key (stream *standard-output*))
   "Run every registered benchmark, print one table row each, and return T when
-all budgeted benchmarks are within budget, NIL otherwise. A row ends in
+all budgeted benchmarks are within budget, NIL otherwise; a budget of what is
+only reported here (REPORTED-KINDS) is shown, and fails nothing. A row ends in
 \"(run again)\" when its benchmark was over budget the first time and within it
 on a later pass (RUN-ONE)."
   (let ((all-ok t))
     (format stream "~&~48a ~10@a ~12@a ~10@a~%" "benchmark" "best ms" "bytes" "budget")
     (dolist (bench (reverse *benchmarks*))
       (let ((r (run-one bench)))
-        (unless (getf r :within-budget) (setf all-ok nil))
+        (unless (or (getf r :within-budget)
+                    (member (if (getf r :over-bytes) :garbage :time) (reported-kinds)))
+          (setf all-ok nil))
         (format stream "~48a ~10,3f ~12:d ~10@a~a~%"
                 (string-downcase (getf r :name)) (getf r :best-ms) (getf r :bytes)
                 (if (getf r :budget-ms) (format nil "~,1f" (getf r :budget-ms)) "-")

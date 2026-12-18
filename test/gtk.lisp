@@ -1779,8 +1779,8 @@ windows side by side, \"floated\" for an Org note's two pictures."
     (is = (sb-sys:sap-int (sb-alien:alien-sap (sb-alien:alien-callable-function 'tuatara.frontend.gtk::on-draw-request)))
         (sb-sys:sap-int (pointer)))
     (pointer)
-    (let* ((before (tuatara.bench::bytes-consed))
-           (consed (progn (dotimes (i 1000) (pointer)) (- (tuatara.bench::bytes-consed) before))))
+    (let* ((before (bytes-consed))
+           (consed (progn (dotimes (i 1000) (pointer)) (- (bytes-consed) before))))
       (true (< consed 1000) "~d octets for 1000 pointers" consed))))
 
 (define-test (gtk runs-set-out-on-one-line)
@@ -1914,9 +1914,9 @@ windows side by side, \"floated\" for an Org note's two pictures."
       (unwind-protect
            (flet ((cost (lookups)
                     (tuatara.frontend.gtk::kept-layout f cr layouts "hello" nil 0)
-                    (let ((before (sb-ext:get-bytes-consed)))
+                    (let ((before (bytes-consed)))
                       (dotimes (i lookups) (tuatara.frontend.gtk::kept-layout f cr layouts "hello" nil 0))
-                      (- (sb-ext:get-bytes-consed) before))))
+                      (- (bytes-consed) before))))
              (cost 10)
              (true (< (cost 100000) 10000) "~d bytes for 100000 lookups" (cost 100000))
              ;; the same text in another font is another layout
@@ -2096,9 +2096,9 @@ windows side by side, \"floated\" for an Org note's two pictures."
              (rows (tuatara.frontend.gtk:frame-rows frame))
              (layouts (tuatara.frontend.gtk::frame-layouts f))
              (kept (tuatara.frontend.gtk::keep-rows f width rows layouts))
-             (before (sb-ext:get-bytes-consed))
+             (before (bytes-consed))
              (again (tuatara.frontend.gtk::keep-rows f width rows layouts))
-             (made (- (sb-ext:get-bytes-consed) before)))
+             (made (- (bytes-consed) before)))
         (is eq kept again)
         (true (< made 1024) "~d octets made" made)))))
 

@@ -721,7 +721,7 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
             (let ((block (make-array 65536 :element-type '(unsigned-byte 8) :initial-element 7)))
               (dotimes (i (/ size 65536)) (write-sequence block out))))
           (let ((consed (loop repeat 3
-                              minimize (let ((before (sb-ext:get-bytes-consed)))
+                              minimize (let ((before (bytes-consed)))
                                          (multiple-value-bind (output statuses ok)
                                              (tuatara.defaults::gpg-run (list "--print-md" "SHA256")
                                                                         :input-path file
@@ -729,7 +729,7 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
                                            (declare (ignore statuses))
                                            (true ok)
                                            (true (plusp (length output))))
-                                         (- (sb-ext:get-bytes-consed) before)))))
+                                         (- (bytes-consed) before)))))
             (true (< consed (/ size 4)) "~:d octets made for a file of ~:d" consed size))))))
 
 (define-test (encrypted secrets-kept-from-the-debug-log)

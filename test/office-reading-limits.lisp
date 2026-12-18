@@ -219,10 +219,10 @@
          (tuatara.defaults::*docx-reading* (tuatara.defaults::make-docx-reading nil nil nil)))
     (is = tuatara.defaults::*sheet-most-columns* (length (first (tuatara.defaults::odf-table-rows table))))
     (setf (tuatara.defaults::docx-reading-room tuatara.defaults::*docx-reading*) 1000)
-    (let* ((before (sb-ext:get-bytes-consed))
+    (let* ((before (bytes-consed))
            (full (handler-case (progn (tuatara.defaults::odf-table-rows table) nil)
                    (tuatara.defaults::office-note-full () t)))
-           (made (- (sb-ext:get-bytes-consed) before)))
+           (made (- (bytes-consed) before)))
       (true full)
       ;; the cells repeated as written would take some 20 MB
       (true (< made (* 4 1024 1024)) "~:d octets" made))))

@@ -692,8 +692,9 @@ force; *compile* killed afterwards."
       (tuatara.buffer:kill-buffer b))))
 
 (define-test (compiling waiting-compile-said-when-killed)
-  ;; killing *compile* while a second compile waits for the first says that it did not run
-  (with-compile-session (dir (format nil "echo first~%sleep 30~%"))
+  ;; killing *compile* while a second compile waits for the first says that it did not run; the first,
+  ;; deaf to being asked to end, is under way until it is killed, however fast the machine
+  (with-compile-session (dir (format nil "trap '' TERM~%echo first~%sleep 30~%"))
     (let ((f (auto-save-session
               (compile-steps dir
                              (list :until (lambda () (search (format nil "~%first~%") (compile-output))))

@@ -247,9 +247,13 @@ decided on."
                                     (list :until (lambda () (equal name (trust-version-loaded)))))))))
       (flet ((kept () (sort (mapcar (lambda (f) (car (last (pathname-directory f)))) (kept-versions where)) #'string<)))
         (is equal (sort (list (first commits) (second commits)) #'string<) (kept))
-        (let ((compiled (directory (merge-pathnames "**/*.fasl" (directory-namestring
-                                                                (tuatara.packages::package-fasl
-                                                                 (merge-pathnames "x" (tuatara.packages::package-kept-directory where "pkgv"))))))))
+        ;; those set aside are deleted in the background, gone from where they were at once
+        (let* ((kept (tuatara.packages::package-kept-directory where "pkgv"))
+               (place (directory-namestring (tuatara.packages::package-fasl (merge-pathnames "x" kept))))
+               (compiled (remove-if (lambda (fasl)
+                                      (some (lambda (part) (and (stringp part) (tuatara.packages::set-aside-p part)))
+                                            (pathname-directory fasl)))
+                                    (directory (merge-pathnames "**/*.fasl" place)))))
           (is = 2 (length compiled)))
         (auto-save-session
          (list (list :until (lambda () (trust-version dir "v4" :body (format nil "(defun broken (~%")) t))

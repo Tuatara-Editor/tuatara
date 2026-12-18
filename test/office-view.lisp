@@ -762,9 +762,9 @@ manifest's entries for its text when given."
                                  (format nil
                                          "<text:p>a~{~a~}b</text:p>"
                                          (make-list 4000 :initial-element "<text:s text:c='1000'/>")))))
-           (before (sb-ext:get-bytes-consed))
+           (before (bytes-consed))
            (note (let ((tuatara.defaults::*office-note-size-limit* 100000)) (tuatara.defaults::odf-read-note odt)))
-           (consed (- (sb-ext:get-bytes-consed) before)))
+           (consed (- (bytes-consed) before)))
       (note-has note "The rest is left out: the note reached 100,000 characters")
       (true (< consed (* 8 1024 1024)) "~:d octets" consed))))
 
@@ -858,9 +858,9 @@ manifest's entries for its text when given."
                  (merge-pathnames "repeated.ods" dir)
                  (odf-test-parts "spreadsheet" (format nil "<table:table table:name='T'><table:table-row table:number-rows-repeated='64'>~a</table:table-row></table:table>" cell)))))
       (dolist (path (list odt ods))
-        (let* ((before (sb-ext:get-bytes-consed))
+        (let* ((before (bytes-consed))
                (note (let ((tuatara.defaults::*office-value-length-limit* 10)) (tuatara.defaults::odf-read-note path)))
-               (consed (- (sb-ext:get-bytes-consed) before)))
+               (consed (- (bytes-consed) before)))
           (note-has note "xxx")
           (true (< consed (* 200 1024 1024)) "~:d octets for ~a" consed path))))))
 

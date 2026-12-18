@@ -109,9 +109,9 @@ is filled again only when the jobs have changed.")
                   (text (with-output-to-string (out) (dotimes (i count) (format out "row ~5,'0d~%" i))))
                   (spans (loop for i below count collect (list (* 10 i) (+ 3 (* 10 i)) :keyword)))
                   (octets (loop repeat 3
-                                minimize (let ((before (tuatara.bench::bytes-consed)))
+                                minimize (let ((before (bytes-consed)))
                                            (tuatara.defaults::set-made-text b text :spans spans)
-                                           (- (tuatara.bench::bytes-consed) before)))))
+                                           (- (bytes-consed) before)))))
              (true (< octets (* 80 count)) "~:d octets for ~:d rows with spans" octets count))
            ;; spans given out of order are put in order of their starts
            (tuatara.defaults::set-made-text b "abcdef" :spans '((4 6 :type) (0 2 :keyword)))

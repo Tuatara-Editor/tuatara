@@ -134,9 +134,9 @@
 (define-test (org formatted-tags-aligned-in-one-pass)
   ;; the tags of many headlines are put in their column writing the text once
   (let ((text (with-output-to-string (s) (dotimes (i 2000) (format s "* Headline ~d          :tag:~%" i)))))
-    (let ((before (sb-ext:get-bytes-consed)))
+    (let ((before (bytes-consed)))
       (tuatara.defaults::formatted-tags-aligned text)
-      (true (< (- (sb-ext:get-bytes-consed) before) (* 64 1024 1024))))))
+      (true (< (- (bytes-consed) before) (* 64 1024 1024))))))
 
 (define-test (org table-key-reads-only-its-part)
   ;; TAB in a table of a large note, its parse behind, reads the part holding the table, not the whole file

@@ -48,3 +48,5 @@ cpio
 python3
 glibc-langpack-en
 mesa-dri-drivers
+# What the tests run that a toolbox lacks too: sftp-server for the remote files' stand-in
+openssh-server

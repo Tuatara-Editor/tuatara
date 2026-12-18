@@ -4,6 +4,8 @@
 # The suite runs in the toolbox when there is one (tools/inside.sh).
 # Usage: tools/test.sh
 # TUATARA_TEST_MODAL=off tools/test.sh runs the suite with the modal layer off.
+# TUATARA_BUDGETS=report tools/test.sh only reports time budgets, and garbage
+# budgets on a processor other than x86-64, for a machine shared with others.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/inside.sh
@@ -21,6 +23,6 @@ inside bash -c '. tools/inside.sh; [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] &
 # the machine has: a worktree tests itself, and a new machine needs none.
 # A 4 GB heap: SBCL's default of 1 GB fills up late in the run, and the tests
 # that check for room before large edits then fail though they pass alone.
-inside env TMPDIR="$tmp/" TUATARA_TEST_MODAL="${TUATARA_TEST_MODAL:-}" \
+inside env TMPDIR="$tmp/" TUATARA_TEST_MODAL="${TUATARA_TEST_MODAL:-}" TUATARA_BUDGETS="${TUATARA_BUDGETS:-}" \
   CL_SOURCE_REGISTRY="(:source-registry (:tree \"$(pwd)/\") :ignore-inherited-configuration)" \
   sbcl --dynamic-space-size 4GB --non-interactive --load test/run.lisp

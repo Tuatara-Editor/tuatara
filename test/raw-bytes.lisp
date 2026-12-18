@@ -238,9 +238,9 @@ every boundary, characters, conversions and the string both ways."
                                    'simple-vector)))
                (tuatara.text:apply-edits rope edits)
                (loop repeat 3
-                     minimize (let ((before (tuatara.bench::bytes-consed)))
+                     minimize (let ((before (bytes-consed)))
                                 (tuatara.text:apply-edits rope edits)
-                                (floor (- (tuatara.bench::bytes-consed) before) 5000)))))))
+                                (floor (- (bytes-consed) before) 5000)))))))
     (let ((plain (per-edit nil)) (raw (per-edit t)))
       (true (< raw (+ 16 (* 1.3 plain))) "~d octets an edit with a raw byte, ~d without" raw plain))))
 
@@ -333,9 +333,9 @@ every boundary, characters, conversions and the string both ways."
       (is equalp #(195 169 98 0) (tuatara.io:sap-octets sap 4)))
     ;; nothing made for each string given, short or as long as a clipboard's
     (flet ((consed (string)
-             (let ((before (tuatara.bench::bytes-consed)))
+             (let ((before (bytes-consed)))
                (dotimes (i 100) (tuatara.runtime:with-c-string (sap string) (sb-sys:sap-ref-8 sap 0)))
-               (/ (- (tuatara.bench::bytes-consed) before) 100))))
+               (/ (- (bytes-consed) before) 100))))
       (consed text)
       (true (< (consed text) 1) "~,1f octets of garbage for each short string" (consed text))
       (let ((long (make-string 100000 :initial-element #\x)))

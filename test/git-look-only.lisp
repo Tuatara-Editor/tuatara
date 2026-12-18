@@ -688,8 +688,11 @@ in the private cache, not those of other sessions sharing the cache."
       (unwind-protect
            (progn
              (false (tuatara.git::git-reads-only-p top))
-             (false (tuatara.git::git-reads-only-p top))
-             (is = 1 looks)
+             (let ((kept (copy-list (gethash top tuatara.git::*git-reads-only-seen*))))
+               (false (tuatara.git::git-reads-only-p top))
+               (is = 1 looks "the answer was found again: kept ~s, now ~s" kept
+                   (list (tuatara.defaults::trusted-project-key top)
+                         (tuatara.io:path-stamp (concatenate 'string top ".git") :follow nil :failure nil))))
              (forget-trusted-under dir)
              (true (tuatara.git::git-reads-only-p top))
              (trust-test-repository dir)

@@ -12,10 +12,19 @@
   "The BYTES octets of VALUE in the order a little-endian program holds it."
   (loop for i below bytes collect (ldb (byte 8 (* 8 i)) value)))
 
-(defun made-program (&key (machine 62) loader libraries glibc)
+(defun this-machine ()
+  "The entry of *PROGRAM-MACHINES* for the kind of machine the tests run on,
+which a server reached through the stand-in ssh says it is: (NAME CODE
+LOADER)."
+  (let ((name (string-trim '(#\Newline) (uiop:run-program '("uname" "-m") :output :string))))
+    (or (find name tuatara.defaults::*program-machines* :key #'first :test #'string=)
+        (error "No program can be brought to a ~a, the machine the tests run on" name))))
+
+(defun made-program (&key (machine (second (this-machine))) loader libraries glibc)
   "The octets of a 64-bit little-endian program for MACHINE, as its header
-says it: started by LOADER, when given, needing LIBRARIES, and wanting the
-glibc version GLIBC, text such as \"2.38\". One piece loaded at address 0."
+says it, by default the machine the tests run on (THIS-MACHINE): started by
+LOADER, when given, needing LIBRARIES, and wanting the glibc version GLIBC,
+text such as \"2.38\". One piece loaded at address 0."
   (let* ((strings (with-output-to-string (s)
                     (write-char #\Nul s)
                     (dolist (name libraries) (write-string name s) (write-char #\Nul s))
@@ -74,7 +83,7 @@ glibc version GLIBC, text such as \"2.38\". One piece loaded at address 0."
 
 (define-test (remote-files language-server-program-read-not-run)
   ;; the header and table of needs are read in Lisp; a script, something else, or a table not to be believed is refused
-  (let ((needs (program-needs (made-program :loader "/lib64/ld-linux-x86-64.so.2"
+  (let ((needs (program-needs (made-program :machine 62 :loader "/lib64/ld-linux-x86-64.so.2"
                                             :libraries '("libc.so.6" "libgcc_s.so.1") :glibc "2.34"))))
     (is = 62 (getf needs :machine))
     (is string= "/lib64/ld-linux-x86-64.so.2" (getf needs :loader))
@@ -184,7 +193,7 @@ FAKES put first on their PATH; skipped when there is no sftp-server here."
                                                                   (format nil "#!/bin/sh~%case \"$2\" in *gopls) exec /usr/bin/sha256sum \"$@\";; esac~%~a~%" answer))))
       (with-fresh-state
         (let* ((old (made-program))
-               (new (made-program :machine 62 :libraries '("libc.so.6") :loader "/lib64/ld-linux-x86-64.so.2"))
+               (new (made-program :libraries '("libc.so.6") :loader (third (this-machine))))
                (path (put-here-program dir "gopls" old))
                (there (brought-file dir "gopls")))
           (ensure-directories-exist there)
@@ -300,7 +309,7 @@ FAKES put first on their PATH; skipped when there is no sftp-server here."
   ;; found matching; then taken away, the rest left and the directory with it once empty
   (with-server-for-language-servers (dir log)
     (with-fresh-state
-      (let* ((octets (made-program :loader "/lib64/ld-linux-x86-64.so.2" :libraries '("libc.so.6") :glibc "2.17"))
+      (let* ((octets (made-program :loader (third (this-machine)) :libraries '("libc.so.6") :glibc "2.17"))
              (here (put-here-program dir "gopls" octets))
              (sum (tuatara.defaults::octets-sha256 octets))
              (there (brought-file dir "gopls"))

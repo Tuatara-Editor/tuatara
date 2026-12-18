@@ -649,7 +649,7 @@ ended, or NIL when no connection to it could be had."
   (let ((grammar (tuatara.syntax:find-grammar "rust")))
     (dolist (case (list (list :rules (words 0 #x7ffffff)) (list :grammar (words 1 #x7ffffff))))
       (destructuring-bind (kind reply) case
-        (let (ended (before (sb-ext:get-bytes-consed)))
+        (let (ended (before (bytes-consed)))
           (call-with-fake-helper
            (lambda (fd how body) (declare (ignore how body)) (fake-send fd 1 0 reply))
            (lambda (helper)
@@ -666,7 +666,7 @@ ended, or NIL when no connection to it could be had."
                    (setf tuatara.syntax::**kept-helpers** (remove helper tuatara.syntax::**kept-helpers** :key #'cdr)))))
              (setf ended (tuatara.syntax:helper-ended helper))))
           (is eq :broken ended "~s" kind)
-          (true (< (- (sb-ext:get-bytes-consed) before) (* 64 1024 1024)) "~s" kind))))))
+          (true (< (- (bytes-consed) before) (* 64 1024 1024)) "~s" kind))))))
 
 (define-test (syntax reset-refused-while-parsing)
   ;; a parser is not reset, nor deleted under it, while it parses on

@@ -869,9 +869,9 @@ order."
   (let ((text-of (tuatara.defaults::replacement-text-function "<\\1>&\\n" t nil))
         (groups (vector "b")))
     (funcall text-of "abc" groups)
-    (let ((before (sb-ext:get-bytes-consed)))
+    (let ((before (bytes-consed)))
       (dotimes (i 10000) (funcall text-of "abc" groups))
-      (let ((per-match (/ (- (sb-ext:get-bytes-consed) before) 10000.0)))
+      (let ((per-match (/ (- (bytes-consed) before) 10000.0)))
         (true (< per-match 96) "~,1f octets made for each match" per-match)))))
 
 (define-test (search-agreement needle-line-at-a-carriage-return)
@@ -1318,8 +1318,14 @@ number last."
                        (sort (coerce (tuatara.syntax:fold-class member) 'list) #'char<)
                        "what U+~4,'0x folds with" (char-code member)))))
              classes)
-    (is = 175 apart)
-    (is = apart (loop for class being the hash-values of tuatara.syntax::**fold-classes** sum (/ 1 (length class))))))
+    ;; however much of it this Lisp's CHAR-EQUAL knows already (more, from SBCL 2.6.11)
+    (true (<= 96 apart 175))
+    (let ((unicode (loop for members being the hash-values of classes collect (sort (copy-list members) #'char<))))
+      (is equal ()
+          (loop for char being the hash-keys of tuatara.syntax::**fold-classes** using (hash-value class)
+                unless (member (sort (coerce class 'list) #'char<) unicode :test #'equal)
+                  collect (char-code char))
+          "characters written out as folding with others Unicode does not fold them with"))))
 
 (define-test (search-agreement case-ignored-where-the-text-is-all-ascii)
   ;; a character past ASCII in what is searched for that folds with an ASCII letter, the long s with s and the

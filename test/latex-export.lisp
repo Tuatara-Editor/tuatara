@@ -1116,6 +1116,15 @@ seconds, and take them in, as the editor does."
   "The octets of a Word document Tuatara wrote, its files stored as they are, read as text."
   (sb-ext:octets-to-string (coerce octets '(vector (unsigned-byte 8))) :external-format '(:utf-8 :replacement #\?)))
 
+(defun docx-parts-text (octets)
+  "The parts of a Word document Tuatara wrote, unpacked and read as text one
+after the other, without the archive's own headers between them."
+  (let ((octets (coerce octets '(vector (unsigned-byte 8)))))
+    (format nil "~{~a~}" (mapcar (lambda (entry)
+                                   (sb-ext:octets-to-string (tuatara.io:zip-entry-octets octets entry)
+                                                            :external-format '(:utf-8 :replacement #\?)))
+                                 (tuatara.io:zip-entries octets)))))
+
 (define-test (latex-export denote-link-alike-in-every-export)
   ;; a link to a note by its identifier, with no description, shows the identifier in each export
   (with-test-directory (dir)
@@ -1814,8 +1823,8 @@ body's w:sectPr, the page Word then takes its own."
   ;; Tuatara's own look is a template filled as one of yours is: what the note gives, and nothing for what it does not
   (let ((with (docx-text (tuatara.defaults::org-docx-document
                           (format nil "#+title: T~%#+subtitle: S~%#+author: A~%#+date: 2026-10-07~%* H~%Text.~%"))))
-        (without (docx-text (tuatara.defaults::org-docx-document (format nil
-                                                                         "#+options: toc:nil author:nil~%Text.~%")))))
+        (without (docx-parts-text (tuatara.defaults::org-docx-document
+                                   (format nil "#+options: toc:nil author:nil~%Text.~%")))))
     (true (search "<w:pStyle w:val=\"Title\"/>" with))
     (true (search ">S</w:t>" with))
     (true (search "<w:pStyle w:val=\"Date\"/>" with))

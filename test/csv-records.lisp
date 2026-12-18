@@ -80,9 +80,9 @@ newline outside double quotes, or the end."
 (defun least-bytes (function &optional (times 100))
   "The least of three runs' octets consed by calling FUNCTION TIMES times, a call's share."
   (loop repeat 3
-        minimize (let ((before (sb-ext:get-bytes-consed)))
+        minimize (let ((before (bytes-consed)))
                    (dotimes (i times) (funcall function))
-                   (/ (- (sb-ext:get-bytes-consed) before) times))))
+                   (/ (- (bytes-consed) before) times))))
 
 (define-test (csv-records rows-coloured-without-copying)
   ;; a long row of few fields is coloured from the text where it is kept: what is made is its colours alone

@@ -43,6 +43,16 @@ time ran out first."
 
 ;;; Threads
 
+(defmacro publish (place value)
+  "Set PLACE to VALUE, something just made, such as a new list, for threads
+that read PLACE without a lock: what VALUE holds is written out before PLACE
+is set, so that a thread finding it in PLACE finds it whole, on a processor
+that may make writes seen out of order (many ARM ones) too. Returns VALUE."
+  (let ((made (gensym "MADE")))
+    `(let ((,made ,value))
+       (sb-thread:barrier (:write))
+       (setf ,place ,made))))
+
 (defmacro with-lisp-float-traps (&body body)
   "Run BODY with the floating-point traps Lisp code is written for: a division
 by zero, an overflow or an operation with no answer signals an error rather
@@ -51,7 +61,9 @@ had (a window's thread masks them for the libraries it calls, and a thread
 takes the traps of the thread that made it). The exceptions noted while they
 were masked are cleared first, so that an error names what BODY did, not
 what a library did before. The modes of before, traps and exceptions noted,
-are back after."
+are back after. A processor with no floating-point traps (many ARM ones)
+gives the infinity or not-a-number all the same: code that must not go on
+with one checks its result."
   (let ((modes (gensym "MODES")))
     `(let ((,modes (sb-int:get-floating-point-modes)))
        (unwind-protect

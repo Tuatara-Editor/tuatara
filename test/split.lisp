@@ -844,9 +844,9 @@ and that face's colours and underline as a list (:fg :bg :reverse :underline :un
                             (let ((editor tuatara.command:*editor*))
                               (tuatara.command::split-cursor-face editor)
                               (setf made (loop repeat 3
-                                               minimize (let ((before (tuatara.bench::bytes-consed)))
+                                               minimize (let ((before (bytes-consed)))
                                                           (tuatara.command::split-cursor-face editor)
-                                                          (- (tuatara.bench::bytes-consed) before)))))))
+                                                          (- (bytes-consed) before)))))))
               :text (format nil "abc~%abc") :width 60 :height 10)
     (is = 0 made)))
 
@@ -1297,9 +1297,9 @@ end its lines with a carriage return and a newline."
   ;; asking whether a command named is answered as by its key, as every key asks, makes no garbage
   (dolist (command '(forward-char upcase-word cursors-undo))
     (tuatara.defaults::past-limit-named-p command)
-    (is = 0 (let ((before (sb-ext:get-bytes-consed)))
+    (is = 0 (let ((before (bytes-consed)))
               (dotimes (i 1000) (tuatara.defaults::past-limit-named-p command))
-              (- (sb-ext:get-bytes-consed) before))
+              (- (bytes-consed) before))
         "~a" command)))
 
 (define-test (split run-at-cursors-refuses-paragraphs-where-bound)
@@ -1382,9 +1382,9 @@ end its lines with a carriage return and a newline."
      f (lambda ()
          (let* ((split tuatara.defaults::*split*)
                 (first (tuatara.defaults::split-hint split))
-                (before (sb-ext:get-bytes-consed)))
+                (before (bytes-consed)))
            (dotimes (i 10) (tuatara.defaults::split-hint split))
-           (setf result (list first (- (sb-ext:get-bytes-consed) before) (tuatara.defaults::split-hint split))))))
+           (setf result (list first (- (bytes-consed) before) (tuatara.defaults::split-hint split))))))
     (tuatara.frontend.fake:fake-queue-keys f "C-g")
     (without-grammar-questions
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
@@ -1407,9 +1407,9 @@ end its lines with a carriage return and a newline."
      f (lambda ()
          (let ((split tuatara.defaults::*split*))
            (tuatara.defaults::settle-cursors split)
-           (let ((before (sb-ext:get-bytes-consed)))
+           (let ((before (bytes-consed)))
              (tuatara.defaults::settle-cursors split)
-             (setf result (list (- (sb-ext:get-bytes-consed) before) (length (tuatara.defaults::split-places split))))))))
+             (setf result (list (- (bytes-consed) before) (length (tuatara.defaults::split-places split))))))))
     (tuatara.frontend.fake:fake-queue-keys f "C-g")
     (without-grammar-questions
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
@@ -1441,9 +1441,9 @@ three, and how many cursors stand."
                 (rows (tuatara.display:window-rows window)))
            (flet ((least (function)
                     (loop repeat 3
-                          minimize (let ((before (tuatara.bench::bytes-consed)))
+                          minimize (let ((before (bytes-consed)))
                                      (funcall function editor window rows)
-                                     (- (tuatara.bench::bytes-consed) before)))))
+                                     (- (bytes-consed) before)))))
              (setf result (list (least #'tuatara.defaults::split-highlights)
                                 (least #'tuatara.defaults::split-cursor-positions)
                                 (length (tuatara.defaults::split-places tuatara.defaults::*split*))))))))
@@ -2115,9 +2115,9 @@ stand as many as were put, or as many as SELECTIONS's :LEFT says are left."
     (shared-line-session '(0 2 4 6 8)
                          (list (lambda ()
                                  (let ((split tuatara.defaults::*split*)
-                                       (before (sb-ext:get-bytes-consed)))
+                                       (before (bytes-consed)))
                                    (dotimes (i 1000) (tuatara.defaults::settle-cursors split))
-                                   (setf consed (- (sb-ext:get-bytes-consed) before)))))
+                                   (setf consed (- (bytes-consed) before)))))
                          (format nil "a b c~%d e"))
     (is = 0 consed)))
 
@@ -2326,9 +2326,9 @@ gives."
                     (rows (tuatara.display:window-rows window)))
                (setf result
                      (list (loop repeat 3
-                                 minimize (let ((before (tuatara.bench::bytes-consed)))
+                                 minimize (let ((before (bytes-consed)))
                                             (tuatara.defaults::split-highlights editor window rows)
-                                            (- (tuatara.bench::bytes-consed) before)))
+                                            (- (bytes-consed) before)))
                            (length (tuatara.defaults::split-highlights editor window rows)))))))
       (let ((tuatara-user:*cursors-limit* 100000))
         (run-keys (list "% s a b RET" #'look "C-g C-g")

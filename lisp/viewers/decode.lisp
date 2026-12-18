@@ -462,12 +462,18 @@ program: call it from a thread working in the background."
 
 ;;; Pictures: the pixels of an image, made no larger than they are shown
 
+(defparameter *magick-readers* '((:svg . "RSVG"))
+  "The readers ImageMagick is told to use for kinds of picture where they are
+not the format *IMAGE-FORMATS* names: librsvg itself for a drawing, which
+runs no other program.")
+
 (defparameter *image-decoders*
   (append (mapcar (lambda (program)
                     (list :name "ImageMagick"
                           :program (list* program '(:density :jpeg-hint :layers :input "-auto-orient" "-resize"
                                                     :size "-alpha" "on" "-depth" "8" "PAM:-"))
                           :jpeg-hint '("-define" "jpeg:size=~dx~d")
+                          :readers *magick-readers*
                           :sandbox 'magick-sandbox))
                   '("magick" "convert-im6.q16" "convert-im6.q16hdri"))
           '((:name "GraphicsMagick"
@@ -653,6 +659,10 @@ CANCEL, a cons, has its car turn true while it waits."
 when it draws a Photoshop layer a TIFF keeps (inner-pictures.lisp), which PSD
 reads; never for any other picture. A Photoshop file itself is not drawn.")
 
+(defparameter *magick-format-modules* '(("ICO" . "ICON") ("PAM" . "PNM"))
+  "ImageMagick's modules for the formats Tuatara names, where the module's name
+is not the format's. A policy allows a format only with its module as well.")
+
 (defparameter *magick-policy-path* "/etc/tuatara/ImageMagick/policy.xml"
   "Where ImageMagick, shut in, finds the policy Tuatara gives it (MAGICK-SANDBOX).")
 
@@ -676,9 +686,14 @@ layer a TIFF keeps, the readers of *MAGICK-INNER-READERS* allowed too."
   <policy domain=\"coder\" rights=\"none\" pattern=\"*\"/>
   <policy domain=\"coder\" rights=\"read\" pattern=\"{~{~a~^,~}}\"/>
   <policy domain=\"coder\" rights=\"write\" pattern=\"PAM\"/>
+  <policy domain=\"coder\" rights=\"write\" pattern=\"~a\"/>
 </policymap>
 " *magick-largest-side* (and memory (max 1 (floor memory (* 1024 1024))))
-          (append (mapcar #'cdr *image-formats*) (and layer *magick-inner-readers*))))
+          (let ((readers (append (mapcar #'cdr *image-formats*) (mapcar #'cdr *magick-readers*)
+                                 (and layer *magick-inner-readers*))))
+            (append readers (loop for (format . module) in *magick-format-modules*
+                                  when (member format readers :test #'string=) collect module)))
+          (cdr (assoc "PAM" *magick-format-modules* :test #'string=))))
 
 (defparameter *magick-home-policy-path* "~/.config/ImageMagick/policy.xml"
   "Where ImageMagick reads a policy in its home directory, given Tuatara's
@@ -839,6 +854,12 @@ names them all).")
   "The first of *IMAGE-DECODERS* whose program the sandbox finds, or NIL."
   (find-if (lambda (decoder) (tuatara.io:sandbox-find-program (first (getf decoder :program)))) *image-decoders*))
 
+(defun decoder-format (decoder kind)
+  "The name of the format DECODER's program is told to read a picture of KIND
+as: its own reader for that kind (:READERS), else the format *IMAGE-FORMATS*
+names."
+  (cdr (or (assoc kind (getf decoder :readers)) (assoc kind *image-formats*))))
+
 (defun image-readers-missing (decoder)
   "The kinds of *IMAGE-FORMATS* the program of DECODER cannot read here, by
 what it lists of the formats it reads (-list format), run in the sandbox
@@ -855,8 +876,8 @@ when the sandbox cannot run it."
                                  when word collect (string-right-trim "*" word))
                            :unlisted))))))
       (unless (member listed '(nil :unlisted))
-        (loop for (kind . format) in *image-formats*
-              unless (member format listed :test #'string-equal) collect kind)))))
+        (loop for (kind) in *image-formats*
+              unless (member (decoder-format decoder kind) listed :test #'string-equal) collect kind)))))
 
 (defun image-decoder-words ()
   "What turns images into pixels here, as M-x check-health says it, with the
@@ -947,7 +968,7 @@ takes ENLARGE, DENSITY and LAYER), HEAD its first octets, giving a JPEG's own
 size: its :PROGRAM's keywords given (DECODER-ARGUMENTS)."
   (decoder-arguments
    (rest (getf decoder :program))
-   (list :input (list (format nil "~a:-[~d]" (cdr (assoc kind *image-formats*)) frame))
+   (list :input (list (format nil "~a:-[~d]" (decoder-format decoder kind) frame))
          :layers (and (not layer) (list "-define" "tiff:ignore-layers=true"))
          :limits (let ((side (princ-to-string *magick-largest-side*)))
                    (list* "-limit" "Width" side "-limit" "Height" side

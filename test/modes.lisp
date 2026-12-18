@@ -114,9 +114,9 @@ extension and #! line, the mode name in the mode line, CSV colours and the colum
   (is eq 'tuatara.defaults::blade-mode (tuatara.modes:mode-for-file #p"/srv/site/views/home.blade.php"))
   (is eq 'tuatara.defaults::xml-mode (tuatara.modes:mode-for-file #p"/home/kea/Rust.tmLanguage"))
   (let ((consed (loop repeat 3
-                      minimize (let ((before (tuatara.bench::bytes-consed)))
+                      minimize (let ((before (bytes-consed)))
                                  (tuatara.modes:mode-for-file #p"/tmp/unknown.zzz")
-                                 (- (tuatara.bench::bytes-consed) before)))))
+                                 (- (bytes-consed) before)))))
     (true (< consed (* 64 1024)) "a lookup consed ~:d octets" consed)))
 
 (define-modal-test (modes switching-and-mode-line)

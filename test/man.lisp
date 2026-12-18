@@ -369,10 +369,10 @@ faces, its references links; reading what man prints; asking for pages.")
   (let* ((line (substitute #\Escape #\^ (format nil "       ^[1mls^[22m lists the ^[4mfiles^[24m named by ~
                                                     foo(1) and the rest of this line, to make it long~%")))
          (text (with-output-to-string (out) (dotimes (i 20000) (write-string line out))))
-         (before (sb-ext:get-bytes-consed)))
+         (before (bytes-consed)))
     (tuatara.defaults::man-pieces text (lambda (name section) (list name section)))
-    (true (< (- (sb-ext:get-bytes-consed) before) (* 30 (length text))) "~:d octets for ~:d characters"
-          (- (sb-ext:get-bytes-consed) before) (length text))))
+    (true (< (- (bytes-consed) before) (* 30 (length text))) "~:d octets for ~:d characters"
+          (- (bytes-consed) before) (length text))))
 
 (define-test (man headings-but-header-and-footer)
   ;; n and p go from heading to heading: the page's plain header and footer, though they begin at the margin,

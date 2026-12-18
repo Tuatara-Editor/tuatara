@@ -275,8 +275,9 @@ numbers sort as the numbers they are."
         (setf value (* value (expt base (max -400 (min 1100 (+ shift (if (= base 10) exponent 0)))))))
         (cond ((zerop digits) 0d0)
               ;; past what a double holds: the largest there is, of the sign
-              (t (handler-case (coerce (* sign value) 'double-float)
-                   (arithmetic-error () (if (minusp sign) most-negative-double-float most-positive-double-float)))))))))
+              ((> value most-positive-double-float)
+               (if (minusp sign) most-negative-double-float most-positive-double-float))
+              (t (coerce (* sign value) 'double-float)))))))
 
 (defun column-bounds (octets start end from to &optional (tab-width 8))
   "Where the text in display columns FROM below TO of the line from START below

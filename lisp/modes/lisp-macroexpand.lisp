@@ -171,7 +171,7 @@ is not read."
                    (if absent
                        (values nil absent)
                        (multiple-value-bind (form end)
-                           ;; a number too large for its float is refused, whatever the thread's float traps
+                           ;; a number too large for its float is refused: by the trap, or as an infinity below
                            (tuatara.runtime:with-lisp-float-traps (read-from-string text))
                          (let ((seen (make-hash-table :test 'eq)) (names '()) (refusal nil))
                            (labels ((note-refusal (words)
@@ -186,6 +186,9 @@ is not read."
                                                      (setf x found)
                                                      (pushnew x names))))
                                              (note-refusal (refused-name-words x))
+                                             x)
+                                            ((and (floatp x) (or (sb-ext:float-infinity-p x) (sb-ext:float-nan-p x)))
+                                             (note-refusal "it cannot be read: a number in it is too large for its float")
                                              x)
                                             ((or (numberp x) (characterp x) (stringp x) (bit-vector-p x)) x)
                                             ((gethash x seen) x)

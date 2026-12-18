@@ -2177,12 +2177,12 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
         (write-sequence body out))
       (let ((consed (loop repeat 3
                           minimize (with-open-file (in path :element-type :default :external-format :latin-1)
-                                     (let ((before (sb-ext:get-bytes-consed)))
+                                     (let ((before (bytes-consed)))
                                        (is equal (* 2 1024 1024)
                                            (length (tuatara.text:json-get (tuatara.lsp::lsp-read-message in)
                                                                           "result"
                                                                           "contents")))
-                                       (- (sb-ext:get-bytes-consed) before))))))
+                                       (- (bytes-consed) before))))))
         (true (< consed (* 16 (length body))) "~,1f octets made for each octet" (/ consed (length body)))))))
 
 ;;; What a server makes of the changes sent: the text it has, kept beside the buffer's
@@ -2426,9 +2426,9 @@ it was sent before (a swap, or a swap undone or done again, is sent whole)."
                     (loop repeat 3
                           for at = (+ 8 (search "return x" text :start2 (floor (length text) 2))) then (1+ at)
                           do (tuatara.buffer:buffer-insert buffer at "y")
-                          minimize (let ((before (sb-ext:get-bytes-consed)))
+                          minimize (let ((before (bytes-consed)))
                                      (tuatara.lsp::lsp-send-text buffer)
-                                     (prog1 (- (sb-ext:get-bytes-consed) before)
+                                     (prog1 (- (bytes-consed) before)
                                        (let ((sent (messages-written server)))
                                          (is equal "y"
                                              (tuatara.text:json-get (aref (tuatara.text:json-get (first sent)
@@ -2644,11 +2644,11 @@ SHADOW-LANGUAGE, the document is that language's blocks of the note."
       (tuatara.defaults::set-major-mode note 'tuatara.defaults::org-mode)
       (flet ((garbage ()
                (tuatara.lsp::org-block-specs-key note)
-               (let ((before (sb-ext:get-bytes-consed)))
+               (let ((before (bytes-consed)))
                  ;; the count moves in steps of an allocation region (32 KiB): enough calls that a
                  ;; cost for each file open would be far past one step
                  (loop repeat 1000 do (tuatara.lsp::org-block-specs-key note))
-                 (- (sb-ext:get-bytes-consed) before))))
+                 (- (bytes-consed) before))))
         (unwind-protect
              (let ((alone (garbage)))
                (dotimes (i 200)
@@ -3357,9 +3357,9 @@ which offers CAPABILITY and never answers: the buffer and the server."
         (dotimes (i 100000) (format out "line~5,'0d~%" i)))
       (dotimes (run 3)
         (let ((tuatara.lsp::*location-files* (make-hash-table :test 'equal))
-              (before (sb-ext:get-bytes-consed)))
+              (before (bytes-consed)))
           (is string= "line54321" (tuatara.lsp::location-line server path 54321))
-          (setf least (min least (- (sb-ext:get-bytes-consed) before)))))
+          (setf least (min least (- (bytes-consed) before)))))
       ;; the file is a million octets; cut into strings it made over ten million
       (true (< least (* 4 1000000)) "~:d octets made" least))))
 
@@ -3520,9 +3520,9 @@ which offers CAPABILITY and never answers: the buffer and the server."
         (dotimes (i 100000) (write-string "var a=1; " out)))
       (dotimes (run 3)
         (let ((tuatara.lsp::*location-files* (make-hash-table :test 'equal))
-              (before (sb-ext:get-bytes-consed)))
+              (before (bytes-consed)))
           (dotimes (i 50) (tuatara.lsp::location-line server path 0))
-          (setf least (min least (- (sb-ext:get-bytes-consed) before)))))
+          (setf least (min least (- (bytes-consed) before)))))
       (is = tuatara.lsp::*lsp-location-line-length*
           (length (tuatara.lsp::location-line server path 0)))
       ;; the file is under a megabyte; a whole-line string each would make some 180 megabytes

@@ -150,9 +150,9 @@ the carriage returns before newlines left out only where lines end in CR LF."
       (run-keys (list "M-x o r g - m o d e RET"
                       (lambda () (setf (tuatara.buffer:buffer-point (session-buffer tuatara.command:*editor*)) middle))
                       "i x" :tick
-                      (lambda () (setf before (tuatara.bench::bytes-consed)))
+                      (lambda () (setf before (bytes-consed)))
                       (format nil "~{~a~^ ~}" (make-list keys :initial-element "y"))
-                      (lambda () (setf consed (- (tuatara.bench::bytes-consed) before)))
+                      (lambda () (setf consed (- (bytes-consed) before)))
                       "C-g")
                 :text text :width 100 :height 30))
     consed))
@@ -294,10 +294,10 @@ headline's title objects too), to tell two parses apart."
       (run-keys (append (list "M-x o r g - m o d e RET"
                               (lambda () (setf (tuatara.buffer:buffer-point (buffer)) middle))
                               "i x" :tick #'settled
-                              (lambda () (setf before (tuatara.bench::bytes-consed))))
+                              (lambda () (setf before (bytes-consed))))
                         ;; fifty keys a second
                         (loop repeat 40 append (list "y" (lambda () (sleep 0.02))))
-                        (list (lambda () (setf consed (- (tuatara.bench::bytes-consed) before)))
+                        (list (lambda () (setf consed (- (bytes-consed) before)))
                               (lambda () (sleep 0.3)) :tick #'settled
                               (lambda () (setf view (tuatara.defaults::org-view-at (buffer) middle)))
                               "C-g"))
@@ -374,9 +374,9 @@ headline's title objects too), to tell two parses apart."
                                                                                                        (+ 3 (* i step))
                                                                                                        (tuatara.text:string-octets "y")))
                                                                  'vector)))
-                    (let ((start (get-internal-real-time)))
+                    (let ((start (monotonic-seconds)))
                       (tuatara.defaults::org-buffer-parts buffer)
-                      (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+                      (- (monotonic-seconds) start)))
                (tuatara.buffer:kill-buffer buffer)))))
     (let ((per-edit (/ (- (seconds 80000 8000) (seconds 80000 2000)) 6000)))
       (true (< per-edit 2/100000) "~,1f µs for each edit more, at 80,000 parts" (* 1000000 per-edit)))))
@@ -450,9 +450,9 @@ headline's title objects too), to tell two parses apart."
                   (loop repeat 2
                         minimize (progn
                                    (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::org-parts) nil)
-                                   (let ((start (get-internal-real-time)))
+                                   (let ((start (monotonic-seconds)))
                                      (tuatara.defaults::org-buffer-parts buffer)
-                                     (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+                                     (- (monotonic-seconds) start))))
                (tuatara.buffer:kill-buffer buffer)))))
     (let ((per-thousand (/ (- (seconds 32000) (seconds 8000)) 24)))
       (true (< per-thousand 5/1000) "~,2f ms for each thousand parts more" (* 1000 per-thousand)))))
@@ -537,9 +537,9 @@ headline's title objects too), to tell two parses apart."
                     (tuatara.defaults::org-blocks-key buffer)
                     (loop repeat 3
                           do (tuatara.buffer:buffer-insert buffer (- (tuatara.buffer:buffer-size buffer) 2) "y")
-                          minimize (let ((before (sb-ext:get-bytes-consed)))
+                          minimize (let ((before (bytes-consed)))
                                      (tuatara.defaults::org-blocks-key buffer)
-                                     (- (sb-ext:get-bytes-consed) before))))
+                                     (- (bytes-consed) before))))
                (tuatara.buffer:kill-buffer buffer)))))
     (let* ((small (asked 2000)) (large (asked 4000))
            (each (/ (- large small) 2000.0)))

@@ -834,9 +834,9 @@ cd")
     (is = 13 (tuatara.text:rope-bracket-match rope 20 :backward t))
     (is = 20 (tuatara.text:rope-bracket-match rope 13 :openers "[" :closers "]"))
     (let ((consed (loop repeat 3
-                        minimize (let ((before (tuatara.bench::bytes-consed)))
+                        minimize (let ((before (bytes-consed)))
                                    (tuatara.text:rope-bracket-match rope 0)
-                                   (- (tuatara.bench::bytes-consed) before)))))
+                                   (- (bytes-consed) before)))))
       (true (< consed 256) "a match consed ~:d octets" consed))))
 
 (define-test (rope lenient-string-as-decoder-replaces)
