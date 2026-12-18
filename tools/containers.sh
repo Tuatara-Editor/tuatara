@@ -9,7 +9,10 @@
 # pinned_container NAME IMAGE SETUP  starts the container NAME, kept from one
 # run to the next, first making it from IMAGE and running the shell command
 # SETUP in it when there is none, or when the one there was made from another
-# image; a container whose SETUP failed is not kept. It returns 1, with
+# image or for another processor; a container whose SETUP failed is not kept.
+# The image is this machine's processor's (podman's --arch): a digest names a
+# list of images, one a processor, and podman otherwise takes whichever copy
+# its store holds, an arm64 one run under emulation on x86_64. It returns 1, with
 # podman not asked anything, when the environment is not the account's own
 # (tools/inside.sh, own_environment_p): podman would move to a new pause
 # process and lose the containers running. Every podman command of the scripts
@@ -29,14 +32,17 @@ arch_image=docker.io/library/archlinux:latest@$arch_digest
 . "$(dirname "${BASH_SOURCE[0]}")/inside.sh"
 
 pinned_container() {
-  local name="$1" image="$2" setup="$3"
+  local name="$1" image="$2" setup="$3" processor
+  case "$(uname -m)" in x86_64) processor=amd64 ;; aarch64) processor=arm64 ;; *) processor="$(uname -m)" ;; esac
   own_environment_p || return 1
   if podman container exists "$name" &&
-     [ "$(podman container inspect -f '{{index .Config.Labels "tuatara.image"}}' "$name")" != "$image" ]; then
+     [ "$(podman container inspect -f '{{index .Config.Labels "tuatara.image"}} {{index .Config.Labels "tuatara.arch"}}' \
+           "$name")" != "$image $processor" ]; then
     podman rm -f "$name" >/dev/null
   fi
   if ! podman container exists "$name"; then
-    podman run -d --name "$name" --label "tuatara.image=$image" "$image" sleep infinity >/dev/null
+    podman run -d --name "$name" --arch "$processor" --label "tuatara.image=$image" --label "tuatara.arch=$processor" \
+      "$image" sleep infinity >/dev/null
     if ! podman exec "$name" sh -c "$setup"; then
       podman rm -f "$name" >/dev/null
       echo "$name could not be set up from $image" >&2

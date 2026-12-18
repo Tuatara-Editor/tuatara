@@ -2691,6 +2691,40 @@ podman() { echo \"$*\" >> '~a'; return 1; }
       (false (asked "export CONTAINERS_STORAGE_CONF=/var/tmp/storage.conf")
              "podman was asked with a CONTAINERS_ variable"))))
 
+(defun podman-processor ()
+  "This machine's processor as podman's --arch names it: amd64, arm64 or as uname -m says."
+  (let ((machine (string-trim '(#\Newline) (uiop:run-program '("uname" "-m") :output :string))))
+    (cond ((string= machine "x86_64") "amd64") ((string= machine "aarch64") "arm64") (t machine))))
+
+(define-test (tools pinned-container-is-this-machines-processor)
+  ;; a digest names an image a processor; podman takes whichever copy its store holds unless --arch names one,
+  ;; and a container made for another processor is made again
+  (with-test-directory (directory)
+    (let ((log (uiop:native-namestring (merge-pathnames "asked" directory)))
+          (processor (podman-processor)))
+      (flet ((asked (inspected)
+               (ignore-errors (delete-file log))
+               (bash-output (format nil "home=$(getent passwd \"$(id -un)\" | cut -d: -f6)
+export HOME=\"$home\" XDG_RUNTIME_DIR=/run/user/1; unset XDG_DATA_HOME XDG_CONFIG_HOME
+made=~:[1~;0~]
+podman() { echo \"$*\" >> '~a'
+  case \"$1 $2\" in
+    'container exists') return $made ;;
+    'container inspect') echo '~@[~a~]' ;;
+    'rm -f') made=1 ;;
+  esac; return 0; }
+. '~a'; pinned_container made image true" inspected log inspected (tools-script "containers.sh")))
+               (uiop:read-file-string log)))
+        (let ((said (asked nil)))
+          (true (search (format nil "run -d --name made --arch ~a " processor) said) "~a" said)
+          (true (search (format nil "--label tuatara.arch=~a " processor) said) "~a" said))
+        (let ((said (asked "image other")))
+          (true (search "rm -f made" said) "~a" said)
+          (true (search (format nil "--arch ~a " processor) said) "~a" said))
+        (let ((said (asked (format nil "image ~a" processor))))
+          (false (search "rm -f" said) "~a" said)
+          (false (search "run -d" said) "~a" said))))))
+
 (define-test (tools test-script-keeps-its-files-out-of-the-home)
   ;; the tests refuse scratch paths under the real home, so the suite runs with its temporary directory outside it
   (let ((text (tools-text "test.sh")))
