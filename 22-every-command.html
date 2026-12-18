@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.68</small>
+<small>for version 0.90.69</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -82,10 +82,10 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>c</kbd>, <kbd>C-c c</kbd></td><td><code>bookmark-set-categories</code></td><td>Say which categories the bookmark on the current line is in, or the marked ones (&gt;) are, the sections holding them unfolded first: those used already offered, new ones typed, several apart by commas; the bookmark's own written in first, to change.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-b</kbd></td><td><code>buffer-manager</code></td><td>List every live buffer in <strong>Buffers</strong>, those used most recently first, in a section for each project (a directory holding .git or .project, <strong>PROJECT-ROOT-MARKERS</strong>), the project of the buffer used last first, then one for those in none.</td></tr>
 <tr><td>none</td><td><kbd>M-g o</kbd></td><td><code>buffer-outline</code></td><td>Go to a heading of the current buffer, chosen from a list of them: Org's headings, Lisp's comments of three semicolons and top-level forms, and in a language parsed with tree-sitter its definitions and headings (a function, a type, a Markdown heading), each shown as its line after its number, in the order of the text.</td></tr>
-<tr><td>none</td><td><kbd>C-x C a</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
+<tr><td>none</td><td><kbd>M-x buffer-wheel-add</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
 <tr><td>none</td><td><kbd>C-x B</kbd></td><td><code>buffer-wheel-next</code></td><td>Show the next buffer on your wheel after this one, in the order they were put on it, going round to the first after the last.</td></tr>
-<tr><td>none</td><td><kbd>C-x C d</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
-<tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd></td><td><code>buffer-wheel-toggle</code></td><td>Put the marked buffers (&gt;) on the buffer wheel (C-x B), or with none marked the buffer on the current line; any of them already on it are taken off instead when every one of them is.</td></tr>
+<tr><td>none</td><td><kbd>M-x buffer-wheel-remove</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
+<tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd>, <kbd>C-x C</kbd></td><td><code>buffer-wheel-toggle</code></td><td>Put this buffer on the buffer wheel (C-x B), or take it off when it is on it already.</td></tr>
 <tr><td>none</td><td><kbd>C-c K</kbd></td><td><code>buffers-keep-client</code></td><td>Make the client whose group the cursor is in, in the buffer list, the one that stays when its last buffer is closed, in place of the one <strong>CLIENT-KEPT-WITHOUT-BUFFERS</strong> names, until it ends.</td></tr>
 <tr><td>none</td><td><kbd>s</kbd>, <kbd>C-c s</kbd></td><td><code>buffers-save</code></td><td>Save the marked buffers (&gt;) that have a file, or with none marked the buffer on the current line.</td></tr>
 <tr><td>none</td><td><kbd>M-x cache-manager</kbd></td><td><code>cache-manager</code></td><td>List what the cache directory keeps to save time, by kind: copies of files read from other machines, mailboxes read by a package, search indexes, pictures of formulas and the rest (the logs and the compiled packages left out), with their sizes, when they were made and last used, whether they are pinned or when they are cleared (<strong>CACHE-KEEP</strong>), and whether they are in use.</td></tr>

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.68</small>
+<small>for version 0.90.69</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -151,7 +151,7 @@ can skip this until chapter 18.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>s</kbd>, <kbd>C-c s</kbd></td><td><code>buffers-save</code></td><td>Save the marked buffers (&gt;) that have a file, or with none marked the buffer on the current line.</td></tr>
-<tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd></td><td><code>buffer-wheel-toggle</code></td><td>Put the marked buffers (&gt;) on the buffer wheel (C-x B), or with none marked the buffer on the current line; any of them already on it are taken off instead when every one of them is.</td></tr>
+<tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd>, <kbd>C-x C</kbd></td><td><code>buffer-wheel-toggle</code></td><td>Put this buffer on the buffer wheel (C-x B), or take it off when it is on it already.</td></tr>
 <tr><td>none</td><td><kbd>C-c K</kbd></td><td><code>buffers-keep-client</code></td><td>Make the client whose group the cursor is in, in the buffer list, the one that stays when its last buffer is closed, in place of the one <strong>CLIENT-KEPT-WITHOUT-BUFFERS</strong> names, until it ends.</td></tr>
 <tr><td>none</td><td><kbd>l</kbd>, <kbd>C-f</kbd>, <kbd>RET</kbd></td><td><code>list-visit</code></td><td>Open the entry on the current line of the list: the buffer, the bookmark's place, the file; on a section's heading, fold or unfold the section.</td></tr>
 <tr><td>none</td><td><kbd>o</kbd>, <kbd>C-c o</kbd></td><td><code>list-visit-other</code></td><td>Open the entry on the current line of the list in another window; on a section's heading, fold or unfold the section.</td></tr>
@@ -245,22 +245,24 @@ file.</p>
 terminal. A buffer you put on the wheel is one of a few that one key cycles
 through, so you do not type a name each time. The wheel is a short list of
 buffers in the order you put them on it.</p>
-<p>Go to a buffer you want on the wheel and press <kbd>C-x C a</kbd>. <kbd>C-x C d</kbd> takes the
-buffer you are in off it again. <kbd>C-x B</kbd> shows the next buffer on the wheel after
-the one you are in, and after the last it goes round to the first. From a
-buffer that is not on the wheel it shows the first. Right after <kbd>C-x B</kbd>, <kbd>B</kbd>
-alone goes on to the next, and so on until you press another key, so
-<kbd>C-x B B B</kbd> moves three places. With nothing on the wheel, <kbd>C-x B</kbd> says so.</p>
+<p>Go to a buffer you want on the wheel and press <kbd>C-x C</kbd>. Pressed in a buffer that
+is on the wheel, <kbd>C-x C</kbd> takes it off again. <kbd>M-x buffer-wheel-add</kbd> and <kbd>M-x
+buffer-wheel-remove</kbd> do only the one or the other. <kbd>C-x B</kbd> shows the next buffer
+on the wheel after the one you are in, and after the last it goes round to the
+first. From a buffer that is not on the wheel it shows the first. Right after
+<kbd>C-x B</kbd>, <kbd>B</kbd> alone goes on to the next, and so on until you press another key,
+so <kbd>C-x B B B</kbd> moves three places. With nothing on the wheel, <kbd>C-x B</kbd> says so.</p>
 <p>The buffer list shows the wheel too. A column headed <code>W</code> holds a buffer's place
 on the wheel, 1 for the first, and nothing for a buffer that is not on it. In
 the list <kbd>w</kbd> puts the buffer on the cursor's line on the wheel, after those
-already there, or takes it off if it is on it. <kbd>C-x C a</kbd> and <kbd>C-x C d</kbd> there
-put that buffer on and take it off, never the list itself. With buffers marked
-each of these acts on all of them. A buffer you kill leaves the wheel.</p>
+already there, or takes it off if it is on it, and <kbd>C-x C</kbd> there does the same,
+never to the list itself. With buffers marked each of these acts on all of them:
+they are taken off when every one is on the wheel, else put on. A buffer you
+kill leaves the wheel.</p>
 <p>When Tuatara runs in the background and several programs are attached to it
-(chapter 18), each of them has a wheel of its own. <kbd>C-x B</kbd>, <kbd>C-x C a</kbd>, <kbd>C-x C d</kbd>
-and the list's key act on the wheel of the one you work in, and a buffer you
-kill leaves every wheel.</p>
+(chapter 18), each of them has a wheel of its own. <kbd>C-x B</kbd>, <kbd>C-x C</kbd> and the
+list's key act on the wheel of the one you work in, and a buffer you kill leaves
+every wheel.</p>
 <p>If you keep the session (<code>*keep-session*</code>, below), the wheel is kept with it:
 the buffers the session opens again are on the wheel again, in the same order.
 In a background Tuatara each group of a client that ended keeps its wheel, which
@@ -273,8 +275,9 @@ next time.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>C-x B</kbd></td><td><code>buffer-wheel-next</code></td><td>Show the next buffer on your wheel after this one, in the order they were put on it, going round to the first after the last.</td></tr>
-<tr><td>none</td><td><kbd>C-x C a</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
-<tr><td>none</td><td><kbd>C-x C d</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
+<tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd>, <kbd>C-x C</kbd></td><td><code>buffer-wheel-toggle</code></td><td>Put this buffer on the buffer wheel (C-x B), or take it off when it is on it already.</td></tr>
+<tr><td>none</td><td><kbd>M-x buffer-wheel-add</kbd></td><td><code>buffer-wheel-add</code></td><td>Put this buffer on the wheel, after the ones already on it, so that C-x B reaches it; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
+<tr><td>none</td><td><kbd>M-x buffer-wheel-remove</kbd></td><td><code>buffer-wheel-remove</code></td><td>Take this buffer off the wheel; in the buffer list, the marked buffers, or with none marked the buffer on the current line.</td></tr>
 </tbody></table></div>
 <h2 id="saving-and-killing-buffers"><span class="num">7.4</span> Saving and killing buffers</h2>
 <p>Killing a buffer removes it from memory. If it visited a file, the file stays
