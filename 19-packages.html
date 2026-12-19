@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.69</small>
+<small>for version 0.90.70</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -243,6 +243,15 @@ version at the next start. A package still being fetched or compiled when
 you ask, as just after Tuatara starts, is fetched again once it has loaded,
 and the echo row says so. Directories of your own disk are left alone, since
 you change those yourself.</p>
+<p>The program a package runs, such as csvdt or facematch, is not updated with
+it: it is updated as it was installed, with your system's packages or by hand.
+When the one you have is older than the one the package was released with, the
+echo row says so after the update, with both versions and where to get the new
+one. A program too old for the package is refused, in the same words, by the
+command that needs it. To know its version Tuatara runs it with <code>--version</code>
+in the sandbox, in the background, once for each file it finds; an AppImage is
+first unpacked into the cache, as it is before it is used. For a package that
+loads its new version at the next start, look in <kbd>M-x check-health</kbd> after it.</p>
 <p><kbd>M-x package-update-marked</kbd>, or <kbd>f</kbd> in the package manager, does the same for
 only the packages you marked, or for the one on the line.</p>
 <p>A package can say, in a comment at the top of its first file, the oldest
@@ -520,13 +529,17 @@ section for Tuatara and a section for each package that is loaded, in a buffer
 called <code>*Health*</code>. A check that passed is drawn in one colour, one that failed
 in another, and a value that is missing in the faint one. When a package does
 not work, this is the first place to look: it says that a program is not found
-and, for some, where to get it.</p>
+and, for some, where to get it. Of a program whose version matters to the
+package it gives the version, and says when a later one is out or needed.</p>
 <figure id="fig-health">
 <pre class="ex">Package csvdt
-  csvdt           found     /home/aroha/.local/bin/csvdt
+  Required
+    ✓ csvdt: converts timestamps and durations in CSV (/usr/bin/csvdt 1.4.3)
+
 Package outlook
-  readpst         not found     install libpst
-  weasyprint      found     /usr/bin/weasyprint
+  Suggested
+    ✘ weasyprint: draws a message written in HTML as it looks (not found:
+      weasyprint; install weasyprint)
 </pre>
 <figcaption>Figure 19.2. Part of a health report.</figcaption>
 </figure>
