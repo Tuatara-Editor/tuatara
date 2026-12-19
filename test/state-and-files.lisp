@@ -1441,6 +1441,19 @@ saying why there is none."
     (true (member 3 got))
     (true (find-if (lambda (x) (and (stringp x) (search "no room" x))) got) "~s" got)))
 
+(define-test (state-and-files work-not-done-in-words)
+  ;; work that failed or was stopped is told of in one sentence, a name in it as it is written
+  (flet ((told (work &optional stop)
+           (let* ((got nil)
+                  (job (tuatara:work-later nil "reading /ssh:Box:/A.jpg" work #'identity
+                                           :failed (lambda (words) (setf got words)))))
+             (when stop (tuatara.runtime:job-stop job))
+             (loop repeat 500 until got do (sleep 0.01) (tuatara.runtime:take-in-jobs))
+             got)))
+    (is equal "Reading /ssh:Box:/A.jpg was not done: no room" (told (lambda () (error "no room"))))
+    (is equal "Reading /ssh:Box:/A.jpg was stopped"
+        (told (lambda () (loop (tuatara.runtime:job-check-stop) (sleep 0.01))) t))))
+
 (define-test (state-and-files work-later-finally-after-a-killed-buffer)
   ;; what the work took is let go of even when its buffer was killed before its result came in
   (let* ((buffer (tuatara.buffer:make-buffer "*later*"))

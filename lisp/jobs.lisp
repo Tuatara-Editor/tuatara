@@ -831,8 +831,11 @@ gave nothing (WORK-LATER)."
   (unless (killed-job-buffer-p job)
     (if (eq (tuatara.runtime:job-status job) :done)
         (funcall (later-job-then job) (later-job-result job))
-        (let ((words (format nil "~@(~a~) was not done: ~a" (later-job-words job)
-                             (tuatara.runtime:job-ending-words job))))
+        (let ((words (format nil "~a was ~:[not done: ~a~;stopped~]"
+                             ;; the first letter alone changed: a file's name in the words stays as it is
+                             (string-upcase (later-job-words job) :end 1)
+                             (eq (tuatara.runtime:job-status job) :stopped)
+                             (or (tuatara.runtime:job-error job) "it ended unexpectedly"))))
           (if (later-job-failed job)
               (funcall (later-job-failed job) words)
               (message "~a" words))))))
