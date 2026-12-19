@@ -750,6 +750,16 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
           (is eq nil report)
           (is string= (second files) (gethash "/tmp/files/photo-1.png" names))
           (is string= (format nil "~a is gone" (tuatara.command:abbreviated-path (second files))) failure))
+        ;; the copy of a file elsewhere read, and told of by that file's name
+        (multiple-value-bind (report names failure)
+            (tuatara.defaults::run-on-copies-for-report
+             program (list (cons "master" (list (first files)))
+                           (list "photo" (cons (second files) "/ssh:box:/case/crowd.png")))
+             (lambda (masters photos) (append (list "--master") masters (list "--photo") photos))
+             :label "It" :missing "It is not there" :seconds-setting 'tuatara-user:*sandbox-seconds*)
+          (is eq nil report)
+          (is string= "/ssh:box:/case/crowd.png" (gethash "/tmp/files/photo-1.png" names))
+          (is string= "/ssh:box:/case/crowd.png is gone" failure))
         (is string= "It is not there"
             (handler-case (tuatara.defaults::run-on-copies-for-report
                            (concatenate 'string program "-gone") '() (constantly '())

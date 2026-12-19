@@ -10,8 +10,8 @@
 ;;;; job of the list with its progress in the mode line; duplicates are files
 ;;;; of the same size whose SHA-256 sums agree. g r searches again; after an
 ;;;; operation only the files listed are looked at again. RIMU-SHOW-PATHS
-;;;; lists given files, from any directories, in an order of its own, as a
-;;;; command shows what it found (a ranking of photos).
+;;;; lists given files, from any directories, on other machines too, in an
+;;;; order of its own, as a command shows what it found (a ranking of photos).
 
 (in-package #:tuatara.defaults)
 
@@ -20,6 +20,11 @@
 \\[rimu-find-text], \\[rimu-duplicates]) rather than a directory: what was
 searched for then, a plist."
   (tuatara.buffer:buffer-local buffer 'rimu-found))
+
+(defun rimu-given-elsewhere-p (buffer)
+  "True when the rimu list BUFFER lists files it was given (RIMU-SHOW-PATHS),
+some of them on other machines."
+  (getf (rimu-found-p buffer) :elsewhere))
 
 (defun rimu-forget-found (buffer)
   "Make the rimu list BUFFER a list of a directory again, no longer of files found."
@@ -39,6 +44,29 @@ in /) for the one at RELATIVE, its path from there (a directory's ending in
       (tuatara.io:make-listed name (tuatara.text:string-octets name) stamp (tuatara.io:stamp-size stamp) nil nil
                               (and (eq (tuatara.io:stamp-kind stamp) :symlink)
                                    (tuatara.io:path-stamp path :failure nil))))))
+
+(defun rimu-found-entries (directory relatives)
+  "The entries of a list of files found under DIRECTORY for those at
+RELATIVES, in step (RIMU-FOUND-ENTRY), NIL for each no longer there. Files on
+other machines are asked for together (REMOTE-FOUND-ENTRIES), one whose server
+tells nothing of it kept as one that could not be examined. Complexity:
+O(RELATIVES)."
+  (let* ((elsewhere (mapcar (lambda (relative) (remote-name-p (concatenate 'string directory relative))) relatives))
+         (entries (and (some #'identity elsewhere)
+                       (remote-found-entries directory (loop for relative in relatives
+                                                             for there in elsewhere
+                                                             when there collect relative)))))
+    (loop for relative in relatives
+          for there in elsewhere
+          collect (if there (pop entries) (rimu-found-entry directory relative)))))
+
+(defun rimu-entry-source (buffer entry)
+  "Where the rimu list BUFFER reads ENTRY from: the list's own source
+\(RIMU-SOURCE), or, in a list of files found here and on other machines, that
+of the machine the file is on; NIL for a file on the disk here."
+  (or (rimu-source buffer)
+      (and entry (rimu-given-elsewhere-p buffer)
+           (remote-found-source (rimu-path (rimu-list-directory buffer) entry) (tuatara.io:safe-visit-p buffer)))))
 
 (defun rimu-duplicates-words (entries groups)
   "The line under a list of duplicates saying what it holds: how many files in
@@ -76,9 +104,9 @@ its size, the list keeping the words it was given. A list found by name or
 text as SPEC says counts its files again in the line under it."
   (let* ((directory (rimu-listing-directory listing))
          (groups (rimu-listing-groups listing))
-         (kept (loop for entry across (rimu-listing-entries listing)
+         (kept (loop for again in (rimu-found-entries directory
+                                                      (map 'list #'tuatara.io:listed-name (rimu-listing-entries listing)))
                      for i from 0
-                     for again = (rimu-found-entry directory (tuatara.io:listed-name entry))
                      when again collect (cons again (and groups (aref groups i))))))
     (if groups
         (let* ((counts (let ((table (make-hash-table)))
@@ -107,14 +135,16 @@ text as SPEC says counts its files again in the line under it."
 SPEC, what is searched for (RIMU-FOUND-P); NAME-TEST, how a name's
 characters are compared with the pattern's, as its case says; SEEN, how many
 files were looked at; while duplicates are compared, the car of DONE the
-octets summed of TOTAL; LISTING, what was found, once done or stopped."
+octets summed of TOTAL; LISTING, what was found, once done or stopped;
+EVIDENCE, true when files given are evidence on another machine."
   (spec nil :documentation "What RIMU-SEARCH looks for, as RIMU-FOUND-P takes it.")
   (name-test #'char= :documentation "How RIMU-SEARCH compares a name's characters with its pattern's.")
   (seen 0 :documentation "How many files RIMU-SEARCH has looked at.")
   (done (list 0)
         :documentation "A list whose car counts the octets summed so far while RIMU-SEARCH compares duplicates.")
   (total 0 :documentation "How many octets RIMU-SEARCH has to sum while it compares duplicates.")
-  (listing nil :documentation "What RIMU-SEARCH found, once it is done or stopped, or NIL."))
+  (listing nil :documentation "What RIMU-SEARCH found, once it is done or stopped, or NIL.")
+  (evidence nil :documentation "True when a file given to RIMU-SEARCH is evidence on another machine."))
 
 (defun rimu-search-what (spec)
   "What SPEC searches for, in words: *.pdf in ~/x, duplicates in ~/x."
@@ -245,13 +275,18 @@ first."
 
 (defun rimu-find-given (spec)
   "The files SPEC gives (RIMU-SHOW-PATHS), as a RIMU-LISTING in their groups
-and order, those no longer there left out: nothing is searched."
-  (let ((directory (getf spec :directory)))
-    (rimu-grouped-listing directory
-                          (loop for (path . group) in (getf spec :paths)
-                                for entry = (rimu-found-entry directory (subseq path (length directory)))
-                                when entry collect (cons entry group))
-                          (getf spec :words))))
+and order, those no longer there left out and how many said: nothing is
+searched."
+  (let* ((directory (getf spec :directory)) (paths (getf spec :paths))
+         (listed (loop for (nil . group) in paths
+                       for entry in (rimu-found-entries directory (loop for (path) in paths
+                                                                        collect (subseq path (length directory))))
+                       when entry collect (cons entry group)))
+         (gone (- (length paths) (length listed))))
+    (rimu-grouped-listing directory listed
+                          (if (plusp gone)
+                              (format nil "~@[~a; ~]~:d no longer there" (getf spec :words) gone)
+                              (getf spec :words)))))
 
 (defun rimu-find-by-name (job)
   "On JOB's thread, the files under the directory JOB searches whose names
@@ -273,7 +308,9 @@ stopped while comparing duplicates."
   (let ((spec (rimu-search-spec job)))
     (ecase (getf spec :kind)
       (:duplicates (rimu-find-duplicates job))
-      (:given (rimu-find-given spec))
+      (:given
+       (setf (rimu-search-evidence job) (and (getf spec :elsewhere) (remote-any-evidence-p (mapcar #'car (getf spec :paths)))))
+       (rimu-find-given spec))
       ((:name :text) (rimu-find-by-name job)))))
 
 (defun rimu-start-search (buffer)
@@ -301,6 +338,9 @@ many, or why there are none."
   (let ((buffer (rimu-search-buffer job)))
     (when (and (live-buffer-p buffer) (eq (tuatara.buffer:buffer-local buffer 'rimu-search) job))
       (setf (tuatara.buffer:buffer-local buffer 'rimu-search) nil)
+      ;; as a directory of evidence there is listed
+      (when (rimu-search-evidence job)
+        (setf (tuatara.io:safe-visit-p buffer) t))
       (let ((listing (or (rimu-search-listing job)
                          (make-rimu-listing (getf (rimu-search-spec job) :directory) #() nil nil
                                             (substitute-command-keys
@@ -327,9 +367,13 @@ finding them in the background."
   "Show a rimu list, called NAME, of the files of GROUPS, a list of lists of
 full native names, in that order: each group after the one before, a line
 apart, its files in the order given; the files may stand in any directories,
-each named by its path from the one all are in. WORDS is the line saying what
+each named by its path from the one all are in. Files on other machines
+\(/ssh:HOST:/path) may be among them; from several machines, or with files
+here, all are in /, each named ssh:HOST:/path. WORDS is the line saying what
 the list holds; with SAFE it is opened safely (its preview showing files as
-they are opened safely); DETAILS, when given, says whether it shows the details
+they are opened safely, and a file on another machine only from the copy of it
+kept here, when one was read); else the preview of a list with files on other
+machines is off to begin with. DETAILS, when given, says whether it shows the details
 \(\\<rimu-mode>\\[rimu-toggle-details]). It is like any list of files found:
 marks, the preview, the operations and the columns work on it, and
 \\<rimu-mode>\\[revert-buffer] looks at each file again, keeping the order.
@@ -338,10 +382,16 @@ Returns the list."
                       for number downfrom -1
                       append (loop for path in group collect (cons path number))))
          (directory (paths-common-directory (mapcar #'car paths)))
-         (spec (list :kind :given :directory directory :paths paths :words words))
+         (elsewhere (and (some (lambda (path) (remote-name-p (car path))) paths) t))
+         (spec (list :kind :given :directory directory :paths paths :words words :elsewhere elsewhere))
          (buffer (rimu-make-list directory :name (or name (rimu-buffer-name directory)))))
-    (setf (tuatara.buffer:buffer-local buffer 'rimu-found) spec)
-    (when safe (setf (tuatara.io:safe-visit-p buffer) t))
+    (setf (tuatara.buffer:buffer-local buffer 'rimu-found) spec
+          ;; all on one machine: the list is of that machine, as one of a directory there is
+          (tuatara.buffer:buffer-local buffer 'rimu-rewound) (remote-found-source directory safe))
+    (if safe
+        (setf (tuatara.io:safe-visit-p buffer) t)
+        (when elsewhere
+          (setf (list-preview-p buffer) nil)))
     (when details-p (setf (tuatara.buffer:buffer-local buffer 'rimu-details) details))
     (show-buffer buffer)
     (rimu-start-search buffer)

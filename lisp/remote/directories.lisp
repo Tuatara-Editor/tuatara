@@ -38,9 +38,22 @@ between them; NAME alone after a /ssh:HOST: naming the home directory there."
 (define-record (remote-rimu-source (:constructor make-remote-rimu-source (host)) (:copier nil))
   "Where a rimu list of a directory on another machine reads it: HOST, as ssh
 takes it; EVIDENCE, true once a directory it listed was found to be evidence
-\(REMOTE-EVIDENCE-WORDS)."
+\(REMOTE-EVIDENCE-WORDS); KEPT-ONLY, true for files found that are listed opened
+safely: the preview then shows a file only from the copy kept here
+\(CALL-WITH-KEPT-REMOTE-COPY)."
   (host "" :type string :read-only t :documentation "The machine SOURCE lists directories of, as ssh takes it.")
-  (evidence nil :documentation "True once a directory SOURCE listed was found to be evidence."))
+  (evidence nil :documentation "True once a directory SOURCE listed was found to be evidence.")
+  (kept-only nil :documentation "True when the preview shows the files of SOURCE only from copies kept here."))
+
+(defun remote-found-source (name safe)
+  "Where a rimu list of files found reads NAME, a file it lists or the
+directory all of them are in, when that is on another machine
+\(/ssh:HOST:/path): a REMOTE-RIMU-SOURCE, with SAFE, for a list opened safely,
+one that shows only the copies kept here; NIL for a name here."
+  (and (remote-name-p name)
+       (let ((source (make-remote-rimu-source (remote-name-host name))))
+         (setf (remote-rimu-source-kept-only source) safe)
+         source)))
 
 (defun remote-listed (name attributes &optional target target-attributes)
   "An entry of a directory on another machine, NAME with ATTRIBUTES
@@ -51,21 +64,77 @@ nowhere)."
                           (or (getf attributes :size) 0) nil target
                           (and target-attributes (remote-stamp target-attributes))))
 
+(defun remote-ask-of-each (host directory paths kinds)
+  "What the server of HOST answers to a request of each of KINDS (:STAT,
+:LSTAT, :READLINK) for each of PATHS, in step with them, each a list of its
+answers (SFTP-ASK-EACH). DIRECTORY names what is examined where that fails.
+The requests go to the server a lot at a time."
+  (let ((answers (call-with-sftp host directory "examine"
+                                 (lambda (link)
+                                   (sftp-ask-each link
+                                                  (loop for path in paths
+                                                        nconc (loop for kind in kinds collect (list kind (list path))))
+                                                  directory "examine")))))
+    (loop for nil in paths
+          collect (loop for nil in kinds collect (pop answers)))))
+
 (defun remote-link-details (host directory names)
   "For each of NAMES, links in DIRECTORY on HOST, a path ending in /, what it
 holds and the attributes of where it leads (NIL: nowhere), as a list of
 \(TARGET . ATTRIBUTES). The requests go to the server a lot at a time."
-  (call-with-sftp
-   host directory "examine"
-   (lambda (link)
-     (let ((answers (sftp-ask-each link
-                                   (loop for name in names
-                                         for path = (concatenate 'string directory name)
-                                         collect (list :readlink (list path))
-                                         collect (list :stat (list path)))
-                                   directory "examine")))
-       (loop for (readlink stat) on answers by #'cddr
-             collect (cons (remote-link-target readlink) (remote-link-attributes stat)))))))
+  (loop for (readlink stat) in (remote-ask-of-each host directory
+                                                   (loop for name in names collect (concatenate 'string directory name))
+                                                   '(:readlink :stat))
+        collect (cons (remote-link-target readlink) (remote-link-attributes stat))))
+
+(defun remote-attributes-each (names &key failures)
+  "The attributes of each of NAMES, files on other machines
+\(/ssh:HOST:/path), in step with them, a link's its own; NIL for one that is
+not there. The files of one machine are asked for together. Refused when a
+server cannot be reached, or tells nothing of a file; with FAILURES, :UNKNOWN
+is given for that file, or each of that machine's. Complexity: O(NAMES)."
+  (let ((found (make-array (length names) :initial-element nil))
+        (hosts '()))
+    (loop for name in names
+          for i from 0
+          do (multiple-value-bind (host path) (remote-name-parts name)
+               (let ((asked (or (assoc host hosts :test #'string=) (first (push (list host) hosts)))))
+                 (push (cons i (if (string= path "") "." path)) (cdr asked)))))
+    (flet ((told (function)
+             (handler-bind ((tuatara.io:file-system-error
+                              (lambda (condition)
+                                (declare (ignore condition))
+                                (when failures (return-from told :unknown)))))
+               (funcall function))))
+      (loop for (host . asked) in (reverse hosts)
+            for paths = (mapcar #'cdr asked)
+            for answers = (told (lambda () (remote-ask-of-each host (first paths) paths '(:lstat))))
+            do (loop for (i) in asked
+                     do (setf (aref found i)
+                              (if (eq answers :unknown)
+                                  :unknown
+                                  (let ((answer (first (pop answers))))
+                                    (told (lambda () (remote-link-attributes answer)))))))))
+    (coerce found 'list)))
+
+(defun remote-found-entries (directory relatives)
+  "The entries of a list of files found under DIRECTORY for those at
+RELATIVES, their paths from there, all of them on other machines, in step, as
+RIMU-FOUND-ENTRY gives one of a file here: NIL for one no longer there, and
+one that could not be examined (no stamp) when its server tells nothing of it."
+  (flet ((name (relative) (concatenate 'string directory relative)))
+    (loop for relative in relatives
+          for attributes in (remote-attributes-each (mapcar #'name relatives) :failures t)
+          collect (cond ((null attributes) nil)
+                        ((eq :unknown attributes)
+                         (tuatara.io:make-listed relative (tuatara.text:string-octets relative) nil 0 nil nil nil))
+                        ((eq :link (remote-kind attributes))
+                         (multiple-value-bind (host path) (remote-name-parts (name relative))
+                           (destructuring-bind ((target . leads-to))
+                               (handler-case (remote-link-details host "" (list path))
+                                 (tuatara.io:file-system-error () '((nil))))
+                             (remote-listed relative attributes (or target "") leads-to))))
+                        (t (remote-listed relative attributes))))))
 
 (defun remote-link-target (answer)
   "Where a link leads, from ANSWER, the server's answer to a request to read
@@ -153,10 +222,13 @@ when FUNCTION returns. Refused for a file of evidence, which is not read unasked
 and one larger than *REMOTE-PREVIEW-SIZE-LIMIT*. With START-ONLY, a file larger
 than that many octets is read only as far as that unless it is a PDF, an image or an
 Office document (PREVIEW-NEEDS-WHOLE-FILE-P), and FUNCTION is given its real size,
-which it must not read past START-ONLY of."
+which it must not read past START-ONLY of. A source that shows only copies
+kept here gives the one kept of the file (CALL-WITH-KEPT-REMOTE-COPY)."
   (multiple-value-bind (host path)
       (remote-name-parts (concatenate 'string directory (tuatara.text:octets-string octets)))
     (let ((*remote-cancel* cancel))
+      (when (remote-rimu-source-kept-only source)
+        (return-from rimu-source-call-with-entry (call-with-kept-remote-copy host path function)))
       (let ((evidence (or (remote-rimu-source-evidence source) (remote-evidence-words host path))))
         (when evidence
           (refuse "not previewed, as it is evidence~@[: ~a~]" (and (stringp evidence) evidence))))
@@ -232,6 +304,7 @@ when it is found to be by the server's word (REMOTE-RIMU-LISTING)."
   (or (find-if (lambda (buffer)
                  (and (rimu-list-p buffer)
                       (remote-rimu-source-p (rimu-source buffer))
+                      (not (rimu-found-p buffer))
                       (not (tuatara.buffer:buffer-local buffer 'rimu-preview-buffer))
                       (equal (rimu-list-directory buffer) directory)))
                tuatara.buffer:*buffers*)
@@ -291,9 +364,53 @@ directory here cannot be read."
               collect (list name (local-kind-word own) size)))))
 
 (defparameter *remote-copies-most* 256
-  "The most files of a directory on another machine LOCAL-COPIES copies here
-at once, whatever is asked: each copy's entry of the cache is held open until
-they have all been used.")
+  "The most files on other machines LOCAL-COPIES copies here at once, whatever
+is asked: each copy's entry of the cache is held open until they have all
+been used.")
+
+(defun call-taking-copies (user function)
+  "Call FUNCTION with a function that gives the native name here of a file
+named here or on another machine: the name itself, or the whole copy of a
+file there (REMOTE-WHOLE-COPY), its entry of the cache held for USER. The
+copies taken are let go of again when FUNCTION fails or is stopped."
+  (let ((taken '()) (done nil))
+    (unwind-protect
+         (multiple-value-prog1
+             (funcall function (lambda (name)
+                                 (tuatara.runtime:job-check-stop)
+                                 (if (remote-name-p name)
+                                     (multiple-value-bind (copy directory) (remote-whole-copy user name)
+                                       (push directory taken)
+                                       copy)
+                                     (tuatara.io:native name))))
+           (setf done t))
+      (unless done
+        (dolist (directory taken)
+          (stop-using-cache-directory directory user))))))
+
+(defun check-files-to-copy (names)
+  "Refuse, saying which, when one of NAMES, files here or on other machines, is
+not there or is no plain file, a link there being none; when more than
+*REMOTE-COPIES-MOST* are on other machines; and when there is no room here
+for copies of those (REMOTE-CHECK-ROOM)."
+  (let ((there (remove-if-not #'remote-name-p names)))
+    (when (> (length there) *remote-copies-most*)
+      (refuse "~:d files on other machines are more than the ~:d read at once"
+              (length there) *remote-copies-most*))
+    (dolist (name names)
+      (unless (remote-name-p name)
+        (case (tuatara.io:path-kind name)
+          (:regular)
+          ((nil) (refuse "~a is not there" (escape-controls name)))
+          (t (refuse "~a is not a file" (escape-controls name))))))
+    (when there
+      (let ((attributes (remote-attributes-each there)))
+        (loop for name in there
+              for own in attributes
+              do (cond ((null own) (refuse "~a is not there" (escape-controls name)))
+                       ((not (eq :file (remote-kind own))) (refuse "~a is not a plain file" (escape-controls name)))))
+        (remote-check-room (private-cache-directory "remote/")
+                           (loop for own in attributes sum (or (getf own :size) 0)))))))
 
 (defun local-copies (user name take most directory)
   "The files NAME, here or on another machine (/ssh:HOST:/path), stands for,
@@ -310,43 +427,38 @@ nor a directory, with DIRECTORY for what is not a directory, for a directory
 that cannot be read, and for a directory there whose files would leave less
 room here than TUATARA.IO:*SNAPSHOT-FREE-MARGIN* (REMOTE-CHECK-ROOM). What
 was copied before a failure, or before the job was stopped, is let go of
-again. Called in a job's work."
-  (let ((name (if (remote-name-p name) name (tuatara.io:native (tuatara.io:expand-path name))))
-        (taken '()))
-    (flet ((here (name)
-             (if (remote-name-p name)
-                 (multiple-value-bind (copy directory) (remote-whole-copy user name)
-                   (push directory taken)
-                   copy)
-                 (tuatara.io:native name))))
-      (let ((done nil))
-        (unwind-protect
-             (multiple-value-prog1
-                 (case (remote-or-local-kind name)
-                   ((nil) (refuse "~a is not there" (escape-controls name)))
-                   (:file (when directory
-                            (refuse "~a is not a directory" (escape-controls name)))
-                    (values (list (here name)) 0))
-                   (:directory
-                    (let* ((listed (sort (loop for entry in (remote-or-local-entries name)
-                                               when (and (eq (second entry) :file) (funcall take (first entry)))
-                                                 collect entry)
-                                         #'string< :key #'first))
-                           (most (if (remote-name-p name)
-                                     (min (or most *remote-copies-most*) *remote-copies-most*)
-                                     most))
-                           (kept (if (and most (> (length listed) most)) (subseq listed 0 most) listed)))
-                      (when (remote-name-p name)
-                        (remote-check-room (private-cache-directory "remote/") (reduce #'+ kept :key #'third)))
-                      (values (loop for (entry) in kept
-                                    do (tuatara.runtime:job-check-stop)
-                                    collect (here (remote-join name entry)))
-                              (- (length listed) (length kept)))))
-                   (t (refuse "~a is neither a file nor a directory" (escape-controls name))))
-               (setf done t))
-          (unless done
-            (dolist (directory taken)
-              (stop-using-cache-directory directory user))))))))
+again. NAME may be a list of names, each of a file: their names here are then
+given in step with it, none left out, TAKE, MOST and DIRECTORY not used, and
+refused as CHECK-FILES-TO-COPY says. Called in a job's work."
+  (flet ((whole-name (name)
+           (if (remote-name-p name) name (tuatara.io:native (tuatara.io:expand-path name)))))
+    (if (listp name)
+        (let ((names (mapcar #'whole-name name)))
+          (check-files-to-copy names)
+          (values (call-taking-copies user (lambda (here) (mapcar here names))) 0))
+        (let ((name (whole-name name)))
+          (call-taking-copies
+           user
+           (lambda (here)
+             (case (remote-or-local-kind name)
+               ((nil) (refuse "~a is not there" (escape-controls name)))
+               (:file (when directory
+                        (refuse "~a is not a directory" (escape-controls name)))
+                (values (list (funcall here name)) 0))
+               (:directory
+                (let* ((listed (sort (loop for entry in (remote-or-local-entries name)
+                                           when (and (eq (second entry) :file) (funcall take (first entry)))
+                                             collect entry)
+                                     #'string< :key #'first))
+                       (most (if (remote-name-p name)
+                                 (min (or most *remote-copies-most*) *remote-copies-most*)
+                                 most))
+                       (kept (if (and most (> (length listed) most)) (subseq listed 0 most) listed)))
+                  (when (remote-name-p name)
+                    (remote-check-room (private-cache-directory "remote/") (reduce #'+ kept :key #'third)))
+                  (values (loop for (entry) in kept collect (funcall here (remote-join name entry)))
+                          (- (length listed) (length kept)))))
+               (t (refuse "~a is neither a file nor a directory" (escape-controls name))))))))))
 
 (defun local-copies-later (name then &key (buffer (current-buffer)) (take (constantly t)) most directory)
   "Call THEN with the files NAME stands for here, a list of native names, and
@@ -361,7 +473,11 @@ there, its plain files that TAKE, a function of an entry's name, takes,
 sorted by name, at most MOST of them, each likewise, links and directories
 within it left out (LOCAL-COPIES: of a directory there no more than
 *REMOTE-COPIES-MOST*, and only where there is room for them all); with
-DIRECTORY, NAME must be a directory. The copies are held in the cache until
+DIRECTORY, NAME must be a directory. NAME may also be a list of names, each of
+a file, here or there: THEN is given their names here in step with it, none
+left out, and the reading is refused, saying why, when one is not there or is
+no plain file, and when more than *REMOTE-COPIES-MOST* are on other machines.
+The copies are held in the cache until
 THEN returns, or, when THEN returns a job that reads them (START-JOB-THREAD,
 WORK-LATER), until that job has ended and been taken in (WHEN-JOB-TAKEN-IN),
 but not a job that one starts in turn. After that the cache keeps them as it
@@ -372,8 +488,9 @@ it at most *SAVE-WAIT* (TAKE-IN-SOON), so that a quick read is taken in at
 once. Complexity: O(1) on the editor's thread, which waits at most
 *SAVE-WAIT*."
   (let* ((holder (list :copies name))
+         (words (if (listp name) (format nil "~:d file~:p" (length name)) (escape-controls name)))
          (given nil)
-         (job (work-later buffer (format nil "reading ~a" (escape-controls name))
+         (job (work-later buffer (format nil "reading ~a" words)
                           (lambda () (multiple-value-list (local-copies holder name take most directory)))
                           (lambda (result)
                             (setf given t)
@@ -386,7 +503,7 @@ once. Complexity: O(1) on the editor's thread, which waits at most
                                                      reader (lambda () (stop-using-cache holder)))
                                                     (stop-using-cache holder)))))))
                           :finally (lambda () (unless given (stop-using-cache holder))))))
-    (take-in-soon job *save-wait* (format nil "Reading ~a" (escape-controls name)))
+    (take-in-soon job *save-wait* (format nil "Reading ~a" words))
     job))
 
 (defun remote-copy-down (from to &key most)

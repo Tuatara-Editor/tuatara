@@ -106,8 +106,9 @@ NIL when there is none.")
 
 (defun rimu-safe-on-server-p (buffer)
   "True when BUFFER, a rimu list, shows a directory on another machine and is
-opened safely."
+opened safely; not for files found, whose preview shows the copies kept here."
   (and (tuatara.io:safe-visit-p buffer)
+       (not (rimu-found-p buffer))
        (remote-name-p (rimu-list-directory buffer))))
 
 (defun rimu-previewing-p (buffer)
@@ -277,7 +278,7 @@ is taken away."
                           (tuatara.buffer:buffer-local preview 'rimu-preview-pdf)
                           (rimu-preview-buffer-entry state)
                           ;; a directory as a commit left it: the file as it is now is not opened in its place
-                          (not (rimu-source list))
+                          (not (rimu-entry-source list (rimu-preview-buffer-entry state)))
                           ;; its pages can be drawn: else the preview stays as it is, never the file opened
                           (eq (tuatara.io:sandbox-status-now) :ready)
                           (find-pdf-decoder))
@@ -422,10 +423,16 @@ the rest at once."
     (let* ((kind (rimu-leads-to entry))
            (list (tuatara.display:window-buffer (rimu-preview-list-window state)))
            ;; a directory as a commit left it: its files as they were then
-           (rewound (rimu-source list)))
+           (rewound (rimu-entry-source list entry)))
       (setf (rimu-preview-shown state) entry)
       (case kind
-        (:directory (rimu-preview-directory-list state entry directory))
+        (:directory
+         (if (and rewound (rimu-found-p list))
+             ;; a file given that is a directory on its machine: nothing more is asked of it
+             (rimu-preview-show state (side-preview-note (tuatara.io:listed-name entry)
+                                                         "A directory on another machine: RET lists it.")
+                                t entry)
+             (rimu-preview-directory-list state entry directory)))
         (:regular
          (let ((visiting (and (not rewound)
                               ;; not the file's buffer a quick edit left to go with the preview
@@ -664,7 +671,7 @@ file on another machine is opened with \\`RET' instead."
       (rimu-close-preview)
       (setf state (setf *rimu-preview-state* (make-rimu-preview list-window))))
     (cond ((null entry) (message "No file on this line"))
-          ((remote-name-p directory)
+          ((remote-name-p (rimu-path directory entry))
            (message "A file on another machine is not edited here: RET opens it"))
           ((tuatara.io:safe-visit-p list)
            (message "This list is opened safely: RET opens the file safely, nothing is edited here"))

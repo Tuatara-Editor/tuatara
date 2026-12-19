@@ -603,25 +603,39 @@ looked at first on the job's thread: that is said when it is taken in."
     (message "~a ~d...~@[ (~a)~]" (rimu-operation-words operation) (length pairs) (rimu-target verb pairs))
     operation))
 
+(defun rimu-given-touched-p (given touched)
+  "True when one of GIVEN, the files a list was given to show (RIMU-SHOW-PATHS),
+each (PATH . GROUP), is in the table TOUCHED of paths with no / at their end,
+or under one of them. Complexity: O(GIVEN), each looked up once for each
+directory above it."
+  (loop for (path) in given
+          thereis (loop for at = (string-right-trim "/" path) then (string-right-trim "/" (tuatara.io:parent-path at))
+                        until (string= at "")
+                          thereis (gethash at touched))))
+
 (defun rimu-refresh-lists (paths &key below)
   "Read again, in the background, the rimu lists showing a directory any of
-PATHS is in, or is, and the lists of files found under a directory any of
-PATHS is in. The sizes kept of PATHS and the directories above them are
+PATHS is in, or is, the lists of files found under a directory any of PATHS
+is in, and those of files given that any of PATHS is, or holds. The sizes kept of PATHS and the directories above them are
 forgotten (RIMU-FORGET-SIZES); with BELOW, for PATHS that are trees written,
 moved or taken away, those of the directories under them too."
   (rimu-forget-sizes paths :below below)
-  (let ((directories (make-hash-table :test 'equal)))
+  (let ((directories (make-hash-table :test 'equal))
+        (touched (make-hash-table :test 'equal)))
     (dolist (path paths)
-      (setf (gethash (tuatara.io:parent-path path) directories) t
+      (setf (gethash (string-right-trim "/" path) touched) t
+            (gethash (tuatara.io:parent-path path) directories) t
             (gethash (concatenate 'string (string-right-trim "/" path) "/") directories) t))
     (dolist (buffer (copy-list tuatara.buffer:*buffers*))
       (when (and (rimu-list-p buffer)
                  (let ((directory (rimu-list-directory buffer)))
                    ;; a directory as a commit left it does not change; one on another machine does
                    (and (or (not (rimu-source buffer)) (remote-name-p directory))
-                        (if (rimu-found-p buffer)
-                            (some (lambda (path) (tuatara.io:path-within-p path directory)) paths)
-                            (gethash directory directories)))))
+                        (cond ((not (rimu-found-p buffer)) (gethash directory directories))
+                              ;; a list of given files takes in no others, and those elsewhere cost a look there
+                              ((eq :given (getf (rimu-found-p buffer) :kind))
+                               (rimu-given-touched-p (getf (rimu-found-p buffer) :paths) touched))
+                              (t (some (lambda (path) (tuatara.io:path-within-p path directory)) paths))))))
         (rimu-update buffer :reread t :wait nil)))))
 
 (defmethod tuatara.runtime:job-take-in ((operation rimu-operation))

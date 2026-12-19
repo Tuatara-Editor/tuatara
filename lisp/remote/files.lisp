@@ -310,6 +310,21 @@ it. Asks the server: for work in the background."
         (remote-evidence-words host there real)
         (remote-evidence-words host there))))
 
+(defun remote-any-evidence-p (names)
+  "True when one of NAMES, files here or on other machines, is on another
+machine in a directory that is evidence (REMOTE-DIRECTORY-EVIDENCE-WORDS),
+each directory asked of once, and when that could not be told. Asks no server
+while *EVIDENCE-DIRECTORIES* names no directory; for work in the background."
+  (and (evidence-rules)
+       (let ((seen (make-hash-table :test 'equal)))
+         (loop for name in names
+                 thereis (and (remote-name-p name)
+                              (multiple-value-bind (host path) (remote-name-parts name)
+                                (let ((directory (remote-path-directory-and-name path)))
+                                  (and (not (shiftf (gethash (cons host directory) seen) t))
+                                       (handler-case (remote-directory-evidence-words host directory)
+                                         (tuatara.io:file-system-error () t))))))))))
+
 (defun remote-directory-writable-p (host path)
   "True when PATH on HOST, ending in / or \"\" for the home directory there,
 is a directory, links followed, whose permissions let you make a file in it:
@@ -709,6 +724,45 @@ reuse of it waits on (REMOTE-KEPT-COPY); refused when another holds it."
     (unwind-protect (funcall function)
       (tuatara.runtime:close-fd-quietly fd "~a" directory))))
 
+(defun remote-unchanged-since-p (known attributes)
+  "True when a file on another machine has the size, time, owner, group and
+permissions now, as ATTRIBUTES give them, that it had when the copy KNOWN
+tells of was read (READ-REMOTE-COPY-FACTS)."
+  (every (lambda (name) (eql (getf known name) (getf attributes name)))
+         '(:size :mtime :uid :gid :permissions)))
+
+(defun remote-copies-kept-p (host)
+  "True when the cache keeps a copy of some file on HOST: without one, its
+server need not be asked where a file is. Complexity: O(the cache's entries)."
+  (let ((prefix (remote-name host "")))
+    (some (lambda (entry) (and (string= "remote" (cache-entry-kind entry))
+                               (uiop:string-prefix-p prefix (cache-entry-key entry))))
+          (state-list-entries *cache-entries*))))
+
+(defun call-with-kept-remote-copy (host path function)
+  "Call FUNCTION as TUATARA.IO:CALL-WITH-FILE does with the copy kept here of
+the file at PATH on HOST, read whole earlier, the file's contents not read
+again: its server is asked only where it is and whether it has changed.
+Refused, saying so, when no whole copy is kept as it was read, or the file
+has changed since."
+  (let* ((real (and (remote-copies-kept-p host) (remote-kept-real-path host path)))
+         (user (list :kept-copy real)))
+    (multiple-value-bind (directory facts)
+        (and real (find-cache-entry "remote" (remote-name host real) :user user))
+      (unless directory
+        (refuse "Not read from ~a unasked, as this list is opened safely: RET opens it" host))
+      (unwind-protect
+           (let ((known (read-remote-copy-facts facts))
+                 (copy (tuatara.io:path-join directory (tuatara.io:native-file-name real))))
+             (unless (and known (eq :all (getf known :arrived))
+                          (not (remote-copy-being-written-p directory))
+                          (remote-copy-intact-p copy known))
+               (refuse "Not read from ~a unasked, as this list is opened safely: RET opens it" host))
+             (unless (remote-unchanged-since-p known (remote-attributes host real))
+               (refuse "Changed on ~a since it was read: RET opens it as it is now" host))
+             (tuatara.io:call-with-file copy function))
+        (stop-using-cache-directory directory user)))))
+
 (defun remote-kept-copy (job key path attributes)
   "The copy of PATH, the file named KEY on another machine, kept in the cache
 from an earlier read, for JOB to go on with, a KEPT-REMOTE-COPY, the entry
@@ -726,8 +780,7 @@ it holds differs from the file there where they are compared
           ;; let go of the entry unless it is used, however the comparing ends
           (unwind-protect
                (setf compared (and known
-                                   (every (lambda (name) (eql (getf known name) (getf attributes name)))
-                                          '(:size :mtime :uid :gid :permissions))
+                                   (remote-unchanged-since-p known attributes)
                                    (not (remote-copy-being-written-p directory))
                                    (remote-copy-intact-p copy known)
                                    (remote-copy-compared (remote-file-host (remote-read-job-remote job))

@@ -4086,6 +4086,232 @@ file descriptor."
               (tuatara.buffer:kill-buffer buffer)
               (kill-remote-buffers)))))))
 
+(define-test (remote-files local-copies-of-named-files)
+  ;; a list of names, files here and there: their names here in step with it, a directory there reached by a link
+  ;; too; one gone, a directory or a link there, or more than the most, refused by name and every copy let go of
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (far (concatenate 'string "/ssh:box:" there))
+               (buffer (tuatara.buffer:make-buffer "*copies*")))
+          (ensure-directories-exist (concatenate 'string there "real/"))
+          (dolist (name '("real/b.jpg" "a.jpg" "here.jpg"))
+            (alexandria:write-string-into-file name (concatenate 'string there name)))
+          (sb-posix:symlink (concatenate 'string there "real") (concatenate 'string there "led"))
+          (sb-posix:symlink (concatenate 'string there "a.jpg") (concatenate 'string there "link.jpg"))
+          (flet ((copies (&rest names)
+                   (multiple-value-list (tuatara.defaults::local-copies buffer names (constantly t) nil nil)))
+                 (far (name) (concatenate 'string far name)))
+            (unwind-protect
+                 (progn
+                   (destructuring-bind (paths more)
+                       (copies (far "led/b.jpg") (concatenate 'string there "here.jpg") (far "a.jpg"))
+                     (is = 0 more)
+                     (is equal '("real/b.jpg" "here.jpg" "a.jpg") (mapcar #'file-text paths) "in step")
+                     (is string= (concatenate 'string there "here.jpg") (second paths) "a file here is itself"))
+                   (tuatara.defaults::stop-using-cache buffer)
+                   (is equal '(nil 0) (copies))
+                   (flet ((refused (&rest names)
+                            (prog1 (handler-case (progn (apply #'copies names) "")
+                                     (tuatara.runtime:refusal (refusal) (princ-to-string refusal)))
+                              (false (tuatara.defaults::cache-directories-used-by buffer) "nothing held"))))
+                     (true (search "gone.jpg is not there" (refused (far "a.jpg") (far "gone.jpg"))))
+                     (true (search "gone.jpg is not there"
+                                   (refused (far "a.jpg") (concatenate 'string there "gone.jpg"))))
+                     (true (search "real is not a plain file" (refused (far "a.jpg") (far "real"))))
+                     (true (search "link.jpg is not a plain file" (refused (far "link.jpg"))))
+                     (let ((tuatara.defaults::*remote-copies-most* 1))
+                       (true (search "2 files on other machines are more than the 1"
+                                     (refused (far "a.jpg") (far "real/b.jpg")))))))
+              (tuatara.buffer:kill-buffer buffer)
+              (kill-remote-buffers)))))))
+
+(defun given-list-read (name)
+  "A step waiting until the rimu list called NAME has its files listed and no
+work of its own left."
+  (list :until (lambda ()
+                 (let ((list (tuatara.buffer:find-buffer name)))
+                   (and list
+                        (tuatara.buffer:buffer-local list 'tuatara.defaults::rimu-listing)
+                        (null (tuatara.buffer:buffer-local list 'tuatara.defaults::rimu-search))
+                        (null (tuatara.defaults::rimu-list-job list)))))))
+
+(defun given-names (name)
+  "The names of the files the rimu list called NAME lists, in order."
+  (map 'list #'tuatara.io:listed-name
+       (tuatara.defaults::rimu-listing-entries
+        (tuatara.defaults::rimu-list-listing (tuatara.buffer:find-buffer name)))))
+
+(define-test (remote-files given-files-listed-there)
+  ;; files given to a rimu list, all there: their order kept, named from the directory they are in, the list one of
+  ;; that machine, its preview off; looked at again, one gone leaves it; a server not reached leaves it as it was
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir)) (far (concatenate 'string "/ssh:box:" there)))
+          (ensure-directories-exist (concatenate 'string there "sub/"))
+          (dolist (name '("z.jpg" "sub/m.jpg" "a.jpg"))
+            (alexandria:write-string-into-file name (concatenate 'string there name)))
+          (unwind-protect
+               (progn
+                 (remote-session (list :until (lambda ()
+                                                (tuatara.defaults::rimu-show-paths
+                                                 (list (list (concatenate 'string far "z.jpg"))
+                                                       (list (concatenate 'string far "sub/m.jpg")
+                                                             (concatenate 'string far "a.jpg")))
+                                                 :name "*given*" :words "Three given")
+                                                t))
+                                 (given-list-read "*given*"))
+                 (let ((list (tuatara.buffer:find-buffer "*given*")))
+                   (is equal '("z.jpg" "sub/m.jpg" "a.jpg") (given-names "*given*"))
+                   (is string= far (tuatara.defaults::rimu-list-directory list))
+                   (false (tuatara.defaults::list-preview-p list))
+                   (true (search "works on files here"
+                                 (tuatara.defaults::rimu-source-refusal 'tuatara.defaults::rimu-diff list)))
+                   (false (tuatara.defaults::rimu-source-refusal 'tuatara.defaults::rimu-copy list))
+                   (isnt eq list (tuatara.defaults::remote-rimu-list far) "not taken for the directory's own list")
+                   (delete-file (concatenate 'string there "z.jpg"))
+                   (let ((again (tuatara.defaults::rimu-found-again (tuatara.defaults::rimu-list-listing list))))
+                     (is equal '("sub/m.jpg" "a.jpg")
+                         (map 'list #'tuatara.io:listed-name (tuatara.defaults::rimu-listing-entries again))))
+                   (is string= "Three given; 1 no longer there"
+                       (tuatara.defaults::rimu-listing-found
+                        (tuatara.defaults::rimu-find-given (tuatara.defaults::rimu-found-p list))))
+                   ;; no server: each file kept, as one not examined, never an empty list
+                   (tuatara.defaults::close-remote-links)
+                   (let ((program tuatara.defaults::*ssh-program*))
+                     (unwind-protect
+                          (progn
+                            (setf tuatara.defaults::*ssh-program* "/bin/false")
+                            (let ((entries (tuatara.defaults::rimu-listing-entries
+                                            (tuatara.defaults::rimu-found-again
+                                             (tuatara.defaults::rimu-list-listing list)))))
+                              (is = 3 (length entries))
+                              (true (every (lambda (entry)
+                                             (search "could not be examined"
+                                                     (tuatara.defaults::rimu-unopenable-reason entry)))
+                                           entries))))
+                       (setf tuatara.defaults::*ssh-program* program)))))
+            (let ((list (tuatara.buffer:find-buffer "*given*"))) (when list (tuatara.buffer:kill-buffer list)))
+            (kill-remote-lists))))))
+
+(define-test (remote-files given-files-here-and-there)
+  ;; files here and on two machines in one list: each named by its whole name, a command working on files here
+  ;; refused on the line of one there alone; opened safely, the preview shows one there only from its kept copy, and
+  ;; not once it has changed there
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (here (concatenate 'string there "here.txt"))
+               (far (concatenate 'string "/ssh:box:" there "far.txt"))
+               (other (concatenate 'string "/ssh:shed:" there "other.txt"))
+               (user (list :copies)))
+          (dolist (name '("here.txt" "far.txt" "other.txt"))
+            (alexandria:write-string-into-file name (concatenate 'string there name)))
+          (unwind-protect
+               (progn
+                 (remote-session (list :until (lambda ()
+                                                (tuatara.defaults::rimu-show-paths (list (list far here other))
+                                                                                   :name "*given*" :words "Given"
+                                                                                   :safe t)
+                                                t))
+                                 (given-list-read "*given*"))
+                 (let* ((list (tuatara.buffer:find-buffer "*given*"))
+                        (entries (coerce (tuatara.defaults::rimu-listing-entries (tuatara.defaults::rimu-list-listing list))
+                                         'list)))
+                   (is string= "/" (tuatara.defaults::rimu-list-directory list))
+                   (is equal (list far here other)
+                       (mapcar (lambda (entry) (tuatara.defaults::rimu-path "/" entry)) entries))
+                   (flet ((refusal (entry)
+                            (setf (tuatara.buffer:buffer-point list)
+                                  (tuatara.defaults::rimu-line-position
+                                   list (tuatara.defaults::rimu-entry-line list (tuatara.io:listed-octets entry))))
+                            (tuatara.defaults::rimu-source-refusal 'tuatara.defaults::rimu-diff list))
+                          (previewed (entry)
+                            (handler-case
+                                (tuatara.defaults::rimu-source-call-with-entry
+                                 (tuatara.defaults::rimu-entry-source list entry) "/" (tuatara.io:listed-octets entry)
+                                 (lambda (fd path size) (declare (ignore fd size)) (file-text path)))
+                              (tuatara.runtime:refusal (refusal) (princ-to-string refusal)))))
+                     (true (search "not on box" (refusal (first entries))))
+                     (false (refusal (second entries)) "a file here")
+                     (true (search "not on shed" (refusal (third entries))))
+                     (true (search "Not read from box unasked" (previewed (first entries))))
+                     (tuatara.defaults::local-copies user (list far) (constantly t) nil nil)
+                     (tuatara.defaults::stop-using-cache user)
+                     (is string= "far.txt" (previewed (first entries)) "the copy kept")
+                     (alexandria:write-string-into-file "changed there" (concatenate 'string there "far.txt")
+                                                        :if-exists :supersede)
+                     (true (search "Changed on box" (previewed (first entries)))))))
+            (tuatara.defaults::stop-using-cache user)
+            (let ((list (tuatara.buffer:find-buffer "*given*"))) (when list (tuatara.buffer:kill-buffer list))))))))
+
+(define-test (remote-files given-files-there-stay-apart)
+  ;; from a list with files on another machine a directory is entered in a list of its own, so that no file marked
+  ;; there is taken by a command of a list of files here; a directory given shows no preview of what it holds; / is
+  ;; not watched for the list; files there that are evidence have it opened safely
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (here (concatenate 'string there "here.txt"))
+               (sub (concatenate 'string "/ssh:box:" there "sub"))
+               (far (concatenate 'string "/ssh:box:" there "far.txt")))
+          (ensure-directories-exist (concatenate 'string there "sub/"))
+          (alexandria:write-string-into-file "x" (concatenate 'string there "sub/inside.txt"))
+          (dolist (name '("here.txt" "far.txt"))
+            (alexandria:write-string-into-file name (concatenate 'string there name)))
+          (flet ((show (&rest keys)
+                   (apply #'remote-session
+                          (list :until (lambda ()
+                                         (tuatara.defaults::rimu-show-paths (list (list sub far here)) :name "*given*")
+                                         t))
+                          (given-list-read "*given*") keys))
+                 (forget ()
+                   (dolist (buffer (copy-list tuatara.buffer:*buffers*))
+                     (when (tuatara.defaults::rimu-list-p buffer) (tuatara.buffer:kill-buffer buffer)))))
+            (unwind-protect
+                 (progn
+                   (show (list :until (lambda ()
+                                        (let ((list (tuatara.buffer:find-buffer "*given*")))
+                                          (tuatara.defaults::rimu-put-mark list far #\>)
+                                          (tuatara.defaults::rimu-enter list there)
+                                          t))))
+                   (let ((list (tuatara.buffer:find-buffer "*given*")))
+                     (true (tuatara.defaults::rimu-found-p list) "the files given kept")
+                     (true (search "not on box"
+                                   (tuatara.defaults::rimu-source-refusal 'tuatara.defaults::rimu-diff list)))
+                     (false (tuatara.io:safe-visit-p list))
+                     (false (member "/" (tuatara.defaults::rimu-watched-directories) :test #'string=)))
+                   (dolist (buffer tuatara.buffer:*buffers*)
+                     (when (and (tuatara.defaults::rimu-list-p buffer) (not (tuatara.defaults::rimu-found-p buffer)))
+                       (false (member far (tuatara.defaults::rimu-chosen-paths buffer) :test #'equal))))
+                   (forget)
+                   (let ((f (show "g g P" (list :until (lambda ()
+                                                         (let ((state tuatara.defaults::*rimu-preview-state*))
+                                                           (and state (tuatara.defaults::rimu-preview-buffer state))))))))
+                     (true (tuatara.frontend.fake:fake-frame-showing f "A directory on another machine"))
+                     (false (tuatara.frontend.fake:fake-frame-showing f "inside.txt")))
+                   (forget)
+                   (with-evidence-directories ((list (concatenate 'string "/ssh:box:" there)))
+                     (show)
+                     (true (tuatara.io:safe-visit-p (tuatara.buffer:find-buffer "*given*")))))
+              (forget)))))))
+
+(define-test (remote-files given-files-left-alone-by-other-work)
+  ;; a list of given files is looked at again after an operation on one of them or a directory above it, not after
+  ;; one elsewhere under the directory all are in
+  (flet ((touched (&rest paths)
+           (let ((table (make-hash-table :test 'equal)))
+             (dolist (path paths) (setf (gethash path table) t))
+             (tuatara.defaults::rimu-given-touched-p '(("/ssh:box:/case/a.jpg" . -1) ("/home/b.jpg" . -1)) table))))
+    (true (touched "/home/b.jpg"))
+    (true (touched "/home"))
+    (true (touched "/ssh:box:/case"))
+    (false (touched "/home/c.jpg" "/case/a.jpg" "/ssh:box:/case/a"))))
+
 (define-test (remote-files preview-reads-only-the-start)
   ;; with START-ONLY, a text file larger than it is read as far as that alone, and the function is told its real size;
   ;; one that is a PDF is read whole, and a larger one than the most is refused only then

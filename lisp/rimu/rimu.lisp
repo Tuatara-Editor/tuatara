@@ -1016,12 +1016,21 @@ command that shows it.")
   "What to say instead of running COMMAND in BUFFER when it is a rimu list of
 a directory as something other than the disk keeps it and COMMAND works on the
 files as the disk has them (*RIMU-DISK-COMMANDS*), or changes files, unless
-its source does COMMAND itself (RIMU-SOURCE-COMMANDS); else NIL."
-  (let ((source (rimu-source buffer)))
-    (when (and source
-               (or (member command *rimu-disk-commands*) (member command *file-changing-commands*))
-               (not (member command (rimu-source-commands source))))
-      (rimu-source-refusal-words source command))))
+its source does COMMAND itself (RIMU-SOURCE-COMMANDS); else NIL. In a list of
+files given here and on other machines, the sources are those of the file on
+the line and of the files marked. Complexity: O(1), in such a list O(the
+marks)."
+  (when (and (rimu-list-p buffer)
+             (or (member command *rimu-disk-commands*) (member command *file-changing-commands*)))
+    (flet ((refusal (source)
+             (and source
+                  (not (member command (rimu-source-commands source)))
+                  (rimu-source-refusal-words source command))))
+      (or (refusal (rimu-source buffer))
+          (and (rimu-given-elsewhere-p buffer)
+               (or (refusal (rimu-entry-source buffer (list-entry-at buffer (tuatara.buffer:buffer-point buffer))))
+                   (loop for path being the hash-keys of (rimu-marks buffer) using (hash-value mark)
+                           thereis (and (eql mark #\>) (refusal (remote-found-source path nil))))))))))
 
 (defun rimu-column-allowed-p (buffer key &optional command)
   "True when the rimu list BUFFER has the column KEY (its buffer-local
@@ -1443,7 +1452,7 @@ done while there are none."
 *RIMU-FOLLOW-CHANGES* is true."
   (and *rimu-follow-changes*
        (loop for buffer in tuatara.buffer:*buffers*
-             when (and (rimu-list-p buffer) (not (rimu-source buffer)))
+             when (and (rimu-list-p buffer) (not (rimu-source buffer)) (not (rimu-given-elsewhere-p buffer)))
                collect (rimu-list-directory buffer))))
 
 (defvar *rimu-flagged* '()
@@ -1690,12 +1699,15 @@ everything the search filters (\\[search-filter-regex]) hid: the filters go,
 another directory being listed whole. A DIRECTORY of another project
 \(PROJECT-ROOT), in a project when the list is in none or the other way about,
 or on another machine, is listed in another list instead
-\(RIMU-ENTER-ELSEWHERE): a list stays in its project and on its machine."
+\(RIMU-ENTER-ELSEWHERE): a list stays in its project and on its machine. So is
+any directory entered from a list of files given with some on other machines,
+which stays as it is."
   (let ((leaving (rimu-list-directory buffer)))
     (flet ((machine (name)
              (and (remote-name-p name) (remote-name-host name))))
       (when (and leaving
-                 (or (not (equal (machine leaving) (machine directory)))
+                 (or (rimu-given-elsewhere-p buffer)
+                     (not (equal (machine leaving) (machine directory)))
                      (and (not (rimu-source buffer)) (not (equal (project-root leaving) (project-root directory))))))
         (return-from rimu-enter (rimu-enter-elsewhere buffer directory point-on))))
     (when (and leaving (not (string= leaving directory)))

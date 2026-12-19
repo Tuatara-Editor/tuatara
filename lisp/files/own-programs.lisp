@@ -155,7 +155,9 @@ files, as SANDBOX-RUN runs a program (KEYS are its own), and delete the
 copies once it is done. GROUPS are the files, each (KIND . PATHS): each is
 copied into a new directory of its own in sandbox-copies/ in the cache
 \(NEW-PRIVATE-DIRECTORY), named by KIND and its place in PATHS from 1
-\(COPY-FILE-NAME), and the program sees them in *COPIES-PLACE*, read only.
+\(COPY-FILE-NAME). One of PATHS may be (PATH . NAME), for the copy here of a
+file on another machine: PATH is read, and NAME stands for it in the table
+returned and in what is said. The program sees them in *COPIES-PLACE*, read only.
 ARGUMENTS is a function given one argument for each group, the list of its
 copies' names as the program sees them, returning the program's arguments.
 PROGRAM is made ready as SHUT-IN-PROGRAM makes it, an AppImage unpacked first; DIRECTORIES
@@ -171,16 +173,17 @@ being the job's."
           (names (make-hash-table :test 'equal)))
       (unwind-protect
            (let ((seen (loop for (kind . paths) in groups
-                             collect (loop for path in paths
+                             collect (loop for given in paths
+                                           for (path . original) = (if (consp given) given (cons given given))
                                            for n from 1
                                            for name = (copy-file-name kind n path)
                                            for copy = (concatenate 'string *copies-place* name)
                                            do (unless (tuatara.io:copy-regular-file
                                                        path (concatenate 'string directory name) :cancel cancel)
                                                 (tuatara.runtime:job-check-stop)
-                                                (refuse "~a could not be copied for ~a" (abbreviated-path path)
+                                                (refuse "~a could not be copied for ~a" (abbreviated-path original)
                                                        (tuatara.io:native-file-name program)))
-                                              (setf (gethash copy names) path)
+                                              (setf (gethash copy names) original)
                                            collect copy)))
                  (tuatara-user:*sandbox-total-memory* (tuatara.io:total-memory-for memory)))
              (multiple-value-bind (output outcome said)

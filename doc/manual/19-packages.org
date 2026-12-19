@@ -767,7 +767,11 @@ choose between. A job's work looks at =current-job-cancel= or calls
 =*preview-text-functions*=, which the preview stops when the cursor moves on,
 and =read-fd-octets= given =:cancel= stops a long read there; given =:offset= it
 reads from that octet, not from where the descriptor happens to be. Files read with
-=local-copies-later= stay held while the job its function returns reads them.
+=local-copies-later= stay held while the job its function returns reads them;
+given a list of names, files here or on other machines, it gives their names
+here in step with it. A program run on those copies with =run-on-copies= is given
+each as (copy . name), and what it says then names the file where it is.
+=rimu-show-paths= lists such files by their own names.
 
 A sum over several parts of a file, as a PDF's signature covers two, is
 =octets-sha256= or =octets-md5= with =:ranges=, a list of (start . end), so
