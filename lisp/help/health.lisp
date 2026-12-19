@@ -194,15 +194,40 @@ said as \"a or b\"."
         collect (programs-words names)))
 
 (declaim (special tuatara.packages:*package-needs*)
-         (ftype (function () list) tuatara.packages:package-refusals))
+         (ftype (function () list) tuatara.packages:package-refusals)
+         (ftype (function (list) t) tuatara.packages:package-need-state))
+
+(defun health-package-need (need)
+  "The row of HEALTH-NEEDS for NEED, of a package (TUATARA.PACKAGES:DECLARE-PACKAGE-NEEDS).
+One whose program a setting names is found by that setting, and its version
+asked when the package says which it needs; one too old counts as missing, as
+does one whose setting is wrong, what is wrong said."
+  (let* ((programs (alexandria:ensure-list (getf need :programs)))
+         (row (list (programs-words programs) (getf need :what) (if (getf need :required) :required :suggested))))
+    (if (getf need :setting)
+        (handler-case (tuatara.packages:package-need-state need)
+          (:no-error (path version state)
+            (append row
+                    (list (and (null path) (list (symbol-value (getf need :setting)))) (getf need :install)
+                          (and path (format nil "~a~@[ ~a~]~:[~;, version not known~]"
+                                            (abbreviated-path path) version (eq state :unknown)))
+                          (case state
+                            (:old (format nil "~a or later is needed" (getf need :oldest)))
+                            (:behind (format nil "~a is out" (getf need :newest))))
+                          (eq state :old))))
+          (error (e) (append row (list (list (princ-to-string e)) (getf need :install)))))
+        (append row (list (health-needs-missing (list programs)) (getf need :install))))))
 
 (defun health-needs ()
   "What Tuatara and each package loaded look for in the system, as sections
-\(TITLE . ROWS); each row is (NAME WHAT WEIGHT MISSING INSTALL): WEIGHT
+\(TITLE . ROWS); each row is (NAME WHAT WEIGHT MISSING INSTALL HERE LATER OLD): WEIGHT
 :REQUIRED, :RECOMMENDED or :SUGGESTED, MISSING the programs not found (NIL
-when all are) and INSTALL what to do about them. Tuatara's come from
+when all are) and INSTALL what to do about them. Of a program a package's
+setting names, HERE is its path and version, LATER what is said when a later
+one is there or needed, and OLD true when it is too old. Tuatara's come from
 *OUTSIDE-PROGRAMS* and *SYSTEM-PROGRAMS*, a package's from
-TUATARA.PACKAGES:DECLARE-PACKAGE-NEEDS. Only looks for programs, runs none."
+TUATARA.PACKAGES:DECLARE-PACKAGE-NEEDS. Looks for programs, and runs only
+those whose version a package asks for, to say it: call it from a job's thread."
   (cons (cons "Tuatara"
               (loop for (key . entry) in (append *outside-programs* *system-programs*)
                     for found = (getf entry :found)
@@ -214,12 +239,7 @@ TUATARA.PACKAGES:DECLARE-PACKAGE-NEEDS. Only looks for programs, runs none."
                                   (outside-program-install-words key))))
         (loop for (name . needs) in (reverse tuatara.packages:*package-needs*)
               collect (cons (format nil "Package ~a" name)
-                            (loop for need in needs
-                                  for programs = (alexandria:ensure-list (getf need :programs))
-                                  collect (list (programs-words programs) (getf need :what)
-                                                (if (getf need :required) :required :suggested)
-                                                (health-needs-missing (list programs))
-                                                (getf need :install)))))))
+                            (mapcar #'health-package-need needs)))))
 
 ;;; The report's text
 
@@ -388,13 +408,16 @@ and the suggested ones apart, each found or missing with what to install."
               for those = (remove weight rows :key #'third :test-not #'eq)
               when those
               do (health-put (format nil "  ~a~%" label))
-              (loop for (name what nil missing install) in those
-                    do (health-put (if missing "    ✘ " "    ✓ ") (cond ((null missing) :list-good)
+              (loop for (name what nil missing install here later old) in those
+                    for lacking = (or missing old)
+                    do (health-put (if lacking "    ✘ " "    ✓ ") (cond ((null lacking) :list-good)
                                                                         ((eq weight :required) :list-bad)
                                                                         (t :list-dim)))
                     (health-put (format nil "~a: ~a" name what))
                     (when missing
                       (health-put (format nil " (not found: ~{~a~^, ~}~@[; ~a~])" missing install)))
+                    (when here
+                      (health-put (format nil " (~a~@[; ~a~]~@[: ~a~])" here later (and later install))))
                     (health-newline)))
         (health-newline)))
 

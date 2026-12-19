@@ -2,7 +2,7 @@
 ;; ARGUMENTS (REQUIRED OPTIONAL KEYS REST OTHER-KEYS); (:setting NAME); (:init NAME KIND ARGUMENTS), the init
 ;; file's functions and macros; (:keywords LOAD-PACKAGE KEYWORDS); (:flag OPTION), the command line's
 ;; options; (:command PACKAGE NAME).
-(:version "0.90.69")
+(:version "0.90.70")
 (:api "*AFTER-SAVE-FUNCTIONS*" :variable)
 (:api "*BUFFERS-ASKED-ABOUT*" :variable)
 (:api "*BUILD*" :variable)
@@ -376,6 +376,7 @@
 (:api "ORG-UNESCAPE-BLOCK" :function (1 nil nil nil nil))
 (:api "OWN-VARIABLE" :function (1 nil nil nil nil))
 (:api "PACKAGE-FILE" :function (1 nil nil nil nil))
+(:api "PACKAGE-PROGRAM" :function (1 nil nil nil nil))
 (:api "PARENT-PATH" :function (1 nil nil nil nil))
 (:api "PARSE-DECIMAL" :function (1 nil ("MOST-DIGITS") nil nil))
 (:api "PATH-JOIN" :function (2 nil nil nil nil))

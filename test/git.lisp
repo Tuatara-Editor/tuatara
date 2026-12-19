@@ -1558,8 +1558,9 @@ beside it."
                           (list :until (asking "Apply patch:"))
                           (format nil "C-a C-k ~a RET" (rimu-typed (native-in dir "changes.patch")))
                           (list :until
+                                ;; git takes the file away before it writes it again
                                 (lambda ()
-                                  (search "two" (alexandria:read-file-into-string (merge-pathnames "a.txt" repo)))))
+                                  (search "two" (or (ignore-errors (file-text (merge-pathnames "a.txt" repo))) ""))))
                           (lambda () (git-output repo "checkout" "--" "a.txt")))
                     :width 120 :height 30)))
             (declare (ignore f)))

@@ -135,6 +135,7 @@ next day."
   '(;; defining commands, modes, keys, faces, settings and background work
     tuatara.command:define-command tuatara.command:define-command-alias tuatara.modes:define-major-mode define-face
     tuatara-user:define-theme tuatara.packages:define-package-setting tuatara.packages:declare-package-needs
+    tuatara.packages:package-program
     tuatara.command:define-key tuatara.command:define-keys tuatara.command:label-keys tuatara.modes:mode-keymap
     tuatara.modes:add-mode-hook
     tuatara.runtime:define-job-words tuatara.runtime:define-record tuatara.command:substitute-command-keys

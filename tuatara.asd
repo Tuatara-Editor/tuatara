@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.69"
+  :version "0.90.70"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -185,8 +185,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:file "config")
                (:module "packages" :serial t
                 :components ((:file "signing") (:file "declare") (:file "loading") (:file "sandbox-call")
-                             (:file "compile-apart") (:file "fetch") (:file "manager") (:file "sweep")
-                             (:file "unload")))
+                             (:file "compile-apart") (:file "programs") (:file "fetch") (:file "manager")
+                             (:file "sweep") (:file "unload")))
                (:file "scratch")
                (:file "daemon")
                (:file "servers")
@@ -338,6 +338,7 @@ libraries are loaded when a window opens."
                (:file "git-look-only")
                (:file "compile")
                (:file "packages")
+               (:file "package-programs")
                (:file "package-trust")
                (:file "stable-surface")
                (:file "reuse-index")

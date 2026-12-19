@@ -24,10 +24,11 @@
                 #:list-entry-noun #:list-mark-face
                 #:list-mark-sign #:list-preview-p #:list-question #:map-text-forms #:mark-from-outside
                 #:marked-list-mode #:mode-named
-                #:outside-program-install-words #:preview-entry #:render-table-list #:rimu-show-directory
+                #:outside-program-install-words #:shut-in-program #:user-program-path #:preview-entry
+                #:render-table-list #:rimu-show-directory
                 #:set-dumpable #:show-help #:side-preview-note #:state-line-fields #:state-list-drop
                 #:state-list-entries #:state-list-find #:state-list-put #:table-columns-width #:unescape-path
-                #:unmark-list #:visit-entry)
+                #:unmark-list #:visit-entry #:work-later)
   (:documentation "Packages: where they come from, fetched in the background, checked, asked
 about, compiled apart from the editor, loaded and listed. The rest of the
 editor installs it, reads the init file with the packages it loads timed,
@@ -35,7 +36,7 @@ makes a package's settings, and runs a compile of a package asked for in a
 process of its own; a package repository's tests load its package through
 LOAD-PACKAGE-FOR-TEST.")
   (:export #:install-packages #:packages-directory #:call-with-start-packages #:define-package-setting
-           #:declare-package-needs #:*package-needs* #:package-refusals
+           #:declare-package-needs #:*package-needs* #:package-need-state #:package-program #:package-refusals
            #:claim-package-setting #:compile-package-child #:load-package-for-test
            #:sandbox-call #:sandbox-call-report #:sandbox-call-child #:*sandbox-call-variable*
            #:sandbox-call-heap))

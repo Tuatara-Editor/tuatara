@@ -700,16 +700,26 @@ hand, the update is said to be done once what is doing now has said its own
 (defun say-package-update-done (names)
   "Say that the update of the packages called NAMES is done, which of them
 are not loaded, *Messages* holding why, and which load the new version taken
-at the next start (PACKAGE-AWAITS-RESTART-P)."
-  (let ((missing (remove-if #'package-loaded-p names))
-        (restart (remove-if-not #'package-awaits-restart-p names)))
-    (if missing
-        (message "The package update is done: ~d of ~d loaded; not loaded: ~{~a~^, ~} (\\[view-echo-area-messages] ~
-                  says why)~@[; restart Tuatara to use the new ~{~a~^, ~}~]"
-                 (- (length names) (length missing)) (length names) missing restart)
-        (message "The package update is done: the ~d packages are loaded~@[; restart Tuatara to use the new ~
-                  ~{~a~^, ~}~]"
-                 (length names) restart))))
+at the next start (PACKAGE-AWAITS-RESTART-P); and then which of their programs
+are older than they ask for (SAY-PROGRAMS-BEHIND)."
+  (let* ((missing (remove-if #'package-loaded-p names))
+         (restart (remove-if-not #'package-awaits-restart-p names))
+         (said (if missing
+                   (list "The package update is done: ~d of ~d loaded; not loaded: ~{~a~^, ~} ~
+                          (\\[view-echo-area-messages] says why)~@[; restart Tuatara to use the new ~{~a~^, ~}~]"
+                         (- (length names) (length missing)) (length names) missing restart)
+                   (list "The package update is done: the ~d packages are loaded~@[; restart Tuatara to use the new ~
+                          ~{~a~^, ~}~]"
+                         (length names) restart))))
+    (apply #'message said)
+    ;; the version running of one that awaits a restart says nothing of what the new one asks for
+    (say-programs-behind (set-difference names restart :test #'string=) said)))
+
+(defun say-own-programs-behind (name)
+  "SAY-PROGRAMS-BEHIND for the package NAME alone, unless it is one of several
+being updated, whose programs are said together once all are done
+\(SAY-PACKAGE-UPDATE-DONE)."
+  (unless (member name *package-update-round* :test #'string=) (say-programs-behind (list name))))
 
 (defun start-held-package-job (job work thread)
   "Start JOB, a fetch, check or loading of a package it holds in hand, in the
@@ -941,7 +951,8 @@ is loaded, and older versions are then deleted (PRUNE-PACKAGE-VERSIONS)."
                        (when (package-loaded-p name)
                          (message "The package ~a~@[ ~a~] is loaded~@[ (~a needs Tuatara ~a or later)~]"
                                   name (and (or tag passed) (package-version-words commit tag))
-                                  (first passed) (second passed))))
+                                  (first passed) (second passed))
+                         (say-own-programs-behind name)))
                       (:restart
                        (funcall trust)
                        (say-package-needs-restart name (package-version-words commit tag))))
@@ -968,7 +979,8 @@ REMEMBER are what PACKAGE-TRUST-VERDICT said of its signer."
              (state-list-put *fetched-packages* (list (list key commit tag t (fifth had) (sixth had) signer))))
            (if (package-awaits-restart-p name)
                (say-package-needs-restart name (package-version-words commit tag))
-               (message "The package ~a is up to date~@[ (~a)~]" name tag)))
+               (progn (message "The package ~a is up to date~@[ (~a)~]" name tag)
+                      (say-own-programs-behind name))))
           ((and accepted-same (not (eq verdict :ask)))
            (funcall load))
           (accepted-same

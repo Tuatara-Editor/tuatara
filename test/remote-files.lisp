@@ -3753,15 +3753,25 @@ file descriptor."
       (unwind-protect
            (progn
              (let ((answer (open-answer-pipe dir 12)))
-               (with-open-file (out (merge-pathnames "question" dir) :direction :output
-                                    :if-exists :append :element-type '(unsigned-byte 8))
-                 (write-sequence (sb-ext:string-to-octets "12") out)
-                 (write-byte 0 out)
-                 (write-sequence (make-array 9000 :element-type '(unsigned-byte 8) :initial-element 97) out)
-                 (write-byte 0 out))
-               (loop repeat 5
-                     while (consp (tuatara.io:wait-for-fds (list (tuatara.defaults::ssh-asking-question asking)) 1))
-                     do (tuatara.defaults::answer-ssh-question asking))
+               ;; a pipe of one page (F_SETPIPE_SZ), as the system gives an account with many open: the question does
+               ;; not fit in it, so it is written from a thread of its own, as a script writes it from its process
+               (sb-alien:alien-funcall
+                (sb-alien:extern-alien "fcntl" (function sb-alien:int sb-alien:int sb-alien:int sb-alien:int))
+                (tuatara.defaults::ssh-asking-question asking) 1031 4096)
+               (let ((writer (sb-thread:make-thread
+                              (lambda ()
+                                (with-open-file (out (merge-pathnames "question" dir) :direction :output
+                                                     :if-exists :append :element-type '(unsigned-byte 8))
+                                  (write-sequence (sb-ext:string-to-octets "12") out)
+                                  (write-byte 0 out)
+                                  (write-sequence (make-array 9000 :element-type '(unsigned-byte 8)
+                                                                   :initial-element 97)
+                                                  out)
+                                  (write-byte 0 out))))))
+                 (loop repeat 5
+                       while (consp (tuatara.io:wait-for-fds (list (tuatara.defaults::ssh-asking-question asking)) 1))
+                       do (tuatara.defaults::answer-ssh-question asking))
+                 (sb-thread:join-thread writer :timeout 30 :default nil))
                (is equal '() asked "not put to you")
                (is = 1 (tuatara.defaults::ssh-asking-asked asking))
                (is string= (format nil "n~%") (pipe-text answer))))
