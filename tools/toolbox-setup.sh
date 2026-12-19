@@ -3,13 +3,12 @@
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Usage: tools/toolbox-setup.sh        (run from the host; re-run to update)
 # The container is named tuatara, or as $TUATARA_CONTAINER says, as tools/inside.sh finds it.
-# A new container is of the Fedora release set below, the one csvdt's RPM is built
-# for; in a container of another release, or on another processor, csvdt is
-# left out, said so. At the end it asks whether to start the weekly check for
-# newer dependencies (tools/check-updates.sh --install); the answer is no
-# unless you type y. Like every script that starts toolbox, it refuses when
-# the environment is not the account's own (tools/inside.sh,
-# own_environment_p).
+# A new container is of the Fedora release set below. csvdt's RPM is installed
+# on x86_64 and aarch64; on another processor it is left out, said so. At the
+# end it asks whether to start the weekly check for newer dependencies
+# (tools/check-updates.sh --install); the answer is no unless you type y. Like
+# every script that starts toolbox, it refuses when the environment is not the
+# account's own (tools/inside.sh, own_environment_p).
 set -euo pipefail
 here="$(dirname "$0")"
 . "$here/inside.sh"
@@ -25,18 +24,23 @@ mapfile -t packages < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$here/fedora-pa
 toolbox run --container "$name" sudo dnf install -y --skip-unavailable "${packages[@]}"
 
 # csvdt, which the csvdt package runs and its tests run for real, is no Fedora package: its own
-# release's RPM, pinned and checked against the SHA-256 the release publishes (SHA256SUMS-rpms)
-csvdt_rpm="csvdt-1.2.0-1.fc$release.x86_64.rpm"
-csvdt_url=https://github.com/YardQuit/csvdt/releases/download/1.2.0-2026.11.e29952d-tzdata2026f/$csvdt_rpm
-csvdt_sha256=9fefff11386d36e307c07063ac02b0dd4aad460c317a70541e50337d91d86d8e
+# release's RPM for this processor, pinned and checked against the SHA-256 the release publishes (SHA256SUMS)
+csvdt_version=1.4.3
+processor="$(uname -m)"
+case "$processor" in
+  x86_64) csvdt_sha256=b7846bf79cefcd965a7b38a5d64f17e4103236463e7ac24d82e648ae302e9160 ;;
+  aarch64) csvdt_sha256=e365c63a87a989a49a387caca3d0d1f8c65892922ac368a5b181f15cb42ac720 ;;
+  *) csvdt_sha256= ;;
+esac
+csvdt_rpm="csvdt-$csvdt_version-1.$processor.rpm"
+csvdt_url=https://github.com/Tuatara-Editor/tuatara-csvdt/releases/download/$csvdt_version/$csvdt_rpm
 csvdt_dir="${XDG_CACHE_HOME:-$HOME/.cache}/tuatara-setup"
-system="$(toolbox run --container "$name" sh -c '. /etc/os-release; echo "$VERSION_ID $(uname -m)"')"
-if [ "$system" = "$release x86_64" ]; then
+if [ -n "$csvdt_sha256" ]; then
   mkdir -p "$csvdt_dir"
   checked_download "$csvdt_url" "$csvdt_dir/$csvdt_rpm" "$csvdt_sha256"
   toolbox run --container "$name" sudo dnf install -y "$csvdt_dir/$csvdt_rpm"
 else
-  echo "csvdt is not installed: its RPM is for Fedora $release on x86_64, the container is Fedora $system." >&2
+  echo "csvdt is not installed: its RPMs are for x86_64 and aarch64, this machine is $processor." >&2
   echo "The csvdt package's tests that run it are skipped until it is installed by hand." >&2
 fi
 
