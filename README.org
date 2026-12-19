@@ -200,6 +200,8 @@ In the window and in a terminal alike:
 | git (2.41 or newer)            | the git status (=C-x g=), and packages fetched                       |
 | GnuPG                          | =.gpg= files opened and saved encrypted                              |
 | OpenSSH and util-linux's setpriv | a daemon on another machine shown here (=--client=HOST:=), your ssh agent lent to it for each use you confirm; files on a server (=/ssh:HOST:/path=) |
+| man-db and groff               | manual pages (=M-x man=)                                             |
+| libnotify                      | notifications on the desktop                                         |
 | xdg-utils                      | a file opened in the desktop's own program, a link in the browser    |
 | XeLaTeX or LuaLaTeX            | Org documents exported to PDF                                        |
 | a language's server and formatter | completion, errors and layout for that language; =M-x check-health= names the one each language looks for |
@@ -218,25 +220,110 @@ terminal:
   other programs;
 - a Nerd Font, only for the signs the init file can give the mode line.
 
-To install them all:
+To install them, copy the whole list for your system, or only the lines for
+what you want. The lines for Tuatara's packages are needed only when the init
+file loads that package; what a package shares with Tuatara itself, such as
+bubblewrap, is in the lines above them.
+
+Fedora:
 
 #+begin_example
-# Fedora
-sudo dnf install bubblewrap poppler-utils ImageMagick bsdtar 7zip libreoffice-writer libreoffice-calc \
-  libreoffice-impress enchant2 hunspell-en git gnupg2 xdg-utils wl-clipboard xclip \
-  texlive-xetex 'tex(amsmath.sty)' 'tex(amssymb.sty)' 'tex(booktabs.sty)' 'tex(capt-of.sty)' \
+# Pictures, PDFs and every program shut in
+sudo dnf install bubblewrap ImageMagick poppler-utils
+# Archives in rimu
+sudo dnf install bsdtar 7zip
+# Spelling, English (another language has a dictionary of its own)
+sudo dnf install enchant2 hunspell-en
+# The git status, and packages fetched
+sudo dnf install git
+# Manual pages, and notifications on the desktop
+sudo dnf install man-db groff-base libnotify
+# Encrypted files; files and a daemon on another machine
+sudo dnf install gnupg2 openssh-clients util-linux
+# Files opened in the desktop's programs; copy and paste in a terminal
+sudo dnf install xdg-utils wl-clipboard xclip
+# Office documents shown as pages
+sudo dnf install libreoffice-writer libreoffice-calc libreoffice-impress
+# Org documents exported to PDF
+sudo dnf install texlive-xetex 'tex(amsmath.sty)' 'tex(amssymb.sty)' 'tex(booktabs.sty)' 'tex(capt-of.sty)' \
   'tex(etoc.sty)' 'tex(fancyhdr.sty)' 'tex(float.sty)' 'tex(fontspec.sty)' 'tex(fvextra.sty)' \
   'tex(geometry.sty)' 'tex(graphicx.sty)' 'tex(hyperref.sty)' 'tex(lastpage.sty)' 'tex(longtable.sty)' \
   'tex(multicol.sty)' 'tex(rotating.sty)' 'tex(titlesec.sty)' 'tex(ulem.sty)' 'tex(wrapfig.sty)' \
   'tex(xcolor.sty)' 'tex(xltabular.sty)'
-# Ubuntu
-sudo apt install bubblewrap poppler-utils imagemagick libarchive-tools 7zip libreoffice-writer libreoffice-calc \
-  libreoffice-impress libenchant-2-2 hunspell-en-us git gnupg xdg-utils wl-clipboard xclip \
-  texlive-xetex texlive-latex-extra texlive-plain-generic
-# Arch and Omarchy
-sudo pacman -S bubblewrap poppler imagemagick libarchive 7zip libreoffice-fresh enchant hunspell-en_us git \
-  gnupg xdg-utils wl-clipboard xclip texlive-xetex texlive-latexextra texlive-plaingeneric
+# Package caldav: requests, and the password kept in the keyring
+sudo dnf install curl libsecret
+# Package kitty: the kitty terminal
+sudo dnf install kitty
+# Package outlook: a message as it looks
+sudo dnf install weasyprint
 #+end_example
+
+Ubuntu:
+
+#+begin_example
+# Pictures, PDFs and every program shut in
+sudo apt install bubblewrap imagemagick poppler-utils
+# Archives in rimu
+sudo apt install libarchive-tools 7zip
+# Spelling, English (another language has a dictionary of its own)
+sudo apt install libenchant-2-2 hunspell-en-us
+# The git status, and packages fetched
+sudo apt install git
+# Manual pages, and notifications on the desktop
+sudo apt install man-db groff-base libnotify-bin
+# Encrypted files; files and a daemon on another machine
+sudo apt install gnupg openssh-client util-linux
+# Files opened in the desktop's programs; copy and paste in a terminal
+sudo apt install xdg-utils wl-clipboard xclip
+# Office documents shown as pages
+sudo apt install libreoffice-writer libreoffice-calc libreoffice-impress
+# Org documents exported to PDF
+sudo apt install texlive-xetex texlive-latex-extra texlive-plain-generic
+# Package caldav: requests, and the password kept in the keyring
+sudo apt install curl libsecret-tools
+# Package kitty: the kitty terminal
+sudo apt install kitty
+# Package outlook: a message as it looks
+sudo apt install weasyprint
+#+end_example
+
+Arch and Omarchy:
+
+#+begin_example
+# Pictures, PDFs and every program shut in
+sudo pacman -S --needed bubblewrap poppler imagemagick libjpeg-turbo libtiff libwebp libheif librsvg libraw \
+  openjpeg2 libjxl
+# Archives in rimu
+sudo pacman -S --needed libarchive 7zip
+# Spelling, English (another language has a dictionary of its own)
+sudo pacman -S --needed enchant hunspell-en_us
+# The git status, and packages fetched
+sudo pacman -S --needed git
+# Manual pages, and notifications on the desktop
+sudo pacman -S --needed man-db groff libnotify
+# Encrypted files; files and a daemon on another machine
+sudo pacman -S --needed gnupg openssh util-linux
+# Files opened in the desktop's programs; copy and paste in a terminal
+sudo pacman -S --needed xdg-utils wl-clipboard xclip
+# Office documents shown as pages
+sudo pacman -S --needed libreoffice-fresh
+# Org documents exported to PDF
+sudo pacman -S --needed texlive-xetex texlive-latexextra texlive-plaingeneric
+# Package caldav: requests, and the password kept in the keyring
+sudo pacman -S --needed curl libsecret
+# Package kitty: the kitty terminal
+sudo pacman -S --needed kitty
+# Package outlook: a message as it looks
+sudo pacman -S --needed python-weasyprint
+#+end_example
+
+Two packages drive a program of the project's own, which no system's
+repositories have. Each is a package for these systems in a release of its
+own, and its README has the commands that fetch, check and install it:
+[[https://github.com/Tuatara-Editor/tuatara-csvdt#what-it-needs][csvdt]] and [[https://github.com/Tuatara-Editor/tuatara-facematch#installing-it-step-by-step][facematch]].
+
+The palimpsest package uses the first line's programs; csv-columns, garamond,
+rowpaint and themes need nothing.
 
 The LaTeX lines give the export every LaTeX package it uses; a whole TeX Live
 from tug.org does too, found in =~/.texlive/=, =~/texlive/=,
