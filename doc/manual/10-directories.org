@@ -435,6 +435,12 @@ With the details shown, ~C-x / f~ and ~C-x / h~ ask for a column first, such
 as the owner or the size, and then keep or hide the entries whose value in
 that column matches. Chapter 6 describes the pattern language.
 
+~C-c *~ (or ~g m~) marks a file as a master, shown as =M=: the one file others
+are compared with. It can be marked in any list. ~=~ then compares with it,
+~M-x rimu-duplicates~ looks for its copies, and some packages use it too. The
+mark stays until you take it away with ~u~, so each of them names the master
+it uses.
+
 #+begin_try Try it, with holiday photos
 1. Open your directory of holiday photos with ~C-x d~.
 2. Press ~m~ on three photos you like. Each gets a =>=.
@@ -505,7 +511,9 @@ drive, and never to a directory.
 
 ~=~ compares two marked entries and shows what differs, line by line, as git
 does. With two directories marked, it compares the files that have the same
-name.
+name. With a master marked (~C-c *~), each marked file, or the one on the line,
+is compared with the master instead, all in one buffer. ~C-u =~ leaves the
+master out of it.
 
 #+begin_try Try it, with holiday photos
 1. In your directory of photos, press ~m~ on three photos.
@@ -869,6 +877,13 @@ for any characters and =?= for one. =*.pdf= finds every PDF below the directory
 you give. ~M-x rimu-find-text~ lists the files whose text holds the words you
 type. ~M-x rimu-duplicates~ lists files that are the same as another, in
 groups, so you can mark one of each pair for deletion.
+
+To find every copy of one file, mark it as a master with ~C-c *~, then run
+~M-x rimu-duplicates~ and give the directory to look in. The list holds the
+files whose contents are exactly those of the master, whatever their names. The
+master itself is not in it. The line over the list says when a file could not be
+read, as it may be a copy. Names starting with a dot are looked at only with
+~C-u~ first; backups and symbolic links are left out.
 
 The keys that start with ~:~ encrypt, decrypt and sign. ~: e~ and ~: d~
 encrypt a marked file into =FILE.gpg= and decrypt it back. ~: s~ signs a

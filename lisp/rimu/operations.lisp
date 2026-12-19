@@ -333,12 +333,31 @@ files marked here are compared with, by the commands that compare them.")
 (define-command rimu-mark-master (:cursors :once)
   "Mark the file on the line of this rimu list as a master (M), a file that
 the files marked (\\<rimu-mode>\\[list-mark-entry]) are compared with by the
-commands that compare files, a photo of the person looked for among photos,
-and go to the next line; \\[list-unmark-entry] takes the mark away. Masters
-may be marked in any list: such a command takes them all."
+commands that compare files, and go to the next line; \\[list-unmark-entry]
+takes the mark away. \\[rimu-diff] compares with it, \\[rimu-duplicates] looks for
+copies of it, and a package may have a use of its own, as one comparing photos
+of people has. Masters may be marked in any list: such a command takes them
+all."
   (if (rimu-list-p (current-buffer))
       (rimu-mark-and-go-on *rimu-master-mark*)
       (message "Masters are marked in a rimu list (\\[rimu])")))
+
+(defun rimu-masters-here (&key files-only)
+  "The paths of the masters marked in every rimu list (\\<rimu-mode>\\[rimu-mark-master]),
+for a command that reads files on this computer; with FILES-ONLY only regular
+files. Refused, naming it, when one is on another machine."
+  (let* ((masters (rimu-paths-marked-anywhere *rimu-master-mark* :files-only files-only))
+         (elsewhere (find-if #'remote-name-p masters)))
+    (when elsewhere
+      (refuse "The master ~a is on another machine: masters are compared here with this computer's files"
+              (escape-controls elsewhere)))
+    masters))
+
+(defun rimu-masters-words (masters)
+  "MASTERS, a list of paths, in words: the name of the one there is, or how many."
+  (if (rest masters)
+      (format nil "~:d masters" (length masters))
+      (escape-controls (tuatara.io:native-file-name (first masters)))))
 
 ;;; Where to
 
@@ -998,11 +1017,24 @@ lines taken out after -, the other's put in after +; two directories with
 all in them. With one marked, or none, that one, or the one on the line, is
 compared with another asked for, navigating to it as \\[find-file] does: the
 directory of the other list beside this one offered first. diff does it in
-the background, shut in the sandbox."
+the background, shut in the sandbox.
+
+With a master marked in any rimu list (\\<rimu-mode>\\[rimu-mark-master]), each entry
+marked, or the one on the line, is compared with it instead, the master taken
+as the old, all in one buffer. More masters than one are refused. With
+\\[universal-argument], masters are left out of it."
   (let* ((buffer (current-buffer))
-         (paths (rimu-chosen-paths buffer))
+         (masters (and (not (prefix-argument)) (rimu-masters-here)))
+         (chosen (rimu-chosen-paths buffer))
+         (paths (or (remove (first masters) chosen :test #'equal) chosen))
          (here (rimu-list-directory buffer)))
-    (cond ((null paths) (message "~a" (rimu-nothing-words buffer "compare")))
+    (cond ((rest masters)
+           (message "~:d masters are marked: leave one, or \\[universal-argument] \\<rimu-mode>\\[rimu-diff] ~
+                     compares without them"
+                    (length masters)))
+          ((null paths) (message "~a" (rimu-nothing-words buffer "compare")))
+          ;; the master alone is compared with another asked for
+          ((and masters (not (equal paths masters))) (compare-paths (first masters) paths))
           ((rest (rest paths))
            (message "~d entries are marked: mark two to compare them, or one to compare with another" (length paths)))
           ((rest paths) (compare-paths (first paths) (second paths)))
@@ -1508,7 +1540,8 @@ list shows it, point on it."
         ("=" rimu-diff)
         ("+" rimu-make-directory) ("K" rimu-take-out-lines)
         ("a" rimu-touch) ("A" rimu-make-formatted-file) ("C-x C-q" rimu-edit-names)
-        ("g t" trash-manager) ("g w" rimu-wipe-files) ("g m" rimu-mark-master)))
+        ("g t" trash-manager) ("g w" rimu-wipe-files)
+        ("g m" rimu-mark-master) ("C-c *" rimu-mark-master)))
   (commands-for-mode 'rimu-mode "a rimu list (\\[rimu])"
                      'list-mark-entry 'list-mark-for-deletion 'list-unmark-entry 'list-unmark-all 'list-toggle-marks
                      'list-execute 'list-delete-marked 'rimu-mark-master)

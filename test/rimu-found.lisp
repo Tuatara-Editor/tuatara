@@ -177,6 +177,84 @@ Returns the frontend and the editor."
         (delete-file (merge-pathnames "copy.txt" box))
         (is = 0 (length (tuatara.defaults::rimu-listing-entries (tuatara.defaults::rimu-found-again listing))))))))
 
+(defun copies-listed (directory masters &key hidden)
+  "The search for copies of MASTERS, full names, under DIRECTORY, done here: what
+it lists, each (NAME MASTER), and the line under the list."
+  (let* ((spec (list :kind :duplicates :directory directory :roots (list directory) :hidden hidden
+                     :masters masters :same (make-hash-table :test 'equal)))
+         (listing (tuatara.defaults::rimu-search-found (tuatara.defaults::make-rimu-search nil spec))))
+    (values (loop for entry across (tuatara.defaults::rimu-listing-entries listing)
+                  for name = (tuatara.io:listed-name entry)
+                  collect (list name (tuatara.io:native-file-name (gethash name (getf spec :same)))))
+            (tuatara.defaults::rimu-listing-found listing)
+            listing spec)))
+
+(define-test (rimu-found copies-of-masters)
+  ;; with masters given only the files the same as one are listed, a master and its hard links never
+  (with-found-tree (dir)
+    (let* ((box (namestring (merge-pathnames "box/" dir)))
+           (copy (concatenate 'string box "copy.txt"))
+           (apart (put-file (merge-pathnames "apart.txt" dir) "apple pie")))
+      (multiple-value-bind (listed words) (copies-listed box (list copy))
+        (is equal '(("deep/again.txt" "copy.txt")) listed)
+        (is string= "1 file the same as copy.txt; names starting with a dot not looked at" words))
+      (multiple-value-bind (listed words) (copies-listed box (list copy) :hidden t)
+        (is equal '(".hidden.txt" "deep/again.txt") (sort (mapcar #'first listed) #'string<))
+        (is string= "2 files the same as copy.txt" words))
+      ;; several, one outside the directory; a link to a master is the master
+      (sb-posix:link (namestring apart) (concatenate 'string box "link.txt"))
+      (multiple-value-bind (listed words) (copies-listed box (list (namestring apart) copy))
+        (is equal '(("deep/again.txt" "copy.txt") ("notes.txt" "apart.txt")) (sort listed #'string< :key #'first))
+        (true (search "2 files the same as one of the 2 masters" words) "~a" words))
+      ;; an empty master has empty copies
+      (put-file (merge-pathnames "none.txt" dir) "")
+      (put-file (merge-pathnames "box/empty.txt" dir) "")
+      (is equal '(("empty.txt" "none.txt")) (copies-listed box (list (namestring (merge-pathnames "none.txt" dir)))))
+      ;; none
+      (multiple-value-bind (listed words) (copies-listed box (list (concatenate 'string box "other.txt")))
+        (false listed)
+        (true (uiop:string-prefix-p "No file the same as other.txt" words) "~a" words))
+      ;; looked at again, a lone copy stays and those gone are not counted
+      (multiple-value-bind (listed words listing spec) (copies-listed box (list copy) :hidden t)
+        (declare (ignore listed words))
+        (delete-file (concatenate 'string box "deep/again.txt"))
+        (is string= "1 file the same as copy.txt"
+            (tuatara.defaults::rimu-listing-found (tuatara.defaults::rimu-found-again listing spec)))))))
+
+(define-test (rimu-found copies-not-read-are-counted)
+  ;; a file of a master's size that cannot be read is said, as it may be a copy; a master not read is refused
+  (with-found-tree (dir)
+    (let* ((box (namestring (merge-pathnames "box/" dir))) (unread "again.txt"))
+      (sb-int:encapsulate 'tuatara.defaults::file-sha256 'not-read
+                          (lambda (function path &rest arguments)
+                            (unless (string= unread (tuatara.io:native-file-name path))
+                              (apply function path arguments))))
+      (unwind-protect
+           (flet ((copies () (copies-listed box (list (concatenate 'string box "copy.txt")))))
+             (multiple-value-bind (listed words) (copies)
+               (false listed)
+               (true (search "copy.txt; 1 could not be read" words) "~a" words))
+             (setf unread "copy.txt")
+             (fail (copies) 'tuatara.runtime:refusal))
+        (sb-int:unencapsulate 'tuatara.defaults::file-sha256 'not-read)))))
+
+(define-test (rimu-found copies-of-a-master-marked)
+  ;; a master marked with C-c * in a list: M-x rimu-duplicates names it and lists its copies
+  (with-found-tree (dir)
+    (let ((box (namestring (merge-pathnames "box/" dir))) (tuatara-user:*rimu-preview* nil))
+      (rimu-forget)
+      (multiple-value-bind (f editor)
+          (run-keys (list (format nil "C-x d C-a C-k ~a C-j g f c o p y . t x t RET C-c * M-x ~a RET C-a C-k ~a C-j"
+                                  (rimu-typed box) (rimu-typed "rimu-duplicates") (rimu-typed box))
+                          (after-searches "C-l"))
+                    :width 120 :height 30)
+        (declare (ignore f))
+        (true (uiop:string-prefix-p "*Copies of copy.txt in " (tuatara.buffer:buffer-name (session-buffer editor))))
+        (let ((lines (rimu-lines editor)))
+          (true (line-with lines "1 file the same as copy.txt") "~{~a~%~}" lines)
+          (true (line-with lines "deep/again.txt"))))
+      (rimu-forget))))
+
 (define-test (rimu-found from-marked-directories)
   (with-found-tree (dir)
     (let ((box (merge-pathnames "box/" dir)))

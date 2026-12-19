@@ -2563,15 +2563,54 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
     (rimu-forget)))
 
 (define-test (rimu-operations mark-keys-mirrored-under-c-c)
-  ;; C-c m marks like m, and the master mark is on g m, so that no C-c key hides the mirror of m
+  ;; C-c m marks like m, and the master mark is on g m and C-c *, so that no C-c key hides the mirror of m
   (with-operations-tree (dir)
     (multiple-value-bind (f editor) (ops-session dir "g f a . t x t RET C-c m")
       (declare (ignore f))
       (true (find-if (lambda (l) (and (uiop:string-prefix-p "> " l) (search "a.txt" l))) (rimu-lines editor)))
       (false (find-if (lambda (l) (uiop:string-prefix-p "M " l)) (rimu-lines editor))))
-    (multiple-value-bind (f editor) (ops-session dir "g f a . t x t RET g m")
-      (declare (ignore f))
-      (true (find-if (lambda (l) (and (uiop:string-prefix-p "M " l) (search "a.txt" l))) (rimu-lines editor))))))
+    (dolist (keys '("g m" "C-c *"))
+      (multiple-value-bind (f editor) (ops-session dir (format nil "g f a . t x t RET ~a" keys))
+        (declare (ignore f))
+        (true (find-if (lambda (l) (and (uiop:string-prefix-p "M " l) (search "a.txt" l))) (rimu-lines editor))
+              "~a" keys)))))
+
+(define-test (rimu-operations differences-from-a-master)
+  ;; = compares the entries marked with a master, all in one buffer, the master the old; with C-u as without one
+  (with-operations-tree (dir)
+    (alexandria:write-string-into-file "alpha" (here dir "same.txt"))
+    (flet ((text (name)
+             (let ((buffer (tuatara.buffer:find-buffer name)))
+               (when buffer
+                 (loop repeat 200 while (search "Comparing " (tuatara.buffer:buffer-string buffer)) do (sleep 0.02))
+                 (prog1 (tuatara.buffer:buffer-string buffer) (tuatara.buffer:kill-buffer buffer)))))
+           (keys (then) (format nil "g f b . t x t RET C-c * g f a . t x t RET ~a" then)))
+      ;; the one on the line
+      (ops-session dir (keys "="))
+      (let ((text (text "*Diff: b.txt and a.txt*")))
+        (true (search "+alpha" text) "~a" text))
+      ;; two marked
+      (ops-session dir (keys "m g f s a m e . t x t RET m ="))
+      (let ((text (text "*Diff: b.txt and 2 others*")))
+        (true (search "/a.txt" text) "~a" text)
+        (true (search "/same.txt" text))
+        (is = 2 (loop for at = (search "+alpha" text) then (search "+alpha" text :start2 (1+ at)) while at count t)))
+      ;; C-u: the two marked with each other, the master left out
+      (ops-session dir (keys "m g f s a m e . t x t RET m C-u ="))
+      (true (search "No differences:" (text "*Diff: a.txt and same.txt*")))
+      ;; two masters: none compared
+      (multiple-value-bind (f editor) (ops-session dir (keys "C-c * g f s a m e . t x t RET ="))
+        (declare (ignore editor))
+        (true (tuatara.frontend.fake:fake-frame-showing f "2 masters are marked: leave one"))))
+    ;; one the same and one that cannot be compared are said beside the others
+    (let ((text (tuatara.text:rope-string
+                 (tuatara.defaults::differences-with-each
+                  (namestring (here dir "a.txt"))
+                  (list (namestring (here dir "same.txt")) (namestring (here dir "gone.txt"))
+                        (namestring (here dir "b.txt")))))))
+      (true (search "No differences:" text) "~a" text)
+      (true (search "gone.txt could not be compared: " text) "~a" text)
+      (true (search "-alpha" text) "~a" text))))
 
 (define-test (rimu-operations masters-marked-apart)
   ;; g m marks a master (M) and goes on; the masters marked anywhere and the files marked here

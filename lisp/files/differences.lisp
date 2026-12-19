@@ -2,7 +2,8 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Two files or directories compared with GNU diff: M-x diff-files compares
-;;;; the file shown with another, = in rimu the two entries marked. The
+;;;; the file shown with another, = in rimu the two entries marked, or those
+;;;; marked with a master. The
 ;;;; differences are shown unified, as git shows them, in diff-mode;
 ;;;; directories are compared with all in them. diff runs in the sandbox
 ;;;; (TUATARA.IO:SANDBOX-RUN), seeing only the two, read only.
@@ -42,18 +43,55 @@ cannot be compared, or the differences are longer than *DIFFERENCES-LIMIT*."
       (refuse "~a" (sandbox-outcome-words outcome said :label "diff")))
     (tuatara.text:octets->rope (coerce output 'tuatara.text:octets))))
 
+(defun differences-with-each (old news &key cancel)
+  "The differences between OLD and each of NEWS, files or directories, one
+after another with an empty line between, as one rope (FILE-DIFFERENCES); for
+one the same as OLD, and one that could not be compared, a line saying so.
+Stopped when CANCEL's car turns true; an error when all of them are longer
+than *DIFFERENCES-LIMIT*."
+  (let ((all (tuatara.text:octets->rope (tuatara.text:string-octets ""))))
+    (flet ((add (text)
+             (setf all (tuatara.text:rope-insert all (tuatara.text:rope-octet-length all) text))
+             (when (> (tuatara.text:rope-octet-length all) *differences-limit*)
+               (refuse "the differences are longer than ~a (*differences-limit*)" (octets-words *differences-limit*)))))
+      (loop for (new . more) on news
+            do (let ((found (handler-case (file-differences old new :cancel cancel)
+                              ((or tuatara.runtime:refusal tuatara.io:file-system-error) (condition)
+                                (tuatara.runtime:job-check-stop)
+                                (differences-failed-words old new condition)))))
+                 (add (cond ((stringp found) found)
+                            ((zerop (tuatara.text:rope-octet-length found)) (no-differences-words old new))
+                            (t (tuatara.text:rope-octets found))))
+                 (when more (add (string #\Newline))))))
+    all))
+
+(defun no-differences-words (old new)
+  "The line saying that OLD and NEW, two paths, are the same."
+  (format nil "No differences: ~a and ~a are the same.~%" (abbreviated-path old) (abbreviated-path new)))
+
+(defun differences-failed-words (old new why)
+  "The line saying that OLD and NEW, two paths, could not be compared, and WHY."
+  (format nil "~a and ~a could not be compared: ~a~%" (abbreviated-path old) (abbreviated-path new) why))
+
+(defun compared-words (news)
+  "NEWS, a path or a list of them compared with another, in words: the name of
+the one there is, or how many."
+  (if (and (consp news) (rest news))
+      (format nil "~:d others" (length news))
+      (tuatara.io:native-file-name (first (alexandria:ensure-list news)))))
+
 (define-record (differences-job (:include tuatara.runtime:job) (:constructor make-differences-job (buffer old new))
                                (:copier nil))
-  "The differences between the files OLD and NEW being found for BUFFER, a
-job; ROPE, those found."
+  "The differences between the file OLD and NEW, another or a list of them,
+being found for BUFFER, a job; ROPE, those found."
   (old nil :documentation "The path of the older file that DIFFERENCES-JOB compares.")
-  (new nil :documentation "The path of the newer file that DIFFERENCES-JOB compares.")
+  (new nil :documentation "The path of the newer file that DIFFERENCES-JOB compares, or a list of several.")
   (rope nil :documentation "The differences DIFFERENCES-JOB found, as a rope, NIL until it is done."))
 
 (tuatara.runtime:define-job-words differences-job
   :doing "Comparing"
   :description (format nil "Comparing ~a with ~a" (tuatara.io:native-file-name (differences-job-old job))
-                       (tuatara.io:native-file-name (differences-job-new job)))
+                       (compared-words (differences-job-new job)))
   :verb "compare"
   :left-words "nothing compared"
   :at-exit :quiet)
@@ -63,52 +101,52 @@ job; ROPE, those found."
   (let ((old (differences-job-old job)) (new (differences-job-new job)) (rope (differences-job-rope job)))
     (show-reading-result job old
                          (if (and rope (zerop (tuatara.text:rope-octet-length rope)))
-                             (format nil
-                                     "No differences: ~a and ~a are the same.~%"
-                                     (abbreviated-path old)
-                                     (abbreviated-path new))
+                             (no-differences-words old new)
                              rope)
                          (lambda (why)
-                           (format nil "~a and ~a could not be compared: ~a~%"
-                                   (abbreviated-path old) (abbreviated-path new) why)))))
+                           (differences-failed-words old (if (consp new) (compared-words new) new) why)))))
 
 (defun show-differences (old new)
   "Show the differences between OLD and NEW, two files or directories, in a buffer
 of their own in another window, found in the background (FILE-DIFFERENCES);
-\\`q' closes it. One showing these two before is made afresh; one showing
-two others of the same names is left as it is."
-  (let* ((name (format nil "*Diff: ~a and ~a*" (tuatara.io:native-file-name old) (tuatara.io:native-file-name new)))
+\\`q' closes it. NEW may be a list of several, each compared with OLD
+\(DIFFERENCES-WITH-EACH). One showing these before is made afresh; one showing
+others of the same names is left as it is."
+  (let* ((name (format nil "*Diff: ~a and ~a*" (tuatara.io:native-file-name old) (compared-words new)))
          (before (tuatara.buffer:find-buffer name))
          (taken (and before (not (equal (tuatara.buffer:buffer-local before 'compared) (list old new)))))
          (buffer (fresh-made-buffer (if taken (tuatara.buffer:unique-buffer-name name) name)
                                     'diff-mode
                                     (format nil "Comparing ~a with ~a...~%" (abbreviated-path old)
-                                            (abbreviated-path new)))))
+                                            (if (consp new) (compared-words new) (abbreviated-path new))))))
     (setf (tuatara.buffer:buffer-local buffer 'compared) (list old new)
-          (buffer-given-directory buffer) (tuatara.io:parent-path new))
+          (buffer-given-directory buffer) (tuatara.io:parent-path (first (alexandria:ensure-list new))))
     (tuatara.runtime:start-job-thread
      (make-differences-job buffer old new)
      (lambda (job)
-       (tuatara.io:refuse-arriving-file (differences-job-old job))
-       (tuatara.io:refuse-arriving-file (differences-job-new job))
+       (dolist (path (list* old (alexandria:ensure-list new)))
+         (tuatara.io:refuse-arriving-file path))
        (setf (differences-job-rope job)
-             (file-differences (differences-job-old job) (differences-job-new job)
-                               :cancel (tuatara.runtime:job-cancel job))))
+             (funcall (if (consp new) #'differences-with-each #'file-differences)
+                      old new :cancel (tuatara.runtime:job-cancel job))))
      :name "tuatara differences")
     (pop-to-buffer buffer :other t)))
 
 (defun compare-paths (old new)
   "Show the differences between OLD and NEW (SHOW-DIFFERENCES), or say why
-not: one is not there, or they are one. A buffer with changes not saved to
-either is said to be left out: the files are compared as they are on disk."
-  (let ((missing (find-if-not (lambda (path) (tuatara.io:path-stamp path :follow nil)) (list old new))))
+not: one is not there, or they are one. NEW may be a list of paths, each
+compared with OLD. A buffer with changes not saved to one of them is said to be
+left out: the files are compared as they are on disk."
+  (let* ((news (alexandria:ensure-list new))
+         (new (if (rest news) news (first news)))
+         (missing (find-if-not (lambda (path) (tuatara.io:path-stamp path :follow nil)) (cons old news))))
     (cond (missing (message "~a is not there: nothing compared" (abbreviated-path missing)))
-          ((equal (tuatara.io:clean-path old) (tuatara.io:clean-path new))
+          ((find (tuatara.io:clean-path old) news :key #'tuatara.io:clean-path :test #'equal)
            (message "~a is compared with itself: nothing to show" (abbreviated-path old)))
           (t (show-differences old new)
              (let ((changed (find-if (lambda (path) (let ((buffer (buffer-visiting path)))
                                                       (and buffer (tuatara.buffer:buffer-modified-p buffer))))
-                                     (list old new))))
+                                     (cons old news))))
                (when changed
                  (message "~a has changes not saved: compared as it is on disk" (abbreviated-path changed))))))))
 

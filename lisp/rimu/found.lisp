@@ -3,7 +3,8 @@
 ;;;;
 ;;;; M-x rimu-find lists the files under a directory whose names match a
 ;;;; pattern (*.pdf); M-x rimu-find-text those whose text matches; M-x
-;;;; rimu-duplicates the files that are the same as another, grouped.
+;;;; rimu-duplicates the files that are the same as another, grouped, or with
+;;;; masters marked those that are the same as a master.
 ;;;; Each is a rimu list like any other, its names the paths from the
 ;;;; directory searched: marks, C R D, the preview and the columns work on
 ;;;; them. The walk is Tuatara's own (FILES-UNDER), no find program run, as a
@@ -83,6 +84,30 @@ how many groups, and what the copies beyond the first of each take."
                 (octets-words (loop for group being the hash-keys of counts using (hash-value n)
                                     sum (* (1- n) (gethash group sizes))))))))
 
+(defun rimu-copies-words (entries spec)
+  "The line under a list of the copies of masters, ENTRIES, that SPEC looked
+for: how many, of which, and what was not looked at."
+  (let ((unread (gethash :unread (getf spec :same) 0)))
+    (format nil "~:[No file~;~:*~:d file~:p~] the same as ~:[~;one of the ~]~a~@[; ~:d could not be read~]~
+                 ~:[; names starting with a dot not looked at~;~]"
+            (and (plusp (length entries)) (length entries))
+            (rest (getf spec :masters)) (rimu-masters-words (getf spec :masters))
+            (and (plusp unread) unread) (getf spec :hidden))))
+
+(defun rimu-copy-cells (directory entries buffer)
+  "The texts beside ENTRIES in the rimu list BUFFER of copies of several
+masters: the name of the master each is the same as."
+  (declare (ignore directory))
+  (let ((same (and buffer (getf (rimu-found-p buffer) :same))))
+    (map 'simple-vector (lambda (entry)
+                          (let ((master (and same (gethash (tuatara.io:listed-name entry) same))))
+                            (and master (format nil "same as ~a" (rimu-masters-words (list master))))))
+         entries)))
+
+(rimu-set-column :copies 'rimu-copy-cells :place :after
+                 :shown (lambda (buffer) (rest (getf (rimu-found-p buffer) :masters)))
+                 :documentation "The master each file is the same as, in a list of copies of several masters.")
+
 (defun rimu-grouped-listing (directory pairs words)
   "A RIMU-LISTING of DIRECTORY's entries in groups, PAIRS each (ENTRY . GROUP)
 in their order, the line under it WORDS, or what WORDS, a function of the
@@ -112,9 +137,13 @@ text as SPEC says counts its files again in the line under it."
         (let* ((counts (let ((table (make-hash-table)))
                          (dolist (k kept table) (incf (gethash (cdr k) table 0)))))
                (left (remove-if (lambda (k) (and (plusp (cdr k)) (< (gethash (cdr k) counts) 2))) kept)))
-          (rimu-grouped-listing directory left (if (every #'minusp groups)
-                                                   (rimu-listing-found listing)
-                                                   #'rimu-duplicates-words)))
+          (rimu-grouped-listing directory left
+                                (cond ((getf spec :masters)
+                                       (lambda (entries groups)
+                                         (declare (ignore groups))
+                                         (rimu-copies-words entries spec)))
+                                      ((every #'minusp groups) (rimu-listing-found listing))
+                                      (t #'rimu-duplicates-words))))
         (make-rimu-listing directory (map 'simple-vector #'car kept) nil nil
                            (let ((words (rimu-listing-found listing)))
                              (if (member (getf spec :kind) '(:name :text))
@@ -147,12 +176,14 @@ EVIDENCE, true when files given are evidence on another machine."
   (evidence nil :documentation "True when a file given to RIMU-SEARCH is evidence on another machine."))
 
 (defun rimu-search-what (spec)
-  "What SPEC searches for, in words: *.pdf in ~/x, duplicates in ~/x."
+  "What SPEC searches for, in words: *.pdf in ~/x, duplicates in ~/x, copies of
+kiwi.jpg in ~/x."
   (let ((where (abbreviated-path (getf spec :directory))))
     (ecase (getf spec :kind)
       (:name (format nil "~a in ~a" (getf spec :pattern) where))
       (:text (format nil "files holding ~a in ~a" (getf spec :text) where))
-      (:duplicates (format nil "duplicates in ~a" where))
+      (:duplicates (format nil "~:[duplicates~;copies of ~:*~a~] in ~a"
+                           (and (getf spec :masters) (rimu-masters-words (getf spec :masters))) where))
       (:given (getf spec :words)))))
 
 (defmethod tuatara.runtime:job-percent ((job rimu-search))
@@ -221,57 +252,92 @@ of two or more, those SUM gives NIL left out."
     (loop for group being the hash-values of by-sum
           when (rest group) collect (reverse group))))
 
+(defun rimu-files-by-size (job masters)
+  "On JOB's thread, the files under the roots JOB searches, a table from a size
+to the files of it, each its path from the directory searched: MASTERS, full
+names, are among them, and with any only files of the size of one. A file's
+other names (hard links) are the file, not copies of it: one is taken. An
+empty file holds nothing to free, and is taken only with MASTERS."
+  (let* ((spec (rimu-search-spec job))
+         (by-size (make-hash-table))
+         (seen (make-hash-table :test 'equal)))
+    (flet ((take (stamp name)
+             (unless (shiftf (gethash (cons (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp)) seen) t)
+               (push name (gethash (tuatara.io:stamp-size stamp) by-size)))))
+      (dolist (master masters)
+        (take (or (tuatara.io:path-stamp master :failure nil) (refuse "~a is not there" (escape-controls master)))
+              master))
+      (dolist (root (getf spec :roots) by-size)
+        (let ((prefix (subseq root (length (getf spec :directory)))))
+          (rimu-search-walk job root
+                            (lambda (path relative)
+                              (let ((stamp (tuatara.io:path-stamp path :follow nil :failure nil)))
+                                (when (and stamp (eq (tuatara.io:stamp-kind stamp) :regular)
+                                           (if masters
+                                               (gethash (tuatara.io:stamp-size stamp) by-size)
+                                               (plusp (tuatara.io:stamp-size stamp))))
+                                  (take stamp (concatenate 'string prefix relative)))))))))))
+
 (defun rimu-find-duplicates (job)
   "On JOB's thread, the files under the roots JOB searches that are the same
 as another, as a RIMU-LISTING in groups: files of one size, their first
 octets alike (RIMU-HEAD-SUM), then their SHA-256 sums alike; the largest
-first."
+first. When JOB looks for copies of masters, those that are the same as one,
+grouped by it, no master among them; which master each is the same as, and how
+many files could not be read, are kept in the table :SAME of what it searches."
   (let* ((spec (rimu-search-spec job))
          (directory (getf spec :directory))
+         (masters (getf spec :masters))
+         (same (getf spec :same))
          (cancel (rimu-search-cancel job))
-         (by-size (make-hash-table))
-         (seen (make-hash-table :test 'equal))
          (buffer (make-array (* 1024 1024) :element-type '(unsigned-byte 8)))
+         (by-size (rimu-files-by-size job masters))
          (groups '()) (group 0))
-    ;; files of one size only may be the same; a file's other names (hard links) are the file, not copies of
-    ;; it, and an empty file holds nothing to free
-    (dolist (root (getf spec :roots))
-      (let ((prefix (subseq root (length directory))))
-        (rimu-search-walk job root (lambda (path relative)
-                                     (let ((stamp (tuatara.io:path-stamp path :follow nil :failure nil)))
-                                       (when (and stamp (eq (tuatara.io:stamp-kind stamp) :regular)
-                                                  (plusp (tuatara.io:stamp-size stamp))
-                                                  (not (shiftf (gethash (cons (tuatara.io:stamp-dev stamp)
-                                                                              (tuatara.io:stamp-ino stamp))
-                                                                        seen)
-                                                               t)))
-                                         (push (concatenate 'string prefix relative)
-                                               (gethash (tuatara.io:stamp-size stamp) by-size))))))))
-    (flet ((path (relative) (concatenate 'string directory relative)))
+    (when same (clrhash same))
+    (labels ((master-p (name) (member name masters :test #'string=))
+             (path (name) (if (master-p name) name (concatenate 'string directory name)))
+             ;; a file that could not be read is counted, as it may be a copy; a master must be read
+             (summed (name sum)
+               (cond (sum)
+                     ((or (null masters) (car cancel)) nil)
+                     ((master-p name) (refuse "~a could not be read" (escape-controls name)))
+                     (t (incf (gethash :unread same 0)) nil)))
+             (alike (names sum)
+               (let ((found (rimu-same-groups (sort names #'string<) sum)))
+                 (if masters (remove-if-not (lambda (names) (some #'master-p names)) found) found))))
       (let ((alike (loop for size being the hash-keys of by-size using (hash-value names)
                          when (rest names)
                            nconc (if (> size *rimu-head-octets*)
                                      ;; files that differ early are not read whole
-                                     (loop for same in (rimu-same-groups (sort names #'string<)
-                                                                         (lambda (relative)
-                                                                           (and (not (car cancel))
-                                                                                (rimu-head-sum (path relative) size))))
-                                           collect (cons size same))
-                                     (list (cons size (sort names #'string<)))))))
+                                     (loop for names in (alike names
+                                                               (lambda (name)
+                                                                 (and (not (car cancel))
+                                                                      (summed name (rimu-head-sum (path name) size)))))
+                                           collect (cons size names))
+                                     (list (cons size names))))))
         (when (car cancel) (return-from rimu-find-duplicates nil))
         (setf (rimu-search-total job) (max 1 (loop for (size . names) in alike sum (* size (length names)))))
-        (dolist (same (sort alike #'> :key #'car))
-          (dolist (names (rimu-same-groups (cdr same)
-                                           (lambda (relative)
-                                             (file-sha256 (path relative)
-                                                          :cancel cancel :done (rimu-search-done job) :buffer buffer))))
+        (dolist (of-size (sort alike #'> :key #'car))
+          (dolist (names (alike (cdr of-size)
+                                (lambda (name)
+                                  (summed name (file-sha256 (path name) :cancel cancel :done (rimu-search-done job)
+                                                                        :buffer buffer)))))
             (when (car cancel) (return-from rimu-find-duplicates nil))
-            (incf group)
-            (dolist (relative (sort names #'string<))
-              (let ((entry (rimu-found-entry directory relative)))
-                (when entry (push (cons entry group) groups))))))
+            ;; a group below 0 stays in the list whatever its size
+            (if masters (decf group) (incf group))
+            (let ((master (find-if #'master-p names)))
+              (dolist (name names)
+                (let ((entry (and (not (master-p name)) (rimu-found-entry directory name))))
+                  (when entry
+                    (when master (setf (gethash name same) master))
+                    (push (cons entry group) groups)))))))
         (when (car cancel) (return-from rimu-find-duplicates nil))))
-    (rimu-grouped-listing directory (nreverse groups) #'rimu-duplicates-words)))
+    (rimu-grouped-listing directory (nreverse groups)
+                          (if masters
+                              (lambda (entries groups)
+                                (declare (ignore groups))
+                                (rimu-copies-words entries spec))
+                              #'rimu-duplicates-words))))
 
 (defun rimu-find-given (spec)
   "The files SPEC gives (RIMU-SHOW-PATHS), as a RIMU-LISTING in their groups
@@ -445,20 +511,30 @@ largest first. Names starting with a dot and backups are left out; with
 Another name of the same file (a hard link) is no copy of it, and empty files
 hold nothing to free: neither is listed. Mark the copies you do not want and
 \\<rimu-mode>\\[list-delete-marked] puts them in the trash; the list keeps up,
-a group left with one file leaving it. \\[revert-buffer] compares again."
+a group left with one file leaving it. \\[revert-buffer] compares again.
+
+With masters marked in any rimu list (\\<rimu-mode>\\[rimu-mark-master]), list the
+copies of them instead: each file whose contents are those of a master, an
+empty one too, grouped by master, with several the name of it beside each. No
+master is listed, so that marking every line marks copies only. The list says
+how many files could not be read, as one of them may be a copy."
   (let* ((hidden (and (prefix-argument) t))
          (buffer (current-buffer))
+         (masters (rimu-masters-here :files-only t))
          (marked (and (rimu-list-p buffer) (not (rimu-found-p buffer))
                       (remove-if-not #'rimu-directory-p
                                      (let ((marks (tuatara.buffer:buffer-local buffer 'rimu-marks)))
                                        (and marks (plusp (hash-table-count marks)) (rimu-chosen buffer #\>))))))
          (directory (if marked
                         (rimu-list-directory buffer)
-                        (rimu-search-directory "Find duplicates in: "))))
+                        (rimu-search-directory (format nil "Find ~:[duplicates~;copies of ~:*~a~] in: "
+                                                       (and masters (rimu-masters-words masters)))))))
     (when directory
       (rimu-show-found (list :kind :duplicates :directory directory :hidden hidden
                              :roots (if marked
                                         (mapcar (lambda (entry) (directory-name (rimu-path directory entry) :clean t))
                                                 marked)
-                                        (list directory)))
-                       (format nil "*Duplicates in ~a*" (abbreviated-path directory))))))
+                                        (list directory))
+                             :masters masters :same (and masters (make-hash-table :test 'equal)))
+                       (format nil "*~:[Duplicates~;Copies of ~:*~a~] in ~a*"
+                               (and masters (rimu-masters-words masters)) (abbreviated-path directory))))))
