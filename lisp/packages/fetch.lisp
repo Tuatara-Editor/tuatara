@@ -91,6 +91,27 @@ it, and its own."
         for space = (position #\Space line)
         when space collect (cons (subseq line 0 space) (subseq line (1+ space)))))
 
+(defparameter *program-releases-seconds* 60
+  "The most seconds asking a repository which versions of a program it has may take.")
+
+(defun newest-release (need)
+  "The newest version of NEED's program released in the repository it names
+\(:RELEASES), a string, or NIL when none is found: the highest of the tags that
+are a version alone. Tags of release candidates, builds and the like are passed
+over. One that cannot be asked is said in *Messages*. It asks the repository, so
+call it from a job's thread."
+  (when (getf need :releases)
+    (let ((*package-git-seconds* *program-releases-seconds*) (newest nil))
+      (cl-ppcre:do-register-groups (version)
+          ("(?m)\\srefs/tags/v?(\\d{1,9}(?:\\.\\d{1,9}){1,3})$"
+           (handler-case (package-git (packages-directory) "ls-remote" "--tags" "--refs" "--" (getf need :releases))
+             (refusal (r)
+               (tuatara.runtime:job-check-stop)
+               (log-message (format nil "Whether a newer ~a is out could not be asked: ~a" (need-name need) r))
+               "")))
+        (when (or (null newest) (older-version-p newest version)) (setf newest version)))
+      newest)))
+
 (defun package-version-words (commit tag)
   "A version of a package as it is said: TAG, or the first seven characters of COMMIT."
   (or tag (subseq commit 0 (min 7 (length commit)))))

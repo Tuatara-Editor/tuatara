@@ -255,9 +255,21 @@ you change those yourself.
 
 The program a package runs, such as csvdt or facematch, is not updated with
 it: it is updated as it was installed, with your system's packages or by hand.
+One Tuatara fetched (see "A package's program") is fetched anew by
+~M-x package-fetch-program~, and the old one serves until then.
 When the one you have is older than the one the package was released with, the
 echo row says so after the update, with both versions and where to get the new
-one. A program too old for the package is refused, in the same words, by the
+one. For a program Tuatara fetched, the question whether to fetch the new one
+follows. As it may come while you are typing, it is answered by ~y~ and then
+~RET~.
+
+A program may be released before its package names it. When the package says
+where its program is released from, as csvdt and facematch do,
+~M-x package-update~ also looks there for a newer version, whether Tuatara
+fetched yours or you installed it, and says for instance that =csvdt 1.4.4 is out=
+and which one you have. This only tells you. Tuatara fetches a version once the
+package names it, as the sum it is checked against comes from the package. Until
+then you can install the new one yourself. A program too old for the package is refused, in the same words, by the
 command that needs it. To know its version Tuatara runs it with =--version=
 in the sandbox, in the background, once for each file it finds; an AppImage is
 first unpacked into the cache, as it is before it is used. For a package that
@@ -548,7 +560,8 @@ the package is compiled again, which does no harm.
 ** What a package needs: check-health
 
 Some packages need a program that is not part of Tuatara. csvdt needs csvdt,
-outlook needs readpst, kitty needs kitty. Tuatara does not install these. It
+outlook needs readpst, kitty needs kitty. Tuatara installs none of these in the
+system, though some it can fetch for itself (see "A package's program"). It
 looks for them, and ~M-x check-health~ reports what it found. The report has a
 section for Tuatara and a section for each package that is loaded, in a buffer
 called =*Health*=. A check that passed is drawn in one colour, one that failed
@@ -576,6 +589,95 @@ background, so the report comes when it is ready.
 #+table: commands check-health
 
 #+table: faces :list-good :list-bad :list-dim
+
+** A package's program: package-fetch-program
+
+csvdt and facematch each run a program that is one file, and the package says
+where that file is to be had. When the program is not on your PATH, the command
+that needs it says so, and then asks whether to fetch it:
+
+#+begin_example
+Fetch csvdt 1.4.3 (2.6 MB)? (y or n)
+#+end_example
+
+Beside the question you see what the program is for, the address it comes from,
+its SHA-256 sum, the directory it is kept in and how to install it yourself
+instead. ~y~ fetches it with =curl=, over https alone, in the background; the
+sign P in the mode line shows it at work and ~M-x stop-job~ stops it. The echo
+row says when it is there, and you run the command again. After ~n~ you are not
+asked again until Tuatara is started anew. ~M-x package-fetch-program~ asks at
+any time.
+
+- The file is kept only when its size and its sum are those the package gives.
+  Anything else is deleted at once, and the echo row says what was wrong.
+- It is kept in the package's own directory under
+  =~/.local/share/tuatara/packages/=, readable and runnable by you alone.
+  Nothing is installed in the system. ~M-x package-delete~ deletes it with the
+  package.
+- A program on your PATH is always used first, and Tuatara never replaces it,
+  also when it is too old for the package. When the package's setting names a
+  path or another program, that one is used and nothing is offered.
+- After an update of the package that wants a newer program, the one fetched
+  before is used until you fetch the new one, which takes its place.
+
+- Where no program may be run from your home directory, the fetch is refused
+  and says so. Install the program in the system instead.
+
+*** Choosing which program is used
+
+The author of the package decides which file is offered. Which program is used
+is yours to decide, by where you put one and by the package's setting. For
+csvdt:
+
+| You want                                | What to do                              |
+|-----------------------------------------+-----------------------------------------|
+| Tuatara to fetch it                     | Nothing: answer ~y~ when asked          |
+| The same one in Tuatara and a terminal  | Install it on the PATH, as =csvdt=      |
+| One in Tuatara, another in the terminal | Name Tuatara's by its path, as below    |
+| A build of your own, or an AppImage     | Name it by its path, as below           |
+
+#+begin_src lisp
+(load-package "csvdt" :source "https://github.com/Tuatara-Editor/tuatara-csvdt"
+  :config
+  (setf *csvdt-program* "~/Applications/csvdt-1.4.3"))
+#+end_src
+
+facematch is set the same way, by =*facematch-program*=. The file must be
+runnable (=chmod +x=). One named by its path is the one used, whatever is on the
+PATH, and you update it yourself. If it is not there, the command says so and
+nothing is offered in its place. The oldest version the package works with holds
+for it too.
+
+Do not name the file Tuatara fetched: its path has the version in it, and is
+gone once a newer one is fetched. ~M-x check-health~ says which program is used,
+with its path and version.
+
+*** The fetched programs in a terminal
+
+A program Tuatara fetched is not on your PATH. To run it from a terminal too,
+add its directory. The shell looks only directly in the directories of the PATH,
+not in those below them, so each is added by itself. These lines in =~/.bashrc=
+do it for every package, whatever the versions are:
+
+#+begin_src sh
+for dir in ~/.local/share/tuatara/packages/*/*/programs/*/*/; do
+    [ -d "$dir" ] && PATH="$PATH:${dir%/}"
+done
+#+end_src
+
+A terminal opened after that finds them. Open a new one after a fetch, as the
+directory of a newer version is another one. The directories come last, so that
+a program you installed is still the one used. With =*packages-directory*= set,
+put that directory in place of =~/.local/share/tuatara/packages=. facematch runs
+there as an AppImage does, outside Tuatara's sandbox.
+
+*** When nothing is offered
+
+For a package loaded from a directory of your disk, or on a processor the
+package names no file for, you get the words of ~M-x check-health~ instead:
+where to get the program yourself.
+
+#+table: commands package-fetch-program
 
 ** The packages the project publishes
 
@@ -610,7 +712,8 @@ records. The csvdt package runs it on a CSV buffer, a selection or the lines
 you banked, and shows the result in =*csvdt output*=. The buffer the records
 came from is never changed. In a CSV or TSV buffer its commands are under
 ~C-c v~: ~C-c v r~ runs what you chose, and ~C-c v ?~ says what a run would
-cover without running it. You install csvdt yourself.
+cover without running it. Tuatara fetches csvdt once you say yes, or you install
+it yourself.
 Its manual is at
 [[https://tuatara-editor.github.io/tuatara-csvdt/][tuatara-editor.github.io/tuatara-csvdt]].
 
@@ -629,9 +732,8 @@ Its manual is at
 facematch ranks candidate photos by how probable it is that they show the
 person in one or more master photos. You mark photos in the directory view, then
 ~C-c f f~ runs the comparison, in the background and shut in Tuatara's
-sandbox. The comparing engine is a separate program that you download from its
-release page, check against the list of sums beside it, and name in
-=*facematch-program*=. Tuatara never downloads it for you.
+sandbox. The comparing engine is a separate program. Tuatara fetches it once you
+say yes, or you install it yourself from its release page.
 Its manual is at
 [[https://tuatara-editor.github.io/tuatara-facematch/][tuatara-editor.github.io/tuatara-facematch]].
 

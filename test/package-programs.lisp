@@ -230,3 +230,357 @@ first of which needs a newer demo-tool than is here."
   ;; with several, in one message with the end of the update, neither taking the other's place
   (true (said-after-update '("pkgone" "pkgtwo")
                            "packages are loaded\\. The package pkgone was released with demo-tool 1.4.0, and ")))
+
+;;; Fetched on a yes
+
+(defun demo-program-file (path version)
+  "A file at PATH holding a program that says VERSION, and the :FETCH of a need
+that names it for this computer's processor."
+  (put-demo-program path version)
+  (list (list (if (string= (machine-type) "ARM64") "aarch64" "x86_64") "https://example.org/demo-tool"
+              (tuatara.io:stamp-size (tuatara.io:path-stamp path)) (tuatara.defaults::file-sha256 path))))
+
+(defmacro with-program-to-fetch ((need served &key (version "1.4.0")) &body body)
+  "Run BODY with the package demo, fetched from a repository, loaded: its program
+demo-tool is not on the PATH, and NEED says it can be fetched, of VERSION. What
+is fetched is the file at SERVED, read in place of the address."
+  (alexandria:with-gensyms (dir)
+    `(with-test-directory (,dir)
+       (let* ((,served (concatenate 'string (tuatara.io:native ,dir) "served"))
+              (tuatara-user::*demo-program* "demo-tool")
+              (tuatara-user:*packages-directory* (tuatara.io:ensure-private-directory
+                                                  (concatenate 'string (tuatara.io:native ,dir) "packages/")))
+              (tuatara.packages::*declared-packages* '(("demo" "https://example.org/demo.git" nil nil nil)))
+              (tuatara.packages::*programs-declined* '())
+              (tuatara.packages::*programs-in-hand* '())
+              (tuatara.packages:*package-needs* '()))
+         (declare-demo-program ,served ,version)
+         (sb-int:encapsulate 'tuatara.packages::curl-command 'served
+                             (lambda (function address size)
+                               (declare (ignore function address size))
+                               (list "/bin/cat" ,served)))
+         (unwind-protect
+              (symbol-macrolet ((,need (second (first tuatara.packages:*package-needs*))))
+                ,@body)
+           (sb-int:unencapsulate 'tuatara.packages::curl-command 'served))))))
+
+(defun declare-demo-program (served version &key oldest)
+  "Have the package demo declare that demo-tool of VERSION, written at SERVED, can
+be fetched, and that it works with OLDEST and later."
+  (let ((tuatara.packages::*loading-package-name* "demo"))
+    (tuatara.packages:declare-package-needs
+     (list "demo-tool" "tries things" :setting 'tuatara-user::*demo-program* :newest version :oldest oldest
+                                      :install "get it from example.org"
+                                      :fetch (demo-program-file served version)))))
+
+(defun fetch-demo-program (need)
+  "Fetch NEED's program as a yes does; the words of its refusal, or NIL when it is fetched."
+  (let ((job (tuatara.packages::make-program-fetch need (tuatara.packages::need-file-path need)
+                                                   (tuatara.packages::need-file need))))
+    (handler-case (progn (tuatara.packages::fetch-program job) nil)
+      (tuatara.runtime:refusal (r) (princ-to-string r)))))
+
+(define-test (package-programs fetched-and-found)
+  (with-program-to-fetch (need served)
+    (let ((path (tuatara.packages::need-file-path need)))
+      (true (tuatara.packages::need-to-fetch-p need))
+      (true (search "M-x package-fetch-program fetches 1.4.0" (tuatara.packages::need-remedy need)))
+      (is eq nil (fetch-demo-program need))
+      (is equal path (tuatara.packages:package-program 'tuatara-user::*demo-program*))
+      (is = #o500 (logand #o777 (tuatara.io:stamp-mode (tuatara.io:path-stamp path))))
+      (false (tuatara.packages::need-to-fetch-p need))
+      ;; the package's next version: the one fetched serves until the new one is, and goes then
+      (declare-demo-program served "1.5.0")
+      (is equal path (tuatara.packages:package-program 'tuatara-user::*demo-program*))
+      (true (tuatara.packages::need-to-fetch-p need))
+      (is eq nil (fetch-demo-program need))
+      (is equal (tuatara.packages::need-file-path need)
+          (tuatara.packages:package-program 'tuatara-user::*demo-program*))
+      (is eq nil (tuatara.io:path-kind path)))))
+
+(define-test (package-programs another-file-is-not-kept)
+  (with-program-to-fetch (need served)
+    (let ((whole (alexandria:read-file-into-string served)))
+      (loop for (text words) in (list (list (substitute #\x #\o whole) "its SHA-256 is")
+                                      (list (concatenate 'string whole "#") "is larger than")
+                                      (list (subseq whole 1) "octets, not the")
+                                      (list "" "0 octets"))
+            do (tuatara.io:replace-file served text)
+               (let ((said (fetch-demo-program need)))
+                 (true (search words said) "~a" said))
+               ;; nothing of it is left, whole or in part
+               (is equal '() (tuatara.packages::own-entries (tuatara.packages::need-programs-directory need)
+                                                            :directory))
+               (fail (tuatara.packages:package-program 'tuatara-user::*demo-program*) 'tuatara.runtime:refusal)))))
+
+(define-test (package-programs curl-failing-is-said)
+  (with-program-to-fetch (need served)
+    (delete-file served)
+    (true (search "No such file" (fetch-demo-program need)))))
+
+(define-test (package-programs own-program-is-never-replaced)
+  (with-program-to-fetch (need served)
+    ;; a path in the setting, there or not, and a program of another name: put right by hand
+    (dolist (named (list served "/nowhere/demo-tool" "other-tool"))
+      (let ((tuatara-user::*demo-program* named))
+        (false (tuatara.packages::need-to-fetch-p need) "~a" named)))
+    (fetch-demo-program need)
+    (let ((tuatara-user::*demo-program* served))
+      (is equal served (tuatara.packages:package-program 'tuatara-user::*demo-program*)))
+    (let ((tuatara-user::*demo-program* "other-tool"))
+      (fail (tuatara.packages:package-program 'tuatara-user::*demo-program*) 'tuatara.runtime:refusal))
+    ;; one on the PATH is used before the one fetched
+    (sb-int:encapsulate 'tuatara.packages::user-program-path 'on-the-path
+                        (lambda (function name &key setting)
+                          (declare (ignore function name setting))
+                          served))
+    (unwind-protect (is equal served (tuatara.packages:package-program 'tuatara-user::*demo-program*))
+      (sb-int:unencapsulate 'tuatara.packages::user-program-path 'on-the-path))))
+
+(define-test (package-programs fetched-only-for-a-fetched-package)
+  (with-program-to-fetch (need served)
+    (let ((tuatara.packages::*declared-packages* '(("demo" "/srv/demo/" nil nil nil))))
+      (false (tuatara.packages::need-to-fetch-p need))
+      (is equal "get it from example.org" (tuatara.packages::need-remedy need)))))
+
+(define-test (package-programs fetched-over-https-alone)
+  (let ((command (tuatara.packages::curl-command "https://example.org/x" 12)))
+    (loop for (option value) in '(("--proto" "=https") ("--proto-redir" "=https") ("--max-filesize" "12"))
+          do (is equal value (second (member option command :test #'string=))))
+    ;; first, or curl reads your own settings; the address after --, or it could be an option
+    (is equal "--disable" (second command))
+    (is equal '("--" "https://example.org/x") (last command 2)))
+  (let ((tuatara.packages::*loading-package-name* "demo") (tuatara.packages:*package-needs* '())
+        (sum (make-string 64 :initial-element #\a)))
+    (flet ((declared (&rest file)
+             (tuatara.packages:declare-package-needs
+              (list "x" "y" :setting 'tuatara-user::*demo-program* :newest "1.0" :fetch (list file)))))
+      (true (declared "x86_64" "https://example.org/x" 12 sum))
+      (loop for file in `(("x86_64" "http://example.org/x" 12 ,sum) ("x86_64" "file:///etc/passwd" 12 ,sum)
+                          ("x86_64" "https://example.org/a b" 12 ,sum)
+                          ("x86_64" "https://github.com@example.org/x" 12 ,sum)
+                          ("x86_64" "https://example.org/x" 0 ,sum)
+                          ("x86_64" ,(format nil "https://example.org/x~%") 12 ,sum)
+                          ("x86_64" "https://example.org/x" 12 "abc") ("x86_64" "https://example.org/x" 12))
+            do (fail (apply #'declared file) 'tuatara.runtime:refusal "~s" file)))
+    (fail (tuatara.packages:declare-package-needs
+           `("x" "y" :setting tuatara-user::*demo-program* :fetch (("x86_64" "https://example.org/x" 12 ,sum))))
+        'tuatara.runtime:refusal)))
+
+(define-test (package-programs asked-once-the-command-ends)
+  ;; a command that needs the program is refused, then asks; no is kept to for the session, and the command asks again
+  (with-program-to-fetch (need served)
+    ;; with no editor to ask in, nothing is left waiting for an answer
+    (let ((tuatara.command:*editor* nil))
+      (fail (tuatara.packages:package-program 'tuatara-user::*demo-program*) 'tuatara.runtime:refusal)
+      (is equal '() tuatara.packages::*programs-in-hand*))
+    (let ((asked 0) (deferred '()) (answer nil))
+      (sb-int:encapsulate 'tuatara.command:defer-action 'kept
+                          (lambda (function action &rest keys)
+                            (declare (ignore function keys))
+                            (push action deferred)))
+      (sb-int:encapsulate 'tuatara.command:y-or-n-p* 'answered
+                          (lambda (function prompt &key details &allow-other-keys)
+                            (declare (ignore function))
+                            (incf asked)
+                            (true (search "Fetch demo-tool 1.4.0 (" prompt) "~a" prompt)
+                            (true (search "https://example.org/demo-tool" details))
+                            answer))
+      (unwind-protect
+           (flet ((run ()
+                    (sb-int:encapsulate 'tuatara.command:running-editor 'here
+                                        (lambda (function) (declare (ignore function)) t))
+                    (unwind-protect
+                         (let ((tuatara.command:*command-running* t))
+                           (is eq nil (tuatara.packages:package-program 'tuatara-user::*demo-program* :quietly t))
+                           (is equal '() deferred "asked quietly, nothing is offered")
+                           (fail (tuatara.packages:package-program 'tuatara-user::*demo-program*)
+                               'tuatara.runtime:refusal))
+                      (sb-int:unencapsulate 'tuatara.command:running-editor 'here))
+                    (loop while deferred do (funcall (pop deferred)))))
+             (run)
+             (is = 1 asked)
+             (run)
+             (is = 1 asked "said no to")
+             (setf answer t)
+             (tuatara.packages::package-fetch-program)
+             (loop while deferred do (funcall (pop deferred)))
+             (is = 2 asked)
+             (wait-for-status (lambda ()
+                                (if (tuatara.packages::fetched-program-path need) :done :running))))
+        (sb-int:unencapsulate 'tuatara.command:defer-action 'kept)
+        (sb-int:unencapsulate 'tuatara.command:y-or-n-p* 'answered))
+      (is equal (tuatara.packages::need-file-path need)
+          (tuatara.packages:package-program 'tuatara-user::*demo-program*)))))
+
+(define-test (package-programs second-program-leaves-the-first)
+  (with-program-to-fetch (need served)
+    (fetch-demo-program need)
+    (let ((first need))
+      (let ((tuatara.packages::*loading-package-name* "demo"))
+        (tuatara.packages:declare-package-needs
+         (list "demo-two" "tries more" :setting 'tuatara-user::*demo-program* :newest "2.0"
+                                       :fetch (demo-program-file served "2.0"))))
+      (is eq nil (fetch-demo-program need))
+      (true (tuatara.packages::fetched-program-path need))
+      (true (tuatara.packages::fetched-program-path first)))))
+
+(define-test (package-programs fetched-one-on-the-path-is-still-fetched)
+  ;; its directory on the PATH, as for a terminal: still no program of your own, so the newer one is offered
+  (with-program-to-fetch (need served)
+    (fetch-demo-program need)
+    (let ((path (tuatara.packages::fetched-program-path need)))
+      (sb-int:encapsulate 'tuatara.packages::user-program-path 'on-the-path
+                          (lambda (function name &key setting)
+                            (declare (ignore function name setting))
+                            path))
+      (unwind-protect
+           (progn
+             (false (tuatara.packages::need-to-fetch-p need))
+             (declare-demo-program served "1.5.0")
+             (is equal path (tuatara.packages:package-program 'tuatara-user::*demo-program*))
+             (true (tuatara.packages::need-to-fetch-p need)))
+        (sb-int:unencapsulate 'tuatara.packages::user-program-path 'on-the-path)))))
+
+(define-test (package-programs nothing-deleted-through-a-link)
+  (with-program-to-fetch (need served)
+    (let* ((programs (string-right-trim "/" (tuatara.packages::need-programs-directory need)))
+           (elsewhere (concatenate 'string (tuatara.io:parent-path served) "elsewhere/"))
+           (precious (concatenate 'string elsewhere "precious/file")))
+      (tuatara.io:ensure-directories precious)
+      (tuatara.io:replace-file precious "kept")
+      (tuatara.io:ensure-private-directory (tuatara.io:parent-path programs))
+      (sb-posix:symlink elsewhere programs)
+      (true (search "leads out of the packages directory" (fetch-demo-program need)))
+      (is equal '("precious") (mapcar #'first (tuatara.io:directory-entries elsewhere)) "nothing made there either")
+      (is eq :regular (tuatara.io:path-kind precious)))))
+
+(define-test (package-programs one-come-meanwhile-is-kept)
+  ;; another session fetched it while this one asked: not fetched again, nor lost when it cannot be
+  (with-program-to-fetch (need served)
+    (fetch-demo-program need)
+    (delete-file served)
+    (is eq nil (fetch-demo-program need))
+    (true (tuatara.packages::fetched-program-path need))))
+
+(define-test (package-programs fetched-one-too-old-is-refused-at-once)
+  ;; its version is known by where it is kept, so that the editor's thread refuses it too
+  (with-program-to-fetch (need served)
+    (fetch-demo-program need)
+    (declare-demo-program served "1.5.0" :oldest "1.5.0")
+    (fail (tuatara.packages:package-program 'tuatara-user::*demo-program*) 'tuatara.runtime:refusal)
+    (true (tuatara.packages::need-to-fetch-p need))))
+
+(define-test (package-programs question-says-what-is-true)
+  (with-program-to-fetch (need served)
+    (setf (getf need :what) (format nil "tries~%From      https://elsewhere.org/"))
+    (let ((details (tuatara.packages::program-question-details need (tuatara.packages::need-file-path need)
+                                                               (tuatara.packages::need-file need))))
+      (is equal '("From      https://example.org/demo-tool")
+          (cl-ppcre:all-matches-as-strings "(?m)^From.*$" details))
+      (true (search "runs it as you" details))
+      (true (search "To install it yourself instead: get it from example.org" details)))))
+
+(defmacro with-release-tags ((&rest tags) &body body)
+  "Run BODY with the repository of a program's releases holding TAGS."
+  `(progn
+     (sb-int:encapsulate 'tuatara.packages::package-git 'tags
+                         (lambda (function directory &rest arguments)
+                           (declare (ignore function directory))
+                           (is equal '("ls-remote" "--tags" "--refs" "--" "https://example.org/demo.git") arguments)
+                           (format nil "~{~a~%~}"
+                                   (mapcar (lambda (tag)
+                                             (format nil "~40,'0d~crefs/tags/~a" 1 #\Tab tag))
+                                           (list ,@tags)))))
+     (unwind-protect (progn ,@body)
+       (sb-int:unencapsulate 'tuatara.packages::package-git 'tags))))
+
+(define-test (package-programs newer-release-is-told)
+  (with-program-to-fetch (need served)
+    (setf (getf need :releases) "https://example.org/demo.git")
+    (fetch-demo-program need)
+    (let ((path (tuatara.packages::fetched-program-path need)))
+      (flet ((words (path) (tuatara.packages::newer-release-words need path "1.4.0")))
+        (with-release-tags ("1.3.9" "v1.10.0" "1.9.2" "release" "2.0.0-rc1" "1.11.0-2026.12.abc")
+          (is equal "1.10.0" (tuatara.packages::newest-release need) "by number, versions alone")
+          (is equal "demo-tool 1.10.0 is out, and the one fetched is 1.4.0: the package demo does not offer it yet"
+              (words path) "short enough for the echo row")
+          (true (search " is 1.4.0: get it from example.org" (words "/usr/bin/demo-tool"))))
+        (with-release-tags ("1.4.0" "1.3.0") (is eq nil (words path)))
+        (with-release-tags ("release") (is eq nil (words path))))
+      ;; a repository that does not answer is given up on within the minute
+      (let ((seconds nil))
+        (sb-int:encapsulate 'tuatara.packages::package-git 'seconds
+                            (lambda (function &rest arguments)
+                              (declare (ignore function arguments))
+                              (setf seconds (symbol-value 'tuatara.packages::*package-git-seconds*))
+                              ""))
+        (unwind-protect (tuatara.packages::newest-release need)
+          (sb-int:unencapsulate 'tuatara.packages::package-git 'seconds))
+        (is = 60 seconds)))))
+
+(define-test (package-programs rebuilt-of-one-version-is-told)
+  ;; another file of the version there, as with newer time zone data: told and offered, though no number is higher
+  (with-program-to-fetch (need served)
+    (fetch-demo-program need)
+    (is eq nil (nth-value 2 (tuatara.packages:package-need-state need)))
+    (tuatara.io:replace-file served (format nil "#!/bin/sh~%echo demo-tool 1.4.0 # rebuilt~%"))
+    (let ((tuatara.packages::*loading-package-name* "demo"))
+      (tuatara.packages:declare-package-needs
+       (list "demo-tool" "tries things" :setting 'tuatara-user::*demo-program* :newest "1.4.0"
+                                        :fetch `((,(first (tuatara.packages::need-file need))
+                                                  "https://example.org/demo-tool"
+                                                  ,(tuatara.io:stamp-size (tuatara.io:path-stamp served))
+                                                  ,(tuatara.defaults::file-sha256 served))))))
+    (multiple-value-bind (path version state) (tuatara.packages:package-need-state need)
+      (is equal "1.4.0" version)
+      (is eq :rebuilt state)
+      (true (search "The package demo has a newer build of demo-tool 1.4.0: M-x package-fetch-program"
+                    (tuatara.packages::package-need-words "demo" need path version state))))))
+
+(define-test (package-programs own-program-after-a-fetched-one)
+  ;; a fetched program's directory first on the PATH: one of your own further along is still the one used
+  (with-program-to-fetch (need served)
+    (fetch-demo-program need)
+    (let* ((fetched (tuatara.packages::fetched-program-path need))
+           (own (concatenate 'string (tuatara.io:parent-path served) "own/demo-tool"))
+           (search (format nil "~a:~a" (tuatara.io:parent-path fetched) (tuatara.io:parent-path own))))
+      (put-demo-program own "1.0.0")
+      (sb-int:encapsulate 'tuatara.io:program-search-path 'both
+                          (lambda (function &rest arguments) (declare (ignore function arguments)) search))
+      (unwind-protect
+           (progn (is equal own (tuatara.packages:package-program 'tuatara-user::*demo-program*))
+                  (delete-file own)
+                  (is equal fetched (tuatara.packages:package-program 'tuatara-user::*demo-program*)))
+        (sb-int:unencapsulate 'tuatara.io:program-search-path 'both)))))
+
+(define-test (package-programs stopped-while-summing-keeps-the-program)
+  (with-program-to-fetch (need served)
+    (fetch-demo-program need)
+    (let ((job (tuatara.packages::make-program-fetch need (tuatara.packages::need-file-path need)
+                                                     (tuatara.packages::need-file need))))
+      (setf (car (tuatara.runtime:job-cancel job)) t)
+      (let ((tuatara.runtime:*job* job))
+        (fail (tuatara.packages::fetch-program job) 'tuatara.runtime:job-stopped))
+      (true (tuatara.packages::fetched-program-path need)))))
+
+(define-test (package-programs unasked-question-is-typed)
+  ;; asked as an update ends, perhaps while you type: no single letter may answer it
+  (with-program-to-fetch (need served)
+    (let ((typed 0))
+      (sb-int:encapsulate 'tuatara.command:defer-action 'now
+                          (lambda (function action &rest keys) (declare (ignore function keys)) (funcall action)))
+      (sb-int:encapsulate 'tuatara.command:yes-or-no-p* 'answered
+                          (lambda (function &rest arguments) (declare (ignore function arguments)) (incf typed) nil))
+      (unwind-protect
+           (progn (tuatara.packages::ask-to-fetch-program need :typed t)
+                  ;; nor one a package's timer brings up, no command running
+                  (sb-int:encapsulate 'tuatara.command:running-editor 'here
+                                      (lambda (function) (declare (ignore function)) t))
+                  (let ((tuatara.packages::*programs-declined* '()))
+                    (fail (tuatara.packages:package-program 'tuatara-user::*demo-program*)
+                        'tuatara.runtime:refusal)))
+        (sb-int:unencapsulate 'tuatara.command:running-editor 'here)
+        (sb-int:unencapsulate 'tuatara.command:defer-action 'now)
+        (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'answered))
+      (is = 2 typed))))

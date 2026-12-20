@@ -250,7 +250,7 @@ sudo dnf install texlive-xetex 'tex(amsmath.sty)' 'tex(amssymb.sty)' 'tex(bookta
   'tex(geometry.sty)' 'tex(graphicx.sty)' 'tex(hyperref.sty)' 'tex(lastpage.sty)' 'tex(longtable.sty)' \
   'tex(multicol.sty)' 'tex(rotating.sty)' 'tex(titlesec.sty)' 'tex(ulem.sty)' 'tex(wrapfig.sty)' \
   'tex(xcolor.sty)' 'tex(xltabular.sty)'
-# Package caldav: requests, and the password kept in the keyring
+# Packages: their programs fetched, caldav's requests (curl) and its password (the keyring)
 sudo dnf install curl libsecret
 # Package kitty: the kitty terminal
 sudo dnf install kitty
@@ -279,7 +279,7 @@ sudo apt install xdg-utils wl-clipboard xclip
 sudo apt install libreoffice-writer libreoffice-calc libreoffice-impress
 # Org documents exported to PDF
 sudo apt install texlive-xetex texlive-latex-extra texlive-plain-generic
-# Package caldav: requests, and the password kept in the keyring
+# Packages: their programs fetched, caldav's requests (curl) and its password (the keyring)
 sudo apt install curl libsecret-tools
 # Package kitty: the kitty terminal
 sudo apt install kitty
@@ -309,7 +309,7 @@ sudo pacman -S --needed xdg-utils wl-clipboard xclip
 sudo pacman -S --needed libreoffice-fresh
 # Org documents exported to PDF
 sudo pacman -S --needed texlive-xetex texlive-latexextra texlive-plaingeneric
-# Package caldav: requests, and the password kept in the keyring
+# Packages: their programs fetched, caldav's requests (curl) and its password (the keyring)
 sudo pacman -S --needed curl libsecret
 # Package kitty: the kitty terminal
 sudo pacman -S --needed kitty
@@ -338,7 +338,7 @@ keys, faces and themes.
 
 * Status
 
-Version 0.90.71, a pre-release: in daily use by its author, its parts tested
+Version 0.90.72, a pre-release: in daily use by its author, its parts tested
 (=tools/test.sh=, about 225,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 

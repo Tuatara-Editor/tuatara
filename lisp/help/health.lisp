@@ -206,14 +206,15 @@ does one whose setting is wrong, what is wrong said."
          (row (list (programs-words programs) (getf need :what) (if (getf need :required) :required :suggested))))
     (if (getf need :setting)
         (handler-case (tuatara.packages:package-need-state need)
-          (:no-error (path version state)
+          (:no-error (path version state remedy)
             (append row
-                    (list (and (null path) (list (symbol-value (getf need :setting)))) (getf need :install)
+                    (list (and (null path) (list (symbol-value (getf need :setting)))) remedy
                           (and path (format nil "~a~@[ ~a~]~:[~;, version not known~]"
                                             (abbreviated-path path) version (eq state :unknown)))
                           (case state
                             (:old (format nil "~a or later is needed" (getf need :oldest)))
-                            (:behind (format nil "~a is out" (getf need :newest))))
+                            (:behind (format nil "~a is out" (getf need :newest)))
+                            (:rebuilt (format nil "a newer build of ~a is out" (getf need :newest))))
                           (eq state :old))))
           (error (e) (append row (list (list (princ-to-string e)) (getf need :install)))))
         (append row (list (health-needs-missing (list programs)) (getf need :install))))))
