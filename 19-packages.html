@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.70</small>
+<small>for version 0.90.71</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -731,7 +731,11 @@ choose between. A job's work looks at <code>current-job-cancel</code> or calls
 <code>*preview-text-functions*</code>, which the preview stops when the cursor moves on,
 and <code>read-fd-octets</code> given <code>:cancel</code> stops a long read there; given <code>:offset</code> it
 reads from that octet, not from where the descriptor happens to be. Files read with
-<code>local-copies-later</code> stay held while the job its function returns reads them.</p>
+<code>local-copies-later</code> stay held while the job its function returns reads them;
+given a list of names, files here or on other machines, it gives their names
+here in step with it. A program run on those copies with <code>run-on-copies</code> is given
+each as (copy . name), and what it says then names the file where it is.
+<code>rimu-show-paths</code> lists such files by their own names.</p>
 <p>A sum over several parts of a file, as a PDF's signature covers two, is
 <code>octets-sha256</code> or <code>octets-md5</code> with <code>:ranges</code>, a list of (start . end), so
 that the parts need not be joined first. <code>*pdf-string-limit*</code> is the most of a

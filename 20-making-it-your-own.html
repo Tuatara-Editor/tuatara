@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.70</small>
+<small>for version 0.90.71</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -69,6 +69,8 @@ It always starts. You can open the file and mend it.</p>
 names the new one to write instead. When the file sets one by both names, a
 list gets the entries of the old name that the new one lacks, and any other
 value is the new name's; the echo row says the file sets both.</p>
+<p><code>*Messages*</code> (<kbd>C-h e</kbd>) says at each start how long the file took to read, the
+packages it loads included: <code>Read ~/.config/tuatara/init.lisp in 212.4 ms</code>.</p>
 <p>To open the file, press <kbd>C-x C-f</kbd>, type <code>~/.config/tuatara/init.lisp</code> and
 press <kbd>RET</kbd>.</p>
 <p>To start once without the file, and without packages, run <code>tuatara -Q</code> (or

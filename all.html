@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.70</small>
+<small>for version 0.90.71</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.70, every chapter on one page</p>
+<p class="lead">for version 0.90.71, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -3769,9 +3769,10 @@ outline format described in chapter 14.</p>
 <code>*auto-scratch-buffers*</code> holds, and makes them again when you kill your last
 buffer so that you are never left with an empty screen. If you have killed one
 and want it back, run <code>lisp-scratch</code> or <code>org-scratch</code> with <kbd>M-x</kbd>; they make a
-new one when none is there. In a client of the daemon of chapter 18 they show
-the client's own scratch buffer of that kind, and make one when the client has
-none, numbered when the name is taken (<code>*org-scratch*&lt;2&gt;</code>).</p>
+new one when none is there. Each client of the daemon of chapter 18 starts with
+its own of the same list, numbered when the name is taken (<code>*org-scratch*&lt;2&gt;</code>).
+There the two commands show the client's own, and make one when the client has
+none.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -6413,6 +6414,11 @@ beside the short question.</p>
 <p>With the details shown, <kbd>C-x / f</kbd> and <kbd>C-x / h</kbd> ask for a column first, such
 as the owner or the size, and then keep or hide the entries whose value in
 that column matches. Chapter 6 describes the pattern language.</p>
+<p><kbd>C-c *</kbd> (or <kbd>g m</kbd>) marks a file as a master, shown as <code>M</code>: the one file others
+are compared with. It can be marked in any list. <kbd>=</kbd> then compares with it,
+<kbd>M-x rimu-duplicates</kbd> looks for its copies, and some packages use it too. The
+mark stays until you take it away with <kbd>u</kbd>, so each of them names the master
+it uses.</p>
 <div class="try">
 <h3>Try it, with holiday photos</h3>
 <ol>
@@ -6437,7 +6443,7 @@ that column matches. Chapter 6 describes the pattern language.</p>
 <tr><td>none</td><td><kbd>t</kbd>, <kbd>C-c t</kbd></td><td><code>list-toggle-marks</code></td><td>Mark the entries the list shows that are not marked and take the mark off those marked; those marked for deletion (D), or given a mark of another kind, stay so, as do the entries a filter or a folded section hides.</td></tr>
 <tr><td>none</td><td><kbd>d</kbd>, <kbd>C-c d</kbd></td><td><code>list-mark-for-deletion</code></td><td>Mark the entry on the current line of the list for deletion (D), for the list's command that deletes them, and move down; with a count, as many entries, up the list for a negative one.</td></tr>
 <tr><td>none</td><td><kbd>K</kbd>, <kbd>C-c K</kbd></td><td><code>rimu-take-out-lines</code></td><td>Take the lines of the entries marked in this directory out of this list, or with none marked here the line point is on, their marks taken away: the files stay as they are, only the list shows fewer, to look at what is left.</td></tr>
-<tr><td>none</td><td><kbd>g m</kbd></td><td><code>rimu-mark-master</code></td><td>Mark the file on the line of this rimu list as a master (M), a file that the files marked (m) are compared with by the commands that compare files, a photo of the person looked for among photos, and go to the next line; u takes the mark away.</td></tr>
+<tr><td>none</td><td><kbd>g m</kbd>, <kbd>C-c *</kbd></td><td><code>rimu-mark-master</code></td><td>Mark the file on the line of this rimu list as a master (M), a file that the files marked (m) are compared with by the commands that compare files, and go to the next line; u takes the mark away.</td></tr>
 <tr><td>none</td><td><kbd>C-x / s</kbd></td><td><code>search-filter-regex</code></td><td>Narrow the list here to the entries a regular expression matches, as it is typed: those whose line matches, or what more the list holds of them (a mailbox the headers and contents of its messages).</td></tr>
 <tr><td>none</td><td><kbd>C-x / l</kbd></td><td><code>search-filter-list</code></td><td>List the search filters narrowing the list here (C-x / s) in a buffer of their own, each with how many entries it leaves; there d takes away the filter on the line and D all of them.</td></tr>
 <tr><td>none</td><td><kbd>D</kbd>, <kbd>C-c D</kbd>, <kbd>C-x / r</kbd></td><td><code>search-filter-remove-all</code></td><td>Take away every search filter narrowing the list here, or the list the list of filters here is for: the whole list is shown again.</td></tr>
@@ -6495,7 +6501,9 @@ stays until both names are gone. A hard link can only be made on the same
 drive, and never to a directory.</p>
 <p><kbd>=</kbd> compares two marked entries and shows what differs, line by line, as git
 does. With two directories marked, it compares the files that have the same
-name.</p>
+name. With a master marked (<kbd>C-c *</kbd>), each marked file, or the one on the line,
+is compared with the master instead, all in one buffer. <kbd>C-u =</kbd> leaves the
+master out of it.</p>
 <div class="try">
 <h3>Try it, with holiday photos</h3>
 <ol>
@@ -6873,6 +6881,12 @@ for any characters and <code>?</code> for one. <code>*.pdf</code> finds every PD
 you give. <kbd>M-x rimu-find-text</kbd> lists the files whose text holds the words you
 type. <kbd>M-x rimu-duplicates</kbd> lists files that are the same as another, in
 groups, so you can mark one of each pair for deletion.</p>
+<p>To find every copy of one file, mark it as a master with <kbd>C-c *</kbd>, then run
+<kbd>M-x rimu-duplicates</kbd> and give the directory to look in. The list holds the
+files whose contents are exactly those of the master, whatever their names. The
+master itself is not in it. The line over the list says when a file could not be
+read, as it may be a copy. Names starting with a dot are looked at only with
+<kbd>C-u</kbd> first; backups and symbolic links are left out.</p>
 <p>The keys that start with <kbd>:</kbd> encrypt, decrypt and sign. <kbd>: e</kbd> and <kbd>: d</kbd>
 encrypt a marked file into <code>FILE.gpg</code> and decrypt it back. <kbd>: s</kbd> signs a
 file and <kbd>: v</kbd> checks a signature. With several files marked, the questions
@@ -15320,7 +15334,11 @@ the echo area and shows you what it can.</p>
 </tbody></table></div>
 <p>When a file falls back to the hex view, it is opened safely, as chapter 12
 describes: read-only, with nothing in it acted on. The echo area gives the
-reason and ends with <code>its octets, opened safely</code>.</p>
+reason and ends with <code>its octets, opened safely</code>. For a picture that could not
+be drawn, the reason also stays in the line above the octets. The preview beside
+a directory says why in place of the picture.</p>
+<p>If no picture is drawn at all, run <kbd>M-x check-health</kbd>. It has a small test
+picture drawn and says whether that worked, and if not, why.</p>
 <p>The hex view is the right place to land, because it never fails. Every file
 can be shown as its octets, and the first few often tell you what the file
 really is. A file that starts with <code>%PDF</code> is a PDF whatever its name says. One
@@ -15929,10 +15947,11 @@ saved stay as they are, ready for the next client. To end the daemon itself,
 press <kbd>C-x C-d</kbd> (<code>daemon-quit</code>) or use <code>tuatara --stop</code>.</p>
 <p>A client also closes when its last buffer is closed. If you press <kbd>C-x k</kbd> on
 the only buffer a client has, the client ends as if you had pressed <kbd>C-x C-c</kbd>.
-The scratch buffer that every new client starts with (<code>*lisp-scratch*&lt;2&gt;</code>
-and so on, or those <code>*auto-scratch-buffers*</code> names) counts as one of its
-buffers: a client started on a file stays on its scratch buffer when the file
-is closed, and ends when that is closed too.</p>
+Every new client starts with scratch buffers of its own, one of each kind
+<code>*auto-scratch-buffers*</code> names (<code>*lisp-scratch*&lt;2&gt;</code> and <code>*org-scratch*&lt;2&gt;</code>, and
+so on), and they count as its buffers: a client started on a file stays on a
+scratch buffer when the file is closed, and ends when the last of those is
+closed too.</p>
 <p>Two clients can have the same buffer, when both opened the same file. <kbd>C-x k</kbd>
 in one of them only takes the buffer from that client: its windows show
 another of its own buffers, and the other client keeps the buffer with any
@@ -17075,7 +17094,11 @@ choose between. A job's work looks at <code>current-job-cancel</code> or calls
 <code>*preview-text-functions*</code>, which the preview stops when the cursor moves on,
 and <code>read-fd-octets</code> given <code>:cancel</code> stops a long read there; given <code>:offset</code> it
 reads from that octet, not from where the descriptor happens to be. Files read with
-<code>local-copies-later</code> stay held while the job its function returns reads them.</p>
+<code>local-copies-later</code> stay held while the job its function returns reads them;
+given a list of names, files here or on other machines, it gives their names
+here in step with it. A program run on those copies with <code>run-on-copies</code> is given
+each as (copy . name), and what it says then names the file where it is.
+<code>rimu-show-paths</code> lists such files by their own names.</p>
 <p>A sum over several parts of a file, as a PDF's signature covers two, is
 <code>octets-sha256</code> or <code>octets-md5</code> with <code>:ranges</code>, a list of (start . end), so
 that the parts need not be joined first. <code>*pdf-string-limit*</code> is the most of a
@@ -17134,6 +17157,8 @@ It always starts. You can open the file and mend it.</p>
 names the new one to write instead. When the file sets one by both names, a
 list gets the entries of the old name that the new one lacks, and any other
 value is the new name's; the echo row says the file sets both.</p>
+<p><code>*Messages*</code> (<kbd>C-h e</kbd>) says at each start how long the file took to read, the
+packages it loads included: <code>Read ~/.config/tuatara/init.lisp in 212.4 ms</code>.</p>
 <p>To open the file, press <kbd>C-x C-f</kbd>, type <code>~/.config/tuatara/init.lisp</code> and
 press <kbd>RET</kbd>.</p>
 <p>To start once without the file, and without packages, run <code>tuatara -Q</code> (or
@@ -19515,7 +19540,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>g l</kbd></td><td><code>rimu-last-directory</code></td><td>List again the directory this list listed before, point on the entry it was on; again, back to this one, as cd - goes back and forth.</td></tr>
 <tr><td>none</td><td><kbd>+</kbd>, <kbd>C-c +</kbd></td><td><code>rimu-make-directory</code></td><td>Make a directory, asked for, in this list's directory unless given elsewhere, with those above it that are not there; the list shows it.</td></tr>
 <tr><td>none</td><td><kbd>A</kbd>, <kbd>C-c A</kbd></td><td><code>rimu-make-formatted-file</code></td><td>Make a new file with a formatted name in this list's directory, asking what new-file-formatted asks but the subdirectory (the title, the keywords, the kind and the template), with the header of its kind, saved at once; the list shows it, point on it.</td></tr>
-<tr><td>none</td><td><kbd>g m</kbd></td><td><code>rimu-mark-master</code></td><td>Mark the file on the line of this rimu list as a master (M), a file that the files marked (m) are compared with by the commands that compare files, a photo of the person looked for among photos, and go to the next line; u takes the mark away.</td></tr>
+<tr><td>none</td><td><kbd>g m</kbd>, <kbd>C-c *</kbd></td><td><code>rimu-mark-master</code></td><td>Mark the file on the line of this rimu list as a master (M), a file that the files marked (m) are compared with by the commands that compare files, and go to the next line; u takes the mark away.</td></tr>
 <tr><td>none</td><td><kbd>M</kbd>, <kbd>C-c M</kbd></td><td><code>rimu-move</code></td><td>Move the marked entries, or the one on the line, into a directory asked for, navigating to it as C-x C-f does, only directories offered: the directory of the other list beside this one offered first.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>rimu-names-cancel</code></td><td>Leave the names as they are, and go back to the list.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>rimu-names-finish</code></td><td>Rename the entries whose line changed, in the background, and go back to the list: all or, when a line does not do, none, and why is said.</td></tr>

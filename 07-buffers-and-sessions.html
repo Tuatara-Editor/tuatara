@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.70</small>
+<small>for version 0.90.71</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -216,9 +216,10 @@ outline format described in chapter 14.</p>
 <code>*auto-scratch-buffers*</code> holds, and makes them again when you kill your last
 buffer so that you are never left with an empty screen. If you have killed one
 and want it back, run <code>lisp-scratch</code> or <code>org-scratch</code> with <kbd>M-x</kbd>; they make a
-new one when none is there. In a client of the daemon of chapter 18 they show
-the client's own scratch buffer of that kind, and make one when the client has
-none, numbered when the name is taken (<code>*org-scratch*&lt;2&gt;</code>).</p>
+new one when none is there. Each client of the daemon of chapter 18 starts with
+its own of the same list, numbered when the name is taken (<code>*org-scratch*&lt;2&gt;</code>).
+There the two commands show the client's own, and make one when the client has
+none.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>

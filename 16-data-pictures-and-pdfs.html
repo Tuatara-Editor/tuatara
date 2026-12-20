@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.70</small>
+<small>for version 0.90.71</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -977,7 +977,11 @@ the echo area and shows you what it can.</p>
 </tbody></table></div>
 <p>When a file falls back to the hex view, it is opened safely, as chapter 12
 describes: read-only, with nothing in it acted on. The echo area gives the
-reason and ends with <code>its octets, opened safely</code>.</p>
+reason and ends with <code>its octets, opened safely</code>. For a picture that could not
+be drawn, the reason also stays in the line above the octets. The preview beside
+a directory says why in place of the picture.</p>
+<p>If no picture is drawn at all, run <kbd>M-x check-health</kbd>. It has a small test
+picture drawn and says whether that worked, and if not, why.</p>
 <p>The hex view is the right place to land, because it never fails. Every file
 can be shown as its octets, and the first few often tell you what the file
 really is. A file that starts with <code>%PDF</code> is a PDF whatever its name says. One

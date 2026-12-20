@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.70</small>
+<small>for version 0.90.71</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -442,6 +442,11 @@ beside the short question.</p>
 <p>With the details shown, <kbd>C-x / f</kbd> and <kbd>C-x / h</kbd> ask for a column first, such
 as the owner or the size, and then keep or hide the entries whose value in
 that column matches. Chapter 6 describes the pattern language.</p>
+<p><kbd>C-c *</kbd> (or <kbd>g m</kbd>) marks a file as a master, shown as <code>M</code>: the one file others
+are compared with. It can be marked in any list. <kbd>=</kbd> then compares with it,
+<kbd>M-x rimu-duplicates</kbd> looks for its copies, and some packages use it too. The
+mark stays until you take it away with <kbd>u</kbd>, so each of them names the master
+it uses.</p>
 <div class="try">
 <h3>Try it, with holiday photos</h3>
 <ol>
@@ -466,7 +471,7 @@ that column matches. Chapter 6 describes the pattern language.</p>
 <tr><td>none</td><td><kbd>t</kbd>, <kbd>C-c t</kbd></td><td><code>list-toggle-marks</code></td><td>Mark the entries the list shows that are not marked and take the mark off those marked; those marked for deletion (D), or given a mark of another kind, stay so, as do the entries a filter or a folded section hides.</td></tr>
 <tr><td>none</td><td><kbd>d</kbd>, <kbd>C-c d</kbd></td><td><code>list-mark-for-deletion</code></td><td>Mark the entry on the current line of the list for deletion (D), for the list's command that deletes them, and move down; with a count, as many entries, up the list for a negative one.</td></tr>
 <tr><td>none</td><td><kbd>K</kbd>, <kbd>C-c K</kbd></td><td><code>rimu-take-out-lines</code></td><td>Take the lines of the entries marked in this directory out of this list, or with none marked here the line point is on, their marks taken away: the files stay as they are, only the list shows fewer, to look at what is left.</td></tr>
-<tr><td>none</td><td><kbd>g m</kbd></td><td><code>rimu-mark-master</code></td><td>Mark the file on the line of this rimu list as a master (M), a file that the files marked (m) are compared with by the commands that compare files, a photo of the person looked for among photos, and go to the next line; u takes the mark away.</td></tr>
+<tr><td>none</td><td><kbd>g m</kbd>, <kbd>C-c *</kbd></td><td><code>rimu-mark-master</code></td><td>Mark the file on the line of this rimu list as a master (M), a file that the files marked (m) are compared with by the commands that compare files, and go to the next line; u takes the mark away.</td></tr>
 <tr><td>none</td><td><kbd>C-x / s</kbd></td><td><code>search-filter-regex</code></td><td>Narrow the list here to the entries a regular expression matches, as it is typed: those whose line matches, or what more the list holds of them (a mailbox the headers and contents of its messages).</td></tr>
 <tr><td>none</td><td><kbd>C-x / l</kbd></td><td><code>search-filter-list</code></td><td>List the search filters narrowing the list here (C-x / s) in a buffer of their own, each with how many entries it leaves; there d takes away the filter on the line and D all of them.</td></tr>
 <tr><td>none</td><td><kbd>D</kbd>, <kbd>C-c D</kbd>, <kbd>C-x / r</kbd></td><td><code>search-filter-remove-all</code></td><td>Take away every search filter narrowing the list here, or the list the list of filters here is for: the whole list is shown again.</td></tr>
@@ -524,7 +529,9 @@ stays until both names are gone. A hard link can only be made on the same
 drive, and never to a directory.</p>
 <p><kbd>=</kbd> compares two marked entries and shows what differs, line by line, as git
 does. With two directories marked, it compares the files that have the same
-name.</p>
+name. With a master marked (<kbd>C-c *</kbd>), each marked file, or the one on the line,
+is compared with the master instead, all in one buffer. <kbd>C-u =</kbd> leaves the
+master out of it.</p>
 <div class="try">
 <h3>Try it, with holiday photos</h3>
 <ol>
@@ -902,6 +909,12 @@ for any characters and <code>?</code> for one. <code>*.pdf</code> finds every PD
 you give. <kbd>M-x rimu-find-text</kbd> lists the files whose text holds the words you
 type. <kbd>M-x rimu-duplicates</kbd> lists files that are the same as another, in
 groups, so you can mark one of each pair for deletion.</p>
+<p>To find every copy of one file, mark it as a master with <kbd>C-c *</kbd>, then run
+<kbd>M-x rimu-duplicates</kbd> and give the directory to look in. The list holds the
+files whose contents are exactly those of the master, whatever their names. The
+master itself is not in it. The line over the list says when a file could not be
+read, as it may be a copy. Names starting with a dot are looked at only with
+<kbd>C-u</kbd> first; backups and symbolic links are left out.</p>
 <p>The keys that start with <kbd>:</kbd> encrypt, decrypt and sign. <kbd>: e</kbd> and <kbd>: d</kbd>
 encrypt a marked file into <code>FILE.gpg</code> and decrypt it back. <kbd>: s</kbd> signs a
 file and <kbd>: v</kbd> checks a signature. With several files marked, the questions
