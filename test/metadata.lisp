@@ -401,9 +401,9 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
                               (loop repeat 400 do (format out "9 0 obj << /Type /ObjStm /N 1 /First 4 >> endobj~%")))
                             (make-string (* 4 1024 1024) :initial-element #\Space)
                             "trailer << /Info 3 0 R >>" 10 "%%EOF" 10))
-         (start (get-internal-real-time))
+         (start (monotonic-seconds))
          (sections (tuatara.defaults::pdf-metadata octets))
-         (seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+         (seconds (- (monotonic-seconds) start)))
     (true (search "- Title :: Kept" (first sections)))
     (true (< seconds 10) "read in ~,1f seconds" seconds)))
 
@@ -630,9 +630,9 @@ characters or fewer, else just after the directory."
   (flet ((seconds (size)
            (let ((octets (octets-of (format nil "-----BEGIN PGP MESSAGE-----~%~%")
                                     (make-array size :element-type '(unsigned-byte 8) :initial-element 65)))
-                 (start (get-internal-real-time)))
+                 (start (monotonic-seconds)))
              (dotimes (k 4) (tuatara.defaults::openpgp-armour-octets octets))
-             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+             (- (monotonic-seconds) start))))
     (let ((small (seconds (* 1024 1024))) (large (seconds (* 32 1024 1024))))
       (true (< large (+ 0.1 (* 4 small))) "1 MB in ~,3f s, 32 MB in ~,3f s" small large))))
 
@@ -734,9 +734,9 @@ endobj"))))
 
 (define-test (metadata pdf-entries-capped)
   ;; a small file listing millions of entries is read to a bound, quickly, and the note says so
-  (let* ((start (get-internal-real-time))
+  (let* ((start (monotonic-seconds))
          (note (first (tuatara.defaults::pdf-metadata (pdf-sample "many-entries.pdf"))))
-         (seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+         (seconds (- (monotonic-seconds) start)))
     (true (search "lists more than 1,000,000 objects" note))
     (true (< seconds 30) "read in ~,1f seconds" seconds))
   ;; sections chained by /Prev, each listing a share: all of them count toward the bound
@@ -782,9 +782,9 @@ endobj"))))
          (octets (octets-of "%PDF-1.7" 10 "1 0 obj << /Title (Kept) >> endobj" 10
                             (format nil "2 0 obj << /Length ~d >> stream~%" (length filler)) filler
                             (format nil "~%endstream endobj~%trailer << /Info 1 0 R >>~%%%EOF~%")))
-         (start (get-internal-real-time))
+         (start (monotonic-seconds))
          (sections (tuatara.defaults::pdf-metadata octets))
-         (seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+         (seconds (- (monotonic-seconds) start)))
     (true (search "- Title :: Kept" (first sections)))
     (true (< seconds 2) "read in ~,2f seconds" seconds)))
 
@@ -821,9 +821,9 @@ endobj"))))
            (let ((octets (octets-of (with-output-to-string (out)
                                       (format out "%PDF-1.7~%")
                                       (dotimes (k count) (format out "~d 0 obj<<>>stream~%" (1+ k))))))
-                 (start (get-internal-real-time)))
+                 (start (monotonic-seconds)))
              (tuatara.defaults::pdf-objects-written octets)
-             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+             (- (monotonic-seconds) start))))
     (let ((small (seconds 5000)) (large (seconds 20000)))
       (true (< large (+ 0.5 (* 8 small))) "5,000 in ~,3f s, 20,000 in ~,3f s" small large))))
 
@@ -1249,6 +1249,7 @@ OPERANDS FROM END), and how many it counted, as two values."
         ;; a PNG whose chunk says it is larger than the file
         (note-has (note-of "big.png" (octets-of #x89 "PNG" 13 10 26 10 (be-octets #x7FFFFFFF 4) "tEXt" "x"))
                   "* The file"))
+      ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
       (true (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second))))))
 
 (define-test (metadata exif-fields-bounded)
@@ -1782,9 +1783,9 @@ OPERANDS FROM END), and how many it counted, as two values."
                                    collect (png-chunk (format nil "~c~3,'0d" (code-char (+ 97 (floor i 1000))) (mod i 1000))
                                                       #()))
                              (list (png-chunk "IEND" #())))))
-         (start (get-internal-real-time))
+         (start (monotonic-seconds))
          (note (format nil "~{~a~}" (tuatara:octets-metadata png :png)))
-         (seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+         (seconds (- (monotonic-seconds) start)))
     (true (< seconds 2) "~,2f s" seconds)
     (note-has note "- q000 :: 20 chunks")
     (note-has note "- Not listed :: 2,000 kinds more (*metadata-most-fields*)")))
@@ -1815,9 +1816,9 @@ OPERANDS FROM END), and how many it counted, as two values."
                                  (format nil "x~%(Layer 1) Ln~%(a (b) Ln~%(Layer 1) Ln~%(no end) Lx~%")))
   (is equal '("a) Lnx") (tuatara.defaults::illustrator-layer-names (format nil "(a) Lnx) Ln~%")))
   (flet ((seconds (text)
-           (let ((start (get-internal-real-time)))
+           (let ((start (monotonic-seconds)))
              (tuatara.defaults::illustrator-layer-names text)
-             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+             (- (monotonic-seconds) start))))
     (true (< (seconds (make-string (* 4 1024 1024) :initial-element #\()) 1))
     (true (< (seconds (with-output-to-string (s) (loop repeat (* 512 1024) do (write-string "(a) Lnx " s)))) 1))))
 
@@ -1851,10 +1852,10 @@ OPERANDS FROM END), and how many it counted, as two values."
                                  (+ 10 kids) at1 at2 (loop repeat 7 collect (format nil "0000000000 65535 f ~%"))
                                  (loop repeat kids collect (format nil "~10,'0d 00000 n ~%" at3))
                                  (+ 10 kids) xref)))
-         (start (get-internal-real-time)))
+         (start (monotonic-seconds)))
     (tuatara.defaults::with-pdf-objects-found
       (tuatara.defaults::map-pdf-pages (lambda (&rest arguments) (declare (ignore arguments))) pdf))
-    (let ((seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+    (let ((seconds (- (monotonic-seconds) start)))
       (true (< seconds 3) "~,1f s" seconds))))
 
 (define-test (metadata layer-compared-within-bound)

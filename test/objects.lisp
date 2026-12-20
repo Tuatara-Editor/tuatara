@@ -1553,9 +1553,9 @@ first."
              (unwind-protect
                   (progn
                     (dolist (span spans) (tuatara.defaults::bank-span b span))
-                    (let ((start (get-internal-real-time)))
+                    (let ((start (monotonic-seconds)))
                       (tuatara.defaults::spend-banks b spans)
-                      (values (/ (- (get-internal-real-time) start) internal-time-units-per-second)
+                      (values (- (monotonic-seconds) start)
                               (tuatara.defaults::buffer-banks b))))
                (tuatara.buffer:kill-buffer b)))))
     (multiple-value-bind (small left-small) (seconds 500)

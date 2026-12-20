@@ -64,6 +64,7 @@ jobs' too, set back after."
         (format out "[include]~%	path = fifo~%"))
       (let ((start (get-internal-real-time)))
         (false (nth-value 1 (tuatara.git:run-git (namestring dir) (list "cat-file" "-e" "HEAD:./a.txt") :seconds 1)))
+        ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
         (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))))))
 
 (define-test (git status-stage-commit)
@@ -2556,9 +2557,9 @@ beside it."
   (flet ((seconds (n)
            (let ((hunk (loop for i below n collect (if (evenp i) "+x" " y")))
                  (numbers (loop for i below n collect i))
-                 (start (get-internal-real-time)))
+                 (start (monotonic-seconds)))
              (tuatara.git::hunk-changes-among hunk numbers)
-             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+             (- (monotonic-seconds) start))))
     (let ((each (/ (- (seconds 40000) (seconds 10000)) 30000)))
       (true (< each 0.000005) "~,2f µs for each more line" (* each 1000000)))))
 

@@ -304,6 +304,7 @@ since their commit."
                 (start (get-internal-real-time)))
             (dolist (arguments *hostile-commands*)
               (run name arguments))
+            ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
             (true (< (- (get-internal-real-time) start) (* 30 internal-time-units-per-second)) "~a took too long" name)
             (is string= before (repository-snapshot (repo name)) "~a changed" name)))
         ;; read as they are
@@ -524,10 +525,10 @@ in the private cache, not those of other sessions sharing the cache."
       (sb-int:encapsulate 'tuatara.git::git-tree-entries 'count-walks
                           (lambda (function &rest arguments) (incf walks) (apply function arguments)))
       (unwind-protect
-           (let ((start (get-internal-real-time)))
+           (let ((start (monotonic-seconds)))
              (dotimes (i 10) (true (nth-value 1 (tuatara.git:run-git (namestring dir) '("rev-parse" "HEAD")))))
              (is = 0 walks)
-             (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second))))
+             (true (< (- (monotonic-seconds) start) 5)))
         (sb-int:unencapsulate 'tuatara.git::git-tree-entries 'count-walks)))))
 
 (define-test (git blame-values-read)
@@ -636,9 +637,9 @@ in the private cache, not those of other sessions sharing the cache."
              (sb-posix:mkfifo (namestring object) #o600)
              (false (nth-value 1 (tuatara.git:run-git top (list "cat-file" "-p" (format nil "~a" blob)) :seconds 1)))
              (true (gethash (tuatara.git:repository-top top) tuatara.git::*git-timed-out*))
-             (let ((start (get-internal-real-time)))
+             (let ((start (monotonic-seconds)))
                (false (nth-value 1 (tuatara.git:run-git top '("rev-parse" "HEAD"))))
-               (true (< (- (get-internal-real-time) start) (/ internal-time-units-per-second 2))))
+               (true (< (- (monotonic-seconds) start) 1/2)))
              (tuatara.git::forget-git-shadow (tuatara.git:repository-top top))
              (true (nth-value 1 (tuatara.git:run-git top '("rev-parse" "HEAD")))))
         (remhash (tuatara.git:repository-top top) tuatara.git::*git-timed-out*)))))

@@ -1393,7 +1393,7 @@ number last."
              (start (floor (length text) 2))
              (end (+ start 8192))
              (shown nil)
-             (began (get-internal-real-time)))
+             (began (monotonic-seconds)))
         (setf (tuatara.defaults::search-state-string state) "\\s+$/x")
         (sb-int:encapsulate 'tuatara.syntax::decode-window 'counted (lambda (function decoder rope from to)
                                                                       (incf decoded (- to from))
@@ -1402,7 +1402,7 @@ number last."
              (dotimes (i 10)
                (setf shown (tuatara.defaults::replace-preview-texts state b start end)))
           (sb-int:unencapsulate 'tuatara.syntax::decode-window 'counted))
-        (let ((seconds (/ (- (get-internal-real-time) began) internal-time-units-per-second 10.0)))
+        (let ((seconds (/ (- (monotonic-seconds) began) 10.0)))
           (false (tuatara.defaults::search-state-slow state))
           (true (< 100 (length shown)) "~d shown" (length shown))
           (true (< (/ decoded 10) (* 2 tuatara.defaults::+search-light-reach+)) "~:d octets read a look"

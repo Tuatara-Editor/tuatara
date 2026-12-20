@@ -157,6 +157,7 @@ list, has the frontend show pictures. Returns the frontend and the editor."
                                 "C-c" "e c h o SPC a f t e r RET" (list :until (buffer-holding "after"))))
       (declare (ignore f))
       (true (search "after" (tuatara.buffer:buffer-string (session-buffer editor))))
+      ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
       (true (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second))))))
 
 (define-test (terminal editor-keys-kept)

@@ -650,12 +650,13 @@ one or holds one (EVIDENCE-PATH-P, DIRECTORY-HOLDS-EVIDENCE-P)."
         (tuatara.runtime:make-guarded-thread
          (lambda ()
            (unwind-protect
-                (setf (directory-index-result index)
-                      (or (tuatara.runtime:ignoring-errors-reported ("reading ~a to keep" (directory-index-root index))
-                            (read-directory-index index changed limit piece kept-on-disk most))
-                          :failed))
+                (publish (directory-index-result index)
+                         (or (tuatara.runtime:ignoring-errors-reported
+                                 ("reading ~a to keep" (directory-index-root index))
+                               (read-directory-index index changed limit piece kept-on-disk most))
+                             :failed))
              ;; however it ends (a lack of memory too), the reading is over, never shown as going on
-             (unless (directory-index-result index) (setf (directory-index-result index) :failed))
+             (unless (directory-index-result index) (publish (directory-index-result index) :failed))
              (note-sign-work :indexing editor)))
          :name "tuatara reading an indexed directory"))))
 
@@ -694,7 +695,7 @@ directories asked for are looked at again only when the setting changes."
     (indexes-follow-setting))
   (let ((working nil))
     (dolist (index *directory-indexes*)
-      (let ((result (directory-index-result index)))
+      (let ((result (published (directory-index-result index))))
         (when result
           (setf (directory-index-result index) nil
                 (directory-index-reading index) nil)

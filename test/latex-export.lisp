@@ -2131,9 +2131,9 @@ Shut in.
              (setf (tuatara.export::pdf-export-tex job) "/notes/kea.tex"
                    (tuatara.export::pdf-export-text job) text
                    (tuatara.export::pdf-export-map job) (list (list 1 (- (length text) 20) (1- (length text)))))
-             (let ((start (get-internal-real-time)))
+             (let ((start (monotonic-seconds)))
                (dotimes (k 300) (tuatara.export::error-place job (list :line (+ 1 (mod k 3)))))
-               (/ (- (get-internal-real-time) start) internal-time-units-per-second)))))
+               (- (monotonic-seconds) start)))))
     (let ((small (seconds 20000)) (large (seconds 320000)))
       (true (< large (+ 0.2 (* 4 small))) "20,000 lines in ~,3f s, 320,000 in ~,3f s" small large))))
 
@@ -2547,9 +2547,9 @@ Shut in.
        (format nil "\\includegraphics[width=3cm]{a.png} \\includegraphics {b c.pdf}~%\\includegraphics{~%c} ~
                     \\includegraphics[~%a=b~%] {d.jpg}\\includegraphicsx{e}\\includegraphics{}")))
   (let ((text (format nil "~{~a~}~%}]" (loop repeat 8000 collect "\\includegraphics{\\includegraphics[")))
-        (start (get-internal-real-time)))
+        (start (monotonic-seconds)))
     (false (tuatara.export::included-picture-names text))
-    (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second)))))
+    (true (< (- (monotonic-seconds) start) 2))))
 
 (define-test (latex-export picture-names-no-longer-than-text)
   ;; \includegraphics{ said many times before one closing brace gives one name, and reading goes on after that
@@ -2568,9 +2568,9 @@ Shut in.
                    "/nowhere/" '())))
     (is string= "BibTeX subsystem: refs.bib, line 4, oops" (getf (first problems) :message)))
   (let ((log (format nil "ERROR - ~a /x/y.bib_1.utf8~%" (make-string 40000 :initial-element #\a)))
-        (start (get-internal-real-time)))
+        (start (monotonic-seconds)))
     (tuatara.export::helper-problems "biber" log "/nowhere/" '())
-    (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second)))))
+    (true (< (- (monotonic-seconds) start) 2))))
 
 (define-test (latex-export stopped-while-waiting-for-its-save)
   ;; an export waiting for a save that does not end (a drive not answering) ends when asked to stop

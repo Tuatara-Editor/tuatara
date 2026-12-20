@@ -355,7 +355,7 @@ VALUE, or the number it gives when it is a size or a time in words
       (if (boundp setting)
           (refuse "~a: it keeps ~a" fault (shown-value (symbol-value setting)))
           (refuse "~a: it has no value, and is given none" fault)))
-    (setf (symbol-value setting) value)))
+    (publish (symbol-value setting) value)))
 
 (defun note-setting (name standard)
   "Count NAME among *SETTINGS*, once, STANDARD a function of no arguments

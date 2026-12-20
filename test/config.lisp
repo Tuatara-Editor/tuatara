@@ -764,9 +764,9 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
   (let ((spaces (make-string 40000 :initial-element #\Space)))
     (dolist (words (list (concatenate 'string "1" spaces "x" spaces "y") (concatenate 'string "1h" spaces "2")
                          (concatenate 'string spaces "1h" spaces "30m" spaces)))
-      (let ((start (get-internal-real-time)))
+      (let ((start (monotonic-seconds)))
         (tuatara.runtime::seconds-in-words words)
-        (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second)))))
+        (true (< (- (monotonic-seconds) start) 1/2))))
     (is eql 5400 (tuatara.runtime::seconds-in-words (concatenate 'string spaces "1h" spaces "30m" spaces)))))
 
 (define-test (config sizes-and-times-in-words)
@@ -884,6 +884,22 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
                (true (search "sets both *folder-tree-depth-limit* and *directory-tree-depth-limit*" (said))
                      "~a" (said))))
         (setf tuatara-user:*evidence-directories* evidence)))))
+
+(define-test (config init-file-reading-timed)
+  ;; how long the init file took is kept in *Messages*, and an error in it stays on the echo row
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "init.lisp" dir)))
+      (flet ((messages-after (text)
+               (alexandria:write-string-into-file text file :if-exists :supersede)
+               (let ((buffer (tuatara.buffer:find-buffer "*Messages*")))
+                 (when buffer (tuatara.buffer:kill-buffer buffer)))
+               (let* ((tuatara.defaults:*config-file* file)
+                      (frame (run-keys "" :text "abc" :width 160)))
+                 (values (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")) frame))))
+        (true (cl-ppcre:scan "(?m)^Read .*init\\.lisp in \\d+\\.\\d ms$" (messages-after "(+ 1 2)")))
+        (multiple-value-bind (said frame) (messages-after "(error \"a mistake\")")
+          (true (cl-ppcre:scan "(?m)^Read .*init\\.lisp in \\d+\\.\\d ms$" said) "~a" said)
+          (true (tuatara.frontend.fake:fake-frame-showing frame "line 1" "a mistake")))))))
 
 (define-test (config init-file-read-past-running-out-of-stack)
   ;; a form that recurses without end is said with its line, like any failing form, and the forms after it

@@ -107,8 +107,9 @@ already.")
 the buffers' package sets it.")
 
 (defun job-running-p (job)
-  "True while JOB runs."
-  (eq (job-status job) :running))
+  "True while JOB runs. Once it is false, what JOB's work did before it ended
+is seen whole on the thread that asked."
+  (eq (published (job-status job)) :running))
 
 (defun jobs-of (buffer &key running)
   "The jobs in the background of BUFFER, the oldest first: running, or ended
@@ -420,7 +421,7 @@ background work (CALL-AS-LONG-WORK)."
   (let ((cell (list nil)))
     (flet ((done (value)
              (unless (and cancel (car cancel))
-               (setf (car cell) value)
+               (publish (car cell) value)
                (when wake (funcall wake)))))
       (handling-errors-reported ("starting a thread for ~a" name)
           (make-guarded-thread
@@ -488,7 +489,7 @@ and background work (CALL-AS-LONG-WORK). Returns JOB."
                       (*secret-at-hand* (job-secret-p job)))
                   ;; forgotten before it began: what waited for it has let go of what the work would read
                   (when (sb-ext:compare-and-swap (job-begun job) nil :begun)
-                    (setf (job-status job) :stopped)
+                    (publish (job-status job) :stopped)
                     (return-from run))
                   (handler-case
                       (progn
@@ -499,15 +500,16 @@ and background work (CALL-AS-LONG-WORK). Returns JOB."
                              (stoppable-work ((job-cancel job))
                                (funcall work job)))))
                         (when (job-running-p job)
-                          (setf (job-status job) (if (car (job-cancel job)) :stopped :done))))
-                    (job-stopped () (setf (job-status job) :stopped))
+                          (publish (job-status job) (if (car (job-cancel job)) :stopped :done))))
+                    (job-stopped () (publish (job-status job) :stopped))
                     (serious-condition (condition)
                       (if (car (job-cancel job))
-                          (setf (job-status job) :stopped)
-                          (setf (job-error job) (failure-words condition :said t) (job-status job) :failed)))))
+                          (publish (job-status job) :stopped)
+                          (progn (setf (job-error job) (failure-words condition :said t))
+                                 (publish (job-status job) :failed))))))
              ;; cut short, the thread ended from outside: never left running
              (when (job-running-p job)
-               (setf (job-status job) (if (car (job-cancel job)) :stopped :failed)))
+               (publish (job-status job) (if (car (job-cancel job)) :stopped :failed)))
              ;; a full barrier: what waits for the job sees all the work did once it sees :ENDED
              (sb-ext:compare-and-swap (job-begun job) :begun :ended)
              (job-wake-editor job))))
@@ -537,7 +539,8 @@ and background work (CALL-AS-LONG-WORK). Returns JOB."
   "Call the functions waiting for JOB to end (WHEN-JOB-TAKEN-IN), each once,
 the one given last first, an error in one reported and the others called
 still. Called on the editor's thread."
-  (sb-thread:barrier (:read))
+  ;; the work has returned or never began: what it did is seen whole from here
+  (published (job-begun job))
   (loop for ending = (pop (job-endings job))
         while ending
         do (reporting-errors ("~a, once taken in" (job-description job))

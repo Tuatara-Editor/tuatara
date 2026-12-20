@@ -635,11 +635,11 @@ drawings of one chart, whose string cache holds WORDS different words."
                           (docx-test-paragraph "Long numbers") nines nines nines nines nines)))
                 "Long numbers" "Sized"))
   (let* ((digits (make-string 400000 :initial-element #\7))
-         (start (get-internal-real-time)))
+         (start (monotonic-seconds)))
     (docx-test-note (docx-test-body (format nil "<w:p><w:r><w:rPr><w:sz w:val='~a'/></w:rPr><w:t>x</w:t></w:r></w:p>~
                                                  <w:sectPr><w:pgSz w:w='~a' w:h='16838'/></w:sectPr>"
                                             digits digits)))
-    (true (< (- (get-internal-real-time) start) internal-time-units-per-second))))
+    (true (< (- (monotonic-seconds) start) 1))))
 
 (define-test (docx-view parts-found-by-their-relations)
   ;; comments, footnotes and styles kept under other names than Word's usual ones are read by the main part's

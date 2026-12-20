@@ -1176,6 +1176,7 @@ stands around takes it off).")
     (multiple-value-bind (f editor) (run-keys "g e C-u 9 9 9 9 9 9 9 9 9 9 M-b" :text "one two three")
       (declare (ignore f))
       (is = 0 (session-point editor)))
+    ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
     (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second))))
   ;; a count too large to insert: said, nothing inserted
   (multiple-value-bind (f editor) (run-keys "i C-u 9 9 9 9 9 9 9 9 9 9 a" :text "x")

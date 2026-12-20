@@ -111,7 +111,8 @@ NICENESS below the editor's thread for the processor, whichever thread makes
 it (*BACKGROUND-NICENESS*, STAND-BELOW-EDITOR): 0 for a thread whose work is
 looked at as it comes, as a terminal's output is. SECRET is *SECRET-AT-HAND*
 in it, as standard whether a secret is at hand where it is made: NIL for a
-thread kept for all work, whoever happens to make it first."
+thread kept for all work, whoever happens to make it first. FUNCTION lends
+scratch vectors from a store of the thread's own (WITH-SCRATCH-STORE)."
   (let ((keys (loop for (key value) on keys by #'cddr
                     unless (member key '(:niceness :secret)) append (list key value))))
     (apply #'sb-thread:make-thread
@@ -120,7 +121,7 @@ thread kept for all work, whoever happens to make it first."
              (let ((*secret-at-hand* secret))
                (stand-below-editor niceness)
                (with-thread-guard ((or name "a thread"))
-                 (apply function arguments))))
+                 (with-scratch-store (apply function arguments)))))
            keys)))
 
 (define-record (kept-answer (:constructor make-kept-answer ()) (:copier nil))
@@ -234,3 +235,12 @@ THREAD is NIL, work that never had one."
 not end within SECONDS, and is left to end on its own."
   (debug-report :job "~a did not stop within ~a s (thread ~a); left to end on its own"
                 what seconds (sb-thread:thread-name thread)))
+
+(defmacro published (place)
+  "The value of PLACE, read without a lock where another thread sets it by
+PUBLISH, such as a mark that work is done: what that thread wrote before it
+set PLACE is seen whole by every read after this one, of other places too, on
+a processor that may take reads out of order (many ARM ones) too. Reading
+PLACE and then only what it holds needs no PUBLISHED; reading it and then
+another place does."
+  `(prog1 ,place (sb-thread:barrier (:read))))

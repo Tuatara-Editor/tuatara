@@ -406,9 +406,9 @@ FACE)) in a job's face, as (ROW START END FACE)."
                         (let* ((b (tuatara.command:current-buffer))
                                (job (tuatara.runtime:running-job b 'tuatara.defaults::rewrite)))
                           (flet ((lighting ()
-                                   (let ((start (get-internal-real-time)))
+                                   (let ((start (monotonic-seconds)))
                                      (dotimes (i 20) (tuatara.defaults::job-shading job 0 4000))
-                                     (/ (- (get-internal-real-time) start) 20))))
+                                     (/ (- (monotonic-seconds) start) 20))))
                             (dotimes (i 10) (tuatara.buffer:buffer-insert b 0 "a" :group t))
                             (let ((few (lighting)))
                               (dotimes (i 3000) (tuatara.buffer:buffer-insert b 0 "a" :group t))
@@ -416,8 +416,8 @@ FACE)) in a job's face, as (ROW START END FACE)."
                             (dolist (j (tuatara.runtime:jobs-of b :running t)) (tuatara.runtime:job-stop j))))))
                 :text text :width 100 :height 40))
     (destructuring-bind (few many) spent
-      (true (< many (+ (* 3 few) (/ internal-time-units-per-second 200))) "~,2f ms after a few keys, ~,2f after many"
-            (/ few 1000.0) (/ many 1000.0)))))
+      (true (< many (+ (* 3 few) 1/200)) "~,2f ms after a few keys, ~,2f after many"
+            (* 1000 few) (* 1000 many)))))
 
 (define-modal-test (rewrite lit-quickly-under-filters)
   ;; search filters set while a job runs hide most lines: the job lights only what the rows
@@ -431,17 +431,17 @@ FACE)) in a job's face, as (ROW START END FACE)."
     (unwind-protect
          (run-keys (list (lambda () (setf b (tuatara.command:current-buffer)))
                          "% r r \\ d / x RET" :tick
-                         (lambda () (setf spent (get-internal-real-time)))
+                         (lambda () (setf spent (monotonic-seconds)))
                          "C-x / s ^ ( 5 | 1 9 9 9 9 5 ) , RET" :tick :tick
-                         (lambda () (setf spent (- (get-internal-real-time) spent)
+                         (lambda () (setf spent (- (monotonic-seconds) spent)
                                           running (and (tuatara.runtime:running-job b 'tuatara.defaults::rewrite) t))
                                     (dolist (j (tuatara.runtime:jobs-of b :running t)) (tuatara.runtime:job-stop j))))
                    :file path :width 100 :height 20)
       (kill-records b path))
     (true running "the job still runs")
-    (true (< spent internal-time-units-per-second)
+    (true (< spent 1)
           "the filter and its frames took ~,2f s"
-          (/ spent internal-time-units-per-second))))
+          spent)))
 
 (define-modal-test (rewrite while-editing)
   ;; keys typed while the job runs act at once; the job's result keeps them
@@ -577,6 +577,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
              (setf thread (and job (tuatara.defaults::rewrite-thread job))))
            (let ((start (get-internal-real-time)))
              (tuatara.buffer:kill-buffer b)
+             ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
              (setf took (/ (- (get-internal-real-time) start) internal-time-units-per-second)))))
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer b)
       (true thread "a job ran")

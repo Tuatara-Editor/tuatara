@@ -344,6 +344,7 @@ directory removed afterwards."
                (let ((start (get-internal-real-time)))
                  (tuatara.defaults::remember-file "/a")
                  (false (tuatara.io:call-with-state-lock path (lambda () t)))
+                 ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                  (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second))))
                (is equal '(("/a") ("/b")) (tuatara.defaults::read-recent-files))
                (false (search "/a" (file-text path))))

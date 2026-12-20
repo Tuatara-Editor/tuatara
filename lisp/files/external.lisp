@@ -356,11 +356,11 @@ it was decided. True."
           (tuatara.runtime:make-guarded-thread
            (lambda ()
              (unwind-protect
-                  (setf (cdr opening)
-                        (handler-case (let ((*untrusted-directories* untrusted)) (funcall work))
-                          (serious-condition (e) (format nil "~a not opened: ~a" name e))))
+                  (publish (cdr opening)
+                           (handler-case (let ((*untrusted-directories* untrusted)) (funcall work))
+                             (serious-condition (e) (format nil "~a not opened: ~a" name e))))
                ;; however it ends, the opening is over and said
-               (unless (cdr opening) (setf (cdr opening) (format nil "~a not opened" name)))
+               (unless (cdr opening) (publish (cdr opening) (format nil "~a not opened" name)))
                (wake-editor editor)))
            :name "tuatara open outside"))
     (push opening *openings*)

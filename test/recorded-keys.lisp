@@ -303,6 +303,7 @@ queued: keys typed meanwhile."
                     (lambda () (setf started (get-internal-real-time)))
                     "M-x t e s t - r e c o r d e d - u n f i n i s h e d RET"
                     (lambda ()
+                      ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                       (setf seconds (/ (- (get-internal-real-time) started) internal-time-units-per-second)
                             tuatara.command:*tick-functions* (remove busy tuatara.command:*tick-functions*))))
               :text "abc xy")

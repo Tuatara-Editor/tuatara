@@ -109,11 +109,11 @@ file of test/org/, the same nodes, positions and properties as tools/org-oracle.
                              '("headlines" "blocks" "lists" "tables" "objects" "edge" "found"))))
          (text (with-output-to-string (out) (loop repeat (ceiling 600000 (length one)) do (write-string one out)))))
     (tuatara.defaults::org-parse text)
-    (let ((start (get-internal-real-time)))
+    (let ((start (monotonic-seconds)))
       (tuatara.defaults::org-parse text)
-      (true (< (- (get-internal-real-time) start) internal-time-units-per-second)
+      (true (< (- (monotonic-seconds) start) 1)
             "~:d characters took ~,2f s" (length text)
-            (/ (- (get-internal-real-time) start) internal-time-units-per-second)))))
+            (- (monotonic-seconds) start)))))
 
 (define-test (org deep-nesting-read-as-text)
   ;; text made of nesting alone: parsed at once, what lies too deep read as plain text, the stack never exhausted
@@ -130,9 +130,9 @@ file of test/org/, the same nodes, positions and properties as tools/org-oracle.
     (true (tuatara.defaults::org-parse text)))
   ;; a long paragraph of opening marks that no mark closes: read in time growing with its length alone
   (let ((text (with-output-to-string (s) (loop repeat 40000 do (write-string "*a /b " s))))
-        (start (get-internal-real-time)))
+        (start (monotonic-seconds)))
     (tuatara.defaults::org-parse text)
-    (true (< (- (get-internal-real-time) start) internal-time-units-per-second))))
+    (true (< (- (monotonic-seconds) start) 1))))
 
 (define-test (org long-line-of-object-marks-parsed-in-time-with-its-length)
   ;; a paragraph of one long line full of marks that may begin an object (_ ^ $ [) is parsed in time
@@ -153,9 +153,9 @@ file of test/org/, the same nodes, positions and properties as tools/org-oracle.
            (let ((text (with-output-to-string (out)
                          (dotimes (i items) (format out "- item ~d with *bold* text~%" i)))))
              (loop repeat 2
-                   minimize (let ((start (get-internal-real-time)))
+                   minimize (let ((start (monotonic-seconds)))
                               (tuatara.defaults::org-parse text)
-                              (/ (- (get-internal-real-time) start) internal-time-units-per-second))))))
+                              (- (monotonic-seconds) start))))))
     (let ((per-thousand (/ (- (seconds 16000) (seconds 4000)) 12)))
       (true (< per-thousand 6/100) "~,1f ms for each thousand items more" (* 1000 per-thousand)))))
 

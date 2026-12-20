@@ -226,6 +226,7 @@ editor."
         (multiple-value-bind (f editor) (image-session fake nil :cell-pixels '(10 20))
           (true (tuatara.frontend.fake:fake-frame-showing f "damaged PNG image"))
           (true (tuatara.frontend.fake:fake-frame-showing f "The picture could not be drawn"))
+          (true (tuatara.frontend.fake:fake-frame-showing f "Picture not shown: ") "the reason stays over the octets")
           (true (tuatara.display:hex-view-p (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
           (false (tuatara.frontend.fake:fake-frame-showing f "Pictures are not shown here"))
           (tuatara.buffer:kill-buffer (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
@@ -464,6 +465,7 @@ and a JP2 file with alpha at half."
                    (let ((said (format nil "~{~a~}" (mapcar #'car notes))))
                      (false image "~a drawn" name)
                      (true (search "not shown: " said) "~a: ~s" name said)))
+                 ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                  (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))))))
 
 (define-test (image-view format-reader-missing-said)
@@ -534,11 +536,13 @@ and a JP2 file with alpha at half."
                                              (remove "JXL"
                                                      (mapcar #'cdr tuatara.defaults::*image-formats*)
                                                      :test #'string=)))))))
-    (is equal "pictures by sh (stand-in), without readers for JXL (libjxl)" (tuatara.defaults::image-decoder-words)))
+    (is equal "pictures by sh (stand-in), without readers for JXL (libjxl); a test picture was not drawn: sh gave no picture"
+        (tuatara.defaults::image-decoder-words)))
   ;; the program here, when it reads every kind, has nothing said
   (let ((words (tuatara.defaults::image-decoder-words)))
     (when (search "magick (ImageMagick)" words)
-      (false (search "without readers" words) "~a" words))))
+      (false (search "without readers" words) "~a" words)
+      (true (search "; a test picture was drawn" words) "~a" words))))
 
 (define-test (image-view jpeg-never-decoded-larger)
   ;; a JPEG smaller than the room it is shown in is decoded at its own size, never more (ImageMagick 6
@@ -566,7 +570,9 @@ and a JP2 file with alpha at half."
                         :program (list "sh" "-c"
                                        (format nil "if [ \"$2\" = configure ]; then
   echo 'CONFIGURE_PATH        /usr/tuatara-not-there/ImageMagick-7/'
-elif [ \"$1\" = -list ]; then printf 'Path: /etc/ld.so.cache\\n  pattern: PAM\\n'
+elif [ \"$1\" = -list ]; then
+  for f in /etc/tuatara/ImageMagick/policy.xml /etc/ld.so.cache /tmp/.config/ImageMagick//policy.xml; do
+    printf \"Path: $f\\n  name: tuatara-policy\\n\"; done
 else ~a; fi" pixel)
                                        "sh" :input)))))
       (is equal '("/etc/ld.so.cache")
@@ -582,14 +588,15 @@ else ~a; fi" pixel)
                              (j2k-octets 64 48)
                              (make-array 64 :element-type '(unsigned-byte 8))))
         (pixel "printf 'P7\\nWIDTH 1\\nHEIGHT 1\\nDEPTH 3\\nMAXVAL 255\\nTUPLTYPE RGB\\nENDHDR\\n\\001\\002\\003'"))
-    ;; a stand-in listing the policy files it finds, with "pattern: PAM" for Tuatara's; drawing only
-    ;; when the other one, /etc/ld.so.cache here, holds Tuatara's policy
+    ;; a stand-in listing the policy files it finds, of each its limits alone, as ImageMagick 7.1.2.36
+    ;; does; drawing only when the other one, /etc/ld.so.cache here, holds Tuatara's policy
     (let ((tuatara.defaults::*image-decoders*
             (list (list :name "stand-in" :sandbox 'tuatara.defaults::magick-sandbox
                         :program (list "sh" "-c"
                                        (format nil "if [ \"$1\" = -list ]; then
-  for f in /etc/tuatara/ImageMagick/policy.xml /etc/ld.so.cache; do
-    [ -f \"$f\" ] || continue; echo \"Path: $f\"; grep -q 'pattern=\"PAM\"' \"$f\" && echo '  pattern: PAM'
+  for f in /etc/tuatara/ImageMagick/policy.xml /etc/ld.so.cache /tmp/.config/ImageMagick/policy.xml; do
+    [ -f \"$f\" ] || continue; echo \"Path: $f\"
+    sed -n 's/.*domain=\"resource\" name=\"\\([^\"]*\\)\" value=.*/  Policy: Resource\\n    name: \\1/p' \"$f\"
   done; exit 0
 else grep -q 'pattern=\"PAM\"' /etc/ld.so.cache && ~a; fi" pixel)
                                        "sh" :input)))))
@@ -603,12 +610,12 @@ else grep -q 'pattern=\"PAM\"' /etc/ld.so.cache && ~a; fi" pixel)
             (list (list :name "stand-in" :sandbox 'tuatara.defaults::magick-sandbox
                         :program (list "sh" "-c"
                                        (format nil "if [ \"$1\" = -list ]; then
-  printf 'Path: /etc/tuatara/ImageMagick/policy.xml\\n  pattern: PAM\\nPath: /etc/ld.so.cache\\n  pattern: *\\n'
+  printf 'Path: /etc/tuatara/ImageMagick/policy.xml\\n  name: tuatara-policy\\nPath: /etc/ld.so.cache\\n  pattern: *\\n'
 else ~a; fi" pixel)
                                        "sh" :input)))))
       (multiple-value-bind (image notes) (tuatara:decode-picture octets :j2k 64 48)
         (false image)
-        (is equal ", not shown: sh: it reads a policy that cannot be replaced (/etc/ld.so.cache)"
+        (is equal ", not shown: sh: not run, as it does not confirm that it keeps to Tuatara's safety rules (its list of /etc/ld.so.cache lacks them)"
             (car (first notes))))))
   ;; the policy holds ImageMagick to the memory the sandbox gives it
   (let ((policy (tuatara.defaults::magick-policy (* 1536 1024 1024))))
@@ -617,8 +624,53 @@ else ~a; fi" pixel)
     (true (search "name=\"disk\" value=\"1536MiB\"" policy))
     ;; and allows the modules of the formats it names as well (newer ImageMagick checks both)
     (true (search "rights=\"write\" pattern=\"PNM\"" policy))
-    (true (search ",ICON}" policy)))
+    (true (search ",ICON}" policy))
+    ;; Tuatara's mark is its last line, so that a list showing it shows the whole was read
+    (true (uiop:string-suffix-p policy (format nil "name=\"tuatara-policy\" value=\"1\"/>~%</policymap>~%"))))
   (clrhash tuatara.defaults::*magick-checked*))
+
+(define-test (image-view magick-policies-in-its-other-directories-replaced)
+  ;; a policy file in a directory ImageMagick was built to read is given Tuatara's in its place though its list
+  ;; does not name it; a directory without one gets none, and neither does a path that is no configuration
+  (clrhash tuatara.defaults::*magick-checked*)
+  (with-test-directory (dir)
+    (flet ((made (name) (namestring (merge-pathnames name dir))))
+      (ensure-directories-exist (made "bare/"))
+      (put-file (ensure-directories-exist (made "share/policy.xml")) "<policymap/>")
+      (put-file (ensure-directories-exist (made "coders/policy.xml")) "<policymap/>")
+      (let ((decoder (list :name "stand-in" :sandbox 'tuatara.defaults::magick-sandbox
+                           :program (list "sh" "-c"
+                                          (format nil "if [ \"$2\" = configure ]; then
+  echo 'SHARE_PATH ~a'; echo 'SHAREARCH_PATH ~a'; echo 'CODER_PATH ~a'
+fi" (made "share/") (made "bare/") (made "coders/"))
+                                          "sh" :input))))
+        (is equal (list (made "share/policy.xml")) (tuatara.defaults::magick-configure-policies decoder)))
+      ;; one file named twice, by a link and with slashes doubled, is replaced once, as bwrap refuses a second;
+      ;; a directory of that name is no policy
+      (sb-posix:symlink (made "share/") (made "linked"))
+      (ensure-directories-exist (made "bare/policy.xml/"))
+      (let ((places (tuatara.defaults::magick-policy-places
+                     (list (made "share/policy.xml") (made "share//policy.xml") (made "linked/policy.xml")
+                           (made "bare/policy.xml")))))
+        (is = 1 (length places))
+        (true (uiop:string-suffix-p (first places) "/share/policy.xml")))))
+  (clrhash tuatara.defaults::*magick-checked*))
+
+;; a program that does not show Tuatara's policy in force is not run on a picture
+(define-test (image-view magick-policy-not-confirmed-refused)
+  (flet ((refusal (script)
+           (clrhash tuatara.defaults::*magick-checked*)
+           (second (multiple-value-list
+                    (tuatara.defaults::magick-policy-overlays
+                     (list :name "stand-in" :sandbox 'tuatara.defaults::magick-sandbox
+                           :program (list "sh" "-c" script "sh" :input)))))))
+    (is equal "not run, as it does not confirm that it keeps to Tuatara's safety rules (its list of /etc/tuatara/ImageMagick/policy.xml lacks them)"
+        (refusal "echo 'Path: [built-in]'") "no policy listed")
+    (is equal "not run, as it does not confirm that it keeps to Tuatara's safety rules (its list of ~/.config/ImageMagick/policy.xml lacks them)"
+        (refusal "printf 'Path: /etc/tuatara/ImageMagick/policy.xml\\n  name: tuatara-policy\\n'") "the last one read missing")
+    (true (uiop:string-prefix-p "where it reads its policies could not be listed: "
+                                (refusal "[ \"$2\" = configure ] && exit 1; exit 0")))
+    (is = 0 (hash-table-count tuatara.defaults::*magick-checked*) "no refusal is kept")))
 
 (define-test (image-view psd-reader-for-layers-alone)
   ;; ImageMagick may read Photoshop's data only when it draws a layer a TIFF keeps; drawing anything else, it is

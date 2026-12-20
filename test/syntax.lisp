@@ -476,9 +476,9 @@ what stopped the walk (NIL at a bracket)."
            ;; stopping a parse under way is quick
            (tuatara.buffer:buffer-insert buffer 0 "\"")
            (true (tuatara.syntax:syntax-job syntax))
-           (let ((stop (get-internal-real-time)))
+           (let ((stop (monotonic-seconds)))
              (tuatara.syntax:detach-syntax buffer)
-             (true (< (- (get-internal-real-time) stop) (* internal-time-units-per-second (machine-slowdown)))))
+             (true (< (- (monotonic-seconds) stop) (machine-slowdown))))
            (false (tuatara.syntax:buffer-syntax buffer)))
       (tuatara.syntax:detach-syntax buffer)
       (tuatara.buffer:kill-buffer buffer))))
@@ -697,6 +697,7 @@ on its first connection as it started. The helper is ended after."
                (call-with-fake-helper answer (lambda (helper)
                                                (funcall ask helper)
                                                (setf ended (tuatara.syntax:helper-ended helper))))
+               ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                (true (< (tuatara.runtime:seconds-since began) 4))
                ended)))
       ;; slow drip
@@ -1419,9 +1420,9 @@ has, ended after."
               (false (tuatara.syntax:grammar-faulted grammar))
               ;; the next redraw: no wait at all
               (let* ((tuatara.syntax:*helper* (tuatara.syntax:buffer-helper buffer))
-                     (began (get-internal-real-time)))
+                     (began (monotonic-seconds)))
                 (false (tuatara.syntax:language-highlights resolve "misbehaving" (list (cons 0 10)) rope 0 10))
-                (true (< (tuatara.runtime:seconds-since began) 0.2))))
+                (true (< (- (monotonic-seconds) began) 0.2))))
          (tuatara.buffer:kill-buffer buffer))))))
 
 (define-test (syntax helper-stalled-outside-a-parse-stops-its-buffer)

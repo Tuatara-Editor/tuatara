@@ -219,14 +219,15 @@ nothing drawn."
 
 (define-test (many-places typing-makes-little-a-place)
   ;; what a key typed at many places makes for one more place, nothing drawn: its edit, of five slots in
-  ;; 48 octets, and its share of the change kept and the text made, about 106 octets (122 when an edit
-  ;; took 64)
+  ;; 48 octets (64 where an instance's header has no room for its layout, as on ARM), and its share of the
+  ;; change kept and the text made, about 106 octets with an edit of 48
   (measures :garbage)
-  (is = 48 (sb-ext:primitive-object-size (tuatara.text:make-edit 0 0 (tuatara.text:string-octets "x"))))
-  (let* ((few (octets-made-typing 1000 40))
-         (many (octets-made-typing 2000 40))
-         (each (/ (- many few) 1000.0)))
-    (true (< each 112) "~,1f octets made a place for each key" each)))
+  (let ((edit (if (member :compact-instance-header sb-impl:+internal-features+) 48 64)))
+    (is = edit (sb-ext:primitive-object-size (tuatara.text:make-edit 0 0 (tuatara.text:string-octets "x"))))
+    (let* ((few (octets-made-typing 1000 40))
+           (many (octets-made-typing 2000 40))
+           (each (/ (- many few) 1000.0)))
+      (true (< each (+ 112 (- edit 48))) "~,1f octets made a place for each key" each))))
 
 (defun places-come-into-sight-garbage (n)
   "The fewest octets, of three runs, that 200 more looks for places come into

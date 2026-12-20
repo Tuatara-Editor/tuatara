@@ -46,6 +46,7 @@ it took."
 (define-test (waits wait-until-keeps-to-its-time)
   (let ((start (get-internal-real-time)))
     (false (tuatara.runtime:wait-until (constantly nil) 1/50 :interval 1))
+    ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
     (true (< (tuatara.runtime:seconds-since start) 1/2))))
 
 (define-test (waits waiting-ends-stops-and-keeps-keys)

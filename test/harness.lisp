@@ -20,11 +20,9 @@ test that measured only what is reported (REPORTED-KINDS) is shown as
 skipped, saying so, and fails nothing.")
 
 (defun reported-kinds ()
-  "What is only reported here when *BUDGETS-REPORTED-ONLY*: time everywhere,
-and garbage too on a processor other than x86-64, where the budgets were
-set."
-  (and *budgets-reported-only*
-       (if (member :x86-64 *features*) '(:time) '(:time :garbage))))
+  "What is only reported here when *BUDGETS-REPORTED-ONLY*: time, which a
+shared machine's load decides as much as the code."
+  (and *budgets-reported-only* '(:time)))
 
 (defun measures (kind)
   "Note that the test running measures KIND, :TIME or :GARBAGE, against a

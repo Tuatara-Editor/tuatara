@@ -29,21 +29,30 @@
 # with it, and that both desktop entries are in place, the client's starting
 # a client, and runs tuatara --version there and then Tuatara itself in a
 # terminal on a Rust file, which must show the file's mode line and colour
-# its code; the container is removed after.
-# Usage: tools/distro-packages.sh [--check] [fedora] [ubuntu] [arch]
+# its code, and M-x check-health, which must say that a test picture was drawn
+# by the system's own ImageMagick; the container is removed after.
+#
+# --released makes nothing: it fetches the packages of the newest release on
+# GitHub into build/released/, each checked against that release's SHA256SUMS,
+# and checks them as --check does, so that a system's new ImageMagick, say,
+# that Tuatara cannot use is found between two releases.
+# Usage: tools/distro-packages.sh [--check | --released] [fedora] [ubuntu] [arch]
 # (all three when none is named, Fedora and Ubuntu on aarch64)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 . tools/containers.sh
+. tools/fetch.sh
 
 check=""
+released=""
 systems=()
 for argument in "$@"; do
   case "$argument" in
     --check) check=t ;;
+    --released) released=t ;;
     fedora|ubuntu|arch) systems+=("$argument") ;;
-    *) echo "Usage: tools/distro-packages.sh [--check] [fedora] [ubuntu] [arch]" >&2; exit 1 ;;
+    *) echo "Usage: tools/distro-packages.sh [--check | --released] [fedora] [ubuntu] [arch]" >&2; exit 1 ;;
   esac
 done
 processor="$(uname -m)"
@@ -58,6 +67,102 @@ if [ ${#systems[@]} -eq 0 ]; then
 elif [ "$processor" = aarch64 ] && [[ " ${systems[*]} " = *" arch "* ]]; then
   echo "tools/distro-packages.sh: Arch has no aarch64 system to make a package for" >&2
   exit 1
+fi
+
+package_file() { case "$1" in fedora) echo "$rpm_file" ;; ubuntu) echo "$deb_file" ;; arch) echo "$arch_file" ;; esac; }
+# the libraries the program loads, by the names it asks for (OpenSSL 3 or 4)
+libraries="libgtk-4.so.1 libcairo.so.2 libncursesw.so.6 libcrypto.so.[34] libzstd.so.1 libstdc++.so.6"
+
+# $1 a system, $2 its image, $3 the command that installs its package
+# /tmp/package/FILE there (and script, which gives Tuatara a terminal):
+# installed in a new container, then run; the container is removed whether it
+# passes or not. The container is made with podman's masks over /proc lifted
+# and no SELinux label, /sys still masked and seccomp kept (HACKING.org).
+check_package() {
+  local container="tuatara-check-$1" file status=0
+  file=$(package_file "$1")
+  podman rm -f -t 0 "$container" >/dev/null 2>&1 || true
+  podman run -d --name "$container" --security-opt unmask=/proc/* --security-opt label=disable \
+    "$2" sleep infinity >/dev/null
+  podman exec "$container" mkdir -p /tmp/package &&
+  podman cp "$out/$file" "$container:/tmp/package/$file" &&
+  podman exec "$container" sh -c "$3" >/dev/null &&
+  podman exec "$container" sh -c '
+    set -e
+    known=$(ldconfig -p)
+    set -f; for name in '"$libraries"'; do
+      echo "$known" | grep -q "^\s*$name " || { echo "$name is not installed" >&2; exit 1; }
+    done
+    tuatara --version
+    for entry in tuatara tuatara-client; do
+      [ -f /usr/share/applications/$entry.desktop ] || { echo "$entry.desktop is not installed" >&2; exit 1; }
+    done
+    grep -q "^Exec=tuatara --gui --client --fallback %F$" /usr/share/applications/tuatara-client.desktop ||
+      { echo "tuatara-client.desktop does not start a client" >&2; exit 1; }
+    completion=/usr/share/bash-completion/completions/tuatara
+    [ -f $completion ] || { echo "the bash completion is not installed" >&2; exit 1; }
+    bash -n $completion
+    mkdir -p "$HOME/probe" && cd "$HOME/probe"
+    printf "fn main() {}\n" > probe.rs
+    TERM=xterm-256color timeout 30 script -qfc "stty rows 24 cols 80; tuatara probe.rs" screen >/dev/null 2>&1 || true
+    grep -aq "probe.rs.*Rust" screen || { echo "Tuatara showed no mode line for probe.rs" >&2; exit 1; }
+    grep -aqP "\x1b\[[0-9;]*mfn\x1b" screen || { echo "Tuatara did not colour probe.rs" >&2; exit 1; }
+    # the window so tall that the whole report is on it
+    { sleep 5; printf "\033xcheck-health\r"; sleep 40; } |
+      TERM=xterm-256color timeout 50 script -qfc "stty rows 900 cols 400; tuatara probe.rs" health >/dev/null 2>&1 || true
+    grep -aq "a test picture was drawn" health ||
+      { echo "Tuatara drew no picture:" >&2; grep -ao "a test picture[^[:cntrl:]]*" health >&2; exit 1; }' || status=$?
+  podman rm -f -t 0 "$container" >/dev/null
+  if [ "$status" -ne 0 ]; then
+    echo "$1: $file failed its check" >&2
+    exit 1
+  fi
+  echo "$1: $file installs and runs"
+}
+
+# each system's package installed and run; Arch's suggests the programs it runs and installs none
+check_packages() {
+  local system
+  for system in "${systems[@]}"; do
+    case "$system" in
+      fedora) check_package fedora "$fedora_image" "dnf -y -q install /tmp/package/$rpm_file util-linux-script" ;;
+      ubuntu) check_package ubuntu "$ubuntu_image" "apt-get update -qq &&
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /tmp/package/$deb_file" ;;
+      arch) check_package arch "$arch_image" "pacman -Syu --noconfirm -q bubblewrap imagemagick &&
+                pacman -U --noconfirm /tmp/package/$arch_file" ;;
+    esac
+  done
+}
+
+# the newest release's packages fetched into $out, and their names set as a build sets them
+fetch_released() {
+  local tag url sums file hash
+  tag="$(github_api 'repos/Tuatara-Editor/tuatara/releases?per_page=1' |
+         python3 -I -c 'import json, sys; print(json.load(sys.stdin)[0]["tag_name"])')"
+  [[ "$tag" =~ ^[0-9.]+$ ]] || { echo "GitHub names no release of Tuatara" >&2; exit 1; }
+  url="https://github.com/Tuatara-Editor/tuatara/releases/download/$tag"
+  sums="$(https_get "$url/SHA256SUMS")"
+  mkdir -p "$out"
+  for system in "${systems[@]}"; do
+    case "$system" in
+      fedora) file=".*\.$processor\.rpm" ;;
+      ubuntu) file=".*_$deb_processor\.deb" ;;
+      arch) file=".*-$processor\.pkg\.tar\.zst" ;;
+    esac
+    read -r hash file < <(sed -nE "s/^([0-9a-f]{64}) [ *]($file)$/\1 \2/p" <<<"$sums") ||
+      { echo "Tuatara $tag has no package for $system" >&2; exit 1; }
+    [[ "$file" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "Tuatara $tag names a package oddly" >&2; exit 1; }
+    checked_download "$url/$file" "$out/$file" "$hash" || exit 1
+    case "$system" in fedora) rpm_file="$file" ;; ubuntu) deb_file="$file" ;; arch) arch_file="$file" ;; esac
+  done
+  echo "Tuatara $tag, as released"
+}
+
+if [ -n "$released" ]; then
+  out="$root/build/released"
+  fetch_released
+  check_packages
+  exit 0
 fi
 
 out="$root/build/packages"
@@ -77,7 +182,6 @@ rpm_file="tuatara-$version-$rpm_release.$processor.rpm"
 # the file's name with . for the ~, which GitHub takes out of the names of a release's files
 deb_file="tuatara_${deb_version//\~/.}_$deb_processor.deb"
 arch_file="tuatara-$arch_version-1-$processor.pkg.tar.zst"
-package_file() { case "$1" in fedora) echo "$rpm_file" ;; ubuntu) echo "$deb_file" ;; arch) echo "$arch_file" ;; esac; }
 summary="Text editor for the terminal and the desktop"
 description="Tuatara edits text in the terminal and in a window of its own: Org
 files, code with tree-sitter colours and language servers, CSV files of many
@@ -91,8 +195,6 @@ while IFS= read -r licence; do
   case " AND $licences AND " in *" AND $licence AND "*) ;; *) licences="$licences AND $licence" ;; esac
 done < <({ cut -f2 build/terminal/licenses/licenses.tsv; grep -v '^#' syntax/grammars.tsv | cut -f4; } |
          sed 's/ AND /\n/g' | sed '/ OR /{/^(/!s/.*/(&)/}' | sort -u)
-# the libraries the program loads, by the names it asks for
-libraries="libgtk-4.so.1 libcairo.so.2 libncursesw.so.6 libcrypto.so.3 libzstd.so.1 libstdc++.so.6"
 
 tools/release.sh >/dev/null
 rm -rf "$stage"
@@ -261,63 +363,11 @@ EOF
   podman cp "$container:/tmp/package/$arch_file" "$out/"
 }
 
-# $1 a system, $2 its image, $3 the command that installs its package
-# /tmp/package/FILE there (and script, which gives Tuatara a terminal):
-# installed in a new container, then run; the container is removed whether it
-# passes or not. The container is made with podman's masks over /proc lifted
-# and no SELinux label, /sys still masked and seccomp kept (HACKING.org).
-check_package() {
-  local container="tuatara-check-$1" file status=0
-  file=$(package_file "$1")
-  podman rm -f -t 0 "$container" >/dev/null 2>&1 || true
-  podman run -d --name "$container" --security-opt unmask=/proc/* --security-opt label=disable \
-    "$2" sleep infinity >/dev/null
-  podman exec "$container" mkdir -p /tmp/package &&
-  podman cp "$out/$file" "$container:/tmp/package/$file" &&
-  podman exec "$container" sh -c "$3" >/dev/null &&
-  podman exec "$container" sh -c '
-    set -e
-    known=$(ldconfig -p)
-    for name in '"$libraries"'; do
-      echo "$known" | grep -q "^\s*$name " || { echo "$name is not installed" >&2; exit 1; }
-    done
-    tuatara --version
-    for entry in tuatara tuatara-client; do
-      [ -f /usr/share/applications/$entry.desktop ] || { echo "$entry.desktop is not installed" >&2; exit 1; }
-    done
-    grep -q "^Exec=tuatara --gui --client --fallback %F$" /usr/share/applications/tuatara-client.desktop ||
-      { echo "tuatara-client.desktop does not start a client" >&2; exit 1; }
-    completion=/usr/share/bash-completion/completions/tuatara
-    [ -f $completion ] || { echo "the bash completion is not installed" >&2; exit 1; }
-    bash -n $completion
-    mkdir -p "$HOME/probe" && cd "$HOME/probe"
-    printf "fn main() {}\n" > probe.rs
-    TERM=xterm-256color timeout 10 script -qfc "stty rows 24 cols 80; tuatara probe.rs" screen >/dev/null 2>&1 || true
-    grep -aq "probe.rs.*Rust" screen || { echo "Tuatara showed no mode line for probe.rs" >&2; exit 1; }
-    grep -aqP "\x1b\[[0-9;]*mfn\x1b" screen || { echo "Tuatara did not colour probe.rs" >&2; exit 1; }' || status=$?
-  podman rm -f -t 0 "$container" >/dev/null
-  if [ "$status" -ne 0 ]; then
-    echo "$1: $file failed its check" >&2
-    exit 1
-  fi
-  echo "$1: $file installs and runs"
-}
-
 for system in "${systems[@]}"; do
   "$system"
 done
 rm -rf "$stage"
-if [ -n "$check" ]; then
-  for system in "${systems[@]}"; do
-    case "$system" in
-      fedora) check_package fedora "$fedora_image" "dnf -y -q install /tmp/package/$rpm_file util-linux-script" ;;
-      ubuntu) check_package ubuntu "$ubuntu_image" "apt-get update -qq &&
-                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /tmp/package/$deb_file" ;;
-      arch) check_package arch "$arch_image" \
-        "pacman -Sy --noconfirm -q && pacman -U --noconfirm /tmp/package/$arch_file" ;;
-    esac
-  done
-fi
+[ -z "$check" ] || check_packages
 for system in "${systems[@]}"; do
   echo "$out/$(package_file "$system")"
 done

@@ -577,10 +577,10 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
                   (buffer (tuatara.buffer:make-buffer "armoured-in-a-log"
                                                       :text (concatenate 'string block
                                                                          (make-string size :initial-element #\a))))
-                  (start (get-internal-real-time)))
+                  (start (monotonic-seconds)))
              (unwind-protect
                   (progn (dotimes (k 4) (tuatara.defaults::armoured-block (tuatara.buffer:buffer-text buffer) "MESSAGE" 0))
-                         (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+                         (- (monotonic-seconds) start))
                (tuatara.buffer:kill-buffer buffer)))))
     (let ((small (seconds (* 1024 1024))) (large (seconds (* 32 1024 1024))))
       (true (< large (+ 0.2 (* 4 small))) "1 MB in ~,3f s, 32 MB in ~,3f s" small large))))
@@ -1245,6 +1245,7 @@ nothing more."
       (let ((words (handler-case (progn (tuatara.defaults::gpg-run (list "--list-keys") :asker :agent :seconds 1) nil)
                      (tuatara.runtime:refusal (condition) (princ-to-string condition)))))
         (true (search "no answer within 1 second:" (or words "")) "~a" words))
+      ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
       (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second))))))
 
 (define-test (encrypted status-names-read-as-utf-8)

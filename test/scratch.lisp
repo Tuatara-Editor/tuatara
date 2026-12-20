@@ -646,6 +646,7 @@ then type THEN; return the frontend and the editor."
     (let ((f (evaluating "(sb-sys:without-interrupts (loop repeat 400 do (sleep 0.01)))" :then "C-g" :pending t)))
       (true (showing f "Evaluation stopped"))
       (true (search "ends on its own" (messages-text)))
+      ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
       (true (< (- (get-internal-real-time) start) (* 4 internal-time-units-per-second))))
     (true (loop repeat 600
                 thereis (<= (count "tuatara evaluation"

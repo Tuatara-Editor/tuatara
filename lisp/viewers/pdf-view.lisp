@@ -327,7 +327,7 @@ line says the page."
                                   (setf (pdf-view-job-refusal job) (tuatara.io:file-system-error-reason e))
                                   nil))))
                    ;; however it ends, the job is over, the editor told
-                   (setf (pdf-view-job-done job) t)
+                   (publish (pdf-view-job-done job) t)
                    (when editor (wake-editor editor)))))))
     (if (tuatara.runtime:job-buffer job)
         (tuatara.runtime:start-job-thread job run :name "tuatara pdf view")
@@ -390,11 +390,11 @@ A file put in place of VIEW's since its visit judged it is refused
                         (multiple-value-bind (text notes image info marks)
                             (decode-pdf fd :cancel (pdf-view-job-cancel job) :limit *pdf-view-text-limit*
                                            ;; the pages' size, for the first page to be drawn before the text is out
-                                           :on-info (lambda (info) (setf (pdf-view-job-info job) info)))
+                                           :on-info (lambda (info) (publish (pdf-view-job-info job) info)))
                           (declare (ignore image))
+                          (publish (pdf-view-job-info job) info)
                           (setf (pdf-view-job-text job) text
                                 (pdf-view-job-notes job) notes
-                                (pdf-view-job-info job) info
                                 ;; where its pages begin, found here rather than on the editor's thread
                                 (pdf-view-job-result job) (and text (text-page-starts text marks)))))))))
 
@@ -721,7 +721,7 @@ question is about is left as it is until the question is answered
           ((buffer-held-by-question-p buffer))
           (t
            (let ((text (pdf-view-text-job view)))
-             (when (and text (pdf-view-job-done text))
+             (when (and text (published (pdf-view-job-done text)))
                (setf (pdf-view-text-job view) nil
                      working t)
                (pdf-view-take-in-text buffer view text))
@@ -732,7 +732,7 @@ question is about is left as it is until the question is answered
            ;; the pages drawn, taken in
            (when (some #'pdf-view-job-done (pdf-view-job view))
              (dolist (job (reverse (pdf-view-job view)))
-               (when (pdf-view-job-done job)
+               (when (published (pdf-view-job-done job))
                  (setf (pdf-view-job view) (remove job (pdf-view-job view)))
                  (pdf-view-take-in-page view job))))
            (unless (or (null (buffer-window buffer)) (pdf-view-seen-p buffer view (pdf-view-width buffer)))

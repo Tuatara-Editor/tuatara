@@ -84,7 +84,8 @@ afresh, and the other programs the test started ended."
   "Run TEST for at most its time limit (*TEST-TIME-LIMIT* when it has none): past it the test is ended
 where it is, the state it left is put back (END-TEST-LEFTOVERS), and a failed check says so. Each
 fault noted while it ran (NOTE-TEST-FAULT) fails it too, with a check saying what it was. What it
-measures against a budget is noted (NOTING-MEASURES)."
+measures against a budget is noted (NOTING-MEASURES). It runs with a scratch store of the runner's thread
+\(TUATARA.RUNTIME:WITH-SCRATCH-STORE), as the editor's own work does."
   (let* ((limit (or (parachute:time-limit test) *test-time-limit*))
          (tag (list 'timed-out))
          (active t)
@@ -93,7 +94,8 @@ measures against a budget is noted (NOTING-MEASURES)."
          (ended nil))
     (setf ended (catch tag
                   (sb-ext:schedule-timer timer limit)
-                  (unwind-protect (progn (noting-measures (call-next-method)) :finished)
+                  (unwind-protect (progn (tuatara.runtime:with-scratch-store (noting-measures (call-next-method)))
+                                         :finished)
                     (setf active nil)
                     (sb-ext:unschedule-timer timer))))
     (when (eq ended :timed-out)

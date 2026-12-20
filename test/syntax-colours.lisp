@@ -772,13 +772,13 @@ seconds waited for them: FUNCTION's value, the count and the seconds."
     (sb-int:encapsulate 'tuatara.syntax::call-send 'counted
                         (lambda (function call &rest arguments)
                           (let ((op (sb-sys:sap-ref-32 (tuatara.syntax::call-out call) 8))
-                                (began (get-internal-real-time)))
+                                (began (monotonic-seconds)))
                             (multiple-value-prog1 (apply function call arguments)
                               (when (and (eq sb-thread:*current-thread* here)
                                          (member op (list tuatara.syntax::+op-matches+
                                                           tuatara.syntax::+op-matches-many+)))
                                 (incf requests)
-                                (incf waited (tuatara.runtime:seconds-since began)))))))
+                                (incf waited (- (monotonic-seconds) began)))))))
     (unwind-protect (values (funcall function) requests waited)
       (sb-int:unencapsulate 'tuatara.syntax::call-send 'counted))))
 
@@ -1408,13 +1408,13 @@ colours of texts in other languages: FUNCTION's value and the count."
       (sb-int:encapsulate 'tuatara.syntax::call-send 'timed
                           (lambda (function call &rest arguments)
                             (let ((op (sb-sys:sap-ref-32 (tuatara.syntax::call-out call) 8))
-                                  (began (get-internal-real-time)))
+                                  (began (monotonic-seconds)))
                               (multiple-value-prog1 (apply function call arguments)
                                 (when (and (eq sb-thread:*current-thread* here)
                                            (member op (list tuatara.syntax::+op-matches+
                                                             tuatara.syntax::+op-parse-ranges+
                                                             tuatara.syntax::+op-children-many+)))
-                                  (incf spent (tuatara.runtime:seconds-since began)))))))
+                                  (incf spent (- (monotonic-seconds) began)))))))
       (unwind-protect
            (multiple-value-bind (injections locals)
                (tuatara.defaults::language-highlighting language :rich 3
@@ -1867,6 +1867,7 @@ colours of texts in other languages: FUNCTION's value and the count."
     (unwind-protect
          (let ((began (get-internal-real-time)))
            (with-file-session ((f editor) "C-e i RET" (format nil "fn f() {~%}~%") "rs")
+             ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
              (true (< (tuatara.runtime:seconds-since began) 2.5) "~,2f s" (tuatara.runtime:seconds-since began)))
            (true (loop repeat 100 thereis (tuatara.syntax:query-p (tuatara.defaults::language-indent-query language))
                        do (sleep 0.1))
@@ -1985,9 +1986,9 @@ colours of texts in other languages: FUNCTION's value and the count."
                       (find-if (lambda (r) (and (= (first r) keyword) (eq (third r) :keyword))) ranges)))
                (run-keys (list (lambda ()
                                  (let ((tuatara.syntax:*syntax-wait* 0.02)
-                                       (start (get-internal-real-time)))
+                                       (start (monotonic-seconds)))
                                    (setf first (keyword-p (colours))
-                                         seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+                                         seconds (- (monotonic-seconds) start))
                                    (sleep 2)
                                    (setf second (keyword-p (colours)))))))
                (false first "coloured before it was parsed")

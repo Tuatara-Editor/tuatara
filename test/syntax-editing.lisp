@@ -88,6 +88,7 @@
                   (let ((tree (tuatara.syntax:parse-rope parser (tuatara.text:string->rope text)
                                                          :limit 5 :budget (* 64 1024 1024))))
                     (true tree "~a" grammar)
+                    ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                     (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second)) "~a" grammar)
                     (when tree (tuatara.syntax:free-tree tree)))
                (tuatara.syntax:delete-parser parser)))))
@@ -1320,14 +1321,14 @@ language's colour."
     (true (tuatara.defaults::rules-at-hand (tuatara.defaults::org-src-language "python") :wait 60))
     (sb-int:encapsulate 'tuatara.defaults::org-src-cached-highlights 'timed
                         (lambda (function &rest arguments)
-                          (let ((began (get-internal-real-time)))
+                          (let ((began (monotonic-seconds)))
                             (multiple-value-prog1 (apply function arguments)
                               (when (and (eq sb-thread:*current-thread* here) tuatara.command:*editor*)
                                 (incf (gethash (tuatara.frontend.fake:fake-frames
                                                 (tuatara.command::frame-frontend
                                                  (tuatara.command::editor-frame tuatara.command:*editor*)))
                                                spent 0)
-                                      (tuatara.runtime:seconds-since began)))))))
+                                      (- (monotonic-seconds) began)))))))
     (flet ((coloured-p (f row)
              ;; a language's colour over the block's on ROW
              (find-if (lambda (span) (and (listp (second span)) (member :org-block (second span))

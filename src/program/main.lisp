@@ -1079,43 +1079,45 @@ it writes its desktop entries (DESKTOP-ENTRIES-CHILD), a request it does not
 take said and left alone.
 A command line that runs no editor here, a client among them, keeps the heap
 it was saved with (FIT-HEAP); a client does until it starts an editor of its
-own (--fallback)."
-  (sb-ext:disable-debugger)
-  (setf sb-ext:*posix-argv* (command-line-arguments))
-  (fresh-random-state)
-  (setf tuatara.io:*saved-program* (tuatara.runtime:ignoring-errors-reported ("finding this program")
-                                     (namestring (truename "/proc/self/exe"))))
-  (fit-heap (rest sb-ext:*posix-argv*))
-  (sb-posix:unsetenv "TUATARA_HEAP_DECIDED")
-  ;; from now on the AppImage, which brings its libraries along, is what starts Tuatara again
-  (let ((appimage (tuatara.runtime:own-variable "APPIMAGE")))
-    (when (and appimage (tuatara.runtime:own-variable "TUATARA_APPIMAGE"))
-      (setf tuatara.io:*saved-program* appimage)))
-  (leave-appimage-environment)
-  (uiop:call-image-restore-hook)
-  ;; run again by the editor to compile a package apart from it, or shut in to run a package's
-  ;; function: told so by the environment the editor gave it, never by the command line
-  (when (tuatara.runtime:own-variable tuatara.packages:*sandbox-call-variable*)
-    (let ((code (tuatara.packages:sandbox-call-child)))
-      (finish-output)
-      (sb-ext:exit :code code :abort t)))
-  (when (tuatara.runtime:own-variable "TUATARA_COMPILE_PACKAGE")
-    (let ((code (tuatara.packages:compile-package-child)))
-      (finish-output)
-      (sb-ext:exit :code code :abort t)))
-  ;; run by the scripts that install it to write its desktop entries, told so likewise; a request
-  ;; not taken leaves it to start as it would
-  (when (tuatara.runtime:own-variable "TUATARA_DESKTOP_ENTRIES")
-    (let ((code (desktop-entries-child (rest sb-ext:*posix-argv*))))
-      (when code
+own (--fallback). All of it runs with a store of scratch vectors for this
+thread (WITH-SCRATCH-STORE)."
+  (tuatara.runtime:with-scratch-store
+    (sb-ext:disable-debugger)
+    (setf sb-ext:*posix-argv* (command-line-arguments))
+    (fresh-random-state)
+    (setf tuatara.io:*saved-program* (tuatara.runtime:ignoring-errors-reported ("finding this program")
+                                       (namestring (truename "/proc/self/exe"))))
+    (fit-heap (rest sb-ext:*posix-argv*))
+    (sb-posix:unsetenv "TUATARA_HEAP_DECIDED")
+    ;; from now on the AppImage, which brings its libraries along, is what starts Tuatara again
+    (let ((appimage (tuatara.runtime:own-variable "APPIMAGE")))
+      (when (and appimage (tuatara.runtime:own-variable "TUATARA_APPIMAGE"))
+        (setf tuatara.io:*saved-program* appimage)))
+    (leave-appimage-environment)
+    (uiop:call-image-restore-hook)
+    ;; run again by the editor to compile a package apart from it, or shut in to run a package's
+    ;; function: told so by the environment the editor gave it, never by the command line
+    (when (tuatara.runtime:own-variable tuatara.packages:*sandbox-call-variable*)
+      (let ((code (tuatara.packages:sandbox-call-child)))
         (finish-output)
-        (sb-ext:exit :code code :abort t))))
-  ;; run again by tuatara --daemon to be the daemon, told so likewise
-  (let ((daemon (tuatara.runtime:own-variable "TUATARA_DAEMON")))
-    (when daemon
-      (let ((code (run-daemon daemon (rest sb-ext:*posix-argv*))))
+        (sb-ext:exit :code code :abort t)))
+    (when (tuatara.runtime:own-variable "TUATARA_COMPILE_PACKAGE")
+      (let ((code (tuatara.packages:compile-package-child)))
         (finish-output)
-        (sb-ext:exit :code code :abort t))))
-  (let ((code (main (rest sb-ext:*posix-argv*))))
-    (finish-output)
-    (sb-ext:exit :code code :abort t)))
+        (sb-ext:exit :code code :abort t)))
+    ;; run by the scripts that install it to write its desktop entries, told so likewise; a request
+    ;; not taken leaves it to start as it would
+    (when (tuatara.runtime:own-variable "TUATARA_DESKTOP_ENTRIES")
+      (let ((code (desktop-entries-child (rest sb-ext:*posix-argv*))))
+        (when code
+          (finish-output)
+          (sb-ext:exit :code code :abort t))))
+    ;; run again by tuatara --daemon to be the daemon, told so likewise
+    (let ((daemon (tuatara.runtime:own-variable "TUATARA_DAEMON")))
+      (when daemon
+        (let ((code (run-daemon daemon (rest sb-ext:*posix-argv*))))
+          (finish-output)
+          (sb-ext:exit :code code :abort t))))
+    (let ((code (main (rest sb-ext:*posix-argv*))))
+      (finish-output)
+      (sb-ext:exit :code code :abort t))))

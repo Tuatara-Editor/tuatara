@@ -570,10 +570,10 @@ window draws them with (set-face :org-level-1 :height 2)."
                                                           (loop repeat (* megabytes 30000)
                                                                 do (format s "* T~%:LOGBOOK:~%- x~%:END:~%"))))))
                (unwind-protect
-                    (let ((start (get-internal-real-time)))
+                    (let ((start (monotonic-seconds)))
                       (tuatara.defaults::org-startup-metadata b '())
                       (is = 0 (length (tuatara.display:buffer-folds b)))
-                      (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+                      (- (monotonic-seconds) start))
                  (tuatara.buffer:kill-buffer b)))))
       (let ((per-megabyte (/ (- (seconds 16) (seconds 8)) 8)))
         (true (< per-megabyte 1/1000) "~,4f s a megabyte" per-megabyte)))))

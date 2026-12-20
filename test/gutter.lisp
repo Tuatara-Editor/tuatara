@@ -302,12 +302,12 @@ background, are in; return the frontend and the editor."
              (is eq :changed (kind 19))
              ;; 5,000 cursors typing on every fourth line, twice: a mark for each line not
              ;; marked yet, none more the second time, in well under a second each
-             (let ((start (get-internal-real-time)))
+             (let ((start (monotonic-seconds)))
                (type-at-lines (loop for l from 0 below 20000 by 4 collect l))
                (is = 5003 (marks))
                (type-at-lines (loop for l from 0 below 20000 by 4 collect l))
                (is = 5003 (marks))
-               (true (< (- (get-internal-real-time) start) internal-time-units-per-second)))
+               (true (< (- (monotonic-seconds) start) 1)))
              (is equal '(:changed nil :added :added :changed nil) (mapcar #'kind '(0 1 2 3 4 5)))
              (is eq :deleted (kind 10))
              (is eq :changed (kind 19))

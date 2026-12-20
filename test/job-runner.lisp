@@ -487,6 +487,7 @@ questions asked, the first first; what would be shown below them is kept in
            (let ((start (get-internal-real-time)))
              (false (tuatara.defaults::wait-for-saving
                      (list (tuatara.io::%make-save-job :buffer b :thread hanging)) :seconds 1/5))
+             ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
              (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second)))))
       (ignore-errors (sb-thread:terminate-thread hanging))
       (tuatara.buffer:kill-buffer b))))
@@ -525,3 +526,48 @@ questions asked, the first first; what would be shown below them is kept in
     (tuatara.defaults::job-queue-tick nil)
     (false tuatara.defaults::*job-queue*)
     (false (member place (tuatara.buffer:buffer-local b 'tuatara.buffer::undo-places)))))
+
+;;; Stress tests for processors that may make writes and reads seen out of order (aarch64): each hands fresh
+;;; results from a thread to this one many times and checks every one is whole. They pass on x86-64 whatever the
+;;; code does, which orders writes and reads itself.
+
+(defun stress-hand-overs (round &key (seconds 1) (most 5000))
+  "Call ROUND, a function of a round's number counted from 1, until SECONDS
+have passed or MOST rounds are done; two values: the rounds for which ROUND
+returned false, and the rounds done."
+  (loop with deadline = (tuatara.runtime:deadline-in seconds)
+        for number from 1
+        until (or (> number most) (tuatara.runtime:deadline-passed-p deadline))
+        count (not (funcall round number)) into broken
+        finally (return (values broken (1- number)))))
+
+(define-test (job-runner background-result-whole-on-arrival)
+  ;; stress test for aarch64: a result worked out in the background (START-BACKGROUND-RESULT) is whole as soon
+  ;; as it is seen, never a position read as 0 or a list whose words are not there yet
+  (multiple-value-bind (broken rounds)
+      (stress-hand-overs
+       (lambda (number)
+         (let ((cell (tuatara.runtime:start-background-result (lambda () (list :match number (1+ number) (list number)))
+                                                              "tuatara test hand-over" nil))
+               (deadline (tuatara.runtime:deadline-in 10)))
+           (loop until (or (car cell) (tuatara.runtime:deadline-passed-p deadline)))
+           (equal (car cell) (list :match number (1+ number) (list number))))))
+    (is = 0 broken "~a of ~a results seen half made" broken rounds)
+    (true (> rounds 10) "~a rounds" rounds)))
+
+(define-test (job-runner job-result-whole-once-ended)
+  ;; stress test for aarch64: what a job's work returned is whole when the job is taken in, read after its status
+  ;; is seen ended (WORK-LATER, TAKE-IN-JOBS)
+  (multiple-value-bind (broken rounds)
+      (stress-hand-overs
+       (lambda (number)
+         (let* ((got nil)
+                (job (tuatara.defaults::work-later nil "hand-over" (lambda () (list :whole number (1+ number)))
+                                                   (lambda (result) (setf got (list result)))
+                                                   :failed (lambda (words) (setf got (list words)))))
+                (deadline (tuatara.runtime:deadline-in 10)))
+           (loop until (or got (tuatara.runtime:deadline-passed-p deadline))
+                 do (tuatara.runtime:take-in-jobs (lambda (other) (eq other job))))
+           (equal got (list (list :whole number (1+ number)))))))
+    (is = 0 broken "~a of ~a results seen half made" broken rounds)
+    (true (> rounds 10) "~a rounds" rounds)))

@@ -664,11 +664,11 @@ before a newline or a combining mark too, counts one."
                (let ((final (tuatara.text:string->rope (concatenate 'string
                                                                     "ABCdef"
                                                                     (make-string keys :initial-element #\x))))
-                     (start (get-internal-real-time)))
+                     (start (monotonic-seconds)))
                  (is eq :where-begun (tuatara.buffer:buffer-take-in-job-result
                                       b final same same
                                       :since since :begun (tuatara.text:make-swap begun rope same same)))
-                 (prog1 (/ (- (get-internal-real-time) start) internal-time-units-per-second)
+                 (prog1 (- (monotonic-seconds) start)
                    (is = (1+ keys) (length (tuatara.buffer:buffer-undo-stack b)))
                    (loop repeat keys do (tuatara.buffer:buffer-undo b))
                    (is string= "ABCdef" (tuatara.buffer:buffer-string b))))))))

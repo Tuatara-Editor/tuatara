@@ -57,54 +57,55 @@ and END (>>>>>>>)."
 <, |, = or >) from octet START, a line's start, below END, a line's start or
 the end of ROPE, and the octet it starts at, in order. A marker line is a line
 of seven of one of them, ended there or, but for =======, followed by a space
-and a name. Read 64 KB at a time into a block on the stack, so that none of it
-is garbage; stopped, returning NIL, once CANCEL's car turns true, else T.
-Complexity: O(END - START), little more than finding the newlines."
+and a name. Read 64 KB at a time into a scratch block (WITH-SCRATCH-VECTORS),
+so that none of it is garbage; stopped, returning NIL, once CANCEL's car turns
+true, else T. Complexity: O(END - START), little more than finding the
+newlines."
   (let ((size (tuatara.text:rope-octet-length rope))
-        (block (make-array 65536 :element-type '(unsigned-byte 8)))
         ;; octets of the marker so far on the line, -1 for a line that is none, 8 after a carriage
         ;; return after a marker, -2 after one on a line that is none
         (column 0) (kind 0) (line start))
-    (declare (type fixnum size column kind line start end) (type tuatara.text:octets block)
-             (dynamic-extent block) (optimize speed))
-    (flet ((found () (funcall function (code-char kind) line)))
-      (loop for low of-type fixnum from start below end by 65536
-            do (when (and cancel (car cancel)) (return-from conflict-map-markers nil))
-               (let ((n (tuatara.text:rope-copy-into rope low (min end (+ low 65536)) block))
-                     (i 0))
-                 (declare (type fixnum n i))
-                 (loop while (< i n)
-                       do (let ((octet (aref block i)))
-                            (cond ((= octet 10)
-                                   (when (>= column +conflict-marker-length+) (found))
-                                   (setf column 0 line (+ low i 1)))
-                                  ((or (= column -2) (= column 8))
-                                   ;; the carriage return before, no newline after it, ended the line:
-                                   ;; this octet is looked at again as the next line's first
-                                   (when (= column 8) (found))
-                                   (setf column 0 line (+ low i))
-                                   (decf i))
-                                  ((minusp column)
-                                   ;; no marker on this line: on to its end
-                                   (if (= octet 13)
-                                       (setf column -2)
-                                       (let ((newline (position-if (lambda (b) (or (= b 10) (= b 13)))
-                                                                   block :start i :end n)))
-                                         (setf i (1- (or newline n))))))
-                                  ((zerop column)
-                                   (if (member octet '(60 61 62 124))
-                                       (setf kind octet column 1)
-                                       (setf column -1)))
-                                  ((< column +conflict-marker-length+)
-                                   (setf column (if (= octet kind) (1+ column) -1)))
-                                  ((and (= column +conflict-marker-length+) (= octet 13)) (setf column 8))
-                                  ((and (= column +conflict-marker-length+) (= octet 32) (/= kind 61))
-                                   (found)
-                                   (setf column -1))
-                                  (t (setf column -1))))
-                          (incf i))))
-      (when (and (= end size) (>= column +conflict-marker-length+)) (found))
-      t)))
+    (declare (type fixnum size column kind line start end) (optimize speed))
+    (with-scratch-vectors ((block 65536))
+      (declare (type tuatara.text:octets block))
+      (flet ((found () (funcall function (code-char kind) line)))
+        (loop for low of-type fixnum from start below end by 65536
+              do (when (and cancel (car cancel)) (return-from conflict-map-markers nil))
+                 (let ((n (tuatara.text:rope-copy-into rope low (min end (+ low 65536)) block))
+                       (i 0))
+                   (declare (type fixnum n i))
+                   (loop while (< i n)
+                         do (let ((octet (aref block i)))
+                              (cond ((= octet 10)
+                                     (when (>= column +conflict-marker-length+) (found))
+                                     (setf column 0 line (+ low i 1)))
+                                    ((or (= column -2) (= column 8))
+                                     ;; the carriage return before, no newline after it, ended the line:
+                                     ;; this octet is looked at again as the next line's first
+                                     (when (= column 8) (found))
+                                     (setf column 0 line (+ low i))
+                                     (decf i))
+                                    ((minusp column)
+                                     ;; no marker on this line: on to its end
+                                     (if (= octet 13)
+                                         (setf column -2)
+                                         (let ((newline (position-if (lambda (b) (or (= b 10) (= b 13)))
+                                                                     block :start i :end n)))
+                                           (setf i (1- (or newline n))))))
+                                    ((zerop column)
+                                     (if (member octet '(60 61 62 124))
+                                         (setf kind octet column 1)
+                                         (setf column -1)))
+                                    ((< column +conflict-marker-length+)
+                                     (setf column (if (= octet kind) (1+ column) -1)))
+                                    ((and (= column +conflict-marker-length+) (= octet 13)) (setf column 8))
+                                    ((and (= column +conflict-marker-length+) (= octet 32) (/= kind 61))
+                                     (found)
+                                     (setf column -1))
+                                    (t (setf column -1))))
+                            (incf i))))
+        (when (and (= end size) (>= column +conflict-marker-length+)) (found))
+        t))))
 
 (defun conflict-assemble (markers)
   "The whole conflicts the marker lines MARKERS make, in order, each a list

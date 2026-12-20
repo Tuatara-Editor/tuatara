@@ -120,11 +120,13 @@ only one, and its buffer when that was made for it."
       (tuatara.buffer:kill-buffer buffer))))
 
 (defun side-preview-note (name text)
-  "A buffer for the preview of NAME saying TEXT, made for the preview."
+  "A buffer for the preview of NAME saying TEXT, its long lines wrapped, made
+for the preview."
   (let ((buffer (tuatara.buffer:make-buffer
                  (tuatara.buffer:unique-buffer-name (format nil "~a (preview)" (escape-controls name)))
                  :text (format nil "~a~%" text))))
     (setf (buffer-read-only-p buffer) t)
+    (choose-display buffer 'soft-wrap t)
     buffer))
 
 ;;; The preview of any list

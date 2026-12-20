@@ -389,6 +389,7 @@ opened again after."
 
 (defun run-seconds (function)
   "The processor time FUNCTION takes, in seconds."
+  (measures :time)
   (let ((start (get-internal-run-time)))
     (funcall function)
     (/ (- (get-internal-run-time) start) internal-time-units-per-second)))

@@ -325,11 +325,11 @@
     (is equal '((0 2 :a) (5 7 :b)) spans))
   ;; a long text cut to a few columns is looked at only as far as the cut, not to its end; a mark after the cut
   ;; still joins the last character kept
-  (let ((long (make-string 50000000 :initial-element #\a :element-type 'base-char)) (start (get-internal-real-time)))
+  (let ((long (make-string 50000000 :initial-element #\a :element-type 'base-char)) (start (monotonic-seconds)))
     (dotimes (i 10)
       (is = 10 (tuatara.display:chars-in-columns long 10))
       (is string= "abcdefghi…" (tuatara.display:fit-columns (replace long "abcdefghij") nil 10)))
-    (true (< (- (get-internal-real-time) start) (* 1/10 internal-time-units-per-second))))
+    (true (< (- (monotonic-seconds) start) 1/10)))
   (is = 4 (tuatara.display:chars-in-columns (format nil "abc~c" (code-char #x301)) 3))
   (is = 2 (tuatara.display:chars-in-columns (format nil "abc~c" (code-char #x301)) 2))
   ;; a wide character takes two columns

@@ -68,9 +68,9 @@
            (path (write-office-test-file
                   (merge-pathnames "rows.odt" dir)
                   (odf-test-parts "text" (format nil "<table:table><table:table-row><table:table-cell><text:p>Kea</text:p></table:table-cell></table:table-row>~a</table:table>" rows))))
-           (started (get-internal-real-time)))
+           (started (monotonic-seconds)))
       (note-has (tuatara.defaults::odf-read-note path) "| Kea |")
-      (true (< (- (get-internal-real-time) started) (* 2 internal-time-units-per-second))))))
+      (true (< (- (monotonic-seconds) started) 2)))))
 
 (define-test (office-view odf-names-by-namespace)
   ;; text whose namespace is bound to a prefix of its own is read as its program shows it

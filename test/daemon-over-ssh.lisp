@@ -607,6 +607,7 @@ processes."
                                                  (tuatara.program::open-ssh-link "build.example" name))))
             (false link)
             (true (search "did not say where its daemon listens within 2 seconds" said))
+            ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
             (true (< (- (get-internal-real-time) started) (* 10 internal-time-units-per-second)))
             (true (<= (length (sb-thread:list-all-threads)) threads) "no thread is left reading")
             (is = before (ssh-directories))))))))

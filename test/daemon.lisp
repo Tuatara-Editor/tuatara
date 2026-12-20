@@ -1042,8 +1042,8 @@ ended have: the frames shown, the one with no screen left out."
 
 (defun seconds-until (test &optional (seconds 20))
   "The seconds until TEST, a function of none, is true, waiting SECONDS at most; NIL when it never was."
-  (let ((began (get-internal-real-time)))
-    (and (wait-until test seconds) (tuatara.runtime:seconds-since began))))
+  (let ((began (monotonic-seconds)))
+    (and (wait-until test seconds) (- (monotonic-seconds) began))))
 
 (define-test (daemon window-declined-at-once)
   ;; a client in a window that opens no other window (as many open as it opens) says so at once: C-x 5 2
@@ -1484,6 +1484,7 @@ returns true when it would have been. The function is left out again after."
                       (true (wait-until (lambda () (tuatara.defaults::running-jobs)) 10))
                       (let ((start (get-internal-real-time)))
                         (true (daemon-terminated daemon thread))
+                        ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                         (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second))
                               "the daemon waits no longer than it may"))
                       (is eql 1 (first (client-ends runner)))
@@ -1776,7 +1777,7 @@ structure; the group of A ended an hour after B's."
        (goto-group-heading c ended-a)
        (type-keys c "d")
        (true (wait-until (lambda () (marked)) 10) "buffers are marked")
-       (is equal '("*lisp-scratch*<2>" "alpha.txt" "beta.txt") (marked) "the group's buffers, no others")
+       (is equal '("*lisp-scratch*<2>" "*org-scratch*<2>" "alpha.txt" "beta.txt") (marked) "the group's buffers, no others")
        (true (in-daemon (lambda ()
                           (let ((row (find-if (lambda (line) (search "alpha.txt " line))
                                               (uiop:split-string (tuatara.buffer:buffer-string
@@ -1819,7 +1820,7 @@ structure; the group of A ended an hour after B's."
      (flet ((buffer-there-p (name) (in-daemon (lambda () (and (tuatara.buffer:find-buffer name) t)))))
        (goto-group-heading c ended-b)
        (type-keys c "D")
-       (true (shows c "Kill the 2 buffers") "asked as for a project")
+       (true (shows c "Kill the 3 buffers") "asked as for a project")
        (type-keys c "y RET")
        (true (wait-until (lambda () (not (buffer-there-p "gamma.txt"))) 10) "the group's buffers are killed")
        (true (buffer-there-p "alpha.txt") "another group's stay")
@@ -1836,15 +1837,17 @@ thread, no client chosen to keep before or after."
             tuatara.defaults::*client-chosen-to-keep* nil))))
 
 (define-modal-test (daemon clients-kept-without-buffers)
-  ;; which client stays on when its last buffer, its scratch buffer included, is closed, as the setting says and
+  ;; which client stays on when its last buffer, its scratch buffers included, is closed, as the setting says and
   ;; as chosen in the buffer list
   (with-test-directory (dir)
     (let ((alpha (namestring (put-file (merge-pathnames "alpha.txt" dir) "alpha text")))
           (beta (namestring (put-file (merge-pathnames "beta.txt" dir) "beta text"))))
       (labels ((close-all (screen)
-                 ;; its file, then the scratch buffer it was given
+                 ;; its file, then the scratch buffers it was given
                  (type-keys screen "C-x k RET")
                  (true (shows screen "*lisp-scratch*<"))
+                 (type-keys screen "C-x k RET")
+                 (true (shows screen "*org-scratch*<"))
                  (type-keys screen "C-x k RET"))
                (two-clients (value check)
                  (call-keeping-clients
@@ -1872,7 +1875,9 @@ thread, no client chosen to keep before or after."
                               (declare (ignore one one-runner))
                               (type-keys two "C-x k RET")
                               (true (shows two "*lisp-scratch*<"))
-                              (is eq :late (client-ends two-runner 1) "its scratch buffer is left")
+                              (type-keys two "C-x k RET")
+                              (true (shows two "*org-scratch*<"))
+                              (is eq :late (client-ends two-runner 1) "one scratch buffer is left")
                               (type-keys two "C-x C-b")
                               (type-keys two "d")
                               (type-keys two "x")
@@ -1927,7 +1932,7 @@ daemon's client NUMBER shows."
 
 (define-test (daemon every-clients-buffers-stay-every-clients)
   ;; a buffer the daemon had before its clients stays every client's when a client shows it; M-x org-scratch in a
-  ;; client shows a scratch buffer of its own, made when it has none; a file a client opens is its own
+  ;; client shows the scratch buffer of its own; a file a client opens is its own
   (with-test-directory (dir)
     (let ((alpha (namestring (put-file (merge-pathnames "alpha.txt" dir) "alpha text")))
           (beta (namestring (put-file (merge-pathnames "beta.txt" dir) "beta text")))
@@ -1944,7 +1949,7 @@ daemon's client NUMBER shows."
           (is equal '() (buffer-owners "*org-scratch*") "shown with C-x b, it stays every client's")
           (type-keys one "M-x o r g - s c r a t c h RET")
           (true (shows one "*org-scratch*<2>"))
-          (is equal '(1) (buffer-owners "*org-scratch*<2>") "a new one, the client's own")
+          (is equal '(1) (buffer-owners "*org-scratch*<2>") "the client's own")
           (is equal '() (buffer-owners "*org-scratch*") "every client's one left where it is")
           (type-keys one "C-x b")
           (type-keys one (typed-name "alpha.txt"))
@@ -1952,7 +1957,7 @@ daemon's client NUMBER shows."
           (type-keys one "M-x o r g - s c r a t c h RET")
           (true (wait-until (lambda () (equal "*org-scratch*<2>" (shown-in-client 1))) 10)
                 "asked again, the client's own is shown")
-          (is eq :none (buffer-owners "*org-scratch*<3>") "and no other made")
+          (is eq :none (buffer-owners "*org-scratch*<4>") "and no other made")
           (type-keys two "M-x o r g - s c r a t c h RET")
           (true (shows two "*org-scratch*<3>"))
           (is equal '(2) (buffer-owners "*org-scratch*<3>") "the other client is given one of its own")
@@ -1961,6 +1966,40 @@ daemon's client NUMBER shows."
           (type-keys one (typed-name gamma))
           (true (shows one "gamma text"))
           (is equal '(1) (buffer-owners "gamma.txt") "a file opened in a client is its own"))))))
+
+(defun client-scratch-names (client)
+  "The names of the scratch buffers CLIENT, of the test daemon, has of its own,
+sorted; call it in the daemon."
+  (sort (loop for buffer in tuatara.buffer:*buffers*
+              when (and (tuatara.buffer:buffer-local buffer :client-scratch)
+                        (member client (tuatara.command::buffer-clients buffer)))
+                collect (tuatara.buffer:buffer-name buffer))
+        #'string<))
+
+(define-test (daemon client-given-the-scratch-buffers-the-setting-names)
+  ;; a client starts with a scratch buffer of its own of each kind *auto-scratch-buffers* names, on the one the
+  ;; editor would start on, and none of the others; with none named, on an empty *scratch* of its own
+  (with-test-directory (dir)
+    (let ((before tuatara-user:*auto-scratch-buffers*))
+      (unwind-protect
+           (with-test-daemon (name)
+             (loop for (setting kinds shown) in '((("*lisp-scratch*" "*org-scratch*")
+                                                   ("*lisp-scratch*" "*org-scratch*") "*lisp-scratch*")
+                                                  (("*org-scratch*") ("*org-scratch*") "*org-scratch*")
+                                                  (("*lisp-scratch*") ("*lisp-scratch*") "*lisp-scratch*")
+                                                  (() ("*scratch*") "*scratch*"))
+                   for number from 1
+                   do (in-daemon (lambda () (setf tuatara-user:*auto-scratch-buffers* setting)))
+                      (let ((screen (attach-test-client name :directory dir :width 200)))
+                        (true (shows screen shown))
+                        (flet ((own-kinds ()
+                                 ;; the names without the number a name taken already gets
+                                 (let ((client (remote-client-numbered number)))
+                                   (mapcar (lambda (name) (cl-ppcre:regex-replace "<\\d+>$" name ""))
+                                           (in-daemon (lambda () (client-scratch-names client)))))))
+                          (true (wait-until (lambda () (equal kinds (own-kinds))) 10) "~s: ~s" setting (own-kinds)))
+                        (true (uiop:string-prefix-p shown (shown-in-client number))))))
+        (setf tuatara-user:*auto-scratch-buffers* before)))))
 
 (define-test (daemon kept-client-left-on-its-own-scratch)
   ;; the client that stays, its last buffer of its own killed, is left on a new scratch buffer of its own, no
@@ -1978,14 +2017,12 @@ daemon's client NUMBER shows."
                (true (shows one "alpha text"))
                (true (shows two "beta text"))
                (let* ((client (remote-client-numbered 1))
-                      (scratch (in-daemon
-                                (lambda ()
-                                  (tuatara.buffer:buffer-name
-                                   (find-if (lambda (b) (and (tuatara.buffer:buffer-local b :client-scratch)
-                                                             (member client (tuatara.command::buffer-clients b))))
-                                            tuatara.buffer:*buffers*))))))
-                 (in-daemon (lambda () (tuatara.buffer:kill-buffer (tuatara.buffer:find-buffer scratch))))
-                 (is eq :none (buffer-owners scratch) "its scratch buffer is killed"))
+                      (scratches (in-daemon (lambda () (client-scratch-names client)))))
+                 (is = 2 (length scratches))
+                 (in-daemon (lambda ()
+                              (dolist (name scratches)
+                                (tuatara.buffer:kill-buffer (tuatara.buffer:find-buffer name)))))
+                 (is equal '() (in-daemon (lambda () (client-scratch-names client))) "its scratch buffers are killed"))
                (type-keys one "C-x k RET")
                (true (wait-until (lambda () (eq :none (buffer-owners "alpha.txt"))) 10) "its last buffer is killed")
                (is eq :late (client-ends one-runner 1) "the client stays")
@@ -2013,7 +2050,10 @@ daemon's client NUMBER shows."
           (true (shows one "alpha text"))
           (type-keys one "C-x k RET")
           (true (shows one "*lisp-scratch*<"))
-          (is eq :late (client-ends one-runner 1) "its scratch buffer is left")
+          (is eq :late (client-ends one-runner 1) "its scratch buffers are left")
+          (type-keys one "C-x k RET")
+          (true (shows one "*org-scratch*<"))
+          (is eq :late (client-ends one-runner 1) "its Org scratch buffer is left")
           (type-keys one "C-x k RET")
           (is equal '(0 nil) (client-ends one-runner))
           (true (sb-thread:thread-alive-p thread) "the daemon goes on"))
@@ -2024,7 +2064,9 @@ daemon's client NUMBER shows."
           (type-keys two "C-x b b e t a RET")
           (true (shows two "beta text"))
           (type-keys two "C-x k RET")
-          (is eq :late (client-ends two-runner 1) "its scratch buffer is left")
+          (is eq :late (client-ends two-runner 1) "its scratch buffers are left")
+          (type-keys two "C-x k RET")
+          (is eq :late (client-ends two-runner 1) "one of them is left")
           (type-keys two "C-x k RET")
           (is equal '(0 nil) (client-ends two-runner)))
         (multiple-value-bind (none none-runner) (attach-test-client name :directory dir)
@@ -2035,6 +2077,8 @@ daemon's client NUMBER shows."
           (true (shows none "alpha text"))
           (type-keys none "C-x k RET")
           (is eq :late (client-ends none-runner 1) "back on its scratch buffer")
+          (type-keys none "C-x k RET")
+          (is eq :late (client-ends none-runner 1) "one of them is left")
           (type-keys none "C-x k RET")
           (is equal '(0 nil) (client-ends none-runner)))))))
 

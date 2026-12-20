@@ -45,6 +45,7 @@ as text, how it went, and what it said on its error output."
         (ignore-errors
           (tuatara.io:call-with-program (list sleep "30") (lambda (p) (setf process p) (error "gone wrong"))))
         (true (ended process)))
+      ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
       (true (< (- (get-internal-real-time) start) (* 15 internal-time-units-per-second))))
     ;; the program of a job: stopping the job ends it
     (let ((job (tuatara.defaults::make-vc-job nil 0)) (start (get-internal-real-time)))

@@ -15,9 +15,10 @@
 
 (in-package #:tuatara.defaults)
 
-(defvar *hash-library* "libcrypto.so.3"
-  "OpenSSL's crypto library, which sums with the processor's SHA instructions;
-NIL, or a library that cannot be loaded, and *HASH-PROGRAM* sums instead.")
+(defvar *hash-library* '("libcrypto.so.3" "libcrypto.so.4")
+  "OpenSSL's crypto library, which sums with the processor's SHA instructions:
+its name, or a list of names (OpenSSL 3's, then 4's), the first that loads
+used; NIL, or none that can be loaded, and *HASH-PROGRAM* sums instead.")
 
 (defvar *hash-program* "sha256sum"
   "The program that sums when *HASH-LIBRARY* cannot: GNU coreutils' sha256sum,
@@ -53,7 +54,7 @@ summed so far; SUM, once done."
 
 (defun hash-library-p ()
   "True when *HASH-LIBRARY* is loaded, loading it for the first sum (FOREIGN-LIBRARY-P)."
-  (and *hash-library* (foreign-library-p *hash-library*)))
+  (some #'foreign-library-p (alexandria:ensure-list *hash-library*)))
 
 (defun hash-progress (job)
   "How much of JOB is summed, from 0 to 99 while it runs."

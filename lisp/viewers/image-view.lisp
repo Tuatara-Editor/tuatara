@@ -245,7 +245,8 @@ evidence, or from a list opened safely) are left until asked for."
 (defun image-view-show (buffer view result)
   "Give BUFFER, VIEW's, the picture in RESULT, (IMAGE . NOTES), what is said of
 it in its header. With no picture, or where pictures are not shown, the
-file's octets in its place, and why (FILE-VIEW-FALL-TO-OCTETS); but a
+file's octets in its place, and why (FILE-VIEW-FALL-TO-OCTETS), the reason a
+picture could not be drawn staying in the line over them; but a
 picture inside the file past the first that cannot be drawn leaves the one
 shown, and the header says why."
   (destructuring-bind (image . notes) result
@@ -256,7 +257,9 @@ shown, and the header says why."
              ;; its text shown, no picture on its way, while the octets are opened
              (setf (tuatara.buffer:buffer-local buffer :picture-pending) nil
                    (tuatara.buffer:buffer-local buffer :picture-view) nil)
-             (file-view-fall-to-octets buffer (format nil "The picture could not be drawn (~a)" words)))
+             (let ((why (picture-not-shown-words notes)))
+               (file-view-fall-to-octets buffer (format nil "The picture could not be drawn (~a)" words)
+                                         :header (format nil "Picture not shown: ~a" (or why words)))))
             ((not (and *editor* (tuatara.frontend:frontend-images-p (editor-frontend *editor*))))
              (file-view-fall-to-octets buffer "Pictures are not shown here"))
             (t (setf (tuatara.display:buffer-header-line buffer) (static-header-line (format nil " ~a" words))

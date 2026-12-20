@@ -188,9 +188,10 @@ When Tuatara starts without a file, it shows one of them, chosen by
 =*auto-scratch-buffers*= holds, and makes them again when you kill your last
 buffer so that you are never left with an empty screen. If you have killed one
 and want it back, run =lisp-scratch= or =org-scratch= with ~M-x~; they make a
-new one when none is there. In a client of the daemon of chapter 18 they show
-the client's own scratch buffer of that kind, and make one when the client has
-none, numbered when the name is taken (=*org-scratch*<2>=).
+new one when none is there. Each client of the daemon of chapter 18 starts with
+its own of the same list, numbered when the name is taken (=*org-scratch*<2>=).
+There the two commands show the client's own, and make one when the client has
+none.
 
 #+table: commands lisp-scratch org-scratch
 

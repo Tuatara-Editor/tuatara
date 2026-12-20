@@ -167,7 +167,13 @@ checked; =tools/release.sh= makes its Quicklisp by =tools/lisp-archives.sh
 install=), installs and runs each package, and makes a draft release with
 =SHA256SUMS= and the notes of =.github/release-notes.md=; "What changed" is
 written there before it is published. Run by hand from the Actions tab, it
-builds the files of a branch without releasing them. The Lisp libraries are
+builds the files of a branch without releasing them. Once a week
+=.github/workflows/released.yml= installs the newest release's packages in
+Fedora, Ubuntu and Arch as they are that day and runs them
+(=tools/distro-packages.sh --released=, which you can run here too), so that a
+program of the system's that Tuatara can no longer use is found between two
+releases; each check has M-x check-health draw a test picture with the system's
+own ImageMagick. The Lisp libraries are
 checked against =tools/lisp-archives.sha256= by =tools/lisp-archives.sh=, the
 same check every local build makes. To use a library new to Tuatara, run
 =tools/lisp-archives.sh add LIBRARY= (a Quicklisp project name): it downloads

@@ -37,10 +37,10 @@ whose state changed, and those whose file changed again."
           (tuatara.io:watch-files (list b))
           (sleep 0.2)                           ; the watch begins; the first look finds nothing new
           (false (tuatara.io:take-file-looks))
-          (let ((start (get-internal-real-time)))
+          (let ((start (monotonic-seconds)))
             (replace-by-rename path (format nil "a,b~%3,4~%"))
             (is equal (list b) (wait-for-looks))
-            (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second (machine-slowdown)))))
+            (true (< (- (monotonic-seconds) start) (* 1/2 (machine-slowdown)))))
           (is eq :changed (tuatara.io:file-disk-state b))
           ;; changed again: reported as such, the state staying
           (rewrite-in-place path (format nil "a,b~%5,6~%"))

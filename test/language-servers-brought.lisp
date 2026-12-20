@@ -263,6 +263,7 @@ FAKES put first on their PATH; skipped when there is no sftp-server here."
   ;; each name in a crafted table costs a few octets of looking, however long the text without an end
   (let ((octets (make-array (* 4 1024 1024) :element-type '(unsigned-byte 8) :initial-element 65))
         (began (get-internal-run-time)))
+    (measures :time)
     (loop repeat 2000 do (tuatara.defaults::elf-string octets 0))
     (true (< (- (get-internal-run-time) began) (* 2 internal-time-units-per-second)))))
 

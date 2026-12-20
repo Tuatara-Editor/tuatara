@@ -496,28 +496,29 @@ buffer; else the one shown in the selected window."
          (thread
            (sb-thread:make-thread
             (lambda ()
-              (unwind-protect
-                  (let* ((*editor* editor)
-                         (*current-buffer* current)
-                         (*evaluating-buffer* (unless typed buffer))
-                         (output (make-string-output-stream))
-                         (input (make-string-input-stream ""))
-                         (io (make-two-way-stream input output))
-                         (*standard-output* output) (*error-output* output) (*trace-output* output)
-                         (*standard-input* input) (*terminal-io* io) (*query-io* io) (*debug-io* io))
-                    (multiple-value-bind (outcome warnings trace) (evaluation-outcome text box state input io)
-                      ;; OUTCOME: (:values values count), (:error condition) or :stopped
-                      (destructuring-bind (kind &optional got count) (if (consp outcome) outcome (list outcome))
-                        (when (eq kind :error)
-                          (tuatara.runtime:debug-report :error "evaluating Lisp: ~a~{~%    ~a~}" got trace))
-                        (setf result (make-evaluation :kind kind
-                                                      :values (and (eq kind :values) got)
-                                                      :count (or count 0)
-                                                      :condition (and (eq kind :error) got)
-                                                      :output (get-output-stream-string output)
-                                                      :warnings warnings :package (car box)
-                                                      :backtrace (and (eq kind :error) trace))))))
-                (evaluation-thread-ended state editor)))
+              (with-scratch-store
+                (unwind-protect
+                    (let* ((*editor* editor)
+                           (*current-buffer* current)
+                           (*evaluating-buffer* (unless typed buffer))
+                           (output (make-string-output-stream))
+                           (input (make-string-input-stream ""))
+                           (io (make-two-way-stream input output))
+                           (*standard-output* output) (*error-output* output) (*trace-output* output)
+                           (*standard-input* input) (*terminal-io* io) (*query-io* io) (*debug-io* io))
+                      (multiple-value-bind (outcome warnings trace) (evaluation-outcome text box state input io)
+                        ;; OUTCOME: (:values values count), (:error condition) or :stopped
+                        (destructuring-bind (kind &optional got count) (if (consp outcome) outcome (list outcome))
+                          (when (eq kind :error)
+                            (tuatara.runtime:debug-report :error "evaluating Lisp: ~a~{~%    ~a~}" got trace))
+                          (setf result (make-evaluation :kind kind
+                                                        :values (and (eq kind :values) got)
+                                                        :count (or count 0)
+                                                        :condition (and (eq kind :error) got)
+                                                        :output (get-output-stream-string output)
+                                                        :warnings warnings :package (car box)
+                                                        :backtrace (and (eq kind :error) trace))))))
+                  (evaluation-thread-ended state editor))))
             :name "tuatara evaluation")))
     (unless (wait-interruptibly thread :message "Evaluating..." :grace *evaluation-grace*
                                        :stop (lambda (thread) (stop-evaluation-thread thread state)))

@@ -1825,9 +1825,9 @@ key that brings the pattern back; with FOLDS, that folds hide matches."
         (longest 0))
     (sb-int:encapsulate 'tuatara.defaults::hold-matches 'timed
                         (lambda (function &rest arguments)
-                          (let ((start (get-internal-real-time)))
+                          (let ((start (monotonic-seconds)))
                             (multiple-value-prog1 (apply function arguments)
-                              (setf longest (max longest (- (get-internal-real-time) start)))))))
+                              (setf longest (max longest (- (monotonic-seconds) start)))))))
     (unwind-protect
          (dolist (keys (list (format nil "% s ~a RET" (key-string "z[qj]+k"))
                              (format nil "% s ~a RET" (key-string "\\bzq\\w"))
@@ -1835,8 +1835,8 @@ key that brings the pattern back; with FOLDS, that folds hide matches."
            (setf longest 0)
            (true (tuatara.frontend.fake:fake-frame-showing (capped-frame 1000 (list keys) text) "Nothing matched")
                  "~a" keys)
-           (true (< longest (* 1/10 internal-time-units-per-second))
-                 "~a held the editor for ~d ms" keys (round (* 1000 longest) internal-time-units-per-second)))
+           (true (< longest 1/10)
+                 "~a held the editor for ~d ms" keys (round (* 1000 longest))))
       (sb-int:unencapsulate 'tuatara.defaults::hold-matches 'timed))))
 
 (define-modal-test (split jump-keeps-to-the-search-budget)
@@ -1846,9 +1846,9 @@ key that brings the pattern back; with FOLDS, that folds hide matches."
         (longest 0))
     (sb-int:encapsulate 'tuatara.defaults::jump-moves 'timed
                         (lambda (function &rest arguments)
-                          (let ((start (get-internal-real-time)))
+                          (let ((start (monotonic-seconds)))
                             (multiple-value-prog1 (apply function arguments)
-                              (setf longest (max longest (- (get-internal-real-time) start)))))))
+                              (setf longest (max longest (- (monotonic-seconds) start)))))))
     (unwind-protect
          (dolist (cursors '(nil (0 9)))
            (setf longest 0)
@@ -1862,9 +1862,9 @@ key that brings the pattern back; with FOLDS, that folds hide matches."
                               cursors))
                    "cursors ~a" cursors)
              (is = 0 (tuatara.buffer:buffer-point (session-buffer editor)) "cursors ~a: point" cursors))
-           (true (< 0 longest (* 1/10 internal-time-units-per-second))
+           (true (< 0 longest 1/10)
                  "cursors ~a: the editor was held for ~d ms" cursors
-                 (round (* 1000 longest) internal-time-units-per-second)))
+                 (round (* 1000 longest))))
       (sb-int:unencapsulate 'tuatara.defaults::jump-moves 'timed))))
 
 (define-modal-test (split f-finishes-with-a-key-waiting)

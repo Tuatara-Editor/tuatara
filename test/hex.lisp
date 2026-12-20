@@ -296,6 +296,17 @@
     (is = (tuatara.text:octets-hash (tuatara.text:rope-octets rope :start 5 :end 100005))
         (tuatara.text:rope-hash rope 5 100005))))
 
+(define-test (hex-and-sums hash-library-of-either-name)
+  ;; the first of the library's names that loads is used, so that a system with a later OpenSSL alone sums with it
+  (let ((names (alexandria:ensure-list tuatara.defaults::*hash-library*)))
+    (true (member "libcrypto.so.3" names :test #'equal))
+    (true (member "libcrypto.so.4" names :test #'equal))
+    (let ((tuatara.defaults::*hash-library* (cons "libcrypto-not-there.so.3" names)))
+      (true (tuatara.defaults::hash-library-p))
+      (is string= *abc-sum* (tuatara.defaults::octets-sha256 (tuatara.text:string-octets "abc")))))
+  (let ((tuatara.defaults::*hash-library* '("libcrypto-not-there.so.3")))
+    (false (tuatara.defaults::hash-library-p))))
+
 (define-test (hex-and-sums sha256-failing-and-stopped)
   ;; a program that does not print a sum: what it said is shown
   (let ((tuatara.defaults::*hash-library* nil) (tuatara.defaults::*hash-program* "false"))
@@ -377,9 +388,9 @@ MAPPING maps, given holes."
            (cons (cons 5 7) (loop for i from 0 below n collect (cons (+ 1000 (* 2 i)) (+ 1001 (* 2 i))))))
          (seconds ()
            (loop repeat 5
-                 minimize (let ((start (get-internal-real-time)))
+                 minimize (let ((start (monotonic-seconds)))
                             (tuatara.display::hex-layout rope 0 16)
-                            (tuatara.runtime:seconds-since start)))))
+                            (- (monotonic-seconds) start)))))
     (setf (tuatara.text:mapping-holes mapping) (holes 10))
     (let ((row (tuatara.display:row-string (svref (tuatara.display::hex-layout rope 0 1) 0))))
       (true (search "41 41 41 41 41 -- -- 41" row) "~a" row)

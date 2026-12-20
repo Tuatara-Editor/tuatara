@@ -628,7 +628,7 @@ question as PATTERN/REPLACEMENT."
 (define-test (search-constructs own-named-patterns-held-in-size)
   ;; patterns of your own naming others twice over: refused once they stand for too much, at once
   (let ((names (loop for i from 1 to 30 collect (format nil "twice~d" i))) (refused nil)
-        (start (get-internal-real-time)))
+        (start (monotonic-seconds)))
     (unwind-protect
          (progn
            (tuatara-user:define-named-pattern "twice1" "a" "ab")
@@ -639,15 +639,15 @@ question as PATTERN/REPLACEMENT."
                       (error (e) (setf refused (list outer (princ-to-string e))) (loop-finish))))
            (true refused)
            (true (search "stands for more than" (second refused)))
-           (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second)))
+           (true (< (- (monotonic-seconds) start) 5))
            ;; those before it still found
            (is equal '("abab") (construct-finds "[[:twice2:]]" "x abab"))
            ;; repeats counted: a short pattern repeated a thousand times a thousand times, refused at once
-           (let ((begun (get-internal-real-time)))
+           (let ((begun (monotonic-seconds)))
              (true (handler-case (progn (tuatara-user:define-named-pattern "twicerep" "x" "(?:(?:[[:twice2:]]){1000}){1000}")
                                         nil)
                      (error () t)))
-             (true (< (- (get-internal-real-time) begun) internal-time-units-per-second)))
+             (true (< (- (monotonic-seconds) begun) 1)))
            (false (tuatara.syntax::named-pattern-p "twicerep"))
            ;; a search naming one past the limit is refused, not left to run
            (let ((last (first refused)))

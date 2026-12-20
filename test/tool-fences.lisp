@@ -459,7 +459,7 @@ unset, each in it set to its value there."
 
 (define-test (tools budgets-reported-only-where-asked)
   ;; with TUATARA_BUDGETS=report a check failed after its test measured time is shown as skipped; one after
-  ;; it measured garbage too fails on x86-64; nothing is softened unless asked
+  ;; it measured garbage too fails on every processor; nothing is softened unless asked
   (true tuatara.bench::*measured* "each test notes what it measures")
   (is equal '() (car tuatara.bench::*measured*))
   (flet ((status (reported measured)
@@ -475,4 +475,4 @@ unset, each in it set to its value there."
     (is eq :skipped (status t '(:time)))
     (is eq :failed (status nil '(:time)))
     (is eq :failed (status t '()))
-    (is eq (if (member :x86-64 *features*) :failed :skipped) (status t '(:time :garbage)))))
+    (is eq :failed (status t '(:time :garbage)))))

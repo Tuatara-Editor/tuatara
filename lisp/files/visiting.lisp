@@ -844,10 +844,11 @@ window; the view stays as it was."
   "True when the frame worked in shows pictures (TUATARA.FRONTEND:FRONTEND-IMAGES-P)."
   (and *editor* (tuatara.frontend:frontend-images-p (editor-frontend *editor*)) t))
 
-(defun file-view-fall-to-octets (buffer words)
+(defun file-view-fall-to-octets (buffer words &key header)
   "BUFFER, a file shown by a view, has nothing to show: open the file's own
 octets, safely, in the hex view, in every window showing BUFFER, which goes,
-saying WORDS for why. A copy of a file on another machine stays as long as
+saying WORDS for why; HEADER, a line of words, stays over the octets when
+given. A copy of a file on another machine stays as long as
 the octets do. Octets in place of a picture where pictures are not shown are
 marked so (:OCTETS-FOR-WANT-OF-PICTURES), for \\[end-safe-visit]."
   (let ((native (tuatara.buffer:buffer-local buffer :viewed-file))
@@ -857,6 +858,10 @@ marked so (:OCTETS-FOR-WANT-OF-PICTURES), for \\[end-safe-visit]."
         (setf (tuatara.buffer:buffer-local octets :octets-for-want-of-pictures)
               (and (tuatara.buffer:buffer-local buffer :picture-view) (not (pictures-shown-p))))
         (hex-view-on octets)
+        (when header
+          (setf (tuatara.display:buffer-header-line octets)
+                (static-header-line (format nil " ~a" header))
+                (tuatara.buffer:buffer-local octets :header-line-over-hex) t))
         (take-place-of octets buffer windows)
         (when (buffer-remote octets)
           (remote-octets-taken-over octets))

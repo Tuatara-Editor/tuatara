@@ -868,7 +868,7 @@ help left out."
             (tuatara.defaults::*org-now* (encode-universal-time 0 0 18 1 10 2026))
             (f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 40))
             (times '()) (last nil))
-        (flet ((stamp () (let ((now (get-internal-real-time))) (when last (push (- now last) times)) (setf last now))))
+        (flet ((stamp () (let ((now (monotonic-seconds))) (when last (push (- now last) times)) (setf last now))))
           (tuatara.frontend.fake:fake-queue-keys f
                                                  (format nil
                                                          "SPC a a a C-x 2 C-x o C-x C-f C-a C-k ~a RET g g o"
@@ -887,8 +887,8 @@ help left out."
           (let ((old (tuatara.buffer:find-buffer "*scratch*"))) (when old (tuatara.buffer:kill-buffer old)))
           (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                         :buffer (tuatara.buffer:make-buffer "*scratch*" :text ""))
-          (true (< (reduce #'max times) (* (floor internal-time-units-per-second 10) (machine-slowdown))) "slowest key ~d ms"
-                (floor (* 1000 (reduce #'max times)) internal-time-units-per-second))
+          (true (< (reduce #'max times) (* 1/10 (machine-slowdown))) "slowest key ~d ms"
+                (floor (* 1000 (reduce #'max times))))
           (true (tuatara.frontend.fake:fake-frame-showing f "NewTask") "the agenda shows what was typed")))
       (dolist (name '("big.org" "*Org Agenda*" "*scratch*"))
         (let ((buffer (tuatara.buffer:find-buffer name)))

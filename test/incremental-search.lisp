@@ -967,7 +967,8 @@ case writes it."
                   (tuatara.defaults::count-timed octets (list stopped) (lambda () (sleep seconds) value))))
            (is = 7 (timed 1000 nil 0.05))
            (let ((slow tuatara.defaults::**count-rate**))
-             (true (<= 15000 slow 20000) "~d octets a second" slow))
+             ;; 1000 octets over a sleep of 0.05 s, which may end a few microseconds early
+             (true (<= 15000 slow 20100) "~d octets a second" slow))
            (true (tuatara.defaults::typing-pause-left 1000) "1000 octets wait after a slow count")
            (let ((tuatara.defaults::*count-at-once-least* (* 1024 1024)))
              (false (tuatara.defaults::typing-pause-left 1000) "1000 octets counted at once all the same"))
@@ -1211,6 +1212,7 @@ at most 20 seconds."
         (declare (ignore f))
         (is = 0 (session-point editor))
         (false tuatara.defaults::*search*))
+      ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
       (true (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second))))))
 
 (define-test (incremental-search background-search-passes-hidden-lines)
@@ -1251,10 +1253,10 @@ at most 20 seconds."
                    (loop repeat 400000 do (write-line line out))))))
     (flet ((seconds (keys)
              (let ((start nil) (end nil))
-               (run-keys (list (lambda () (setf start (get-internal-real-time))) keys
-                               (lambda () (setf end (get-internal-real-time))))
+               (run-keys (list (lambda () (setf start (monotonic-seconds))) keys
+                               (lambda () (setf end (monotonic-seconds))))
                          :text large :width 80)
-               (/ (- end start) internal-time-units-per-second))))
+               (- end start))))
       (seconds "C-M-s a a a a a a a a a C-g")
       (let ((found (seconds "C-M-s a a a a a a a a a C-g"))
             (nowhere (seconds "C-M-s a * q q q q q q q C-g")))

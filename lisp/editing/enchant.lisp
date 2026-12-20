@@ -65,11 +65,11 @@ words asked about: :RIGHT, :WRONG, or :ASKED while the answer is on its way.")
 (defun speller-run (function)
   "Have the speller thread call FUNCTION, of no arguments, after the work
 given it before; returns a cons whose car is set to FUNCTION's value and whose
-cdr to T once it has run."
+cdr to T once it has run (read it with PUBLISHED before the car)."
   (let ((answer (cons nil nil)))
     (sb-concurrency:send-message (speller-mailbox)
                                  (lambda () (unwind-protect (setf (car answer) (funcall function))
-                                              (setf (cdr answer) t))))
+                                              (publish (cdr answer) t))))
     answer))
 
 (defun languages-key (languages)

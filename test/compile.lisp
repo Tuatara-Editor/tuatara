@@ -274,6 +274,7 @@ force; *compile* killed afterwards."
           (false (search "second line" (compile-output)))
           (true child)
           (false (and child (pid-alive-p child)))
+          ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
           (true (< (- (get-internal-real-time) began) (* 9 internal-time-units-per-second))))))))
 
 (define-test (compiling stopped-with-every-programs-grace)

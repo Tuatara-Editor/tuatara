@@ -229,7 +229,7 @@ and long.xml deflated (fixed and dynamic codes), stored.bin stored."
            (parts (cons (cons "word/document.xml" document)
                         (remove "word/document.xml" *docx-test-parts* :key #'car :test #'string=)))
            (path (namestring (merge-pathnames "nested.docx" dir)))
-           (start (get-internal-real-time)))
+           (start (monotonic-seconds)))
       (with-open-file (out path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
         (write-sequence (tuatara.defaults::zip-octets parts) out))
       (let ((note (tuatara.defaults::docx-read-note path)))
@@ -237,7 +237,7 @@ and long.xml deflated (fixed and dynamic codes), stored.bin stored."
         ;; once in the text, and as long as a value is shown in the list of changes
         (is = 1 (count-matches words note))
         (true (search (subseq words 0 100) (subseq note (search "* Tracked changes" note))))
-        (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))))))
+        (true (< (- (monotonic-seconds) start) 10))))))
 
 (define-test (docx-view visited-as-text)
   (with-test-directory (dir)

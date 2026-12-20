@@ -1823,6 +1823,7 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
                           "M-x l s p - d e s c r i b e - t h i n g - a t - p o i n t RET"
                           (list :until
                                 (lambda ()
+                                  ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                                   (setf took (/ (- (get-internal-real-time) took) internal-time-units-per-second))))
                           (list :until (lambda () (tuatara.lsp::lsp-stop-all) t))
                           (format nil
@@ -1832,12 +1833,12 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
                           (list :wait 0.3)
                           (list :until (lambda ()
                                          (let ((server (first (tuatara.lsp::buffer-servers (buffer "stall.py"))))
-                                               (start (get-internal-real-time)))
+                                               (start (monotonic-seconds)))
                                            (loop repeat 50
                                                  do (tuatara.lsp::lsp-notify server "tuatara/filler"
                                                                                   (tuatara.text:json-object "text" (make-string 10000 :initial-element #\x))))
                                            (setf sending
-                                                 (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+                                                 (- (monotonic-seconds) start))
                                            (setf status (list status (tuatara.lsp::lsp-server-status server))))))
                           (list :wait 0.1))
                     :width 160)
@@ -2846,10 +2847,10 @@ which offers CAPABILITY and never answers: the buffer and the server."
     (multiple-value-bind (buffer server) (silent-server-session "foldingRangeProvider")
       (declare (ignore server))
       (with-messages-said (said)
-        (let ((start (get-internal-real-time)))
+        (let ((start (monotonic-seconds)))
           ;; asked in the background: back at once, not after *lsp-wait*
           (tuatara.lsp::lsp-ask-folding-ranges buffer (lambda (ranges) (declare (ignore ranges)) (error "answered")))
-          (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 0.04)))
+          (true (< (- (monotonic-seconds) start) 0.04)))
         (sleep 0.1)
         (tuatara.lsp::lsp-give-up-late)
         (true (search "no answer within" (said)) "~a" (said))))))
@@ -2921,14 +2922,14 @@ which offers CAPABILITY and never answers: the buffer and the server."
       (multiple-value-bind (buffer server) (silent-server-session capability)
         (declare (ignore server))
         (with-messages-said (said)
-          (let ((start (get-internal-real-time)))
+          (let ((start (monotonic-seconds)))
             (if (equal capability "referencesProvider")
                 (tuatara.lsp::lsp-ask-locations buffer "textDocument/references" capability "goto-reference"
                                                 (lambda (found) (declare (ignore found)) (error "answered"))
                                                 :position 0)
                 (tuatara.lsp::lsp-ask-calls buffer 0 :incoming
                                             (lambda (found name) (declare (ignore found name)) (error "answered"))))
-            (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 0.04)))
+            (true (< (- (monotonic-seconds) start) 0.04)))
           (sleep 0.1)
           (tuatara.lsp::lsp-give-up-late)
           (true (search "no answer within" (said)) "~a" (said)))))))
@@ -2941,7 +2942,7 @@ which offers CAPABILITY and never answers: the buffer and the server."
       (multiple-value-bind (buffer server) (silent-server-session capability)
         (declare (ignore server))
         (with-messages-said (said)
-          (let* ((start (get-internal-real-time))
+          (let* ((start (monotonic-seconds))
                  (got :none)
                  (asked (cond ((equal capability "completionProvider")
                                (tuatara.lsp::lsp-completion-at-point buffer 0 (lambda () :own)))
@@ -2953,7 +2954,7 @@ which offers CAPABILITY and never answers: the buffer and the server."
             (funcall (tuatara.command::later-start asked) (lambda (&optional answer &rest more)
                                                             (declare (ignore more))
                                                             (setf got answer)))
-            (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 0.04))
+            (true (< (- (monotonic-seconds) start) 0.04))
             (is eq :none got "nothing given before the server answers")
             (sleep 0.1)
             (tuatara.lsp::lsp-give-up-late)
@@ -3009,14 +3010,14 @@ which offers CAPABILITY and never answers: the buffer and the server."
            (asked nil) (keys-done nil) (answered nil))
       (alexandria:write-string-into-file (format nil "def slowly():~%    return 1~%~%slowly()~%") file)
       (flet ((buffer () (tuatara.buffer:find-buffer "s.py"))
-             (since-asked () (/ (- (get-internal-real-time) asked) internal-time-units-per-second)))
+             (since-asked () (- (monotonic-seconds) asked)))
         (unwind-protect
              (auto-save-session
               (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
                     (list :until (lambda () (let ((b (buffer))) (and b (tuatara.lsp::buffer-servers b)))))
                     (list :wait 0.3)
                     "M-> C-p"
-                    (list :until (lambda () (setf asked (get-internal-real-time))))
+                    (list :until (lambda () (setf asked (monotonic-seconds))))
                     "M-x x r e f - f i n d - d e f i n i t i o n s RET C-SPC"
                     (list :until (lambda () (when (tuatara.buffer:buffer-mark-active-p (buffer))
                                               (setf keys-done (since-asked)))))
@@ -3605,9 +3606,9 @@ which offers CAPABILITY and never answers: the buffer and the server."
       (tuatara.lsp::last-fenced-block (format nil "```ts~%foo~%``` and ```~%bar~%``` ``` no newline")))
   (false (tuatara.lsp::last-fenced-block "``` ``` ```"))
   (let ((text (with-output-to-string (out) (dotimes (i 40000) (write-string "``` " out))))
-        (start (get-internal-real-time)))
+        (start (monotonic-seconds)))
     (false (tuatara.lsp::last-fenced-block text))
-    (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second (machine-slowdown))))))
+    (true (< (- (monotonic-seconds) start) (* 1/2 (machine-slowdown))))))
 
 (define-test (lsp other-servers-findings-kept)
   ;; one server of a document stopping lets go of what it found there, not of what the others found

@@ -86,16 +86,16 @@ and fourth values."
       (with-emulator (e "cat" (list file) :columns 120 :rows 40)
         (let ((longest 0) (frames 0))
           (loop until (tuatara.terminal-emulator::emulator-closed e)
-                do (let ((start (get-internal-real-time)))
+                do (let ((start (monotonic-seconds)))
                      (tuatara.terminal-emulator::emulator-frame e (lambda (&rest row) (declare (ignore row))))
-                     (setf longest (max longest (- (get-internal-real-time) start)))
+                     (setf longest (max longest (- (monotonic-seconds) start)))
                      (incf frames))
                    (sleep 1/100))
           (true (plusp frames))
           ;; a frame, the wait for the reader to step aside included
-          (true (< (/ longest internal-time-units-per-second) (* 1/10 (machine-slowdown)))
+          (true (< longest (* 1/10 (machine-slowdown)))
                 "the longest frame took ~,3f s"
-                (/ longest internal-time-units-per-second))
+                longest)
           (true (find-if (lambda (r) (search "line 399999 of" r)) (emulator-screen e))))))))
 
 (define-test (emulator set-as-terminals-are)
@@ -113,6 +113,7 @@ and fourth values."
     (sleep 0.3)
     (tuatara.terminal-emulator::stop-emulator e)
     (false (sb-ext:process-alive-p (tuatara.terminal-emulator::emulator-process e)))
+    ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
     (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second)))))
 
 (define-test (emulator ends-its-background-jobs)
@@ -205,14 +206,14 @@ and fourth values."
                  (after nil)
                  (longest 0))
              ;; the library asked for meanwhile, as a frame does: never kept waiting long
-             (loop do (let ((start (get-internal-real-time)))
+             (loop do (let ((start (monotonic-seconds)))
                         (setf after (emulator-memory e))
-                        (setf longest (max longest (- (get-internal-real-time) start))))
+                        (setf longest (max longest (- (monotonic-seconds) start))))
                    until (or (plusp (getf after :compressed-pages)) (<= (tuatara.runtime:seconds-left deadline) 0))
                    do (sleep 0.005))
-             (true (< (/ longest internal-time-units-per-second) (* 1/10 (machine-slowdown)))
+             (true (< longest (* 1/10 (machine-slowdown)))
                    "the library was held ~,3f s"
-                   (/ longest internal-time-units-per-second))
+                   longest)
              (true (getf after :compression))
              (true (plusp (getf after :compressed-pages)))
              (true (< (getf after :resident) (getf before :resident)) "~:d octets before, ~:d after"

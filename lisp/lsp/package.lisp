@@ -9,7 +9,7 @@
   (:import-from #:tuatara.buffer #:buffer-read-only-p)
   (:import-from #:tuatara.runtime #:define-record #:reporting-errors #:handling-errors-reported
                 #:ignoring-errors-reported #:refusal #:refuse
-                #:run-hook-until-success #:define-setting #:user-count-number #:wait-on)
+                #:run-hook-until-success #:define-setting #:user-count-number #:wait-on #:publish #:published)
   (:import-from #:tuatara.defaults
                 #:add-gutter-provider #:*after-save-functions* #:*before-save-functions* #:buffer-in-mode
                 #:buffer-indent-tabs-p #:buffer-language #:buffer-tab-width #:buffer-visiting #:commands-for-mode

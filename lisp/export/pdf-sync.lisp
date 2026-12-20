@@ -116,9 +116,7 @@ another way."
 time. Complexity: O(their length)."
   (let ((n (tuatara.text:rope-octet-length a)))
     (and (= n (tuatara.text:rope-octet-length b))
-         (let ((one (make-array 4096 :element-type '(unsigned-byte 8)))
-               (two (make-array 4096 :element-type '(unsigned-byte 8))))
-           (declare (dynamic-extent one two))
+         (with-scratch-vectors ((one 4096) (two 4096))
            (loop for from from 0 below n by 4096
                  for to = (min n (+ from 4096))
                  always (progn (tuatara.text:rope-copy-into a from to one)

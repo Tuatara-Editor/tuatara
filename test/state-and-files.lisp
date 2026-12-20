@@ -1328,6 +1328,7 @@ file of text; their native names, as two values."
                 (tuatara:keep-state-journal-lines path (list "+	1") :buffer buffer))
               (let ((start (get-internal-real-time)))
                 (tuatara.defaults::settle-jobs buffer)
+                ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                 (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second)))
                 (false (tuatara.buffer:buffer-lent-p buffer)))))
       (test-journal-settle path)

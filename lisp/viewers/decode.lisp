@@ -666,11 +666,18 @@ is not the format's. A policy allows a format only with its module as well.")
 (defparameter *magick-policy-path* "/etc/tuatara/ImageMagick/policy.xml"
   "Where ImageMagick, shut in, finds the policy Tuatara gives it (MAGICK-SANDBOX).")
 
+(defparameter *magick-policy-mark* "tuatara-policy"
+  "The name of a resource limit Tuatara's policy for ImageMagick holds, one no
+program asks for: ImageMagick's list of a policy file that holds it is of
+Tuatara's (MAGICK-POLICY-CHECK). A limit, as ImageMagick 7.1.2.36 lists nothing
+else of a policy; the last of its lines, so that the others were read.")
+
 (defun magick-policy (memory &key layer)
   "The text of the policy Tuatara gives ImageMagick (MAGICK-SANDBOX), MEMORY
 the octets the program is given (NIL: no limit), its own limits for memory,
-mapped memory and disk set to that; with LAYER, for drawing a Photoshop
-layer a TIFF keeps, the readers of *MAGICK-INNER-READERS* allowed too."
+mapped memory and disk set to that, marked as Tuatara's
+\(*MAGICK-POLICY-MARK*); with LAYER, for drawing a Photoshop layer a TIFF
+keeps, the readers of *MAGICK-INNER-READERS* allowed too."
   (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <policymap>
   <policy domain=\"resource\" name=\"width\" value=\"~a\"/>
@@ -687,13 +694,15 @@ layer a TIFF keeps, the readers of *MAGICK-INNER-READERS* allowed too."
   <policy domain=\"coder\" rights=\"read\" pattern=\"{~{~a~^,~}}\"/>
   <policy domain=\"coder\" rights=\"write\" pattern=\"PAM\"/>
   <policy domain=\"coder\" rights=\"write\" pattern=\"~a\"/>
+  <policy domain=\"resource\" name=\"~a\" value=\"1\"/>
 </policymap>
 " *magick-largest-side* (and memory (max 1 (floor memory (* 1024 1024))))
           (let ((readers (append (mapcar #'cdr *image-formats*) (mapcar #'cdr *magick-readers*)
                                  (and layer *magick-inner-readers*))))
             (append readers (loop for (format . module) in *magick-format-modules*
                                   when (member format readers :test #'string=) collect module)))
-          (cdr (assoc "PAM" *magick-format-modules* :test #'string=))))
+          (cdr (assoc "PAM" *magick-format-modules* :test #'string=))
+          *magick-policy-mark*))
 
 (defparameter *magick-home-policy-path* "~/.config/ImageMagick/policy.xml"
   "Where ImageMagick reads a policy in its home directory, given Tuatara's
@@ -707,7 +716,9 @@ MAGICK_CONFIGURE_PATH, and the same policy in its home directory
 files it reads (MAGICK-POLICY-OVERLAYS). Each is a new file: one there already
 refuses the run. The policy reads only the formats of *IMAGE-FORMATS* (and
 *MAGICK-INNER-READERS* with LAYER, for drawing a Photoshop layer a TIFF keeps)
-and writes only PAM pixels. It allows no program started \(delegates), no
+and writes only PAM pixels. The copy in its home directory is read last, and
+the last rule on a format holds: a policy file read without being listed, and
+not among OVERLAYS, loosens nothing. It allows no program started \(delegates), no
 filters and no file named by @. It allows no image wider or taller than
 *MAGICK-LARGEST-SIDE*, two threads at most, and no more memory than it is
 given."
@@ -727,11 +738,11 @@ files it reads (MAGICK-POLICY-OVERLAYS), the formats it reads
 is run for anything but a picture (-list format)."
   (loop for word in (getf decoder :program) until (keywordp word) collect word))
 
-(defun magick-checked (decoder what function)
+(defun magick-checked (decoder what function &key (keep (constantly t)))
   "What FUNCTION, a function of no arguments running DECODER's program, gives,
 kept in *MAGICK-CHECKED* under WHAT, the program's path and the arguments it
 is run with, while the program's file is unchanged; NIL when the program is
-not found."
+not found. What KEEP, a function of it, is false of is not kept."
   (let* ((path (tuatara.io:sandbox-find-program (first (decoder-words-before-keywords decoder))))
          (stamp (and path (tuatara.io:path-stamp path :failure nil)))
          (key (list* what path (rest (decoder-words-before-keywords decoder))))
@@ -740,17 +751,19 @@ not found."
       (if (and known (equalp (car known) stamp))
           (cdr known)
           (let ((value (funcall function)))
-            (setf (gethash key *magick-checked*) (cons stamp value))
+            (when (funcall keep value)
+              (setf (gethash key *magick-checked*) (cons stamp value)))
             value)))))
 
 (defun magick-policy-sections (lines)
   "The policy files ImageMagick's -list policy LINES name, each (PATH . LINES)
-with the lines that follow it; [built-in] among them."
+with the lines that follow it, a run of slashes in a path made one;
+[built-in] among them."
   (let ((sections '()))
     (dolist (line lines (nreverse sections))
       (let ((line (string-trim '(#\Space #\Tab #\Return) line)))
         (if (uiop:string-prefix-p "Path: " line)
-            (push (list (subseq line 6)) sections)
+            (push (list (cl-ppcre:regex-replace-all "/+" (subseq line 6) "/")) sections)
             (when sections (push line (cdr (first sections)))))))))
 
 (defun magick-list (decoder what &rest sandbox)
@@ -778,56 +791,94 @@ cannot list them."
                             (sandbox-outcome-words outcome said
                                                    :label (first (decoder-words-before-keywords decoder))))))))
 
-(defun magick-configure-policy (decoder)
-  "The policy file in the directory DECODER's program was built to read its
-configuration from, as its -list configure says (CONFIGURE_PATH), when that
-directory is there or can be made here; NIL when it does not say, or the
-directory is neither, so that no policy can be put there for it to read."
-  (loop for line in (magick-list decoder "configure")
-        for (name value) = (tuatara.text:split-words line)
-        for directory = (and value (string-right-trim "/" value))
-        when (and (equal name "CONFIGURE_PATH") value (uiop:string-prefix-p "/" value)
-                  (or (eq :directory (tuatara.io:path-kind directory))
-                      (tuatara.io:writable-p (tuatara.io:parent-path directory))))
-          return (concatenate 'string directory "/policy.xml")))
+(defun magick-policy-places (paths)
+  "PATHS, policy files a program reads, as the files to put Tuatara's in place
+of: each where it really is, every link followed, and once; a directory left
+out, as no program reads a policy from one."
+  (remove-duplicates (loop for path in paths
+                           for place = (tuatara.io:real-path-so-far path)
+                           unless (eq :directory (tuatara.io:path-kind place)) collect place)
+                     :test #'string= :from-end t))
+
+(defun magick-configure-policies (decoder)
+  "The policy files in the directories DECODER's program was built to read its
+configuration from, as its -list configure names them: the one in its
+CONFIGURE_PATH when that directory is there or can be made here, the file there
+or not; and those that are there in the others, which the program may read
+without listing them. A directory that is neither there nor can be made gets
+none, as no policy can be put there for it to read. NIL and why not, in words,
+when the program cannot list them."
+  (multiple-value-bind (lines outcome said) (magick-list decoder "configure")
+    (if (eq outcome :done)
+        (loop for line in lines
+              for (name) = (tuatara.text:split-words line)
+              for value = (and name (string-trim " " (subseq line (+ (search name line) (length name)))))
+              for directory = (and value (uiop:string-prefix-p "/" value) (string-right-trim "/" value))
+              for policy = (and directory (concatenate 'string directory "/policy.xml"))
+              when (and policy
+                        (cond ((string= name "CONFIGURE_PATH")
+                               (or (eq :directory (tuatara.io:path-kind directory))
+                                   (tuatara.io:writable-p (tuatara.io:parent-path directory))))
+                              ((member name '("SHARE_PATH" "SHAREARCH_PATH" "DOCUMENTATION_PATH") :test #'string=)
+                               (tuatara.io:path-kind policy))))
+                collect policy)
+        (values nil (format nil "where it reads its policies could not be listed: ~a"
+                            (sandbox-outcome-words outcome said
+                                                   :label (first (decoder-words-before-keywords decoder))))))))
+
+(defun magick-policy-unlike (sections)
+  "The path of a policy file that SECTIONS, as MAGICK-POLICY-SECTIONS gives
+them, does not show to hold Tuatara's policy: one listed without
+*MAGICK-POLICY-MARK*, or one of Tuatara's own two, the first and the last the
+program reads, not listed at all; NIL when every one holds it."
+  (flet ((marked-p (section)
+           (member (format nil "name: ~a" *magick-policy-mark*) (rest section) :test #'string=)))
+    (or (first (find-if (lambda (section) (and (uiop:string-prefix-p "/" (first section)) (not (marked-p section))))
+                        sections))
+        ;; the one in its home directory, wherever that is
+        (find-if-not (lambda (path) (find (string-left-trim "~" path) sections
+                                          :key #'first
+                                          :test (lambda (end where) (uiop:string-suffix-p where end))))
+                     (list *magick-policy-path* *magick-home-policy-path*)))))
 
 (defun magick-policy-check (decoder)
   "The policy files besides Tuatara's own DECODER's program reads, as a list
 of the paths and NIL, or of NIL and why it is not to be run, in words: it
-cannot list them, or one of them, given Tuatara's policy in its place, still
-holds another. Every policy file it lists is among them but Tuatara's own at
-*MAGICK-POLICY-PATH* and those in its own scratch /tmp, which hold only what
-Tuatara writes there (MAGICK-SANDBOX), whatever they hold; so is the policy in
-the directory it was built to read its configuration from
-\(MAGICK-CONFIGURE-POLICY), there or not."
-  (let ((built (magick-configure-policy decoder)))
-    (multiple-value-bind (sections why) (magick-policy-listed decoder (and built (list built)))
-      (if why
-          (list nil why)
-          (let ((overlays (remove-duplicates
-                           (append (and built (list built))
-                                   (loop for (where) in sections
-                                         when (and (uiop:string-prefix-p "/" where)
-                                                   (string/= where *magick-policy-path*)
-                                                   (not (uiop:string-prefix-p "/tmp/" where)))
-                                           collect where))
-                           :test #'string=)))
-            (multiple-value-bind (again why) (magick-policy-listed decoder overlays)
-              (let ((other (find-if (lambda (section)
-                                      (and (uiop:string-prefix-p "/" (first section))
-                                           (not (member "pattern: PAM" (rest section) :test #'string=))))
-                                    again)))
-                (cond (why (list nil why))
-                      (other (list nil (format nil "it reads a policy that cannot be replaced (~a)" (first other))))
-                      (t (list overlays nil))))))))))
+cannot list them, or its list, Tuatara's policy given in the place of each,
+does not show that they all hold it (MAGICK-POLICY-UNLIKE). Every policy file
+it lists is among them but Tuatara's own at *MAGICK-POLICY-PATH* and those in
+its own scratch /tmp, which hold only what Tuatara writes there
+\(MAGICK-SANDBOX), whatever they hold; so are those in the directories it was
+built to read its configuration from (MAGICK-CONFIGURE-POLICIES)."
+  (flet ((refused (why) (return-from magick-policy-check (list nil why)))
+         (listed (overlays)
+           (multiple-value-bind (sections why) (magick-policy-listed decoder overlays)
+             (when why (return-from magick-policy-check (list nil why)))
+             sections)))
+    (multiple-value-bind (built why) (magick-configure-policies decoder)
+      (when why (refused why))
+      (let* ((places (magick-policy-places built))
+             (others (loop for (where) in (listed places)
+                           when (and (uiop:string-prefix-p "/" where)
+                                     (string/= where *magick-policy-path*)
+                                     (not (uiop:string-prefix-p "/tmp/" where)))
+                             collect where))
+             (overlays (magick-policy-places (append places others)))
+             (unlike (magick-policy-unlike (listed overlays))))
+        (when unlike
+          (refused (format nil "not run, as it does not confirm that it keeps to Tuatara's safety rules ~
+                                (its list of ~a lacks them)" unlike)))
+        (list overlays nil)))))
 
 (defun magick-policy-overlays (decoder)
   "The policy files besides Tuatara's own that DECODER's program, shut in,
 reads (its -list policy), each given Tuatara's policy in its place
 \(MAGICK-SANDBOX) and checked to hold it then (MAGICK-POLICY-CHECK), as two
 values: the paths, and NIL or why the program is not to be run, in words.
-Found once for each program file (MAGICK-CHECKED)."
-  (let ((found (magick-checked decoder :policy (lambda () (magick-policy-check decoder)))))
+Found once for each program file (MAGICK-CHECKED); a refusal is not kept, as
+what brought it may pass."
+  (let ((found (magick-checked decoder :policy (lambda () (magick-policy-check decoder))
+                               :keep (lambda (found) (null (second found))))))
     (values (first found) (second found))))
 
 (defparameter *image-formats*
@@ -879,16 +930,40 @@ when the sandbox cannot run it."
         (loop for (kind) in *image-formats*
               unless (member (decoder-format decoder kind) listed :test #'string-equal) collect kind)))))
 
+(defparameter *test-picture*
+  (make-array 69 :element-type '(unsigned-byte 8)
+              :initial-contents
+              '(137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 0 0 0 1 0 0 0 1 8 2 0 0 0 144 119 83 222 0
+                         0 0 12 73 68 65 84 120 218 99 208 9 105 1 0 1 180 1 5 114 122 106 175 0 0 0 0 73 69 78
+                         68 174 66 96 130))
+  "A PNG picture of one pixel, its colour #2c5484: M-x check-health has it
+drawn, to see that pictures are (TEST-PICTURE-WORDS).")
+
+(defun picture-not-shown-words (notes)
+  "Why a picture is not shown, from NOTES as DECODE-IMAGE gives them: the
+reason alone, in words, or NIL when they give none."
+  (loop with mark = ", not shown: "
+        for (words) in notes
+        when (uiop:string-prefix-p mark words) return (subseq words (length mark))))
+
+(defun test-picture-words ()
+  "What came of having *TEST-PICTURE* drawn as any picture is, in words: that
+it was, or why not. Waits for the program."
+  (multiple-value-bind (image notes) (decode-picture *test-picture* :png 1 1)
+    (if image
+        "a test picture was drawn"
+        (format nil "a test picture was not drawn: ~a" (or (picture-not-shown-words notes) "stopped")))))
+
 (defun image-decoder-words ()
   "What turns images into pixels here, as M-x check-health says it, with the
 kinds of picture it has no reader for (IMAGE-READERS-MISSING) and the
-library each needs; and, for a program with no policy of its own
+library each needs, and whether it draws one (TEST-PICTURE-WORDS); and, for a program with no policy of its own
 \(GraphicsMagick), that it reads every format it knows, held only to a size."
   (let ((decoder (find-image-decoder)))
     (if decoder
         (format nil
                 "pictures by ~a (~a~:[, no policy of formats: it reads every format it knows~;~])~
-                 ~@[, without readers for ~{~a~^, ~}~]"
+                 ~@[, without readers for ~{~a~^, ~}~]; ~a"
                 (first (getf decoder :program))
                 (getf decoder :name)
                 (not (member :limits (getf decoder :program)))
@@ -897,7 +972,8 @@ library each needs; and, for a program with no policy of its own
                                   "~a~@[ (~a)~]"
                                   (cdr (assoc kind *image-formats*))
                                   (second (assoc kind *image-format-libraries*))))
-                        (image-readers-missing decoder)))
+                        (image-readers-missing decoder))
+                (test-picture-words))
         (format nil "pictures by none of ~{~a~^, ~}: ~a, or ~{~a~^ or ~}"
                 (mapcar (lambda (d) (first (getf d :program))) *image-decoders*)
                 (outside-program-install-words :pictures)

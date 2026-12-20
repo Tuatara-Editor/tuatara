@@ -755,10 +755,10 @@ struct S {
           (true (< (- (bytes-consed) before) (* 4 1024 1024)))))))
   (with-test-buffer (b "*latex-verbatims*"
                        :text (with-output-to-string (s) (dotimes (i 8000) (format s "\\begin{verbatim}~%"))))
-    (let ((start (get-internal-real-time)))
+    (let ((start (monotonic-seconds)))
       (is equal '("verbatim" 0)
           (multiple-value-list (tuatara.defaults::latex-open-environment b (tuatara.buffer:buffer-size b))))
-      (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 1)))))
+      (true (< (- (monotonic-seconds) start) 1)))))
 
 (define-test (lists latex-verbatim-kept-across-changes)
   ;; the verbatim text kept follows the changes made before point: a \begin{verbatim} put in, then taken out

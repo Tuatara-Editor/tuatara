@@ -242,9 +242,9 @@
            (is = (1+ (* 256 1024))
                (found 0 (format nil "here: the text after it, and more of it~a" (make-string 50 :initial-element #\z))))
            ;; a context of a's and a b over a's: found at once, not after a search of minutes
-           (let ((start (get-internal-real-time)))
+           (let ((start (monotonic-seconds)))
              (found 7 (concatenate 'string (make-string 2000 :initial-element #\a) "b"))
-             (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second)))))
+             (true (< (- (monotonic-seconds) start) 2))))
       (tuatara.buffer:kill-buffer b))))
 
 (define-test (bookmarks gone-said-so)

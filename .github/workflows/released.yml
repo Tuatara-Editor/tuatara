@@ -1,0 +1,42 @@
+# Installs the newest release's packages in Fedora, Ubuntu and Arch as they are
+# today and runs Tuatara there, once a week (tools/distro-packages.sh
+# --released): a program of the system's that changed since the release, such
+# as an ImageMagick Tuatara can no longer use, is found here first. Nothing is
+# built or published; a run that fails is told by GitHub's own mail. Run by
+# hand too (Actions, Released packages, Run workflow).
+name: Released packages
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: released
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Install and run the newest release
+    # a fork has no need of it on a schedule
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'Tuatara-Editor/tuatara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # bwrap in the containers needs user namespaces, which Ubuntu 24.04 gives
+      # only by an AppArmor profile; this machine is thrown away after the run
+      - name: User namespaces for the containers
+        run: echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+
+      - name: The packages, installed and run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tools/distro-packages.sh --released

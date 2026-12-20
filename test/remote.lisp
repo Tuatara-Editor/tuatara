@@ -419,6 +419,7 @@ its number, size, channels, pixels and place: lists EQUAL compares."
     (multiple-value-bind (remote client) (connect-remote local :run nil)
       (let ((began (get-internal-real-time)))
         (is eql nil (tuatara.frontend:frontend-clipboard remote))
+        ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
         (true (< (tuatara.runtime:seconds-since began) 1)))
       (tuatara.frontend::close-remote-client client)
       (tuatara.frontend:frontend-stop remote))))
@@ -443,7 +444,7 @@ box) and a WIDTH by HEIGHT fake screen."
                                      collect (format nil "~d.~d ~a" n row
                                                      (make-string 180 :initial-element
                                                                       (code-char (+ 945 (mod (+ n row) 20))))))))
-           (began (get-internal-real-time)) (most-unsent 0))
+           (began (monotonic-seconds)) (most-unsent 0))
       (dolist (frame rows)
         (tuatara.frontend:frontend-begin-frame remote)
         (loop for text in frame for row from 0
@@ -452,7 +453,7 @@ box) and a WIDTH by HEIGHT fake screen."
         (tuatara.frontend:frontend-end-frame remote)
         (setf most-unsent (max most-unsent (tuatara.frontend::outbox-fill (tuatara.frontend::remote-unsent remote)))))
       ;; never held up: 300 frames of 50 rows each sent whole, the socket full after a few
-      (true (< (tuatara.runtime:seconds-since began) 5))
+      (true (< (- (monotonic-seconds) began) 5))
       (true (< most-unsent (+ tuatara.frontend::+most-unsent+ 100000)))
       (let* ((inbox (tuatara.frontend::make-inbox theirs :client
                                                   :deadline (tuatara.runtime:deadline-in 10)))
@@ -686,9 +687,9 @@ anywhere: every copy of it passed was closed. IN is closed after."
     (raw-peer theirs)
     (let ((remote (tuatara.frontend:make-remote-frontend mine)))
       (is eq nil (tuatara.frontend::ask-client remote :clipboard nil 1/5))
-      (let ((start (get-internal-real-time)))
+      (let ((start (monotonic-seconds)))
         (is eq nil (tuatara.frontend::ask-client remote :clipboard nil 1/5))
-        (true (< (- (get-internal-real-time) start) (/ internal-time-units-per-second 20))))
+        (true (< (- (monotonic-seconds) start) 1/20)))
       (tuatara.frontend:frontend-stop remote)
       (sb-posix:close theirs))))
 

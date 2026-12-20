@@ -410,7 +410,7 @@ Returns JOB."
                                                     :start-only limit)
                      (serious-condition (e) (setf (rimu-preview-job-reason job) (princ-to-string e))))
                 ;; however it ends, the preview is over and shown
-                (setf (rimu-preview-job-done job) t)
+                (publish (rimu-preview-job-done job) t)
                 (wake-editor editor))))
            :name "tuatara rimu preview"))
     job))
@@ -472,20 +472,36 @@ name has when that is not one of the kind's."
         (setf (tuatara.display:buffer-header-line buffer) (static-header-line text spans)
               (tuatara.buffer:buffer-local buffer :header-line-over-hex) t)))))
 
+(defun rimu-picture-not-shown-note (state job name)
+  "A buffer for the preview STATE saying why the image NAME that JOB read is
+not shown and how to see its octets; NIL when JOB gives no reason, or the
+list shows files as text (\\<rimu-mode>\\[rimu-toggle-picture])."
+  (let ((why (and (null (rimu-preview-job-text job))
+                  (null (rimu-preview-job-image job))
+                  (assoc (second (rimu-preview-job-kind job)) *image-formats*)
+                  (picture-not-shown-words (rimu-preview-job-notes job))))
+        (list (tuatara.display:window-buffer (rimu-preview-list-window state))))
+    (when (and why (not (tuatara.buffer:buffer-local list 'rimu-preview-text)))
+      (side-preview-note name (format nil "The picture is not shown.~%~%Why: ~a~%~%~
+                                           Opened, the file shows its octets. M-x check-health says what draws ~
+                                           pictures here." why)))))
+
 (defun rimu-preview-take-in (state job)
   "Show in the preview STATE the start of the file JOB read, unless point has
 moved on to another entry meanwhile. A PDF shows its first page and its text,
 an image its picture and its octets, the picture shown where the frontend
 shows pictures and the list has not been switched to text
-\(\\<rimu-mode>\\[rimu-toggle-picture]). A binary file, one with a null (NUL)
+\(\\<rimu-mode>\\[rimu-toggle-picture]), or why there is none. A binary file, one with a null (NUL)
 octet in its first 64 KB, shows in the hex view. A text file shows with the
 major mode its name calls for, and an Office document's text as an Org note,
 unless it would be visited safely or the list is opened safely."
   (let ((entry (rimu-preview-job-entry job)))
     (when (eq entry (car (rimu-preview-wanted state)))
       (let ((name (escape-controls (tuatara.io:listed-name entry))))
-        (if (rimu-preview-job-reason job)
-            (rimu-preview-show state (side-preview-note name (rimu-preview-job-reason job)) t entry)
+        (alexandria:if-let ((note (if (rimu-preview-job-reason job)
+                                      (side-preview-note name (rimu-preview-job-reason job))
+                                      (rimu-picture-not-shown-note state job name))))
+            (rimu-preview-show state note t entry)
             (let* ((text (rimu-preview-job-text job))
                    (octets (rimu-preview-job-octets job))
                    (cut (and (null text) (< (length octets) (rimu-preview-job-size job))))
@@ -551,7 +567,7 @@ refused for want of room and the list's is the size it was (SIDE-PREVIEW-ROOM-P)
                         (not (eq (rimu-preview-job-entry job) (car (rimu-preview-wanted state)))))
                (rimu-preview-drop-job state)
                (setf job nil))
-             (when (and job (rimu-preview-job-done job))
+             (when (and job (published (rimu-preview-job-done job)))
                (setf (rimu-preview-job state) nil)
                (rimu-preview-take-in state job)
                (setf job nil))

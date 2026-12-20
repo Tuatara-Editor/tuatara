@@ -295,7 +295,8 @@ is put back, and said (PUT-BACK-MISFIT-SETTINGS)."
 
 (defun load-user-config ()
   "Load the init file if it exists, in the TUATARA-USER package, form by form
-\(READ-INIT-FILE), the packages it loads said with their times
+\(READ-INIT-FILE), how long that took said in *Messages*
+\(READ-INIT-FILE-TIMED), then the packages it loads with their times
 \(CALL-WITH-START-PACKAGES); an error in it is said and the rest is read, a
 setting given a value it does not take among them (READ-INIT-FILE); a
 setting set by its old name is carried over (LEND-RENAMED-SETTINGS). The
@@ -312,10 +313,18 @@ and said."
           (setf *init-file-outcome* :read
                 *init-file-stop* nil)
           (let ((lent (lend-renamed-settings)))
-            (tuatara.packages:call-with-start-packages (lambda () (read-init-file file)))
+            (tuatara.packages:call-with-start-packages (lambda () (read-init-file-timed file)))
             (carry-renamed-settings lent))
           (eq *init-file-outcome* :read))
         (progn (setf *init-file-outcome* :none) nil))))
+
+(defun read-init-file-timed (file)
+  "Read the init file FILE (READ-INIT-FILE), then say in *Messages* alone how
+long it took, the packages loaded meanwhile included, so that an error in it
+stays on the echo row."
+  (let ((start (get-internal-real-time)))
+    (read-init-file file)
+    (log-message (format nil "Read ~a in ~,1f ms" (abbreviated-path file) (tuatara.runtime:milliseconds-since start)))))
 
 (defun next-form-start (text at)
   "Where the next form of TEXT, Lisp, begins at or after AT: past spaces,

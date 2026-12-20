@@ -391,6 +391,7 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
                                 (format nil "#!/bin/sh~%trap '' TERM~%echo started~%sleep 60~%")))
           (began (get-internal-real-time)))
       (multiple-value-bind (code output complained) (tuatara.defaults::run-bounded program '() :seconds 1)
+        ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
         (true (< (tuatara.runtime:seconds-since began) 5) "returned once its time was up")
         (false code "no exit code for a program ended")
         (is string= (format nil "started~%") output)

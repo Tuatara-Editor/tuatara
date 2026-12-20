@@ -98,6 +98,7 @@
           :finished)
       (false value)
       (is eq t reason))
+    ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
     (true (< (- (get-internal-real-time) start) (* internal-time-units-per-second (machine-slowdown)))))
   ;; work given seconds is cut short as slow when one call runs longer
   (multiple-value-bind (value reason)
@@ -241,13 +242,13 @@ asleep), as Linux counts it."
                                                    (when (zerop i) (tuatara.runtime:stop-work cancel))
                                                    i)))
                                  'simple-vector))
-                  (start (get-internal-real-time)))
+                  (start (monotonic-seconds)))
              (multiple-value-bind (results stopped)
                  (tuatara.runtime:stoppable-work (cancel) (tuatara.runtime:run-tasks tasks))
                (false results)
                (true stopped))
              (true (< (car ran) n))
-             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+             (- (monotonic-seconds) start))))
     (seconds 1000)
     (let ((many (seconds 80000)))
       (true (< many (* 80000 1/1000000)) "80,000 tasks ~,4f s" many))))

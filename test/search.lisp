@@ -397,16 +397,16 @@ newlines and some multibyte characters."
          (rope (tuatara.text:string->rope (with-output-to-string (o) (dotimes (i 40000) (write-line line o))))))
     (flet ((fastest (pattern)
              (loop repeat 3
-                   minimize (let ((start (get-internal-real-time)))
+                   minimize (let ((start (monotonic-seconds)))
                               (tuatara.syntax:regex-search-all rope pattern)
-                              (- (get-internal-real-time) start)))))
+                              (- (monotonic-seconds) start)))))
       (let ((text (fastest "zqzq")))
         (dolist (pattern '("[[:md5:]]" "[[:uuid:]]" "[[:macaddress:]]" "[0-9]{4}-[0-9]{2}-[0-9]{2}" "[[:date:]]"
                            "[[:creditcard:]]" "[[:iban:]]" "[[:bitcoin:]]"))
           (let ((time (fastest pattern)))
-            (true (<= time (max (* 4 text) (* 30 (/ internal-time-units-per-second 1000))))
+            (true (<= time (max (* 4 text) (* 30 1/1000)))
                   "~a over 4 MB took ~,1f ms, text ~,1f ms" pattern
-                  (/ (* 1000 time) internal-time-units-per-second) (/ (* 1000 text) internal-time-units-per-second))))))))
+                  (* 1000 time) (* 1000 text))))))))
 
 (define-test (search regex-compiled-once)
   ;; a pattern compiled again the same way is the scanner made before: nothing is built anew
@@ -500,17 +500,17 @@ newlines and some multibyte characters."
     (flet ((fastest (pattern)
              (let ((scanner (tuatara.syntax:compile-regex pattern)))
                (loop repeat 3
-                     minimize (let ((start (get-internal-real-time)))
+                     minimize (let ((start (monotonic-seconds)))
                                 (tuatara.syntax:map-regex-matches (lambda (s e m g) (declare (ignore s e m g)) nil)
                                                                   rope scanner 0 (tuatara.text:rope-octet-length rope)
                                                                   :texts nil)
-                                (- (get-internal-real-time) start))))))
+                                (- (monotonic-seconds) start))))))
       (let ((begun (fastest "kea error the")))
         (dolist (pattern '("\\d+ kea error" "[Ee]rror the"))
           (let ((time (fastest pattern)))
-            (true (<= time (max (* 3 begun) (* 10 (/ internal-time-units-per-second 1000))))
+            (true (<= time (max (* 3 begun) (* 10 1/1000)))
                   "~a took ~,1f ms, kea error the ~,1f ms" pattern
-                  (/ (* 1000 time) internal-time-units-per-second) (/ (* 1000 begun) internal-time-units-per-second))))))))
+                  (* 1000 time) (* 1000 begun))))))))
 
 (define-test (search searches-read-into-kept-blocks)
   ;; a search, and a walk over a line's columns, read the text into blocks kept for that,

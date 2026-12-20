@@ -425,6 +425,7 @@ terminal sent it, each character at once, then nothing."
                             (lambda (f) (tuatara.frontend.fake::fake-events f)))
                       (let ((start (get-internal-real-time)))
                         (setf answer (multiple-value-list (tuatara.command:wait-for-clipboard-text kept))
+                              ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                               seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
                     "C-g"))
     (is equal '(nil t) answer)

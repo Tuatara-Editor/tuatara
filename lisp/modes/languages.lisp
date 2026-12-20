@@ -408,6 +408,8 @@ rules of KIND compiled, and kept."
             (unless (or (and (null query) (not failed)
                              (or (tuatara.syntax:grammar-pending-p (language-grammar language)) (and grammar source)))
                         (and (not failed) (rules-backing-off-p language)))
+              ;; as PUBLISH does: frames read the rules kept without a lock, so they are written out whole first
+              (sb-thread:barrier (:write))
               (funcall (fdefinition (list 'setf kept)) (or query :failed) language))
             query)))))
 

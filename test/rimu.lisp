@@ -1109,6 +1109,7 @@ program writing as it goes makes them: each entry's sizes after its data."
         (tuatara.frontend.fake:fake-queue-event f #'check))
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
       (true started)
+      ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
       (true (< (- (get-internal-real-time) start) (* 15 internal-time-units-per-second)))
       (true (loop repeat 100 thereis (zerop (processes-running mark)) do (sleep 0.05))))
     (delete-file (merge-pathnames "slow.pdf" dir))))
@@ -1329,11 +1330,16 @@ program writing as it goes makes them: each entry's sizes after its data."
     (let ((f (rimu-session dir "g f t i n y . p n g RET" :preview t :width 160)))
       (true (tuatara.frontend.fake:fake-frame-showing f "00000000  89 50 4e 47"))
       (false (tuatara.frontend.fake:fake-frame-showing f "(preview, image)")))
-    ;; no program for pictures: the octets, and why
+    ;; no program for pictures: why, in place of the octets
     (let ((tuatara.defaults::*image-decoders* '((:name "NoMagick" :program ("no-such-magick" :input :size "PAM:-")))))
       (let ((f (rimu-session dir "g f t i n y . p n g RET" :preview t :width 280 :cell-pixels '(10 20))))
-        (true (tuatara.frontend.fake:fake-frame-showing f "not shown: no program for pictures (install NoMagick: no-such-magick)"))
-        (true (tuatara.frontend.fake:fake-frame-showing f "00000000  89 50 4e 47"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "The picture is not shown."))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Why: no program for pictures (install NoMagick: no-such-magick)"))
+        (false (tuatara.frontend.fake:fake-frame-showing f "00000000  89 50 4e 47"))
+        (false (tuatara.frontend.fake:fake-images f)))
+      ;; beside a narrow list the whole reason is there, its line wrapped
+      (let ((f (rimu-session dir "g f t i n y . p n g RET" :preview t :width 100 :cell-pixels '(10 20))))
+        (true (tuatara.frontend.fake:fake-frame-showing f "no-such-magick)"))
         (false (tuatara.frontend.fake:fake-images f))))
     (delete-file (merge-pathnames "tiny.png" dir))))
 
@@ -2779,11 +2785,11 @@ holds it, a (STRING . FACE), or NIL."
                                                                          (declare (ignore function buffer))
                                                                          t))
              (unwind-protect
-                  (let ((start (get-internal-real-time)))
+                  (let ((start (monotonic-seconds)))
                     (multiple-value-bind (marked here) (tuatara.defaults::rimu-paths-marked-apart #\M)
                       (is = count (length marked))
                       (false here))
-                    (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+                    (- (monotonic-seconds) start))
                (sb-int:unencapsulate 'tuatara.defaults::rimu-list-p 'every)
                (sb-int:unencapsulate 'tuatara.defaults::rimu-chosen-paths 'given)))))
     (true (< (seconds 20000) (* 1/2 (machine-slowdown))))))

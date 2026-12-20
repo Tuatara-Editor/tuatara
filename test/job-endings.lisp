@@ -129,6 +129,7 @@
                                            :buffer (tuatara.buffer:find-buffer "*scratch*"))
              (is eq nil result)
              ;; well before the save would have ended
+             ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
              (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
              (true (tuatara.frontend.fake:fake-frame-showing f "Waiting for *scratch* to be saved"))))
       (ignore-errors (sb-thread:terminate-thread thread)))))

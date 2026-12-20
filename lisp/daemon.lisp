@@ -524,9 +524,10 @@ for: what is greeted wakes the editor."
 It may ask to open its files (standard input among them), each where its +LINE
 asks, the first shown. It may ask to compare or merge files. Asking for none,
 it takes up the group of the client that ended last, with its layouts, when
-the session is kept (TAKE-UP-ENDED-GROUP). It may also ask to open the frames
-asked for, or to stop the editor. A file that cannot be opened is said, as
-when the editor starts with it."
+the session is kept (TAKE-UP-ENDED-GROUP). Before its files are opened it is
+given the scratch buffers it lacks (MAKE-CLIENT-SCRATCHES). It may also ask to
+open the frames asked for, or to stop the editor. A file that cannot be opened
+is said, as when the editor starts with it."
   (let* ((merge (tuatara.frontend:request-merge request))
          (entries (if merge
                       (list (fourth merge))
@@ -543,6 +544,10 @@ when the editor starts with it."
     (setf input (take-standard-input request))
     (when input
       (setf entries (append entries (list (list :standard-input input)))))
+    (unless (or entries input (tuatara.frontend:request-diff request))
+      (take-up-ended-group editor client))
+    ;; after a group taken up, so that its scratch buffers serve
+    (make-client-scratches client)
     (let ((buffers (visit-startup-files entries)))
       (setf (client-startup-buffers client) buffers)
       (dolist (buffer buffers) (join-client buffer client))
@@ -554,8 +559,6 @@ when the editor starts with it."
         (compare-paths (first diff) (second diff))
         (only-window (current-window))))
     (when merge (merge-files-into (first merge) (second merge) (third merge) (fourth merge)))
-    (unless (or entries input (tuatara.frontend:request-diff request))
-      (take-up-ended-group editor client))
     (let ((frames (tuatara.frontend:request-frames request)))
       (when (> frames 1) (open-start-frames editor frames)))))
 

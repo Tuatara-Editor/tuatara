@@ -254,7 +254,7 @@ entries match not looked for yet: quick, on whichever thread asks."
   "Put RULES in force, then begin a new generation, every answer kept
 elsewhere looked at again, and wake a thread keeping other rules to end. A
 reader that finds the new generation finds RULES in force too."
-  (setf *evidence-rules* rules)
+  (publish *evidence-rules* rules)
   (next-evidence-generation)
   (wake-evidence-keeper))
 
@@ -264,7 +264,7 @@ one of them was not before."
   (sb-thread:with-recursive-lock (*evidence-lock*)
     (let ((new (set-difference targets (evidence-entry-targets entry) :test #'string-equal)))
       (when new
-        (setf (evidence-entry-targets entry) (append new (evidence-entry-targets entry)))
+        (publish (evidence-entry-targets entry) (append new (evidence-entry-targets entry)))
         t))))
 
 (defun link-evidence-rules (rules)

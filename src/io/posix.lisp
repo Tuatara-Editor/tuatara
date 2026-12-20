@@ -240,9 +240,9 @@ left."
 text: UTF-8, a raw byte's character as the octet it stands for (as names are
 given to the system), a null (NUL) after it, a string holding one refused
 \(REFUSE-NULL-IN-NAME); LENGTH, when given a name, is bound to the octets
-before the NUL. They are written on the stack, or for a
-long string into octets kept for reuse (TUATARA.TEXT:WITH-OCTET-BLOCK), so no
-garbage is made for them; BODY must not keep SAP."
+before the NUL. They are written into a scratch vector (WITH-SCRATCH-VECTORS),
+or for a long string into octets kept for reuse (TUATARA.TEXT:WITH-OCTET-BLOCK),
+so no garbage is made for them; BODY must not keep SAP."
   (let ((s (gensym "STRING")) (from (gensym "START")) (to (gensym "END")) (room (gensym "ROOM"))
         (block (gensym "BLOCK")) (used (gensym "LENGTH")) (call (gensym "CALL")))
     `(let* ((,s ,string) (,from ,start) (,to (or ,end (length ,s)))
@@ -257,8 +257,7 @@ garbage is made for them; BODY must not keep SAP."
                       ,@body)))))
          (declare (dynamic-extent #',call))
          (if (<= ,room 4096)
-             (let ((,block (make-array ,room :element-type '(unsigned-byte 8))))
-               (declare (dynamic-extent ,block))
+             (with-scratch-vectors ((,block ,room))
                (,call ,block))
              (tuatara.text:with-octet-block (,block ,room) (,call ,block)))))))
 
@@ -1278,8 +1277,7 @@ both closed in programs the editor starts."
 (defun wake (pipe)
   "Wake the thread waiting on PIPE (MAKE-WAKE-PIPE). Any thread may call it;
 a pipe already full is awake enough. Nothing is made on the heap."
-  (let ((octet (make-array 1 :element-type '(unsigned-byte 8) :initial-element 1)))
-    (declare (dynamic-extent octet))
+  (with-scratch-vectors ((octet 1 :initial-element 1))
     (with-octets-sap (sap octet)
       (%write (cdr pipe) sap 1)))
   nil)
@@ -1287,8 +1285,7 @@ a pipe already full is awake enough. Nothing is made on the heap."
 (defun drain-wake-pipe (pipe)
   "Empty PIPE (MAKE-WAKE-PIPE) of the wakes written to it. Nothing is made on
 the heap."
-  (let ((octets (make-array 64 :element-type '(unsigned-byte 8))))
-    (declare (dynamic-extent octets))
+  (with-scratch-vectors ((octets 64))
     (with-octets-sap (sap octets)
       (loop while (plusp (%read (car pipe) sap 64)))))
   nil)
@@ -1742,8 +1739,7 @@ unmapped, even after a crash.")
   "A name no one can guess: 64 random bits from the system written in base 36,
 at most 13 letters and digits. Never an error: where the system will not give
 them at once, they are drawn as a new random state draws them."
-  (let ((octets (make-array 8 :element-type '(unsigned-byte 8))))
-    (declare (dynamic-extent octets))
+  (with-scratch-vectors ((octets 8))
     (format nil "~36r" (if (with-octets-sap (sap octets) (= 8 (%getrandom sap 8 0)))
                            (octets-integer octets 0 8)
                            (random (expt 2 64) (make-random-state t))))))

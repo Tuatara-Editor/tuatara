@@ -1068,7 +1068,7 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
                (is = 1 (length files))
                (is = blocks (tuatara.defaults::code-file-blocks (first files))))
              (loop repeat 3
-                   minimize (let ((start (get-internal-run-time)))
+                   minimize (let ((start (progn (measures :time) (get-internal-run-time))))
                               (tuatara.defaults::org-code-files tree nil)
                               (/ (- (get-internal-run-time) start) internal-time-units-per-second))))))
     (let ((small (seconds 2000))

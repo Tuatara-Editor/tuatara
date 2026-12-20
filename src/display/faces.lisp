@@ -87,7 +87,8 @@ when a face has changed since it was last asked for, or CONTEXT (anything
 else the values in it depend on, such as the desktop's colours) is not EQUAL
 to that time's; a second value is true when it was emptied."
   (let ((entries (face-cache-entries cache))
-        (generation *face-generation*))
+        ;; the window's thread: the faces' slots as they were when the generation moved
+        (generation (published *face-generation*)))
     (if (and (= (face-cache-generation cache) generation)
              (equal (face-cache-context cache) context))
         (values entries nil)
@@ -132,7 +133,7 @@ not given are left as they are. For themes and init files:
     (when height-p (setf (face-height face) (face-height-from height)))
     (when inherit-p (setf (face-inherit face) inherit))
     (unless *adding-face*
-      (incf *face-generation*))
+      (publish *face-generation* (1+ *face-generation*)))
     face))
 
 (defun add-face (name &rest attributes)
@@ -249,7 +250,7 @@ current theme's settings for it, so redefining a face keeps the theme."
       (when theme
         (dolist (spec (theme-specs theme name))
           (apply #'set-face-attributes name (cdr spec)))))
-    (incf *face-generation*)
+    (publish *face-generation* (1+ *face-generation*))
     face))
 
 (defmacro define-face (name doc &rest attributes)
@@ -372,7 +373,7 @@ out the theme. Returns the theme's name."
     (setf *current-theme* (and theme (theme-name theme)))
     (tuatara.runtime:run-hook *theme-applied-functions*)
     (incf *theme-generation*)
-    (incf *face-generation*)
+    (publish *face-generation* (1+ *face-generation*))
     *current-theme*))
 
 (defun walk-inherited (name function)

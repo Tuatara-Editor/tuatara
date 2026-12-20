@@ -606,9 +606,9 @@ second when that row does not go on from it."
            (let ((doc (format nil "First sentence with \\[find-file].~%~%~a"
                               (apply #'concatenate 'string
                                      (loop repeat size collect "More words, and the key \\[save-buffer] again. ")))))
-             (let ((start (get-internal-real-time)))
+             (let ((start (monotonic-seconds)))
                (dotimes (i 5) (tuatara.defaults::documentation-field doc 1/2))
-               (/ (- (get-internal-real-time) start) internal-time-units-per-second 1.0)))))
+               (- (monotonic-seconds) start)))))
     (let ((small (seconds 200)) (large (seconds 20000)))
       (true (< large (+ 0.005 (* 10 small))) "~,4f s for 20000 repeats, ~,4f s for 200" large small))))
 

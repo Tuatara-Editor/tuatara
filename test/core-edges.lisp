@@ -274,11 +274,10 @@ once set, is there (many ARM processors have none)."
     (is equalp skewed (tuatara.io:inflate (tuatara.io:deflate skewed)))
     (is equalp text (tuatara.io:inflate packed :size n))
     (let ((fastest (loop repeat 3
-                         minimize (let ((start (get-internal-real-time)))
+                         minimize (let ((start (monotonic-seconds)))
                                     (tuatara.io:inflate packed :size n)
-                                    (- (get-internal-real-time) start)))))
-      (true (< (/ fastest internal-time-units-per-second) 0.15) "~,3f s for 4 MB"
-            (/ fastest internal-time-units-per-second)))))
+                                    (- (monotonic-seconds) start)))))
+      (true (< fastest 0.15) "~,3f s for 4 MB" fastest))))
 
 (define-test (core-edges old-bmp-header-read)
   ;; a BMP with the 12-octet header holds its width and height in two octets each
@@ -707,10 +706,10 @@ three runs of CALLS calls."
     (is equal '("/data/d42/f4242") (loop for item in items
                                          when (tuatara.io::watch-item-due item)
                                            collect (tuatara.io::watch-item-path item)))
-    (let ((start (get-internal-real-time)))
+    (let ((start (monotonic-seconds)))
       (loop repeat 1000 do (tuatara.io::note-watch-event items places event wds (make-hash-table :test 'equal) 1000))
-      (true (< (tuatara.runtime:seconds-since start) (* 1/10 (machine-slowdown)))
-            "1000 events in ~,3f s" (tuatara.runtime:seconds-since start)))))
+      (true (< (- (monotonic-seconds) start) (* 1/10 (machine-slowdown)))
+            "1000 events in ~,3f s" (- (monotonic-seconds) start)))))
 
 (define-test (core-edges edit-told-to-tree-waits-briefly)
   ;; the editor tells a tree of each edit as it types: a helper that does not answer is ended soon
@@ -728,6 +727,7 @@ three runs of CALLS calls."
                                                                                        '(0 . 1))))))
                              ;; late once, as under load: the helper goes on
                              (true (tuatara.syntax:helper-alive helper))))
+    ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
     (true (< (tuatara.runtime:seconds-since began) 1) "~,2f s" (tuatara.runtime:seconds-since began))))
 
 (define-test (core-edges step-through-tree-late-once-goes-on)
@@ -780,7 +780,7 @@ three runs of CALLS calls."
     (unwind-protect
          (flet ((seconds (function)
                   (loop repeat 3
-                        minimize (let ((start (get-internal-run-time)))
+                        minimize (let ((start (progn (measures :time) (get-internal-run-time))))
                                    (loop repeat 2000000 do (funcall function b))
                                    (- (get-internal-run-time) start)))))
            (setf (tuatara.buffer:buffer-local b :line-ending) :crlf)
@@ -820,6 +820,127 @@ three runs of CALLS calls."
   ;; a kept buffer taken and given back, as each read of text does, makes nothing once it is kept
   (let ((spares (tuatara.runtime:make-spares (lambda () (make-array 16 :element-type '(unsigned-byte 8))))))
     (is = 0 (octets-per-call (lambda () (tuatara.runtime:with-spare (block spares) (aref block 0)))))))
+
+(defun lending (form)
+  "FORM, a lambda expression, compiled with WITH-SCRATCH-VECTORS lending each
+vector from the thread's kept ones, as where vectors of octets cannot stand on
+the stack, whatever this machine does."
+  (let ((tuatara.runtime::*scratch-on-stack* nil))
+    (compile nil form)))
+
+(define-test (core-edges scratch-vectors-lent-of-the-length-and-type-asked)
+  ;; each vector lent has exactly the length and element type asked for, as one made on the stack has
+  (dolist (on-stack '(t nil))
+    (let ((tuatara.runtime::*scratch-on-stack* on-stack))
+      (let ((types (funcall (compile nil '(lambda (n)
+                                           (tuatara.runtime:with-scratch-vectors
+                                               ((octets n) (text 5 :element-type character)
+                                                (bits (1+ n) :element-type bit :initial-element 1)
+                                                (small 4 :element-type (unsigned-byte 3) :initial-element 0))
+                                             (list (type-of octets) (type-of text) (type-of bits) (type-of small)
+                                                   (count 1 bits)))))
+                            7)))
+        (is equal (list '(simple-array (unsigned-byte 8) (7)) '(simple-array character (5)) '(simple-bit-vector 8)
+                        (type-of (make-array 4 :element-type '(unsigned-byte 3))) 8)
+            types)))))
+
+(define-test (core-edges scratch-vector-lent-again-holds-its-initial-element)
+  ;; a vector lent again was given back holding what the last body wrote: the initial element asked for
+  ;; is written over it
+  (let ((dirty (lending '(lambda () (tuatara.runtime:with-scratch-vectors ((v 32)) (fill v 7) v))))
+        (clean (lending '(lambda () (tuatara.runtime:with-scratch-vectors ((v 32 :initial-element 0))
+                                      (list v (count 0 v)))))))
+    (tuatara.runtime:with-scratch-store
+      (let ((kept (funcall dirty)))
+        (destructuring-bind (v zeros) (funcall clean)
+          (true (eq kept v) "the same vector lent again")
+          (is = 32 zeros))))))
+
+(define-test (core-edges scratch-vectors-nested-are-apart)
+  ;; the same length and type bound twice at once, nested or in a call within the body, gives two vectors;
+  ;; each is lent again once given back
+  (let* ((nested (lending '(lambda ()
+                            (tuatara.runtime:with-scratch-vectors ((a 48) (b 48))
+                              (tuatara.runtime:with-scratch-vectors ((c 48))
+                                (list a b c))))))
+         (deep (lending '(lambda (self depth)
+                          (tuatara.runtime:with-scratch-vectors ((v 48))
+                            (fill v depth)
+                            (let ((below (if (zerop depth) '() (funcall self self (1- depth)))))
+                              (true (every (lambda (o) (= o depth)) v) "depth ~d written over" depth)
+                              (cons v below))))))
+         (twice (tuatara.runtime:with-scratch-store (list (funcall nested) (funcall nested)))))
+    (is = 3 (length (remove-duplicates (first twice))))
+    (true (every (lambda (v) (member v (first twice))) (second twice)) "lent again")
+    (is = 21 (length (remove-duplicates (tuatara.runtime:with-scratch-store (funcall deep deep 20)))))))
+
+(define-test (core-edges scratch-vector-given-back-on-a-throw)
+  ;; a body left by a throw gives its vector back, to be lent again
+  (let ((throwing (lending '(lambda (out) (tuatara.runtime:with-scratch-vectors ((v 40)) (throw out v)))))
+        (plain (lending '(lambda () (tuatara.runtime:with-scratch-vectors ((v 40)) v)))))
+    (tuatara.runtime:with-scratch-store
+      (let ((thrown (catch 'out (funcall throwing 'out))))
+        (true (eq thrown (funcall plain)) "given back after the throw")))))
+
+(define-test (core-edges scratch-vectors-of-each-thread-its-own)
+  ;; two threads lending at once never share a vector, each keeping its own, with no lock
+  (let* ((use (lending '(lambda (mark)
+                         (tuatara.runtime:with-scratch-vectors ((v 100))
+                           (fill v mark)
+                           (loop repeat 50 always (every (lambda (o) (= o mark)) v))
+                           (if (every (lambda (o) (= o mark)) v) v nil)))))
+         (work (lambda (mark)
+                 (let ((seen '()))
+                   (dotimes (i 2000 seen)
+                     (pushnew (funcall use mark) seen)))))
+         (threads (loop for mark in '(1 2)
+                        collect (tuatara.runtime:make-guarded-thread work :name "scratch test"
+                                                                          :arguments (list mark))))
+         (results (mapcar #'sb-thread:join-thread threads)))
+    (dolist (seen results)
+      (false (member nil seen) "a vector written by the other thread")
+      (is = 1 (length seen)))
+    (false (eq (first (first results)) (first (second results))))))
+
+(define-test (core-edges scratch-vectors-kept-within-bounds)
+  ;; a thread keeps at most a few vectors, none of them large, however many lengths it asks for
+  (let ((varied (lending '(lambda (n) (tuatara.runtime:with-scratch-vectors ((v n)) (length v))))))
+    (tuatara.runtime:with-scratch-store
+      (loop for n from 1 to 100 do (funcall varied n))
+      (funcall varied (* 1024 1024))
+      (let ((kept (remove nil (tuatara.runtime::scratch-store-vectors tuatara.runtime::*scratch-store*))))
+        (is = tuatara.runtime::+scratch-slots+ (length kept))
+        (true (every (lambda (v) (<= (length v) 100)) kept))))))
+
+(define-test (core-edges scratch-vectors-lent-without-garbage)
+  ;; once a thread keeps a vector of each length and type it asks for, lending makes nothing
+  (let ((lend (lending '(lambda ()
+                         (tuatara.runtime:with-scratch-vectors ((octets 65536) (text 91 :element-type character)
+                                                                (bits 256 :element-type bit :initial-element 0))
+                           (+ (aref octets 0) (char-code (char text 0)) (sbit bits 0)))))))
+    (is = 0 (tuatara.runtime:with-scratch-store (octets-per-call lend)))))
+
+(define-test (core-edges scratch-vectors-lent-without-garbage-in-a-guarded-thread)
+  ;; a thread made by MAKE-GUARDED-THREAD has a store of its own: lending there makes nothing once it keeps
+  ;; the vector
+  (let ((lend (lending '(lambda () (tuatara.runtime:with-scratch-vectors ((octets 4096)) (aref octets 0))))))
+    (is = 0 (sb-thread:join-thread (tuatara.runtime:make-guarded-thread (lambda () (octets-per-call lend))
+                                                                        :name "scratch test")))))
+
+(define-test (core-edges scratch-vectors-right-in-a-thread-without-a-store)
+  ;; a thread made elsewhere, with no store, is given new vectors of the length, type and element asked
+  (let* ((lend (lending '(lambda ()
+                          (tuatara.runtime:with-scratch-vectors ((a 9 :element-type character :initial-element #\k))
+                            (tuatara.runtime:with-scratch-vectors ((b 9 :element-type character :initial-element #\k))
+                              (setf (char b 0) #\x)
+                              (list (type-of a) (count #\k a) (eq a b)))))))
+         (results (sb-thread:join-thread
+                   (sb-thread:make-thread (lambda ()
+                                            (list tuatara.runtime::*scratch-store* (funcall lend) (funcall lend)))
+                                          :name "scratch test"))))
+    (false (first results) "no store")
+    (is equal '((simple-array character (9)) 9 nil) (second results))
+    (is equal (second results) (third results))))
 
 (define-test (core-edges names-and-wakes-without-garbage)
   ;; a random name draws its bits from the system, and waking a thread makes nothing
@@ -907,10 +1028,10 @@ three runs of CALLS calls."
 (define-test (core-edges processors-counted-once)
   ;; each batch of work run in parallel asks how many processors there are: the system is asked once
   (tuatara.runtime:cpu-count)
-  (let ((start (get-internal-real-time)))
+  (let ((start (monotonic-seconds)))
     (loop repeat 100000 do (tuatara.runtime:cpu-count))
-    (true (< (tuatara.runtime:seconds-since start) (* 1/50 (machine-slowdown)))
-          "~,3f s" (tuatara.runtime:seconds-since start))))
+    (true (< (- (monotonic-seconds) start) (* 1/50 (machine-slowdown)))
+          "~,3f s" (- (monotonic-seconds) start))))
 
 (define-test (core-edges lease-keeper-rests)
   ;; with a large file open and nothing writing it, the keeper of its lease does not wake every few seconds

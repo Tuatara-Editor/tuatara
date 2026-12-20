@@ -1565,9 +1565,9 @@ windows side by side, \"floated\" for an Org note's two pictures."
     (let ((tuatara.frontend.gtk::*clipboard-kept* (tuatara.frontend:make-clipboard-kept)))
       (tuatara.frontend:clipboard-read-done tuatara.frontend.gtk::*clipboard-kept* "kept before")
       (tuatara.frontend:clipboard-read-begun tuatara.frontend.gtk::*clipboard-kept*)
-      (let ((start (get-internal-real-time)))
+      (let ((start (monotonic-seconds)))
         (is equal "kept before" (tuatara.frontend.gtk::read-clipboard-now f nil))
-        (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 5))))))
+        (true (< (- (monotonic-seconds) start) 5))))))
 
 (define-test (gtk late-clipboard-answer-not-taken-by-the-next-paste)
   ;; a read that gave up after its second is answered later, while the next paste waits: that paste does not take

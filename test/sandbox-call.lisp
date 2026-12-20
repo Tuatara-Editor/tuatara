@@ -268,13 +268,13 @@ package repository's tests load theirs."
     (let* ((line (tuatara.text:string-octets (format nil "result \"~a\"" (make-string (* 3 1024 1024)
                                                                                :initial-element #\b))))
            (piece (tuatara.text:make-octets 65536))
-           (start (get-internal-real-time)))
+           (start (monotonic-seconds)))
       ;; the line's octets taken in, timed apart from reading it as JSON at its end
       (loop for at from 0 below (length line) by 65536
             do (let ((count (min 65536 (- (length line) at))))
                  (replace piece line :start2 at :end2 (+ at count))
                  (funcall take piece count)))
-      (let ((seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+      (let ((seconds (- (monotonic-seconds) start)))
         (setf (aref piece 0) 10)
         (funcall take piece 1)
         (is = (* 3 1024 1024) (length (first (funcall heard))))
@@ -309,6 +309,7 @@ package repository's tests load theirs."
           (false result)
           (is eq :timeout outcome)
           (true (search "stopped after 3 seconds" failure) "~a" failure))
+        ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
         (true (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second))))
       ;; out of memory: said so
       (multiple-value-bind (result failure outcome)

@@ -410,15 +410,15 @@ TEXT, as the source \"mine\"; all of it forgotten afterwards."
       (unwind-protect
            (let ((f (auto-save-session
                      (list (list :until (lambda ()
-                                          (let ((start (get-internal-real-time)))
+                                          (let ((start (monotonic-seconds)))
                                             (tuatara-user:load-package "slowpkg" :source "mine")
-                                            (setf call (tuatara.runtime:milliseconds-since start)
-                                                  last (get-internal-real-time)))
+                                            (setf call (* 1000 (- (monotonic-seconds) start))
+                                                  last (monotonic-seconds)))
                                           t))
                            ;; looked at on the editor's thread every 20 ms until it has loaded
                            (list :until (lambda ()
-                                          (setf longest (max longest (tuatara.runtime:milliseconds-since last))
-                                                last (get-internal-real-time))
+                                          (setf longest (max longest (* 1000 (- (monotonic-seconds) last)))
+                                                last (monotonic-seconds))
                                           (incf polled)
                                           (package-test-version))))
                      :width 160)))
@@ -486,6 +486,7 @@ TEXT, as the source \"mine\"; all of it forgotten afterwards."
                       (list :until (lambda ()
                                      (when (search "it was stopped"
                                                    (or (tuatara.command:editor-message tuatara.command:*editor*) ""))
+                                       ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                                        (setf took (tuatara.runtime:milliseconds-since began))))))
                 :width 160)))
         (true (tuatara.frontend.fake:fake-frame-showing f "Loading package stopped...failed: it was stopped"))

@@ -122,7 +122,8 @@ hex digits, in braces or not."
   (format nil "(?<![0-9A-Fa-f])[0-9A-Fa-f]{~d}(?![0-9A-Fa-f])" digits))
 
 ;;; Reading a run of characters: what the filters below read before their
-;;; checks, into a buffer on the stack, so that trying a place makes no garbage.
+;;; checks, into a scratch buffer (WITH-SCRATCH-VECTORS), so that trying a place
+;;; makes no garbage.
 
 (declaim (inline alphanumericp*))
 (defun alphanumericp* (c)
@@ -265,19 +266,20 @@ between them (READ-RUN), that are written as a card number is, together, in
 fours, or for 14 and 15 digits after the fourth and the tenth
 \(GROUPED-IN-FOURS-P), are a number of one of NETWORKS (CARD-NETWORK-P), pass
 the Luhn check, and are followed by no digit."
-  (let ((digits (make-string 19)) (gaps (make-array 18 :element-type 'fixnum)))
-    (declare (dynamic-extent digits gaps))
-    (multiple-value-bind (count gap-count)
-        (read-run text start end *ascii-digits* digits :gaps gaps :separators " -")
-      (loop for length from count downto 12
-            for after = (run-index start length gaps gap-count)
-            ;; no digit right after it: the next is a space or hyphen, or no digit
-            when (and (or (< length count) (>= after end) (not (char<= #\0 (char text after) #\9)))
-                      (or (= length count) (find length gaps :end gap-count))
-                      (grouped-in-fours-p gaps gap-count length (and (member length '(14 15)) '(4 10)))
-                      (loop for network in networks thereis (card-network-p digits length network))
-                      (luhn-sum-ok-p digits length))
-              return after))))
+  (let ((gaps (make-array 18 :element-type 'fixnum)))
+    (declare (dynamic-extent gaps))
+    (with-scratch-vectors ((digits 19 :element-type character))
+      (multiple-value-bind (count gap-count)
+          (read-run text start end *ascii-digits* digits :gaps gaps :separators " -")
+        (loop for length from count downto 12
+              for after = (run-index start length gaps gap-count)
+              ;; no digit right after it: the next is a space or hyphen, or no digit
+              when (and (or (< length count) (>= after end) (not (char<= #\0 (char text after) #\9)))
+                        (or (= length count) (find length gaps :end gap-count))
+                        (grouped-in-fours-p gaps gap-count length (and (member length '(14 15)) '(4 10)))
+                        (loop for network in networks thereis (card-network-p digits length network))
+                        (luhn-sum-ok-p digits length))
+                return after)))))
 
 (defun text-filter (function &rest arguments)
   "A cl-ppcre filter that matches where FUNCTION says a match ends: FUNCTION
@@ -344,23 +346,24 @@ two check digits and the rest, as many characters in all as that country's
 IBANs have (*IBAN-LENGTHS*), written together or in groups of four apart by a
 space, followed by no letter or digit, passing the check (IBAN-CHECK-P).
 Letters are capitals, or all small."
-  (let ((iban (make-string 34)) (gaps (make-array 9 :element-type 'fixnum)))
-    (declare (dynamic-extent iban gaps))
-    (multiple-value-bind (count gap-count)
-        (read-run text start end *ascii-alphanumerics* iban :gaps gaps :separators " ")
-      (let ((length (and (>= count 2)
-                         (loop for (code . characters) in *iban-lengths*
-                               when (and (char-equal (char code 0) (schar iban 0))
-                                         (char-equal (char code 1) (schar iban 1)))
-                                 return characters))))
-        (when (and length (>= count length))
-          (let ((after (run-index start length gaps gap-count)))
-            (and (or (>= after end) (not (alphanumericp* (char text after))))
-                 (grouped-in-fours-p gaps gap-count length)
-                 (one-case-p iban length)
-                 (char<= #\0 (schar iban 2) #\9) (char<= #\0 (schar iban 3) #\9)
-                 (iban-sum-ok-p iban length)
-                 after)))))))
+  (let ((gaps (make-array 9 :element-type 'fixnum)))
+    (declare (dynamic-extent gaps))
+    (with-scratch-vectors ((iban 34 :element-type character))
+      (multiple-value-bind (count gap-count)
+          (read-run text start end *ascii-alphanumerics* iban :gaps gaps :separators " ")
+        (let ((length (and (>= count 2)
+                           (loop for (code . characters) in *iban-lengths*
+                                 when (and (char-equal (char code 0) (schar iban 0))
+                                           (char-equal (char code 1) (schar iban 1)))
+                                   return characters))))
+          (when (and length (>= count length))
+            (let ((after (run-index start length gaps gap-count)))
+              (and (or (>= after end) (not (alphanumericp* (char text after))))
+                   (grouped-in-fours-p gaps gap-count length)
+                   (one-case-p iban length)
+                   (char<= #\0 (schar iban 2) #\9) (char<= #\0 (schar iban 3) #\9)
+                   (iban-sum-ok-p iban length)
+                   after))))))))
 
 (defparameter *sha256-constants*
   (coerce '(#x428a2f98 #x71374491 #xb5c0fbcf #xe9b5dba5 #x3956c25b #x59f111f1 #x923f82a4 #xab1c5ed5
@@ -380,52 +383,51 @@ message of at most 55 octets, which one block holds, written into DIGEST, 32
 octets, which it returns: for the few octets a check sums, as a Bitcoin
 address's. DIGEST may be OCTETS."
   (declare (optimize speed) (type (simple-array (unsigned-byte 8) (*)) octets digest) (type (integer 0 55) end))
-  (let* ((k *sha256-constants*)
-         (h (make-array 8 :element-type '(unsigned-byte 32)))
-         (padded 64)
-         (message (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
-         (w (make-array 64 :element-type '(unsigned-byte 32))))
-    (declare (type (simple-array (unsigned-byte 32) (64)) k w)
-             (type (simple-array (unsigned-byte 32) (8)) h)
-             (type (simple-array (unsigned-byte 8) (64)) message)
-             (type fixnum padded)
-             (dynamic-extent h message w))
-    (setf (aref h 0) #x6a09e667 (aref h 1) #xbb67ae85 (aref h 2) #x3c6ef372 (aref h 3) #xa54ff53a
-          (aref h 4) #x510e527f (aref h 5) #x9b05688c (aref h 6) #x1f83d9ab (aref h 7) #x5be0cd19)
-    (replace message octets :end2 end)
-    (setf (aref message end) #x80)
-    (loop for i from 0 below 8
-          do (setf (aref message (- padded 1 i)) (ldb (byte 8 (* 8 i)) (* 8 end))))
-    (macrolet ((rotr (x n) `(logior (ash ,x (- ,n)) (ldb (byte 32 0) (ash ,x (- 32 ,n)))))
-               (add (&rest xs) `(ldb (byte 32 0) (+ ,@xs))))
-      (loop for block of-type fixnum from 0 below padded by 64
-            do (dotimes (i 16)
-                 (setf (aref w i) (logior (ash (aref message (+ block (* 4 i))) 24)
-                                          (ash (aref message (+ block (* 4 i) 1)) 16)
-                                          (ash (aref message (+ block (* 4 i) 2)) 8)
-                                          (aref message (+ block (* 4 i) 3)))))
-               (loop for i from 16 below 64
-                     do (let ((a (aref w (- i 15))) (b (aref w (- i 2))))
-                          (setf (aref w i)
-                                (add (aref w (- i 16)) (logxor (rotr a 7) (rotr a 18) (ash a -3))
-                                     (aref w (- i 7)) (logxor (rotr b 17) (rotr b 19) (ash b -10))))))
-               (let ((a (aref h 0)) (b (aref h 1)) (c (aref h 2)) (d (aref h 3))
-                     (e (aref h 4)) (f (aref h 5)) (g (aref h 6)) (hh (aref h 7)))
-                 (declare (type (unsigned-byte 32) a b c d e f g hh))
-                 (dotimes (i 64)
-                   (let* ((t1 (add hh (logxor (rotr e 6) (rotr e 11) (rotr e 25))
-                                   (logxor (logand e f) (logand (logxor e #xffffffff) g))
-                                   (aref k i) (aref w i)))
-                          (t2 (add (logxor (rotr a 2) (rotr a 13) (rotr a 22))
-                                   (logxor (logand a b) (logand a c) (logand b c)))))
-                     (setf hh g g f f e e (add d t1) d c c b b a a (add t1 t2))))
-                 (setf (aref h 0) (add (aref h 0) a) (aref h 1) (add (aref h 1) b)
-                       (aref h 2) (add (aref h 2) c) (aref h 3) (add (aref h 3) d)
-                       (aref h 4) (add (aref h 4) e) (aref h 5) (add (aref h 5) f)
-                       (aref h 6) (add (aref h 6) g) (aref h 7) (add (aref h 7) hh)))))
-    (dotimes (i 8 digest)
-      (dotimes (j 4)
-        (setf (aref digest (+ (* 4 i) j)) (ldb (byte 8 (* 8 (- 3 j))) (aref h i)))))))
+  (let ((k *sha256-constants*)
+        (padded 64))
+    (declare (type (simple-array (unsigned-byte 32) (64)) k) (type fixnum padded))
+    (with-scratch-vectors ((h 8 :element-type (unsigned-byte 32))
+                           (message 64 :initial-element 0)
+                           (w 64 :element-type (unsigned-byte 32)))
+      (declare (type (simple-array (unsigned-byte 32) (64)) w)
+               (type (simple-array (unsigned-byte 32) (8)) h)
+               (type (simple-array (unsigned-byte 8) (64)) message))
+      (setf (aref h 0) #x6a09e667 (aref h 1) #xbb67ae85 (aref h 2) #x3c6ef372 (aref h 3) #xa54ff53a
+            (aref h 4) #x510e527f (aref h 5) #x9b05688c (aref h 6) #x1f83d9ab (aref h 7) #x5be0cd19)
+      (replace message octets :end2 end)
+      (setf (aref message end) #x80)
+      (loop for i from 0 below 8
+            do (setf (aref message (- padded 1 i)) (ldb (byte 8 (* 8 i)) (* 8 end))))
+      (macrolet ((rotr (x n) `(logior (ash ,x (- ,n)) (ldb (byte 32 0) (ash ,x (- 32 ,n)))))
+                 (add (&rest xs) `(ldb (byte 32 0) (+ ,@xs))))
+        (loop for block of-type fixnum from 0 below padded by 64
+              do (dotimes (i 16)
+                   (setf (aref w i) (logior (ash (aref message (+ block (* 4 i))) 24)
+                                            (ash (aref message (+ block (* 4 i) 1)) 16)
+                                            (ash (aref message (+ block (* 4 i) 2)) 8)
+                                            (aref message (+ block (* 4 i) 3)))))
+                 (loop for i from 16 below 64
+                       do (let ((a (aref w (- i 15))) (b (aref w (- i 2))))
+                            (setf (aref w i)
+                                  (add (aref w (- i 16)) (logxor (rotr a 7) (rotr a 18) (ash a -3))
+                                       (aref w (- i 7)) (logxor (rotr b 17) (rotr b 19) (ash b -10))))))
+                 (let ((a (aref h 0)) (b (aref h 1)) (c (aref h 2)) (d (aref h 3))
+                       (e (aref h 4)) (f (aref h 5)) (g (aref h 6)) (hh (aref h 7)))
+                   (declare (type (unsigned-byte 32) a b c d e f g hh))
+                   (dotimes (i 64)
+                     (let* ((t1 (add hh (logxor (rotr e 6) (rotr e 11) (rotr e 25))
+                                     (logxor (logand e f) (logand (logxor e #xffffffff) g))
+                                     (aref k i) (aref w i)))
+                            (t2 (add (logxor (rotr a 2) (rotr a 13) (rotr a 22))
+                                     (logxor (logand a b) (logand a c) (logand b c)))))
+                       (setf hh g g f f e e (add d t1) d c c b b a a (add t1 t2))))
+                   (setf (aref h 0) (add (aref h 0) a) (aref h 1) (add (aref h 1) b)
+                         (aref h 2) (add (aref h 2) c) (aref h 3) (add (aref h 3) d)
+                         (aref h 4) (add (aref h 4) e) (aref h 5) (add (aref h 5) f)
+                         (aref h 6) (add (aref h 6) g) (aref h 7) (add (aref h 7) hh)))))
+      (dotimes (i 8 digest)
+        (dotimes (j 4)
+          (setf (aref digest (+ (* 4 i) j)) (ldb (byte 8 (* 8 (- 3 j))) (aref h i))))))))
 
 (defparameter *base58* "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
   "The characters of Base58, as Bitcoin writes numbers in them, by value.")
@@ -439,25 +441,23 @@ address of the first kinds (P2PKH, starting 1; P2SH, starting 3): 25 octets
 once read, as many of them zero before the rest as it has leading 1s, a
 version of 0 or 5, and its last four the first four of SHA-256 twice over the
 rest."
-  (let ((octets (make-array 25 :element-type '(unsigned-byte 8) :initial-element 0))
-        (sum (make-array 32 :element-type '(unsigned-byte 8)))
-        (zeros (loop for k below length while (char= (schar address k) #\1) count t)))
-    (declare (dynamic-extent octets sum))
-    ;; the number the characters write, an octet at a time
-    (dotimes (k length)
-      (let ((carry (position (schar address k) *base58*)))
-        (unless carry (return-from base58check-address-p nil))
-        (loop for i from 24 downto 0
-              do (setf carry (+ carry (* 58 (aref octets i)))
-                       (aref octets i) (ldb (byte 8 0) carry)
-                       carry (ash carry -8)))
-        (unless (zerop carry) (return-from base58check-address-p nil))))
-    ;; each leading 1 an octet of zero, and each octet of zero before the rest a leading 1
-    (and (= zeros (or (position 0 octets :test #'/=) 25))
-         (member (aref octets 0) '(0 5))
-         (progn (short-sha256 octets 21 sum)
-                (short-sha256 sum 32 sum)
-                (loop for i below 4 always (= (aref sum i) (aref octets (+ 21 i))))))))
+  (let ((zeros (loop for k below length while (char= (schar address k) #\1) count t)))
+    (with-scratch-vectors ((octets 25 :initial-element 0) (sum 32))
+      ;; the number the characters write, an octet at a time
+      (dotimes (k length)
+        (let ((carry (position (schar address k) *base58*)))
+          (unless carry (return-from base58check-address-p nil))
+          (loop for i from 24 downto 0
+                do (setf carry (+ carry (* 58 (aref octets i)))
+                         (aref octets i) (ldb (byte 8 0) carry)
+                         carry (ash carry -8)))
+          (unless (zerop carry) (return-from base58check-address-p nil))))
+      ;; each leading 1 an octet of zero, and each octet of zero before the rest a leading 1
+      (and (= zeros (or (position 0 octets :test #'/=) 25))
+           (member (aref octets 0) '(0 5))
+           (progn (short-sha256 octets 21 sum)
+                  (short-sha256 sum 32 sum)
+                  (loop for i below 4 always (= (aref sum i) (aref octets (+ 21 i)))))))))
 
 (defun bech32-step (check value)
   "BIP 173's checksum CHECK with VALUE, a number below 32, taken in."
@@ -504,8 +504,7 @@ Bech32m for versions 1 to 16 (BIP 350), its checksum right, its program 2 to
 or NIL when none does: a Base58Check one of 26 to 35 characters
 \(BASE58CHECK-ADDRESS-P) or a SegWit one (SEGWIT-ADDRESS-P), followed by no
 letter or digit."
-  (let ((address (make-string 91)))
-    (declare (dynamic-extent address))
+  (with-scratch-vectors ((address 91 :element-type character))
     (let ((length (read-run text start end *ascii-alphanumerics* address)))
       (and (< length 91)
            (if (and (>= length 3) (string-equal "bc1" address :end2 3))
@@ -535,50 +534,49 @@ not given, written into DIGEST, 32 octets, a new one when not given, which it
 returns: for the few octets a check sums, as an onion address's."
   (declare (optimize speed) (type (simple-array (unsigned-byte 8) (*)) octets digest) (type fixnum end))
   (let* ((size (* 136 (ceiling (1+ end) 136)))
-         (a (make-array 25 :element-type '(unsigned-byte 64) :initial-element 0))
-         (b (make-array 25 :element-type '(unsigned-byte 64) :initial-element 0))
-         (c (make-array 5 :element-type '(unsigned-byte 64) :initial-element 0))
-         (padded (make-array size :element-type '(unsigned-byte 8) :initial-element 0))
          (round-constants *keccak-round-constants*)
          (rotations *keccak-rotations*))
-    (declare (type (simple-array (unsigned-byte 64) (25)) a b)
-             (type (simple-array (unsigned-byte 64) (5)) c)
-             (type (simple-array (unsigned-byte 8) (*)) padded)
-             (type (simple-array (unsigned-byte 64) (24)) round-constants)
+    (declare (type (simple-array (unsigned-byte 64) (24)) round-constants)
              (type (simple-array (unsigned-byte 8) (25)) rotations)
-             (type fixnum size)
-             (dynamic-extent a b c padded))
-    (flet ((rot (x n)
-             (declare (type (unsigned-byte 64) x) (type (integer 0 63) n))
-             (logior (ldb (byte 64 0) (ash x n)) (ash x (- n 64)))))
-      (declare (inline rot))
-      (replace padded octets :end2 end)
-      (setf (aref padded end) #x06)
-      (setf (aref padded (1- size)) (logior (aref padded (1- size)) #x80))
-      (loop for block of-type fixnum from 0 below size by 136
-            do (dotimes (lane 17)
-                 (dotimes (k 8)
-                   (setf (aref a lane) (logxor (aref a lane) (ash (aref padded (+ block (* 8 lane) k)) (* 8 k))))))
-               (dotimes (round 24)
-                 (dotimes (x 5)
-                   (setf (aref c x)
-                         (logxor (aref a x) (aref a (+ x 5)) (aref a (+ x 10)) (aref a (+ x 15)) (aref a (+ x 20)))))
-                 (dotimes (x 5)
-                   (let ((d (logxor (aref c (mod (+ x 4) 5)) (rot (aref c (mod (1+ x) 5)) 1))))
-                     (dotimes (y 5) (setf (aref a (+ x (* 5 y))) (logxor (aref a (+ x (* 5 y))) d)))))
-                 (dotimes (x 5)
-                   (dotimes (y 5)
-                     (setf (aref b (+ y (* 5 (mod (+ (* 2 x) (* 3 y)) 5))))
-                           (rot (aref a (+ x (* 5 y))) (aref rotations (+ x (* 5 y)))))))
-                 (dotimes (x 5)
-                   (dotimes (y 5)
-                     (setf (aref a (+ x (* 5 y)))
-                           (logxor (aref b (+ x (* 5 y)))
-                                   (logand (logxor (aref b (+ (mod (1+ x) 5) (* 5 y))) #xFFFFFFFFFFFFFFFF)
-                                           (aref b (+ (mod (+ x 2) 5) (* 5 y))))))))
-                 (setf (aref a 0) (logxor (aref a 0) (aref round-constants round))))))
-    (dotimes (i 32 digest)
-      (setf (aref digest i) (ldb (byte 8 (* 8 (mod i 8))) (aref a (floor i 8)))))))
+             (type fixnum size))
+    (with-scratch-vectors ((a 25 :element-type (unsigned-byte 64) :initial-element 0)
+                           (b 25 :element-type (unsigned-byte 64) :initial-element 0)
+                           (c 5 :element-type (unsigned-byte 64) :initial-element 0)
+                           (padded size :initial-element 0))
+      (declare (type (simple-array (unsigned-byte 64) (25)) a b)
+               (type (simple-array (unsigned-byte 64) (5)) c)
+               (type (simple-array (unsigned-byte 8) (*)) padded))
+      (flet ((rot (x n)
+               (declare (type (unsigned-byte 64) x) (type (integer 0 63) n))
+               (logior (ldb (byte 64 0) (ash x n)) (ash x (- n 64)))))
+        (declare (inline rot))
+        (replace padded octets :end2 end)
+        (setf (aref padded end) #x06)
+        (setf (aref padded (1- size)) (logior (aref padded (1- size)) #x80))
+        (loop for block of-type fixnum from 0 below size by 136
+              do (dotimes (lane 17)
+                   (dotimes (k 8)
+                     (setf (aref a lane) (logxor (aref a lane) (ash (aref padded (+ block (* 8 lane) k)) (* 8 k))))))
+                 (dotimes (round 24)
+                   (dotimes (x 5)
+                     (setf (aref c x)
+                           (logxor (aref a x) (aref a (+ x 5)) (aref a (+ x 10)) (aref a (+ x 15)) (aref a (+ x 20)))))
+                   (dotimes (x 5)
+                     (let ((d (logxor (aref c (mod (+ x 4) 5)) (rot (aref c (mod (1+ x) 5)) 1))))
+                       (dotimes (y 5) (setf (aref a (+ x (* 5 y))) (logxor (aref a (+ x (* 5 y))) d)))))
+                   (dotimes (x 5)
+                     (dotimes (y 5)
+                       (setf (aref b (+ y (* 5 (mod (+ (* 2 x) (* 3 y)) 5))))
+                             (rot (aref a (+ x (* 5 y))) (aref rotations (+ x (* 5 y)))))))
+                   (dotimes (x 5)
+                     (dotimes (y 5)
+                       (setf (aref a (+ x (* 5 y)))
+                             (logxor (aref b (+ x (* 5 y)))
+                                     (logand (logxor (aref b (+ (mod (1+ x) 5) (* 5 y))) #xFFFFFFFFFFFFFFFF)
+                                             (aref b (+ (mod (+ x 2) 5) (* 5 y))))))))
+                   (setf (aref a 0) (logxor (aref a 0) (aref round-constants round))))))
+      (dotimes (i 32 digest)
+        (setf (aref digest i) (ldb (byte 8 (* 8 (mod i 8))) (aref a (floor i 8))))))))
 
 (defparameter *base32* "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
   "The characters of Base32 (RFC 4648), by value.")
@@ -588,10 +586,7 @@ returns: for the few octets a check sums, as an onion address's."
 address (Tor's rend-spec-v3): Base32 for a key of 32 octets, two octets of
 check and the version 3, the check the first two octets of SHA3-256 of
 \".onion checksum\", the key and the version."
-  (let ((octets (make-array 35 :element-type '(unsigned-byte 8)))
-        (input (make-array 48 :element-type '(unsigned-byte 8)))
-        (sum (make-array 32 :element-type '(unsigned-byte 8))))
-    (declare (dynamic-extent octets input sum))
+  (with-scratch-vectors ((octets 35) (input 48) (sum 32))
     ;; 56 characters of five bits each: 280 bits, 35 octets
     (let ((bits 0) (count 0) (at 0))
       (dotimes (k 56)
@@ -615,8 +610,7 @@ check and the version 3, the check the first two octets of SHA3-256 of
 NIL when none does: 56 characters of Base32, all small or all capitals, its
 check right (ONION-V3-P), or 16 for a version 2 address, which has none; then
 .onion, followed by no letter, digit or hyphen."
-  (let ((name (make-string 57)))
-    (declare (dynamic-extent name))
+  (with-scratch-vectors ((name 57 :element-type character))
     (let* ((length (read-run text start end *base32-either* name))
            (stop (+ start length)))
       (and (member length '(16 56))

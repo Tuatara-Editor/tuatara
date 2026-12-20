@@ -638,9 +638,9 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
                 (dotimes (i 16000) (write-string "\\[ x " s))
                 (format s "~%"))))
     (with-test-buffer (b "*latex-openers*" :text text)
-      (let ((start (get-internal-real-time)))
+      (let ((start (monotonic-seconds)))
         (is eq nil (tuatara.defaults::latex-formulas b 0 (min 8192 (tuatara.buffer:buffer-size b))))
-        (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 1)))))
+        (true (< (- (monotonic-seconds) start) 1)))))
   ;; a closer later in the paragraph is still found after openers of another kind that never close
   (with-test-buffer (b "*latex-openers*" :text (format nil "\\begin{document}~%\\( a \\( b $c$ \\[ d \\]~%"))
     (is equal '("$c$" "\\[ d \\]")
@@ -1166,6 +1166,7 @@ mounted (WITH-MOUNTED-REMOTE) both say so."
                (destructuring-bind (lines images elapsed) seen
                  (is equal '("Above" "[[file:pic.png]]" "Below") lines)
                  (is = 0 images)
+                 ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                  (true (< elapsed (* 10 internal-time-units-per-second)))))
           (sb-thread:signal-semaphore answer 10)
           (sb-int:unencapsulate 'tuatara.io:file-head 'never-answered)

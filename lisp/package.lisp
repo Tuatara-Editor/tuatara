@@ -15,11 +15,12 @@
                 #:+pollpri+ #:+pollerr+)
   (:import-from #:tuatara.runtime #:call-hook-function #:close-fd-quietly #:define-record #:define-setting
                 #:fd-for-program #:foreign-library-p #:handling-errors-reported #:hook-function-name
-                #:ignoring-errors-reported #:jobs-of #:locked-table-entries #:put-back-misfit-settings #:refusal
-                #:refuse #:reporting-errors #:run-hook #:run-hook-until-done #:run-hook-until-success #:*secret-at-hand*
-                #:set-setting #:setting-in-force #:setting-value-fault #:setting-values-words #:settings-snapshot
-                #:setting-obsolete
-                #:user-count-index #:user-count-number #:with-fd-closed-on-error)
+                #:ignoring-errors-reported #:jobs-of #:locked-table-entries #:publish #:published
+                #:put-back-misfit-settings #:refusal #:refuse #:reporting-errors #:run-hook #:run-hook-until-done
+                #:run-hook-until-success #:*secret-at-hand* #:set-setting #:setting-in-force #:setting-value-fault
+                #:setting-values-words #:settings-snapshot #:setting-obsolete
+                #:user-count-index #:user-count-number #:with-fd-closed-on-error #:with-scratch-store
+                #:with-scratch-vectors)
   (:import-from #:tuatara.text #:blank-char-p #:*blank-characters* #:blank-text-p #:ends-with-newline-p
                 #:edit-distance #:ensure-final-newline #:+fnv-offset+ #:indentation-end #:letter-or-mark-p
                 #:name-char-p #:apostrophe-p #:ascii-digit-p #:joined-text #:name-near-p #:number-formatter

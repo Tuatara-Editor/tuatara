@@ -1153,7 +1153,7 @@ many searches it made."
   ;; a nested repeat stuck on a record: each key answered within a tenth of a second, the
   ;; filtering going on in the background and saying so; C-g stops it, inside that record too
   (let ((times '()) (left-running t))
-    (flet ((stamp () (push (get-internal-real-time) times)))
+    (flet ((stamp () (push (monotonic-seconds) times)))
       (call-with-watchdog
        20 (lambda ()
             (with-records (f buffer path)
@@ -1169,8 +1169,8 @@ many searches it made."
               (is = 4 (length (records-shown buffer)))))))
     (false left-running)
     (loop for (later earlier) on times while earlier
-          do (true (< (- later earlier) (/ internal-time-units-per-second 10)) "a key took ~,3f s"
-                   (/ (- later earlier) internal-time-units-per-second)))))
+          do (true (< (- later earlier) 1/10) "a key took ~,3f s"
+                   (- later earlier)))))
 
 (define-modal-test (search-filters rectangle-lit-where-shown)
   ;; a rectangle across lines the filters hide is lit on the lines shown alone,

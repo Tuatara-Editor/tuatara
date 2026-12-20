@@ -62,6 +62,9 @@ names the new one to write instead. When the file sets one by both names, a
 list gets the entries of the old name that the new one lacks, and any other
 value is the new name's; the echo row says the file sets both.
 
+=*Messages*= (~C-h e~) says at each start how long the file took to read, the
+packages it loads included: =Read ~/.config/tuatara/init.lisp in 212.4 ms=.
+
 To open the file, press ~C-x C-f~, type =~/.config/tuatara/init.lisp= and
 press ~RET~.
 

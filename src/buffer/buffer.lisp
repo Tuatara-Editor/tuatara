@@ -164,7 +164,7 @@ a rope), visiting FILE if given. NAME must not be in use."
     (setf (buffer-point-anchor buffer) (tuatara.text:make-anchor version 0 :bias :after)
           (buffer-content-number buffer) (tuatara.text:version-number version)
           (buffer-saved-number buffer) (tuatara.text:version-number version))
-    (push buffer *buffers*)
+    (publish *buffers* (cons buffer *buffers*))
     buffer))
 
 (defun find-buffer (name)
@@ -187,8 +187,8 @@ rest, the buffer still removed."
     (unwind-protect
          (setf failure (let ((tuatara.runtime:*hook-failures-said* nil))
                          (tuatara.runtime:run-hook *kill-buffer-functions* buffer)))
-      (setf *buffers* (remove buffer *buffers*)
-            (buffer-killed-p buffer) t)
+      (publish *buffers* (remove buffer *buffers*))
+      (setf (buffer-killed-p buffer) t)
       (when (buffer-mapping buffer)
         (unless (buffer-lent-p buffer)
           (tuatara.text:close-mapping (buffer-mapping buffer)))

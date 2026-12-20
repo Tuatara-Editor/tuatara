@@ -299,11 +299,11 @@ as it is now, as a filter added or taken away has them."
                      (flet ((cost ()
                               ;; the places carried from where they were chosen, 20 times: the least of three
                               (loop repeat 3
-                                    minimize (let ((start (get-internal-real-time)))
+                                    minimize (let ((start (monotonic-seconds)))
                                                (loop repeat 20
                                                      do (tuatara.defaults::chosen-records-now
                                                          chosen (tuatara.buffer:buffer-version b)))
-                                               (/ (- (get-internal-real-time) start) 20))))
+                                               (/ (- (monotonic-seconds) start) 20))))
                             (put-in (edits)
                               ;; EDITS records put in after the first
                               (dotimes (i edits)
@@ -313,8 +313,8 @@ as it is now, as a filter added or taken away has them."
                        (put-in 100)
                        (setf many (cost)))))))
              :text text)
-      (let ((key (/ one (/ internal-time-units-per-second 1000)))
-            (edit (/ (- many one) 100 2000 (/ internal-time-units-per-second 1000000000))))
+      (let ((key (* 1000 one))
+            (edit (/ (* 1000000000 (- many one)) 100 2000)))
         (format t "~&carried: ~,2f ms after one edit, ~,1f ns a run and an edit more~%" key edit)
         (true (< key 8) "~,2f ms after one edit" key)
         (true (< edit 1000) "~,1f ns a run and an edit" edit)))))

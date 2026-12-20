@@ -893,7 +893,12 @@ the echo area and shows you what it can.
 
 When a file falls back to the hex view, it is opened safely, as chapter 12
 describes: read-only, with nothing in it acted on. The echo area gives the
-reason and ends with =its octets, opened safely=.
+reason and ends with =its octets, opened safely=. For a picture that could not
+be drawn, the reason also stays in the line above the octets. The preview beside
+a directory says why in place of the picture.
+
+If no picture is drawn at all, run ~M-x check-health~. It has a small test
+picture drawn and says whether that worked, and if not, why.
 
 The hex view is the right place to land, because it never fails. Every file
 can be shown as its octets, and the first few often tell you what the file

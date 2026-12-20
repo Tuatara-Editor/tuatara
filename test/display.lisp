@@ -1721,6 +1721,6 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
 
 (define-test (display fill-words-cut-in-linear-time)
   ;; a word of a million characters with no space, cut to a narrow width, takes time that grows with it alone
-  (let ((word (make-string 1000000 :initial-element #\a)) (start (get-internal-real-time)))
+  (let ((word (make-string 1000000 :initial-element #\a)) (start (monotonic-seconds)))
     (is = 25000 (length (tuatara.display:fill-words (list word) 40 :cut t)))
-    (true (< (- (get-internal-real-time) start) internal-time-units-per-second))))
+    (true (< (- (monotonic-seconds) start) 1))))

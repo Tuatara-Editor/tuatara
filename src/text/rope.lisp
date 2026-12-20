@@ -1081,17 +1081,17 @@ fewer. Complexity: O(log n + leaf size)."
   "Run BODY with WINDOW holding ROPE's octets from FROM below TO, both clipped
 to the text, from its index 0, BASE bound to the offset they start at and END
 to how many there are: a few octets around a place, to decode there. SIZE, a
-constant, is the most TO - FROM can be. WINDOW is on the stack, so that
-nothing is made; BODY must not keep it."
+constant, is the most TO - FROM can be. WINDOW is a scratch vector
+(WITH-SCRATCH-VECTORS), so that nothing is made; BODY must not keep it."
   (let ((r (gensym "ROPE")) (to-var (gensym "TO")))
     `(let* ((,r ,rope)
             (,base (max 0 ,from))
             (,to-var (max ,base (min (rope-octet-length ,r) ,to)))
-            (,end (- ,to-var ,base))
-            (,window (make-array ,size :element-type '(unsigned-byte 8))))
-       (declare (type fixnum ,base ,to-var ,end) (dynamic-extent ,window) (ignorable ,base))
-       (rope-copy-into ,r ,base ,to-var ,window 0 t)
-       ,@body)))
+            (,end (- ,to-var ,base)))
+       (declare (type fixnum ,base ,to-var ,end) (ignorable ,base))
+       (with-scratch-vectors ((,window ,size))
+         (rope-copy-into ,r ,base ,to-var ,window 0 t)
+         ,@body))))
 
 (defun char-boundary-p (rope byte)
   "True when byte offset BYTE of ROPE starts a character or is the end of the text.
@@ -1236,8 +1236,7 @@ display, showing that part as such, reads around it."
 window of them at a time."
   (declare (type fixnum start end) (type octets octets))
   (and (= (length octets) (- end start))
-       (let ((window (make-array 256 :element-type '(unsigned-byte 8))))
-         (declare (dynamic-extent window))
+       (with-scratch-vectors ((window 256))
          (loop for from of-type fixnum from start below end by 256
                for to of-type fixnum = (min end (+ from 256))
                always (progn (rope-copy-into rope from to window)
@@ -1248,9 +1247,7 @@ window of them at a time."
   "True when ROPE holds the same octets from START below END as from OTHER-START below OTHER-END."
   (declare (type fixnum start end other-start other-end))
   (and (= (- end start) (- other-end other-start))
-       (let ((a (make-array 256 :element-type '(unsigned-byte 8)))
-             (b (make-array 256 :element-type '(unsigned-byte 8))))
-         (declare (dynamic-extent a b))
+       (with-scratch-vectors ((a 256) (b 256))
          (loop for from of-type fixnum from 0 below (- end start) by 256
                for n of-type fixnum = (min 256 (- end start from))
                always (progn (rope-copy-into rope (+ start from) (+ start from n) a)
@@ -1272,53 +1269,52 @@ trees differ, F the fanout, plus the octets read there."
            ;; each side's path from its root to the node it is at, and the child taken at each step
            (let ((left (make-array 64)) (left-index (make-array 64 :element-type 'fixnum :initial-element 0))
                  (right (make-array 64)) (right-index (make-array 64 :element-type 'fixnum :initial-element 0))
-                 (left-depth 0) (right-depth 0) (left-at 0) (right-at 0) (at 0)
-                 (one (make-array 4096 :element-type '(unsigned-byte 8)))
-                 (other (make-array 4096 :element-type '(unsigned-byte 8))))
+                 (left-depth 0) (right-depth 0) (left-at 0) (right-at 0) (at 0))
              (declare (type fixnum left-depth right-depth left-at right-at at)
-                      (dynamic-extent left left-index right right-index one other))
-             (setf (svref left 0) (rope-root a) (svref right 0) (rope-root b))
-             (macrolet ((open-node (path index depth)
-                          ;; to the node's first child
-                          `(let ((children (branch-children (svref ,path ,depth))))
-                             (incf ,depth)
-                             (setf (svref ,path ,depth) (svref children 0) (aref ,index ,depth) 0)))
-                        (next-node (path index depth)
-                          ;; to the node after this one; the depth -1 once there is none
-                          `(loop (when (zerop ,depth) (setf ,depth -1) (return))
-                                 (let ((children (branch-children (svref ,path (1- ,depth))))
-                                       (i (1+ (aref ,index ,depth))))
-                                   (when (< i (length children))
-                                     (setf (svref ,path ,depth) (svref children i) (aref ,index ,depth) i)
-                                     (return))
-                                   (decf ,depth)))))
-               (handler-case
-                   (loop
-                     (loop while (and (>= left-depth 0) (= left-at (node-bytes (svref left left-depth))))
-                           do (next-node left left-index left-depth) (setf left-at 0))
-                     (loop while (and (>= right-depth 0) (= right-at (node-bytes (svref right right-depth))))
-                           do (next-node right right-index right-depth) (setf right-at 0))
-                     (when (or (minusp left-depth) (minusp right-depth))
-                       (return (and (minusp left-depth) (minusp right-depth))))
-                     (let ((l (svref left left-depth)) (r (svref right right-depth)))
-                       (cond ((and (eq l r) (= left-at right-at))
-                              (let ((n (- (node-bytes l) left-at)))
-                                (declare (type fixnum n))
-                                (incf left-at n) (incf right-at n) (incf at n)))
-                             ((> (node-height l) (node-height r)) (open-node left left-index left-depth))
-                             ((< (node-height l) (node-height r)) (open-node right right-index right-depth))
-                             ((branch-p l) (open-node left left-index left-depth)
-                              (open-node right right-index right-depth))
-                             (t (let ((n (min (- (node-bytes l) left-at) (- (node-bytes r) right-at) 4096)))
+                      (dynamic-extent left left-index right right-index))
+             (with-scratch-vectors ((one 4096) (other 4096))
+               (setf (svref left 0) (rope-root a) (svref right 0) (rope-root b))
+               (macrolet ((open-node (path index depth)
+                            ;; to the node's first child
+                            `(let ((children (branch-children (svref ,path ,depth))))
+                               (incf ,depth)
+                               (setf (svref ,path ,depth) (svref children 0) (aref ,index ,depth) 0)))
+                          (next-node (path index depth)
+                            ;; to the node after this one; the depth -1 once there is none
+                            `(loop (when (zerop ,depth) (setf ,depth -1) (return))
+                                   (let ((children (branch-children (svref ,path (1- ,depth))))
+                                         (i (1+ (aref ,index ,depth))))
+                                     (when (< i (length children))
+                                       (setf (svref ,path ,depth) (svref children i) (aref ,index ,depth) i)
+                                       (return))
+                                     (decf ,depth)))))
+                 (handler-case
+                     (loop
+                       (loop while (and (>= left-depth 0) (= left-at (node-bytes (svref left left-depth))))
+                             do (next-node left left-index left-depth) (setf left-at 0))
+                       (loop while (and (>= right-depth 0) (= right-at (node-bytes (svref right right-depth))))
+                             do (next-node right right-index right-depth) (setf right-at 0))
+                       (when (or (minusp left-depth) (minusp right-depth))
+                         (return (and (minusp left-depth) (minusp right-depth))))
+                       (let ((l (svref left left-depth)) (r (svref right right-depth)))
+                         (cond ((and (eq l r) (= left-at right-at))
+                                (let ((n (- (node-bytes l) left-at)))
                                   (declare (type fixnum n))
-                                  (rope-check-arrived a at (+ at n))
-                                  (rope-check-arrived b at (+ at n))
-                                  (piece-copy l left-at (+ left-at n) one 0)
-                                  (piece-copy r right-at (+ right-at n) other 0)
-                                  (when (mismatch one other :end1 n :end2 n)
-                                    (return nil))
-                                  (incf left-at n) (incf right-at n) (incf at n))))))
-                 (not-arrived () nil)))))))
+                                  (incf left-at n) (incf right-at n) (incf at n)))
+                               ((> (node-height l) (node-height r)) (open-node left left-index left-depth))
+                               ((< (node-height l) (node-height r)) (open-node right right-index right-depth))
+                               ((branch-p l) (open-node left left-index left-depth)
+                                (open-node right right-index right-depth))
+                               (t (let ((n (min (- (node-bytes l) left-at) (- (node-bytes r) right-at) 4096)))
+                                    (declare (type fixnum n))
+                                    (rope-check-arrived a at (+ at n))
+                                    (rope-check-arrived b at (+ at n))
+                                    (piece-copy l left-at (+ left-at n) one 0)
+                                    (piece-copy r right-at (+ right-at n) other 0)
+                                    (when (mismatch one other :end1 n :end2 n)
+                                      (return nil))
+                                    (incf left-at n) (incf right-at n) (incf at n))))))
+                   (not-arrived () nil))))))))
 
 (defun rope-copy-to-sap (rope start end sap)
   "Copy ROPE's octets from byte START below END to foreign memory at SAP, which
@@ -1522,8 +1518,7 @@ well-formed sequence. Decodes at most four octets. Complexity: O(log n)."
   "True when ROPE holds a carriage return at BYTE and a newline after it (CRLF-OCTETS-P)."
   (declare (type fixnum byte))
   (and (>= byte 0) (< (1+ byte) (rope-octet-length rope))
-       (let ((pair (make-array 2 :element-type '(unsigned-byte 8))))
-         (declare (dynamic-extent pair))
+       (with-scratch-vectors ((pair 2))
          (rope-copy-into rope byte (+ byte 2) pair 0 t)
          (crlf-octets-p pair 0 2))))
 
@@ -1615,13 +1610,13 @@ newline follows in ROPE), or NIL. Complexity: O(log n + distance scanned)."
 with FROM-END (read when the macro is expanded) from the end back: LOW and
 HIGH bound the window, BLOCK holds its octets from index 0. Windows start at
 256 octets and double up to 64 KB, so that a search that ends soon reads
-little and a long one reads in large blocks; BLOCK is on the stack, so that
-none of it is garbage. BODY must not keep BLOCK, and leaves with RETURN-FROM."
+little and a long one reads in large blocks; BLOCK is a scratch vector
+(WITH-SCRATCH-VECTORS), so that none of it is garbage. BODY must not keep BLOCK, and leaves with RETURN-FROM."
   (let ((r (gensym "ROPE")) (s (gensym "START")) (e (gensym "END")) (size (gensym "SIZE")))
     `(let ((,r ,rope) (,s ,start) (,e ,end) (,size 256))
        (declare (type fixnum ,s ,e ,size))
-       (let ((,block (make-array 65536 :element-type '(unsigned-byte 8))))
-         (declare (type octets ,block) (dynamic-extent ,block))
+       (with-scratch-vectors ((,block 65536))
+         (declare (type octets ,block))
          ,(if from-end
               `(let ((,high ,e))
                  (declare (type fixnum ,high))
@@ -1808,8 +1803,7 @@ of OCTETS (a list), or with FROM-END the last; NIL when there is none.
 Complexity: O(log n + distance scanned)."
   (declare (type fixnum start end))
   (check-byte-offset rope start) (check-byte-offset rope end)
-  (let ((wanted (make-array 256 :element-type 'bit :initial-element 0)))
-    (declare (dynamic-extent wanted))
+  (with-scratch-vectors ((wanted 256 :element-type bit :initial-element 0))
     (dolist (octet octets) (setf (sbit wanted octet) 1))
     (if from-end
         (do-rope-windows (block low high) (rope start end :from-end t)
@@ -1835,8 +1829,7 @@ BACKWARD, it moves back to just after the last octet before it that is not one
 of them, or BOUND (0). Complexity: O(log n + distance moved)."
   (declare (type fixnum position bound))
   (check-byte-offset rope position)
-  (let ((skipped (make-array 256 :element-type 'bit :initial-element 0)))
-    (declare (dynamic-extent skipped))
+  (with-scratch-vectors ((skipped 256 :element-type bit :initial-element 0))
     (dolist (octet octets) (setf (sbit skipped octet) 1))
     (if backward
         (do-rope-windows (block low high) (rope (min bound position) position :from-end t)

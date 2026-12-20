@@ -135,8 +135,9 @@ are written."
 
 (define-setting tuatara-user:*auto-scratch-buffers* '("*lisp-scratch*" "*org-scratch*")
   "The scratch buffers made without being asked for, at startup and when the
-last buffer is killed. \\[lisp-scratch] and \\[org-scratch] make theirs
-whenever they are asked. Set it in the init file.
+last buffer is killed. Each client of an editor running in the background is
+given its own of each as it starts. \\[lisp-scratch] and \\[org-scratch] make
+theirs whenever they are asked. Set it in the init file.
 - a list of buffer names: those buffers are made, \"*lisp-scratch*\" and
   \"*org-scratch*\" as standard.
 - nil: none; starting without files shows an empty *scratch* then."
@@ -246,6 +247,14 @@ CLIENT's. The second value is true when it is new."
           (setf (tuatara.buffer:buffer-local buffer :client-scratch) kind)
           (join-client buffer client)
           (values buffer t)))))
+
+(defun make-client-scratches (client)
+  "Give CLIENT a scratch buffer of its own (CLIENT-SCRATCH) of each kind
+*AUTO-SCRATCH-BUFFERS* names, as the editor has at startup; nothing is made of
+a kind it has."
+  (loop for (name) in *scratch-buffers*
+        when (member name tuatara-user:*auto-scratch-buffers* :test #'string=)
+          do (client-scratch client name)))
 
 (defun working-client ()
   "The client working in the frame when it is one of an editor running in

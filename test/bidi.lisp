@@ -369,7 +369,7 @@ held by nothing else."
                 (push (list i classes) wrong)))))))
     (false wrong "isolates given the wrong direction: ~s" (first wrong)))
   ;; a paragraph of nothing but such isolates, none of them ended, is worked out in time growing with its length
-  (let ((start (get-internal-real-time)))
+  (let ((start (monotonic-seconds)))
     (bidi-levels (make-array 40000 :initial-element :fsi))
-    (let ((seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+    (let ((seconds (- (monotonic-seconds) start)))
       (true (< seconds 0.3) "~,2f s for 40000 isolates" seconds))))

@@ -1864,6 +1864,7 @@ box as a visit there makes it."
                    (setf (car (tuatara.runtime:job-cancel job)) t)
                    (sb-thread:join-thread reader :default nil :timeout 10)
                    (true (typep outcome 'tuatara.runtime:job-stopped) "~a" outcome)
+                   ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                    (true (and ended (< (- ended stopped) internal-time-units-per-second))
                          "stopped in ~,2f seconds" (and ended (/ (- ended stopped) internal-time-units-per-second))))
                  (sb-thread:join-thread holder :default nil :timeout 10)

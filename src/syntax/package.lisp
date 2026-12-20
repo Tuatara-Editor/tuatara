@@ -5,7 +5,8 @@
   (:use #:cl #:alexandria)
   (:import-from #:tuatara.io #:sap-octets #:with-foreign-memory #:poll-fd #:socket-pair #:send-with-descriptors
                 #:foreign-grow #:foreign-free #:foreign-transfer #:+pollin+)
-  (:import-from #:tuatara.runtime #:define-record #:define-setting #:null-pointer #:null-pointer-p #:milliseconds-left)
+  (:import-from #:tuatara.runtime #:define-record #:define-setting #:null-pointer #:null-pointer-p #:milliseconds-left
+                #:with-scratch-vectors)
   (:import-from #:tuatara.text #:*fold-table* #:needle-at-p #:scan-chunk #:scan-chunk-backward #:+near-octets+)
   (:import-from #:tuatara-user #:*syntax-helper-unconfined*)
   (:documentation "The search and regex interface, the tree-sitter binding, parsing in the

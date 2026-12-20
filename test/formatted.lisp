@@ -513,6 +513,7 @@ file sets them."
       (let ((tuatara.frontend.tui::*clipboard-programs* (list (list slow) (list slow)))
             (start (get-internal-real-time)))
         (false (tuatara.frontend:frontend-clipboard tui))
+        ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
         (true (< (- (get-internal-real-time) start) (* 3 internal-time-units-per-second (machine-slowdown))))
         ;; and leaves no thread behind waiting on it
         (loop repeat 40 while (find "clipboard" (sb-thread:list-all-threads) :key #'sb-thread:thread-name :test #'equal)
@@ -1717,9 +1718,9 @@ file sets them."
 (define-test (formatted note-links-read-in-one-pass)
   ;; a long line of brackets with no link's end is read once, not again from each bracket
   (flet ((seconds (text kind)
-           (let ((start (get-internal-real-time)))
+           (let ((start (monotonic-seconds)))
              (tuatara.defaults::formatted-linked-identifiers text kind)
-             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+             (- (monotonic-seconds) start))))
     (let ((org (with-output-to-string (s) (write-string "[[denote:x::" s) (dotimes (i 20000) (write-string "][" s))))
           (markdown (make-string 40000 :initial-element #\[)))
       (true (< (seconds org :org) 1/2))

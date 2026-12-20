@@ -4,8 +4,8 @@
 # The suite runs in the toolbox when there is one (tools/inside.sh).
 # Usage: tools/test.sh
 # TUATARA_TEST_MODAL=off tools/test.sh runs the suite with the modal layer off.
-# TUATARA_BUDGETS=report tools/test.sh only reports time budgets, and garbage
-# budgets on a processor other than x86-64, for a machine shared with others.
+# TUATARA_BUDGETS=report tools/test.sh only reports time budgets, for a machine
+# shared with others.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/inside.sh

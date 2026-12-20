@@ -163,8 +163,8 @@ background, once."
        (lambda ()
          (multiple-value-bind (directories stamps) (project-directories root)
            (setf (watched-tree-directories tree) directories
-                 (watched-tree-stamps tree) stamps
-                 (watched-tree-ready tree) t)
+                 (watched-tree-stamps tree) stamps)
+           (publish (watched-tree-ready tree) t)
            (directories-followed-changed)))
        :name "tuatara project directories"))))
 
@@ -187,7 +187,7 @@ projects watched and their directories are the same."
              (unless (member server *lsp-servers*) (remhash server *lsp-watchers*)))
            *lsp-watchers*)
   (let ((key (loop for tree being the hash-values of *lsp-watched-trees*
-                   when (watched-tree-ready tree) collect (watched-tree-directories tree))))
+                   when (published (watched-tree-ready tree)) collect (watched-tree-directories tree))))
     (unless (and (= (length key) (length (car *lsp-watched-list*))) (every #'eq key (car *lsp-watched-list*)))
       (setf *lsp-watched-list* (cons key (loop for list in key append list))))
     (cdr *lsp-watched-list*)))
@@ -317,7 +317,7 @@ under way wait for it."
   (if *watch-work*
       (setf (rest *watch-work*) (union changed (rest *watch-work*) :test #'string=))
       (let ((trees (loop for tree being the hash-values of *lsp-watched-trees*
-                         when (watched-tree-ready tree) collect tree))
+                         when (published (watched-tree-ready tree)) collect tree))
             (watchers (loop for server being the hash-keys of *lsp-watchers* using (hash-value registrations)
                             when (eq (lsp-server-status server) :ready)
                             collect (list* server (lsp-server-root server) (copy-list registrations)))))

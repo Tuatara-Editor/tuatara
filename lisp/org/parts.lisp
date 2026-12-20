@@ -156,45 +156,47 @@ headline. OCTET-AT gives the octet at a position, NIL past the text."
 octet START, where a line begins, below END, where one begins or the text
 ends: three lists in order, of each headline's (START LEVEL COMMENTED), of
 each #+TODO: line's start and of each :CODE line's start. The text is read a
-window at a time, on the stack. Complexity: O(END - START)."
+window at a time, into a scratch vector (WITH-SCRATCH-VECTORS). Complexity:
+O(END - START)."
   (declare (type fixnum start end))
-  (let ((window (make-array 65536 :element-type '(unsigned-byte 8)))
-        (headlines '()) (todo-lines '()) (code-lines '())
+  (let ((headlines '()) (todo-lines '()) (code-lines '())
         (low start) (high start))
-    (declare (dynamic-extent window) (type (simple-array (unsigned-byte 8) (65536)) window) (type fixnum low high))
-    (flet ((octet-at (p)
-             (declare (type fixnum p))
-             (if (< p high) (aref window (- p low)) (tuatara.text:rope-octet rope p))))
-      (declare (dynamic-extent #'octet-at))
-      (loop while (< low end)
-            do (setf high (min end (+ low (length window))))
-            (tuatara.text:rope-copy-into rope low high window)
-            (let ((line low))
-              (declare (type fixnum line))
-              (loop
-               (multiple-value-bind (kind commented)
-                   ;; only a line beginning with a star, a blank, # or : may be one
-                   (and (member (aref window (- line low)) '(42 32 9 35 58)) (org-line-kind #'octet-at line end))
-                 (case kind
-                   ((nil))
-                   (:todo (push line todo-lines))
-                   (:code (push line code-lines))
-                   (t (push (list line kind commented) headlines))))
-               (let ((newline (let ((at (tuatara.text:octets-line-end-position window (- line low) (- high low))))
-                                ;; a carriage return ending the window ends no line a newline follows
-                                (and at (not (and (= at (- high low 1)) (= 13 (aref window at)) (< high end)
-                                                  (= 10 (tuatara.text:rope-octet rope high))))
-                                     at))))
-                 (unless newline
-                   ;; the line goes on past the window: the next begins after it
-                   (let ((next (and (< high end) (tuatara.text:rope-find-line-end rope :start high :end end))))
-                     (setf low (if next (1+ next) end))
-                     (return)))
-                 (setf line (+ low newline 1))
-                 (when (>= line high)
-                   (setf low line)
-                   (return)))))))
-    (values (nreverse headlines) (nreverse todo-lines) (nreverse code-lines))))
+    (declare (type fixnum low high))
+    (with-scratch-vectors ((window 65536))
+      (declare (type (simple-array (unsigned-byte 8) (65536)) window))
+      (flet ((octet-at (p)
+               (declare (type fixnum p))
+               (if (< p high) (aref window (- p low)) (tuatara.text:rope-octet rope p))))
+        (declare (dynamic-extent #'octet-at))
+        (loop while (< low end)
+              do (setf high (min end (+ low (length window))))
+              (tuatara.text:rope-copy-into rope low high window)
+              (let ((line low))
+                (declare (type fixnum line))
+                (loop
+                 (multiple-value-bind (kind commented)
+                     ;; only a line beginning with a star, a blank, # or : may be one
+                     (and (member (aref window (- line low)) '(42 32 9 35 58)) (org-line-kind #'octet-at line end))
+                   (case kind
+                     ((nil))
+                     (:todo (push line todo-lines))
+                     (:code (push line code-lines))
+                     (t (push (list line kind commented) headlines))))
+                 (let ((newline (let ((at (tuatara.text:octets-line-end-position window (- line low) (- high low))))
+                                  ;; a carriage return ending the window ends no line a newline follows
+                                  (and at (not (and (= at (- high low 1)) (= 13 (aref window at)) (< high end)
+                                                    (= 10 (tuatara.text:rope-octet rope high))))
+                                       at))))
+                   (unless newline
+                     ;; the line goes on past the window: the next begins after it
+                     (let ((next (and (< high end) (tuatara.text:rope-find-line-end rope :start high :end end))))
+                       (setf low (if next (1+ next) end))
+                       (return)))
+                   (setf line (+ low newline 1))
+                   (when (>= line high)
+                     (setf low line)
+                     (return)))))))
+      (values (nreverse headlines) (nreverse todo-lines) (nreverse code-lines)))))
 
 ;;; Keeping the parts up with the text
 

@@ -5,7 +5,7 @@
   (:use #:cl #:alexandria)
   (:import-from #:tuatara.runtime #:define-record #:refuse #:define-setting #:own-variable
                 #:define-c-function #:c-type #:null-pointer #:null-pointer-p #:with-c-string #:sap-string
-                #:+o-cloexec+ #:duplicate-fd #:fd-for-program)
+                #:+o-cloexec+ #:duplicate-fd #:fd-for-program #:with-scratch-vectors)
   (:import-from #:tuatara.text #:octet-at #:octets-integer #:octets-signed #:octets-put-integer #:octets-at-p
                 #:base64-octets #:base64-string #:octets-ascii #:octets-search #:octets-find
                 #:command-words #:software-version-numbers #:software-version-at-least-p #:octets-words #:drop-cached)

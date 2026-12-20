@@ -12,14 +12,14 @@ line and column numbers a person sees start, refusals and the reports of debug m
   (:export #:define-record #:document-accessors #:one-line #:control-code-p #:control-char-display
            #:*direction-controls* #:in-ranges-p #:line-separator-code-p #:line-control-code-p #:invisible-code-display
            #:host #:*host* #:host-wake #:jobs-of
-           #:make-spares #:take-spare #:give-back-spare #:with-spare
+           #:make-spares #:take-spare #:give-back-spare #:with-spare #:with-scratch-vectors #:with-scratch-store
            #:resource-directories #:own-variable #:foreign-library-p #:*source-tree*
            #:cpu-count #:physical-memory #:run-tasks
            ;; calling C
            #:define-c-function #:c-type #:null-pointer #:null-pointer-p #:with-c-string #:sap-string
            #:*task-wrappers* #:*around-long-work* #:wait-on #:wait-on-until
            #:*debug-on* #:*debug-start* #:*debug-reports* #:debug-report #:with-thread-guard #:make-guarded-thread
-           #:with-lisp-float-traps #:publish
+           #:with-lisp-float-traps #:publish #:published
            #:bisect #:first-index-at-or-after #:last-index-at-or-before
            #:with-depth-limit #:carry-settings #:queue-debug-report #:*stop-wait*
            #:make-kept-answer #:kept-answer #:forget-kept-answer

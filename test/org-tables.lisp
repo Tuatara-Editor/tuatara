@@ -469,9 +469,9 @@ echo commented
 (define-test (org table-long-field-almost-a-number-quick)
   ;; a field of many digits ending in a letter is told not a number at once: no run of digits tried split each way
   (let ((field (concatenate 'string (make-string 20000 :initial-element #\7) "z"))
-        (start (get-internal-real-time)))
+        (start (monotonic-seconds)))
     (false (tuatara.defaults::org-table-number-p field))
-    (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second))))
+    (true (< (- (monotonic-seconds) start) 1/2)))
   (true (tuatara.defaults::org-table-number-p "-1.5e3"))
   (true (tuatara.defaults::org-table-number-p "+.5"))
   (true (tuatara.defaults::org-table-number-p "12:30"))

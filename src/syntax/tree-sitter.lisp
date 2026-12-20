@@ -1037,20 +1037,18 @@ does. The queries no longer used are let go of first (FORGET-QUERIES)."
   "The most captures of one match looked at.")
 
 (defconstant +short-capture+ 256
-  "Octets of a captured node's text read on the stack to be tested (CALL-WITH-CAPTURE-TEXT).")
+  "Octets of a captured node's text read into a scratch vector to be tested (CALL-WITH-CAPTURE-TEXT).")
 
 (defun call-with-capture-text (rope start end function)
   "Call FUNCTION with a string holding the text of ROPE from octet START below
 END, raw bytes as their characters, and that text's length, the string
-perhaps longer: for a text of up to +SHORT-CAPTURE+ octets one on the stack,
-which FUNCTION must not keep."
+perhaps longer: for a text of up to +SHORT-CAPTURE+ octets a scratch vector
+(WITH-SCRATCH-VECTORS), which FUNCTION must not keep."
   (declare (type fixnum start end) (type function function))
   (let ((n (- end start)))
     (if (> n +short-capture+)
         (let ((text (tuatara.text:rope-string rope :start start :end end))) (funcall function text (length text)))
-        (let ((octets (make-array +short-capture+ :element-type '(unsigned-byte 8)))
-              (text (make-string +short-capture+)))
-          (declare (dynamic-extent octets text))
+        (with-scratch-vectors ((octets +short-capture+) (text +short-capture+ :element-type character))
           (tuatara.text:rope-copy-into rope start end octets)
           (let ((i 0) (k 0))
             (declare (type fixnum i k))

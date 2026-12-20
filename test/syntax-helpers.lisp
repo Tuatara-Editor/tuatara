@@ -49,6 +49,7 @@ each, as many as fit in them: written by halves, not consed match by match."
               (is eq :broken ended "~s" (list (length reply) width))
               (progn (false ended) (is = 0 seen)))
           (true (< seen (min matches 5000)) "~d matches taken" seen)
+          ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
           (true (< (tuatara.runtime:seconds-since began) 2)))))))
 
 ;; a Python name a.a.a ... 100,000 deep: every one of its parts holds the
@@ -99,13 +100,13 @@ each, as many as fit in them: written by halves, not consed match by match."
              (tuatara.syntax::ensure-query (tuatara.syntax::tree-helper tree) query)
              (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p
                                                                 (this-thread-only)))
-                   (started (get-internal-real-time)))
+                   (started (monotonic-seconds)))
                (tuatara.syntax:map-query-matches (lambda (pattern captures count)
                                                    (declare (ignore pattern captures count))
                                                    (incf seen))
                                                  query tree rope 0 10 :partial t)
-               (true (< (tuatara.runtime:seconds-since started) 0.2) "~,3f s"
-                     (tuatara.runtime:seconds-since started))
+               (true (< (- (monotonic-seconds) started) 0.2) "~,3f s"
+                     (- (monotonic-seconds) started))
                (fail (tuatara.syntax:map-query-matches (lambda (pattern captures count)
                                                          (declare (ignore pattern captures count))
                                                          (incf seen))
@@ -136,12 +137,12 @@ each, as many as fit in them: written by halves, not consed match by match."
              (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p
                                                                 (this-thread-only)))
                    (tuatara.syntax::*quick-matches-time* 0.03)
-                   (started (get-internal-real-time)))
+                   (started (monotonic-seconds)))
                (tuatara.syntax:map-query-matches (lambda (pattern captures count)
                                                    (declare (ignore pattern captures count)))
                                                  query tree rope 0 octets :partial t)
-               (true (< (tuatara.runtime:seconds-since started) 0.5) "~,3f s"
-                     (tuatara.runtime:seconds-since started)))
+               (true (< (- (monotonic-seconds) started) 0.5) "~,3f s"
+                     (- (monotonic-seconds) started)))
              (is = 1 noted "the matches stopped at their time"))
         (sb-int:unencapsulate 'tuatara.syntax::too-many-matches 'counted)
         (release-parse tree parser)))))
@@ -1101,9 +1102,9 @@ ended, or NIL when no connection to it could be had."
                               (sleep 0.5))))))
              (sb-thread:wait-on-semaphore holding)
              ;; the start busy: given up on at once, nothing ended for room
-             (let ((began (get-internal-real-time)))
+             (let ((began (monotonic-seconds)))
                (is eq :busy (tuatara.syntax::start-own-helper :buffer buffer :at-once t))
-               (true (< (tuatara.runtime:seconds-since began) 0.05)))
+               (true (< (- (monotonic-seconds) began) 0.05)))
              (true (tuatara.syntax:helper-alive first))
              (sb-thread:join-thread holder))
            ;; set going slowly: given up on at once, started in the background
@@ -1112,9 +1113,9 @@ ended, or NIL when no connection to it could be had."
                                                                 (sleep 0.3)
                                                                 (apply function arguments)))
            (unwind-protect
-                (let ((began (get-internal-real-time)))
+                (let ((began (monotonic-seconds)))
                   (false (tuatara.syntax:buffer-helper-soon buffer))
-                  (true (< (tuatara.runtime:seconds-since began) 0.2)))
+                  (true (< (- (monotonic-seconds) began) 0.2)))
              (sb-int:unencapsulate 'tuatara.io:sandbox-start 'slow))
            (true (loop repeat 500
                        thereis (let ((own (tuatara.buffer:buffer-local buffer :syntax-helper)))

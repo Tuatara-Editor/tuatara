@@ -256,6 +256,7 @@ and zooms kept for the next time."
               (list (append '(:page ("sh" "-c" "exit 1")) (first tuatara.defaults::*pdf-decoders*))))
             (start (get-internal-real-time)))
         (multiple-value-bind (f editor) (pdf-session file nil "j" :cell-pixels '(10 20))
+          ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
           (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
           (true (tuatara.frontend.fake:fake-frame-showing f "Page 1 could not be drawn"))
           (let ((view (tuatara.defaults::pdf-view-of (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))

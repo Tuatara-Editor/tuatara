@@ -165,9 +165,9 @@
   (with-snippets (("fundamental-mode" "many" (with-output-to-string (out)
                                                (format out "# key: mf~%# --~%")
                                                (loop for n from 1 to 20000 do (format out "${~d:f} " n)))))
-    (let* ((started (get-internal-real-time))
+    (let* ((started (monotonic-seconds))
            (text (session-text (nth-value 1 (run-keys "m f TAB" :text "")))))
-      (true (< (- (get-internal-real-time) started) (* 4 internal-time-units-per-second)))
+      (true (< (- (monotonic-seconds) started) 4))
       (is = 40000 (length text)))))
 
 (define-test (snippets built-in-ones-read-once)

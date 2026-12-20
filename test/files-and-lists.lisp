@@ -222,6 +222,7 @@ which gives the directory, or :FAILED when it is refused."
                     (second (unpack-in-thread program (list t)))
                     (b (sb-thread:join-thread second :default :timeout :timeout 30)))
                (is eq :failed b)
+               ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second))))
              (sb-thread:join-thread first :default nil :timeout 30))
         (forget-unpacked "stopped-unpacker")))))

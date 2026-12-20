@@ -506,7 +506,8 @@ or keep the word, while the editor runs, in the file's own word list (as
             (message "No word spelt wrong in sight")
             (destructuring-bind (start end word) target
               (let ((suggested (spelling-suggest languages word)))
-                (when (wait-until-interruptibly (lambda () (cdr suggested)) :message "Looking for suggestions...")
+                (when (wait-until-interruptibly (lambda () (published (cdr suggested)))
+                                                :message "Looking for suggestions...")
                   (let ((chosen (completing-read
                                  (format nil "Correct ~a: " word)
                                  (append (loop for (s . language) in (car suggested)

@@ -563,6 +563,8 @@ were before MAP-LINE-SLICES: (LINE START END START-COLUMN END-COLUMN LINE-END)."
                               (tuatara.text:rope-skip-octets rope 1 tuatara.text:*blank-octets*)
                               (tuatara.text:rope-bracket-match rope 0)
                               (tuatara.text:rope-line-downward rope 6 :blank nil))))))
+      ;; once, so that a thread lending scratch vectors (WITH-SCRATCH-VECTORS) keeps those the calls ask for
+      (made 1)
       (let ((each (/ (- (made 400) (made 100)) 300)))
         (true (< each 8) "~:d octets a call" (round each))))))
 
@@ -638,6 +640,8 @@ cd")
              (nth-value 2 (measuring
                             (dotimes (i 20)
                               (tuatara.text:rope-find-octet-backward rope 10 :start (- 200002 back) :end 200002))))))
+      ;; once, so that a thread lending scratch vectors (WITH-SCRATCH-VECTORS) keeps those the searches ask for
+      (made 64000)
       (let ((each (/ (- (made 64000) (made 4000)) 20)))
         (true (< each 1024) "~:d octets a search" (round each))))
     (is = 2 (tuatara.text:rope-line-start rope 150000))
