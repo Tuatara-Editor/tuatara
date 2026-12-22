@@ -200,19 +200,20 @@ layout had it. It is the character there (in the hex view, the octet), the end
 of the line when the cell is past its text, the last character of a row a long
 line goes on from, or the end of what the window shows when the cell is below
 it."
-  (let* ((rows (tuatara.display:window-rows window))
-         (r (max 0 (layout-row window (nth-value 1 (window-text-cell window column row)))))
-         (c (max 0 (nth-value 0 (window-text-cell window column row))))
-         ;; on a row drawn large, as many times fewer columns
-         (c (if (< r (length rows))
-                (floor c (tuatara.display:text-scale (tuatara.display:row-scale (aref rows r))))
-                c)))
-    (if (zerop (length rows))
-        (tuatara.display:window-start window)
-        (let ((shown (aref rows (min r (1- (length rows))))))
-          (if (>= r (length rows))
-              (tuatara.display:row-shown-end shown)
-              (tuatara.display:row-position-at shown c))))))
+  (multiple-value-bind (text-column text-row) (window-text-cell window column row)
+    (let* ((rows (tuatara.display:window-rows window))
+           (r (max 0 (layout-row window text-row)))
+           (c (max 0 text-column))
+           ;; on a row drawn large, as many times fewer columns
+           (c (if (< r (length rows))
+                  (floor c (tuatara.display:text-scale (tuatara.display:row-scale (aref rows r))))
+                  c)))
+      (if (zerop (length rows))
+          (tuatara.display:window-start window)
+          (let ((shown (aref rows (min r (1- (length rows))))))
+            (if (>= r (length rows))
+                (tuatara.display:row-shown-end shown)
+                (tuatara.display:row-position-at shown c)))))))
 
 (defun window-towards (direction &optional (window (editor-window *editor*)))
   "The window next to WINDOW in DIRECTION (:left, :right, :above or :below),
@@ -290,11 +291,11 @@ to the window.
   (let ((which (if (listp which) which (list which))))
     (dolist (item which)
       (unless (or (stringp item) (symbolp item))
-        (refuse "~s names no buffers: use a name, a kind such as :help, or a major mode." item)))
+        (refuse "~s names no buffers: use a name, a kind such as :help, or a major mode" item)))
     (unless (member place *places*)
-      (refuse "~s is no place; use one of ~{~(~s~)~^ ~}." place *places*))
+      (refuse "~s is no place; use one of ~{~(~s~)~^ ~}" place *places*))
     (unless (typep size '(or null (eql :fit) (integer 1) (real (0) (1))))
-      (refuse "~s is no size; use a fraction such as 0.3, a number of rows or columns, or :fit." size))
+      (refuse "~s is no size; use a fraction such as 0.3, a number of rows or columns, or :fit" size))
     (let ((rule (make-buffer-place which place size keep select)))
       (setf *buffer-places* (cons rule (remove which *buffer-places* :key #'buffer-place-which :test #'equal)))
       rule)))
@@ -366,33 +367,41 @@ Complexity: O(buffers)."
             (loop for b in tuatara.buffer:*buffers*
                   unless (gethash b seen) collect b))))
 
+(defun buffer-used-last (usable &key shown-too)
+  "The buffer used last (BUFFERS-IN-USE-ORDER) of those for which USABLE, a
+function of one, is true: one no window shows before one that some window
+shows, unless SHOWN-TOO; never one whose name begins with a space. NIL when
+there is none."
+  (let ((shown (mapcar #'tuatara.display:window-buffer (editor-windows)))
+        (order (remove-if-not (lambda (b)
+                                (and (not (uiop:string-prefix-p " " (tuatara.buffer:buffer-name b)))
+                                     (funcall usable b)))
+                              (buffers-in-use-order))))
+    (or (and (not shown-too) (find-if-not (lambda (b) (member b shown)) order))
+        (first order))))
+
 (defun other-buffer (&optional (buffer (current-buffer)) visible-ok)
   "The buffer used most recently other than BUFFER, of those offered to the
-client working in the frame (CLIENT-BUFFERS): one no window shows before one
-that some window shows, unless VISIBLE-OK; then any other buffer; never one
-whose name begins with a space; a new one (NEW-BUFFER) when there is none."
-  (let ((shown (mapcar #'tuatara.display:window-buffer (editor-windows)))
-        (order (client-buffers (buffers-in-use-order))))
-    (flet ((usable (b) (let ((name (tuatara.buffer:buffer-name b)))
-                         (and (not (eq b buffer))
-                              (not (and (plusp (length name)) (char= #\Space (char name 0))))))))
-      (or (find-if (lambda (b) (and (usable b) (or visible-ok (not (member b shown))))) order)
-          (find-if #'usable order)
-          (new-buffer)))))
+client working in the frame (CLIENT-SEES-BUFFER-P): one no window shows before
+one that some window shows, unless VISIBLE-OK; never one whose name begins
+with a space; a new one (NEW-BUFFER) when there is none."
+  (let ((client (current-client)))
+    (or (buffer-used-last (lambda (b) (and (not (eq b buffer)) (client-sees-buffer-p client b)))
+                          :shown-too visible-ok)
+        (new-buffer))))
 
 (defun replacement-buffer (window &optional except)
   "The buffer to show in WINDOW instead of its own: the one it showed before,
-else one no window shows, else any other; never EXCEPT, the buffer being
-killed. In a client of an editor running in the background, only one of the
-client's own (CLIENT-OWN-BUFFER-P). A new one (NEW-BUFFER) when there is none."
+else the one used last (BUFFER-USED-LAST), one no window shows first; never
+EXCEPT, the buffer being killed. In a client of an editor running in the
+background, only one of the client's own (CLIENT-OWN-BUFFER-P). A new one
+\(NEW-BUFFER) when there is none."
   (let ((own (tuatara.display:window-buffer window))
-        (shown (mapcar #'tuatara.display:window-buffer (editor-windows)))
         (client (current-client)))
     (flet ((usable (b) (and (not (eq b own)) (not (eq b except)) (client-own-buffer-p client b))))
       (or (find-if (lambda (b) (and (usable b) (live-buffer-p b)))
                    (mapcar #'first (tuatara.display:window-history window)))
-          (find-if (lambda (b) (and (usable b) (not (member b shown)))) tuatara.buffer:*buffers*)
-          (find-if #'usable tuatara.buffer:*buffers*)
+          (buffer-used-last #'usable)
           (new-buffer except)))))
 
 (defun place-size (size area arrangement buffer)
@@ -539,7 +548,7 @@ NIL when there is no room for a new one."
   (unless (live-buffer-p buffer)
     (refuse "~a has been killed" (tuatara.buffer:buffer-name buffer)))
   (unless (member place '(:here :bottom :top :left :right))
-    (refuse "~s is no place for it; use :here, :bottom, :top, :left or :right." place))
+    (refuse "~s is no place for it; use :here, :bottom, :top, :left or :right" place))
   (let ((editor *editor*))
     (fit-windows editor)
     (let ((window (cond ((eq place :here) (show-in-window (editor-window editor) buffer nil))

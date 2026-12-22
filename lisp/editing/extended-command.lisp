@@ -151,11 +151,12 @@ and the first sentence of its docstring at the right."
 
 (defgeneric mode-completion-at-point (mode buffer position)
   (:documentation "What completing at POSITION of BUFFER in MODE offers, as
-seven values. They are the start and end of the word there, the candidates for
+eight values. They are the start and end of the word there, the candidates for
 it (a list of CANDIDATE), and the functions giving what is said beside a
 candidate, its documentation, and whether a character can be part of a word
-(see COMPLETE-IN-TEXT). The last is true for the candidates to be kept in the
-order given. NIL when MODE completes nothing. A LATER gives the same values
+(see COMPLETE-IN-TEXT). The seventh is true for the candidates to be kept in
+the order given. The last is true when they are only a part of what there is,
+to be asked for again as more of the word is typed. NIL when MODE completes nothing. A LATER gives the same values
 once they come, for a mode that asks a program.")
   (:method (mode buffer position) (declare (ignore mode buffer position)) nil))
 
@@ -181,11 +182,20 @@ them."
 \(MODE-COMPLETION-AT-POINT); where it offers nothing, with WORDS the words of
 the buffers (WORD-COMPLETION-AT-POINT), or with WORDS :ONLY those alone; where
 nothing is offered, say so, unless QUIET."
-  (flet ((complete (&optional start end candidates annotate document constituent keep-order)
-           (if (null start)
-               (unless quiet (message "Nothing to complete here"))
-               (complete-in-text b start end candidates :annotate annotate :document document :keep-order keep-order
-                                                        :constituent (or constituent #'graphic-char-p)))))
+  (labels ((offered () (mode-completion-at-point (buffer-major-mode b) b (point)))
+           (again (give)
+             ;; a part of what the mode has: asked anew for the word as it is now
+             (multiple-value-call #'take-answer b
+               (lambda (&optional start end candidates annotate document constituent keep-order part)
+                 (declare (ignore end annotate document constituent keep-order))
+                 (funcall give (and start candidates) (and part #'again)))
+               (offered)))
+           (complete (&optional start end candidates annotate document constituent keep-order part)
+             (if (null start)
+                 (unless quiet (message "Nothing to complete here"))
+                 (complete-in-text b start end candidates
+                                   :annotate annotate :document document :keep-order keep-order
+                                   :constituent (or constituent #'graphic-char-p) :again (and part #'again)))))
     (if (eq words :only)
         (multiple-value-call #'complete (word-completion-at-point b (point)))
         (multiple-value-call #'take-answer b
@@ -193,11 +203,12 @@ nothing is offered, say so, unless QUIET."
             (if (or start (not words))
                 (apply #'complete start more)
                 (multiple-value-call #'complete (word-completion-at-point b (point)))))
-          (mode-completion-at-point (buffer-major-mode b) b (point))))))
+          (offered)))))
 
 (define-command execute-extended-command (:cursors :once)
   "Run a command chosen by name, with completion over every command: the
-candidates show each command's keys and the first line of its documentation."
+candidates show each command's keys and the first sentence of its
+documentation."
   (let ((chosen (completing-read "M-x " (command-candidates) :require-match t :history *command-history*)))
     (when (symbolp chosen)
       (setf *command-history* (pushed-and-kept (string-downcase (symbol-name chosen)) *command-history*))

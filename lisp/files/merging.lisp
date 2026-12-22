@@ -16,7 +16,7 @@ changed in one only taken as changed, those changed in both ways between
 <<<<<<<, |||||||, ======= and >>>>>>> lines. merge-file, shut in, sees only
 the three, read only. Stopped when CANCEL's car turns true; an error saying
 why when it cannot be done."
-  (multiple-value-bind (output outcome said)
+  (multiple-value-bind (output outcome said code)
       (tuatara.io:sandbox-run "git" (list "merge-file" "-p" "--diff3" "-L" "local" "-L" "base" "-L" "remote"
                                           (tuatara.io:real-place local)
                                           (tuatara.io:real-place base)
@@ -25,8 +25,10 @@ why when it cannot be done."
                               :cancel cancel
                               :ended-well (loop for n from 0 to 127 collect n)
                               :directories (sandbox-shown-paths (list local base remote)))
-    (unless (eq outcome :done)
-      (refuse "~a" (sandbox-outcome-words outcome said :label "git merge-file")))
+    ;; a code above 0 counts the conflicts, whose markers are then in the merge: with nothing printed, it
+    ;; says that git could not be started
+    (unless (and (eq outcome :done) (or (eql code 0) (plusp (length output))))
+      (refuse "~a" (sandbox-outcome-words (if (eq outcome :done) :failed outcome) said :label "git merge-file")))
     output))
 
 (define-record (merge-job (:include tuatara.runtime:job)

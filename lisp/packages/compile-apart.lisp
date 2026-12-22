@@ -18,8 +18,8 @@ last ones, to say why it failed.")
 (defun note-package-compiling (file)
   "As FILE, of a package, is about to be compiled: an error while the editor
 waits for a package to load (*PACKAGE-COMPILING* :REFUSED) or in a sandbox call
-\(:SANDBOX), for FILE changed after the package was compiled; said on the output the first time in
-a process compiling a package apart (:APART)."
+\(:SANDBOX), for FILE changed after the package was compiled; said on the output
+the first time in a process compiling a package apart (:APART)."
   (case *package-compiling*
     (:refused (refuse "~a changed while the package was being compiled; it loads as changed the next time it is loaded"
                       (abbreviated-path (tuatara.io:native file))))
@@ -142,10 +142,6 @@ from the core made for that (COMPILER-CORE); NIL when there is none."
   "The most characters kept of a line a process compiling a package apart
 says; the rest of it is read and let go.")
 
-(defparameter *package-child-said-limit* (* 64 1024)
-  "The most characters read and kept in all of what a process compiling a
-package apart says; the rest is read and let go, so that it never waits.")
-
 (defun compile-package-apart (job directory name file)
   "Compile the package NAME in DIRECTORY, FILE its entry when named, in a process
 of its own, this Tuatara run again (PACKAGE-COMPILER-COMMAND): it loads the
@@ -159,12 +155,12 @@ NIL when it failed there, as code of the package's that needs what only the
 editor has does, the last of what the process said kept in *Messages*, or
 when there is nothing to run it from (COMPILER-CORE). It
 is refused for names this Tuatara lacks only as it loads in the editor
-\(REFUSE-PACKAGE). What the process says is read a line of at most
-*PACKAGE-CHILD-LINE-LIMIT* at a time, *PACKAGE-CHILD-SAID-LIMIT* in all."
+\(REFUSE-PACKAGE). What the process says is read to its end, a line of at most
+*PACKAGE-CHILD-LINE-LIMIT* at a time, the last *PACKAGE-CHILD-SAID-LINES* kept."
   (let ((request (format nil "~acompile-~a.request" (package-cache) (tuatara.io:random-name)))
         (token (tuatara.io:random-name))
         (command (package-compiler-command))
-        (said '()) (kept 0) (read 0))
+        (said '()) (kept 0))
     (unless command
       (return-from compile-package-apart nil))
     (tuatara.io:ensure-private-directory (package-cache))
@@ -176,14 +172,13 @@ is refused for names this Tuatara lacks only as it loads in the editor
                         (loop for line = (tuatara.io:read-line-bounded (sb-ext:process-output process)
                                                                        *package-child-line-limit*)
                               while line
-                              do (incf read (length line))
+                              do
                               (cond ((string= line *package-compiling-line*)
                                      ;; PACKAGE-FETCH is defined in a later file: called, not inlined
                                      (locally (declare (notinline package-fetch-compiled (setf package-fetch-compiled)))
                                        (unless (package-fetch-compiled job)
                                          (setf (package-fetch-compiled job) t)
                                          (message "Compiling the package ~a in the background..." name))))
-                                    ((> read *package-child-said-limit*))
                                     (t (push line said)
                                        ;; cut back to the last lines only when twice as many are held
                                        (when (> (incf kept) (* 2 *package-child-said-lines*))

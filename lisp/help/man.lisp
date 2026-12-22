@@ -129,9 +129,14 @@ string with its payload."
         (values out marks)
         (values (subseq out 0 count) (subseq marks 0 count)))))
 
+(defparameter *man-section-pattern* "[0-9][A-Za-z0-9]*|[lnop]"
+  "A section of the manual as a regular expression: a number with letters
+after it or not (1, 3p, 3x), or one of the letters l, n, o and p, the
+sections Tcl and others put their pages in.")
+
 (defparameter *man-reference-pattern*
-  (cl-ppcre:create-scanner "([A-Za-z0-9_][A-Za-z0-9_.+:@-]*)\\(([0-9][A-Za-z0-9]*)\\)")
-  "A reference to another page as pages write it: ls(1), printf(3p).")
+  (cl-ppcre:create-scanner (format nil "([A-Za-z0-9_][A-Za-z0-9_.+:@-]*)\\((~a)\\)" *man-section-pattern*))
+  "A reference to another page as pages write it: ls(1), printf(3p), after(n).")
 
 (defun man-pieces (text follow)
   "The pieces (SHOW-HELP-PIECES) of the page whose printed output is TEXT:
@@ -239,9 +244,10 @@ A page can still be asked for by name."
 
 (defun man-file-p (path)
   "True when PATH is named as the source of a manual page: a number after the
-last dot (ls.1, printf.3p), or man, mdoc or roff."
+last dot (ls.1, printf.3p), n (after.n, as Tcl names its pages), or man, mdoc
+or roff."
   (and path
-       (cl-ppcre:scan "\\.([1-9][A-Za-z0-9]*|man|mdoc|roff)$" (tuatara.io:native-file-name path))
+       (cl-ppcre:scan "\\.([1-9][A-Za-z0-9]*|n|man|mdoc|roff)$" (tuatara.io:native-file-name path))
        t))
 
 (defun read-man-page ()
@@ -266,11 +272,12 @@ source of a page, that file is the default. Returns the answer, a string."
 (defun man-request (asked)
   "What to give man for the page ASKED for, as the arguments after its name, or
 an error saying why it cannot be: \"ls\", \"ls(1)\" and \"1 ls\" are the three
-ways to name a page and its section. A name with a slash in it, or beginning
-with a dash, is refused: man would take it for a file or an option."
+ways to name a page and its section (*MAN-SECTION-PATTERN*: after(n) too). A
+name with a slash in it, or beginning with a dash, is refused: man would take
+it for a file or an option."
   (multiple-value-bind (all groups)
-      (cl-ppcre:scan-to-strings (concatenate 'string "^\\s*(?:([^\\s/()]+)\\(([0-9][A-Za-z0-9]*)\\)"
-                                             "|([0-9][A-Za-z0-9]*)\\s+([^\\s/()]+)|([^\\s/()]+))\\s*$")
+      (cl-ppcre:scan-to-strings (format nil "^\\s*(?:([^\\s/()]+)\\((~a)\\)|(~a)\\s+([^\\s/()]+)|([^\\s/()]+))\\s*$"
+                                        *man-section-pattern* *man-section-pattern*)
                                 asked)
     (unless all (refuse "~a is not the name of a manual page" (tuatara.display:shorten-string asked 40)))
     (let ((name (or (aref groups 0) (aref groups 3) (aref groups 4)))

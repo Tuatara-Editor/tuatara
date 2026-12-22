@@ -47,33 +47,42 @@ changed since they were: all in its kind of line, or with :wave as standard."
               do (tuatara.display:set-user-face face :underline (case style (:wave standard) (:dotted :dotted) (t t)))))
       (setf *diagnostics-style-shown* style))))
 
-(define-record (diagnostic (:type list) (:constructor make-diagnostic (start end severity message source))
+(define-record (diagnostic (:type list) (:constructor make-diagnostic
+                                             (start end severity message source &optional server json))
                            (:copier nil))
   "What a language server found wrong: from byte START to END of its buffer;
 SEVERITY 1 an error, 2 a warning, 3 information, 4 a hint; MESSAGE, its
-words; SOURCE, what found it (the server, or a checker of its own)."
+words; SOURCE, what found it (the server, or a checker of its own). JSON is
+the Diagnostic as SERVER sent it, which knows it by more than is shown."
   (start nil :documentation "The byte of the buffer where DIAGNOSTIC starts.")
   (end nil :documentation "The byte of the buffer where DIAGNOSTIC ends.")
   (severity nil :documentation "How serious DIAGNOSTIC is: 1 an error, 2 a warning, 3 information, 4 a hint.")
   (message nil :documentation "The words of DIAGNOSTIC.")
-  (source nil :documentation "What found DIAGNOSTIC, the server or a checker of its own."))
+  (source nil :documentation "What found DIAGNOSTIC, the server or a checker of its own.")
+  (server nil :documentation "The language server that sent DIAGNOSTIC.")
+  (json nil :documentation "DIAGNOSTIC as its server sent it, a JSON object, sent back when its fixes are asked for."))
 
 (defvar *lsp-most-diagnostics* 5000
   "The most of what one language server found wrong in one document that is
-kept, the worst first: a generated file can have tens of thousands.")
+kept, and the most the list of \\[lsp-diagnostics] shows, the worst of it: a
+generated file can have tens of thousands.")
 
 (defun diagnostic-table (buffer)
-  "What BUFFER's language servers found wrong in it, as five values: a PLACED
-of them all in order of place, a vector; a vector of reaches over it, laid
-out as a balanced tree of the PLACED's items, the middle one of each stretch
-its root: for each item, the furthest any in its stretch reaches (its end,
-or the octet after its start when that is further); the errors and the
-warnings among them, counted; and the version of the text the reaches are
+  "What BUFFER's language servers found wrong in it, as five values. The first
+is a PLACED of them all, its items a vector in order of place. The second is
+a vector of how far they reach. The third and fourth count the errors and the
+warnings among them. The fifth is the version of the text the reaches are
 offsets in (a TUATARA.TEXT:VERSION), which stays as it was when the PLACED's
 items are moved on.
-Made again only when what was found changes; the places are moved with the
-text typed as they are looked at. Complexity: O(found log found) when what
-was found changed, else O(1)."
+
+The reaches are for finding quickly what touches a place (DIAGNOSTICS-NEAR).
+They are laid out as a balanced tree over the items, the middle item of each
+stretch its root. Each is the furthest any item in its stretch reaches, an
+item reaching its end, or the octet after its start when that is further.
+
+The table is made again only when what was found changes. The places are moved
+with the text typed as they are looked at. Complexity: O(found log found) when
+what was found changed, else O(1)."
   (let ((found (tuatara.buffer:buffer-local buffer 'lsp-diagnostics))
         (kept (tuatara.buffer:buffer-local buffer 'lsp-diagnostics-sorted)))
     (unless (and kept (eq (first kept) found))
@@ -153,7 +162,8 @@ when it says no severity known, what found it the server when it says not,
 on one line (TUATARA.TEXT:ONE-LINE)."
   (make-diagnostic start end (first (severity-entry (or (tuatara.text:json-integer item "severity") 1)))
                    (string-trim '(#\Space #\Newline) (or (tuatara.text:json-text item "message") ""))
-                   (tuatara.text:one-line (or (tuatara.text:json-text item "source") (lsp-server-name server)))))
+                   (tuatara.text:one-line (or (tuatara.text:json-text item "source") (lsp-server-name server)))
+                   server item))
 
 (defvar *lsp-file-diagnostics* (make-hash-table :test 'equal)
   "What language servers found wrong in files not open, by the file's native
@@ -214,13 +224,9 @@ worst kept. The count of all there are is the second value."
                        when (member server *lsp-servers*)
                        do (loop for d across items do (push (list path server d) entries) (incf count)))))
              *lsp-file-diagnostics*)
-    (let ((entries (nreverse entries)))
-      (when (> count *lsp-most-diagnostics*)
-        (setf entries (subseq (stable-sort entries #'<
-                                           :key (lambda (entry)
-                                                  (or (tuatara.text:json-integer (third entry) "severity") 1)))
-                              0 *lsp-most-diagnostics*)))
-      (values (stable-sort entries #'string< :key #'first) count))))
+    (values (stable-sort (worst-of (nreverse entries) *lsp-most-diagnostics* (lambda (e) (json-severity (third e))))
+                         #'string< :key #'first)
+            count)))
 
 (define-lsp-notification "textDocument/publishDiagnostics" (server params)
   (let* ((uri (tuatara.text:json-text params "uri"))
@@ -242,13 +248,34 @@ worst kept. The count of all there are is the second value."
           (unless (tuatara.buffer:buffer-local buffer 'lsp-hints)
             (lsp-ask-hints doc)))))))
 
+(defun json-severity (item)
+  "The severity ITEM, a Diagnostic a server sent, says it is of: 1, an error, when it says none."
+  (or (tuatara.text:json-integer item "severity") 1))
+
+(defun worst-of (items most severity)
+  "The worst MOST of ITEMS, a list of what servers found, SEVERITY a function
+giving how bad each is (1 the worst), in the order they are in; ITEMS itself
+when there are no more than that. Complexity: O(items)."
+  (if (<= (length items) most)
+      items
+      (let ((room (make-array 5 :initial-element 0)))
+        (flet ((kind (item) (max 1 (min 4 (funcall severity item)))))
+          (dolist (item items) (incf (aref room (kind item))))
+          ;; how many of each kind there is room for, the worst kinds first
+          (loop with left = most
+                for kind from 1 to 4
+                do (setf (aref room kind) (min left (aref room kind)))
+                   (decf left (aref room kind)))
+          (loop for item in items
+                unless (minusp (decf (aref room (kind item))))
+                  collect item)))))
+
 (defun worst-diagnostics (items &optional (most *lsp-most-diagnostics*))
-  "ITEMS, a vector of Diagnostics a server sent, MOST at most: the worst kept,
-in the order sent among those as bad."
-  (if (> (length items) most)
-      (subseq (stable-sort (copy-seq items) #'< :key (lambda (d) (or (tuatara.text:json-integer d "severity") 1)))
-              0 most)
-      items))
+  "ITEMS, a vector of Diagnostics a server sent, MOST at most, the worst kept
+\(WORST-OF)."
+  (if (<= (length items) most)
+      items
+      (coerce (worst-of (coerce items 'list) most #'json-severity) 'vector)))
 
 (defun diagnostic-entries (doc server items)
   "ITEMS, a vector of the Diagnostics SERVER gave for DOC, as DIAGNOSTICs;
@@ -545,17 +572,20 @@ NIL, a hidden list being made again when it is shown."
 
 (defun diagnostics-show (buffer &optional (point 1))
   "Fill BUFFER, the list of what the servers found, point on line POINT, or
-with :keep where it was; of the files not open, the worst
-*LSP-MOST-DIAGNOSTICS* (FILE-DIAGNOSTIC-ENTRIES)."
+with :keep where it was: those of the open buffers, then of the files not
+open (FILE-DIAGNOSTIC-ENTRIES), the worst *LSP-MOST-DIAGNOSTICS* of them all."
   (multiple-value-bind (files all-files) (file-diagnostic-entries)
-    (let ((entries (append (loop for b in tuatara.buffer:*buffers*
-                                 append (loop for d in (buffer-diagnostics b) collect (cons b d)))
-                           files)))
+    (let* ((open (loop for b in tuatara.buffer:*buffers*
+                       nconc (loop for d in (buffer-diagnostics b) collect (cons b d))))
+           (all (+ (length open) all-files))
+           (entries (worst-of (nconc open files) *lsp-most-diagnostics*
+                              (lambda (entry)
+                                (if (stringp (first entry))
+                                    (json-severity (third entry))
+                                    (diagnostic-severity (cdr entry)))))))
       (render-pieces buffer
-                     (cons (format nil "  Found by the language servers: ~d~@[, the worst ~d in files not open ~
-                                        shown~]~%"
-                                   (+ (length entries) (- all-files (length files)))
-                                   (and (< (length files) all-files) (length files)))
+                     (cons (format nil "  Found by the language servers: ~d~@[, the worst ~d shown~]~%"
+                                   all (and (< (length entries) all) (length entries)))
                            (loop for entry in entries
                                  collect (if (stringp (first entry))
                                              (apply #'file-diagnostic-piece entry)

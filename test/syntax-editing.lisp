@@ -1352,7 +1352,12 @@ language's colour."
 ;; Commands whose matches of the code were given up on the editor's thread,
 ;; run again once they are found in the background (HOST-MATCHES-LATER)
 
-(defun deep-rust-text (depth)
+(defparameter *deep-rust-depth* 900
+  "How deep the field chain of DEEP-RUST-TEXT is in the tests: deep enough
+for its matches to take longer than the editor's thread gives them, within
+the matches the helper follows at once.")
+
+(defun deep-rust-text (&optional (depth *deep-rust-depth*))
   "Rust text of a function, its lines not indented, one of them a field
 chain DEPTH deep."
   (with-output-to-string (s)
@@ -1360,7 +1365,7 @@ chain DEPTH deep."
     (dotimes (i depth) (write-string ".a" s))
     (format s ";~%if x {~%return;~%}~%}~%")))
 
-(defun session-on-deep-rust (actions &key (depth 3000) (text (deep-rust-text depth)) (type "rs"))
+(defun session-on-deep-rust (actions &key (depth *deep-rust-depth*) (text (deep-rust-text depth)) (type "rs"))
   "Run ACTIONS, a list of keys and functions as RUN-KEYS takes them, in a
 session on a file of TYPE holding TEXT, a Rust file of DEEP-RUST-TEXT unless
 given, once its syntax tree is made, the editor's thread given 1 ms for
@@ -1421,8 +1426,280 @@ matches; the buffer's text, as it was at the end."
            (declare (ignore text))
            (true (plusp found) "matches found in the background")
            (is equal '(0 4 4 8 4 0) (line-indents (first undone)) "indented")
-           (is equal (deep-rust-text 3000) (second undone) "one step undone"))
+           (is equal (deep-rust-text) (second undone) "one step undone"))
       (sb-int:unencapsulate 'tuatara.syntax:matches-found 'counted))))
+
+(define-test (syntax indent-refused-when-nested-too-deep)
+  ;; code nested deeper than the matches the helper follows at once: indenting
+  ;; it is refused in words that say so, the text left as it was
+  (with-messages-said (said)
+    (let ((text (session-on-deep-rust
+                 (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                       (command-run 'tuatara.defaults::indent-region)
+                       (session-awaited (lambda (f)
+                                          (declare (ignore f))
+                                          (search "to read: nothing was done" (said)))))
+                 :depth 3000)))
+      (true (search "The code here is nested too deep to read: nothing was done" (said)) "~a" (said))
+      (is equal (deep-rust-text 3000) text))))
+
+;; Code nested deeper than the nodes read around a line at once (deep blocks,
+;; deep brackets): refused at once, never indented to a column cut short
+
+(defun deep-rust-blocks (depth)
+  "Rust text of a function holding DEPTH blocks, each inside the one before,
+its lines not indented."
+  (with-output-to-string (s)
+    (format s "fn main() {~%")
+    (dotimes (i depth) (format s "if a {~%"))
+    (format s "x();~%")
+    (dotimes (i depth) (format s "}~%"))
+    (format s "}~%")))
+
+(defun deep-rust-brackets (depth)
+  "Rust text of a function holding an array DEPTH arrays deep, a bracket to a
+line, its lines not indented."
+  (with-output-to-string (s)
+    (format s "fn main() {~%let v = ")
+    (dotimes (i depth) (format s "[~%"))
+    (format s "1~%")
+    (dotimes (i depth) (format s "]~%"))
+    (format s ";~%}~%")))
+
+(defun indent-region-on-deep (text)
+  "Indent the whole of TEXT, Rust, in a session as M-x indent-region does,
+once its jobs are done: what was said, the text at the end, and the most
+seconds the editor's thread spent in one go indenting, as three values."
+  (let ((most 0))
+    (sb-int:encapsulate 'tuatara.defaults::indent-lines 'timed
+                        (lambda (function &rest arguments)
+                          (let ((start (get-internal-real-time)))
+                            (unwind-protect (apply function arguments)
+                              (setf most (max most (tuatara.runtime:seconds-since start)))))))
+    (unwind-protect
+         (with-messages-said (said)
+           (let ((out (session-on-deep-rust
+                       (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                             (command-run 'tuatara.defaults::indent-region)
+                             (session-awaited (lambda (f)
+                                                (declare (ignore f))
+                                                (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer))))
+                                              :seconds 120))
+                       :text text)))
+             (values (said) out most)))
+      (sb-int:unencapsulate 'tuatara.defaults::indent-lines 'timed))))
+
+(define-test (syntax deep-blocks-refused-at-once)
+  ;; 3000 blocks one inside another: refused in words that say why, the
+  ;; text as it was, the editor's thread not held up
+  (let ((text (deep-rust-blocks 3000)))
+    (multiple-value-bind (said out most) (indent-region-on-deep text)
+      (true (search "The code here is nested too deep to read: nothing was done" said) "~a" said)
+      (is equal text out)
+      (true (< most 2) "~,2f s on the editor's thread" most))))
+
+(define-test (syntax deep-brackets-refused-at-once)
+  ;; 5000 arrays one inside another, a bracket to a line: the same
+  (let ((text (deep-rust-brackets 5000)))
+    (multiple-value-bind (said out most) (indent-region-on-deep text)
+      (true (search "The code here is nested too deep to read: nothing was done" said) "~a" said)
+      (is equal text out)
+      (true (< most 2) "~,2f s on the editor's thread" most))))
+
+(define-test (syntax deep-brackets-indented-in-full)
+  ;; 300 arrays one inside another, within what is read at once: each line
+  ;; one level deeper than the one before, quickly (a guard against refusing
+  ;; too soon; the code before the limit was read passed it too)
+  (multiple-value-bind (said out most) (indent-region-on-deep (deep-rust-brackets 300))
+    (declare (ignore said))
+    (let ((indents (line-indents out)))
+      (is = (* 4 301) (nth 301 indents) "the innermost line")
+      (true (loop for i from 2 to 301 always (= (nth i indents) (+ 4 (nth (1- i) indents)))) "~a" indents)
+      (true (< most 2) "~,2f s on the editor's thread" most))))
+
+(define-test (syntax deep-brackets-at-the-limit-indented)
+  ;; 1019 arrays one inside another: the innermost line has as many nodes
+  ;; around it as are read at once, the root the last of them, and is
+  ;; indented, not refused
+  (multiple-value-bind (said out) (indent-region-on-deep (deep-rust-brackets 1019))
+    (false (search "nested too deep" said) "~a" said)
+    (is = (* 4 1020) (nth 1020 (line-indents out)))))
+
+;; Many lines indented in the background: the editor's thread not held
+
+(defun many-rust-functions (count)
+  "Rust text of COUNT small functions, their lines not indented."
+  (with-output-to-string (s)
+    (dotimes (i count)
+      (format s "fn f~d(x: i32) -> i32 {~%if x > 0 {~%return x;~%}~%x + 1~%}~%~%" i))))
+
+(define-test (syntax many-lines-indented-in-the-background)
+  ;; a whole file of 7000 lines: worked out in the background, the editor's
+  ;; thread free meanwhile; each line as a quick indent puts it, one undo
+  (let* ((text (many-rust-functions 1000))
+         (undone nil)
+         (jobs '()))
+    (sb-int:encapsulate 'tuatara.defaults::work-later 'named
+                        (lambda (function buffer words &rest more)
+                          (push words jobs)
+                          (apply function buffer words more)))
+    (multiple-value-bind (said out most)
+        (unwind-protect (let ((tuatara.defaults::*indent-later-lines* 1000))
+                          (indent-region-on-deep text))
+          (sb-int:unencapsulate 'tuatara.defaults::work-later 'named))
+      (is equal '("indenting the lines") jobs)
+      (true (search "Indented 4000 lines" said) "~a" said)
+      (is equal '(0 4 8 4 4 0) (subseq (line-indents out) 0 6))
+      (true (< most 0.2) "~,2f s on the editor's thread" most))
+    (session-on-deep-rust
+     (list (command-run 'tuatara.defaults::mark-whole-buffer)
+           (command-run 'tuatara.defaults::indent-region)
+           (session-awaited (lambda (f)
+                              (declare (ignore f))
+                              (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer))))
+                            :then (list (command-run 'tuatara.defaults::undo)
+                                        (lambda ()
+                                          (setf undone (tuatara.buffer:buffer-string
+                                                        (tuatara.command:current-buffer)))))))
+     :text text)
+    (is equal text undone "one step undone")))
+
+(define-test (syntax many-lines-left-when-edited-meanwhile)
+  ;; the text changed while the lines are worked out: nothing indented
+  (sb-int:encapsulate 'tuatara.defaults::mode-indent-lines 'slow
+                      (lambda (function &rest arguments) (sleep 0.5) (apply function arguments)))
+  (unwind-protect
+       (with-messages-said (said)
+         (let ((out (session-on-deep-rust
+                     (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                           (command-run 'tuatara.defaults::indent-region)
+                           (lambda () (tuatara.buffer:buffer-insert (tuatara.command:current-buffer) 0 "// "))
+                           (session-awaited (lambda (f)
+                                              (declare (ignore f))
+                                              (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer))))))
+                     :text (many-rust-functions 300))))
+           (true (search "the text changed meanwhile" (said)) "~a" (said))
+           (is equal (concatenate 'string "// " (many-rust-functions 300)) out)))
+    (sb-int:unencapsulate 'tuatara.defaults::mode-indent-lines 'slow)))
+
+(define-test (syntax many-lines-indented-at-once-while-keys-play)
+  ;; while recorded keys play, many lines are indented at once: the next
+  ;; key played, an edit, does not drop them
+  (with-messages-said (said)
+    (let ((out (session-on-deep-rust
+                (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                      (lambda ()
+                        (sb-int:encapsulate 'tuatara.command::keys-playing-p 'playing (constantly t))
+                        ;; the editor's usual time for the matches, not the sessions' short one
+                        (unwind-protect (let ((tuatara.syntax::*quick-matches-time* 10))
+                                          (tuatara.command:run-command tuatara.command:*editor*
+                                                                       'tuatara.defaults::indent-region))
+                          (sb-int:unencapsulate 'tuatara.command::keys-playing-p 'playing)))
+                      (lambda () (tuatara.buffer:buffer-insert (tuatara.command:current-buffer) 0 "// "))
+                      (session-awaited (lambda (f)
+                                         (declare (ignore f))
+                                         (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer))))))
+                :text (many-rust-functions 300))))
+      (true (search "Indented 1200 lines" (said)) "~a" (said))
+      (is equal '(0 4 8 4 4 0) (subseq (line-indents out) 0 6)))))
+
+(define-test (syntax many-lines-asked-again-indented-once)
+  ;; indenting asked again before the first is worked out: done after it,
+  ;; neither said to be not done
+  (sb-int:encapsulate 'tuatara.defaults::mode-indent-lines 'slow
+                      (lambda (function &rest arguments) (sleep 0.3) (apply function arguments)))
+  (unwind-protect
+       (with-messages-said (said)
+         (let ((out (session-on-deep-rust
+                     (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                           (command-run 'tuatara.defaults::indent-region)
+                           (command-run 'tuatara.defaults::mark-whole-buffer)
+                           (command-run 'tuatara.defaults::indent-region)
+                           (session-awaited (lambda (f)
+                                              (declare (ignore f))
+                                              (and (search "Indented" (said))
+                                                   (null (tuatara.runtime:jobs-of
+                                                          (tuatara.command:current-buffer)))))))
+                     :text (many-rust-functions 300))))
+           (false (search "not done" (said)) "~a" (said))
+           (is equal '(0 4 8 4 4 0) (subseq (line-indents out) 0 6))))
+    (sb-int:unencapsulate 'tuatara.defaults::mode-indent-lines 'slow)))
+
+(tuatara.command:define-command test-edit-elsewhere-then-indent ()
+  "Put a line in the buffer *test elsewhere*, then indent the whole of the
+current buffer: for the tests, a command that edits another buffer before
+its matches of the code are given up."
+  (let ((other (or (tuatara.buffer:find-buffer "*test elsewhere*")
+                   (tuatara.buffer:make-buffer "*test elsewhere*" :text ""))))
+    (tuatara.buffer:buffer-insert other 0 (format nil "a line~%"))
+    (let ((buffer (tuatara.command:current-buffer)))
+      (tuatara.defaults::indent-lines buffer 0 (tuatara.buffer:buffer-size buffer)))))
+
+(define-test (syntax command-chosen-by-name-not-run-again-after-editing-elsewhere)
+  ;; a command chosen by name that edits another buffer and then has its
+  ;; matches given up is refused: neither it nor M-x is run again
+  (let ((here sb-thread:*current-thread*) (words '()) (other nil) (refused nil))
+    (sb-int:encapsulate 'tuatara.syntax:map-query-matches 'given-up-here
+                        (lambda (function each query tree rope start end &rest keys)
+                          (if (and (eq sb-thread:*current-thread* here) (not (getf keys :partial))
+                                   (not (nth-value 1 (tuatara.syntax:found-matches query tree rope start end))))
+                              (tuatara.syntax::give-up-matches query tree rope start end nil t)
+                              (apply function each query tree rope start end keys))))
+    (sb-int:encapsulate 'tuatara.defaults::matches-later 'named
+                        (lambda (function condition said &rest more)
+                          (push said words)
+                          (apply function condition said more)))
+    (unwind-protect
+         (let ((text (session-on-deep-rust
+                      (list (lambda ()
+                              ;; as M-x runs the command chosen, without typing in the minibuffer
+                              (let ((buffer (tuatara.command:current-buffer)))
+                                (handler-case (tuatara.command::run-command-body
+                                               'tuatara.defaults::execute-extended-command
+                                               (lambda ()
+                                                 (tuatara.command::call-command 'test-edit-elsewhere-then-indent))
+                                               buffer)
+                                  (tuatara.syntax:matches-given-up () (setf refused t)))))
+                            (session-awaited (lambda (f)
+                                               (declare (ignore f))
+                                               (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer)))))
+                            (lambda ()
+                              (setf other (tuatara.buffer:buffer-string
+                                           (tuatara.buffer:find-buffer "*test elsewhere*"))))))))
+           (is equal '() words)
+           (true refused)
+           (is equal (deep-rust-text) text)
+           (is equal (format nil "a line~%") other))
+      (let ((other (tuatara.buffer:find-buffer "*test elsewhere*")))
+        (when other (tuatara.buffer:kill-buffer other)))
+      (sb-int:unencapsulate 'tuatara.defaults::matches-later 'named)
+      (sb-int:unencapsulate 'tuatara.syntax:map-query-matches 'given-up-here))))
+
+(define-test (syntax indent-chosen-by-name-run-again-by-its-name)
+  ;; M-x indent-region whose matches are found in the background: the
+  ;; background work names indent-region, which is run again, not M-x
+  (let ((here sb-thread:*current-thread*) (words '()))
+    (sb-int:encapsulate 'tuatara.syntax:map-query-matches 'given-up-here
+                        (lambda (function each query tree rope start end &rest keys)
+                          (if (and (eq sb-thread:*current-thread* here) (not (getf keys :partial))
+                                   (not (nth-value 1 (tuatara.syntax:found-matches query tree rope start end))))
+                              (tuatara.syntax::give-up-matches query tree rope start end nil t)
+                              (apply function each query tree rope start end keys))))
+    (sb-int:encapsulate 'tuatara.defaults::matches-later 'named
+                        (lambda (function condition said &rest more)
+                          (push said words)
+                          (apply function condition said more)))
+    (unwind-protect
+         (let ((text (session-on-deep-rust
+                      (list (command-run 'tuatara.defaults::mark-whole-buffer)
+                            "M-x i n d e n t - r e g i o n RET"
+                            (session-awaited (lambda (f)
+                                               (declare (ignore f))
+                                               (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer)))))))))
+           (is equal '("reading the code for indent-region") words)
+           (is equal '(0 4 4 8 4 0) (line-indents text)))
+      (sb-int:unencapsulate 'tuatara.defaults::matches-later 'named)
+      (sb-int:unencapsulate 'tuatara.syntax:map-query-matches 'given-up-here))))
 
 (define-test (syntax indent-later-dropped-when-edited)
   ;; the text changed while its indenting is worked out in the background:
@@ -1440,7 +1717,7 @@ matches; the buffer's text, as it was at the end."
                                                (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer)
                                                                               :running t))))))))
            (true (plusp found) "worked out in the background")
-           (is equal (concatenate 'string "// " (deep-rust-text 3000)) text))
+           (is equal (concatenate 'string "// " (deep-rust-text)) text))
       (sb-int:unencapsulate 'tuatara.syntax:matches-found 'slow))))
 
 (define-test (syntax describe-char-done-in-the-background)
@@ -1477,7 +1754,7 @@ matches; the buffer's text, as it was at the end."
                                                (declare (ignore f))
                                                (= 4 (third (line-indents (tuatara.buffer:buffer-string
                                                                           (tuatara.command:current-buffer))))))))
-                      :text (format nil "#+begin_src rust~%~a#+end_src~%" (deep-rust-text 3000))
+                      :text (format nil "#+begin_src rust~%~a#+end_src~%" (deep-rust-text))
                       :type "org")))
            (true (plusp found) "matches found in the background")
            (is equal '(0 0 4 4 8 4 0 0) (line-indents text) "indented"))
@@ -1591,7 +1868,7 @@ SELECTING, the matches of its second step given up once."
                                  said (tuatara.command:editor-message editor))))))))
       (is eq nil jobs)
       (true (search "too long" (princ-to-string said)) "~s" said)
-      (is equal (deep-rust-text 3000) text))))
+      (is equal (deep-rust-text) text))))
 
 (define-test (syntax matches-job-taken-in-between-commands)
   ;; indenting put off for the background, ended while another command takes
@@ -1619,7 +1896,7 @@ SELECTING, the matches of its second step given up once."
                                           (declare (ignore f))
                                           (= 4 (second (line-indents (tuatara.buffer:buffer-string
                                                                       (tuatara.command:current-buffer)))))))))))
-      (is equal (deep-rust-text 3000) inside "not indented inside the other command")
+      (is equal (deep-rust-text) inside "not indented inside the other command")
       (is equal '(0 4 4 8 4 0) (line-indents text)))))
 
 (define-test (syntax new-lines-hold-no-tree-copies)

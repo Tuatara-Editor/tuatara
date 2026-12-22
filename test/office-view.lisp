@@ -119,9 +119,9 @@ Word documents are, and in rimu's preview.")
         (note-has note "Not read: the workbook's first 3 cells were (*sheet-most-cells*).")
         (false (search "hidden words" note)))
       ;; a sheet larger unpacked than a part may be, or the parts together larger than allowed: refused
-      (let ((tuatara.defaults::*docx-largest-xml* 400))
+      (let ((tuatara.defaults::*office-largest-xml* 400))
         (fail (tuatara.defaults::xlsx-read-note path)))
-      (let ((tuatara.defaults::*docx-largest-unpacked* 2000))
+      (let ((tuatara.defaults::*office-largest-unpacked* 2000))
         (fail (tuatara.defaults::xlsx-read-note path)))
       ;; an archive that is none, and a presentation read as a workbook
       (alexandria:write-string-into-file "PK not really" (merge-pathnames "broken.xlsx" dir))
@@ -170,7 +170,7 @@ Word documents are, and in rimu's preview.")
       (false (search "99" note))
       (note-has note (format nil "* Slide 2 (hidden): Hidden findings~%- Not for the meeting~%"))
       (note-has note (format nil "* Slide part ppt/slides/slide5.xml (in the file, named by no list of slides): Leftover~%- Left behind~%"))
-      (let ((tuatara.defaults::*docx-largest-xml* 300))
+      (let ((tuatara.defaults::*office-largest-xml* 300))
         (fail (tuatara.defaults::pptx-read-note path))))))
 
 (define-test (office-view office-kinds-told)
@@ -282,6 +282,29 @@ workbook, Impress for a presentation)."
                       (tuatara.buffer:buffer-name (tuatara.display:window-buffer (tuatara.command:editor-window editor))))))
               (let ((reading (tuatara.buffer:find-buffer (format nil "~a (text)" name))))
                 (when reading (tuatara.buffer:kill-buffer reading))))))))))
+
+;; i and a in an Office document's pages speak of the document, never of the PDF LibreOffice made of it
+(define-test (office-view office-pages-facts-of-the-document)
+  (with-test-directory (dir)
+    (let ((path (write-office-test-file (merge-pathnames "birds.xlsx" dir) *xlsx-test-parts*)))
+      (if (not (office-pages-made-p path))
+          (skip ("LibreOffice, the sandbox, or Calc missing here") (true nil))
+          (progn
+            (pdf-forget)
+            (let ((metadata (tuatara.buffer:find-buffer "*Metadata: birds.xlsx*")))
+              (when metadata (tuatara.buffer:kill-buffer metadata)))
+            ;; i shows the metadata in the window: a first
+            ;; what was said in this session only, not by the tests before it
+            (let* ((before (let ((messages (tuatara.buffer:find-buffer "*Messages*")))
+                             (if messages (length (tuatara.buffer:buffer-string messages)) 0)))
+                   (f (docx-session path '("a" "i") :cell-pixels '(10 20)))
+                   (said (let ((text (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
+                           (subseq text (min before (length text))))))
+              (true (tuatara.buffer:find-buffer "*Metadata: birds.xlsx*"))
+              (false (tuatara.frontend.fake:fake-frame-showing f "says of itself, read in the sandbox"))
+              (false (search "has no embedded files" said))
+              (true (search "birds.xlsx is shown as a PDF made of it" said) "~a" said))
+            (pdf-forget))))))
 
 (define-test (office-view office-pages-from-a-copy-on-the-drive)
   ;; LibreOffice makes the pages of a document copied to the drive for it, not memory, though it is kept
@@ -642,7 +665,7 @@ manifest's entries for its text when given."
                 "holds no OpenDocument")
       (note-has (handler-case (progn (tuatara.defaults::odf-read-note deep) "") (error (e) (princ-to-string e)))
                 "nested deeper")
-      (let ((tuatara.defaults::*docx-largest-xml* 300))
+      (let ((tuatara.defaults::*office-largest-xml* 300))
         (fail (tuatara.defaults::odf-read-note (write-office-test-file (merge-pathnames "kea.odt" dir)
                                                                        *odt-test-parts*)))))))
 
@@ -722,7 +745,7 @@ manifest's entries for its text when given."
                                    (format nil "<text:tracked-changes><text:changed-region text:id='c1'><text:insertion><office:change-info><dc:creator>Bo</dc:creator></office:change-info></text:insertion></text:changed-region></text:tracked-changes><text:p>Was <text:change-start text:change-id='c1'/>new</text:p>~{<text:p>~a</text:p>~}"
                                            (make-list 50 :initial-element "more words after the change began")))))
              (note (let ((tuatara.defaults::*office-value-length-limit* 40)) (tuatara.defaults::odf-read-note odt))))
-        (note-has note "- Inserted by Bo :: newmore words after the change began")
+        (note-has note "- Inserted by Bo :: new more words after the change")
         (false (cl-ppcre:scan "Inserted by Bo :: [^\\n]{60}" note))))))
 
 (define-test (office-view office-command-takes-no-text-in)
@@ -917,12 +940,12 @@ manifest's entries for its text when given."
 
 (define-test (office-view long-relation-targets-refused)
   ;; a relation's target is read piece by piece in one pass; one past the longest kept leads nowhere
-  (is string= "word/media/kea.png" (tuatara.defaults::docx-target-part "word/document.xml" "media/kea.png"))
-  (is string= "xl/styles.xml" (tuatara.defaults::docx-target-part "xl/worksheets/sheet1.xml" "../styles.xml"))
-  (is string= "styles.xml" (tuatara.defaults::docx-target-part "xl/worksheets/sheet1.xml" "../../../styles.xml"))
-  (is string= "ppt/slides/s1.xml" (tuatara.defaults::docx-target-part "word/document.xml" "/ppt/./slides/s1.xml"))
+  (is string= "word/media/kea.png" (tuatara.defaults::office-target-part "word/document.xml" "media/kea.png"))
+  (is string= "xl/styles.xml" (tuatara.defaults::office-target-part "xl/worksheets/sheet1.xml" "../styles.xml"))
+  (is string= "styles.xml" (tuatara.defaults::office-target-part "xl/worksheets/sheet1.xml" "../../../styles.xml"))
+  (is string= "ppt/slides/s1.xml" (tuatara.defaults::office-target-part "word/document.xml" "/ppt/./slides/s1.xml"))
   (let ((start (thread-cpu-time)))
-    (is string= "" (tuatara.defaults::docx-target-part
+    (is string= "" (tuatara.defaults::office-target-part
                     "word/document.xml"
                     (with-output-to-string (s) (loop repeat 200000 do (write-string "a/" s)))))
     (true (< (- (thread-cpu-time) start) internal-time-units-per-second))))

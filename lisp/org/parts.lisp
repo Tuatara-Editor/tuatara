@@ -440,11 +440,11 @@ and the lines changed."
             (let ((fresh (make-org-parts)))
               (setf (tuatara.buffer:buffer-local buffer 'org-parts) fresh
                     (org-parts-bytes fresh) (tuatara.text:rope-octet-length rope))
-              (multiple-value-bind (new held) (org-split-range rope 0 (tuatara.text:rope-octet-length rope) nil changed)
+              (let ((new (org-split-range rope 0 (tuatara.text:rope-octet-length rope) nil changed)))
                 (setf (org-parts-starts fresh) (coerce (mapcar #'car new) '(simple-array fixnum (*)))
                       (org-parts-parts fresh) (coerce (mapcar #'cdr new) 'simple-vector)
                       (org-parts-count fresh) (length new)
-                      todo (or held t)))
+                      todo t))
               (setf parts fresh))
             (setf todo (org-parts-take-edits parts batches rope changed)))
         (setf (org-parts-version parts) version)
@@ -646,6 +646,13 @@ where it begins and its level, as two values; NIL above the first."
          (index (org-part-index parts position))
          (level (org-part-level (org-part-at parts index))))
     (and (plusp level) (values (org-part-start parts index) level))))
+
+(defun org-sub-headlines-p (buffer position)
+  "True when the last headline of BUFFER that begins at or before the octet POSITION has headlines under it."
+  (let* ((parts (org-buffer-parts buffer))
+         (index (org-part-index parts position)))
+    (and (< (1+ index) (org-parts-count parts))
+         (< 0 (org-part-level (org-part-at parts index)) (org-part-level (org-part-at parts (1+ index)))))))
 
 (defun map-org-headlines (buffer start end function)
   "Call FUNCTION with where each headline of BUFFER beginning from the octet
@@ -984,7 +991,7 @@ parse and the characters of the text), and the parts parsed here."
                           (loop for (part start length node) in (nreverse places)
                                 collect (list part start length
                                               (if returns (tuatara.runtime:first-index-at-or-after returns start) 0)
-                                              (if (eq node root) root node))))))))))))
+                                              node)))))))))))
 
 (defun org-keep-whole-places (snapshot tree places)
   "Note in each part of SNAPSHOT where it is in TREE, the whole parse made of it

@@ -42,8 +42,10 @@ standing for itself. COUNT is how many matches there are and which the current
 one is, a SEARCH-COUNT. COUNTING, while they are counted on a thread of its
 own, is that work (TUATARA.RUNTIME:BACKGROUND-WORK). COUNT-WORDS is what the
 prompt last said of the count. TALLY is, for a replacement, its count of the
-matches it replaces (a PATTERN-COUNT). The last slots are caches of the parsed
-string and its compiled pattern."
+matches it replaces (a PATTERN-COUNT). THOROUGH is true when every match of up
+to a megabyte is found whole, as TUATARA.SYNTAX:*REGEX-THOROUGH* said when the
+search began: so it goes on once its prompt has closed. The last slots are
+caches of the parsed string and its compiled pattern."
   (string "" :type string :documentation "The search string typed so far.")
   (direction t :documentation "True when searching forward.")
   (regex t :documentation "True when the pattern is a regular expression, NIL for literal text.")
@@ -64,6 +66,8 @@ string and its compiled pattern."
   (counting nil :documentation "While the matches are counted in the background, the work counting; else NIL.")
   (count-words nil :documentation "What the prompt last said of the count, kept while the matches are counted again.")
   (tally nil :documentation "For a replacement, its count of the matches it replaces (a PATTERN-COUNT), or NIL.")
+  (thorough tuatara.syntax:*regex-thorough*
+            :read-only t :documentation "True when long matches are found whole, as the search began.")
   (parsed nil :documentation "Cache: (KEY . SEARCH-LINE) for the string last parsed.")
   (compiled nil :documentation "Cache: the patterns last compiled, the newest first, at most two, each
 \(KEY . (MATCHER PROBLEM))."))
@@ -146,7 +150,7 @@ TUATARA.RUNTIME:BACKGROUND-WORK; WORDS, what was shown last; FILTER, the pattern
 what it was typed as and its filter, (TEXT REGEX FILTER), made once
 \(STRETCH-PATTERN-COUNT)."
   (key nil :documentation "What a PATTERN-COUNT counted for, or NIL.")
-  (total nil :documentation "How many matches a PATTERN-COUNT found for its KEY, or NIL.")
+  (total nil :documentation "How many matches a PATTERN-COUNT found for its KEY; NIL before any, or when it failed.")
   (job nil :documentation "While a PATTERN-COUNT counts, the work counting (its key what is counted); else NIL.")
   (words nil :documentation "What a PATTERN-COUNT showed last, kept while it counts again.")
   (filter nil :documentation "The pattern a PATTERN-COUNT last counted, as (TEXT REGEX FILTER)."))
@@ -162,19 +166,22 @@ starts once typing pauses (TYPING-PAUSE-LEFT). Two values come back, as a
 question's UPDATE takes them. The first is true while it counts, or the seconds
 still to wait. The second is what to show before the prompt: such as \"12\",
 what it showed last until the new count comes, or \"\" before any or with
-nothing to count."
+nothing to count. A count that fails is said so once, shows \"\", and is not
+tried again for the same KEY."
   (let* ((job (pattern-count-job counter))
          (result (tuatara.runtime:background-work-value job)))
     (when result
       (setf (pattern-count-job counter) nil)
-      (when (integerp (first result))
-        (setf (pattern-count-key counter) (tuatara.runtime:background-work-key job)
-              (pattern-count-total counter) (first result)))))
+      (let ((failed (eq (first result) :error)))
+        (when failed (message "The matches could not be counted: ~a" (second result)))
+        (when (or failed (integerp (first result)))
+          (setf (pattern-count-key counter) (tuatara.runtime:background-work-key job)
+                (pattern-count-total counter) (if failed nil (first result)))))))
   (flet ((shown () (or (pattern-count-words counter) "")))
     (cond ((null key) (tuatara.runtime:stop-background-work (pattern-count-job counter)) (values nil ""))
-          ((and (equal key (pattern-count-key counter)) (pattern-count-total counter))
+          ((equal key (pattern-count-key counter))
            (tuatara.runtime:stop-background-work (pattern-count-job counter))
-           (values nil (setf (pattern-count-words counter) (format nil "~d" (pattern-count-total counter)))))
+           (values nil (setf (pattern-count-words counter) (format nil "~@[~d~]" (pattern-count-total counter)))))
           ((and (pattern-count-job counter)
                 (equal key (tuatara.runtime:background-work-key (pattern-count-job counter))))
            (values t (shown)))
@@ -211,7 +218,7 @@ compiled once, however often it is asked about."
                                                          (make-search-filter text :regex regex)))))))))
     (pattern-count-update counter (and filter (list text regex every stretches
                                                     (tuatara.buffer:buffer-text buffer)))
-                          (loop for (start . end) in stretches sum (- end start))
+                          (tuatara.text:ranges-octets stretches)
                           (lambda (stop) (stretch-count buffer stretches filter :every every :ends ends :stop stop)))))
 
 (defvar *search-in-loop* nil
@@ -264,7 +271,7 @@ reads no more than +SEARCH-LIGHT-REACH+ past the rows
 \(TUATARA.SYNTAX:REGEX-REACH), else the quicker one, which differs only for
 a match running more than some 4 KB past the rows' stretch."
   (let* ((line (search-line-of state))
-         (thorough (or tuatara.syntax:*regex-thorough* (and (search-line-replacement line) t))))
+         (thorough (or (search-state-thorough state) (and (search-line-replacement line) t))))
     (flet ((compiled (thorough)
              ;; the last two kept: lighting and counting each ask for theirs every frame
              (let* ((key (list (search-line-pattern line)
@@ -506,9 +513,10 @@ many one scan of the text searched finds, and THROUGH, how many of them start
 at or before ANCHOR, where the match the search stands at starts. That is
 the place of that match among them; of a match the scan does not find, one
 found from where the search began and lying across two of the scan's, the
-place of the scan's match it begins in. So the place is never past TOTAL."
+place of the scan's match it begins in. So the place is never past TOTAL. A
+count that failed has the TOTAL NIL: it is not made again for the same FOR."
   (for nil :read-only t :documentation "What the matches of a SEARCH-COUNT were counted for (SEARCH-COUNT-KEY).")
-  (total 0 :read-only t :documentation "How many matches a SEARCH-COUNT found.")
+  (total 0 :read-only t :documentation "How many matches a SEARCH-COUNT found; NIL when the count failed.")
   (anchor nil :read-only t :documentation "Where the match a SEARCH-COUNT tells the place of starts, or NIL.")
   (through 0 :read-only t :documentation "How many matches start at or before a SEARCH-COUNT's ANCHOR."))
 
@@ -534,14 +542,14 @@ for the text it searches), or NIL."
     (typing-pause-left (- high low))))
 
 (defun search-count-place (state)
-  "Which match STATE's search is at, from its count (SEARCH-STATE-COUNT), or
-NIL when that is to be counted again: the place of the match last counted
-for moved by the matches counted between the two, while they stand within
-*SEARCH-COUNT-NEAR* of each other. Never less than 1 nor more than the
-count's total."
+  "Which match STATE's search is at, from its count (SEARCH-STATE-COUNT), or NIL
+when that is to be counted again or could not be counted: the place of the
+match last counted for moved by the matches counted between the two, while
+they stand within *SEARCH-COUNT-NEAR* of each other. Never less than 1 nor
+more than the count's total."
   (let ((count (search-state-count state))
         (start (car (search-state-match state))))
-    (when (and count (equal (search-count-for count) (search-count-key state)))
+    (when (and count (search-count-total count) (equal (search-count-for count) (search-count-key state)))
       (let ((anchor (search-count-anchor count)) (through (search-count-through count)))
         (flet ((place (through) (min (search-count-total count) (max 1 through))))
           (cond ((null anchor) nil)
@@ -569,18 +577,22 @@ of its own, when the pattern or the text searched has changed since, or the
 match is far from the one counted for (SEARCH-COUNT-PLACE). Going from match to
 match counts only the matches between. Nothing is kept for each match, so
 millions of them take no memory. A count of a pattern changed waits till typing
-pauses (*TYPING-PAUSE*). True while one goes on, or the seconds still to wait."
+pauses (*TYPING-PAUSE*). One that fails is said so and not started again for
+the same. True while one goes on, or the seconds still to wait."
   (when (search-replacing-p state)
     (return-from update-search-count (update-replace-count state)))
   (let* ((counting (search-state-counting state))
          (result (tuatara.runtime:background-work-value counting)))
     (when result
       (setf (search-state-counting state) nil)
-      (unless (eq (first result) :error)
-        (destructuring-bind (total anchor through) result
-          (setf (search-state-count state)
-                (make-search-count (first (tuatara.runtime:background-work-key counting))
-                                   (or total (search-count-total (search-state-count state))) anchor through))))))
+      (let ((for (first (tuatara.runtime:background-work-key counting))))
+        (if (eq (first result) :error)
+            (progn (message "The matches could not be counted: ~a" (second result))
+                   (setf (search-state-count state) (make-search-count for nil nil 0)))
+            (destructuring-bind (total anchor through) result
+              (setf (search-state-count state)
+                    (make-search-count for (or total (search-count-total (search-state-count state)))
+                                       anchor through)))))))
   (let ((match (search-state-match state))
         (failing (search-state-failing state)))
     (if (or (search-replacing-p state) (search-state-filtering state) (search-state-background state)
@@ -589,7 +601,9 @@ pauses (*TYPING-PAUSE*). True while one goes on, or the seconds still to wait."
         (let* ((key (search-count-key state))
                (start (and (not failing) (car match)))
                (known (and (search-state-count state) (equal key (search-count-for (search-state-count state))))))
-          (cond ((and known (or failing (search-count-place state))) nil)
+          (cond ((and known (or failing (null (search-count-total (search-state-count state)))
+                                (search-count-place state)))
+                 nil)
                 ((and (search-state-counting state)
                       (equal (list key start) (tuatara.runtime:background-work-key (search-state-counting state))))
                  t)
@@ -641,7 +655,7 @@ the seconds still to wait."
              (rope (tuatara.buffer:buffer-text (current-buffer))))
         (multiple-value-bind (going words)
             (pattern-count-update counter (and matcher (list (search-key state) stretches rope))
-                                  (loop for (a . z) in stretches sum (- z a))
+                                  (tuatara.text:ranges-octets stretches)
                                   (lambda (stop) (count-in-stretches rope matcher stretches :stop stop)))
           (setf (search-state-count-words state) words)
           going)))))
@@ -652,8 +666,8 @@ count. For a search it is which match it is at and how many there are, \"3/12\"
 \(0/12 past the last, 0/0 with none). For a filter it is what it leaves of the
 list or file, \"100/300\" (FILTER-COUNT-FIGURES). For a replacement it is how
 many matches it replaces, \"12\" (UPDATE-REPLACE-COUNT). Until they are counted
-again it is what it showed last. It is \"\" while there is none to show, keeping
-its place."
+again it is what it showed last. It is \"\" while there is none to show, or
+when they could not be counted, keeping its place."
   (let ((count (search-state-count state))
         (match (search-state-match state))
         (filtering (search-state-filtering state)))
@@ -665,7 +679,10 @@ its place."
                         ((filter-count-figures filtering))
                         (t (or (search-state-count-words state) "")))
                   (let ((place (and match (not (search-state-failing state)) (search-count-place state))))
-                    (cond ((search-problem state) "")
+                    (cond ((or (search-problem state)
+                               (and count (null (search-count-total count))
+                                    (equal (search-count-for count) (search-count-key state))))
+                           "")
                           ((search-state-failing state)
                            ;; past the last match, or none at all: how many there are
                            (if (and count (equal (search-count-for count) (search-count-key state)))
@@ -1297,7 +1314,7 @@ prompt (SEARCH-QUOTE), whole symbols only when REGEX; PARSED true when the
 prompt reads a pattern and a replacement. NIL when there is no symbol there.
 Looked for no further than *SYMBOL-SEARCH-REACH* octets either way
 \(WORD-BOUNDS-AT): one running further is never cut short, which would search
-for what is not there; NIL then, and said so."
+for what is not there; NIL then, and why, in words, as a second value."
   (let* ((buffer (current-buffer))
          (reach *symbol-search-reach*)
          (size (tuatara.buffer:buffer-size buffer)))
@@ -1307,14 +1324,15 @@ for what is not there; NIL then, and said so."
             ;; the run reaches the edge of what was looked at, a character's octets aside: it goes on
             ((or (and (> (- position reach) 0) (<= start (+ (- position reach) 4)))
                  (and (< (+ position reach) size) (>= end (- (+ position reach) 4))))
-             (message "The symbol at point runs past ~a either way: not suggested" (octets-words reach))
-             nil)
+             (values nil (format nil "The symbol at point runs past ~a either way: not suggested"
+                                 (octets-words reach))))
             (t (search-quote (tuatara.buffer:buffer-string buffer :start start :end end) regex
                              :whole t :parsed parsed))))))
 
 (defun search-insert-symbol-text (state)
   "The symbol where STATE began, written for its prompt (SYMBOL-SEARCH-TEXT)
-to go after what is typed there."
+to go after what is typed there; NIL, and why when it runs too far, as
+SYMBOL-SEARCH-TEXT gives them."
   (symbol-search-text (search-state-origin state) (search-state-regex state)
                       :parsed (search-replacing-p state)))
 
@@ -1336,7 +1354,9 @@ begins at the real one."
                      (multiple-value-bind (start end) (tuatara.buffer:buffer-region b)
                        (and start (cons start end)))))
            (offered (and suggest (not region)
-                         (symbol-search-text (point) regex :parsed (and preset t)))))
+                         (multiple-value-bind (text why) (symbol-search-text (point) regex :parsed (and preset t))
+                           (when why (message "~a" why))
+                           text))))
       (if (getf preset :selected-scope)
           ;; what s acts on, kept for the scope: the cursors, a block, banked lines, the selection
           (multiple-value-bind (ranges words) (selected-ranges (prefix-argument))
@@ -1462,8 +1482,8 @@ regular expression and literal text."
 search string, in a regular expression as a whole symbol, never found inside
 a longer one."
   (when *search*
-    (let ((text (search-insert-symbol-text *search*)))
-      (if text (search-type text) (message "No symbol at point")))))
+    (multiple-value-bind (text why) (search-insert-symbol-text *search*)
+      (if text (search-type text) (message "~a" (or why "No symbol at point"))))))
 
 (define-command query-replace (:cursors :once)
   "Replace literal text, asking at each match: \\`y' replaces, \\`n' skips, \\`!'

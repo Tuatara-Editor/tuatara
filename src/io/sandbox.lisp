@@ -1381,8 +1381,8 @@ held only to its own address space."
   "Run PROGRAM with ARGUMENTS in the sandbox bwrap at the path BWRAP makes,
 KEYS those of SANDBOX-ARGUMENTS but SECCOMP, FILES as SANDBOX-RUN has them; it
 ends well with an exit code among ENDED-WELL; what it prints is KEPT, or only
-counted, each piece given to ON-OUTPUT as it comes; WATCH may end it. See
-SANDBOX-RUN."
+counted, each piece given to ON-OUTPUT as it comes; WATCH may end it. Its
+values are SANDBOX-RUN's."
   (let ((keys (alexandria:remove-from-plist keys :on-output :watch))
         (stdin (and input (sb-sys:make-fd-stream input :input t :element-type '(unsigned-byte 8)
                                                         :buffering :none :auto-close nil)))
@@ -1433,7 +1433,8 @@ SANDBOX-RUN."
                                    (t :failed))))))
       (when process (end-sandbox process)))
     (values (or output (make-array 0 :element-type '(unsigned-byte 8))) outcome
-            (said-text (or said (make-array 0 :element-type '(unsigned-byte 8)))))))
+            (said-text (or said (make-array 0 :element-type '(unsigned-byte 8))))
+            (and process (eq :exited (sb-ext:process-status process)) (sb-ext:process-exit-code process)))))
 
 (defun try-sandbox (program)
   "Find PROGRAM, bwrap or a path to it, and try it, as a list (STATUS DETAIL
@@ -1767,13 +1768,16 @@ whose job's stop request (TUATARA.RUNTIME:*JOB*) stops it."
     (let ((copy (if (or in-memory (memory-copy-p size))
                     (sealed-memory-file "tuatara-decode" (lambda (copy) (copy-for-decoder fd copy size)) :kept kept)
                     (disk-copy fd size kept))))
-      (handler-bind ((error (lambda (condition)
-                              (declare (ignore condition))
-                              (tuatara.runtime:ignoring-errors-reported ("closing the copy of a file")
-                                (close-sealed-copy copy)))))
-        (unless (and (same-content-p stamp (fd-stamp fd "a file")) (= size (fd-size copy -1)))
-          (error 'file-system-error :operation "decode" :path "a file"
-                                    :reason "it changed while it was copied for the decoder")))
+      (let ((done nil))
+        (unwind-protect
+             (progn
+               (unless (and (same-content-p stamp (fd-stamp fd "a file")) (= size (fd-size copy -1)))
+                 (error 'file-system-error :operation "decode" :path "a file"
+                                           :reason "it changed while it was copied for the decoder"))
+               (setf done t))
+          (unless done
+            (tuatara.runtime:ignoring-errors-reported ("closing the copy of a file")
+              (close-sealed-copy copy)))))
       copy)))
 
 (defun reopen-sealed (fd)
@@ -1908,13 +1912,14 @@ is filled again after the call), for a program telling how far it has got.
 WATCH, when given, is a function of no arguments called at least once a
 second while it runs: when it returns a keyword, the program is ended and
 that keyword is how it went.
-Returns three values. The first is the octets it printed. The second is how it
+Returns four values. The first is the octets it printed. The second is how it
 went: :DONE (it ended well, with an exit code among ENDED-WELL, 0 alone unless
 given), :FAILED (it ended with an error, or ran out of memory), :TIMEOUT,
 :TOO-MUCH, :FILE-LIMIT (it was stopped writing a file past FILE-LIMIT),
 :CANCELLED, WATCH's keyword, or :UNAVAILABLE when there is no
 sandbox here \(SANDBOX-STATUS). The third is what it said on its error output,
-or why there is no sandbox.
+or why there is no sandbox. The fourth is its exit code, NIL when it did not
+end by itself.
 FILES are files it is shown at PATH, read only, each (PATH . TEXT) or
 \(PATH . FD), a ~/ at the start of PATH standing for its home directory: FD
 the descriptor of an open file it is shown a sealed copy of, as of INPUT but
@@ -1959,7 +1964,7 @@ bwrap, which is less than a sandbox (SANDBOX-RUN-STATUS says to what).
           (let ((writer (and secret second)) (watched (and (not secret) second)))
             (unwind-protect
                  (let ((start (get-internal-real-time)))
-                   (multiple-value-bind (output outcome said)
+                   (multiple-value-bind (output outcome said code)
                        (%sandbox-run bwrap program arguments copy seconds memory output-limit cancel ended-well
                                      output-kept :files files :environment environment :directories directories
                                      :writable writable :overlays overlays :links links :directory directory
@@ -1970,7 +1975,7 @@ bwrap, which is less than a sandbox (SANDBOX-RUN-STATUS says to what).
                                                    (length output) (and (plusp (length said)) said))
                      ;; a copy on the drive the program found a way to write is not trusted, nor what it said
                      (when watched (check-disk-copy watched))
-                     (values output outcome said)))
+                     (values output outcome said code)))
               (when copy (close-sealed-copy copy))
               (when writer (sb-posix:close writer)))))
         (values (make-array 0 :element-type '(unsigned-byte 8)) :unavailable detail))))

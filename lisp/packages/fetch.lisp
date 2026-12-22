@@ -157,8 +157,8 @@ checked to be one (PACKAGE-COMMIT-NAME)."
 
 (defun delete-package-directory (directory)
   "Delete DIRECTORY, with all in it, or a file, when it is inside the directories
-packages are kept or compiled in, nothing it holds followed when it is a link (DELETE-TREE);
-an error for any other directory."
+packages are kept or compiled in, nothing it holds followed when it is a link
+\(DELETE-TREE); an error for any other directory."
   (let ((native (tuatara.io:native directory)))
     (unless (or (tuatara.io:path-within-p native (tuatara.io:native (packages-directory)))
                 (tuatara.io:path-within-p native (packages-compiled-directory)))
@@ -230,20 +230,20 @@ git puts what it fetches as it comes."
   "Call THUNK, which fetches into DIRECTORY on the thread of a job, and look at
 how much DIRECTORY takes meanwhile: what git has fetched every second, all
 its files every five seconds and at the end. Past *PACKAGE-SIZE-LIMIT*, the
-program the job runs is ended and PACKAGE-TOO-LARGE signalled, also when
-THUNK has ended by then."
+program the job runs is ended, and any it starts after, and PACKAGE-TOO-LARGE
+signalled, also when THUNK has ended by then."
   (let* ((job tuatara.runtime:*job*) (most *package-size-limit*)
          (too-large nil)
          (looks 0)
          (timer (sb-ext:make-timer (lambda ()
-                                     (when (and (not too-large)
-                                                (> (if (zerop (mod (incf looks) 5))
-                                                       (or (tuatara.io:tree-size directory) 0)
-                                                       (fetch-packs-size directory))
-                                                   most))
+                                     (when (or too-large
+                                               (> (if (zerop (mod (incf looks) 5))
+                                                      (or (tuatara.io:tree-size directory) 0)
+                                                      (fetch-packs-size directory))
+                                                  most))
                                        (setf too-large t)
                                        (let ((process (and job (tuatara.runtime:job-process job))))
-                                         (when process
+                                         (when (and process (sb-ext:process-alive-p process))
                                            (ignoring-errors-reported ("ending the fetching of ~a" where)
                                              (sb-ext:process-kill process sb-posix:sigterm))))))
                                    :thread t)))
@@ -450,14 +450,14 @@ tag is fetched apart, into a repository of its own), gives the fifth value."
           (delete-package-directory scratch))))))
 
 (defun package-repository-directory (name)
-  "The directory the package NAME is in within its repository or source directory:
-its load-package's :directory, else NAME."
+  "The directory the package NAME is in within its repository or source
+directory: its load-package's :directory, else NAME."
   (or (fifth (declared-package name)) name))
 
 (defun package-directory-in (directory name)
-  "The directory of the package NAME within DIRECTORY, a repository's or a source
-directory: its own directory there (PACKAGE-REPOSITORY-DIRECTORY) when it has one, else
-DIRECTORY itself."
+  "The directory of the package NAME within DIRECTORY, a repository's or a
+source directory: its own directory there (PACKAGE-REPOSITORY-DIRECTORY) when
+it has one, else DIRECTORY itself."
   (let ((inside (format nil "~a~a/" directory (package-repository-directory name))))
     (if (native-path-exists-p inside) inside directory)))
 

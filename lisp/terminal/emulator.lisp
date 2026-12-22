@@ -253,9 +253,12 @@ of its program, kept once it is known (EMULATOR-PROGRAM-GROUP)."
   (process nil :documentation "The program EMULATOR runs.")
   (fd -1 :type fixnum :documentation "The file descriptor (FD) of the pseudo-terminal side EMULATOR holds.")
   (last-output 0 :type integer :documentation "When the program of EMULATOR last printed, in internal real time.")
+  (last-read 0 :type integer
+             :documentation "When the whole text of EMULATOR was last read, which unpacks its scrollback, in internal
+real time.")
   (to-compress nil
                :documentation "True while the scrollback of EMULATOR has not been compressed since the program
-printed.")
+printed or its whole text was read.")
   (group nil :documentation "The process group of the program of EMULATOR, kept once it is known.")
   (cell-width 0 :type fixnum :documentation "The width of a cell of EMULATOR in pixels, or 0 when not known.")
   (cell-height 0 :type fixnum :documentation "The height of a cell of EMULATOR in pixels, or 0 when not known.")
@@ -492,9 +495,9 @@ drawn. Returns the EMULATOR; an error when the library cannot be loaded."
   "Give the terminal library of EMULATOR the COUNT octets at BUFFER, a pointer,
 but for a sequence LEAVING, a pointer to *LEAVING-THE-OTHER-SCREEN*, that comes
 while the alternate screen is not shown, as a login's logout sends: the
-cursor stays where it is. The start of such a sequence at
-the very end is kept: moved to the start of BUFFER, its length returned, for the
-next read to go on after it."
+cursor stays where it is. The start of such a sequence at the very end is
+kept: moved to the start of BUFFER, its length returned, for the next read to
+go on after it."
   (let ((terminal (emulator-terminal emulator)) (start 0) (size (length *leaving-the-other-screen*)))
     (flet ((pass (from to)
              (when (< from to)
@@ -533,14 +536,15 @@ file may have taken."
       (unless started (tuatara.runtime:close-fd-quietly fd)))))
 
 (defun read-program-output (emulator fd)
-  "What EMULATOR's reader thread does, through FD, its pseudo-terminal: read the program's output a block at a
-time and give it to the library, stepping aside while the editor wants a
-frame, and keep what the program asks of keys, the mouse and pastes
-\(SYNC-INPUT-STATE); wake the editor when something changed after quiet. Ends
-when the program's side of the pseudo-terminal is gone, when the program has
-ended and nothing is left to read, though a program it started still holds
-the terminal (one left in the background, or run in a session of its own), or
-once the emulator is stopped (STOP-EMULATOR) and the read under way returns."
+  "What EMULATOR's reader thread does, through FD, its pseudo-terminal: read
+the program's output a block at a time and give it to the library, stepping
+aside while the editor wants a frame, and keep what the program asks of keys,
+the mouse and pastes (SYNC-INPUT-STATE); wake the editor when something
+changed after quiet. Ends when the program's side of the pseudo-terminal is
+gone, when the program has ended and nothing is left to read, though a
+program it started still holds the terminal (one left in the background, or
+run in a session of its own), or once the emulator is stopped (STOP-EMULATOR)
+and the read under way returns."
   (let ((held 0)
         (looked nil)
         ;; a descriptor of the program that turns readable as it ends, waited on beside the terminal
@@ -573,9 +577,7 @@ once the emulator is stopped (STOP-EMULATOR) and the read under way returns."
                (unless (shiftf looked t)
                  (emulator-program-group emulator))
                (setf (emulator-last-output emulator) (get-internal-real-time))
-               (unless (emulator-to-compress emulator)
-                 (setf (emulator-to-compress emulator) t)
-                 (wake-compressor))
+               (owe-compression emulator)
                (unless (emulator-changed emulator)
                  (setf (emulator-changed emulator) t)
                  (when (emulator-wake emulator)
@@ -650,12 +652,13 @@ the library (WITH-EMULATOR-TURN)."
 (defun sync-input-state (emulator)
   "Have EMULATOR's encoders follow what its program asks of keys and the mouse
 now (its cursor keys' mode, the kitty keyboard protocol, its mouse tracking and
-the rest). Keep in its BRACKETED whether it asks for pastes marked, and in its
-SCROLLS-BY-KEYS whether the wheel is to send it the up and down keys. The latter
-is so for a full-screen program (on the alternate screen) that does not track
-the mouse, while it leaves alternate scrolling on (mode 1007), such as the pager
-less. To be called holding the library, once its output has been given to it, so
-that typing never waits for the library."
+the rest). Keep in its BRACKETED-PASTE-P whether it asks for pastes marked,
+in its ALTERNATE-SCREEN-P whether the alternate screen is shown, and in its
+SCROLLS-BY-KEYS-P whether the wheel is to send it the up and down keys. The
+latter is so for a full-screen program (on the alternate screen) that does not
+track the mouse, while it leaves alternate scrolling on (mode 1007), such as
+the pager less. To be called holding the library, once its output has been
+given to it, so that typing never waits for the library."
   (let ((terminal (emulator-terminal emulator)))
     (sb-thread:with-mutex ((emulator-input-lock emulator))
       (%ghostty-key-encoder-set-from-terminal (emulator-encoder emulator) terminal)
@@ -778,17 +781,16 @@ does not track the mouse."
                                                (if pressed 1 0)
                                                out 64 length))))))
 
-(defun emulator-link (emulator column row &key history)
+(defun emulator-link (emulator column row)
   "The address of the link (OSC 8, as ls --hyperlink and many programs write
-them) on the cell at COLUMN, ROW of EMULATOR's screen as it shows, or with
-HISTORY at ROW of its whole history, scrollback first; NIL when it has none,
-and when the library could not be had at once (a picture being drawn), the
-editor never waiting for it."
+them) on the cell at COLUMN, ROW of EMULATOR's screen as it shows; NIL when it
+has none, and when the library could not be had at once (a picture being
+drawn), the editor never waiting for it."
   (let ((link (with-emulator-turn (emulator :wait nil)
                 (when (emulator-terminal emulator)
                   (sb-alien:with-alien ((length (sb-alien:unsigned 64) 0))
                     (flet ((link (out size)
-                             (%tuatara-terminal-link (emulator-terminal emulator) (if history 1 0) column row out size
+                             (%tuatara-terminal-link (emulator-terminal emulator) 0 column row out size
                                                      (alien-address length))))
                       (let ((result (link (tuatara.runtime:null-pointer) 0)))
                         (when (and (member result (list (vt :success) (vt :out-of-space))) (plusp length))
@@ -1093,6 +1095,8 @@ so to be called away from the editor's thread for a long scrollback."
                           (prog1 (tuatara.io:sap-octets out length)
                             (%tuatara-terminal-text-free out length)))))
           (%ghostty-render-state-update (emulator-render-state emulator) terminal)
+          (setf (emulator-last-read emulator) (get-internal-real-time))
+          (owe-compression emulator)
           (values (tuatara.text:octets-string octets)
                   (or (library-size terminal (vt :data-scrollback-rows)) 0)
                   (nth-value 1 (render-cursor emulator))))))))
@@ -1113,14 +1117,15 @@ could not be had at once."
 
 (defun emulator-directory (emulator)
   "The directory EMULATOR's program (your shell) is in now, ending in /, or NIL
-when it cannot be told: what the system says of the program's own process,
-so that it follows cd whatever the shell is and however it is set up."
+when it cannot be told or is there no more: what the system says of the
+program's own process, so that it follows cd whatever the shell is and
+however it is set up, its name taken as it is, whatever its encoding."
   (let ((process (emulator-process emulator)))
     (when (and process (not (emulator-closed emulator)))
       (let ((directory (ignoring-errors-reported ("finding the directory of the terminal's program")
-                         (handler-case (sb-posix:readlink (format nil "/proc/~d/cwd" (emulator-program-group emulator)))
-                           (sb-posix:syscall-error () nil)))))
-        (and directory (char= (char directory 0) #\/) (tuatara.io:slash-ended directory))))))
+                         (tuatara.io:proc-link-path (format nil "/proc/~d/cwd" (emulator-program-group emulator))))))
+        ;; the directory itself is never looked at: it may be on a mount that does not answer
+        (and directory (tuatara.io:slash-ended directory))))))
 
 ;;; Pictures programs send (kitty's graphics protocol)
 
@@ -1602,9 +1607,23 @@ started with the first terminal.")
 (defvar *compressor-woken* nil
   "Set when a terminal printed since the compressor last looked.")
 
+(defun emulator-last-use (emulator)
+  "When the program of EMULATOR last printed or its whole text was last read,
+whichever is later, in internal real time: its scrollback is compressed
+*TERMINAL-COMPRESS-AFTER* seconds after that."
+  (max (emulator-last-output emulator) (emulator-last-read emulator)))
+
+(defun owe-compression (emulator)
+  "Note that EMULATOR's scrollback is to be compressed once it is quiet, its
+program having printed or its whole text read, and tell the compressor."
+  (unless (emulator-to-compress emulator)
+    (setf (emulator-to-compress emulator) t)
+    (wake-compressor)))
+
 (defun wake-compressor ()
-  "Tell the compressor a terminal printed after its scrollback was compressed
-\(or for the first time), starting the compressor the first time."
+  "Tell the compressor a terminal printed or was read whole after its
+scrollback was compressed (or for the first time), starting the compressor
+the first time."
   (sb-thread:with-mutex (*compressor-lock*)
     (unless (and *compressor* (sb-thread:thread-alive-p *compressor*))
       (setf *compressor*
@@ -1616,11 +1635,12 @@ started with the first terminal.")
   "Compress EMULATOR's scrollback a step at a time, holding the library for a
 step only, so that neither the reader nor the editor waits more than a
 moment. True when it is done (or nothing can be compressed); NIL when the
-program printed meanwhile or the terminal ended, to be tried again later."
-  (let ((printed (emulator-last-output emulator)))
+program printed or the whole text was read meanwhile, or the terminal ended, to
+be tried again later."
+  (let ((used (emulator-last-use emulator)))
     (sb-alien:with-alien ((result sb-alien:int 0))
       (loop
-        (when (or (emulator-closed emulator) (/= printed (emulator-last-output emulator)))
+        (when (or (emulator-closed emulator) (/= used (emulator-last-use emulator)))
           (return nil))
         (let ((step (with-emulator-turn (emulator)
                       (when (emulator-terminal emulator)
@@ -1635,8 +1655,8 @@ program printed meanwhile or the terminal ended, to be tried again later."
 
 (defun compress-quiet-terminals ()
   "What the compressor thread does: compress the scrollback of each terminal
-that has printed nothing for *TERMINAL-COMPRESS-AFTER* seconds and has
-printed since it was last compressed, and sleep until the next is due, or
+that has printed nothing and was not read whole for *TERMINAL-COMPRESS-AFTER*
+seconds, and has done either since it was last compressed, and sleep until the next is due, or
 until one prints, never waking for nothing."
   (loop
     (let ((after tuatara-user:*terminal-compress-after*)
@@ -1645,7 +1665,7 @@ until one prints, never waking for nothing."
       (when after
         (loop for (nil . emulator) in (tuatara.runtime:locked-table-entries *emulators*)
               when (and (emulator-to-compress emulator) (not (emulator-closed emulator)))
-                do (let ((left (- (* after internal-time-units-per-second) (- now (emulator-last-output emulator)))))
+                do (let ((left (- (* after internal-time-units-per-second) (- now (emulator-last-use emulator)))))
                      (if (plusp left)
                          (setf soonest (min left (or soonest left)))
                          (progn

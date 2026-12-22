@@ -21,7 +21,9 @@ It asks to be told of its project's Python files changed on disk, and logs
 each it is told of as "watched NAME TYPE". "ugh" it finds only when asked
 (textDocument/diagnostic), as information. Among its completions is a call of
 add as a snippet (addcall), its arguments fields, and sqrt and floor, each
-with its import line put at the top, floor's given only when resolved. Each "def" is a block to fold and
+with its import line put at the top, floor's given only when resolved. In a
+text saying "a part only" it completes from name_1 to name_9, three at most,
+saying the list is not whole. Each "def" is a block to fold and
 has a code lens counting its calls (its title given only when resolved, its
 command logged as "ran NAME"); the selection grows from the word to its line
 to the whole text; and it finds "elsewhere found" in elsewhere.py, a file of
@@ -146,6 +148,10 @@ def completion(params):
     # names to import: sqrt with its import line, floor with it given only when resolved
     items.append({'label': 'sqrt', 'additionalTextEdits': [import_edit('sqrt')]})
     items.append({'label': 'floor'})
+    if 'a part only' in TEXTS[params['textDocument']['uri']]:
+        # the first three of many names that fit what is typed
+        names = [f'name_{n}' for n in range(1, 10)]
+        return {'isIncomplete': True, 'items': [{'label': n} for n in names if n.startswith(typed or '')][:3]}
     return items
 
 def import_edit(name):

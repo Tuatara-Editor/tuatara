@@ -311,14 +311,14 @@ as one done (ORG-AGENDA-OVER-P)."
 
 (defun org-agenda-text-parts (text todo)
   "TEXT, an agenda item's, in its parts: its keyword (TODO when TEXT starts
-with it), the text before a priority cookie ([#A]), the cookie and the text
+with it), the blanks before a priority cookie ([#A]), the cookie and the text
 after it; NIL for a part it lacks, the text after it all when it has no
 cookie."
   (let ((keyword (and todo (uiop:string-prefix-p (concatenate 'string todo " ") text) todo)))
     (let ((rest (if keyword (subseq text (length todo)) text)))
-      (multiple-value-bind (start end) (cl-ppcre:scan *org-priority-cookie-scanner* rest)
-        (if start
-            (values keyword (subseq rest 0 start) (subseq rest start end) (subseq rest end))
+      (multiple-value-bind (match end starts) (cl-ppcre:scan *org-priority-cookie-scanner* rest)
+        (if match
+            (values keyword (subseq rest 0 (aref starts 0)) (subseq rest (aref starts 0) end) (subseq rest end))
             (values keyword nil nil rest))))))
 
 (defparameter *org-agenda-columns* '("category" "time" "kind" "keyword" "priority" "heading" "tags" "date" "file")
@@ -470,8 +470,7 @@ item the line shows, (:DAY N) for a date's line, (:GRID TIME) for a line of
 the time grid, or NIL."
   (let* ((lines '())
          (today (org-today))
-         (now (org-agenda-now-time (org-now)))
-         (files (org-agenda-file-paths)))
+         (now (org-agenda-now-time (org-now))))
     (flet ((line (pieces &optional what) (push (cons pieces what) lines))
            (structure (text) (list (cons text :org-agenda-structure))))
       (ecase (getf view :kind)
@@ -503,7 +502,8 @@ the time grid, or NIL."
                                       (list :grid (org-item-time item))))
                             (line (org-agenda-item-pieces item width today) item)))))))
         (:todo
-         (let* ((keywords (org-agenda-todo-keywords files))
+         (let* ((files (org-agenda-file-paths))
+                (keywords (org-agenda-todo-keywords files))
                 (keyword (let ((wanted (getf view :keyword)))
                            (if (integerp wanted) (and (plusp wanted) (nth (1- wanted) keywords)) wanted)))
                 (items (org-agenda-todo-list :files files :keyword keyword)))
@@ -668,9 +668,9 @@ otherwise (ORG-AGENDA-NEXT-CHANGE), or NIL."
 BUFFER, drawn from the agenda files as SOURCES (ORG-AGENDA-SOURCES-KEY) found
 them, narrowed again by the search filters on it (SHOW-LIST-TEXT). POINT
 :keep keeps it on its line, :today puts it on today's date (or the first
-date), :first on the first entry; a number puts it on that line. CHANGE is
-the universal time a line of it is next drawn otherwise, NIL for none
-\(ORG-AGENDA-NEXT-CHANGE)."
+date), (:day DAY) on DAY's date, :first on the first entry; a number puts it
+on that line. CHANGE is the universal time a line of it is next drawn
+otherwise, NIL for none (ORG-AGENDA-NEXT-CHANGE)."
   (let ((old-line (ignoring-errors-reported ("finding the line of point in ~a" (tuatara.buffer:buffer-name buffer))
                     (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)))))
     (show-list-text buffer text spans '() :entries whats :key sources :refill 'org-agenda-refill)
@@ -686,14 +686,16 @@ the universal time a line of it is next drawn otherwise, NIL for none
       (keep-list-table buffer (coerce *org-agenda-columns* 'simple-vector) texts first))
     (multiple-value-bind (shown lines) (list-shown-entries buffer)
       (let* ((last (max 0 (1- (tuatara.buffer:buffer-line-count buffer))))
-             (line (if (integerp point)
-                       (min point last)
-                       (ecase point
-                         (:keep (min (or old-line 0) last))
-                         (:today (or (org-agenda-day-line buffer (org-today))
-                                     (min (1+ (tuatara.buffer:buffer-local buffer 'list-first-line 0)) last)))
-                         (:first (let ((item (position-if #'org-agenda-item-p shown)))
-                                   (if item (aref lines item) 0)))))))
+             (line (flet ((date-line (day)
+                            (or (org-agenda-day-line buffer day)
+                                (min (1+ (tuatara.buffer:buffer-local buffer 'list-first-line 0)) last))))
+                     (etypecase point
+                       (integer (min point last))
+                       (cons (date-line (second point)))
+                       ((eql :keep) (min (or old-line 0) last))
+                       ((eql :today) (date-line (org-today)))
+                       ((eql :first) (let ((item (position-if #'org-agenda-item-p shown)))
+                                       (if item (aref lines item) 0)))))))
         (setf (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-goto-line buffer line))))))
 
 (defun org-agenda-render (buffer &key (point :keep))
@@ -819,13 +821,15 @@ narrowing the agenda (\\[search-filter-regex]) go."
     (org-agenda-redraw buffer :point point)
     buffer))
 
-(defun org-agenda-week (&key (span *org-agenda-span*) (day (org-today)))
-  "Show the agenda of the span SPAN holding the day DAY."
+(defun org-agenda-week (&key (span *org-agenda-span*) (day (org-today)) (point :today))
+  "Show the agenda of the span SPAN holding the day DAY, point put as POINT says
+\(ORG-AGENDA-APPLY), also when it is worked out in the background."
   (org-agenda-show (list :kind :agenda :span span :start (org-agenda-span-start span day)
                          :log (let ((buffer (tuatara.buffer:find-buffer "*Org Agenda*")))
                                 (if (and buffer (eq (getf (org-agenda-view buffer) :kind) :agenda))
                                     (getf (org-agenda-view buffer) :log)
-                                    *org-agenda-log-mode*)))))
+                                    *org-agenda-log-mode*)))
+                   :point point))
 
 (defun org-agenda-follow (buffer window)
   "Draw again the agenda BUFFER, shown in WINDOW, one of its agenda files
@@ -1056,22 +1060,29 @@ agenda, or today's span elsewhere."
   "Show the agenda of a year: the year of the day at point in the agenda, else this year."
   (org-agenda-change-span :year))
 
+(defun org-agenda-days-view-or-say ()
+  "The agenda of days at point and its view, as ORG-AGENDA-DAYS-VIEW gives them;
+NIL, and said, where there is none."
+  (multiple-value-bind (buffer view) (org-agenda-days-view)
+    (if buffer
+        (values buffer view)
+        (progn (message "Not in an agenda of days") nil))))
+
 (defun org-agenda-shift (direction)
   "Show the span after the agenda's (DIRECTION 1) or before it (-1), as many spans as the prefix argument says."
-  (multiple-value-bind (buffer view) (org-agenda-days-view)
-    (if (not buffer)
-        (message "Not in an agenda of days")
-        (let* ((span (getf view :span)) (start (getf view :start)) (n (* direction (prefix))))
-          (multiple-value-bind (year month) (day-date start)
-            (setf (getf view :start)
-                  (case span
-                    (:day (+ start n))
-                    (:week (+ start (* 7 n)))
-                    (:month (day-number year (+ month n) 1))
-                    (:year (day-number (+ year n) 1 1))
-                    (t (+ start (* span n))))))
-          (org-agenda-set-view buffer view)
-          (org-agenda-redraw buffer :point :today)))))
+  (multiple-value-bind (buffer view) (org-agenda-days-view-or-say)
+    (when buffer
+      (let* ((span (getf view :span)) (start (getf view :start)) (n (* direction (prefix))))
+        (multiple-value-bind (year month) (day-date start)
+          (setf (getf view :start)
+                (case span
+                  (:day (+ start n))
+                  (:week (+ start (* 7 n)))
+                  (:month (day-number year (+ month n) 1))
+                  (:year (day-number (+ year n) 1 1))
+                  (t (+ start (* span n))))))
+        (org-agenda-set-view buffer view)
+        (org-agenda-redraw buffer :point :today)))))
 
 (define-command org-agenda-later (:cursors :once)
   "Show the agenda's next span: the next week in a week's agenda, the next day in a day's."
@@ -1093,13 +1104,12 @@ agenda, or today's span elsewhere."
 (define-command org-agenda-log-mode (:cursors :once)
   "List what was closed and clocked on each day too, or no longer;
 *ORG-AGENDA-LOG-MODE* says how the agenda starts."
-  (multiple-value-bind (buffer view) (org-agenda-days-view)
-    (if (not buffer)
-        (message "Not in an agenda of days")
-        (progn (setf (getf view :log) (not (getf view :log))
-                     (tuatara.buffer:buffer-local buffer 'org-agenda-view) view)
-               (org-agenda-redraw buffer)
-               (message "Log mode is ~:[off~;on~]" (getf view :log))))))
+  (multiple-value-bind (buffer view) (org-agenda-days-view-or-say)
+    (when buffer
+      (setf (getf view :log) (not (getf view :log))
+            (tuatara.buffer:buffer-local buffer 'org-agenda-view) view)
+      (org-agenda-redraw buffer)
+      (message "Log mode is ~:[off~;on~]" (getf view :log)))))
 
 (defun org-agenda-refill (buffer)
   "Draw the agenda BUFFER again from the agenda files
@@ -1443,11 +1453,8 @@ LAST the agenda lists entries on. NIL with no agenda files."
 (define-command org-calendar-goto-agenda (:cursors :once)
   "Show the agenda of the week holding the calendar's day at point, point on
 that day."
-  (let* ((day (calendar-cursor-date))
-         (buffer (org-agenda-week :day day))
-         (line (org-agenda-day-line buffer day)))
-    (when line
-      (goto-shown buffer (tuatara.buffer:buffer-goto-line buffer line)))))
+  (let ((day (calendar-cursor-date)))
+    (org-agenda-week :day day :point (list :day day))))
 
 (define-command org-agenda-goto-calendar (:cursors :once)
   "Show the calendar on the day of the agenda line at point."

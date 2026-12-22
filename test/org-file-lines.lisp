@@ -43,16 +43,16 @@ and picture widths in a file with CR LF line ends.")
 
 (define-test (org-file-lines slide-paragraphs-counted-as-written)
   (with-test-directory (dir)
-    (let* ((tuatara.defaults::*docx-reading*
+    (let* ((tuatara.defaults::*office-reading*
              (tuatara.defaults::docx-reading-of (write-docx-report (merge-pathnames "r.docx" dir))))
            (dollars (make-string 20 :initial-element #\$)))
-      (setf (tuatara.defaults::docx-reading-room tuatara.defaults::*docx-reading*) 100)
+      (setf (tuatara.defaults::office-reading-room tuatara.defaults::*office-reading*) 100)
       (fail (with-output-to-string (s) (tuatara.defaults::slide-item s dollars 0))
             'tuatara.defaults::office-note-full))))
 
 (define-test (org-file-lines word-cell-text-box-written-once)
   (with-test-directory (dir)
-    (let ((tuatara.defaults::*docx-reading*
+    (let ((tuatara.defaults::*office-reading*
             (tuatara.defaults::docx-reading-of (write-docx-report (merge-pathnames "r.docx" dir)))))
       (let ((text (with-output-to-string (s)
                     (tuatara.defaults::docx-read-table

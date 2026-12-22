@@ -96,11 +96,27 @@ of another namespace, of one whose namespace or start time could not be
 read (0 in the name: it cannot be told), or not made by an editor at all, is
 never left."
   (multiple-value-bind (namespace pid start) (scope-name-owner name)
-    (and namespace
-         (string/= namespace "0")
-         (string/= start "0")
-         (equal namespace (pid-namespace))
-         (not (equal start (process-start-time (parse-integer pid)))))))
+    (and namespace (owner-parts-ended-p namespace pid start))))
+
+(defun owner-parts-ended-p (namespace pid start)
+  "True when the run of an editor whose namespace of process ids (PID),
+process id and start time are NAMESPACE, PID and START, strings of digits as
+SCOPE-OWNER joins them, has ended: it is of this namespace, and its process
+is gone or its number is another's now. NIL for a run still going, of
+another namespace, or with 0 for its namespace or start time (it cannot be
+told)."
+  (and (string/= namespace "0")
+       (string/= start "0")
+       (equal namespace (pid-namespace))
+       (not (equal start (process-start-time (parse-integer pid))))))
+
+(defun owner-ended-p (owner)
+  "True when OWNER, a run of an editor as SCOPE-OWNER writes it, has ended
+\(OWNER-PARTS-ENDED-P); NIL for any other text."
+  (let ((parts (uiop:split-string owner :separator "-")))
+    (and (= 3 (length parts))
+         (every (lambda (part) (tuatara.text:whole-number part :digits-only t :most-digits 20)) parts)
+         (apply #'owner-parts-ended-p parts))))
 
 (defun stop-scopes (names)
   "Have the service manager stop the scopes NAMES, ending any process left

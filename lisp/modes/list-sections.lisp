@@ -127,33 +127,34 @@ section, held or not, has a key of its own (EQUAL). Each section has a heading:
 ▾, or ▸ when it is folded, its title (TITLE, a function of the section) and how
 many it holds in brackets, all in :heading, its entry (:SECTION SECTION), or
 \(:SECTION SECTION PARENT) for one held in PARENT, its heading set in two spaces
-for each section around it. A member's lines are set in MARGIN columns (0 unless
-given) and two more for each section around its section, as far as its heading
-is (MAP-SET-IN-PIECES): with MARGIN 2, as the tables of RENDER-TABLE-LIST have
-it, a line starts under the text of its heading at any depth. How many is the
-number of its members, those of the sections it holds for one that holds
-sections, or what COUNT, a function of the section and those members, gives, no
-brackets when that is NIL. Unless the section is folded, each member has a line
-under it, and each section it holds its heading and lines; a section folded
-hides those it holds, each of which keeps its own fold (all shown while search
-filters narrow LIST, which then hide them). ROW (a function of the member and
-the section) gives its pieces, its entry (:MEMBER MEMBER SECTION). For a member
-shown on several lines, or on lines with entries of their own, ROW gives as a
-second value their entries, a sequence of one for each line. AFTER, a function
-of the section and its members, gives lines following the members of an open
-section the same way, their pieces and their entries (\"... 3 more\"). An empty
-line follows each open section another comes after. SECTION-FACE, a function of
-a section, gives the face of its heading, :heading when it gives none.
-SECTION-NOTE, a function of a section, gives words shown after its heading in
-:warning, or NIL. SECTION-DETAIL, a function of a section, gives words shown
-on lines of their own under its heading while it is open, a line for each of
-their lines, set in as its members are, in :list-note, each line the
-section's as its heading is, or NIL. The sections are kept for \\[list-toggle-all-folds], and
-while some are folded, every entry in order, those they hide too, for
-LIST-EVERY-ENTRY. FOLDED, the sections folded, and FILTERED, whether search
-filters narrow LIST, are read from LIST unless given. What is kept is a third
-value, for KEEP-LIST-SECTIONS; with KEEP NIL it is not kept, and LIST is then
-not looked at, so that the lines may be made on another thread."
+for each section around it. A member's lines are set in MARGIN columns (0
+unless given) and two more for each section around its section, as far as its
+heading is (MAP-SET-IN-PIECES): with MARGIN 2, as the tables of
+RENDER-TABLE-LIST have it, a line starts under the text of its heading at any
+depth. How many is the number of its members, those of the sections it holds
+for one that holds sections, or what COUNT, a function of the section and those
+members, gives, no brackets when that is NIL. Unless the section is folded,
+each member has a line under it, and each section it holds its heading and
+lines; a section folded hides those it holds, each of which keeps its own fold
+\(all shown while search filters narrow LIST, which then hide them). ROW (a
+function of the member and the section) gives its pieces, its entry (:MEMBER
+MEMBER SECTION). For a member shown on several lines, or on lines with entries
+of their own, ROW gives as a second value their entries, a sequence of one for
+each line. AFTER, a function of the section and its members, gives lines
+following the members of an open section the same way, their pieces and their
+entries (\"... 3 more\"). An empty line follows each open section another comes
+after. SECTION-FACE, a function of a section, gives the face of its heading,
+:heading when it gives none. SECTION-NOTE, a function of a section, gives words
+shown after its heading in :warning, or NIL. SECTION-DETAIL, a function of a
+section, gives words shown on lines of their own under its heading while it is
+open, a line for each of their lines, set in as its members are, in :list-note,
+each line the section's as its heading is, or NIL. The sections are kept for
+\\[list-toggle-all-folds], and while some are folded, every entry in order,
+those they hide too, for LIST-EVERY-ENTRY. FOLDED, the sections folded, and
+FILTERED, whether search filters narrow LIST, are read from LIST unless given.
+What is kept is a third value, for KEEP-LIST-SECTIONS; with KEEP NIL it is not
+kept, and LIST is then not looked at, so that the lines may be made on another
+thread."
   (let* ((keys '()) (parents '()) (entries '()) (pieces '())
          (all (and folded (not filtered) (list '()))))
     (labels ((enter (entry)

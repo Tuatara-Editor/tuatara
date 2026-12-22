@@ -558,14 +558,32 @@ left as it is."
              (setf (tuatara.buffer:buffer-mark-active-p b) nil)
              (paste-rows-at-point rows))))))
 
+(defun refuse-rows-repeated (n most octets)
+  "Refuse to paste a block N times across: it would write more than MOST, in
+words, says there may be, OCTETS."
+  (refuse "Pasting the block ~:d times across would write more than ~a (~a)" n most (octets-words octets)))
+
+(defun check-rows-repeated (buffer source times)
+  "Refuse to paste SOURCE, a rectangle kept by where it is, TIMES across in
+BUFFER when a row would take more than *RECTANGLE-CHUNK-OCTETS*, the most
+read into memory at once, or all of them more than the disk the result is
+written to has free. Once across is never refused. Complexity: O(1)."
+  (when (> times 1)
+    (let* ((row (* times (- (rectangle-source-right source) (rectangle-source-left source))))
+           (directory (tuatara.io:buffer-scratch-directory buffer))
+           (free (and directory (tuatara.io:free-octets directory))))
+      (cond ((> row *rectangle-chunk-octets*)
+             (refuse-rows-repeated times "a row may take in memory" *rectangle-chunk-octets*))
+            ((and free (> (* row (rectangle-source-rows source)) free))
+             (refuse-rows-repeated times "the disk has free" free))))))
+
 (defun repeated-rows (rows n)
   "ROWS, strings, each N times across; an error when that would come to more
 than *REWRITE-THRESHOLD* characters. Complexity: O(rows) before the rows are
 made."
   (cond ((= n 1) rows)
         ((> (* n (reduce #'+ rows :key #'length)) *rewrite-threshold*)
-         (refuse "Pasting the block ~:d times across would write more than is written at once (~a)"
-                 n (octets-words *rewrite-threshold*)))
+         (refuse-rows-repeated n "is written at once" *rewrite-threshold*))
         (t (mapcar (lambda (row) (repeated-text row n)) rows))))
 
 (defun paste-rows-at-point (rows)
@@ -687,10 +705,11 @@ column, replacing nothing. :TYPE writes what was typed at a cursor on each row
 \(TYPED-ROW). TEXT goes in place of the columns, or at the line's end with
 AT-END. The BACK characters before them and the FORWARD after them are deleted
 too. The rows starting at the offsets SKIP holds (a hash table) are left as
-they are, and with SHOWN, the lines FOLDS hide. REFUSED counts, in its car,
-the rows :TYPE could not change. FOLDS are the folds of the text as the job
-began (FOLDS-NOW). A row whose change would take part of the text one hides,
-but not all of it, is left as it is, and counted in the car of HIDDEN."
+they are, and with SHOWN, the lines FOLDS hide, with :FILTERS those search
+filters hide alone. REFUSED counts, in its car, the rows :TYPE could not
+change. FOLDS are the folds of the text as the job began (FOLDS-NOW). A row
+whose change would take part of the text one hides, but not all of it, is left
+as it is, and counted in the car of HIDDEN."
   (rope nil :documentation "The text ROWS-JOB works in.")
   (top 0 :type fixnum :documentation "The start of the first line ROWS-JOB changes.")
   (bottom 0 :type fixnum :documentation "The start of the last line ROWS-JOB changes.")
@@ -711,7 +730,9 @@ but not all of it, is left as it is, and counted in the car of HIDDEN."
   (newline nil :documentation "The octets that start a new line when :PASTE goes past the end of the text.")
   (pad t :documentation "True when a row short of the block is padded out to it with spaces.")
   (skip nil :documentation "A hash table of the starts of the rows ROWS-JOB leaves as they are.")
-  (shown nil :documentation "True when ROWS-JOB leaves the lines its FOLDS hide as they are.")
+  (shown nil
+         :documentation "True when ROWS-JOB leaves the lines its FOLDS hide as they are, :FILTERS when it leaves
+those search filters hide alone.")
   (at-end nil :documentation "True when TEXT goes at the end of the line rather than in place of the columns.")
   (back 0 :type fixnum :documentation "How many characters before the columns :TYPE deletes too.")
   (forward 0 :type fixnum :documentation "How many characters after the columns :TYPE deletes too.")
@@ -1004,6 +1025,21 @@ many changes it made, or NIL when the typing could not be made on this row
                   (spaces (row-tail spec ec))))))
     changes))
 
+(defun line-passed-check (spec)
+  "A function of where a line starts, true when the job SPEC leaves that line
+as it is, its row among SKIP's or the line hidden as SHOWN says (ROWS-JOB);
+NIL when it leaves none."
+  (let* ((skip (rows-job-skip spec))
+         (folds (rows-job-folds spec))
+         (hides (and folds (case (rows-job-shown spec)
+                             ((nil) nil)
+                             (:filters #'tuatara.display:filters-hide-line-p)
+                             (t #'tuatara.display:folds-hide-line-p)))))
+    (when (or skip hides)
+      (lambda (line)
+        (or (and skip (gethash line skip))
+            (and hides (funcall hides folds line)))))))
+
 (defun row-fold-check (spec)
   "A function of a row of the job SPEC (K LINE S E SC EC LINE-END, as
 ROW-EDITS takes them), true when the change made there would take part of the
@@ -1130,7 +1166,7 @@ else is that vector itself."
 calling FUNCTION with (START END NIL REPLACEMENT) for each change to a row
 starting in [FROM, TO), in order (ROW-EDITS)."
   (let ((rope (rows-job-rope spec)) (total (rows-job-total spec)) (hidden (row-fold-check spec))
-        (passed (and (rows-job-shown spec) (rows-job-folds spec))))
+        (passed (line-passed-check spec)))
     (lambda (function from to halt)
       (let* ((first (tuatara.text:rope-line-start rope (max from (rows-job-top spec))))
              (bound (rows-bound spec to))
@@ -1148,8 +1184,7 @@ starting in [FROM, TO), in order (ROW-EDITS)."
                        (lambda (line s e sc ec line-end)
                          (incf k)
                          (when (and halt (zerop (logand (incf n) 1023)) (funcall halt)) (return-from lines))
-                         (unless (or (and (rows-job-skip spec) (gethash line (rows-job-skip spec)))
-                                     (and passed (tuatara.display:folds-hide-line-p passed line))
+                         (unless (or (and passed (funcall passed line))
                                      (and hidden (funcall hidden k line s e sc ec line-end)))
                            (row-edits spec k line s e sc ec line-end out)
                            (funcall finish)))
@@ -1178,9 +1213,8 @@ time, so that no row looks anything up in the text."
          (writer (start-piece job piece))
          (interval (rewrite-checkpoint job))
          (next-checkpoint (+ start interval))
-         (skip (rows-job-skip spec))
          (hidden (row-fold-check spec))
-         (passed (and (rows-job-shown spec) (rows-job-folds spec)))
+         (passed (line-passed-check spec))
          (crlf (rows-job-crlf spec))
          (bound (rows-bound spec end))
          (k0 (- (tuatara.text:byte->line rope start) (rows-job-top-line spec)))
@@ -1209,8 +1243,7 @@ time, so that no row looks anything up in the text."
                  (let ((k (+ k0 rows))
                        (next (slice-next-line rope total crlf line-end octets octets-start octets-end)))
                    (declare (type fixnum k next))
-                   (cond ((or (and skip (gethash line skip))
-                              (and passed (tuatara.display:folds-hide-line-p passed line))))
+                   (cond ((and passed (funcall passed line)))
                          ((and hidden (funcall hidden k line s e sc ec line-end))
                           (tally (rows-job-hidden spec)))
                          (t (let ((made (row-edits spec k line s e sc ec line-end out)))
@@ -1256,18 +1289,28 @@ MARK and POINT, point BEYOND columns past where it is (past its line's end)."
   "Start rewriting the rows of BUFFER's rectangle in the background, as KIND
 says (ROWS-JOB): :CUT, :CHANGE with TEXT, :WRAP or :UNWRAP with OPEN and
 CLOSE, :CLEAR, or :NUMBER or :NUMBER-IN with NUMBERING; and say so, as every
-job at many places says it (JOB-WORDS). Returns the job, or true when another
+job at many places says it (JOB-WORDS). The rows of lines search filters hide
+are left out of a :CUT or a :CHANGE; the other kinds are refused when there
+are any (START-BLOCK-JOB), as at once. Returns the job, or true when another
 job runs or waits in BUFFER: it then waits its turn, its rows followed
 meanwhile."
   (multiple-value-bind (top bottom left right rows) (rectangle-lines buffer)
     (declare (ignore top bottom))
     (start-on-rectangle-rows buffer (job-words kind :doing (rectangle-rows-words rows)) (block-shade buffer left right)
                              (lambda (top bottom left right)
-                               (start-rows-job buffer
-                                               (rows-job-spec buffer kind top bottom left right
-                                                              :text text :open open :close close
-                                                              :numbering numbering)
-                                               (rows-between buffer top bottom))))))
+                               (start-block-job buffer
+                                                (rows-job-spec buffer kind top bottom left right
+                                                               :text text :open open :close close
+                                                               :numbering numbering
+                                                               :shown (and (member kind '(:cut :change)) :filters)))))))
+
+(defun start-block-job (buffer spec)
+  "Start the background job making the change SPEC (ROWS-JOB-SPEC) to its
+lines of BUFFER (START-ROWS-JOB); refused, nothing begun, when search filters
+hide any of them and SPEC does not leave those out (CHECK-HIDDEN-LINES)."
+  (unless (rows-job-shown spec)
+    (check-hidden-lines buffer (rows-job-top spec) (rows-job-high spec)))
+  (start-rows-job buffer spec (rows-between buffer (rows-job-top spec) (rows-job-bottom spec))))
 
 (defun start-on-rectangle-rows (buffer words shade starter)
   "Start the job STARTER starts on the rows of BUFFER's rectangle, a function
@@ -1325,9 +1368,9 @@ the others. TEXT and OPEN are strings or their octets."
                    (rectangle-source-rows source)
                    (1+ (- (tuatara.buffer:buffer-line-number buffer bottom) top-line))))
          (last-row (and (eq kind :paste) source
-                        (multiple-value-bind (octets starts) (source-rows-block source (1- rows) rows (max 1 repeat))
+                        (multiple-value-bind (octets starts) (source-rows-block source (1- rows) rows)
                           (declare (ignore octets))
-                          (- (aref starts 1) (aref starts 0))))))
+                          (* (max 1 repeat) (- (aref starts 1) (aref starts 0)))))))
     (flet ((octets-length (text) (if (stringp text) (tuatara.text:string-octet-length text) (length text)))
            (after (row octets)
              (lambda (b)
@@ -1353,8 +1396,9 @@ a paste. A short row is padded out to the block unless PAD is false.
 NUMBERING is used for :NUMBER. For :TYPE, AT-END, BACK and FORWARD are as
 ROWS-JOB has them, the rows REFUSED counted in its car. The rows starting at
 the offsets SKIP holds (a hash table) are left alone, with SHOWN the lines a
-fold or a search filter hides, and those where the change would take part of
-the text a fold hides, but not all of it, counted in the car of HIDDEN."
+fold or a search filter hides (:FILTERS, a search filter alone), and those
+where the change would take part of the text a fold hides, but not all of it,
+counted in the car of HIDDEN."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (total (tuatara.text:rope-octet-length rope)))
     (make-rows-job :rope rope :top top :bottom bottom :top-line (tuatara.text:byte->line rope top)
@@ -1414,8 +1458,10 @@ job's joins (REWRITE). Returns the job."
   "\\<normal>\\[yank-rectangle] of SOURCE, a rectangle kept by where it
 is, in BUFFER, each row TIMES across: over a selected rectangle of as many rows,
 or from point, one row a line, new lines made past the text's end; in the
-background."
+background. Refused when that would write more than there is room for
+\(CHECK-ROWS-REPEATED), or over lines search filters hide (START-BLOCK-JOB)."
   (check-writable buffer)
+  (check-rows-repeated buffer source times)
   (if (rectangle-live-p buffer)
       (multiple-value-bind (top bottom left right rows) (rectangle-lines buffer)
         (declare (ignore top bottom))
@@ -1424,10 +1470,9 @@ background."
             (when (start-on-rectangle-rows buffer (job-words :paste :doing (rectangle-rows-words rows))
                                            (block-shade buffer left right)
                                            (lambda (top bottom left right)
-                                             (start-rows-job buffer
-                                                             (rows-job-spec buffer :paste top bottom left right
-                                                                            :source source :repeat times)
-                                                             (rows-between buffer top bottom))))
+                                             (start-block-job buffer
+                                                              (rows-job-spec buffer :paste top bottom left right
+                                                                             :source source :repeat times))))
               (setf (tuatara.buffer:buffer-mark-active-p buffer) nil))))
       (progn
         (multiple-value-bind (start end) (selection-range)
@@ -1447,9 +1492,8 @@ background."
                           ;; in at point's column as it is when its turn comes
                           (lambda (top bottom at)
                             (let ((column (tuatara.display:buffer-screen-column buffer at)))
-                              (start-rows-job buffer
-                                              (rows-job-spec buffer :paste top bottom column column
-                                                             :source source :repeat times)
-                                              (rows-between buffer top bottom))))
+                              (start-block-job buffer
+                                               (rows-job-spec buffer :paste top bottom column column
+                                                              :source source :repeat times))))
                           ;; a strip a column wide where it goes in
                           :shade (block-shade buffer column (1+ column))))))))

@@ -427,7 +427,7 @@ abc")
       (is string= (format nil "a~%c~%") (kill (nth-value 1 (run-keys "m l j j v l y" :text five))))
       ;; pressed again on a banked line, it comes out
       (true (search "Unbanked this line (0 total)" (echo (run-keys "m l m l" :text five))))
-      (true (search "Banked this line (1 total): navigate, then y/d/p" (echo (run-keys "m l" :text five))))
+      (true (message-says (run-keys "m l" :text five) "Banked this line (1 total): navigate, then y/d/p"))
       ;; a count banks that many lines
       (true (search "Banked 3 lines (3 total)" (echo (run-keys "C-u 3 m l" :text five))))
       ;; a selection all banked comes out; one partly banked has the rest banked
@@ -503,8 +503,7 @@ abc")
     (is string= "«foo» bar" (text-of "m w SPC i & < <" "foo bar"))
     ;; SPC i . types digraphs after & in INSERT state: the rfc1345 input method, m in the mode line
     (is string= "éx" (text-of "SPC i . i & e ' x C-g" ""))
-    (true (tuatara.frontend.fake:fake-frame-showing (run-keys "SPC i ." :text "")
-            "Digraphs (rfc1345) on when you enter INSERT state"))
+    (true (message-says (run-keys "SPC i ." :text "") "Digraphs (rfc1345) on when you enter INSERT state"))
     (is string= "m" (let ((b (tuatara.buffer:make-buffer "*method*")))
                       (unwind-protect (progn (tuatara.defaults::activate-input-method "rfc1345" b)
                                              (tuatara.defaults::input-method-mode-line nil b))
@@ -801,7 +800,7 @@ abcd")))))
     (multiple-value-bind (f editor) (run-keys "M-x l i s p - m o d e RET M-q" :text "(defun f () nil)")
       (declare (ignore editor))
       (false (tuatara.frontend.fake:fake-frame-showing f "Fill column (default"))
-      (true (tuatara.frontend.fake:fake-frame-showing f "Nothing to fill here: Lisp mode fills only comments and strings")))
+      (true (message-says f "Nothing to fill here: Lisp mode fills only comments and strings")))
     ;; *fill-ask-column* NIL fills at once
     (let ((tuatara-user:*fill-ask-column* nil))
       (is string= (format nil "~{~a~^ ~}~%~{~a~^ ~}~%" (loop repeat 16 collect "word") (loop repeat 4 collect "word"))
@@ -853,14 +852,13 @@ abcd")))))
     ;; a paragraph larger than filling takes by itself: said, and left as it was
     (let ((tuatara.defaults::*fill-paragraph-limit* 1000))
       (multiple-value-bind (f editor) (run-keys "j j M-q" :text text)
-        (true (search "The paragraph is larger than 0 KB, *fill-paragraph-limit*"
-                      (tuatara.frontend.fake:fake-screen-line f 7)))
+        (true (message-says f "The paragraph is larger than 0 KB, *fill-paragraph-limit*"))
         (is string= text (session-text editor)))
       ;; and in a selection, filled with g q: the same limit, said the same way, the whole text being within
       ;; what a region filled at once may be
       (let ((tuatara.defaults::*fill-region-limit* (* 4 (length text))))
         (multiple-value-bind (f editor) (run-keys "% g q RET" :text text)
-          (true (search "The paragraph is larger than 0 KB" (tuatara.frontend.fake:fake-screen-line f 7)))
+          (true (message-says f "The paragraph is larger than 0 KB"))
           (is string= text (session-text editor)))))))
 
 (defun width-for (path &optional (more 120))
@@ -1166,7 +1164,7 @@ after a tab, and leaves a row after a wide character as it was).")
     (with-background ()
       (multiple-value-bind (f editor) (run-keys "m v j h y" :text (format nil "abc~%def"))
         (declare (ignore editor))
-        (true (tuatara.frontend.fake:fake-frame-showing f "Nothing to copy: the rectangle has no width"))))
+        (true (message-says f "Nothing to copy: the rectangle has no width"))))
     ;; the work shows in the mode line while it runs, and the editor goes on
     (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
       (with-background ()
@@ -1338,7 +1336,7 @@ first."
           (is string= text (session-text editor) "~a leaves it alone" keys)
           (is string= "a..." (string-right-trim " "
                                                 (tuatara.frontend.fake:fake-screen-line f 0)) "~a keeps the fold" keys)
-          (true (tuatara.frontend.fake:fake-frame-showing f "Nothing matched b; 1 hidden in folds left alone") "~a says so" keys)))
+          (true (message-says f "Nothing matched b; 1 hidden in folds left alone") "~a says so" keys)))
       ;; shown, the same key deletes what can now be seen
       (is string= (format nil "b~%d~%") (after "t V d d"))
       (is string= (format nil "~%~%~%d~%") (after "m v j l d d"))
@@ -1563,3 +1561,119 @@ first."
         (false left-small)
         (false left-large)
         (true (< large (+ 0.2 (* 16 small))) "~,3f s for 500 banks, ~,3f s for 4,000" small large)))))
+
+(defun on-a-rectangle (text what &key large kill hide)
+  "What becomes of TEXT when WHAT, a function of no arguments, acts on the
+rectangle of its first three lines' first two columns, lines of four letters
+each, HIDE a vector of the stretches search filters hide; with LARGE in the
+background. With KILL, rows as strings, the rectangle store holds them and no
+rectangle is selected. Two values: the text, and what is said."
+  (let ((tuatara.defaults::*rewrite-threshold* (if large 4 tuatara.defaults::*rewrite-threshold*))
+        (tuatara.defaults::*killed-rectangle*
+          (if (and kill large)
+              (tuatara.defaults::make-rectangle-source
+               (tuatara.text:string->rope (format nil "~{~a~%~}" kill)) 0 (* 2 (1- (length kill)))
+               0 1 nil (length kill) 8)
+              kill)))
+    (multiple-value-bind (f editor)
+        (run-keys-in-turns (list (lambda ()
+                                   (let ((b (tuatara.command:current-buffer)))
+                                     (when hide (tuatara.display:hide-ranges b hide))
+                                     (unless kill
+                                       (tuatara.defaults::rectangle-mark-mode)
+                                       (setf (tuatara.buffer:buffer-mark b) 0
+                                             (tuatara.buffer:buffer-mark-active-p b) t
+                                             (tuatara.buffer:buffer-point b) 12))
+                                     (handler-case (funcall what)
+                                       (tuatara.runtime:refusal (condition)
+                                         (tuatara.command:message "~a" condition)))))
+                                 "" "")
+                           :text text :width 200)
+      (values (session-text editor)
+              (tuatara.frontend.fake:fake-frame-showing f "lines the search filters hide")))))
+
+(define-test (objects background-rectangles-keep-filtered-lines)
+  ;; a rectangle over lines search filters hide does the same in the background as at once: what
+  ;; puts text in is refused, a cut and a replacement leave the lines hidden as they were
+  (let ((text (format nil "aaaa~%bbbb~%cccc~%dddd~%")) (hide (vector 4 9)))
+    (dolist (large '(nil t))
+      (loop for (name . what) in (list (cons :wrap (lambda () (tuatara.defaults::wrap-rectangle #\()))
+                                       (cons :number (lambda () (tuatara.defaults::number-rectangle nil)))
+                                       (cons :renumber (lambda () (tuatara.defaults::number-rectangle t)))
+                                       (cons :clear #'tuatara.defaults::clear-rectangle))
+            do (multiple-value-bind (after refused) (on-a-rectangle text what :large large :hide hide)
+                 (is string= text after "~a, large ~a" name large)
+                 (true refused "~a says so, large ~a" name large)))
+      (multiple-value-bind (after refused)
+          (on-a-rectangle text #'tuatara.defaults::yank-rectangle :large large :kill '("X" "Y" "Z") :hide hide)
+        (is string= text after "paste, large ~a" large)
+        (true refused "paste says so, large ~a" large))
+      (is string= (format nil "aa~%bbbb~%cc~%dddd~%")
+          (on-a-rectangle text #'tuatara.defaults::delete-selected-rectangle :large large :hide hide)
+          "cut, large ~a" large)))
+  ;; a replacement that takes nothing away, the block having no width, leaves them too
+  (let* ((text (format nil "aaaa~%bbbb~%cccc~%dddd~%"))
+         (f-and-editor (let ((tuatara.defaults::*rewrite-threshold* 4))
+                         (multiple-value-list
+                          (run-keys-in-turns
+                           (list (lambda ()
+                                   (let ((b (tuatara.command:current-buffer)))
+                                     (tuatara.display:hide-ranges b (vector 4 9))
+                                     (tuatara.defaults::rectangle-mark-mode)
+                                     (setf (tuatara.buffer:buffer-mark b) 0
+                                           (tuatara.buffer:buffer-mark-active-p b) t
+                                           (tuatara.buffer:buffer-point b) 10)
+                                     (tuatara.defaults::start-rectangle-job b :change :text "X")))
+                                 "" "")
+                           :text text)))))
+    (is string= (format nil "Xaaaa~%bbbb~%Xcccc~%dddd~%") (session-text (second f-and-editor))))
+  ;; with nothing hidden, both go ahead
+  (dolist (large '(nil t))
+    (is string= (format nil "(aa)aa~%(bb)bb~%(cc)cc~%dddd~%")
+        (on-a-rectangle (format nil "aaaa~%bbbb~%cccc~%dddd~%") (lambda () (tuatara.defaults::wrap-rectangle #\())
+                        :large large))))
+
+(define-test (objects background-paste-repeats-within-bounds)
+  ;; where point goes after a paste many times across is worked out without making the row; more than
+  ;; a row may hold in memory, or than the disk has free, is refused before anything is begun
+  (let ((b (tuatara.buffer:make-buffer "repeats" :text (format nil "aa~%bb~%"))))
+    (unwind-protect
+         (let ((source (tuatara.defaults::make-rectangle-source (tuatara.buffer:buffer-text b) 0 3 0 2 nil 2 8)))
+           (true (< (octets-per-call (lambda () (tuatara.defaults::rows-job-goal b :paste 0 3 0 :source source
+                                                                                                 :repeat 5000000)))
+                    100000))
+           (false (tuatara.defaults::check-rows-repeated b source 1))
+           (false (tuatara.defaults::check-rows-repeated b source 1000))
+           (fail (tuatara.defaults::check-rows-repeated b source 2000000000) tuatara.runtime:refusal)
+           (let ((tuatara.defaults::*rectangle-chunk-octets* (expt 2 62)))
+             (fail (tuatara.defaults::check-rows-repeated b source (expt 2 59)) tuatara.runtime:refusal)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-modal-test (objects banked-last-line-copied-with-its-end)
+  ;; the text's last line, with no line end of its own, is copied with one whether banked or selected
+  (dolist (verb (list #'tuatara.defaults::bank-lines #'tuatara.defaults::select-lines))
+    (dolist (case '(("aaa~%bbb" "bbb~%") ("aaa~%bbb~%" "bbb~%")))
+      (let ((kill nil))
+        (run-keys (list (lambda ()
+                          (setf (tuatara.buffer:buffer-point (tuatara.command:current-buffer)) 4)
+                          (funcall verb)
+                          (tuatara.defaults::copy-selection-or-char)
+                          (setf kill (first (tuatara.command::editor-kill-ring tuatara.command:*editor*)))))
+                  :text (format nil (first case)))
+        (is string= (format nil (second case)) kill "~a" verb)))))
+
+(define-test (objects repeat-keeps-its-count-when-refused)
+  ;; a selection that repeat cannot make again leaves the count typed for repeat as it was
+  (let ((seen '()))
+    (run-keys (list (lambda ()
+                      (let* ((entry (list 'tuatara.defaults::forward-char nil))
+                             (tuatara.defaults::*repeat-selection*
+                               (cons entry (lambda ()
+                                             (push (tuatara.command:prefix-given) seen)
+                                             (tuatara.runtime:refuse "no")))))
+                        (setf (tuatara.command::editor-repeatable tuatara.command:*editor*) entry)
+                        (tuatara.command:set-prefix tuatara.command:*editor* 4 t)
+                        (handler-case (tuatara.defaults::repeat) (tuatara.runtime:refusal () nil))
+                        (push (tuatara.command:prefix-given) seen))))
+              :text "abc")
+    (is equal '((4 . t) nil) seen)))

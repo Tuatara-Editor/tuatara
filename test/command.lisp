@@ -184,6 +184,30 @@ given up for this session), unless a test wants it asked."
         when (and (<= start column) (< column end))
           append (if (listp face) face (list face))))
 
+(defun echo-text (frontend)
+  "What the echo area says in FRONTEND's last frame, without the blanks around it."
+  (string-trim " "
+               (tuatara.frontend.fake:fake-screen-line frontend
+                                                       (1- (length (tuatara.frontend.fake:fake-screen frontend))))))
+
+(defun last-message ()
+  "The message said last, whole: the last line of *Messages*, which keeps what
+the echo row cuts when it is wider than the frame."
+  (let* ((text (string-right-trim '(#\Newline)
+                                  (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
+         (start (let ((newline (position #\Newline text :from-end t))) (if newline (1+ newline) 0))))
+    (subseq text start)))
+
+(defun message-says (frontend &rest texts)
+  "True when the message said last (LAST-MESSAGE) holds all of TEXTS, and the
+echo row of FRONTEND's last frame shows its start, as far as the frame is wide."
+  (let ((message (last-message))
+        (row (string-right-trim "…" (echo-text frontend))))
+    (and (every (lambda (text) (search text message)) texts)
+         (plusp (length row))
+         (search row message)
+         t)))
+
 (defun run-keys (keys &key (text "") (width 40) (height 8) file cell-pixels (keep-history t))
   "Run an editor session on a scratch buffer holding TEXT (or FILE) with KEYS
 typed (a string, or a list of strings and :WAIT, QUEUE-TEST-KEYS); return the
@@ -571,7 +595,9 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
                                       (tuatara.command:editor-post-command-functions editor)))
                        :buffer (tuatara.buffer:find-buffer "*scratch*"))))
         (is string= "abc" (session-text editor))
-        (true (or (tuatara.frontend.fake:fake-frame-showing f "boom")
+        ;; an error is said with the printed form of the function: cut on the screen, whole in *Messages*
+        (true (or (and (tuatara.frontend.fake:fake-frame-showing f "Error in")
+                       (search "boom" (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
                   (tuatara.frontend.fake:fake-frame-showing f "Quit")))))))
 
 (define-test (command defaults-installed-twice-run-once)
@@ -814,6 +840,33 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
       (declare (ignore f))
       (true (<= (reduce #'+ (tuatara.command:editor-kill-ring editor) :key #'length) 13))
       (true (plusp (length (tuatara.command:editor-kill-ring editor)))))))
+
+(define-test (command large-kill-kept-over-the-clipboard)
+  ;; a kill larger than the clipboard and the kill ring take is kept, what another program copied let go
+  (let ((tuatara-user:*use-system-clipboard* t) (tuatara-user:*clipboard-size-limit* 10)
+        (tuatara.defaults::*kill-ring-octets* 20) (tuatara.defaults::*clipboard-sent* nil)
+        (tuatara-user:*modal-editing* nil))
+    (multiple-value-bind (f editor)
+        (run-keys (list (lambda ()
+                          (setf (tuatara.command:editor-kill-ring tuatara.command:*editor*) '())
+                          (tuatara.frontend:frontend-set-clipboard
+                           (tuatara.command::editor-frontend tuatara.command:*editor*) "other program"))
+                        "C-k")
+                  :text (format nil "~a~%tail~%" (make-string 50 :initial-element #\k)))
+      (declare (ignore f))
+      (let ((ring (tuatara.command:editor-kill-ring editor)))
+        (is = 1 (length ring))
+        (is = 50 (tuatara.defaults::kill-size (first ring)))))))
+
+(define-test (command text-of-many-stretches)
+  ;; as many stretches as search filters leave of a large text: no argument each on the stack
+  (let* ((lines 200000)
+         (b (tuatara.buffer:make-buffer "*stretches*"
+                                        :text (tuatara.defaults::repeated-text (format nil "ab~%") lines))))
+    (unwind-protect
+         (is = (* 2 lines)
+             (length (tuatara.defaults::span-texts b (loop for i below lines collect (cons (* 3 i) (+ 2 (* 3 i)))))))
+      (tuatara.buffer:kill-buffer b))))
 
 (define-test (command one-command-one-undo)
   ;; what one command changed is taken back by one undo, however many changes it made
@@ -1070,7 +1123,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     ;; pasting at every cursor refuses a kill kept as a rope
     (multiple-value-bind (f editor) (run-keys "V j y g g t p" :text text)
       (declare (ignore editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "too large to paste at every cursor")))))
+      (true (message-says f "too large to paste at every cursor")))))
 
 (define-modal-test (command tick-function-errors)
   ;; an error in work taken in between keys is said, and the editor goes on
@@ -1078,7 +1131,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     (push failing tuatara.command:*tick-functions*)
     (unwind-protect
          (multiple-value-bind (f editor) (run-keys "i a b c C-g" :text "")
-           (true (tuatara.frontend.fake:fake-frame-showing f "broken tick"))
+           (true (message-says f "broken tick"))
            (is string= "abc" (session-text editor)))
       (setf tuatara.command:*tick-functions* (remove failing tuatara.command:*tick-functions*)))))
 
@@ -1170,6 +1223,22 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     (true (tuatara.frontend.fake:fake-frame-showing f "kills this one" "quits"))
     (true (loop for screen in (tuatara.frontend.fake::fake-history f)
                 thereis (some (lambda (row) (uiop:string-prefix-p "M-x" row)) screen)))
+    (tuatara.buffer:kill-buffer b)))
+
+(define-test (command drawing-fails-minibuffer-in-a-small-frame)
+  ;; in a frame of three rows the minibuffer still shows, on the last of them
+  (let* ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 3))
+         (b (let ((old (tuatara.buffer:find-buffer "*broken*"))) (when old (tuatara.buffer:kill-buffer old))
+              (tuatara.buffer:make-buffer "*broken*" :text (format nil "one~%two~%")))))
+    (setf (tuatara.buffer:buffer-local b :line-prefix-function)
+          (lambda (&rest args) (declare (ignore args)) (error "broken 10109")))
+    (tuatara.frontend.fake:fake-queue-keys f "M-x")
+    (tuatara.frontend.fake:fake-queue-event f (lambda () nil))
+    (tuatara.frontend.fake:fake-queue-keys f "C-g")
+    (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer b)
+    (true (loop for screen in (tuatara.frontend.fake::fake-history f)
+                thereis (and (some (lambda (row) (search "10109" row)) screen)
+                             (uiop:string-prefix-p "M-x" (aref screen (1- (length screen)))))))
     (tuatara.buffer:kill-buffer b)))
 
 (define-test (command drawing-fails-cursor-after-wide-text)
@@ -1320,6 +1389,21 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
           (count-matches "broken on purpose"
                          (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")))))))
 
+(define-test (command failing-header-line-said)
+  ;; a header line function that fails is said once, as a failing mode line is; the window is still drawn
+  (let* ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
+         (b (let ((old (tuatara.buffer:find-buffer "*headless*"))) (when old (tuatara.buffer:kill-buffer old))
+              (tuatara.buffer:make-buffer "*headless*" :text (format nil "one~%two~%")))))
+    (clrhash tuatara.runtime::*hook-failures*)
+    (setf (tuatara.display:buffer-header-line b)
+          (lambda (window) (declare (ignore window)) (error "no header 10110")))
+    (tuatara.frontend.fake:fake-queue-keys f "C-n C-p C-g")
+    (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer b)
+    (true (tuatara.frontend.fake:fake-frame-showing f "two"))
+    (is = 1 (count-matches "failed and was left out: no header 10110"
+                           (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
+    (tuatara.buffer:kill-buffer b)))
+
 (define-test (command highlight-layers)
   ;; each way of marking text paints in its layer, whatever order it was added in: what is lit for a moment
   ;; over the selections and the region, and those over banked lines
@@ -1465,6 +1549,11 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
   ;; ncurses' codes: Shift's, F13 and on, and names with modifiers; unknown ones no key
   (flet ((spec (k) (and k (tuatara.frontend:key-spec k))))
     (is equal '(:shift :left) (spec (tuatara.frontend.tui::ncurses-key 393)))
+    ;; curses.h's KEY_SIC 0610, KEY_SNEXT 0614, KEY_SPREVIOUS 0616; KEY_SREDO 0620 is no key here
+    (is equal '(:shift :insert) (spec (tuatara.frontend.tui::ncurses-key #o610)))
+    (is equal '(:shift :page-down) (spec (tuatara.frontend.tui::ncurses-key #o614)))
+    (is equal '(:shift :page-up) (spec (tuatara.frontend.tui::ncurses-key #o616)))
+    (false (tuatara.frontend.tui::ncurses-key #o620))
     (is equal '(:shift :f1) (spec (tuatara.frontend.tui::ncurses-key 277)))
     (is equal '(:ctrl :f2) (spec (tuatara.frontend.tui::ncurses-key 290)))
     (is equal '(:meta :f12) (spec (tuatara.frontend.tui::ncurses-key 324)))
@@ -1590,6 +1679,11 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
       (is equal '((:mouse-2) 0 0) (key "<1;3;2" #\M))
       (false (key "<1;3;2" #\m))
       (false (key "<2;3;2" #\M))
+      ;; the buttons past the eleventh's bit, back and forward among them: no key, not a click or a paste
+      (false (key "<128;3;2" #\M))
+      (false (key "<128;3;2" #\m))
+      (false (key "<129;3;2" #\M))
+      (false (key "<160;3;2" #\M))
       (false (key "<x" #\M)))))
 
 (define-test (command tui-bracketed-paste)

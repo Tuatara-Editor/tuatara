@@ -434,7 +434,7 @@ since its last step but one began."
                             (push sb-thread:*current-thread* threads) (apply function path keys)))
       (unwind-protect
            (progn
-             (tuatara.defaults::recover-in-background b copy)
+             (tuatara.defaults::recover-in-background b copy (* 1024 1024))
              (loop repeat 500 until threads do (sleep 0.01))
              (true threads)
              (false (member sb-thread:*current-thread* threads)))
@@ -490,3 +490,57 @@ since its last step but one began."
                (tuatara.runtime:job-take-in job))
              (false (probe-file copy)))
         (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (auto-save why-not-said-once)
+  ;; a copy that cannot be written is said in one sentence, its reason once
+  (with-test-directory (dir)
+    (with-visited (buffer (put-file (namestring (merge-pathnames "moa.txt" dir)) "text"))
+      (tuatara.buffer:buffer-insert buffer 0 "x")
+      (let ((job (tuatara.defaults::make-auto-save-job buffer 1 "/x/copy")) (said '()))
+        (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::auto-save-job) job
+              (tuatara.runtime:job-status job) :failed
+              (tuatara.runtime:job-error job) "no room left")
+        (is string= "Could not finish auto-saving: no room left" (tuatara.runtime:job-ending-words job))
+        (sb-int:encapsulate 'tuatara.command:message 'kept
+                            (lambda (function control &rest arguments)
+                              (declare (ignore function))
+                              (push (apply #'format nil control arguments) said)))
+        (unwind-protect (tuatara.runtime:job-take-in job)
+          (sb-int:unencapsulate 'tuatara.command:message 'kept))
+        (is equal '("moa.txt could not be auto-saved: no room left") said)))))
+
+(define-test (auto-save recovered-past-a-lowered-limit)
+  ;; a copy made while the size limit was higher is read back once it is lower, as far as the size asked about
+  (with-test-directory (dir)
+    (let ((copy (namestring (put-file (merge-pathnames "copy" dir) "the changes kept"))) (read '())
+          (limit tuatara-user:*auto-save-size-limit*))
+      (with-visited (buffer (put-file (namestring (merge-pathnames "ruru.txt" dir)) "old"))
+        (sb-int:encapsulate 'tuatara.io:file-octets 'limit
+                            (lambda (function path &rest keys)
+                              (let ((octets (ignore-errors (apply function path keys))))
+                                (when (string= path copy) (push (or octets :refused) read))
+                                octets)))
+        (unwind-protect
+             ;; set for every thread: the copy is read on one of its own
+             (progn (setf tuatara-user:*auto-save-size-limit* 4)
+                    (tuatara.defaults::recover-in-background buffer copy 16)
+                    (loop repeat 300 until read do (sleep 0.01))
+                    (true (vectorp (first read)) "the copy was refused")
+                    (setf read '())
+                    (tuatara.defaults::recover-in-background buffer copy 8)
+                    (loop repeat 300 until read do (sleep 0.01))
+                    (is eq :refused (first read) "more was read than asked about"))
+          (setf tuatara-user:*auto-save-size-limit* limit)
+          (sb-int:unencapsulate 'tuatara.io:file-octets 'limit))))))
+
+(define-test (auto-save opened-in-another-window)
+  ;; the key that opens an entry in another window does so from the list of auto-saved copies
+  (with-test-directory (dir)
+    (let ((file (namestring (put-file (merge-pathnames "weka.txt" dir) "the file"))) (windows 0))
+      (run-keys (list (lambda ()
+                        (tuatara.defaults::visit-entry (make-instance 'tuatara.defaults::auto-saves-mode) nil
+                                                       (list :file file) t)
+                        (setf windows (length (tuatara.command:editor-windows tuatara.command:*editor*)))))
+                :width 100 :height 30)
+      (is = 2 windows)
+      (forget-file-buffers))))

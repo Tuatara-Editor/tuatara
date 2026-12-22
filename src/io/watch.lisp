@@ -205,6 +205,8 @@ not missed."
                             (if old
                                 (progn (unless (eq stamp (watch-item-stamp old))
                                          (setf (watch-item-stamp old) stamp (watch-item-reported old) stamp
+                                               ;; a link may lead to another file than when it was last read
+                                               (watch-item-keys old) (watch-keys path)
                                                (watch-item-due old) now))
                                        old)
                                 (let ((item (make-watch-item buffer path stamp (watch-keys path))))
@@ -381,7 +383,7 @@ the files whose time has come, report what changed, and wait for the next of
 these, which may be a long time; no looking without cause but for polled files.
 A file or a listed directory polled for want of a watch has its watch asked
 for again as often as it is looked at. What goes wrong in one turn costs that turn, not the watcher
-(a failed look at a file costs that file alone): for *POLL-INTERVAL* after it
+\(a failed look at a file costs that file alone): for *POLL-INTERVAL* after it
 no file or directory is looked at and the watcher is woken only by requests,
 so that a fault that comes back every turn is not met again at once;
 inotify's events wait until then, or the next request. The inotify descriptor
@@ -512,7 +514,7 @@ was last asked, native names ending in /."
 (defun take-file-looks ()
   "Note what the watcher found in each buffer's FILE-DISK-STATE, as CHECK-FILE
 does, skipping buffers saved, reverted or killed since, and those being saved
-(the change is the save). Returns the buffers whose state changed, and as a
+\(the change is the save). Returns the buffers whose state changed, and as a
 second value those whose file changed again without the state changing (a
 file that goes on growing)."
   (let ((changed '()) (again '()))

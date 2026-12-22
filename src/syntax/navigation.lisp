@@ -13,36 +13,65 @@
 (defconstant +deepest+ 1024
   "The most nodes around a place looked at, from the innermost out.")
 
-(defun node-ancestry (syntax start end)
+(defun node-ancestry (syntax start end &key (most +deepest+) whole)
   "The smallest node of SYNTAX's tree spanning octets START below END, then
-each node around it out to the root, as a list of TREE-NODE; NIL when there
-is no tree, or when its helper does not answer within +QUICK-ANSWER-WAIT+."
+each node around it out to the root, at most MOST of them (+DEEPEST+ unless
+given), as a list of TREE-NODE; NIL when there is no tree, or when its helper
+does not answer within +QUICK-ANSWER-WAIT+. A second value is true when the
+list may stop short of the root, the nodes around it being more than
++DEEPEST+ (TREE-ANCESTRY); with WHOLE, what asked is refused then
+\(CODE-NESTED-TOO-DEEP)."
   (let ((tree (syntax-tree syntax)))
-    (and tree (tree-ancestry tree (syntax-grammar syntax) (tuatara.text:rope-octet-length (syntax-rope syntax))
-                             start end))))
+    (when tree
+      (multiple-value-bind (nodes cut)
+          (tree-ancestry tree (syntax-grammar syntax) (tuatara.text:rope-octet-length (syntax-rope syntax))
+                         start end :most most)
+        (when (and cut whole) (code-nested-too-deep))
+        (values nodes cut)))))
 
-(defun tree-ancestry (tree grammar bytes start end)
+(defun tree-ancestry (tree grammar bytes start end &key (most +deepest+))
   "The smallest node of TREE, a tree in GRAMMAR of a text of BYTES octets,
-spanning octets START below END, then each node around it out to the root
-\(at most +DEEPEST+), as a list of TREE-NODE; NIL when its helper does not
-answer within +QUICK-ANSWER-WAIT+. Any thread may ask, for a tree it holds.
-Complexity: one request, O(the nodes given)."
+spanning octets START below END, then each node around it out to the root,
+at most MOST of them (+DEEPEST+ unless given, and never more), as a list of
+TREE-NODE; NIL when its helper does not answer within +QUICK-ANSWER-WAIT+. A
+second value is true when the list may stop short of the root: the helper
+gave +DEEPEST+ nodes, and the last of them is not the root, or was not looked
+at. What needs every node around a place refuses then
+\(CODE-NESTED-TOO-DEEP). Any thread may ask, for a tree it holds.
+Complexity: one request, O(the nodes given); a second, for the root, only
+when +DEEPEST+ are given."
   (let ((symbols (grammar-symbols grammar)))
-    (with-call (call (tree-helper tree) +op-ancestry+)
-      (call-u32 call (tree-number tree)) (call-u32 call start) (call-u32 call end)
-      ;; a helper late once, as under load, is not ended for it: this step finds nothing
-      (when (eql 0 (call-send call :seconds +quick-answer-wait+ :late :drop))
-        ;; each node around the one before it, all within the text
-        (loop with low = most-positive-fixnum and high = -1
-              for i from 0 below (min +deepest+ (floor (call-in-size call) 20))
-              collect (flet ((at (k) (reply-u32 call (+ (* 5 i) k))))
-                        (unless (and (<= (at 0) (min low (at 1))) (<= (max high (at 0)) (at 1) bytes))
-                          (reply-overrun call))
-                        (setf low (at 0) high (at 1))
-                        (make-tree-node (at 0) (at 1)
-                                        ;; the symbols past the grammar's own are tree-sitter's errors
-                                        (if (< (at 2) (length symbols)) (aref symbols (at 2)) "ERROR")
-                                        (logbitp 0 (at 3)) (at 4) (logbitp 1 (at 3)) (at 2))))))))
+    (flet ((ask (start end most)
+             ;; the nodes decoded, and how many the helper gave
+             (with-call (call (tree-helper tree) +op-ancestry+)
+               (call-u32 call (tree-number tree)) (call-u32 call start) (call-u32 call end)
+               ;; a helper late once, as under load, is not ended for it: this step finds nothing
+               (when (eql 0 (call-send call :seconds +quick-answer-wait+ :late :drop))
+                 (let ((given (floor (call-in-size call) 20)))
+                   (values
+                    ;; each node around the one before it, all within the text
+                    (loop with low = most-positive-fixnum and high = -1
+                          for i of-type fixnum from 0 below (min most +deepest+ given)
+                          collect (flet ((at (k) (reply-u32 call (+ (* 5 i) k))))
+                                    (unless (and (<= (at 0) (min low (at 1))) (<= (max high (at 0)) (at 1) bytes))
+                                      (reply-overrun call))
+                                    (setf low (at 0) high (at 1))
+                                    (make-tree-node (at 0) (at 1)
+                                                    ;; the symbols past the grammar's own are tree-sitter's errors
+                                                    (if (< (at 2) (length symbols)) (aref symbols (at 2)) "ERROR")
+                                                    (logbitp 0 (at 3)) (at 4) (logbitp 1 (at 3)) (at 2))))
+                    given))))))
+      (multiple-value-bind (nodes given) (ask start end most)
+        (flet ((root-p (node)
+                 ;; the root is the last node around the text's first octet, when that list is whole
+                 (multiple-value-bind (top count) (ask 0 0 +deepest+)
+                   (let ((root (and count (< count +deepest+) (car (last top)))))
+                     (and root (= (tree-node-start root) (tree-node-start node))
+                          (= (tree-node-end root) (tree-node-end node))
+                          (eql (tree-node-symbol root) (tree-node-symbol node)))))))
+          (values nodes
+                  (and given (>= given +deepest+)
+                       (not (and (= (length nodes) given) (root-p (car (last nodes))))))))))))
 
 (defun select-node (syntax start end how)
   "The octets a named node of SYNTAX's tree starts and ends at, as two values,
@@ -478,12 +507,21 @@ is none within the scan."
   (values (tuatara.text:rope-bracket-match (bracket-scan-rope scan) position :inside t :end (bracket-scan-to scan)
                                                                              :spans (bracket-scan-spans scan))))
 
-(defun block-comment-end-p (rope end)
-  "True when the octets of ROPE just before END close a comment that has an
-end of its own: |# or */."
-  (and (>= end 2)
-       (member (tuatara.text:rope-octet rope (- end 2)) '(124 42))
-       (= (tuatara.text:rope-octet rope (1- end)) (if (= (tuatara.text:rope-octet rope (- end 2)) 124) 35 47))))
+(defparameter *block-comment-marks*
+  '(("/*" . "*/") ("#|" . "|#") ("<!--" . "-->") ("(*" . "*)") ("{-" . "-}") ("--[[" . "]]"))
+  "The marks that open and close a comment with an end of its own, each
+\(OPENING . CLOSING), as the languages write them.")
+
+(defun block-comment-closed-p (rope start end)
+  "True when the comment of ROPE from START below END is opened and closed by
+a pair of *BLOCK-COMMENT-MARKS*, so that a place just after it is outside it."
+  (flet ((mark-at-p (mark at)
+           (loop for i below (length mark)
+                 always (= (tuatara.text:rope-octet rope (+ at i)) (char-code (char mark i))))))
+    (loop for (opening . closing) in *block-comment-marks*
+          thereis (and (>= (- end start) (+ (length opening) (length closing)))
+                       (mark-at-p opening start)
+                       (mark-at-p closing (- end (length closing)))))))
 
 (defun text-kind-around (syntax position)
   "What POSITION of SYNTAX's text is inside, as three values: :STRING or
@@ -502,6 +540,6 @@ whether the grammar takes the line end into the comment or not."
                           ;; at the line end a comment stops short of
                           (and (= position end) (< start end)
                                (/= (1- end) (tuatara.text:rope-line-end rope (1- end)))
-                               (not (block-comment-end-p rope end))
+                               (not (block-comment-closed-p rope start end))
                                (= end (tuatara.text:rope-line-end rope end)))))
                  (return (values :comment start end)))))))))

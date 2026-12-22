@@ -21,10 +21,9 @@ import statistics
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from keys import EDITORS  # noqa: E402
+from keys import EDITORS, FREEZE_MS  # noqa: E402
 
 MIB = 1024 * 1024
-FREEZE_MS = 1000
 BUSY = float("inf")
 
 RULES = """\
@@ -66,9 +65,9 @@ RULES = """\
   editor is idle as above. Every editor here searches as you type by default.
 - Memory is the largest resident set of the editor's processes together,
   read from /proc while it runs.
-- A freeze is any key whose shown time is over a second. A run that takes over {limit:g} s
-  for one step is stopped and reported as timed out; an editor that crashes
-  or refuses is reported so, never left out.
+- A freeze is any key whose shown time is over a second. A run that takes
+  over {limit:g} s for one step is stopped and reported as timed out; an
+  editor that crashes or refuses is reported so, never left out.
 - The editors take turns in a different order in each of the {repetitions}
   repetitions."""
 
@@ -269,7 +268,7 @@ def replace_report(meta, records):
             "Times in milliseconds unless marked. Typing is the median / worst key while the replacement runs, "
             "and the sentence's whole time.", "",
             "| Editor | Open | Switch to new buffer | Typing | Sentence | Switch back | Freezes | Finished | "
-            "Save as new file | Undo | Charged | Resident | Outcome |",
+            "Save | Undo | Charged | Resident | Outcome |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for key, e in editors.items():
         for r in (r for r in records if r["editor"] == key):

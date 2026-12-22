@@ -10,10 +10,9 @@
 ;;;; width; failing that, the first other #+ATTR_...: line with a width that
 ;;;; reads so. A picture alone in its paragraph is placed by :align left,
 ;;;; center or right, or :center t, on #+ATTR_ORG: first, then any other line.
-;;;; C-c C-x w and then + = - 0 change the
-;;;; width written there. Formulas are shown as pictures too: $...$ and \(...\)
-;;;; inside a line, \[...\] or $$...$$ alone on their lines and LaTeX
-;;;; environments on rows of their own.
+;;;; C-c C-x w and then + = - 0 change the width written there. Formulas are
+;;;; shown as pictures too: $...$ and \(...\) inside a line, \[...\] or $$...$$
+;;;; alone on their lines and LaTeX environments on rows of their own.
 
 (in-package #:tuatara.defaults)
 
@@ -58,16 +57,17 @@ lines are then drawn with its formulas."
   (and (org-own-words-p buffer) (buffer-in-trusted-project-p buffer)))
 
 (defun org-formula-head-kept-p (rope kept)
-  "True when KEPT, a list (VERSION END HASH PREAMBLE) ORG-FORMULA-PREAMBLE
-keeps, still holds for ROPE, the Org buffer's text now: the text before octet END has
-the same HASH (TUATARA.TEXT:ROPE-HASH) and still ends at the first heading, or
-at the end of the text or of *ORG-FORMULA-HEADER-REACH*. Nothing is copied."
-  (destructuring-bind (version end hash preamble) kept
-    (declare (ignore version preamble))
+  "True when KEPT, a list (VERSION END HASH PREAMBLE . WITH) that
+ORG-FORMULA-PREAMBLE keeps, still holds for ROPE, the Org buffer's text now:
+the text before octet END has the same HASH (TUATARA.TEXT:ROPE-HASH) and still
+ends at the first heading, or at the end of the text or of
+*ORG-FORMULA-HEADER-REACH*. Nothing is copied."
+  (destructuring-bind (version end hash &rest rest) kept
+    (declare (ignore version rest))
     (let ((size (tuatara.text:rope-octet-length rope)))
       (and (<= end size)
            (or (= end size)
-               (= end *org-formula-header-reach*)
+               (= end (tuatara.text:rope-char-start rope (min size *org-formula-header-reach*)))
                (let ((stars (loop for i from end below size
                                   while (= (tuatara.text:rope-octet rope i) 42)
                                   count t)))
@@ -79,11 +79,14 @@ at the end of the text or of *ORG-FORMULA-HEADER-REACH*. Nothing is copied."
   "The LaTeX the formulas of BUFFER, an Org buffer, are drawn with before
 \\begin{document}: *FORMULA-PREAMBLE*, then its #+LATEX_HEADER: lines above
 its first heading (within *ORG-FORMULA-HEADER-REACH*) when the file is trusted
-\(ORG-FILE-TRUSTED-P), kept while the text above its first heading is
-unchanged, so that an edit below it reads none of the text again."
-  (let ((rope (tuatara.buffer:buffer-text buffer))
-        (version (tuatara.buffer:buffer-version buffer))
-        (kept (tuatara.buffer:buffer-local buffer 'org-formula-preamble)))
+\(ORG-FILE-TRUSTED-P), kept while the text above its first heading, the trust
+and *FORMULA-PREAMBLE* are unchanged, so that an edit below it reads none of
+the text again."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (version (tuatara.buffer:buffer-version buffer))
+         (trusted (org-file-trusted-p buffer))
+         (entry (tuatara.buffer:buffer-local buffer 'org-formula-preamble))
+         (kept (and entry (equal (nthcdr 4 entry) (list trusted *formula-preamble*)) entry)))
     (cond ((and kept (eq (first kept) version)) (fourth kept))
           ((and kept (org-formula-head-kept-p rope kept))
            (setf (first kept) version)
@@ -95,13 +98,14 @@ unchanged, so that an edit below it reads none of the text again."
                   (head (subseq text 0 (or (cl-ppcre:scan "(?m)^\\*+ " text) (length text))))
                   (end (tuatara.text:string-octet-length head))
                   (lines (let ((found '()))
-                           (when (org-file-trusted-p buffer)
+                           (when trusted
                              (cl-ppcre:do-register-groups (line) ("(?im)^[ \\t]*#\\+latex_header:[ \\t]?(.*)$" head)
                                (push line found)))
                            (nreverse found)))
                   (preamble (format nil "~a~{~%~a~}" *formula-preamble* lines)))
              (setf (tuatara.buffer:buffer-local buffer 'org-formula-preamble)
-                   (list version end (tuatara.text:rope-hash rope 0 end) preamble))
+                   (list version end (tuatara.text:rope-hash rope 0 end) preamble
+                         trusted *formula-preamble*))
              preamble)))))
 
 (defun org-attribute-number (text)
@@ -312,13 +316,18 @@ none."
 
 (defun org-resized-width (written shown steps)
   "The width a picture is given STEPS steps (*ORG-PICTURE-STEP*) larger,
-fewer than none smaller, from the width WRITTEN on its #+ATTR_ORG: line
+fewer than none smaller, each step at least one pixel or one whole percent,
+from the width WRITTEN on its #+ATTR_ORG: line
 \(ORG-PICTURE-WIDTH-VALUE: a percentage or a fraction stays one), or from the
 pixels it is SHOWN at when that gives none in pixels or a share."
-  (let ((factor (expt *org-picture-step* steps)))
+  (flet ((resized (from)
+           (let ((to (round (* from (expt *org-picture-step* steps)))))
+             (max 1 (if (minusp steps)
+                        (min to (+ (round from) steps))
+                        (max to (+ (round from) steps)))))))
     (if (and (realp written) (not (integerp written)))
-        (max 1/100 (/ (round (* 100 written factor)) 100))
-        (max 1 (round (* shown factor))))))
+        (/ (resized (* 100 written)) 100)
+        (resized shown))))
 
 (defun org-write-picture-width (buffer picture width)
   "Write WIDTH (a whole number of pixels or a fraction of the text's width,

@@ -1346,3 +1346,47 @@ Text.
   (dolist (mode '(tuatara.defaults::dune-mode tuatara.defaults::yuck-mode tuatara.defaults::clojure-mode))
     (true (search "nothing of it is evaluated" (tuatara.modes:mode-info-doc (tuatara.modes:find-mode mode)))
           "~a" mode)))
+
+(define-test (languages comment-signs-of-languages-without-one)
+  ;; M-; has a sign where the list the languages come from gives none, and config.h.in is C++ by the name's end
+  (dolist (entry '((tuatara.defaults::wren-mode "//") (tuatara.defaults::hdl-mode "//")
+                   (tuatara.defaults::pip-requirements-mode "#")))
+    (is equal (second entry) (tuatara.modes:mode-comment-syntax (first entry))))
+  (is equal '("{{--" "--}}")
+      (multiple-value-list (tuatara.modes:mode-block-comment-syntax 'tuatara.defaults::blade-mode)))
+  (flet ((mode (name) (tuatara.modes:mode-for-file name)))
+    (is eq 'tuatara.defaults::c++-mode (mode "/x/config.h.in"))
+    (is eq 'tuatara.defaults::c++-mode (mode "/x/a.hpp.in"))))
+
+(define-test (languages level-kept-as-the-colouring-turns)
+  ;; a sparse level set for the modes a language's is made from is the level still, the styles turned round
+  (let ((rules tuatara.defaults::*colouring-rules*)
+        (python (tuatara.defaults::find-language 'python)) (seen '()))
+    (let ((style (tuatara.defaults::language-style python)) (level (tuatara.defaults::language-level python)))
+      (unwind-protect
+           (progn
+             (setf (tuatara.defaults::language-style python) nil (tuatara.defaults::language-level python) nil)
+             (tuatara-user:set-colouring 'prog-mode :sparse :level 2)
+             (run-keys (list "M-x p y t h o n - m o d e RET"
+                             (lambda ()
+                               (loop repeat 3 do (tuatara.command:call-command 'tuatara.defaults::rotate-colouring))
+                               (setf seen (multiple-value-list
+                                           (tuatara.defaults::language-colouring
+                                            python (tuatara.defaults::buffer-major-mode
+                                                    (tuatara.command:current-buffer)))))))
+                       :text "x = 1")
+             (is equal '(:sparse 2) seen))
+        (setf tuatara.defaults::*colouring-rules* rules
+              (tuatara.defaults::language-style python) style
+              (tuatara.defaults::language-level python) level)))))
+
+(define-test (languages wrong-name-answered-shortly)
+  ;; a wrong language name is answered with the few names near it, not with them all
+  (flet ((words (function name)
+           (handler-case (progn (funcall function name) "")
+             (error (condition) (princ-to-string condition)))))
+    (flet ((colouring (name) (words (lambda (n) (tuatara-user:set-colouring n :sparse)) name))
+           (indentation (name) (words (lambda (n) (tuatara-user:set-indentation n 2)) name)))
+      (is string= "No language or major mode called pyton; perhaps cython, python, cython-mode" (colouring 'pyton))
+      (is string= "No language called pyton; perhaps cython, python" (indentation 'pyton))
+      (is string= "No language called no-such-language-at-all" (indentation 'no-such-language-at-all)))))

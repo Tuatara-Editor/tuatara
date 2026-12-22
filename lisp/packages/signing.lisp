@@ -66,8 +66,8 @@ Returns its name."
   "Where the signature of the git object TEXT, of KIND :commit or :tag, lies
 in it, as two values, its start and end: a commit's on its header's line
 gpgsig (or gpgsig-sha256) and those after it, before the blank line that
-ends the header, never another header's (mergetag); a tag's the last block of its
-text, where git appends it. NIL when it has none there."
+ends the header, never another header's (mergetag); a tag's the last block of
+its text, where git appends it. NIL when it has none there."
   (let ((header-end (or (search (format nil "~%~%") text) (length text))))
     (multiple-value-bind (begin end)
         (if (eq kind :commit)

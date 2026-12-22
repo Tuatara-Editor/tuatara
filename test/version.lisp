@@ -483,6 +483,7 @@ vector shared by the batch, or a part of one longer vector."
 (define-test (version undo-and-redo-fill-in-their-records-again)
   ;; undo and redo at many places fill in the same EDIT records each time, not new ones; those of a
   ;; change at more places than are kept are not kept
+  (tuatara.text::take-spare-edits)      ; none kept by a test before
   (flet ((held () (svref tuatara.text::**spare-edits** 0))
          (inserted (n)
            (tuatara.text:edits-batch (tuatara.text:make-rope (make-string n :initial-element #\a))

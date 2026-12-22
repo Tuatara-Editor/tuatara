@@ -143,6 +143,12 @@ list on its own when the filters are judged apart, else of what those before
 it leave."
   (or (search-filter-alone filter) (search-filter-count filter)))
 
+(defun filters-apart-p (buffer)
+  "True when the search filters narrowing BUFFER are each judged on the whole
+of it, NIL when each narrows what those before it leave or BUFFER has none."
+  (let ((filtering (list-filtering buffer)))
+    (and filtering (list-filtering-apart filtering))))
+
 (defun search-filters-render (list filtered)
   "Fill LIST, a list of search filters, with those narrowing FILTERED, a list."
   (let ((filters (search-filters filtered)))
@@ -150,7 +156,7 @@ it leave."
      list
      (append (list (format nil "The filters narrowing ~a, ~:[each narrowing what those above it leave~;~
                                 each judged on the whole of it, what all of them leave shown~]:~%~%"
-                           (tuatara.buffer:buffer-name filtered) (list-filtering-apart (list-filtering filtered))))
+                           (tuatara.buffer:buffer-name filtered) (filters-apart-p filtered)))
              (table-heading-pieces *search-filters-columns*)
              (loop for filter in filters
                    append (table-row-pieces *search-filters-columns*
@@ -173,7 +179,7 @@ each filter and how many entries it leaves; another key means it is out of
 date."
   (let ((filtered (tuatara.buffer:buffer-local list 'filtered-list)))
     (and filtered
-         (cons (list-filtering-apart (list-filtering filtered))
+         (cons (filters-apart-p filtered)
                (mapcar (lambda (filter) (list filter (and (search-filter-kept filter) (search-filter-leaves filter))))
                        (search-filters filtered))))))
 

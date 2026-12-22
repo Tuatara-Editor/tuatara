@@ -695,3 +695,19 @@ frontend, the editor, and the options read."
                  (sb-posix:close other))))
         (sb-posix:close lock)
         (ignore-errors (tuatara.io:delete-tree directory))))))
+
+(define-test (command-line merge-that-never-ran-is-no-merge)
+  ;; git ended with an error and printed nothing, as when it could not be started: not a merge of no text
+  (let ((code 127))
+    (sb-int:encapsulate 'tuatara.io:sandbox-run 'failing
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (values (make-array 0 :element-type '(unsigned-byte 8)) :done "git: cannot start" code)))
+    (unwind-protect
+         (progn
+           (true (search "cannot start" (handler-case (progn (tuatara.defaults::three-way-merge "/x/a" "/x/b" "/x/c") "")
+                                          (error (e) (princ-to-string e)))))
+           ;; three files with nothing in them merge well
+           (setf code 0)
+           (is = 0 (length (tuatara.defaults::three-way-merge "/x/a" "/x/b" "/x/c"))))
+      (sb-int:unencapsulate 'tuatara.io:sandbox-run 'failing))))

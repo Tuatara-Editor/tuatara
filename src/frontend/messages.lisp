@@ -13,7 +13,7 @@
 
 ;;; Kinds and bounds
 
-(defconstant +protocol+ 10
+(defconstant +protocol+ 11
   "The number of the messages' format, said first both ways: a client and an
 editor of different numbers, or of different builds, do not talk.")
 
@@ -164,6 +164,12 @@ begins, for END-MESSAGE."
 after them."
   (tuatara.text:octets-put-integer (outbox-octets box) (- (outbox-fill box) at 4) 4 :at at))
 
+(defun message-fits-p (box at)
+  "True when the message of BOX from AT on, the last there, is no longer than
+the editor takes one of its kind from a client (*MESSAGE-KINDS*)."
+  (let ((entry (find (aref (outbox-octets box) (+ at 4)) *message-kinds* :key #'second)))
+    (<= (- (outbox-fill box) at 4) (or (third entry) 0))))
+
 (defun outbox-cut (box start end)
   "Take the octets of BOX from START below END out of it, those after moved
 down, and the descriptors to be passed with them, closed."
@@ -271,7 +277,7 @@ may be, is malformed."
          (entry (find code *message-kinds* :key #'second))
          (most (and entry (if (eq (inbox-side inbox) :editor) (third entry) (fourth entry)))))
     (unless most (malformed "a message of kind ~d, which is not taken here" code))
-    (unless (<= 1 length most) (malformed "a ~(~a~) message of ~d octets, past its ~d" (first entry) length most))
+    (unless (<= 1 length most) (malformed "a message of kind ~(~a~), ~d octets, past its ~d" (first entry) length most))
     (unless (fill-inbox inbox (+ 4 length)) (return-from read-message nil))
     (let ((start (inbox-start inbox)))
       (setf (inbox-at inbox) (+ start 5) (inbox-stop inbox) (+ start 4 length) (inbox-start inbox) (+ start 4 length)))
@@ -368,7 +374,7 @@ them."
   (font-steps nil :documentation "The steps the client's font is scaled by, or NIL.")
   (description nil :documentation "Where the client shows the editor, in words, or NIL.")
   (health '() :documentation "What the client says of itself for the health check,
-(LABEL . TEXT) pairs.")
+\(LABEL . TEXT) pairs.")
   (fonts '() :documentation "The fixed-width font families the client can show.")
   (font-faces '() :documentation "The font families and their variants the client can show."))
 
@@ -392,7 +398,8 @@ them."
 (defconstant +most-note+ 1024 "The most octets of one note.")
 (defconstant +most-frames+ 16 "The most frames a client asks for.")
 (defconstant +most-word+ 64 "The most characters of the word a window is asked for by.")
-(defconstant +most-dropped+ 1024 "The most files dropped on a window at once.")
+(defconstant +most-dropped+ 1024
+  "The most files dropped on a window opened at once, and the most one message names.")
 (defconstant +most-dropped-name+ 4096 "The most octets of the name of a file dropped.")
 
 (defparameter *request-flags* #(:wait :stop :safe :hex :standard-input :joins :far)
@@ -407,17 +414,35 @@ flag at place N is 2 to the N.")
   "The flags of a frontend's facts, by the bit each has in a message, as the
 *REQUEST-FLAGS* have theirs.")
 
-(defmacro flag-bit (flags name)
-  "The bit the flag NAME has among FLAGS (*REQUEST-FLAGS* and the others), in
-a message."
-  `(load-time-value (ash 1 (position ,name ,flags))))
+(defparameter *face-flags* #(:bold :italic :reverse :dim :extend)
+  "The flags of a face, by the bit each has in a message, as the
+*REQUEST-FLAGS* have theirs.")
+
+(defun put-flags (box count flags &rest names-and-values)
+  "Put in COUNT octets of BOX the flags of NAMES-AND-VALUES, each a name of
+FLAGS (*REQUEST-FLAGS* and the others) then true when it is set."
+  (declare (dynamic-extent names-and-values))
+  (put-number box (loop for (name value) on names-and-values by #'cddr
+                        when value sum (ash 1 (position name flags)))
+              count))
+
+(defun take-flags (inbox count flags what)
+  "The flags in the next COUNT octets from INBOX, for FLAG-SET-P, malformed
+when one is set that FLAGS (*REQUEST-FLAGS* and the others) does not name;
+WHAT names them in the reason."
+  (take-bounded inbox count 0 (1- (ash 1 (length flags))) what))
+
+(defun flag-set-p (flags name taken)
+  "True when the flag NAME of FLAGS is set in TAKEN (TAKE-FLAGS)."
+  (logbitp (position name flags) taken))
 
 (defparameter *styles* #(nil :dark :light)
   "The desktop's styles, by their numbers in a message.")
 
 (defun put-facts (box frontend &key whole)
   "Put what FRONTEND is (FACTS) in BOX, as fields of a message; with WHOLE,
-its health and its fonts too."
+its health and its fonts too: :ALL for all of them, :FAMILIES for its font
+families without their variants, :NO-FONTS for its health alone."
   (multiple-value-bind (width height) (frontend-size frontend)
     (multiple-value-bind (cell-width cell-height) (frontend-cell-pixels frontend)
       (let ((steps (frontend-font-steps frontend)))
@@ -427,9 +452,8 @@ its health and its fonts too."
         (put-number box (max 0 (min (frontend-colour-count frontend) 16777216)) 4)
         (put-number box (if cell-width (min 65535 (max 1 (round cell-width))) 0) 2)
         (put-number box (if cell-height (min 65535 (max 1 (round cell-height))) 0) 2)
-        (put-number box (logior (if (frontend-images-p frontend) (flag-bit *facts-flags* :images) 0)
-                                (if (frontend-reorders-text-p frontend) (flag-bit *facts-flags* :reorders) 0))
-                        1)
+        (put-flags box 1 *facts-flags* :images (frontend-images-p frontend)
+                                       :reorders (frontend-reorders-text-p frontend))
         (put-number box (or (position (frontend-desktop-style frontend) *styles*) 0) 1)
         (put-number box (if steps (max (- +most-font-steps+) (min +most-font-steps+ steps)) 0) 2)
         (put-text box (or (frontend-description frontend) "") +most-description+)
@@ -439,14 +463,15 @@ its health and its fonts too."
             (loop for (label . text) in health repeat +most-health-lines+
                   do (put-text box (princ-to-string label) +most-description+)
                      (put-text box (princ-to-string text) +most-health-text+)))
-          (let ((fonts (frontend-fonts frontend)))
+          (let ((fonts (and (not (eq whole :no-fonts)) (frontend-fonts frontend))))
             (put-number box (min +most-fonts+ (length fonts)) 4)
             (loop for font in fonts repeat +most-fonts+ do (put-text box font +most-font-name+)))
-          (let ((families (frontend-font-faces frontend)))
+          (let ((families (and (not (eq whole :no-fonts)) (frontend-font-faces frontend))))
             (put-number box (min +most-fonts+ (length families)) 4)
             (loop for (family fixed variants) in families repeat +most-fonts+
                   do (put-text box family +most-font-name+)
                      (put-number box (if fixed 1 0) 1)
+                     (when (eq whole :families) (setf variants '()))
                      (put-number box (min +most-variants+ (length variants)) 2)
                      (loop for (name font) in variants repeat +most-variants+
                            do (put-text box name +most-font-name+) (put-text box font +most-variant-font+)))))))))
@@ -461,9 +486,9 @@ its health and its fonts too."
     (let ((cell-width (take-number inbox 2)) (cell-height (take-number inbox 2)))
       (when (and (plusp cell-width) (plusp cell-height))
         (setf (facts-cell-width facts) cell-width (facts-cell-height facts) cell-height)))
-    (let ((flags (take-bounded inbox 1 0 (1- (ash 1 (length *facts-flags*))) "flags")))
-      (setf (facts-images facts) (logtest (flag-bit *facts-flags* :images) flags)
-            (facts-reorders facts) (logtest (flag-bit *facts-flags* :reorders) flags)))
+    (let ((flags (take-flags inbox 1 *facts-flags* "a screen's flags")))
+      (setf (facts-images facts) (flag-set-p *facts-flags* :images flags)
+            (facts-reorders facts) (flag-set-p *facts-flags* :reorders flags)))
     (setf (facts-style facts) (svref *styles* (take-bounded inbox 1 0 (1- (length *styles*)) "a style")))
     (let ((steps (take-signed inbox 2)))
       (unless (<= (- +most-font-steps+) steps +most-font-steps+) (malformed "font steps ~d" steps))
@@ -606,16 +631,12 @@ editor takes, or a path longer than it takes: PUT-REQUEST would cut them."
 (defun put-request (box request)
   "Put REQUEST in BOX, as fields of a message; what is past the bounds the
 editor reads with (TAKE-REQUEST) is cut, texts, files, variables and notes
-alike, so that the message is always one the editor takes.
-REFUSE-UNSENDABLE-REQUEST says so before it is sent."
-  (put-number box (logior (if (request-wait request) (flag-bit *request-flags* :wait) 0)
-                          (if (request-stop request) (flag-bit *request-flags* :stop) 0)
-                          (if (request-safe request) (flag-bit *request-flags* :safe) 0)
-                          (if (request-hex request) (flag-bit *request-flags* :hex) 0)
-                          (if (request-standard-input request) (flag-bit *request-flags* :standard-input) 0)
-                          (if (request-joins request) (flag-bit *request-flags* :joins) 0)
-                          (if (request-far request) (flag-bit *request-flags* :far) 0))
-              2)
+alike. REFUSE-UNSENDABLE-REQUEST says so before it is sent, and
+PUT-FACTS-MESSAGE when the whole is more than one message may take."
+  (put-flags box 2 *request-flags* :wait (request-wait request) :stop (request-stop request)
+                                   :safe (request-safe request) :hex (request-hex request)
+                                   :standard-input (request-standard-input request)
+                                   :joins (request-joins request) :far (request-far request))
   (put-number box (max 1 (min +most-frames+ (request-frames request))) 1)
   (put-text box (or (request-directory request) "/") +most-path+)
   (put-text box (or (request-terminal request) "") 256)
@@ -699,7 +720,7 @@ digits and underscores, not first a digit."
   "Read a REQUEST from INBOX, as PUT-REQUEST put it; malformed when a client
 on another machine (REQUEST-FAR) names a terminal or passes its standard
 input."
-  (let* ((flags (take-bounded inbox 2 0 (1- (ash 1 (length *request-flags*))) "a request's flags"))
+  (let* ((flags (take-flags inbox 2 *request-flags* "a request's flags"))
          (frames (take-bounded inbox 1 1 +most-frames+ "a count of frames"))
          (directory (take-path inbox "a directory"))
          (terminal (let ((device (take-text inbox 256)))
@@ -722,7 +743,7 @@ input."
                      collect (take-path inbox "a file to compare")))
          (merge (loop repeat (take-bounded inbox 1 0 4 "a count of files to merge")
                       collect (take-path inbox "a file to merge")))
-         (joins (and (logtest (flag-bit *request-flags* :joins) flags)
+         (joins (and (flag-set-p *request-flags* :joins flags)
                      (let ((word (take-text inbox +most-word+)))
                        (unless (window-word-p word) (malformed "a window asked for by a word of other characters"))
                        word)))
@@ -735,19 +756,19 @@ input."
     (unless (member (length diff) '(0 2)) (malformed "~d files to compare" (length diff)))
     (unless (member (length merge) '(0 4)) (malformed "~d files to merge" (length merge)))
     ;; nothing but octets crosses ssh, and a terminal there is no terminal here
-    (when (and (logtest (flag-bit *request-flags* :far) flags)
-               (or terminal (logtest (flag-bit *request-flags* :standard-input) flags)))
+    (when (and (flag-set-p *request-flags* :far flags)
+               (or terminal (flag-set-p *request-flags* :standard-input flags)))
       (malformed "a client on another machine passing a terminal or its standard input"))
-    (when (and agent (not (logtest (flag-bit *request-flags* :far) flags)))
+    (when (and agent (not (flag-set-p *request-flags* :far flags)))
       (malformed "a client on this machine naming an agent"))
     (make-request :directory directory :terminal terminal :environment environment :files files
-                  :safe (logtest (flag-bit *request-flags* :safe) flags)
-                  :hex (logtest (flag-bit *request-flags* :hex) flags)
-                  :standard-input (logtest (flag-bit *request-flags* :standard-input) flags)
+                  :safe (flag-set-p *request-flags* :safe flags)
+                  :hex (flag-set-p *request-flags* :hex flags)
+                  :standard-input (flag-set-p *request-flags* :standard-input flags)
                   :diff diff :merge merge :frames frames
-                  :wait (logtest (flag-bit *request-flags* :wait) flags)
-                  :stop (logtest (flag-bit *request-flags* :stop) flags)
-                  :joins joins :far (logtest (flag-bit *request-flags* :far) flags) :agent agent :notes notes)))
+                  :wait (flag-set-p *request-flags* :wait flags)
+                  :stop (flag-set-p *request-flags* :stop flags)
+                  :joins joins :far (flag-set-p *request-flags* :far flags) :agent agent :notes notes)))
 
 ;;; Events, from a client
 
@@ -770,21 +791,51 @@ a character or one of *SPECIAL-KEYS*."
            (find (key-base (event-key event)) *special-keys*))
        t))
 
-(defun put-event (box event &key text more)
-  "Put an event message of EVENT in BOX, which SENDABLE-EVENT-P says can be
-sent; a paste's TEXT, when given, in its place, MORE true when more of it
-follows in the next."
+(defun dropped-names (event)
+  "The names of the files of EVENT, files dropped, that can be opened, whole:
+the editor refuses any other."
+  (loop for file in (event-files event)
+        for name = (if (pathnamep file) (namestring file) file)
+        when (and (dropped-name-p name) (<= (tuatara.text:string-octet-length name) +most-dropped-name+))
+          collect name))
+
+(defun name-pieces (names)
+  "NAMES in order as a list of lists, each of at most +MOST-DROPPED+ names
+taking at most +TEXT-PIECE+ octets in a message; one, empty, for no names."
+  (let ((pieces '()) (piece '()) (count 0) (octets 0))
+    (dolist (name names)
+      ;; each name after its length, in 4 octets (PUT-TEXT)
+      (let ((n (+ 4 (tuatara.text:string-octet-length name))))
+        (when (or (= count +most-dropped+) (> (+ octets n) +text-piece+))
+          (push (nreverse piece) pieces)
+          (setf piece '() count 0 octets 0))
+        (push name piece)
+        (incf count)
+        (incf octets n)))
+    (nreverse (cons (nreverse piece) pieces))))
+
+(defun put-event (box event)
+  "Put EVENT, which SENDABLE-EVENT-P says can be sent, in BOX: one message, or
+for a paste or files dropped as many as its text or the files' names take,
+each within the most its kind may take."
+  (case (event-kind event)
+    (:paste (loop for (piece . more) on (text-pieces (event-text event))
+                  do (put-event-message box event :piece piece :more more)))
+    (:drop (loop for (piece . more) on (name-pieces (dropped-names event))
+                 do (put-event-message box event :piece piece :more more)))
+    (t (put-event-message box event))))
+
+(defun put-event-message (box event &key piece more)
+  "Put one event message of EVENT in BOX (PUT-EVENT); of a paste PIECE, the
+part of its text it carries, of files dropped the names it carries, MORE true
+when more follows in the next."
   (let ((at (begin-message box :event)))
     (put-number box (position (event-kind event) *event-kinds*) 1)
     (ecase (event-kind event)
       (:key (let* ((key (event-key event)) (base (key-base key))
                    (column (key-column key)) (row (key-row key)) (place (and column row t)))
-              (put-number box (logior (if (key-ctrl key) (flag-bit *key-flags* :ctrl) 0)
-                                      (if (key-meta key) (flag-bit *key-flags* :meta) 0)
-                                      (if (key-shift key) (flag-bit *key-flags* :shift) 0)
-                                      (if (characterp base) 0 (flag-bit *key-flags* :special))
-                                      (if place (flag-bit *key-flags* :place) 0))
-                          1)
+              (put-flags box 1 *key-flags* :ctrl (key-ctrl key) :meta (key-meta key) :shift (key-shift key)
+                                           :special (not (characterp base)) :place place)
               (if (characterp base)
                   (put-number box (char-code base) 4)
                   (put-number box (position base *special-keys*) 1))
@@ -795,51 +846,52 @@ follows in the next."
       (:resize (put-number box (min +most-columns+ (max 1 (event-width event))) 2)
                (put-number box (min +most-rows+ (max 1 (event-height event))) 2))
       (:paste (put-number box (if more 1 0) 1)
-              (put-text box (or text (event-text event)) +text-piece+))
-      (:drop (put-number box (max 0 (min 65535 (or (event-column event) 0))) 2)
+              (put-text box piece +text-piece+))
+      (:drop (put-number box (if more 1 0) 1)
+             (put-number box (max 0 (min 65535 (or (event-column event) 0))) 2)
              (put-number box (max 0 (min 65535 (or (event-row event) 0))) 2)
-             ;; only names that can be opened, whole: the editor refuses any other
-             (let ((names (loop for file in (event-files event)
-                                for name = (if (pathnamep file) (namestring file) file)
-                                when (and (dropped-name-p name)
-                                          (<= (tuatara.text:string-octet-length name) +most-dropped-name+))
-                                  collect name)))
-               (put-number box (min +most-dropped+ (length names)) 2)
-               (loop for name in names repeat +most-dropped+ do (put-text box name))))
+             (put-number box (length piece) 2)
+             (dolist (name piece) (put-text box name)))
       ((:close :focus)))
     (end-message box at)))
 
+(defun take-more (inbox)
+  "True when what the message being read from INBOX carries goes on in the next."
+  (= 1 (take-bounded inbox 1 0 1 "a flag saying more follows")))
+
 (defun take-event (inbox frame)
-  "Read an event from INBOX, as PUT-EVENT put it, naming FRAME; a paste as
-two values, its text's piece and true when more of it follows, the event
-then made by the caller once it has all."
+  "Read an event from INBOX, as PUT-EVENT-MESSAGE put it, naming FRAME; a
+paste as two values, its text's piece and true when more of it follows, the
+event then made by the caller once it has all; files dropped likewise as an
+event of the files this message names, and true when more follow."
   (let ((kind (svref *event-kinds* (take-bounded inbox 1 0 (1- (length *event-kinds*)) "an event kind"))))
     (multiple-value-prog1
         (ecase kind
-          (:key (let* ((flags (take-bounded inbox 1 0 (1- (ash 1 (length *key-flags*))) "a key's flags"))
-                       (place (logtest (flag-bit *key-flags* :place) flags))
-                       (base (if (logtest (flag-bit *key-flags* :special) flags)
+          (:key (let* ((flags (take-flags inbox 1 *key-flags* "a key's flags"))
+                       (place (flag-set-p *key-flags* :place flags))
+                       (base (if (flag-set-p *key-flags* :special flags)
                                  (svref *special-keys* (take-bounded inbox 1 0 (1- (length *special-keys*)) "a key"))
                                  (let ((code (take-bounded inbox 4 0 (1- char-code-limit) "a character")))
                                    (or (code-char code) (malformed "no character ~d" code)))))
                        (column (and place (take-signed inbox 2)))
                        (row (and place (take-signed inbox 2))))
-                  (make-event :key :key (make-key base :ctrl (logtest (flag-bit *key-flags* :ctrl) flags)
-                                                       :meta (logtest (flag-bit *key-flags* :meta) flags)
-                                                       :shift (logtest (flag-bit *key-flags* :shift) flags)
+                  (make-event :key :key (make-key base :ctrl (flag-set-p *key-flags* :ctrl flags)
+                                                       :meta (flag-set-p *key-flags* :meta flags)
+                                                       :shift (flag-set-p *key-flags* :shift flags)
                                                        :column column :row row)
                                    :frame frame)))
           (:resize (make-event :resize :width (take-bounded inbox 2 1 +most-columns+ "a width")
                                        :height (take-bounded inbox 2 1 +most-rows+ "a height")
                                        :frame frame))
-          (:paste (let ((more (= 1 (take-bounded inbox 1 0 1 "a paste's flag"))))
+          (:paste (let ((more (take-more inbox)))
                     (values (take-text inbox +text-piece+) more)))
-          (:drop (let* ((column (take-number inbox 2)) (row (take-number inbox 2))
+          (:drop (let* ((more (take-more inbox))
+                        (column (take-number inbox 2)) (row (take-number inbox 2))
                         (files (loop repeat (take-count inbox 2 +most-dropped+ 4)
                                      collect (take-text inbox +most-dropped-name+))))
                    (unless (every #'dropped-name-p files)
                      (malformed "a file dropped whose name is empty or holds a control character"))
-                   (make-event :drop :files files :column column :row row :frame frame)))
+                   (values (make-event :drop :files files :column column :row row :frame frame) more)))
           ((:close :focus) (make-event kind :frame frame)))
       (message-read inbox))))
 
@@ -1081,10 +1133,9 @@ numbers."
   (put-number box (face-name-number names (tuatara.display:face-name face)) 2)
   (put-colour box (tuatara.display:face-fg face))
   (put-colour box (tuatara.display:face-bg face))
-  (put-number box (logior (if (tuatara.display:face-bold face) 1 0) (if (tuatara.display:face-italic face) 2 0)
-                          (if (tuatara.display:face-reverse face) 4 0) (if (tuatara.display:face-dim face) 8 0)
-                          (if (tuatara.display:face-extend face) 16 0))
-              1)
+  (put-flags box 1 *face-flags* :bold (tuatara.display:face-bold face) :italic (tuatara.display:face-italic face)
+                                :reverse (tuatara.display:face-reverse face) :dim (tuatara.display:face-dim face)
+                                :extend (tuatara.display:face-extend face))
   (put-number box (or (position (tuatara.display:face-underline face) *underlines*) 1) 1)
   (put-colour box (tuatara.display:face-underline-colour face))
   (let ((font (tuatara.display:face-font face)))
@@ -1097,14 +1148,16 @@ numbers."
 attributes as SET-FACE-ATTRIBUTES takes them."
   (let ((name (or (take-face-name inbox names) (malformed "a face with no name")))
         (fg (take-colour inbox)) (bg (take-colour inbox))
-        (flags (take-bounded inbox 1 0 31 "a face's flags"))
+        (flags (take-flags inbox 1 *face-flags* "a face's flags"))
         (underline (svref *underlines* (take-bounded inbox 1 0 (1- (length *underlines*)) "an underline")))
         (underline-colour (take-colour inbox))
         (font (take-font-name inbox))
         (height (take-proportion inbox 3))
         (inherit (take-face-name inbox names)))
-    (list name :fg fg :bg bg :bold (logtest 1 flags) :italic (logtest 2 flags) :reverse (logtest 4 flags)
-               :dim (logtest 8 flags) :extend (logtest 16 flags) :underline underline :underline-colour underline-colour
+    (list name :fg fg :bg bg :bold (flag-set-p *face-flags* :bold flags) :italic (flag-set-p *face-flags* :italic flags)
+               :reverse (flag-set-p *face-flags* :reverse flags) :dim (flag-set-p *face-flags* :dim flags)
+               :extend (flag-set-p *face-flags* :extend flags)
+               :underline underline :underline-colour underline-colour
                :font font :height (and (> height 1) (min height 3))
                :inherit (and (symbolp inherit) inherit))))
 

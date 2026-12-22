@@ -333,7 +333,7 @@ the editor asks first while it holds text not saved, as for a file."
     (show-buffer buffer)
     buffer))
 
-(defun unsaved-p (buffer)
+(defun leaving-loses-p (buffer)
   "True when BUFFER has changes that leaving the editor would lose and asks
 about: one visiting a file, or one made by \\[new-empty-buffer], modified."
   (and (or (tuatara.buffer:buffer-file buffer) (tuatara.buffer:buffer-local buffer 'unsaved-asked))
@@ -392,7 +392,7 @@ True to go on: nothing to ask, the answer n, or every change saved. Else NIL
 and the reason, for the caller to refuse with: a save still running, or y
 given and a buffer still not saved (its save refused or failed, or no file to
 save to), every change then written to its auto-saved copy."
-  (let ((changed (remove-if-not #'unsaved-p buffers)))
+  (let ((changed (remove-if-not #'leaving-loses-p buffers)))
     (if (null changed)
         t
         (let ((*buffers-asked-about* changed)
@@ -411,7 +411,7 @@ save to), every change then written to its auto-saved copy."
                      ;; the saves end before the editor does, never cut short by its exit
                      (if (not (wait-for-saving (running-jobs)))
                          (values nil "saves are still running")
-                         (let ((left (remove-if-not #'unsaved-p changed)))
+                         (let ((left (remove-if-not #'leaving-loses-p changed)))
                            (or (null left)
                                (progn (auto-save-every-change)
                                       (values nil (format nil "~{~a~^, ~} not saved"

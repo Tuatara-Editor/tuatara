@@ -162,19 +162,28 @@ stays, until it ends.
   "The client \\<buffers-mode>\\[buffers-keep-client] made the one that stays when its
 last buffer is closed; NIL when none has been chosen.")
 
+(defun client-kept (editor)
+  "The client running in EDITOR that stays when its last buffer is closed, :ALL
+when every one does, NIL when none: *CLIENT-KEPT-WITHOUT-BUFFERS* says, a client
+chosen with \\<buffers-mode>\\[buffers-keep-client] and still running taking the
+place of the one it names. Nothing is made."
+  (if (eq *client-kept-without-buffers* :all)
+      :all
+      (let ((first nil) (count 0))
+        (dolist (client (editor-clients editor))
+          (when (and (client-remote client) (not (client-ended client)))
+            (when (eq client *client-chosen-to-keep*) (return-from client-kept client))
+            (unless first (setf first client))
+            (incf count)))
+        (case *client-kept-without-buffers*
+          (:first first)
+          (:last (and (= count 1) first))))))
+
 (defun client-kept-p (editor client)
-  "True when CLIENT, running in EDITOR, stays when its last buffer is closed:
-*CLIENT-KEPT-WITHOUT-BUFFERS* says, a client chosen with
-\\<buffers-mode>\\[buffers-keep-client] and still running taking the place of the
-one it names."
-  (let* ((running (remove-if-not (lambda (other) (and (client-remote other) (not (client-ended other))))
-                                 (editor-clients editor)))
-         (chosen (find *client-chosen-to-keep* running)))
-    (and (member client running)
-         (cond ((eq *client-kept-without-buffers* :all) t)
-               (chosen (eq client chosen))
-               ((eq *client-kept-without-buffers* :first) (eq client (first running)))
-               ((eq *client-kept-without-buffers* :last) (null (rest running)))))))
+  "True when CLIENT, running in EDITOR, stays when its last buffer is closed (CLIENT-KEPT)."
+  (and (client-remote client) (not (client-ended client))
+       (member (client-kept editor) (list :all client))
+       t))
 
 (defun buffer-section-title (section &optional sections)
   "What the buffer list calls SECTION: a project's directory name, or where it
@@ -219,7 +228,7 @@ place on WHEEL, the buffer wheel as it stands, shown in :list-wheel."
           (if where (abbreviated-path where) ""))))
 
 (defun buffers-render (list-buffer &optional (point :line))
-  "Fill LIST-BUFFER with the live buffers (see BUFFERS) in a section for each
+  "Fill LIST-BUFFER with the live buffers (\\[buffer-manager]) in a section for each
 project and one for those in none, or in a daemon a group for each client
 holding them (BUFFER-SECTIONS, SECTIONED-PIECES), then a
 line summing them up. Point stays on its buffer's line, or on its line when that
@@ -257,15 +266,15 @@ buffer killed meanwhile is dropped."
 (defun buffers-state (list-buffer)
   "What *Buffers* LIST-BUFFER is made from: the buffer order, the buffers
 \(*BUFFER-ORDER*, TUATARA.BUFFER:*BUFFERS*) and the buffer wheel as they stand,
-the client the list is drawn for and each client with whether it ended and is
-kept, when the list shows a group for each, then each live buffer in its order,
+the client the list is drawn for and the one kept (CLIENT-KEPT) before each
+client with whether it ended, when the list shows a group for each, then each live buffer in its order,
 with its name, whether it is modified and read-only, its size, its mode, its
 file, the group it lists and its clients."
   (list* *buffer-order* tuatara.buffer:*buffers* (buffer-wheel)
          (and (client-groups-p) (current-client))
          (and (client-groups-p)
-              (mapcar (lambda (client) (list client (client-ended client) (client-kept-p *editor* client)))
-                      (editor-clients *editor*)))
+              (cons (client-kept *editor*)
+                    (mapcar (lambda (client) (cons client (client-ended client))) (editor-clients *editor*))))
          (mapcar (lambda (b)
                    (list b (tuatara.buffer:buffer-name b) (tuatara.buffer:buffer-modified-p b)
                          (buffer-read-only-p b) (tuatara.buffer:buffer-size b)
@@ -283,11 +292,11 @@ each change to them makes a list anew."
          (if (client-groups-p)
              (let ((now (editor-clients *editor*)))
                (and (eq current (current-client))
-                    (= (length now) (length clients))
+                    (= (length now) (length (rest clients)))
+                    (eq (first clients) (client-kept *editor*))
                     (loop for client in now
-                          for (was ended kept) in clients
-                          always (and (eq client was) (eq ended (client-ended client))
-                                      (eq kept (client-kept-p *editor* client))))))
+                          for (was . ended) in (rest clients)
+                          always (and (eq client was) (eq ended (client-ended client))))))
              (null clients))
          (loop for (b name modified read-only size mode file directory clients) in rows
                always (and (equal name (tuatara.buffer:buffer-name b))

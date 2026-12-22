@@ -621,7 +621,9 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
   (is string= "Dropped/a.txt" (getf (far-options "--receive-file=Dropped/a.txt") :receive-file))
   (true (getf (far-options "--receive-file=a" "b.txt") :error))
   (true (getf (far-options "--receive-file=a" "--gui") :error))
-  (false (tuatara.program::runs-editor-p (far-options "--receive-file=Dropped/a.txt"))))
+  (false (tuatara.program::runs-editor-p (far-options "--receive-file=Dropped/a.txt")))
+  ;; --help names what it takes, the size first, as the sending side gives it
+  (true (search "--receive-file SIZE:PATH" (tuatara.program::usage-text))))
 
 (define-test (daemon refusal-shown-in-a-window)
   ;; a client in a window that cannot show its daemon shows what it said in a window of its own, there being no

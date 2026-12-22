@@ -30,6 +30,55 @@ the parser. Release them with RELEASE-PARSE."
   (tuatara.syntax:free-tree tree)
   (tuatara.syntax:delete-parser parser))
 
+(define-test (syntax large-tree-let-go-at-once)
+  ;; letting go of the tree of a large text is answered at once: its nodes are deleted after the answer, and a
+  ;; parse straight after does not wait for them
+  (let ((text (with-output-to-string (o)
+                (write-string "[" o)
+                (loop repeat (floor (* 8 1024 1024) 22) do (write-string "{\"a\": 1, \"b\": [2,3]}," o))
+                (write-string "0]" o))))
+    (multiple-value-bind (tree rope parser) (parse-string "json" text)
+      (declare (ignore rope))
+      (true tree)
+      (flet ((ms-since (start)
+               (/ (* 1000 (- (get-internal-real-time) start)) internal-time-units-per-second)))
+        (let ((start (get-internal-real-time)))
+          (tuatara.syntax:free-tree tree)
+          (let ((ms (ms-since start)))
+            (true (< ms (* 50 (machine-slowdown))) "~,1f ms" (float ms))))
+        (let ((start (get-internal-real-time)))
+          (multiple-value-bind (small small-rope small-parser) (parse-string "json" "[1]")
+            (declare (ignore small-rope))
+            (let ((ms (ms-since start)))
+              (true (< ms (* 50 (machine-slowdown))) "next parse ~,1f ms" (float ms)))
+            (release-parse small small-parser))))
+      (tuatara.syntax:delete-parser parser))))
+
+(define-test (syntax matches-dropped-by-the-cursor-not-given-as-all)
+  ;; more matches under way at once than the helper follows: a command is refused rather than given a part
+  ;; as all of them; colours take the part found
+  (dolist (n '(300 5000))
+    (multiple-value-bind (tree rope parser)
+        (parse-string "json" (format nil "[~{~a~^,~},\"x\"]" (loop for i below n collect i)))
+      (unwind-protect
+           (let ((query (tuatara.syntax:compile-query (tuatara.syntax:find-grammar "json")
+                                                      "(array (number) @a (string) @b)"))
+                 (end (tuatara.text:rope-octet-length rope))
+                 (tuatara.syntax::*quick-matches* nil))
+             (flet ((found (partial)
+                      (let ((count 0))
+                        (handler-case
+                            (progn (tuatara.syntax:map-query-matches
+                                    (lambda (p c k) (declare (ignore p c k)) (incf count))
+                                    query tree rope 0 end :partial partial)
+                                   count)
+                          (tuatara.syntax:matches-given-up () :refused)))))
+               (if (= n 300)
+                   (is eql 300 (found nil))
+                   (progn (is eq :refused (found nil))
+                          (true (< 0 (found t) n))))))
+        (release-parse tree parser)))))
+
 (defun rich-ranges (grammar text query-source)
   "The rich colours QUERY-SOURCE gives TEXT in GRAMMAR, faces named after the captures."
   (multiple-value-bind (tree rope parser) (parse-string grammar text)
@@ -318,6 +367,78 @@ what stopped the walk (NIL at a bracket)."
              (sb-int:unencapsulate 'tuatara.syntax::node-ancestry 'counted)))
       (tuatara.syntax:detach-syntax buffer)
       (tuatara.buffer:kill-buffer buffer))))
+
+(defmacro with-json-syntax ((syntax text) &body body)
+  "Run BODY with SYNTAX bound to the parsed syntax of a buffer holding TEXT
+as JSON; the buffer is killed afterwards."
+  (let ((buffer (gensym "BUFFER")))
+    `(let* ((,buffer (tuatara.buffer:make-buffer "*json nodes*" :text ,text))
+            (,syntax (tuatara.syntax:attach-syntax ,buffer (tuatara.syntax:find-grammar "json")))
+            (tuatara.syntax:*syntax-wait* 30))
+       (unwind-protect
+            (progn (tuatara.syntax:syntax-ready-tree ,syntax)
+                   ,@body)
+         (tuatara.syntax:detach-syntax ,buffer)
+         (tuatara.buffer:kill-buffer ,buffer)))))
+
+(define-test (syntax nodes-beside-and-around)
+  ;; the named node beside a selection, going out a level at the last one, and the one around it
+  (with-json-syntax (syntax "[1, [2, 3], 4]")
+    (flet ((node (start end how) (multiple-value-list (tuatara.syntax:select-node syntax start end how))))
+      (is equal '(4 10) (node 1 2 :next))
+      (is equal '(12 13) (node 4 10 :next))
+      (is equal '(12 13) (node 8 9 :next))
+      (is equal '(1 2) (node 5 6 :previous))
+      (is equal '(4 10) (node 12 13 :previous))
+      (is equal '(nil) (node 12 13 :next))
+      (is equal '(nil) (node 1 2 :previous))
+      (is equal '(4 10) (node 5 6 :larger))
+      (is equal '(5 6) (node 4 10 :first-child))
+      (is equal '(5 6) (node 5 6 :smallest)))))
+
+(define-test (syntax deep-nests-moved-in)
+  ;; in a nest deeper than a thousand the smallest node at a place is the innermost, and a step beside a
+  ;; node takes time with the depth, not with its square
+  (let ((n 1500))
+    (with-json-syntax (syntax (format nil "~a1, 2~a" (make-string n :initial-element #\[)
+                                      (make-string n :initial-element #\])))
+      (is = (1+ n) (tuatara.syntax:expression-end syntax n))))
+  (let ((n 8000))
+    (with-json-syntax (syntax (format nil "~a1~a" (make-string n :initial-element #\[)
+                                      (make-string n :initial-element #\])))
+      (let ((start (get-internal-real-time)))
+        (is equal '(nil) (multiple-value-list (tuatara.syntax:select-node syntax n (1+ n) :next)))
+        (let ((ms (/ (* 1000 (- (get-internal-real-time) start)) internal-time-units-per-second)))
+          (true (< ms (* 100 (machine-slowdown))) "~,1f ms" (float ms)))))))
+
+(define-test (syntax step-beside-the-end-of-a-long-list)
+  ;; a step beside the last of a million elements takes no longer than one beside the first
+  (let* ((n 1000000)
+         (text (format nil "[~a1]" (let ((zeros (make-string (* 2 n))))
+                                     (dotimes (i n zeros)
+                                       (setf (char zeros (* 2 i)) #\0 (char zeros (1+ (* 2 i))) #\,)))))
+         (last (- (length text) 2)))
+    (with-json-syntax (syntax text)
+      (let ((start (get-internal-real-time)))
+        (is equal (list (- last 2) (1- last))
+            (multiple-value-list (tuatara.syntax:select-node syntax last (1+ last) :previous)))
+        (let ((ms (/ (* 1000 (- (get-internal-real-time) start)) internal-time-units-per-second)))
+          (true (< ms (* 20 (machine-slowdown))) "~,1f ms" (float ms)))))))
+
+(define-test (syntax place-after-a-closed-comment-outside-it)
+  ;; just after a comment closed by its own mark at a line end is outside it; after a comment that runs to
+  ;; the line end is inside it
+  (dolist (case '(("html" "<p>a</p> <!-- x -->" nil) ("c" "int a; /* x */" nil) ("c" "int a; // x" :comment)))
+    (destructuring-bind (grammar line kind) case
+      (let* ((text (format nil "~a~%int b;~%" line))
+             (buffer (tuatara.buffer:make-buffer "*comments*" :text text))
+             (syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar grammar)))
+             (tuatara.syntax:*syntax-wait* 30))
+        (unwind-protect
+             (progn (tuatara.syntax:syntax-ready-tree syntax)
+                    (is eq kind (tuatara.syntax::text-kind-around syntax (length line)) "~a" line))
+          (tuatara.syntax:detach-syntax buffer)
+          (tuatara.buffer:kill-buffer buffer))))))
 
 (define-test (syntax rich-precedence)
   ;; of captures of the same text the later pattern wins; an inner node's
@@ -1441,7 +1562,7 @@ has, ended after."
 (define-test (syntax lua-patterns-read-as-lua)
   ;; #lua-match? reads its pattern as Lua does: classes, %-quoting and - for a short repeat
   (flet ((regex (pattern) (tuatara.syntax::lua-pattern-regex pattern)))
-    (is string= "^[A-Z][A-Z_0-9]+$" (regex "^[A-Z][A-Z_0-9]+$"))
+    (is string= "^[A-Z][A-Z_0-9]+\\z" (regex "^[A-Z][A-Z_0-9]+$"))
     (is string= "^[-][-][-]" (regex "^[-][-][-]"))
     (is string= "[0-9]+\\.[A-Za-z]*?x" (regex "%d+%.%a-x"))
     (is string= "[^0-9]a\\^b\\$c" (regex "%Da^b$c"))
@@ -1450,7 +1571,12 @@ has, ended after."
     (false (regex "[%S]"))
     (false (regex "(.)%1"))
     (true (cl-ppcre:scan (regex "^%u%l+$") "Kea"))
-    (false (cl-ppcre:scan (regex "^%u%l+$") "kea"))))
+    (false (cl-ppcre:scan (regex "^%u%l+$") "kea"))
+    ;; . takes a line end, $ is the very end, and a repeat with nothing before it is a character
+    (true (cl-ppcre:scan (regex "^/[*].*[*]/$") (format nil "/* a~% b */")))
+    (false (cl-ppcre:scan (regex "^a$") (format nil "a~%")))
+    (is string= "^\\-" (regex "^-"))
+    (true (cl-ppcre:scan (regex "^-+$") "---"))))
 
 (define-test (syntax expression-moves-ask-a-bounded-number-of-places)
   ;; a long run of punctuation passed over is asked about a bounded number of places per move,

@@ -373,3 +373,44 @@ held by nothing else."
     (bidi-levels (make-array 40000 :initial-element :fsi))
     (let ((seconds (- (monotonic-seconds) start)))
       (true (< seconds 0.3) "~,2f s for 40000 isolates" seconds))))
+
+(defun levels-of-those-removed (classes levels paragraph-level)
+  "The levels of a paragraph of CLASSES at LEVELS, those of the characters
+removed from the working out worked out anew, plainly: an end of embedding at
+the level of the first character after it that takes part, any other at that of
+the one before it, the paragraph's level where there is none."
+  (let ((levels (copy-seq levels)) (n (length classes)))
+    (flet ((removed-p (i) (tuatara.display::removed-class-p (svref classes i))))
+      (dotimes (i n levels)
+        (when (removed-p i)
+          (setf (aref levels i)
+                (if (eq (svref classes i) :pdf)
+                    (let ((after (loop for j from (1+ i) below n unless (removed-p j) return j)))
+                      (if after (aref levels after) paragraph-level))
+                    (if (plusp i) (aref levels (1- i)) paragraph-level))))))))
+
+(define-test (bidi ends-of-embeddings-in-one-pass)
+  ;; each end of embedding is at the level of the first character after it that takes part, in random paragraphs
+  (let ((*random-state* (sb-ext:seed-random-state 2323))
+        (kinds #(:l :r :al :en :an :on :ws :nsm :bn :lre :rle :lro :rlo :pdf :pdf :pdf :lri :rli :pdi))
+        (wrong '()))
+    (dotimes (trial 2000)
+      (let ((classes (coerce (loop repeat (1+ (random 40)) collect (svref kinds (random (length kinds))))
+                             'simple-vector)))
+        (multiple-value-bind (levels paragraph-level) (bidi-levels classes)
+          (unless (equalp levels (levels-of-those-removed classes levels paragraph-level)) (push classes wrong)))))
+    (false wrong "levels of those removed wrong: ~s" (first wrong)))
+  ;; a paragraph of nothing but such ends, as a hostile file may hold, is worked out in time growing with its length
+  (let ((start (monotonic-seconds)))
+    (bidi-levels (make-array 43690 :initial-element :pdf))
+    (let ((seconds (- (monotonic-seconds) start)))
+      (true (< seconds 0.3) "~,2f s for 43690 ends of embeddings" seconds))))
+
+(define-test (bidi paragraph-past-the-bound-of-all)
+  ;; a paragraph taking more than all those kept may is worked out all the same when none is kept yet
+  (let* ((tuatara.display::*bidi-paragraph-octets* 1000)
+         (rope (tuatara.text:string->rope (make-string 4000 :initial-element (code-char #x5D0))))
+         (paragraph (tuatara.display::cached-paragraph (tuatara.display:make-bidi-cache) rope 0
+                                                       (tuatara.text:rope-octet-length rope) :auto 0 100000)))
+    (is = 4000 (tuatara.display::bidi-paragraph-count paragraph))
+    (is = 1 (tuatara.display::bidi-paragraph-level paragraph))))

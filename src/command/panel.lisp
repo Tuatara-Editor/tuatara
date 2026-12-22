@@ -482,7 +482,8 @@ SELECTED paints the row in :completion-selected."
                          (t annotation)))
            (wanted (fields-columns fields room)))
       (when (> (panel-columns left) room)
-        (multiple-value-setq (left left-spans) (fit-left candidate left left-spans room matched)))
+        (multiple-value-setq (left left-spans) (fit-left candidate left left-spans room matched))
+        (setf matched (min matched (length left))))
       ;; a long candidate gives up its middle down to half the row, or its keys down to its name,
       ;; so that its annotation shows whole
       (let ((over (- (+ (panel-columns left) 2 wanted) room)))
@@ -604,8 +605,9 @@ a frame.")
   "PROMPT, a question, as three values: the rows of WIDTH columns holding its
 start, broken between words, when it takes more than ROOM columns; what of
 it is left for the last row, no more than ROOM (all of it when it fits);
-and where in PROMPT each of those rows begins."
-  (let ((kept *prompt-broken-kept*))
+and where in PROMPT each of those rows begins. A ROOM below 0 counts as 0."
+  (let ((kept *prompt-broken-kept*)
+        (room (max 0 room)))
     (cond ((<= (panel-columns prompt) room)
            (values '() prompt '()))
           ((and kept (eq (first kept) prompt) (eql (second kept) width) (eql (third kept) room))
@@ -907,16 +909,19 @@ with the keys in it coloured; while a question of one key waits there
 \(READ-KEY), what of its prompt stays on that row, its start on the rows
 over it when it is wider than the row (KEY-QUESTION-PIECES). A message shown
 while a menu is open or a key sequence half typed is shown from its start,
-whole, as any message."
+whole, as any message, but one wider than the row is cut at its width and ends
+in an ellipsis (the whole of it is in *Messages*)."
   (let* ((text (or (editor-message editor) ""))
          (spans (text-spans (editor-message editor)))
          (hidden (- (length text) (length (nth-value 1 (key-question-pieces editor))))))
-    (if (zerop hidden)
-        (list text nil spans)
-        (list (subseq text hidden) nil
-              (loop for (start end face) in spans
-                    when (> end hidden)
-                      collect (list (max 0 (- start hidden)) (- end hidden) face))))))
+    (when (plusp hidden)
+      (setf spans (loop for (start end face) in spans
+                        when (> end hidden)
+                          collect (list (max 0 (- start hidden)) (- end hidden) face))
+            text (subseq text hidden)))
+    ;; a message wider than the row ends in an ellipsis; *Messages* has it whole
+    (multiple-value-bind (text spans) (fit-panel-columns text spans (editor-width editor))
+      (list text nil spans))))
 
 (defun minibuffer-column (editor index)
   "The column on the minibuffer's row where the character INDEX of the text

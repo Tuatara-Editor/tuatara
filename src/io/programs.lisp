@@ -36,7 +36,7 @@ be a directory of files not to be trusted."
 
 (defun program-missing (name &key install why)
   "Signal that the program NAME is not installed, saying how to install it
-(INSTALL, \"Fedora: sudo dnf install gnupg2\") and what is not done without it
+\(INSTALL, \"Fedora: sudo dnf install gnupg2\") and what is not done without it
 \(WHY), each when given, as in (or (find-program \"git\") (program-missing \"git\"))."
   (refuse "~a is not installed~@[ (~a)~]~@[: ~a~]" name install why))
 
@@ -615,20 +615,20 @@ waiting on them all at once so that none waits on another. Of each, the first
 octets up to its limit in LIMITS (NIL: all) are kept, or only counted when its
 flag in KEPT (T: all kept) is false. Past it, the rest is read and let go when
 its flag in DRAINS is true, else that pipe is no longer read and TOO-MUCH, a
-function of no arguments, is called; when it returns :STOP, no pipe is read
-any more. Reading stops at DEADLINE (TUATARA.RUNTIME:DEADLINE-IN) when one is
+function of no arguments, is called; when it returns :STOP, no pipe is read any
+more. Reading stops at DEADLINE (TUATARA.RUNTIME:DEADLINE-IN) when one is
 given, and when CANCEL, a cons, has a true car. With WIPE, every octet read is
-filled with zeros once it is joined into what is given, or let go. EACH, when
-given, is called with the index of a pipe in FDS, a vector of octets just read
-from it and how many of them were read, before they are kept or counted; the
-vector is filled again after the call. WATCH, when given, is called with no
-arguments at least once a second; when it returns true, no pipe is read any
-more, and that value is the fifth.
-Five values. The first is a list of what each gave, as octets, NIL for one
-that gave more than its limit and was not drained, or whose octets were only
-counted. The second is a list of true for each that gave more than its limit.
-The third is true when DEADLINE came, or CANCEL, before every pipe ended; the
-fourth is true when CANCEL did; the fifth is what WATCH returned, or NIL."
+filled with zeros once it is joined into what is given, or let go, or the
+reading ends by an error. EACH, when given, is called with the index of a pipe
+in FDS, a vector of octets just read from it and how many of them were read,
+before they are kept or counted; the vector is filled again after the call.
+WATCH, when given, is called with no arguments at least once a second; when it
+returns true, no pipe is read any more, and that value is the fifth. Five
+values. The first is a list of what each gave, as octets, NIL for one that gave
+more than its limit and was not drained, or whose octets were only counted. The
+second is a list of true for each that gave more than its limit. The third is
+true when DEADLINE came, or CANCEL, before every pipe ended; the fourth is true
+when CANCEL did; the fifth is what WATCH returned, or NIL."
   (let* ((count (length fds))
          (pieces (loop repeat count collect (make-octet-pieces)))
          (read (make-list count :initial-element 0))
@@ -637,42 +637,46 @@ fourth is true when CANCEL did; the fifth is what WATCH returned, or NIL."
          (open (copy-list fds))
          (cancelled nil) (watched nil)
          (buffer (make-array 65536 :element-type '(unsigned-byte 8))))
-    (loop named reading
-          while open
-          until (or (and deadline (tuatara.runtime:deadline-passed-p deadline))
-                    (and cancel (car cancel) (setf cancelled t))
-                    (and watch (setf watched (funcall watch))))
-          do (let ((ready (wait-for-fds open (min (if (or cancel watch) 0.1 1)
-                                                  (if deadline (max 0 (tuatara.runtime:seconds-left deadline)) 1)))))
-               (when (consp ready)
-                 (dolist (fd ready)
-                   (let* ((i (position fd fds))
-                          (into (nth i pieces))
-                          (limit (nth i limits))
-                          (got (read-fd-into fd buffer :path "a program's output")))
-                     (when (and each (plusp got)) (funcall each i buffer got))
-                     (cond ((zerop got) (setf open (remove fd open)))
-                           ((nth i over))
-                           (t (incf (nth i read) got)
-                              (when (nth i kept)
-                                (let ((n (if limit (min got (max 0 (- limit (octet-pieces-size into)))) got)))
-                                  (when (plusp n) (add-octet-piece into (subseq buffer 0 n)))))
-                              (when (and limit (> (nth i read) limit))
-                                (setf (nth i over) t)
-                                (unless (nth i drains)
-                                  (setf open (remove fd open))
-                                  (when (and too-much (eq (funcall too-much) :stop))
-                                    (return-from reading)))))))))))
-    (multiple-value-prog1
-        (values (loop for into in pieces
-                      for past in over
-                      for drain in drains
-                      for keep in kept
-                      collect (and keep (or (not past) drain) (joined-octets into)))
-                over
-                (and open t)
-                cancelled
-                watched)
+    (unwind-protect
+         (progn
+           (loop named reading
+                 while open
+                 until (or (and deadline (tuatara.runtime:deadline-passed-p deadline))
+                           (and cancel (car cancel) (setf cancelled t))
+                           (and watch (setf watched (funcall watch))))
+                 do (let ((ready (wait-for-fds open (min (if (or cancel watch) 0.1 1)
+                                                         (if deadline
+                                                             (max 0 (tuatara.runtime:seconds-left deadline))
+                                                             1)))))
+                      (when (consp ready)
+                        (dolist (fd ready)
+                          (let* ((i (position fd fds))
+                                 (into (nth i pieces))
+                                 (limit (nth i limits))
+                                 (got (read-fd-into fd buffer :path "a program's output")))
+                            (when (and each (plusp got)) (funcall each i buffer got))
+                            (cond ((zerop got) (setf open (remove fd open)))
+                                  ((nth i over))
+                                  (t (incf (nth i read) got)
+                                     (when (nth i kept)
+                                       (let ((n (if limit (min got (max 0 (- limit (octet-pieces-size into)))) got)))
+                                         (when (plusp n) (add-octet-piece into (subseq buffer 0 n)))))
+                                     (when (and limit (> (nth i read) limit))
+                                       (setf (nth i over) t)
+                                       (unless (nth i drains)
+                                         (setf open (remove fd open))
+                                         (when (and too-much (eq (funcall too-much) :stop))
+                                           (return-from reading)))))))))))
+           (values (loop for into in pieces
+                         for past in over
+                         for drain in drains
+                         for keep in kept
+                         collect (and keep (or (not past) drain) (joined-octets into)))
+                   over
+                   (and open t)
+                   cancelled
+                   watched))
+      ;; however the reading ends, an error from EACH or the pipe too
       (when wipe
         (fill buffer 0)
         (mapc #'wipe-octet-pieces pieces)))))

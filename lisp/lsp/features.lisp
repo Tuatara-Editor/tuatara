@@ -170,7 +170,7 @@ help or the completion box shows it (ESCAPE-KEY-MARKS)."
     (escape-key-marks
      (string-trim '(#\Newline #\Space)
                   (cl-ppcre:regex-replace-all "\\n{3,}"
-                                              (cl-ppcre:regex-replace-all "(?m)^```\\w*\\s*$" text "")
+                                              (cl-ppcre:regex-replace-all "(?m)^```[^`\\n]*$" text "")
                                               (format nil "~%~%"))))))
 
 ;;; Completion
@@ -308,8 +308,10 @@ label when that is not what it puts in."
   "What a server offers to complete at POSITION of BUFFER, as
 MODE-COMPLETION-AT-POINT gives it, a LATER (LSP-LATER): the word's start and
 end, the candidates, and the functions giving what is said beside each and
-its documentation. When no server completes there, or it offers nothing or
-does not answer in time, what ELSE, a function of no arguments, gives."
+its documentation, and, last, true when the server says they are only a part of
+what there is (isIncomplete). When no server completes there, or it offers
+nothing or does not answer in time, what ELSE, a function of no arguments,
+gives."
   (with-lsp-server (doc server) (buffer "completionProvider" "completion" :position position :else (funcall else))
     (lsp-later doc server "textDocument/completion" (doc-params doc server position) "complete"
                (lambda (result)
@@ -331,7 +333,9 @@ does not answer in time, what ELSE, a function of no arguments, gives."
                                             (values nil (and (server-resolves-p server "completionProvider")
                                                              (not (eq (gethash item *completions-resolved*)
                                                                       :answered))))))))
-                             #'tuatara.text:name-char-p))))
+                             #'tuatara.text:name-char-p
+                             nil
+                             (tuatara.text:json-true-p (tuatara.text:json-get result "isIncomplete"))))))
                else)))
 
 (defmethod mode-completion-at-point :around (mode buffer position)
@@ -950,18 +954,20 @@ change files outside the project."
 
 (defun code-action-params (doc server start end diagnostics &optional only)
   "What a server is asked for the changes it offers for DOC from START to END
-of its buffer: DIAGNOSTICS, what servers found there, and ONLY, a vector of
-the kinds wanted, or NIL for all."
+of its buffer: DIAGNOSTICS, what servers found there, those of SERVER alone
+sent back to it as it sent them, their ranges as they are now; and ONLY, a
+vector of the kinds wanted, or NIL for all."
   (tuatara.text:json-object
    "textDocument" (doc-identifier doc)
    "range" (doc-range doc server start end)
    "context" (tuatara.text:json-object
+              ;; whole, as a server finds the fixes by what it put in them (code, data)
               "diagnostics" (map 'vector (lambda (d)
-                                           (tuatara.text:json-object
-                                            "range" (doc-range doc server (diagnostic-start d) (diagnostic-end d))
-                                            "severity" (diagnostic-severity d)
-                                            "message" (diagnostic-message d)))
-                                 diagnostics)
+                                           (let ((sent (alexandria:copy-hash-table (diagnostic-json d))))
+                                             (setf (gethash "range" sent)
+                                                   (doc-range doc server (diagnostic-start d) (diagnostic-end d)))
+                                             sent))
+                                 (remove server diagnostics :key #'diagnostic-server :test-not #'eq))
               "only" (or only :omit))))
 
 (define-command lsp-code-actions ()

@@ -44,7 +44,14 @@ if [ "${target%%-*}" != "$(uname -m)" ]; then
   echo "tools/terminal-library.sh: $target is for another processor than this machine's ($(uname -m))." >&2
   exit 1
 fi
-if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$wanted" ] && [ -f "$out/libghostty-vt.so" ]; then exit 0; fi
+# up to date when built from these inputs with every file a release takes from it there
+built() {
+  local file
+  for file in libghostty-vt.so libtuatara-terminal.so layout.sexp LICENSE-ghostty licenses/licenses.tsv; do
+    [ -f "$out/$file" ] || return 1
+  done
+}
+if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$wanted" ] && built; then exit 0; fi
 if ! command -v zig >/dev/null || [ "$(zig version)" != "$zig_wanted" ]; then
   echo "tools/terminal-library.sh: Zig $zig_wanted is needed to build the terminal library" \
        "(have: $(zig version 2>/dev/null || echo none)); HACKING.org says where to get it" >&2

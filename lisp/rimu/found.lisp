@@ -129,8 +129,8 @@ its size, the list keeping the words it was given. A list found by name or
 text as SPEC says counts its files again in the line under it."
   (let* ((directory (rimu-listing-directory listing))
          (groups (rimu-listing-groups listing))
-         (kept (loop for again in (rimu-found-entries directory
-                                                      (map 'list #'tuatara.io:listed-name (rimu-listing-entries listing)))
+         (kept (loop for again in (rimu-found-entries
+                                   directory (map 'list #'tuatara.io:listed-name (rimu-listing-entries listing)))
                      for i from 0
                      when again collect (cons again (and groups (aref groups i))))))
     (if groups
@@ -305,19 +305,20 @@ many files could not be read, are kept in the table :SAME of what it searches."
              (alike (names sum)
                (let ((found (rimu-same-groups (sort names #'string<) sum)))
                  (if masters (remove-if-not (lambda (names) (some #'master-p names)) found) found))))
-      (let ((alike (loop for size being the hash-keys of by-size using (hash-value names)
-                         when (rest names)
-                           nconc (if (> size *rimu-head-octets*)
-                                     ;; files that differ early are not read whole
-                                     (loop for names in (alike names
-                                                               (lambda (name)
-                                                                 (and (not (car cancel))
-                                                                      (summed name (rimu-head-sum (path name) size)))))
-                                           collect (cons size names))
-                                     (list (cons size names))))))
+      (let ((same-size (loop for size being the hash-keys of by-size using (hash-value names)
+                             when (rest names)
+                               nconc (if (> size *rimu-head-octets*)
+                                         ;; files that differ early are not read whole
+                                         (loop for names in (alike names
+                                                                   (lambda (name)
+                                                                     (and (not (car cancel))
+                                                                          (summed name
+                                                                                  (rimu-head-sum (path name) size)))))
+                                               collect (cons size names))
+                                         (list (cons size names))))))
         (when (car cancel) (return-from rimu-find-duplicates nil))
-        (setf (rimu-search-total job) (max 1 (loop for (size . names) in alike sum (* size (length names)))))
-        (dolist (of-size (sort alike #'> :key #'car))
+        (setf (rimu-search-total job) (max 1 (loop for (size . names) in same-size sum (* size (length names)))))
+        (dolist (of-size (sort same-size #'> :key #'car))
           (dolist (names (alike (cdr of-size)
                                 (lambda (name)
                                   (summed name (file-sha256 (path name) :cancel cancel :done (rimu-search-done job)
@@ -365,8 +366,9 @@ or text it looks for (RIMU-SEARCH-NAME), as a RIMU-LISTING."
                                         (let ((entry (rimu-found-entry directory relative)))
                                           (when entry (push entry found)))))
                       :directories (if (eq (getf spec :kind) :name) :also nil))
-    (make-rimu-listing directory (coerce (nreverse found) 'simple-vector) nil nil
-                       (rimu-found-words (length found) spec (car (rimu-search-cancel job))))))
+    (let ((entries (coerce (nreverse found) 'simple-vector)))
+      (make-rimu-listing directory entries nil nil
+                         (rimu-found-words (length entries) spec (car (rimu-search-cancel job)))))))
 
 (defun rimu-search-found (job)
   "Find the files JOB searches for, on its thread: a RIMU-LISTING, or NIL when
@@ -375,7 +377,8 @@ stopped while comparing duplicates."
     (ecase (getf spec :kind)
       (:duplicates (rimu-find-duplicates job))
       (:given
-       (setf (rimu-search-evidence job) (and (getf spec :elsewhere) (remote-any-evidence-p (mapcar #'car (getf spec :paths)))))
+       (setf (rimu-search-evidence job)
+             (and (getf spec :elsewhere) (remote-any-evidence-p (mapcar #'car (getf spec :paths)))))
        (rimu-find-given spec))
       ((:name :text) (rimu-find-by-name job)))))
 
@@ -419,9 +422,11 @@ many, or why there are none."
 
 (defun rimu-show-found (spec name)
   "Show a rimu list, called NAME, of the files SPEC searches for (RIMU-FOUND-P),
-finding them in the background."
+finding them in the background; opened safely when the current buffer is."
   (let ((buffer (rimu-make-list (getf spec :directory) :name name)))
     (setf (tuatara.buffer:buffer-local buffer 'rimu-found) spec)
+    (when (tuatara.io:safe-visit-p (current-buffer))
+      (setf (tuatara.io:safe-visit-p buffer) t))
     ;; names starting with a dot, when looked for, are shown
     (when (getf spec :hidden)
       (setf (tuatara.buffer:buffer-local buffer 'rimu-dotfiles) t))

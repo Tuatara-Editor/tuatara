@@ -136,8 +136,8 @@ while reading, or NIL.")
   (limit nil :documentation "The seconds the job's parse may take, or NIL for no limit.")
   (budget nil :documentation "The octets of memory the job's parse may take, or NIL for no limit.")
   (slow nil :documentation "Why the job's parse was given up: :SLOW when it
-took too long, :MEMORY when it took too much memory, :SHORT when the editor's
-memory ran short; else NIL.")
+took too long, :MEMORY when it took too much memory, :SHORT when the memory
+of the program parsing ran short; else NIL.")
   (refresh nil :documentation "True when the job parses afresh a text left
 alone, which an edit stops."))
 
@@ -147,31 +147,32 @@ flag CANCEL, waking HOST when done.")
 (define-record (syntax (:constructor %make-syntax (buffer grammar parser)) (:copier nil))
   "The syntax tree of BUFFER's text in GRAMMAR, parsed by PARSER, both held by
 HELPER, the program parsing for the editor (src/syntax/helper.lisp). TREE
-matches the text ROPE, and is CURRENT when it was parsed from ROPE itself rather
-than edited to match it. JOB is the parse asked for or running, EDITS the edits
-made since it started (to apply to its tree), newest first; NEXT is that job
-until the parse thread WORKER takes it up, and ENDING tells WORKER to end.
-GENERATION counts the trees, for caches; INJECTED keeps the trees of the text in
-other languages parsed for its colours (KEEP-INJECTED-TREES), INJECTED-PARSE
-those being parsed in the background and INJECTED-ROUND counts the times such
-trees were taken in; BROKEN is set when
-the text could not be parsed, and TOO-BIG while the text is larger than
-*SYNTAX-SIZE-LIMIT*. LAST-UPDATE is how long the last parse after an edit took,
-in internal time units, and SLICE-COST the last parse of lines coloured from a
-slice (SLICE-HIGHLIGHTS). EDITED is when the text was last edited; PATCHED is set
+matches the text ROPE, and is CURRENT when it was parsed from ROPE itself
+rather than edited to match it. JOB is the parse asked for or running, EDITS
+the edits made since it started (to apply to its tree), newest first; NEXT is
+that job until the parse thread WORKER takes it up, and ENDING tells WORKER to
+end. GENERATION counts the trees, for caches; INJECTED keeps the trees of the
+text in other languages parsed for its colours (KEEP-INJECTED-TREES),
+INJECTED-PARSE those being parsed in the background and INJECTED-ROUND counts
+the times such trees were taken in; BROKEN is set when the text could not be
+parsed, and TOO-BIG while the text is larger than *SYNTAX-SIZE-LIMIT*.
+LAST-UPDATE is how long the last parse after an edit took, in internal time
+units, and SLICE-COST the last parse of lines coloured from a slice
+\(SLICE-HIGHLIGHTS). EDITED is when the text was last edited; PATCHED is set
 when the tree was brought up to date by parses after edits since it was last
-parsed afresh, FRESH-COST how long that took, and NO-REFRESH once a parse afresh
-of the text was given up (REFRESH-SYNTAX). LOCK and DONE guard the job's result,
-NEXT and ENDING. CACHE keeps the colours worked out lately (KEPT-COLOURS),
-CAPTURE-TABLE the table they are sorted out in, INJECTED-COLOURS those of its
-texts in other languages (KEPT-LAYER) and LOCAL-ROOM the room its local names
-are sorted out in; EDIT-LOG the latest edits, each with the generation it made,
-and EDITS-LOGGED how many there were (LOG-EDIT)."
+parsed afresh, FRESH-COST how long that took, and NO-REFRESH once a parse
+afresh of the text was given up (REFRESH-SYNTAX). LOCK and DONE guard the job's
+result, NEXT and ENDING. CACHE keeps the colours worked out lately
+\(KEPT-COLOURS), CAPTURE-TABLE the table they are sorted out in,
+INJECTED-COLOURS those of its texts in other languages (KEPT-LAYER) and
+LOCAL-ROOM the room its local names are sorted out in; EDIT-LOG the latest
+edits, each with the generation it made, and EDITS-LOGGED how many there were
+\(LOG-EDIT)."
   (buffer nil :read-only t :documentation "The buffer whose text the syntax tree is of.")
   (grammar nil :read-only t :documentation "The grammar the text is parsed with.")
   (helper nil :documentation "The program parsing the text (a HELPER).")
   (parser nil :documentation "The tree-sitter parser (a PARSER), or NIL while there is none.")
-  (tree nil :documentation "The newest syntax tree, a foreign pointer, or NIL.")
+  (tree nil :documentation "The newest syntax tree (a TREE), or NIL.")
   (rope nil :documentation "The text the tree matches.")
   (current nil :documentation "True when the tree was parsed from its text rather
 than edited to match it; with no tree, when the text is parsed only once it is
@@ -181,8 +182,8 @@ next edited, a parse afresh of it having been given up.")
   (generation 0 :type fixnum :documentation "A number that changes whenever the tree does.")
   (broken nil :documentation "True when the text could not be parsed; :SLOW when
 parsing it took too long, :MEMORY when it took too much memory, :SHORT when the
-editor's memory ran short, the text then parsed again at its next edit once
-memory is back.")
+memory of the program parsing ran short, the text then parsed again at its
+next edit once memory is back.")
   (too-big nil :documentation "True while the text is too large to parse.")
   (last-update nil :documentation "How long the last parse after an edit took, in
 internal time units, or NIL.")
@@ -385,7 +386,8 @@ for atomic counting.")
 
 (defun parsers-let-go ()
   "How many parsers were let go this session, left half way when memory ran
-out: the memory they hold comes back only when the editor starts again."
+out: the memory they hold comes back only when the program parsing for them
+ends."
   (car **parsers-let-go**))
 
 (defun parser-let-go (grammar what)
@@ -681,20 +683,19 @@ then: the program parsing then holds one tree of it, not two, a tree taking
 some 15 to 50 octets for each octet of its text.")
 
 (defun refresh-syntax (syntax)
-  "Parse SYNTAX's text afresh in the background when its tree was brought up
-to date by parses after edits and the text has been left alone long enough
-(*SYNTAX-REFRESH-DELAY*); an edit stops that parse, and one given up leaves
-the tree as it was. A text larger than *SYNTAX-REFRESH-KEEPS-TREE* has its
-tree let go of first and is parsed as when it was opened; given up, its
-lines are coloured from slices until the next edit has it parsed. Returns the
-seconds until it is worth asking again, or NIL when there is nothing to do
-until the text is edited. A text whose
-helper went wrong and ended is parsed afresh at once, in a new one; one whose
-helper was ended for room, when it is next shown. Edits to a text slow to
-parse (PARSE-PAUSE) are parsed here once typing has paused, and the lines
-shown of a text coloured from slices slow to parse (SLICE-PAUSED-P) are
-coloured afresh then: the seconds until then are returned meanwhile, for the
-screen to be drawn again."
+  "Parse SYNTAX's text afresh in the background when its tree was brought up to
+date by parses after edits and the text has been left alone long enough
+\(*SYNTAX-REFRESH-DELAY*); an edit stops that parse, and one given up leaves the
+tree as it was. A text larger than *SYNTAX-REFRESH-KEEPS-TREE* has its tree let
+go of first and is parsed as when it was opened; given up, its lines are
+coloured from slices until the next edit has it parsed. Returns the seconds
+until it is worth asking again, or NIL when there is nothing to do until the
+text is edited. A text whose helper went wrong and ended is parsed afresh at
+once, in a new one; one whose helper was ended for room, when it is next shown.
+Edits to a text slow to parse (PARSE-PAUSE) are parsed here once typing has
+paused, and the lines shown of a text coloured from slices slow to parse
+\(SLICE-PAUSED-P) are coloured afresh then: the seconds until then are returned
+meanwhile, for the screen to be drawn again."
   (when (and (syntax-helper syntax) (not (helper-alive (syntax-helper syntax)))
              (not (eq (helper-ended (syntax-helper syntax)) :stopped))
              (null (syntax-job syntax)) (parsable-p syntax))

@@ -11,7 +11,7 @@
                 #:ignoring-errors-reported #:refusal #:refuse
                 #:define-setting #:user-count-number)
   (:import-from #:tuatara.defaults
-                #:*after-save-functions* #:ask-project-trust #:buffer-in-mode #:buffer-private-directory #:buffer-remote
+                #:*after-save-functions* #:ask-project-trust #:buffer-in-mode #:buffer-remote
                 #:call-answering-ssh #:check-not-saving #:column-text #:*command-refusal-functions* #:commands-for-mode
                 #:conflict-look-through #:declare-list-kind #:delete-private-directory #:diff-files #:diff-mode
                 #:directories-followed-changed #:directory-holds-evidence-p #:drop-selection #:entry-lines
@@ -21,7 +21,7 @@
                 #:list-section-at #:list-step-entry #:list-toggle-all-folds #:list-toggle-fold #:list-toggle-section
                 #:list-visit #:*made-text-keymap* #:make-owned-directory #:make-rimu-listing #:marked-directory
                 #:mode-for-shown-text #:new-private-directory #:open-externally #:paths-changed #:plain-path-p
-                #:private-cache-directory #:private-directory #:project-look-only-reason #:project-trusted-p
+                #:private-cache-directory #:project-look-only-reason #:project-trusted-p
                 #:quit-window #:read-native-path #:read-new-native-path #:read-whole-number #:real-directory
                 #:remote-name-p #:rename-path-following #:render-made-table-list #:render-pieces #:rimu-archive-list
                 #:rimu-buffer-name #:rimu-column-allowed-p #:rimu-column-in-background #:rimu-diff #:rimu-directory-p

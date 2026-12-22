@@ -376,3 +376,62 @@ every boundary, characters, conversions and the string both ways."
     (is equalp #(#x80 #x62) (tuatara.text:string-octets raw :start 1 :end 3))
     (is equalp #(#x79 #x7A) (tuatara.text:string-octets plain :start 1))
     (is equalp #(#x41) (tuatara.text:string-octets (coerce "A" 'simple-base-string)))))
+
+(define-test (raw-bytes lenient-string-one-decoder)
+  ;; a string replacement stands for each piece a character stands for, in a vector of octets of any kind
+  (let* ((octets (coerce #(97 #xE2 #x82 98 #xFF 99) 'tuatara.text:octets))
+         (loose (make-array 6 :element-type '(unsigned-byte 8) :initial-contents octets :adjustable t)))
+    (is string= "a?b?c" (tuatara.text:lenient-string octets))
+    (is string= "a<?>b<?>c" (tuatara.text:lenient-string octets :replacement "<?>"))
+    (is string= "a<?>b<?>c" (tuatara.text:lenient-string loose :replacement "<?>"))
+    (is string= "?b?" (tuatara.text:lenient-string loose :start 1 :end 5))
+    (is string= "abc" (tuatara.text:lenient-string (tuatara.text:string-octets "abc") :replacement "<?>"))
+    ;; a surrogate, an overlong form and a code past Unicode's last: as many pieces either way
+    (let ((odd (coerce #(#xED #xA0 #x80 32 #xC0 #x80 32 #xF4 #x90 #x80 #x80) 'tuatara.text:octets)))
+      (is string= (cl-ppcre:regex-replace-all "\\?" (tuatara.text:lenient-string odd) "<?>")
+          (tuatara.text:lenient-string odd :replacement "<?>")))))
+
+(defun rope-counts (rope)
+  "The counts ROPE keeps of itself: its octets, characters, UTF-16 units, line
+ends and raw bytes."
+  (list (tuatara.text:rope-octet-length rope) (tuatara.text:rope-chars rope) (tuatara.text:rope-utf16 rope)
+        (tuatara.text:rope-lines rope) (tuatara.text:rope-invalid rope)))
+
+(define-test (raw-bytes splices-of-small-pieces-counted-as-read-anew)
+  ;; a lead put before a leaf of one continuation whose next leaf goes on with it: one character, in one leaf
+  (let* ((rest (tuatara.text:splice-rope (tuatara.text:make-rope) 0 0
+                                         (tuatara.text:octets->rope (coerce #(#x82) 'tuatara.text:octets))
+                                         (tuatara.text:octets->rope (coerce #(#xAC #x62) 'tuatara.text:octets))))
+         (lead (tuatara.text:octets->rope (coerce #(#x61 #xE2) 'tuatara.text:octets))))
+    (check-against-reference (tuatara.text:splice-rope lead 2 2 rest)
+                             (coerce #(#x61 #xE2 #x82 #xAC #x62) 'tuatara.text:octets)))
+  ;; texts of many small leaves spliced at random places between characters, with parts of characters and of line
+  ;; ends at their edges: every splice's counts are those of the same octets read anew
+  (let ((*random-state* (sb-ext:seed-random-state 2323))
+        (pieces (append *raw-pieces* (map 'list #'to-octets (list (string #\Return) (string #\Newline)))))
+        (wrong '()))
+    (flet ((small () (tuatara.text:octets->rope (coerce (nth (random (length pieces)) pieces) 'tuatara.text:octets)))
+           (place (rope from)
+             (loop for p from (+ from (random (1+ (- (tuatara.text:rope-octet-length rope) from))))
+                   when (tuatara.text:char-boundary-p rope p) return p)))
+      (dotimes (round 60)
+        (let ((rope (tuatara.text:make-rope)))
+          (dotimes (splice 40)
+            (let* ((start (place rope 0)) (end (if (zerop (random 3)) (place rope start) start))
+                   (middles (loop repeat (random 4)
+                                  collect (if (and (zerop (random 4)) (plusp (tuatara.text:rope-octet-length rope)))
+                                              (let ((from (place rope 0)))
+                                                (tuatara.text:rope-slice rope from (place rope from)))
+                                              (small))))
+                   (expected (apply #'concatenate '(vector (unsigned-byte 8))
+                                    (append (list (subseq (tuatara.text:rope-octets rope) 0 start))
+                                            (mapcar #'tuatara.text:rope-octets middles)
+                                            (list (subseq (tuatara.text:rope-octets rope) end)))))
+                   (new (apply #'tuatara.text:splice-rope rope start end middles)))
+              (unless (and (equalp expected (tuatara.text:rope-octets new))
+                           (ignore-errors (tuatara.text:check-rope new))
+                           (equal (rope-counts new)
+                                  (rope-counts (tuatara.text:octets->rope (coerce expected 'tuatara.text:octets)))))
+                (push expected wrong))
+              (setf rope (if (> (tuatara.text:rope-octet-length new) 400) (tuatara.text:make-rope) new)))))))
+    (false wrong "~d splices with counts of their own, the first of ~s" (length wrong) (first (last wrong)))))

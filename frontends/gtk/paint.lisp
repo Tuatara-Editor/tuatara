@@ -179,7 +179,7 @@ let go of, and made again when they are drawn again.")
   "Room for the layouts painting makes as needed, kept from one frame to the
 next: a generation of the layouts of the text drawn, each set out once however
 often it is drawn (KEPT-LAYOUT), the generation of those of the frames before
-it \(AGE-LAYOUTS), a list of (SCALE . LAYOUTS) for the parts drawn SCALE
+it (AGE-LAYOUTS), a list of (SCALE . LAYOUTS) for the parts drawn SCALE
 times as large, whose layouts Pango sets out for that scale (LAYOUTS-AT-SCALE),
 and how many layouts the first generation holds."
   (vector (make-layout-generation) (make-layout-generation) '() 0))
@@ -429,7 +429,8 @@ whose top is at Y. They are a run of right-to-left text holding Arabic
 letters. The run is handed to Pango in the order it is written, so that its
 letters are joined as they are written, drawn as wide as its cells, its ends
 on theirs. Each stretch of one face of FACES (FACE where none) is in its own
-colours, kept to its cells. Returns the column after them."
+colours, kept to its cells, and underlined as its face says. Returns the
+column after them."
   (let* ((cw (cell-width f)) (ch (cell-height f))
          (columns (tuatara.display:string-columns string :start start :end end))
          ;; in an embedding of its own, so that Pango lays it out from right to left whatever the run's first letter
@@ -442,7 +443,7 @@ colours, kept to its cells. Returns the column after them."
                              unless (equal (or (aref faces j) face) spec) return j
                              finally (return end)))
                     (wide (tuatara.display:string-columns string :start i :end j)))
-               (multiple-value-bind (fg bg flags font) (face-colours spec)
+               (multiple-value-bind (fg bg flags font underline) (face-colours spec)
                  (when spec
                    (set-colour cr bg)
                    (cairo-rectangle cr (float (* at cw) 1d0) (float y 1d0) (float (* wide cw) 1d0) (float ch 1d0))
@@ -462,7 +463,9 @@ colours, kept to its cells. Returns the column after them."
                    (cairo-scale cr (/ (float (* columns cw) 1d0) natural) 1d0)
                    (cairo-move-to cr 0d0 0d0)
                    (pango-cairo-show-layout cr layout))
-                 (cairo-restore cr))
+                 (cairo-restore cr)
+                 (when (member :underline flags)
+                   (draw-underline f cr at wide y flags underline)))
                (setf i j at (+ at wide))))
     (+ column columns)))
 
@@ -892,19 +895,54 @@ and what lies over all."
             when (and row (if (eq pass :large) (fourth row) (fifth row)))
               do (paint-row f cr layouts row y grid-width :pass pass)))))
 
-(defun drawn-together (string start end)
+(defun runs-laid-out-as-one (spans face length)
+  "The runs of a row LENGTH characters long, of the face FACE and with SPANS
+\((START END FACE)), that are laid out as one, so that a character changed in
+one may move the others: right-to-left text, whose Arabic letters join, and
+each stretch of one face with a font of its own, the face of a span combined
+with the row's (TUATARA.DISPLAY:COMBINE-FACES) or the row's outside the spans,
+as PAINT-ROW paints them. A list of (START . END)."
+  (flet ((own-font-p (spec) (and spec (nth-value 3 (face-colours spec)))))
+    (let ((runs '()))
+      (loop for (start end span-face) in spans
+            when (tuatara.display:right-to-left-face-p span-face)
+              do (if (and runs (= (cdr (first runs)) start))
+                     (setf (cdr (first runs)) end)
+                     (push (cons start end) runs)))
+      ;; the faces of the characters are worked out only for a row with a font of its own in it: in the row's face
+      ;; or a span's, as a combined face has a font when either has (nothing made to find out)
+      (when (or (own-font-p face)
+                (loop for (nil nil span-face) in spans
+                      thereis (own-font-p span-face)))
+        (let ((faces (make-array length :initial-element nil)))
+          (loop for (start end span-face) in spans
+                do (loop with combined = (tuatara.display:combine-faces span-face face)
+                         for i from (max 0 start) below (min length end)
+                         do (setf (aref faces i) combined)))
+          (loop with i = 0
+                while (< i length)
+                do (let* ((spec (or (aref faces i) face))
+                          (j (or (position-if-not (lambda (other) (equal (or other face) spec)) faces :start i)
+                                 length)))
+                     (when (own-font-p spec) (push (cons i j) runs))
+                     (setf i j)))))
+      runs)))
+
+(defun drawn-together (string start end runs)
   "START and END, the characters of STRING from START below END that changed,
 widened to what is drawn together with them: the whole grapheme clusters they
-are in (an emoji a joiner and a second emoji were added to) and the whole runs
-of signs drawn as one shape they touch (JOINING-RUNS), as two values."
+are in (an emoji a joiner and a second emoji were added to), the whole runs
+of signs drawn as one shape they touch (JOINING-RUNS), and the whole of each
+of RUNS, the row's runs laid out as one (RUNS-LAID-OUT-AS-ONE), they touch.
+Two values."
   (let ((n (length string)))
     (when (< start n)
       (setf start (tuatara.text:string-cluster-start string (1+ start))))
     (when (< 0 end n)
       (setf end (max end (tuatara.text:string-cluster-end string (1- end) n))))
-    (loop for (from . below) in (joining-runs string)
+    (loop for (from . below) in (append (joining-runs string) runs)
           when (and (< from (max end (1+ start))) (> below start))
-            do (setf start (min start from) end (max end below)))
+            do (setf start (min start from) end (max end (min below n))))
     (values start end)))
 
 (defun changed-columns (old new)
@@ -917,7 +955,9 @@ faces of its characters changed, or there was none). A column more each side,
 for a letter leaning into the next cell."
   (when (and old new (equal (second old) (second new)) (equal (third old) (third new)))
     (let* ((a (first old)) (b (first new))
-           (start (mismatch a b)))
+           (start (mismatch a b))
+           ;; worked out once for both: the faces and spans of the two are the same
+           (runs (and start (runs-laid-out-as-one (third new) (second new) (max (length a) (length b))))))
       (if (null start)
           (values 0 0)
           ;; the characters alike at the end, none of them counted again among those alike at the start, less those
@@ -925,8 +965,8 @@ for a letter leaning into the next cell."
           (let* ((same (loop for i from 1 to (- (min (length a) (length b)) start)
                              while (char= (char a (- (length a) i)) (char b (- (length b) i)))
                              count t))
-                 (same (multiple-value-bind (from-old below-old) (drawn-together a start (- (length a) same))
-                         (multiple-value-bind (from-new below-new) (drawn-together b start (- (length b) same))
+                 (same (multiple-value-bind (from-old below-old) (drawn-together a start (- (length a) same) runs)
+                         (multiple-value-bind (from-new below-new) (drawn-together b start (- (length b) same) runs)
                            (setf start (min from-old from-new))
                            (min same (- (length a) below-old) (- (length b) below-new)))))
                  (end-old (- (length a) same))
@@ -981,8 +1021,8 @@ first."
         (unwind-protect
              (when (< left right)
                (cairo-translate cr (float (- (* from cw)) 1d0) 0d0)
-               (cairo-rectangle cr (float (* left cw)
-                                          1d0) 0d0 (float (* (- right left) cw) 1d0) (float (cell-height f) 1d0))
+               (cairo-rectangle cr (float (* left cw) 1d0) 0d0
+                                (float (* (- right left) cw) 1d0) (float (cell-height f) 1d0))
                (cairo-clip cr)
                (set-colour cr (nth-value 1 (face-colours nil)))
                (cairo-paint cr)
@@ -1046,34 +1086,44 @@ of OLD whose strips no part took."
 strip takes one of FREE, the strips no part took, of its width, or a new one.
 Only what changed of a part is painted (PAINT-PIECE); the last part of row I
 shows (AREF LASTS I) when LASTS is not NIL (SCROLLED-ROWS). The strips of FREE
-left over are let go of."
-  (let ((cw (cell-width f)))
-    (dotimes (i (length rows))
-      (let ((row (aref rows i)))
-        (loop for (piece . more) on (aref new i)
-              do (destructuring-bind (from below strip shows texture painted-from) piece
-                   (declare (ignore texture))
-                   (unless strip
-                     (let ((spare (find-if (lambda (p) (and (= (- (second p) (first p)) (- below from)))) free)))
-                       (if spare
-                           (progn (setf free (remove spare free) (third piece) (third spare))
-                                  (when (fifth spare) (g-object-unref (fifth spare))))
-                           (setf (third piece) (row-strip f (* (- below from) cw))))
-                       (setf shows nil (fourth piece) nil)))
-                   (unless (and shows (equal row painted-from))
-                     ;; the last piece's content was made for the shift above, when it was looked for
-                     (let ((content (if (or more (null lasts))
-                                        (and row (piece-content row from below))
-                                        (aref lasts i))))
-                       (unless (and shows (equal content shows))
-                         (paint-piece f (third piece) layouts shows content row from below)
-                         ;; its texture, of what it showed, made again when next shown (STRIP-TEXTURE)
-                         (when (fifth piece) (g-object-unref (fifth piece)) (setf (fifth piece) nil))
-                         (setf (fourth piece) content))))
-                   (setf (sixth piece) row)))))
-    (dolist (piece free)
-      (cairo-surface-destroy (third piece))
-      (when (fifth piece) (g-object-unref (fifth piece))))))
+left over are let go of. When painting fails, every strip of NEW and FREE is
+let go of and F keeps no rows, so that the next frame is painted whole rather
+than over strips painted in part."
+  (let ((cw (cell-width f)) (done nil))
+    (flet ((let-go (piece)
+             (when (third piece) (cairo-surface-destroy (third piece)))
+             (when (fifth piece) (g-object-unref (fifth piece)))))
+      (unwind-protect
+           (progn
+             (dotimes (i (length rows))
+               (let ((row (aref rows i)))
+                 (loop for (piece . more) on (aref new i)
+                       do (destructuring-bind (from below strip shows texture painted-from) piece
+                            (declare (ignore texture))
+                            (unless strip
+                              (let ((spare (find-if (lambda (p) (and (= (- (second p) (first p)) (- below from))))
+                                                    free)))
+                                (if spare
+                                    (progn (setf free (remove spare free) (third piece) (third spare))
+                                           (when (fifth spare) (g-object-unref (fifth spare))))
+                                    (setf (third piece) (row-strip f (* (- below from) cw))))
+                                (setf shows nil (fourth piece) nil)))
+                            (unless (and shows (equal row painted-from))
+                              ;; the last piece's content was made for the shift above, when it was looked for
+                              (let ((content (if (or more (null lasts))
+                                                 (and row (piece-content row from below))
+                                                 (aref lasts i))))
+                                (unless (and shows (equal content shows))
+                                  ;; its texture, of what it showed, made again when next shown (STRIP-TEXTURE)
+                                  (when (fifth piece) (g-object-unref (fifth piece)) (setf (fifth piece) nil))
+                                  (paint-piece f (third piece) layouts shows content row from below)
+                                  (setf (fourth piece) content))))
+                            (setf (sixth piece) row)))))
+             (setf done t))
+        (unless done
+          (loop for pieces across new do (mapc #'let-go pieces))
+          (setf (gtk-kept-rows f) nil))
+        (mapc #'let-go free)))))
 
 (defun keep-rows (f width rows layouts)
   "The parts of ROWS, the rows of a frame, painted for F's window, whose grid

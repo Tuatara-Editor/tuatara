@@ -229,30 +229,9 @@ REDACTION-FINDINGS and the text as a rope (LOOK-FOR-REDACTIONS); NIL when it fou
 (define-record (pdf-export (:include export-job)
                           (:constructor make-pdf-export (buffer source kind then save rope enhanced))
                           (:copier nil))
-  "A PDF being made of SOURCE, the file of BUFFER, a job (TUATARA.RUNTIME:JOB):
-KIND :ORG or :LATEX. THEN what is done with the PDF, :FILE (nothing), :VIEW
-\(shown beside), :OUTSIDE (opened in the desktop's program), or :LATEX-ONLY, no
-PDF made, the export stopping at the LaTeX file. SAVE, the save of BUFFER it
-waits for first, or NIL, and COPY, the copy here of a LaTeX file on another
-machine, taken once the save is done. ROPE, an Org buffer's text as it was when asked.
-ENHANCED, true for Tuatara's own improvements on Org's LaTeX. STEP says what it
-does now. PROCESS is the program running for it. TEX, the LaTeX file. TEXT, the
-Org text written as it, and MAP, which place in TEXT each of its lines comes
-from (ORG-LATEX-PARTS). PDF and ENGINE, the PDF made and the program that
-made it. FAILED, the programs that failed before. ERRORS, what each said,
-\(PROGRAM . ERRORS) (LATEX-ERRORS), for *LaTeX errors*; MISSING, the characters
-no font here has, each (CHARACTER . LINE) by the LaTeX's line it is first on.
-NOTES, what else to say of it. PART, the words for a part exported alone (the
-subtree \"Findings\"), with ORIGINS, the line of the file each line of its text
-comes from, a vector, and LINES, the file's lines, for what is said of them.
-TRUSTED, the texts of its template and setup files that are your own,
-PICTURES, the files its pictures are drawn from, and BIBLIOGRAPHIES, the
-bibliography files it names (ORG-LATEX-PARTS). UNTRUSTED, whether its file
-is untrusted (EXPORT-JOB-UNTRUSTED-P). AFTER,
-a function of the job called once the PDF is made and THEN done, or NIL.
-LINE-STARTS, where each line of TEXT begins (TEXT-LINE-STARTS), once asked.
-ENGINES, the LaTeX programs found when it was asked for (LATEX-ENGINES-FOUND);
-UNCONFINED, true when you said LaTeX may run without the sandbox."
+  "A PDF being made of an Org note or a LaTeX file, a job
+(TUATARA.RUNTIME:JOB): what it was asked for, the LaTeX written, the programs
+run and what they said. Each slot says what it holds."
   (source nil :documentation "The file of the buffer PDF-EXPORT makes a PDF of.")
   (kind nil :documentation "The kind of the source, :ORG or :LATEX.")
   (then nil
@@ -260,8 +239,8 @@ UNCONFINED, true when you said LaTeX may run without the sandbox."
 desktop's program) or :LATEX-ONLY.")
   (save nil :documentation "The save of the buffer PDF-EXPORT waits for first, or NIL.")
   (copy nil
-        :documentation "For a LaTeX file on another machine, the copy here read from there, copied to the source once
-the save is done (EXPORT-PLACE); NIL otherwise.")
+        :documentation "For a file on another machine, the copy here read from there, which its buffer visits; a
+LaTeX file's is copied to the source once the save is done (EXPORT-PLACE). NIL otherwise.")
   (rope nil :documentation "The text of an Org buffer as it was when the export was asked for.")
   (enhanced nil :documentation "True for Tuatara's own improvements on Org's LaTeX.")
   (step "starting" :documentation "What PDF-EXPORT does now, in words.")
@@ -277,7 +256,7 @@ the save is done (EXPORT-PLACE); NIL otherwise.")
   (notes '() :documentation "What else to say of PDF-EXPORT.")
   (part nil :documentation "The words for a part exported alone, as the subtree \"Findings\", or NIL.")
   (origins nil :documentation "The line of the file each line of the text of a part comes from, a vector.")
-  (lines nil :documentation "The lines of the file, for what is said of them.")
+  (lines nil :documentation "The lines of the file, a vector, for what is said of them.")
   (trusted '() :documentation "The texts of the template and setup files that are your own.")
   (pictures '() :documentation "The files the pictures of PDF-EXPORT are drawn from (ORG-LATEX-PARTS).")
   (bibliographies '() :documentation "The bibliography files the note of PDF-EXPORT names (ORG-LATEX-PARTS).")
@@ -579,13 +558,14 @@ alone, read only."
   "What a TeX program making a PDF of TEX has in its environment, each (NAME
 VALUE), however it runs: TEX's directory searched first for the files the
 document names (TEXINPUTS), its bibliographies and their styles (BIBINPUTS, BSTINPUTS)
-and the styles of its index (INDEXSTYLE), when TEX is given; and what it writes
+and the styles of its index (INDEXSTYLE), when TEX is given; what it writes
 kept to where it runs, never a parent directory or a full name elsewhere
-\(openout_any)."
+\(openout_any); and lines of its log never broken, so that an error's file,
+line and message are read whole however long the file's name (max_print_line)."
   (append (and tex (let ((directory (format nil "~a:" (tuatara.io:parent-path tex))))
                      (mapcar (lambda (name) (list name directory))
                              '("TEXINPUTS" "BIBINPUTS" "BSTINPUTS" "INDEXSTYLE"))))
-          (list (list "openout_any" "p"))))
+          (list (list "openout_any" "p") (list "max_print_line" "10000"))))
 
 (defun latex-sandbox-environment (path &optional tex)
   "What the TeX program at PATH, making a PDF of TEX, has in its environment,
@@ -641,7 +621,7 @@ which is less than the sandbox."
 ENVIRONMENT (each NAME=VALUE) in place of the editor's own of those names,
 not shut in (RUN-FOR-EXPORT). Returns two values: true when it ended well,
 with an exit code among ENDED-WELL, and else how it ended, as a sentence
-naming it."
+naming it (NIL when it ended well)."
   (let* ((names (mapcar (lambda (setting) (subseq setting 0 (1+ (position #\= setting)))) environment))
          (code (run-for-export job path arguments
                                :directory directory
@@ -650,8 +630,9 @@ naming it."
                                                                  (some (lambda (name) (uiop:string-prefix-p name v))
                                                                        names))
                                                                (tuatara.io:program-environment))))))
-    (values (and (member code ended-well) t)
-            (format nil "~a ended with exit code ~a" (tuatara.io:native-file-name path) code))))
+    (if (member code ended-well)
+        (values t nil)
+        (values nil (format nil "~a ended with exit code ~a" (tuatara.io:native-file-name path) code)))))
 
 (defun scratch-environment (scratch)
   "What a TeX program given the directory SCRATCH to keep its own files in between
@@ -973,10 +954,19 @@ the program is run: the sums then say nothing of whether it has anything new."
       (when path (push (or (file-sha256 path) "-") sums)))
     (format nil "~{~a~^ ~}" (nreverse sums))))
 
+(defun within-working-files-p (name)
+  "True when NAME, a file a LaTeX run's working files name, is within their
+directory: not a name from the root, and no part of it empty or beginning with
+a full stop (., .. or a hidden file)."
+  (and (plusp (length name)) (char/= #\/ (char name 0))
+       (notany (lambda (part) (or (zerop (length part)) (char= #\. (char part 0))))
+               (uiop:split-string name :separator "/"))))
+
 (defun bibtex-lines (directory aux)
   "The lines of the .aux file AUX in DIRECTORY that bibtex reads, \\citation,
 \\bibdata and \\bibstyle, with those of the .aux files it takes in
-\(\\@input, one for each file \\include takes in), as one text."
+\(\\@input, one for each file \\include takes in, in a subdirectory too
+when it is within DIRECTORY: WITHIN-WORKING-FILES-P), as one text."
   (with-output-to-string (out)
     (labels ((read-aux (path depth)
                (dolist (line (text-lines (or (export-file-text path :build t) "")))
@@ -985,7 +975,7 @@ the program is run: the sums then say nothing of whether it has anything new."
                         (write-line line out))
                        ((and (< depth 2) (uiop:string-prefix-p "\\@input{" line))
                         (let ((name (string-right-trim "}" (subseq line 8))))
-                          (unless (or (find #\/ name) (uiop:string-prefix-p "." name))
+                          (when (within-working-files-p name)
                             (read-aux (tuatara.io:path-join directory name) (1+ depth)))))))))
       (read-aux aux 0))))
 
@@ -1223,6 +1213,16 @@ LATEX-UNCONFINED-WORDS)."
           (t (pushnew (latex-unconfined-words detail) (pdf-export-notes job) :test #'string=)
              nil))))
 
+(defparameter *latex-directory-runs* 4
+  "How many times a LaTeX program is run again after its run made a directory
+an included file needed among its working files (MAKE-INCLUDED-DIRECTORY): a
+document naming more directories than that in its log is stopped there.")
+
+(defparameter *latex-included-most* 256
+  "The most files a LaTeX file takes in by \\include whose directories are made
+before it is run (INCLUDED-NAMES): those of the others only as its runs ask
+for them (*LATEX-DIRECTORY-RUNS*).")
+
 (defun run-latex (job tex engine path)
   "Make a PDF of the LaTeX file TEX with the program ENGINE at PATH (by where
 its directory really is, LATEX-PROGRAM-PLACE), for JOB, running it until its
@@ -1244,23 +1244,38 @@ Landlock or, after a yes, with your rights, as LATEX-RUN-MODE decides."
          (log (tuatara.io:path-join directory (concatenate 'string stem ".log")))
          (pdf (tuatara.io:path-join directory (concatenate 'string stem ".pdf")))
          (shut-in (latex-run-mode job tex))
+         (included (multiple-value-bind (names more) (included-names tex)
+                     (when (plusp more)
+                       (pushnew (format nil "~:d more files taken in by \\include than the ~:d whose directories ~
+are made first (*latex-included-most*)" more *latex-included-most*)
+                                (pdf-export-notes job) :test #'string=))
+                     names))
          ;; -synctex=-1: where each line went on the pages, unpacked, for the PDF's view (LATEX-SYNCTEX-FILE)
          (arguments (list "-interaction=nonstopmode" "-halt-on-error" "-file-line-error" "-no-shell-escape"
                           "-synctex=-1"
                           (concatenate 'string "-output-directory=" directory)
                           ;; its full name, which a name beginning with - cannot be taken for an option in
                           tex)))
-    (flet ((attempt (&aux (runs (make-helper-runs)) (last *latex-runs*))
-             ;; what says which bibliography and index to make counts only when this try writes it
-             (dolist (file (list pdf (tuatara.io:path-join directory (concatenate 'string stem ".bcf"))
-                                 (tuatara.io:path-join directory (concatenate 'string stem ".idx"))))
-               (ignoring-errors-reported ("deleting ~a" file) (tuatara.io:remove-file-if-there file)))
-             (loop for run from 1
-                   while (<= run last)
-                   do (setf (pdf-export-step job) (format nil "running ~a~:[~*~; (~:r time)~]" engine (> run 1) run))
-                   (let ((before (cross-references directory stem)))
-                     (multiple-value-bind (ended how) (run-tex-program job tex path arguments directory shut-in)
-                       (let ((said (latex-log-text log)))
+    (labels ((run-once ()
+               ;; a file taken in from a subdirectory: that directory made among the working files, then again
+               (dolist (name included)
+                 (make-included-directory directory name))
+               (loop for made from 0
+                     do (multiple-value-bind (ended how) (run-tex-program job tex path arguments directory shut-in)
+                          (let* ((said (latex-log-text log))
+                                 (unwritten (and (not ended) (< made *latex-directory-runs*) (unwritten-file said))))
+                            (unless (and unwritten (make-included-directory directory unwritten))
+                              (return (values ended how said)))))))
+             (attempt (&aux (runs (make-helper-runs)) (last *latex-runs*))
+               ;; what says which bibliography and index to make counts only when this try writes it
+               (dolist (file (list pdf (tuatara.io:path-join directory (concatenate 'string stem ".bcf"))
+                                   (tuatara.io:path-join directory (concatenate 'string stem ".idx"))))
+                 (ignoring-errors-reported ("deleting ~a" file) (tuatara.io:remove-file-if-there file)))
+               (loop for run from 1
+                     while (<= run last)
+                     do (setf (pdf-export-step job) (format nil "running ~a~:[~*~; (~:r time)~]" engine (> run 1) run))
+                     (let ((before (cross-references directory stem)))
+                       (multiple-value-bind (ended how said) (run-once)
                          (unless (and ended (tuatara.io:path-stamp pdf))
                            (return (values nil (or (latex-errors said)
                                                    (let ((how (or how (format nil "~a made no PDF" engine))))
@@ -1272,8 +1287,8 @@ Landlock or, after a yes, with your rights, as LATEX-RUN-MODE decides."
                              (incf last))
                            (unless (or helped (rerun-asked-p said)
                                        (not (equalp before (cross-references directory stem))))
-                             (return (values pdf nil (helper-runs-failures runs))))))))
-                   finally (return (values pdf nil (helper-runs-failures runs))))))
+                             (return (values pdf nil (helper-runs-failures runs)))))))
+                     finally (return (values pdf nil (helper-runs-failures runs))))))
       (let ((had-files (some #'identity (cross-references directory stem))))
         (multiple-value-bind (made why failures) (attempt)
           (if (or made (not had-files))
@@ -1285,21 +1300,62 @@ Landlock or, after a yes, with your rights, as LATEX-RUN-MODE decides."
                            (tuatara.io:delete-tree path))))
                      (attempt))))))))
 
-(defun put-pdf (made target)
-  "Put the PDF MADE, among a LaTeX program's working files, at TARGET, in
-place of what is there in one step: a view of TARGET reads either the old PDF
-or the new, never half of one. Refused when MADE is not a file of its own
-\(BUILD-FILE-P)."
+(defun make-included-directory (directory name)
+  "Make the directory of NAME, a file a LaTeX program writes among its
+working files in DIRECTORY (\\include of a file in a subdirectory writes the
+file's .aux in that subdirectory there). Each part of it is made a directory
+of its own where it is not there, no link followed. True when one was made;
+NIL when NAME is outside DIRECTORY, or all of it is there already, or
+something else is in the way."
+  (let ((slash (position #\/ name :from-end t))
+        (made nil))
+    (when (and slash (within-working-files-p name))
+      (let ((at directory))
+        (dolist (part (uiop:split-string (subseq name 0 slash) :separator "/") made)
+          (setf at (tuatara.io:path-join at (concatenate 'string part "/")))
+          (case (tuatara.io:path-kind at :follow nil)
+            (:directory)
+            ((nil) (ignoring-errors-reported ("making ~a" at)
+                     (tuatara.io:make-directory at #o700)
+                     (setf made t)))
+            (t (return nil))))))))
+
+(defun included-names (tex)
+  "The names of the files TEX, a LaTeX file, takes in by \\include, as its
+own text writes them, read and never run: at most *LATEX-INCLUDED-MOST*, and
+as a second value how many more it names."
+  (let ((text (export-file-text tex))
+        (names (make-hash-table :test 'equal))
+        (kept '())
+        (more 0))
+    (when text
+      (cl-ppcre:do-register-groups (name) ("\\\\include\\s*\\{([^}\\n]+)\\}" text)
+        (let ((name (string-trim " " name)))
+          (unless (gethash name names)
+            (setf (gethash name names) t)
+            (if (<= (hash-table-count names) *latex-included-most*) (push name kept) (incf more))))))
+    (values (nreverse kept) more)))
+
+(defun unwritten-file (log)
+  "The name of the file LOG, a LaTeX program's, says it could not write, or NIL."
+  (multiple-value-bind (match parts) (cl-ppcre:scan-to-strings "I can't write on file `([^'\\n]+)'" log)
+    (and match (aref parts 0))))
+
+(defun put-copy (made target)
+  "Put a copy of the file MADE, one an export made (a PDF among a LaTeX
+program's working files), at TARGET, in place of what is there in one step
+\(TUATARA.IO:REPLACE-FILE): a view of TARGET reads either the old file or the
+new, never half of one, and a file already there keeps its permissions. MADE
+is copied by the system, never read whole into memory. Refused when MADE is
+not a file of its own, a symbolic link among them never followed
+\(BUILD-FILE-P), or TARGET cannot be written; nothing is left beside TARGET
+then."
   (unless (build-file-p made)
     (refuse "~a is not a file of its own: nothing put at ~a" made target))
-  (let ((temporary (tuatara.io:scratch-name (tuatara.io:parent-path target) "pdf")))
-    (unless (tuatara.io:copy-regular-file made temporary)
-      (ignoring-errors-reported ("deleting ~a" temporary) (tuatara.io:remove-file temporary))
-      (refuse "~a could not be written" target))
-    (handler-case (tuatara.io:rename-path temporary target :replace t)
-      (error (e)
-        (ignoring-errors-reported ("deleting ~a" temporary) (tuatara.io:remove-file temporary))
-        (error e)))))
+  (tuatara.io:call-with-file
+   made (lambda (in name size)
+          (tuatara.io:replace-file target (lambda (out) (tuatara.io:copy-fd-contents in out size :path name))))
+   :operation "copy" :follow nil))
 
 (defun text-line-starts (text)
   "Where each line of TEXT begins, a vector of positions, the first 0."
@@ -1317,12 +1373,17 @@ LaTeX came from (its MAP: the element's first line, counted on as far as the
 error is past the element's first line in the LaTeX, never past its last), or
 line 1 for the preamble. For a LaTeX file, its own; for a problem of a
 bibliography's, its :PATH (HELPER-PROBLEMS); NIL for one in another file, or
-with no line."
+with no line. A file the log names from the root is compared whole, so that
+an error in sub/note.tex is not put in note.tex; one named from where the
+program runs, by its name."
   (let* ((line (getf problem :line))
          (file (getf problem :file))
          (tex (pdf-export-tex job))
          (ours (and line tex (or (null file)
-                                 (string= (tuatara.io:native-file-name file) (tuatara.io:native-file-name tex))))))
+                                 (if (uiop:string-prefix-p "/" file)
+                                     (equal (tuatara.io:clean-path file) (tuatara.io:clean-path tex))
+                                     (string= (tuatara.io:native-file-name file)
+                                              (tuatara.io:native-file-name tex)))))))
     (cond ((getf problem :path) (values (getf problem :path) line))
           ((not ours) nil)
           ((and (eq (pdf-export-kind job) :org) (pdf-export-map job))
@@ -1361,19 +1422,20 @@ font here has, in words with the place of each in the file written
               (loop for (c . line) in missing
                     collect (multiple-value-bind (file at) (error-place job (list :line line))
                               (format nil "~c (~a~@[, ~a~]~@[:~d~])" c (code-point-label c)
-                                      (and file (tuatara.io:native-file-name file)) (and file at))))
+                                      (and file (tuatara.io:native-file-name file))
+                                      (and file at (user-count-number (1- at) :line)))))
               (and missing notes) notes))))
 
 (defun error-words (job problem)
-  "PROBLEM, one of LATEX-ERRORS, in a line: where it is (ERROR-PLACE), then its
-message; only where it is while a secret is at hand, the message quoting the
-text."
-  (multiple-value-bind (file line) (error-place job problem)
-    (if *secret-at-hand*
-        (format nil "~:[a place not told~;~:*~a~]~@[:~d~]"
-                (and file (tuatara.io:native-file-name file)) (and file line))
-        (format nil "~@[~a~]~@[:~d~]~:[~;: ~]~a" (and file (tuatara.io:native-file-name file)) (and file line) file
-                (getf problem :message)))))
+  "PROBLEM, one of LATEX-ERRORS, in a line: where it is (ERROR-PLACE), its
+line counted as *LINE-NUMBER-START* says, then its message; only where it is
+while a secret is at hand, the message quoting the text."
+  (multiple-value-bind (file at) (error-place job problem)
+    (let ((name (and file (tuatara.io:native-file-name file)))
+          (line (and file at (user-count-number (1- at) :line))))
+      (if *secret-at-hand*
+          (format nil "~:[a place not told~;~:*~a~]~@[:~d~]" name line)
+          (format nil "~@[~a~]~@[:~d~]~:[~;: ~]~a" name line file (getf problem :message))))))
 
 (defparameter *enhanced-commands*
   '((:file . org-export-latex-pdf-enhanced) (:view . org-export-latex-pdf-enhanced-buffer)
@@ -1385,10 +1447,12 @@ text."
 before it makes anything: look through the text it was asked for (its LOOKED)
 for the texts the file hides shown elsewhere in it, when it is to (its AGAIN).
 LOOKED :FILE stands for the text of FILE on disk, which a LaTeX program
-reads, read here and kept in LOOKED; a job made again after the question
-\(no AGAIN) with that text kept refuses when FILE no longer holds it. True
-when it may go on; else NIL, what was found kept in its FOUND, to be asked
-about once it is taken in (EXPORT-ASKED-AGAIN)."
+reads, read here and kept in LOOKED. For a part exported alone the texts its
+note hides anywhere are looked for in the part (FINDINGS-ON-LINES). A job
+made again after the question (no AGAIN) with that text kept refuses when
+FILE no longer holds it. True when it may go on; else NIL, what was found
+kept in its FOUND, to be asked about once it is taken in
+\(EXPORT-ASKED-AGAIN)."
   (when (eq (export-job-looked job) :file)
     (setf (export-job-looked job) (or (export-file-text file) "")))
   (let ((looked (export-job-looked job)))
@@ -1397,12 +1461,26 @@ about once it is taken in (EXPORT-ASKED-AGAIN)."
       (refuse "~a changed since it was looked through for hidden text: make it again"
               (tuatara.io:native-file-name file)))
     (or (null looked) (null (export-job-again job))
-        (multiple-value-bind (text spans findings rope) (look-for-redactions looked kind (export-job-directory job))
+        (multiple-value-bind (text spans all rope) (look-for-redactions looked kind (export-job-directory job))
           (declare (ignore spans))
           (tuatara.runtime:job-check-stop)
-          (if findings
-              (progn (setf (export-job-found job) (list text findings rope)) nil)
-              t)))))
+          (let ((findings (let ((lines (and (pdf-export-p job) (pdf-export-origins job))))
+                            (if lines (findings-on-lines all text lines) all))))
+            (if findings
+                (progn (setf (export-job-found job) (list text findings rope)) nil)
+                t))))))
+
+(defun findings-on-lines (findings text lines)
+  "Those of FINDINGS (REDACTION-FINDINGS of TEXT) on LINES of TEXT, a vector
+of line numbers from 1, as the ORIGINS of a part exported alone give them:
+the texts a note hides elsewhere are looked for in the part alone."
+  (let ((starts (text-line-starts text))
+        (wanted (make-hash-table)))
+    (loop for line across lines
+          do (setf (gethash line wanted) t))
+    (remove-if-not (lambda (finding)
+                     (gethash (1+ (tuatara.runtime:last-index-at-or-before starts (first finding))) wanted))
+                   findings)))
 
 (defun export-asked-again (job words)
   "When JOB, an EXPORT-JOB, found a text its file hides shown elsewhere before
@@ -1441,7 +1519,7 @@ one does, put beside the LaTeX file."
       (unless (eq :done (tuatara.io:save-job-status save))
         (refuse "~a was not saved" (export-name job)))))
   ;; a LaTeX file is read from disk: the copy read from there, as saved, goes with the export
-  (when (pdf-export-copy job)
+  (when (and (eq (pdf-export-kind job) :latex) (pdf-export-copy job))
     (tuatara.io:replace-file (pdf-export-source job)
                              (tuatara.io:call-with-file
                               (pdf-export-copy job)
@@ -1452,7 +1530,11 @@ one does, put beside the LaTeX file."
   (setf (pdf-export-step job) "looking through the text")
   ;; names to hide, which the export as Org makes would not hide: refused before anything is written
   (when (and (eq (pdf-export-kind job) :org) (not (pdf-export-enhanced job)) (export-job-looked job))
-    (let ((macro (only-enhanced-macro (tuatara.text:rope-string (export-job-looked job))
+    ;; in a part exported alone, only its calls: its rope is the part's text
+    (let ((macro (only-enhanced-macro (let ((text (if (pdf-export-origins job)
+                                                      (pdf-export-rope job)
+                                                      (export-job-looked job))))
+                                        (if (stringp text) text (tuatara.text:rope-string text)))
                                       (export-job-directory job))))
       (when macro
         (refuse "~a hides text with {{{~a(...)}}}, which only the enhanced export does: M-x ~(~a~)"
@@ -1474,7 +1556,7 @@ one does, put beside the LaTeX file."
         (when made
           (setf (pdf-export-errors job) (append (pdf-export-errors job) failures))
           (setf (pdf-export-step job) "writing the PDF")
-          (put-pdf made target)
+          (put-copy made target)
           (mark-export-of target job)
           (setf (pdf-export-pdf job) target (pdf-export-engine job) (car engine))
           (return-from export-work))
@@ -1500,7 +1582,9 @@ LaTeX printed with it; JOB's notes (a program not installed) above them. The
 list is made the list of places \\[next-place] and \\[previous-place] go
 through, each problem with a place one of them."
   (let ((org-lines (or (pdf-export-lines job)
-                       (and (pdf-export-text job) (uiop:split-string (pdf-export-text job) :separator '(#\Newline))))))
+                       (coerce (and (pdf-export-text job)
+                                    (uiop:split-string (pdf-export-text job) :separator '(#\Newline)))
+                               'vector))))
     (multiple-value-bind (pieces entries)
         (entry-lines
          (lambda (put)
@@ -1520,7 +1604,9 @@ through, each problem with a place one of them."
                                 nil entry)
                        ;; the Org line it came from, as written
                        (when (and file (eq (pdf-export-kind job) :org) (equal file (pdf-export-source job)))
-                         (funcall put (format nil "    | ~a" (or (nth (1- line) org-lines) "")) nil entry))
+                         (funcall put (format nil "    | ~a"
+                                              (if (<= 1 line (length org-lines)) (aref org-lines (1- line)) ""))
+                                  nil entry))
                        (dolist (context (getf problem :context))
                          (funcall put (format nil "    ~a" context) nil entry))))))))
       (let ((list (set-search-filtering (buffer-in-mode "*LaTeX errors*" 'latex-errors-mode)
@@ -1688,7 +1774,7 @@ went are kept (EXPORT-JOB-DELIVERED)."
             (when refusal (refuse "~a" refusal))
             (if (remote-name-p delivery)
                 (remote-send-file path to)
-                (progn (tuatara.io:replace-file to (tuatara.io:file-octets path))
+                (progn (put-copy path to)
                        (mark-export-of to job)))
             (push to (export-job-delivered job))))))))
 
@@ -1910,15 +1996,15 @@ directories (install TeX Live, or give their paths in *latex-engines*)"
   "The part of BUFFER, a file of KIND, exported alone: for an Org note, the
 lines the selection is on, or with \\[universal-argument] the subtree at point
 \(ORG-EXPORT-PART). Five values: the scope, :SELECTION, :SUBTREE or NIL for
-the whole file, then the part's text, its origins, the file's lines as a
-list and its words, as ORG-EXPORT-PART gives them."
+the whole file, then the part's text, its origins, the file's lines (a
+vector) and its words, as ORG-EXPORT-PART gives them."
   (let ((scope (and (eq kind :org)
                     (cond ((region-active-p buffer) :selection)
                           ((prefix-argument) :subtree)))))
     (if (null scope)
         (values nil nil nil nil nil)
         (multiple-value-bind (part origins lines words) (org-export-part buffer scope)
-          (values scope part origins (coerce lines 'list) words)))))
+          (values scope part origins lines words)))))
 
 (defun latex-export-job (buffer kind then enhanced after engines allowed)
   "The export of BUFFER, a file of KIND, to do THEN with (PDF-EXPORT), ENHANCED
@@ -1946,16 +2032,15 @@ the job (EXPORT-LOOKED-THROUGH-P)."
                                 (job (make-pdf-export buffer source kind then save (and (eq kind :org) text) enhanced)))
                            (setf (export-job-delivery job) delivery
                                  (export-job-of job) (export-note-name buffer)
-                                 (pdf-export-copy job) (and (eq kind :latex) copy)
+                                 (pdf-export-copy job) copy
                                  (pdf-export-after job) after
                                  (pdf-export-engines job) engines
                                  (pdf-export-unconfined job) (eq allowed :unconfined)
                                  (export-job-directory job) (note-directory buffer)
-                                 (export-job-looked job) (and (or (eq kind :org) enhanced) text))
+                                 ;; a LaTeX file is looked through as the program will read it, on disk
+                                 (export-job-looked job) (if (eq kind :latex) :file text))
                            (when (or (eq kind :latex) enhanced)
-                             ;; a LaTeX file is looked through as the program will read it, on disk
-                             (setf (export-job-looked job) (if (eq kind :latex) :file text)
-                                   (export-job-again job) (lambda () (launch-pdf-export (pdf-export-anew job)))))
+                             (setf (export-job-again job) (lambda () (launch-pdf-export (pdf-export-anew job)))))
                            (when part
                              (setf (pdf-export-rope job) part (pdf-export-origins job) origins
                                    (pdf-export-lines job) lines (pdf-export-part job) words))
@@ -2283,11 +2368,10 @@ the PDF and back (INSTALL-PDF-SYNC)."
   (commands-for-mode 'org-mode "Org files" 'org-export-latex 'org-export-latex-enhanced 'org-export-latex-pdf
                      'org-export-latex-pdf-buffer 'org-export-latex-pdf-externally
                      'org-export-latex-pdf-enhanced 'org-export-latex-pdf-enhanced-buffer
-                     'org-export-latex-pdf-enhanced-externally)
+                     'org-export-latex-pdf-enhanced-externally 'org-insert-export-drawer 'org-export-docx
+                     'org-export-docx-externally 'org-export-html 'org-export-html-externally)
   (commands-for-mode 'latex-mode "LaTeX files" 'latex-export-pdf 'latex-export-pdf-buffer
                      'latex-export-pdf-externally)
-  (commands-for-mode 'org-mode "Org files" 'org-insert-export-drawer 'org-export-docx 'org-export-docx-externally
-                     'org-export-html 'org-export-html-externally)
   (place-buffers :exported :right-or-alone)
   (install-redactions)
   (install-pdf-sync))

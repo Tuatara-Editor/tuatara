@@ -43,7 +43,7 @@ selected, else asked for, SUGGESTED offered selected, to take or type over."
 
 (defun link-label-problem (label)
   "Why LABEL cannot be an Org link's label, or NIL: one holding ]] or ending in ] would end the link early."
-  (when (or (search "]]" label) (and (plusp (length label)) (char= (char label (1- (length label))) #\])))
+  (when (cl-ppcre:scan "\\](?:\\]|\\z)" label)
     "a label ending in ] or holding ]] would end the link early"))
 
 (defun insert-labelled-link (buffer region suggested link-of &key label problem)
@@ -213,19 +213,23 @@ MODE writes it, put in BUFFER."))
 within it (ORG-LINK-WITHIN)."
   (org-link-text (org-link-within link buffer) label))
 
-(defun markdown-link-destination (target)
+(defun markdown-link-destination (target &key path)
   "TARGET as a Markdown link's destination: between < and > when it holds a
-space or a parenthesis, which would end it."
-  (if (find-if (lambda (c) (find c " ()")) target) (format nil "<~a>" target) target))
+space or a parenthesis, which would end it, < and > in it written %3C and %3E.
+With PATH true TARGET is a file's name, what would be read as more than a name
+there written so too: %, # and \\."
+  (let ((written (cl-ppcre:regex-replace-all (if path "[<>%#\\\\]" "[<>]") target
+                                             (lambda (match) (tuatara.io:percent-encoded match)) :simple-calls t)))
+    (if (find-if (lambda (c) (find c " ()")) written) (format nil "<~a>" written) written)))
 
 (defmethod mode-link-text ((mode markdown-mode) buffer link label)
   "[LABEL](LINK), a file: link as the path alone (PLAIN-LINK-TARGET), square
-brackets in LABEL written \\=\\[ and \\=\\]; the link itself its label when
-LABEL is empty."
+brackets and backslashes in LABEL after a backslash; the link itself its label
+when LABEL is empty."
   (let ((target (plain-link-target link buffer)))
     (format nil "[~a](~a)"
-            (cl-ppcre:regex-replace-all "([\\[\\]])" (if (plusp (length label)) label target) "\\\\\\1")
-            (markdown-link-destination target))))
+            (cl-ppcre:regex-replace-all "([\\[\\]\\\\])" (if (plusp (length label)) label target) "\\\\\\1")
+            (markdown-link-destination target :path (and (file-link-parts link (buffer-directory buffer)) t)))))
 
 (defmethod mode-link-text ((mode latex-mode) buffer link label)
   "\\href{LINK}{LABEL}, or \\url{LINK} when LABEL is empty, a file: link as
@@ -254,6 +258,13 @@ label of a link in a file of MODE: written as that mode writes text.")
 written so they print as themselves (LATEX-ESCAPE), ... and the words LaTeX
 and TeX left as they are."
   (latex-escape label :special-strings nil))
+
+(defmethod mode-link-suggested-label ((mode org-mode) label)
+  "LABEL as a link within it is shown, its statistics cookies ([2/3]) out, and
+as Org writes it when it holds ]] or ends in ], which would end the link early:
+a zero-width space after the first ]."
+  (cl-ppcre:regex-replace-all "\\](?=\\]|\\z)" (org-link-search-words (org-links-as-labels label))
+                              (format nil "]~a" *org-zero-width-space*)))
 
 (defmethod mode-link-label-problem ((mode org-mode) label)
   "One holding ]] or ending in ] would end the link early (LINK-LABEL-PROBLEM)."
@@ -311,13 +322,13 @@ label offered. With \\[universal-argument], a link to a file."
             (destructuring-bind (target label) answer
               (let* ((begin (first places))
                      (link (and begin (org-node-of-type-at (org-parse-tree parse) begin 'link :titles t)))
-                     (problem (link-label-problem label)))
+                     (problem (mode-link-label-problem mode label))
+                     (written (org-link-text target label)))
                 (cond (problem (message "Link not changed: ~a" problem))
                       ((not (and link (= (org-node-begin link) begin) (eq (org-property link :format) 'bracket)))
                        (refuse "The link is no longer there: not changed"))
-                      (t (org-replace-chars parse begin (org-node-written-end link)
-                                            (org-link-text target label)
-                                            :point (+ begin (length (org-link-text target label))))))))))
+                      (t (org-replace-chars parse begin (org-node-written-end link) written
+                                            :point (+ begin (length written)))))))))
         (let ((region (selected-region buffer)))
           (multiple-value-bind (target suggested)
               (if (prefix-argument) (values (read-file-link buffer) nil) (read-link-target buffer))
@@ -365,7 +376,8 @@ gives it, then [[file:PATH]]."
   "![](PATH){width=100%}: empty alt text, then the width as Markdown programs
 that read attributes take it."
   (list (format nil "![](~a){width=~a}"
-                (markdown-link-destination (written-path path (buffer-directory buffer) :home nil))
+                (markdown-link-destination (written-path path (buffer-directory buffer) :home nil)
+                                           :path t)
                 *picture-markdown-width*)))
 
 (defmethod mode-picture-lines ((mode latex-mode) buffer path)

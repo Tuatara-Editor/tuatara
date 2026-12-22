@@ -200,7 +200,10 @@ shown in that view instead, as ~C-x C-f~ would show it, and the echo area says
 so; a buffer with unsaved changes stays as it is. A file
 that is evidence (next section), or was when you opened it, refuses this, and
 says that it stays safe. So does a buffer whose file name now leads to another
-file than the one it read, as when a link was changed in the meantime. Once
+file than the one it read, as when a link was changed in the meantime. A file
+written over on disk while you had it open safely opens as usual but read-only,
+as its text can no longer be relied on, until ~M-x revert-buffer~ reads it
+again. Once
 opened as usual, the buffer stays so when its file is read again, by
 ~M-x revert-buffer~ or after the file changed on disk, unless the file is
 evidence by then. A buffer still opened safely stays safe when it is read
@@ -321,14 +324,41 @@ really is, with every link followed. A link in your work directory that leads
 into evidence does not make a loophole: the file behind the link is evidence.
 The other way round holds too: when =~/cases/2026-0001= is a link to a drive,
 the drive's =evidence= directory is evidence under its own path as well, and
-~M-x check-health~ lists it. An entry that cannot be read, such as a typo or a
-broken pattern, is reported in =*Messages*= and by ~M-x check-health~. Until you
-mend it, every file counts as evidence but those of Tuatara's own configuration
-directory, =~/.config/tuatara/=: each opens safely and nothing is written, and
-the mode line says =Evidence: setting unread=. A mistyped entry can never let
-evidence be written, and you mend it in your init file as usual. Give =:name=
-and =:regex= entries a =:within=. Without it, Tuatara cannot tell from the
-setting alone which repositories hold evidence and has to search for it.
+~M-x check-health~ lists it. Links and cases made after the editor started are
+followed as well, and so is a second name (a hard link) given to a file of
+evidence. Tuatara is told of them by the system the moment they are made.
+While a link made a moment ago is still being looked at, a write waits for the
+look or is refused, saying so. The same holds just after the setting is read,
+until the links its entries match have all been looked for: over 200,000
+directories that took nine seconds here, and the look keeps about 1 KB of
+memory for each directory. On a network drive, and past the 100,000th
+directory, Tuatara cannot be told; it looks through those directories again
+in the background, a little each second. Until it comes round to a link made
+there, the directory the link leads to can still be written by its own name:
+measured here, a round took about a second for each thousand such
+directories, 94 seconds over 100,000. A write through the link is refused at
+once. A directory a link leads to stays evidence when
+another program renames it.
+
+A link inside evidence that leads out of it does not make where it leads
+evidence: writing there never changes the link kept in the evidence, and disk
+images of a system are full of such links (=/etc/alternatives/= to
+=/usr/bin/=). A link to =/= inside evidence stops no write elsewhere. What is
+refused is any write, rename or delete by a path inside evidence, through a
+link or not. Where an entry may match at any depth (=:name=, or =**=), a link
+in its tree that leads out of it, say to a drive, is not followed: what it
+leads to is evidence by its path through the link only.
+
+An entry that ends in =/**= names the directory before it too. An
+entry that cannot be read, such as a typo or a broken pattern, is reported in
+=*Messages*= and by ~M-x check-health~. Until you mend it, every file counts as
+evidence but those of Tuatara's own configuration directory,
+=~/.config/tuatara/=: each opens safely and nothing is written, and the mode
+line says =Evidence: setting unread=. A mistyped entry can never let evidence be
+written, and you mend it in your init file as usual. Give =:name= and =:regex=
+entries a =:within=. Without it, Tuatara cannot tell from the setting alone
+which repositories hold evidence and has to search for it, and a link made later
+to a directory elsewhere counts only once it has been used.
 
 *** What happens to a file of evidence
 
@@ -343,8 +373,8 @@ renaming, moving or deleting anything in the directory or below it. A refusal
 says what could not be done, and ends with the directory and the entry of
 =*evidence-directories*= that made it evidence. A question that asks where to
 write, such as ~C-x C-w~ or where to export to, does not start in an evidence
-directory. It starts in the last directory you chose that is not one, or in your
-home directory.
+directory, nor in a link that leads to one. It starts in the last directory you
+chose that is not one, or in your home directory.
 
 A terminal that you open from a file of evidence starts in your home directory.
 Then the shell's prompt and helpers do not read what the directory holds, such
@@ -417,7 +447,12 @@ The guard is Tuatara's own. Be clear about its edges.
   end-safe-visit~ refuses, ~M-x open-externally~ asks first and hands the
   desktop's program a copy, and ~M-x describe-evidence~ says maybe, but the mode
   line does not show =Evidence=. Tuatara finds such files by going through the
-  evidence directories, on drives mounted below where an entry starts too.
+  evidence directories, on drives mounted below where an entry starts too. It
+  goes through only those it can read without changing their access time: your
+  own, or another's on a drive mounted read-only or with =noatime=. Where it
+  cannot, as for a directory another owns on an ordinary drive, it does not read
+  it; every file of more than one name then opens safely as such, and ~M-x
+  check-health~ names the directory left unread.
 - The access time of a file that is not yours cannot be kept (see Opening one
   file safely). Git itself sets the access time of directories it reads, so ~C-x
   g~ in a repository of evidence can change those. Mount evidence read-only if
@@ -571,7 +606,9 @@ change how the next file is read. This needs =setpriv= from util-linux 2.40
 or later and a kernel with Landlock; without them that Tuatara starts no
 program, and its package says why.
 
-Press ~M-x check-health~ to see whether =bwrap= was found and which version.
+Press ~M-x check-health~ to see whether =bwrap= was found and which version. It
+says so when that is older than 0.12, which is worth updating: such a version
+lacks a security fix (CVE-2026-87766).
 Tuatara looks for it on the PATH, so a =bwrap= installed somewhere of your own
 is found when its directory is on the PATH. If it was not found, or if you set
 =*sandbox*= to =nil=, Tuatara does not decode: pictures and PDFs are shown as

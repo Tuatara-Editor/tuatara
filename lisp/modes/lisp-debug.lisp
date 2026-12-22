@@ -13,7 +13,7 @@
 (define-major-mode backtrace-mode special-mode
   "The calls under way when an error was met, innermost first, shown in
 *Backtrace* while *backtrace-on-error* is on: \\<backtrace-mode>\\[xref-find-definitions]
-(or \\<global>\\[xref-find-definitions]) goes to the definition of the function
+\(or \\<global>\\[xref-find-definitions]) goes to the definition of the function
 called on the line, \\[xref-go-back] comes back, \\<backtrace-mode>\\[quit-window]
 closes the list."
   :lighter "Backtrace" :interactive nil)
@@ -23,7 +23,7 @@ closes the list."
 
 (defun show-backtrace (condition frames)
   "Show CONDITION and FRAMES, the calls under way when it was signalled
-(innermost first, as CAPTURE-BACKTRACE gives them), in *Backtrace*, and select
+\(innermost first, as CAPTURE-BACKTRACE gives them), in *Backtrace*, and select
 its window: the error as a heading, the calls' numbers dim."
   (let ((b (buffer-in-mode "*Backtrace*" 'backtrace-mode)))
     (setf (buffer-kind b) :backtrace)
@@ -75,7 +75,7 @@ without a name (a lambda, a top-level form)."
 (define-command toggle-backtrace-on-error (:cursors :once)
   "Switch *backtrace-on-error* on or off: while it is on, an error in a command, or
 in Lisp evaluated in the editor
-(\\<lisp-mode>\\[eval-last-expression], \\[eval-top-level-form], \\[eval-expression],
+\(\\<lisp-mode>\\[eval-last-expression], \\[eval-top-level-form], \\[eval-expression],
 \\<lisp-interaction-mode>\\[eval-print-last-expression]), shows the calls under way
 when it was signalled in *Backtrace*, innermost first, besides the message.
 With a count, on when it is positive, off when it is zero or less."

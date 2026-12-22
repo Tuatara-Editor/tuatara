@@ -361,7 +361,7 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
   ;; r in *Messages*: said plainly, nothing changed
   (multiple-value-bind (f editor) (run-keys "C-h e r" :text "x")
     (declare (ignore editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "*Messages* shows what was said or made then: nothing to read again"))))
+    (true (message-says f "*Messages* shows what was said or made then: nothing to read again"))))
 
 (define-test (buffers names-on-one-line)
   ;; a name with a newline in it shows on one line, the newline escaped: d on
@@ -1369,3 +1369,127 @@ at the top shows it, without its line end."
                (tuatara.defaults::list-toggle-section list :a)
                (is string= (format nil "▸ A (2)~%▾ B (1)~%  three~%") (sections)))
           (tuatara.buffer:kill-buffer list))))))
+
+;; a count far past a list's lines marks what is there and ends
+(define-test (buffers huge-count-of-marks-ends)
+  (let ((calls 0))
+    (sb-int:encapsulate 'tuatara.defaults::list-entry-at 'count
+                        (lambda (function &rest arguments)
+                          (when (> (incf calls) 10000) (error "The marking goes on past the list's end"))
+                          (apply function arguments)))
+    (unwind-protect
+         (run-keys (list "C-x C-b"
+                         (lambda ()
+                           (let ((list (tuatara.command:current-buffer)))
+                             (dolist (count (list most-positive-fixnum (- most-positive-fixnum)))
+                               (setf calls 0)
+                               (tuatara.defaults::mark-entries (tuatara.defaults::buffer-major-mode list) list
+                                                               :marked count)
+                               (true (<= calls (* 4 (tuatara.buffer:buffer-line-count list))) "~d looks" calls)))))
+                   :width 80 :height 20)
+      (sb-int:unencapsulate 'tuatara.defaults::list-entry-at 'count))))
+
+;; while a large table is being made, all its sections are folded at once, not those of its first rows alone;
+;; and a first section holding sections shows its first rows
+(define-test (buffers large-table-folded-while-made)
+  (let ((tuatara.defaults::*table-list-rows-at-once* 20) (tuatara.defaults::*table-list-head* 10) (text ""))
+    (flet ((sections (from)
+             (loop for s from from repeat 5 collect (cons s (loop for i below 6 collect (format nil "r~d-~d" s i))))))
+      (is equal '((a :sections (1 "x" "y") (2 "z")))
+          (tuatara.defaults::table-list-head '((a :sections (1 "x" "y") (2 "z") (3 "u" "v"))) t 3))
+      (is equal '((a :sections (1 "x" "y")))
+          (tuatara.defaults::table-list-head '((a :sections (1 "x" "y" "z"))) t 2))
+      (run-keys (list (lambda ()
+                        (let ((list (tuatara.buffer:make-buffer "*folded while made*" :text "")))
+                          (tuatara.modes:set-major-mode list 'tuatara.defaults::sectioned-list-mode)
+                          (tuatara.command:show-buffer list)
+                          (labels ((draw (list)
+                                     (tuatara.defaults::render-table-list
+                                      list '(("Name" :width 8)) (sections 0)
+                                      (lambda (item mark section) (declare (ignore mark section)) (list item))
+                                      :sections t :section-title #'princ-to-string :refill #'draw)))
+                            (draw list)
+                            (true (tuatara.defaults::table-filling-p list))
+                            (tuatara.command:call-command 'tuatara.defaults::list-toggle-all-folds)
+                            (loop repeat 2000 while (tuatara.defaults::table-filling-p list)
+                                  do (tuatara.defaults::table-fill-tick tuatara.command:*editor*)
+                                     (sleep 0.001) (tuatara.runtime:take-in-jobs))
+                            (setf text (tuatara.buffer:buffer-string list)))
+                          (tuatara.buffer:kill-buffer list))))
+                :width 60 :height 20)
+      (true (search "▸ 4" text))
+      (false (search "▾" text)))))
+
+;; a list whose key cannot be had, or that cannot be made again, keeps none of those after it from being kept current
+(define-test (buffers failing-list-leaves-the-others-current)
+  (let ((shown tuatara.defaults::*shown-lists*) (made '()))
+    (unwind-protect
+         (run-keys (list "C-x 2"
+                         (lambda ()
+                           (flet ((list-in (window name mode)
+                                    (let ((buffer (tuatara.buffer:make-buffer name :text "x")))
+                                      (tuatara.modes:set-major-mode buffer mode)
+                                      (setf (tuatara.buffer:buffer-local buffer :refill)
+                                            (lambda (b) (push (tuatara.buffer:buffer-name b) made)))
+                                      (setf (tuatara.display:window-buffer window) buffer))))
+                             (let ((editor tuatara.command:*editor*) (windows '()))
+                               (tuatara.command:do-frames-windows (window editor) (when window (push window windows)))
+                               (list-in (second windows) "*failing*" 'tuatara.defaults::marked-list-mode)
+                               (list-in (first windows) "*sound*" 'tuatara.defaults::help-mode)
+                               (setf tuatara.defaults::*shown-lists*
+                                     (list (list 'tuatara.defaults::marked-list-mode
+                                                 (lambda (b) (declare (ignore b)) (error "no key")) nil)
+                                           (list 'tuatara.defaults::help-mode (constantly 1) nil)))
+                               (with-messages-said (said)
+                                 (tuatara.defaults::keep-shown-lists-current editor)
+                                 (is equal '("*sound*") made)
+                                 (true (search "no key" (said))))))))
+                   :width 60 :height 20)
+      (setf tuatara.defaults::*shown-lists* shown)
+      (dolist (name '("*failing*" "*sound*"))
+        (let ((buffer (tuatara.buffer:find-buffer name))) (when buffer (tuatara.buffer:kill-buffer buffer)))))))
+
+(define-test (buffers killed-buffer-gives-way-to-the-one-used-last)
+  ;; a window with no history shows the buffer used last in place of one killed, not the one made last, and never
+  ;; one whose name begins with a space
+  (let* ((tuatara.command:*editor* (nth-value 1 (run-keys "")))
+         (window (first (tuatara.command:editor-windows)))
+         (made (mapcar #'tuatara.buffer:make-buffer '("used before" "used last" " *kept apart*" "made last"))))
+    (destructuring-bind (before last apart newest) made
+      (declare (ignore newest))
+      (unwind-protect
+           (let ((tuatara.command:*buffer-order* (list (tuatara.display:window-buffer window) apart last before)))
+             (setf (tuatara.display:window-history window) '())
+             (is eq last (tuatara.command::replacement-buffer window))
+             ;; past the one being killed, the next
+             (is eq before (tuatara.command::replacement-buffer window last)))
+        (mapc #'tuatara.buffer:kill-buffer made)))))
+
+(define-test (buffers client-kept-worked-out-without-garbage)
+  ;; which client stays when its last buffer is closed, as the setting says and the one chosen; asked of at each
+  ;; tick while the list shows, it makes nothing
+  (let* ((clients (loop for n from 1 to 3 collect (tuatara.command:make-client :number n :remote t)))
+         (editor (tuatara.command:make-editor (tuatara.frontend.fake:make-fake-frontend)))
+         (tuatara.defaults::*client-chosen-to-keep* nil))
+    (setf (tuatara.command:editor-clients editor) clients)
+    (flet ((kept (setting)
+             (let ((tuatara-user:*client-kept-without-buffers* setting))
+               (loop for client in clients
+                     when (tuatara.defaults::client-kept-p editor client)
+                       collect (tuatara.command:client-number client)))))
+      (is equal '(1) (kept :first))
+      (is equal '() (kept :last))
+      (is equal '(1 2 3) (kept :all))
+      (is equal '() (kept nil))
+      (setf tuatara.defaults::*client-chosen-to-keep* (second clients))
+      (is equal '(2) (kept :first))
+      (is equal '(2) (kept nil))
+      (setf (tuatara.command:client-ended (second clients)) 1)
+      (is equal '(1) (kept :first))
+      (setf (tuatara.command:client-ended (first clients)) 1)
+      (is equal '(3) (kept :last))
+      (is equal '(3) (kept :all))
+      (is = 0 (loop repeat 5
+                    minimize (let ((before (bytes-consed)))
+                               (dotimes (n 100) (tuatara.defaults::client-kept editor))
+                               (- (bytes-consed) before)))))))

@@ -605,15 +605,10 @@ Complexity: O(number of edits)."
 (defun rope-insert (rope byte text)
   "Return a new rope with TEXT (a string or octet vector) inserted at byte offset
 BYTE of ROPE, which must be a character boundary."
-  (multiple-value-bind (new positions)
-      (apply-edits rope (vector (make-edit byte byte (etypecase text
-                                                       (string (string-octets text))
-                                                       (octets text)))))
-    (declare (ignore positions))
-    new))
+  (values (apply-edits rope (vector (make-edit byte byte (etypecase text
+                                                         (string (string-octets text))
+                                                         (octets text)))))))
 
 (defun rope-delete (rope start end)
   "Return a new rope with the octets from START below END of ROPE removed."
-  (multiple-value-bind (new positions) (apply-edits rope (vector (make-edit start end)))
-    (declare (ignore positions))
-    new))
+  (values (apply-edits rope (vector (make-edit start end)))))

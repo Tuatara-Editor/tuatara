@@ -377,6 +377,26 @@ decoder (*SANDBOX-MEMORY-COPY-LIMIT*)."
                              (false (tuatara.io::disk-copy-p copy)))
         (tuatara.io:close-sealed-copy copy)))))
 
+;; Regression: a copy stopped with its job left its file in memory open until the editor ended.
+(define-test (sandbox stopped-copy-closed)
+  ;; a copy for decoders whose job is stopped while it copies leaves no descriptor open, in memory or on the drive
+  (with-copies-on-the-drive (cache path text)
+    ;; copied to the drive under the first limit, into memory under the second
+    (true (< 1024 (length text) 1000000))
+    (sb-int:encapsulate 'tuatara.io::copy-for-decoder 'stopped
+                        (lambda (original &rest arguments)
+                          (apply original arguments)
+                          (error 'tuatara.runtime:job-stopped)))
+    (unwind-protect
+         (dolist (limit '(1024 1000000))
+           (let ((tuatara-user:*sandbox-memory-copy-limit* limit)
+                 (before (open-descriptors)))
+             (dotimes (i 3)
+               (handler-case (copy-of-file path) (tuatara.runtime:job-stopped () nil)))
+             (is = before (open-descriptors) "copy limit ~d" limit)))
+      (sb-int:unencapsulate 'tuatara.io::copy-for-decoder 'stopped))
+    (is equal '() (entries-in cache))))
+
 (define-test (sandbox refused-disk-copy-forgotten)
   ;; a copy on the drive refused as changed while it was copied is closed and forgotten, as every copy closed is
   (with-copies-on-the-drive (cache path text)
@@ -1633,3 +1653,19 @@ but its standard input and outputs, and put back what was open there after."
     (is = 200 (tuatara.io:total-memory-for 200)))
   (let ((tuatara-user:*sandbox-total-memory* nil))
     (false (tuatara.io:total-memory-for 200))))
+
+(define-test (sandbox ending-said-in-words)
+  ;; one second is a second, and the reason is the first line that says something
+  (is equal "It was stopped after 1 second" (tuatara.command:sandbox-outcome-words :timeout "" :label "It" :seconds 1))
+  (is equal "It was stopped after 2 seconds" (tuatara.command:sandbox-outcome-words :timeout "" :label "It" :seconds 2))
+  (dolist (said (list (format nil "~%  ~%error: no such page~%more~%") (format nil "error: no such page ~c~%" #\Return)
+                      "error: no such page"))
+    (is equal "It failed: error: no such page" (tuatara.command:sandbox-outcome-words :failed said :label "It")))
+  (dolist (said (list nil "" (format nil " ~%~%")))
+    (is equal "It failed" (tuatara.command:sandbox-outcome-words :failed said :label "It"))))
+
+(define-test (sandbox exit-code-told)
+  ;; how a program ended is told with its exit code, among those it ends well with or not
+  (is = 3 (nth-value 3 (tuatara.io:sandbox-run "sh" '("-c" "exit 3") :ended-well '(0 3))))
+  (is = 4 (nth-value 3 (tuatara.io:sandbox-run "sh" '("-c" "exit 4"))))
+  (is = 0 (nth-value 3 (tuatara.io:sandbox-run "true" '()))))

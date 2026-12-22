@@ -28,11 +28,11 @@ modification counters, versions and undo.")
            #:buffer-splice #:buffer-splice-spans #:buffer-slice #:buffer-lent-p #:*large-edit-octets*
            #:buffer-scan-line #:*line-scan-limit*
            #:buffer-goto-line #:buffer-column #:buffer-column-position #:follow-edits #:stop-following-edits
-           #:buffer-read-only-p #:check-not-read-only #:hex-view-p
+           #:buffer-read-only-p #:check-not-read-only #:check-within-narrowing #:hex-view-p
            #:buffer-local #:with-read-only-lifted #:buffer-mapping #:buffer-saved-number #:buffer-content-number
            #:buffer-mark-saved
            #:unique-buffer-name
-           #:buffer-line-ending #:buffer-crlf-p #:buffer-newline #:+crlf+ #:whole-line-ends #:unjoined-line-ends #:lf-newlines
-           #:crlf-newlines #:cr-newlines #:text-for-buffer #:detect-line-ending
+           #:buffer-line-ending #:buffer-crlf-p #:buffer-newline #:+crlf+ #:whole-line-ends #:unjoined-line-ends
+           #:lf-newlines #:crlf-newlines #:cr-newlines #:text-for-buffer #:detect-line-ending
            #:*find-file-functions* #:*kill-buffer-functions* #:*before-edit-functions* #:run-before-edit
            #:*whole-text-swapped*))

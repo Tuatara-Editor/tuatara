@@ -152,7 +152,7 @@ a pattern that would name itself through those saved.
   (multiple-value-bind (pattern regex) (read-pattern "save as a named pattern")
     (if (zerop (length pattern))
         (message "No pattern: nothing saved")
-        (let ((name (read-string "Save it as [[:NAME:]], NAME: " :trim t)))
+        (let ((name (read-string "Save it as [[:NAME:]], NAME: " :trim t)) (cycle :none))
           (cond ((not (valid-pattern-name-p name))
                  (message "A pattern's name is small letters, then digits too: nothing saved"))
                 ((init-named-pattern-p name)
@@ -162,9 +162,8 @@ a pattern that would name itself through those saved.
                 ((and (tuatara.syntax:named-pattern-p name)
                       (not (y-or-n-p* (format nil "[[:~a:]] is saved already: replace it?" name))))
                  (message "Nothing saved"))
-                ((and regex (listp (saved-pattern-cycle name pattern)))
-                 (message "[[:~a:]] would name itself~@[ through ~{[[:~a:]]~^ and ~}~]: nothing saved"
-                          name (saved-pattern-cycle name pattern)))
+                ((listp (setf cycle (if regex (saved-pattern-cycle name pattern) :none)))
+                 (message "[[:~a:]] would name itself~@[ through ~{[[:~a:]]~^ and ~}~]: nothing saved" name cycle))
                 (t (let ((saved (list name (if regex :regex :literal) pattern
                                       (tuatara.text:one-line
                                        (read-string (format nil "What [[:~a:]] finds, in words: " name))))))

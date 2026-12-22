@@ -250,10 +250,10 @@ the program loads them again when it next needs them."
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun c-type (type)
     "The alien type DEFINE-C-FUNCTION takes TYPE for: :pointer, :int, :uint,
-:short, :uint8, :uint16, :uint32, :uint64, :long, :ulong, :size, :double, :float, :void, :boolean (a
-truth value as an int, GLib's gboolean), :bool (a truth value of one octet,
-C's bool) and :string (text, in UTF-8); any other TYPE is taken as an alien
-type itself."
+:short, :uint8, :uint16, :uint32, :uint64, :long, :ulong, :size, :double,
+:float, :void, :boolean (a truth value as an int, GLib's gboolean), :bool (a
+truth value of one octet, C's bool) and :string (text, in UTF-8); any other
+TYPE is taken as an alien type itself."
     (case type
       (:pointer 'sb-sys:system-area-pointer)
       (:int 'sb-alien:int)
@@ -274,16 +274,16 @@ type itself."
       (t type))))
 
 (defmacro define-c-function ((c-name name) result &body arguments)
-  "Define NAME, a function calling the C function C-NAME, which returns
-RESULT: ARGUMENTS, after an optional docstring, are each (ARGUMENT TYPE), the
-types C-TYPE knows. NAME declared inline (DECLAIM INLINE) before it is
-defined, a call of it costs what the bare call does and makes no garbage, as
-the system calls the editor makes on every key need. The library holding C-NAME is not loaded by
-NAME: its callers load it first (FOREIGN-LIBRARY-P, as LOAD-GTK-LIBRARIES and
-LOAD-NCURSES do). A :string argument may be any string, given as
-WITH-C-STRING gives it; a :string result is read as SAP-STRING reads it, NIL
-for a null pointer. Those two are TUATARA.IO's, which reads and writes text:
-a function taking or giving a :string is defined once it is loaded."
+  "Define NAME, a function calling the C function C-NAME, which returns RESULT:
+ARGUMENTS, after an optional docstring, are each (ARGUMENT TYPE), the types
+C-TYPE knows. NAME declared inline (DECLAIM INLINE) before it is defined, a
+call of it costs what the bare call does and makes no garbage, as the system
+calls the editor makes on every key need. The library holding C-NAME is not
+loaded by NAME: its callers load it first (FOREIGN-LIBRARY-P, as
+LOAD-GTK-LIBRARIES and LOAD-NCURSES do). A :string argument may be any string,
+given as WITH-C-STRING gives it; a :string result is read as SAP-STRING reads
+it, NIL for a null pointer. Those two are TUATARA.IO's, which reads and writes
+text: a function taking or giving a :string is defined once it is loaded."
   (let* ((names (mapcar #'first (remove-if #'stringp arguments)))
          (documentation (list (if (stringp (first arguments))
                                   (pop arguments)

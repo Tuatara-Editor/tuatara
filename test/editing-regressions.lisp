@@ -295,7 +295,7 @@ work done once instead of again on each call.")
   (flet ((garbage (function) (tuatara.bench::least-garbage function :times 100)))
     (true (< (garbage (lambda () (cl-ppcre:scan tuatara.defaults::*laid-out-node-scanner* "paragraph"))) 20000))
     (true (< (garbage (lambda () (tuatara.defaults::markdown-link-at "See [a](b.md) here" 6))) 100000))
-    (true (< (garbage (lambda () (cl-ppcre:scan tuatara.defaults::*item-head-re* "  - [ ] "))) 100000))))
+    (true (< (garbage (lambda () (cl-ppcre:scan tuatara.defaults::*item-mark-scanner* "  - "))) 100000))))
 
 (define-test (editing-regressions terminal-colours-kept)
   ;; the sixteen colours of a terminal are worked out once until the faces change
@@ -403,6 +403,27 @@ work done once instead of again on each call.")
     (finish (tuatara.defaults::call-with-window-preview
              (lambda (candidate made) (declare (ignore candidate made)) (error "cannot show it"))
              (lambda (preview) (funcall preview "x"))))))
+
+(define-test (editing-regressions previewed-files-not-all-kept-open)
+  ;; moving down a list of files keeps open only the one shown
+  (with-test-directory (dir)
+    (with-editor-session (editor)
+      (let ((opened '()) (shown '()))
+        (tuatara.defaults::call-with-window-preview
+         (lambda (path made)
+           (tuatara.defaults::preview-file-buffer path (lambda (b) (push b opened) (funcall made b))))
+         (lambda (preview)
+           (dotimes (i 4)
+             (let ((path (namestring (merge-pathnames (format nil "~d.txt" i) dir))))
+               (put-file path (format nil "file ~d~%" i))
+               (funcall preview path)
+               (push (tuatara.buffer:buffer-string
+                      (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
+                     shown)
+               (is = 1 (count-if #'tuatara.defaults::live-buffer-p opened))))))
+        (is equal (loop for i from 3 downto 0 collect (format nil "file ~d~%" i)) shown)
+        (is = 4 (length opened))
+        (is = 0 (count-if #'tuatara.defaults::live-buffer-p opened))))))
 
 (define-test (editing-regressions full-name-of-commas-alone)
   ;; an account made without a full name (",,," in its entry) gives its login name

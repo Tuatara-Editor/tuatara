@@ -3,7 +3,8 @@
 ;;;;
 ;;;; What bookmarks and registers keep of a place: the file or directory, the octet
 ;;;; in it, the text that followed, and whether the file was opened safely. Made
-;;;; from a buffer, found again in a buffer, gone to by visiting the file.
+;;;; from a buffer, found again in a buffer, gone to by visiting the file. Where
+;;;; point was in each file is places.lisp.
 
 (in-package #:tuatara.defaults)
 

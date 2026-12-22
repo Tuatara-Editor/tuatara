@@ -596,6 +596,137 @@ characters or fewer, else just after the directory."
       (false (search "- Holds :: JavaScript" note) "~a" note)
       (true (search "- Not searched :: 1 object stream, so it may hold more" note) "~a" note))))
 
+(defun pdf-object-stream-text (number objects &key (type "/Type /ObjStm "))
+  "Object NUMBER of a PDF as octets, from its number to its line end: an object stream of OBJECTS, each
+\(NUMBER . BODY), written in hexadecimal digits, its dictionary beginning with TYPE."
+  (let* ((at 0)
+         (header (format nil "~{~a ~}" (loop for (number . body) in objects
+                                             collect number collect at do (incf at (1+ (length body))))))
+         (data (format nil "~(~{~2,'0x~}~)>"
+                       (coerce (octets-of header (format nil "~{~a ~}" (mapcar #'cdr objects))) 'list))))
+    (octets-of (format nil "~d 0 obj~%<< ~a/N ~d /First ~d /Filter /ASCIIHexDecode /Length ~d >>~%stream~%"
+                       number type (length objects) (length header) (length data))
+               data (format nil "~%endstream~%endobj~%"))))
+
+(define-test (metadata pdf-names-in-every-object-stream)
+  ;; a name in an object stream past the most objects looked for is found as one in the first is, and so is one
+  ;; in an object stream that leaves its /Type out, or in an older one of a number written again
+  (flet ((holding (at &rest keys)
+           (apply #'octets-of "%PDF-1.7" 10
+                  (loop for k from 1 to 260
+                        collect (apply #'pdf-object-stream-text k
+                                       (list (cons (+ 1000 k) (if (= k at) "<< /S /JavaScript >>" "<< /S /GoTo >>")))
+                                       keys))))
+         (names (octets)
+           (tuatara.defaults::with-pdf-objects-found
+             (multiple-value-list (tuatara.defaults::pdf-names-found octets '("/JavaScript" "/Launch"))))))
+    (dolist (at '(5 201 250))
+      (is equal '(("/JavaScript") nil) (names (holding at)) "in stream ~d" at))
+    (is equal '(nil nil) (names (holding 0)))
+    (is equal '(("/JavaScript") nil) (names (holding 7 :type ""))))
+  (is equal '(("/JavaScript") nil)
+      (tuatara.defaults::with-pdf-objects-found
+        (multiple-value-list
+         (tuatara.defaults::pdf-names-found
+          (octets-of "%PDF-1.7" 10 (pdf-object-stream-text 4 '((9 . "<< /S /JavaScript >>")))
+                     (pdf-object-stream-text 4 '((9 . "<< /S /GoTo >>"))))
+          '("/JavaScript"))))))
+
+(defun pdf-with-packed-entries (rows)
+  "A PDF of nothing but a cross-reference stream, its object 9, whose entries from object 10 on are ROWS,
+each the number of the object stream the object is said to be packed in; its catalog is object 10."
+  (octets-of "%PDF-1.5" 10
+             (format nil "9 0 obj~%<< /Type /XRef /W [1 3 1] /Index [10 ~d] /Size ~d /Root 10 0 R /Info 10 0 R ~
+                          /Length ~d >>~%stream~%"
+                     (length rows) (+ 10 (length rows)) (* 5 (length rows)))
+             (apply #'concatenate 'vector
+                    (loop for row in rows
+                          collect (list 2 (ldb (byte 8 16) row) (ldb (byte 8 8) row) (ldb (byte 8 0) row) 0)))
+             (format nil "~%endstream~%endobj~%startxref~%9~%%%EOF~%")))
+
+(define-test (metadata pdf-object-streams-packed-in-each-other)
+  ;; an object stream said to be packed in itself, two in each other, or each of thousands in the next: none is
+  ;; found, and the stack is not used up
+  (dolist (rows (list '(10) '(11 10) (loop for k from 11 to 30000 collect k)))
+    (let ((octets (pdf-with-packed-entries rows)))
+      (flet ((none (function)
+               (false (handler-case (funcall function) (storage-condition () :stack-used-up))
+                      "~d entries" (length rows))))
+        (none (lambda () (tuatara.defaults::pdf-find-object octets 10 0)))
+        (none (lambda () (tuatara.defaults::pdf-page-boxes octets)))
+        (none (lambda () (tuatara.defaults::with-pdf-objects-found
+                           (tuatara.defaults::pdf-find-object octets 10 0))))))))
+
+(defun pdf-objects-parsed (function)
+  "How many values PDF-OBJECT-AT reads while FUNCTION is called, no more than a million: it is then ended."
+  (let ((count 0))
+    (sb-int:encapsulate 'tuatara:pdf-object-at 'count
+                        (lambda (read &rest arguments)
+                          (when (> (incf count) 1000000) (throw 'read-enough count))
+                          (apply read arguments)))
+    (unwind-protect (progn (catch 'read-enough (funcall function)) count)
+      (sb-int:unencapsulate 'tuatara:pdf-object-at 'count))))
+
+(define-test (metadata pdf-page-tree-of-itself-read-once)
+  ;; a page node that is its own kid many times over, beside a long array, packed in an object stream: each object
+  ;; is read once, and a job reading it is stopped when asked
+  (let ((octets (octets-of
+                 "%PDF-1.7" 10
+                 (pdf-object-stream-text
+                  3 (list '(1 . "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 2 0 R >> >>")
+                          (cons 2 (format nil "<< /Kids [~v@{~a~:*~}~*] /A [~v@{~a~:*~}] >>" 100 "2 0 R " 100 "0 "))))
+                 ;; the table stands after the header and the object stream, its offsets its own
+                 (format nil "xref~%0 1~%0000000000 65535 f ~%trailer << /Root 1 0 R >>~%startxref~%"))))
+    (let ((whole (octets-of octets
+                            (princ-to-string (search (octets-of "xref") octets)) 10 "%%EOF" 10)))
+      (true (< (pdf-objects-parsed (lambda () (tuatara:pdf-eof-lines whole))) 20000)))))
+
+(define-test (metadata pdf-sections-named-often-read-once)
+  ;; a stream of many startxrefs, all naming one large object, and of many tables naming it: read once each
+  (flet ((parsed (times)
+           (let* ((large (format nil "1 0 obj~%[~v@{~a~:*~}]~%endobj~%" 900 "0 "))
+                  (at (+ 9 (length (format nil "2 0 obj~%<< /Length ~6,'0d >>~%stream~%" 0))))
+                  (data (with-output-to-string (out)
+                          (write-string large out)
+                          (format out "%%EOF~%")
+                          (loop repeat times do (format out "startxref~%~d~%" at))
+                          (loop repeat times
+                                do (format out "xref~%1 1~%~10,'0d 00000 n ~%1 1~%~:*~10,'0d 00000 n ~%" at))))
+                  (octets (octets-of "%PDF-1.7" 10
+                                     (format nil "2 0 obj~%<< /Length ~6,'0d >>~%stream~%~a~%endstream~%endobj~%"
+                                             (length data) data)
+                                     "%%EOF" 10)))
+             (pdf-objects-parsed (lambda () (tuatara:pdf-eof-lines octets))))))
+    (true (< (parsed 400) (* 2 (parsed 100))) "~d and ~d" (parsed 400) (parsed 100))))
+
+(define-test (metadata pdf-null-is-no-value)
+  ;; a key whose value is null is as if it was not written: the stream is in the file itself, with no filter
+  (is equalp (list (octets-of "hello") nil)
+      (multiple-value-list
+       (tuatara:pdf-stream-octets (tuatara:pdf-object-at (octets-of "<< /F null /Filter null >>") 0)
+                                  (octets-of "hello"))))
+  (is equal '(nil "its data is kept in another file, which is not read")
+      (multiple-value-list
+       (tuatara:pdf-stream-octets (tuatara:pdf-object-at (octets-of "<< /F (far) >>") 0) (octets-of "hello")))))
+
+(define-test (metadata pdf-predictors-undone-whole)
+  ;; TIFF's predictor for samples of every size, and the part there is of a last row cut short
+  (flet ((undone (predictor bits columns colours &rest octets)
+           (coerce (tuatara.defaults::pdf-predicted
+                    (apply #'octets-of octets)
+                    `(("/Predictor" . ,predictor) ("/Columns" . ,columns) ("/Colors" . ,colours)
+                      ("/BitsPerComponent" . ,bits)))
+                   'list)))
+    (is equal '(1 2 3 5 6) (undone 2 8 3 1 1 1 1 5 1))
+    (is equal '(1 0 2 0 3 0) (undone 2 16 3 1 1 0 1 0 1 0))
+    (is equal '(0 255 1 1) (undone 2 16 2 1 0 255 0 2))
+    (is equal '(1 0 2 0 2 0 4 0) (undone 2 16 2 2 1 0 2 0 1 0 2 0))
+    (is equal '(#x12 #x30) (undone 2 4 3 1 #x11 #x10))
+    (is equal '(#b01101100) (undone 2 2 4 1 #b01010101))
+    (is equal '(#b10101010) (undone 2 1 8 1 #b11111111))
+    (is equal '(1 2 3 5 7) (undone 12 8 3 1 0 1 2 3 2 4 5))
+    (is equal '(1 2 3) (undone 12 8 3 1 0 1 2 3 2))))
+
 (define-test (metadata pdf-escaped-names-past-many)
   ;; thousands of names written with escapes first cannot hide one that stands for /JavaScript
   (let ((octets (apply #'octets-of "%PDF-1.7" 10 "1 0 obj << "
@@ -1430,6 +1561,20 @@ OPERANDS FROM END), and how many it counted, as two values."
       (sb-int:unencapsulate 'tuatara.defaults::id3-text 'longest))
     (true (< longest 5000))))
 
+(define-test (metadata pdf-info-read-once-for-its-fields)
+  ;; the fields asked for one after another of the same program's text are read from it once
+  (let ((info (format nil "Title:          Kea~%Pages:          2~%Encrypted:      no~%Page size:      612 x 792 pts"))
+        (reads 0))
+    (sb-int:encapsulate 'tuatara.defaults::info-fields 'counted
+                        (lambda (old text) (incf reads) (funcall old text)))
+    (unwind-protect
+         (progn (is equal "2" (tuatara.defaults::info-field info "Pages"))
+                (is equal "no" (tuatara.defaults::info-field info "Encrypted"))
+                (is equal "612 x 792 pts" (tuatara.defaults::info-field info "Page size"))
+                (false (tuatara.defaults::info-field info "JavaScript")))
+      (sb-int:unencapsulate 'tuatara.defaults::info-fields 'counted))
+    (is = 1 reads)))
+
 (define-test (metadata pdf-info-fields-kept-to-their-lines)
   ;; a line break in a PDF's title is written out in the title's line, never a line of its own that could pass
   ;; for another field
@@ -1706,6 +1851,52 @@ OPERANDS FROM END), and how many it counted, as two values."
                     (true (tuatara.defaults::inner-picture-image fd :heif (fourth pictures) 64 64))
                     (false (tuatara.defaults::inner-picture-source (second pictures)))))))))))
 
+(define-test (metadata heif-thumbnail-after-many-tiles)
+  ;; the tiles of a picture made of tiles count for nothing against the most listed: a thumbnail after 300 of
+  ;; them is still listed
+  (with-test-directory (dir)
+    (let* ((tiles 300)
+           (thumb (+ tiles 2))
+           (octets (octets-of
+                    (box "ftyp" "heic" (be-octets 0 4) "mif1heic")
+                    (box "meta" 0 0 0 0
+                         (box "pitm" 0 0 0 0 (be-octets 1 2))
+                         (apply #'box "iinf" 0 0 0 0 (be-octets thumb 2)
+                                (box "infe" 2 0 0 0 (be-octets 1 2) (be-octets 0 2) "grid" 0)
+                                (loop for id from 2 to thumb
+                                      collect (box "infe" 2 0 0 0 (be-octets id 2) (be-octets 0 2) "hvc1" 0)))
+                         (box "iref" 0 0 0 0
+                              (apply #'box "dimg" (be-octets 1 2) (be-octets tiles 2)
+                                     (loop for id from 2 to (1+ tiles) collect (be-octets id 2)))
+                              (box "thmb" (be-octets thumb 2) (be-octets 1 2) (be-octets 1 2))))))
+           (file (write-test-octets-file (merge-pathnames "tiled.heic" dir) octets)))
+      (tuatara.io:call-with-file
+       file (lambda (fd native size)
+              (let ((pictures (tuatara.defaults::inner-pictures
+                               fd (tuatara.io:read-fd-start fd native size 4096) :heif :size size)))
+                (is = 2 (length pictures))
+                (true (search "a thumbnail" (tuatara.defaults::inner-picture-label (second pictures))))))))))
+
+(define-test (metadata heif-pictures-left-out-said)
+  ;; past the most pictures listed, a HEIF's others are counted and said to be left out
+  (with-test-directory (dir)
+    (let* ((others 300)
+           (octets (octets-of
+                    (box "ftyp" "heic" (be-octets 0 4) "mif1heic")
+                    (box "meta" 0 0 0 0
+                         (box "pitm" 0 0 0 0 (be-octets 1 2))
+                         (apply #'box "iinf" 0 0 0 0 (be-octets (1+ others) 2)
+                                (loop for id from 1 to (1+ others)
+                                      collect (box "infe" 2 0 0 0 (be-octets id 2) (be-octets 0 2) "hvc1" 0))))))
+           (file (write-test-octets-file (merge-pathnames "many.heic" dir) octets)))
+      (tuatara.io:call-with-file
+       file (lambda (fd native size)
+              (multiple-value-bind (pictures failure left)
+                  (tuatara.defaults::inner-pictures fd (tuatara.io:read-fd-start fd native size 4096) :heif :size size)
+                (false failure)
+                (is = tuatara.defaults::*inner-pictures-most* (length pictures))
+                (is equal "45 more not listed" left)))))))
+
 (define-test (metadata heif-short-item-info-passed-over)
   ;; an infe box too short for its id and kind is passed over: the items after it are still read, their kind and
   ;; name from their own box
@@ -1916,3 +2107,33 @@ OPERANDS FROM END), and how many it counted, as two values."
         (note-has note "- Picture 1 :: the picture itself, the animation's first frame, 32 × 24")
         (true (cl-ppcre:scan "- Picture 2 :: frame 2 of 3, 32 × 24; at 0, 0 on the picture; shown 0.20 s;.*differs from the part of the picture shown under it in 100% of it" note) "~a" note)
         (true (cl-ppcre:scan "- Picture 3 :: frame 3 of 3, 16 × 12; at 8, 6 on the picture;.*looks the same as the part of the picture shown under it" note) "~a" note)))))
+
+(define-test (metadata tiff-layers-held-to-the-most)
+  ;; the Photoshop layers of a TIFF's directories count against the most pictures listed, with the directories;
+  ;; those past it are said to be left out, the layers of directories past it never read
+  (with-test-directory (dir)
+    (let* ((read 0)
+           (octets (make-array 600 :element-type '(unsigned-byte 8) :initial-element 0))
+           (file (progn (replace octets (octets-of "II" 42 0 (le-octets 8 4)))
+                        (loop for (at next) in '((8 100) (100 200) (200 0))
+                              do (replace octets (octets-of (le-octets 1 2) (le-octets 37724 2) (le-octets 7 2)
+                                                            (le-octets 8 4) (le-octets 500 4) (le-octets next 4))
+                                          :start1 at))
+                        (write-test-octets-file (merge-pathnames "layers.tif" dir) octets))))
+      (sb-int:encapsulate 'tuatara.defaults::photoshop-layers 'many
+                          (lambda (old &rest r) (declare (ignore old r)) (incf read) '(t)))
+      (sb-int:encapsulate 'tuatara.defaults::photoshop-layer-pictures 'many
+                          (lambda (old layers base frame) (declare (ignore old layers base))
+                            (values (make-list 300 :initial-element :layer) (+ frame 300))))
+      (unwind-protect
+           (tuatara.io:call-with-file
+            file (lambda (fd native size)
+                   (multiple-value-bind (pictures failure left)
+                       (tuatara.defaults::inner-pictures fd (tuatara.io:read-fd-start fd native size 4096) :tiff
+                                                         :size size)
+                     (false failure)
+                     (is = tuatara.defaults::*inner-pictures-most* (length pictures))
+                     (is equal "at least 47 more not listed" left)
+                     (is = 1 read))))
+        (sb-int:unencapsulate 'tuatara.defaults::photoshop-layers 'many)
+        (sb-int:unencapsulate 'tuatara.defaults::photoshop-layer-pictures 'many)))))

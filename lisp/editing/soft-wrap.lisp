@@ -97,6 +97,43 @@ windows not selected."
                                  (+ (tuatara.display:row-end row) (if (tuatara.display:row-last-p row) 1 0))
                                  :soft-wrap-row))))))
 
+;;; Where the rows a line wraps into begin
+
+(defun hanging-columns (head &key cells)
+  "The columns in where the text of the line beginning HEAD starts, once its
+indentation, its list mark (*ITEM-MARK*) and its checkbox are passed: where
+the rows the line wraps into (\\[soft-wrap-mode]) line up. With CELLS, an
+indented line with no bullet that has a second cell, set apart from the first
+by two spaces or more, hangs under that cell, as a table's rows do. At most
+30, so that a narrow window keeps room for its text."
+  (let* ((end (nth-value 1 (cl-ppcre:scan *item-head-scanner* head)))
+         (indent (indentation-end head))
+         (second-cell (and cells (plusp indent) (= end indent)
+                           (let ((gap (search "  " head :start2 indent)))
+                             (and gap (position #\Space head :start gap :test #'char/=))))))
+    (min 30 (tuatara.display:string-columns head :end (or second-cell end)))))
+
+(defun hanging-prefix (buffer line-start continuation)
+  "What a buffer shows before the rows a long line wraps into
+\(\\[soft-wrap-mode]), its :line-prefix-function: as many spaces as its HANGING
+setting says, a number, more by as far as a row of a section held in others is
+set in (ROW-INDENT), or for :CELLS where the text of the line beginning at
+LINE-START starts (HANGING-COLUMNS); nothing before a line's first row
+\(CONTINUATION false). The rows then continue under their own text."
+  (when continuation
+    (let* ((hang (tuatara.buffer:buffer-local buffer 'hanging))
+           (columns (cond ((integerp hang) (min 30 (+ hang (row-indent buffer line-start))))
+                          (hang (hanging-columns (buffer-line-head buffer line-start 128) :cells t))
+                          (t 0))))
+      (and (plusp columns) (spaces columns)))))
+
+(defun set-hanging (buffer hang)
+  "Make the rows a long line of BUFFER wraps into continue under their own
+text: HANG, a number, is how many columns in they start, :CELLS has each line's
+own indentation, bullet or second cell say (HANGING-PREFIX); NIL stops it."
+  (setf (tuatara.buffer:buffer-local buffer 'hanging) hang
+        (tuatara.buffer:buffer-local buffer :line-prefix-function) (and hang 'hanging-prefix)))
+
 (defun install-soft-wrap ()
   "Mark the rows that go on in the gutter of the buffers whose lines wrap, and
 paint the row point is on."

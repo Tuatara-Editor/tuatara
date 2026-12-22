@@ -579,7 +579,7 @@ macros besides."
       ;; a note's id made markup: written as a label, no reference forged
       (false (search "[fn:2]" (read-body "<w:p><w:r><w:footnoteReference w:id=\"1]x[fn:2\"/></w:r></w:p>")))
       ;; the parts together held to a budget
-      (let ((tuatara.defaults::*docx-largest-unpacked* 100))
+      (let ((tuatara.defaults::*office-largest-unpacked* 100))
         (fail (read-body (format nil "<w:p><w:r><w:t>~a</w:t></w:r></w:p>" (make-string 200 :initial-element #\a)))))
       (let ((tuatara.defaults::*xml-most-elements* 10))
         (fail (read-body (format nil "~{~a~}" (make-list 20 :initial-element "<w:p/>")))))
@@ -878,12 +878,12 @@ macros besides."
   (let* ((document (format nil "<w:document ~a><w:body><w:p><w:r><w:t>Kea</w:t></w:r></w:p></w:body></w:document>"
                            *docx-report-w*))
          (octets (tuatara.defaults::zip-octets `(("word/document.xml" . ,document))))
-         (tuatara.defaults::*docx-reading* (tuatara.defaults::docx-reading-of "kea.docx" octets))
-         (tuatara.defaults::*docx-largest-unpacked* (+ (length document) 10)))
+         (tuatara.defaults::*office-reading* (tuatara.defaults::docx-reading-of "kea.docx" octets))
+         (tuatara.defaults::*office-largest-unpacked* (+ (length document) 10)))
     (dotimes (i 3)
-      (true (tuatara.defaults::docx-reading-text "word/document.xml"))
-      (true (tuatara.defaults::docx-reading-octets-of "word/document.xml")))
-    (true (tuatara.defaults::docx-reading-part "word/document.xml"))))
+      (true (tuatara.defaults::office-reading-text "word/document.xml"))
+      (true (tuatara.defaults::office-reading-octets-of "word/document.xml")))
+    (true (tuatara.defaults::office-reading-part "word/document.xml"))))
 
 (define-test (docx-view picture-in-text-and-header)
   ;; a picture shown in the text and in a header has its relation in each part's own relations

@@ -194,9 +194,9 @@ goes on. More."))
     (true (tuatara.frontend.fake:fake-frame-showing f "col 1 id "))
     (false (tuatara.frontend.fake:fake-frame-showing f (format nil "col 1 ~aid" (code-char #xfeff)))))
   ;; the header's names: quotes taken off, a doubled quote one, the byte-order mark no part of the first;
-  ;; a quote opens a field only where it begins, the spaces after it left out
+  ;; a quote opens a field only where it begins; a space after its closing quote makes the field one as written
   (let ((b (tuatara.buffer:make-buffer "*csv-header*" :text (format nil "~aid,\"a, \"\"b\"\"\" ,c~c~%1,2,3~%" (code-char #xfeff) #\Return))))
-    (unwind-protect (is equal '("id" "a, \"b\"" "c") (tuatara.defaults::csv-header-names b))
+    (unwind-protect (is equal '("id" "\"a, \"\"b\"\"\" " "c") (tuatara.defaults::csv-header-names b))
       (tuatara.buffer:kill-buffer b)))
   ;; columns past the eighth cycle back to the first face
   (let ((f (csv-spans "" (format nil "~{~a~^,~}~%" (loop for i below 10 collect i)))))

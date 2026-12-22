@@ -1383,7 +1383,7 @@ begins."
                (is equal '(:png 20 10) (multiple-value-list (tuatara.defaults::inline-picture-size held two)))
                ;; the buffer changed: asked again there
                (tuatara.buffer:buffer-insert one 0 "x")
-               (false (tuatara.defaults::picture-size-stopped-p one next)))
+               (false (tuatara.defaults::stopped-for-p one :picture-sizes-stopped next)))
           (take-in-picture-size-jobs)
           (tuatara.buffer:kill-buffer one)
           (tuatara.buffer:kill-buffer two))))))
@@ -1433,4 +1433,90 @@ begins."
     (unwind-protect (finish (tuatara.defaults::inline-pictures-in-rows window #()))
       (sb-int:unencapsulate 'tuatara.defaults::inline-pictures-p 'on)
       (sb-int:unencapsulate 'tuatara.display:window-float-in-force 'on)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (inline-pictures formula-failed-not-begun-again)
+  ;; a formula whose drawing fails is not begun again at the next frame, while the note is unchanged
+  (let ((calls 0))
+    ;; failing at most a few times, so that a session that begins it again at every frame still ends
+    (sb-int:encapsulate 'tuatara.export::draw-formula-keys 'failing
+                        (lambda (old job)
+                          (declare (ignore old))
+                          (if (< (incf calls) 5)
+                              (error "No room left on the disk")
+                              (mapcar (constantly nil) (tuatara.export::formula-job-keys job)))))
+    (unwind-protect
+         (with-plain-org
+           (with-test-directory (dir)
+             (picture-session dir (format nil "Above~%Then $x^2$ here.~%After~%") "C-x T p"
+                              :more (let ((until nil))
+                                      (session-awaited (lambda (f)
+                                                         (declare (ignore f))
+                                                         (unless until
+                                                           (setf until (+ (get-internal-real-time)
+                                                                          internal-time-units-per-second)))
+                                                         (> (get-internal-real-time) until))))
+                              :cell-pixels '(10 20))))
+      (sb-int:unencapsulate 'tuatara.export::draw-formula-keys 'failing))
+    (is = 1 calls)))
+
+(define-test (inline-pictures formulas-not-tried-alone-when-nothing-draws)
+  ;; when not even the standard preamble draws a formula, the formulas are not tried one by one
+  (let ((runs 0)
+        (tuatara.export::*formula-preambles-tried* (make-hash-table :test 'equal))
+        (tuatara.export::*formulas-undrawable* nil))
+    (flet ((stub (name function) (sb-int:encapsulate name 'stub function)))
+      (stub 'tuatara.export::latex-engines-found (lambda (f) (declare (ignore f)) '(("xelatex" . "/nowhere/xelatex"))))
+      (stub 'tuatara.io:sandbox-status (lambda (f &rest a) (declare (ignore f a)) :ready))
+      (stub 'tuatara.defaults::find-pdf-decoder (lambda (f &rest a) (declare (ignore f a)) '(:info ("pdfinfo"))))
+      (stub 'tuatara.export::formula-pages (lambda (f &rest a) (declare (ignore f a)) (incf runs) nil)))
+    (unwind-protect
+         (is equal '(nil nil nil nil)
+             (tuatara.export::draw-formulas (tuatara.export::make-formula-job nil '())
+                                            tuatara.export::*formula-preamble* '("$a$" "$b$" "$c$" "$d$") 20))
+      (dolist (name '(tuatara.export::latex-engines-found tuatara.io:sandbox-status tuatara.defaults::find-pdf-decoder
+                      tuatara.export::formula-pages))
+        (sb-int:unencapsulate name 'stub)))
+    (is = 1 runs)
+    (true tuatara.export::*formulas-undrawable*)))
+
+(define-test (inline-pictures preamble-test-out-of-time-leaves-formulas-for-now)
+  ;; a test of the preamble that ran out of time does not stop all formulas for a while: those asked are left
+  ;; until the text changes
+  (let ((tuatara.export::*formula-preambles-tried* (make-hash-table :test 'equal))
+        (tuatara.export::*formulas-undrawable* nil)
+        (job (tuatara.export::make-formula-job nil '())))
+    (flet ((stub (name function) (sb-int:encapsulate name 'stub function)))
+      (stub 'tuatara.export::latex-engines-found (lambda (f) (declare (ignore f)) '(("xelatex" . "/nowhere/xelatex"))))
+      (stub 'tuatara.io:sandbox-status (lambda (f &rest a) (declare (ignore f a)) :ready))
+      (stub 'tuatara.defaults::find-pdf-decoder (lambda (f &rest a) (declare (ignore f a)) '(:info ("pdfinfo"))))
+      (stub 'tuatara.export::formula-pages (lambda (f &rest a) (declare (ignore f a)) (values nil t))))
+    (unwind-protect
+         (is equal '(nil nil)
+             (tuatara.export::draw-formulas job tuatara.export::*formula-preamble* '("$a$" "$b$") 20))
+      (dolist (name '(tuatara.export::latex-engines-found tuatara.io:sandbox-status tuatara.defaults::find-pdf-decoder
+                      tuatara.export::formula-pages))
+        (sb-int:unencapsulate name 'stub)))
+    (false tuatara.export::*formulas-undrawable*)
+    (true (tuatara.export::formula-job-unsettled job))))
+
+(define-test (inline-pictures unsettled-formulas-tried-once-more)
+  ;; formulas left unsettled wait a while, not for the text to change, then are tried once more; unsettled
+  ;; again, they wait for the text and that is said
+  (let ((buffer (tuatara.buffer:make-buffer "viewed-only.org" :text "$x$"))
+        (tuatara.export::*formula-retry-due* nil)
+        (key '("pre" "$x$" t 20 nil)))
+    (unwind-protect
+         (let ((tuatara.export::*formula-retry-seconds* 0))
+           (tuatara.export::formulas-unsettled buffer (list key))
+           (true tuatara.export::*formula-retry-due*)
+           (false (tuatara.export::formula-retry-tick nil))
+           (false (tuatara.defaults::stopped-for-p buffer :formulas-unsettled key))
+           (false (tuatara.defaults::stopped-for-p buffer :drawings-stopped key))
+           (multiple-value-bind (f editor) (run-keys "" :text "")
+             (declare (ignore f))
+             (let ((tuatara.command:*editor* editor))
+               (tuatara.export::formulas-unsettled buffer (list key))
+               (true (tuatara.defaults::stopped-for-p buffer :drawings-stopped key))
+               (true (search "took too long twice" (or (tuatara.command:editor-message editor) ""))))))
       (tuatara.buffer:kill-buffer buffer))))

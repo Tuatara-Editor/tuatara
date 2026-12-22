@@ -98,7 +98,8 @@ git makes all the same."
                    ((and (not amend) (null staged)
                          (not (member doing-now '(:merge :cherry-pick :revert)))
                          (notany (lambda (a) (member a '("--all" "--allow-empty") :test #'string=)) arguments))
-                    (message "Nothing staged: s stages a file, -a in the commit menu commits every change"))
+                    (message "Nothing staged: \\<git-status-mode>\\[git-stage] stages a file, ~
+                              -a in the commit menu commits every change"))
                    (t (git-write-commit top (or last "") staged doing arguments))))))
 
 (define-command git-commit (:cursors :once)
@@ -207,9 +208,8 @@ it and end the editor git started, so that git goes on."
 
 (define-command git-commit-cancel (:cursors :once)
   "Give up this commit's message: nothing is committed; in a note, nothing is
-written. In a message git
-asked the editor for, end the editor git started with an error, so that git
-makes nothing (Aborting commit)."
+written. In a message git asked the editor for, end the editor git started
+with an error, so that git makes nothing (Aborting commit)."
   (if (and (null (git-here)) (git-message-file-p (current-buffer)))
       (git-message-file-done (current-buffer) :give-up t)
       (git-give-up 'git-commit-mode

@@ -137,13 +137,13 @@ as a list STATE-JOURNAL-ADD takes."
 at PATH while holding its lock (CALL-WITH-STATE-LOCK), the file made for you
 alone when it is not there, each line ended there. LINES may instead be a
 function giving them a line at a time, as KEEP-STATE-JOURNAL-LINES takes one.
-They are written a piece of whole lines at a time, so many lines are never
-held whole as text; no session adds a line between the pieces, and a write
-that fails part way is taken back, so that all of LINES or none is there
+They are written a piece of whole lines at a time, so many lines are never held
+whole as text; no session adds a line between the pieces, and a write that fails
+part way is taken back, so that all of LINES or none is there
 \(STATE-JOURNAL-ADD). A line end is put first when the journal's last line has
-none, as a crash while it was written leaves it. True once written; NIL when the lock was not had in WAIT
-seconds. Waits, so it is called in the background. Complexity: O(the lines
-added); only the journal's last octet is read."
+none, as a crash while it was written leaves it. True once written; NIL when the
+lock was not had in WAIT seconds. Waits, so it is called in the background.
+Complexity: O(the lines added); only the journal's last octet is read."
   (tuatara.io:call-with-state-lock path (lambda () (state-journal-add path (state-journal-items lines)) t)
                                    :wait wait))
 
@@ -319,19 +319,19 @@ name, when no job of it runs. Called on the editor's thread."
 (defun keep-state-journal-lines (path lines &key buffer meta on-failure base)
   "Have LINES, strings without their line ends, added to the end of the state
 journal at PATH in the background (STATE-JOURNAL-APPEND), as a job of BUFFER,
-whose P sign the mode line lights meanwhile. LINES may instead be a function
-of one argument, GIVE, called on the job's thread, which calls GIVE with each
-line in turn: the lines are then made as they are written, a piece at a time,
-never all held at once, so that a change of a million lines takes the memory
-of a piece. Such a function reads only what does not change meanwhile, or
-what it was given. Lines asked for while a write to
-the same journal runs, or while it is being forgotten, wait and are written,
-in order, when that ends. META, a function of no arguments called on the
-editor's thread as each write begins, gives an @ line (STATE-JOURNAL-META-LINE)
-put after its lines, or NIL. ON-FAILURE, a function of the words saying why,
-is called on the editor's thread when a write fails, its lock not had in a few
-seconds; the lines of a failed write are not tried again. The latest BUFFER,
-META and ON-FAILURE given hold for every line waiting.
+whose P sign the mode line lights meanwhile. LINES may instead be a function of
+one argument, GIVE, called on the job's thread, which calls GIVE with each line
+in turn: the lines are then made as they are written, a piece at a time, never
+all held at once, so that a change of a million lines takes the memory of a
+piece. Such a function reads only what does not change meanwhile, or what it was
+given. Lines asked for while a write to the same journal runs, or while it is
+being forgotten, wait and are written, in order, when that ends. META, a
+function of no arguments called on the editor's thread as each write begins,
+gives an @ line (STATE-JOURNAL-META-LINE) put after its lines, or NIL.
+ON-FAILURE, a function of the words saying why, is called on the editor's thread
+when a write fails, its lock not had in a few seconds; the lines of a failed
+write are not tried again. The latest BUFFER, META and ON-FAILURE given hold for
+every line waiting.
 
 BASE, a function of no arguments called on the editor's thread as each write
 begins, gives lines put before that write's own, a list or a function giving
@@ -490,20 +490,19 @@ file, so it is called in the background. Complexity: O(the file's size)."
             (values (nreverse fields) (nreverse body) (and (integerp version) version))))))))
 
 (defun copy-out-later (buffer path contents &key type then pieces)
-  "Write what CONTENTS, a function of no arguments run in the background,
-gives (a string or octets) into a new file PATH names, as a job of BUFFER;
-with PIECES, CONTENTS is a function of one argument, PUT, that it calls with
-each piece in turn (a string or octets), each written as it comes, so that a
-large file is never held whole. The file is made under its name, .TYPE put
-after it when TYPE is given and it lacks it, or with (2) and so on where that
-is taken (CALL-WITH-FREE-FILE), never over a file; a write that fails or is
-stopped part way leaves no file. Refused, nothing written, in a place nothing
-may be written in
-\(NEW-FILE-TARGET): a directory set as evidence (*EVIDENCE-DIRECTORIES*),
-judged by where it really is, every link followed. THEN, a function of the
-words saying what was done, is called on the editor's thread; without THEN
-they are said in the echo area. Called on the editor's thread; returns at
-once. Complexity: O(1) on the calling thread, the rest in the background."
+  "Write what CONTENTS, a function of no arguments run in the background, gives
+\(a string or octets) into a new file PATH names, as a job of BUFFER; with
+PIECES, CONTENTS is a function of one argument, PUT, that it calls with each
+piece in turn (a string or octets), each written as it comes, so that a large
+file is never held whole. The file is made under its name, .TYPE put after it
+when TYPE is given and it lacks it, or with (2) and so on where that is taken
+\(CALL-WITH-FREE-FILE), never over a file; a write that fails or is stopped part
+way leaves no file. Refused, nothing written, in a place nothing may be written
+in (NEW-FILE-TARGET): a directory set as evidence (*EVIDENCE-DIRECTORIES*),
+judged by where it really is, every link followed. THEN, a function of the words
+saying what was done, is called on the editor's thread; without THEN they are
+said in the echo area. Called on the editor's thread; returns at once.
+Complexity: O(1) on the calling thread, the rest in the background."
   (work-later buffer "writing a file" (lambda () (copy-out path contents :type type :pieces pieces))
               (or then (lambda (words) (message "~a" words)))))
 

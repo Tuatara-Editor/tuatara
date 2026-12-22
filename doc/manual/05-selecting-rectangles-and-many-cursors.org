@@ -289,7 +289,13 @@ state with a cursor on every row, so that what you type goes on every line. ~P~
 (non-modal: ~C-x r y~) pastes the block back as a block, one row to a line.
 ~m v~ again, or ~C-g~, ends the rectangle without doing anything. Over lines
 that search filters hide, ~y~, ~d~, ~c~ and ~C-x r t~ take the rows shown
-only. The hidden rows are not changed and not kept.
+only. The hidden rows are not changed and not kept. Pasting a block,
+numbering, blanking or wrapping one over hidden lines is refused, however
+large the block is.
+
+A count before the paste pastes each row that many times across. A count that
+would write more than memory or the disk has room for is refused before
+anything is changed.
 
 #+begin_try Try it, with a price list
 1. Press ~C-x C-f~, type =~/prices.txt= and press ~RET~. Press ~i~ and type

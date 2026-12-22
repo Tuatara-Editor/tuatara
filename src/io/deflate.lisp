@@ -112,6 +112,18 @@ that. Signals ZIP-ERROR for lengths that hold more codes than they can."
     (inflate-huffman-table (make-array 30 :initial-element 5))
   "The table of the distance codes of a block packed with the fixed codes.")
 
+(defun stored-block-length (octets at end)
+  "How many octets the block stored as it is holds, of the deflated data
+OCTETS up to END, whose length and check stand at AT, its octets after them.
+Signals ZIP-ERROR when the two differ or the data ends first."
+  (declare (type fixnum at end))
+  (when (> (+ at 4) end) (zip-fail "damaged packed data: a stored block ends too soon"))
+  (let ((length (octets-integer octets at 2)))
+    (unless (= (octets-integer octets (+ at 2) 2) (logxor length #xFFFF))
+      (zip-fail "damaged packed data: a stored block's length and its check differ"))
+    (when (> (+ at 4 length) end) (zip-fail "damaged packed data: a stored block ends too soon"))
+    length))
+
 (defun inflate (octets &key (start 0) (end (length octets)) (limit *zip-largest-entry*) size prefix)
   "The octets the deflated data OCTETS from START below END stand for, at most
 LIMIT of them, SIZE of them when that is known. Signals ZIP-ERROR for data
@@ -186,12 +198,9 @@ to more gives its first LIMIT octets instead."
             ;; the whole octets DECODE read ahead belong to the stored block; the bits short of an octet do not
             (0 (decf at (ash bit-count -3))
                (setf bit-buffer 0 bit-count 0)
-               (when (> (+ at 4) end) (zip-fail "damaged packed data: a stored block ends too soon"))
-               (let ((n (octets-integer octets at 2)))
-                 (unless (= (octets-integer octets (+ at 2) 2) (logxor n #xFFFF))
-                   (zip-fail "damaged packed data: a stored block's length and its check differ"))
+               (let ((n (stored-block-length octets at end)))
+                 (declare (type fixnum n))
                  (incf at 4)
-                 (when (> (+ at n) end) (zip-fail "damaged packed data: a stored block ends too soon"))
                  (loop repeat n do (put (aref octets at)) (incf at))))
             (1 (codes *inflate-fixed-lengths* *inflate-fixed-distances*))
             (2 (let* ((nlen (+ 257 (bits 5))) (ndist (+ 1 (bits 5))) (ncode (+ 4 (bits 4)))
@@ -205,12 +214,9 @@ to more gives its first LIMIT octets instead."
                          do (let ((symbol (decode lencode)))
                               (if (< symbol 16)
                                   (progn (setf (aref all i) symbol) (incf i))
-                                  (let* ((previous (if (= symbol 16)
-                                                       (if (plusp i)
-                                                           (aref all (1- i))
-                                                           (zip-fail "damaged packed data: a repeat with nothing ~
-                                                                      before"))
-                                                       0))
+                                  (let* ((previous (cond ((/= symbol 16) 0)
+                                                         ((plusp i) (aref all (1- i)))
+                                                         (t (zip-fail "damaged packed data: a repeat of nothing"))))
                                          (times (case symbol
                                                   (16 (+ 3 (bits 2)))
                                                   (17 (+ 3 (bits 3)))
@@ -242,14 +248,7 @@ to more gives its first LIMIT octets instead."
 (defun deflate-distance-code (distance)
   "The code from 0 of a match going back DISTANCE octets."
   (declare (type fixnum distance))
-  (let ((low 0) (high 29))
-    (declare (type fixnum low high))
-    (loop while (< low high)
-          do (let ((middle (ceiling (+ low high) 2)))
-               (if (<= (the fixnum (aref *inflate-distance-base* middle)) distance)
-                   (setf low middle)
-                   (setf high (1- middle)))))
-    low))
+  (1- (tuatara.runtime:bisect (code 0 30) (<= (the fixnum (aref *inflate-distance-base* code)) distance))))
 
 (defun huffman-lengths (counts most)
   "For each symbol of COUNTS (how often it comes), the bits of a code for it

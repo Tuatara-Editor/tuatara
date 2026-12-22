@@ -11,7 +11,7 @@ jobs in the background and their one runner, the running of hooks, settings, whe
 line and column numbers a person sees start, refusals and the reports of debug mode.")
   (:export #:define-record #:document-accessors #:one-line #:control-code-p #:control-char-display
            #:*direction-controls* #:in-ranges-p #:line-separator-code-p #:line-control-code-p #:invisible-code-display
-           #:host #:*host* #:host-wake #:jobs-of
+           #:host #:*host* #:host-wake #:host-waits-briefly-p #:jobs-of
            #:make-spares #:take-spare #:give-back-spare #:with-spare #:with-scratch-vectors #:with-scratch-store
            #:resource-directories #:own-variable #:foreign-library-p #:*source-tree*
            #:cpu-count #:physical-memory #:run-tasks
@@ -45,7 +45,7 @@ line and column numbers a person sees start, refusals and the reports of debug m
            ;; the line and column numbers a person sees and types
            #:user-count-number #:user-count-index
            #:host-secret-buffer-p #:secret-buffer-p #:failure-words #:note-editor-busy
-           #:start-hang-watch #:*hang-report-seconds* #:lock-fd #:unlock-fd #:open-rotated-log
+           #:start-hang-watch #:*hang-report-seconds* #:lock-fd #:unlock-fd #:open-rotated-log #:rotated-log-names
            ;; work stopped at once
            #:background-work #:start-background-work #:background-work-key #:background-work-value
            #:stop-background-work

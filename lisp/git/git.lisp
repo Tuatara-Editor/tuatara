@@ -68,12 +68,8 @@ the two for that status.
     git-log git-log-other git-log-file git-diff git-diff-staged git-diff-commit
     git-fetch git-fetch-all git-pull git-push git-push-elsewhere
     git-merge git-merge-continue git-merge-abort git-rebase-upstream git-rebase-onto
-    git-rebase-interactive
-    git-rebase-continue
-    git-rebase-abort
-    git-cherry-pick
-    git-cherry-pick-continue
-    git-cherry-pick-abort
+    git-rebase-interactive git-rebase-continue git-rebase-abort
+    git-cherry-pick git-cherry-pick-continue git-cherry-pick-abort
     git-revert git-revert-continue git-revert-abort git-reset-mixed git-reset-hard git-reset-file
     git-tag-create git-tag-delete git-remote-add git-remote-set-address
     git-bisect-start git-bisect-good git-bisect-bad git-bisect-skip git-bisect-reset
@@ -192,14 +188,14 @@ said on its error output as a third. The job goes on however git ended."
 of their own (GIT-SHOW-OUTPUT).")
 
 (defun git-job-octets (job top arguments &key environment input limit)
-  "On JOB's thread (with JOB NIL, the thread calling it, never the
-editor's): run git with ARGUMENTS in TOP (RUN-GIT), what it says on
-its error output read apart, ENVIRONMENT (NAME=VALUE strings) added
-and INPUT, a string, on its standard input; what it printed, as octets, when
-it succeeded. When it did not, or printed more than LIMIT octets
-\(*PROGRAM-OUTPUT-LIMIT* when it is NIL), JOB ends
-there: stopped when it was asked to, else failed, saying what git said went
-wrong (GIT-FAILURE-WORDS) or that it printed too much."
+  "On JOB's thread: run git with ARGUMENTS in TOP (RUN-GIT), what it says on
+its error output read apart, ENVIRONMENT (NAME=VALUE strings) added and INPUT,
+a string, on its standard input; what it printed, as octets, when it
+succeeded. When it did not, or printed more than LIMIT octets
+\(*PROGRAM-OUTPUT-LIMIT* when it is NIL), JOB ends there: stopped when it was
+asked to, else failed, saying what git said went wrong (GIT-FAILURE-WORDS) or
+that it printed too much. It ends by a throw to GIT-FAILED, caught for the work
+of a job START-GIT-JOB began; anywhere else, GIT-JOB-TRY is the one to call."
   (multiple-value-bind (octets ok too-large said)
       (run-git top arguments :cancel (and job (tuatara.runtime:job-cancel job)) :errors t
                              :environment environment :input input :limit limit)
@@ -315,13 +311,14 @@ not beginning with - (an option to git) or /, and never going up with .."
 
 (defun git-run (doing top arguments done &key input environment then)
   "Run git with ARGUMENTS for the repository at TOP as a job doing DOING,
-INPUT on its standard input and ENVIRONMENT added; once it has, say DONE (a
-string, or a function of what git printed giving one) and call THEN, when
-given, with what it printed; what went wrong is said when it failed. Its
-status is read again however it ended. Git runs as a job of the current
-buffer (START-GIT-JOB, GIT-JOB-OUTPUT)."
+INPUT on its standard input and ENVIRONMENT added (as
+CALL-WITH-GIT-ENVIRONMENT takes it); once it has, say DONE (a string, or a
+function of what git printed giving one) and call THEN, when given, with what
+it printed; what went wrong is said when it failed. Its status is read again
+however it ended. Git runs as a job of the current buffer (START-GIT-JOB,
+GIT-JOB-OUTPUT)."
   (start-git-job doing (lambda (job)
-                         (call-with-git-environment environment arguments
+                         (call-with-git-environment environment top arguments
                                                     (lambda (environment)
                                                       (git-job-output job top arguments :environment environment
                                                                                         :input input))))
@@ -417,12 +414,13 @@ actions in the full menus all, in the slim ones those *GIT-SLIM-ACTIONS* names
 
 (defun git-menu-note (menu)
   "The line C-h says first in a git MENU: slim or full, and how many actions the slim one leaves out."
-  (let ((hidden (count-if-not #'git-menu-shows-p (menu-entries menu :all t))))
+  (let ((hidden (count-if-not #'git-menu-shows-p (menu-entries menu :all t)))
+        (key (substitute-command-keys "\\<git-status-mode>\\[git-toggle-full-menus]")))
     (if (eq (git-menus-level) :full)
-        "Full menus: every action. ~ in the status makes them slim."
-        (format nil "Slim menus: ~d action~:p not shown; ~~ in the status shows every one, ~
+        (format nil "Full menus: every action. ~a in the status makes them slim." key)
+        (format nil "Slim menus: ~d action~:p not shown; ~a in the status shows every one, ~
                      *git-slim-actions* chooses."
-                hidden))))
+                hidden key))))
 
 (define-command git-toggle-full-menus (:cursors :once)
   "Make the git menus of this status show every action, or only the ones
@@ -523,23 +521,24 @@ NUL, and a line of the graph alone a GIT-COMMIT of its own."
 
 (define-record (git-state (:constructor make-git-state ()) (:copier nil))
   "A repository as \\[git] shows it. BRANCH is the branch (NIL when detached) and
-COMMIT the commit ((initial) before the first). UPSTREAM is its upstream, and AHEAD and
-BEHIND are how many commits it is ahead of and behind the upstream. Its files
+COMMIT the commit ((initial) before the first). UPSTREAM is its upstream, and
+AHEAD and BEHIND are how many commits it is ahead of and behind it. Its files
 are UNMERGED (in conflict, git having joined two changes to them only in part,
 KIND saying how each side changed it, see GIT-UNMERGED-WORD), UNTRACKED,
 UNSTAGED and STAGED. Each is a list of (PATH KIND), KIND a word, and a rename
-staged is (PATH KIND ORIGINAL), ORIGINAL its name before. A directory none of whose
-files is tracked is one entry of UNTRACKED ending in /. STASHES are each (NAME
-SUBJECT), the latest first. RECENT are the recent commits, each (HASH SUBJECT).
-UNPUSHED are the commits not pushed, each (HASH SUBJECT), the latest first, at
-most *GIT-RECENT-COMMITS* of UNPUSHED-COUNT. UNPUSHED-TO is the upstream they
-are not in, or NIL for those on no remote at all, a branch with none. DOING is
-what git is in the middle of: :AM, :MERGE, :REBASE, :CHERRY-PICK, :REVERT,
-:BISECT, or NIL. SUBMODULES are each (PATH STATE). IGNORED are the files it
-ignores, each (PATH KIND), KIND the word ignored, a directory ignored whole being
-one entry ending in /; IGNORED-READ is true when they were read with the rest,
-false when they are those of the state read before. STASH-STAMP is the stamp of git's list of stashes when
-they were read, NIL when there was none."
+or a copy is (PATH KIND ORIGINAL), ORIGINAL the file it was made of. A
+directory none of whose files is tracked is one entry of UNTRACKED ending in
+/. STASHES are as GIT-STASHES gives them, the latest first. RECENT are the
+recent commits, each (HASH SUBJECT). UNPUSHED are the commits not pushed, each
+\(HASH SUBJECT), the latest first, at most *GIT-RECENT-COMMITS* of
+UNPUSHED-COUNT. UNPUSHED-TO is the upstream they are not in, or NIL for those
+on no remote at all, a branch with none. DOING is what git is in the middle of:
+:AM, :MERGE, :REBASE, :CHERRY-PICK, :REVERT, :BISECT, or NIL. SUBMODULES are
+each (PATH STATE). IGNORED are the files it ignores, each (PATH KIND), KIND the
+word ignored, a directory ignored whole being one entry ending in /.
+IGNORED-READ is true when they were read with the rest, false when they are
+those of the state read before. STASH-STAMP is the stamp of git's list of
+stashes when they were read, NIL when there was none."
   (branch nil :documentation "The branch of GIT-STATE, NIL when detached.")
   (commit nil :documentation "The commit of GIT-STATE, \"(initial)\" before the first.")
   (upstream nil :documentation "The upstream of the branch of GIT-STATE.")
@@ -551,9 +550,9 @@ they were read, NIL when there was none."
   (untracked '()
              :documentation "The untracked files, each (PATH KIND); a directory none of whose files is tracked is one
 entry ending in /.")
-  (unstaged '() :documentation "The unstaged files, each (PATH KIND).")
-  (staged '() :documentation "The staged files, each (PATH KIND), a rename being (PATH KIND ORIGINAL).")
-  (stashes '() :documentation "The stashes, each (NAME SUBJECT), the latest first.")
+  (unstaged '() :documentation "The unstaged files, each (PATH KIND), a rename or a copy being (PATH KIND ORIGINAL).")
+  (staged '() :documentation "The staged files, each (PATH KIND), a rename or a copy being (PATH KIND ORIGINAL).")
+  (stashes '() :documentation "The stashes, each (NAME SUBJECT HASH), the latest first.")
   (recent '() :documentation "The recent commits, each (HASH SUBJECT).")
   (unpushed '()
             :documentation "The commits not pushed, each (HASH SUBJECT), the latest first, at most
@@ -631,12 +630,14 @@ file in conflict's, how both sides changed it (GIT-UNMERGED-WORD)."
                           (let ((original (and (char= (char entry 0) #\2) (pop fields))))
                             (if (char= (char entry 0) #\u)
                                 (push (list path (git-unmerged-word xy)) (git-state-unmerged state))
-                                (progn
+                                ;; the original is of the side that is the rename or the copy
+                                (flet ((file (code)
+                                         (list* path (kind code)
+                                                (and original (find code "RC") (list original)))))
                                   (unless (char= (char xy 0) #\.)
-                                    (push (list* path (kind (char xy 0)) (and original (list original)))
-                                          (git-state-staged state)))
+                                    (push (file (char xy 0)) (git-state-staged state)))
                                   (unless (char= (char xy 1) #\.)
-                                    (push (list path (kind (char xy 1))) (git-state-unstaged state))))))))))))
+                                    (push (file (char xy 1)) (git-state-unstaged state))))))))))))
     (setf (git-state-untracked state) (nreverse (git-state-untracked state))
           (git-state-ignored state) (nreverse (git-state-ignored state))
           (git-state-unmerged state) (nreverse (git-state-unmerged state))
@@ -652,8 +653,10 @@ of the lists of their fields; a line of another count of fields left out."
         when (= count (length fields)) collect fields))
 
 (defun git-stashes (job top)
-  "On JOB's thread: the stashes of the repository at TOP, the latest first, each (NAME SUBJECT)."
-  (git-records (git-job-output job top (list "stash" "list" "--format=%gd%x00%gs")) 2))
+  "On JOB's thread: the stashes of the repository at TOP, the latest first,
+each (NAME SUBJECT HASH), NAME its place among them (stash@{0}), which is
+another's once one is made or dropped, HASH its commit, always its own."
+  (git-records (git-job-output job top (list "stash" "list" "--format=%gd%x00%gs%x00%H")) 3))
 
 (defun git-stash-stamp (common)
   "The stamp of the list of stashes in COMMON, the directory a repository and
@@ -761,12 +764,20 @@ repository has a remote, those on no remote at all."
 (defun git-parse-diff (text)
   "TEXT, what git diff printed for one file, as a list: its header (the lines
 before its first hunk, a string ending in a newline, empty with no changes),
-then each hunk, a list of its lines, the first its @@ line."
+then each hunk, a list of its lines, the first its @@ line. Of a file that
+became a link or stopped being one git writes two parts, the old taken away
+and the new put there; the header of the second is in the list between their
+hunks, a list of its lines as a hunk is."
   (if (zerop (length text))
       (list "")
-      (let ((header '()) (hunks '()))
-        (dolist (line (uiop:split-string (string-right-trim '(#\Newline) text) :separator '(#\Newline)))
-          (cond ((uiop:string-prefix-p "@@" line) (push (list line) hunks))
+      (let ((header '()) (hunks '())
+            ;; the newline ending the text alone: an empty line before it may be a line of the hunk
+            (text (if (uiop:string-suffix-p text (string #\Newline)) (subseq text 0 (1- (length text))) text)))
+        (dolist (line (uiop:split-string text :separator '(#\Newline)))
+          (cond ((or (uiop:string-prefix-p "@@" line)
+                     ;; no line of a hunk begins so
+                     (and header (uiop:string-prefix-p "diff --git " line)))
+                 (push (list line) hunks))
                 (hunks (push line (first hunks)))
                 (t (push line header))))
         (cons (format nil "~{~a~%~}" (nreverse header)) (nreverse (mapcar #'reverse hunks))))))
@@ -784,10 +795,16 @@ these lines gives git the very octets the file holds."
   "The options of a git diff or show whose text is shown as it is: no colours
 and no program of your own to make the changes.")
 
-(defparameter *git-patch-options* (append *git-show-options* (list "--src-prefix=a/" "--dst-prefix=b/"))
+(defparameter *git-patch-options*
+  (append *git-show-options*
+          (list "--src-prefix=a/" "--dst-prefix=b/" "--no-relative" "--no-textconv" "--unified=3" "--submodule=short"))
   "The options of a git diff whose text is read as a patch or given to git
-apply: those of *GIT-SHOW-OPTIONS*, and the names of the files after a/ and b/
-whatever your settings say (diff.noprefix, diff.mnemonicPrefix).")
+apply: those of *GIT-SHOW-OPTIONS*, and the patch git itself would write
+whatever your settings say. The names of the files are from the top of the
+repository, after a/ and b/ (diff.noprefix, diff.mnemonicPrefix,
+diff.relative), the lines are the files' own, not those a converter makes of
+them (textconv), with three lines round each change (diff.context), and a
+submodule is its commit (diff.submodule).")
 
 (defun git-diff-arguments (section paths)
   "The arguments of git diff for the changes of SECTION (:UNMERGED, :UNSTAGED
@@ -836,7 +853,8 @@ longer; any other is read by a git diff of its own (GIT-READ-DIFF)."
 
 (defun git-diff-chunks (text)
   "TEXT, what one git diff printed for several files, as a table from the
-first line of each file's part (diff --git a/A b/B) to that part."
+first line of each file's part (diff --git a/A b/B) to that part, or to both
+its parts together for a file that became a link or stopped being one."
   (let ((table (make-hash-table :test 'equal)) (starts '()))
     (when (uiop:string-prefix-p "diff --git " text) (push 0 starts))
     (loop with mark = (format nil "~%diff --git ")
@@ -845,14 +863,37 @@ first line of each file's part (diff --git a/A b/B) to that part."
     (setf starts (nreverse starts))
     (loop for (start next) on starts
           for end = (or next (length text))
-          do (setf (gethash (subseq text start (or (position #\Newline text :start start :end end) end)) table)
-                   (subseq text start end)))
+          do (let ((name (subseq text start (or (position #\Newline text :start start :end end) end))))
+               (setf (gethash name table)
+                     (concatenate 'string (gethash name table "") (subseq text start end)))))
     table))
 
 (defun git-entry-paths (file)
   "The paths FILE, an entry of a status's section (PATH KIND [ORIGINAL]), is
-about: its own, and for a rename the name it had."
-  (list* (first file) (cddr file)))
+about: its own, and for a rename the name it had. The original of a copy is
+a file of its own, still there, and is none of them."
+  (cons (first file) (and (equal (second file) "renamed") (copy-list (cddr file)))))
+
+(defun git-new-file-p (file section unborn)
+  "True when FILE, an entry of SECTION of a status, is one git has no earlier
+text of, so that reversing it is moving it to the trash: not tracked, ignored,
+new or a copy, staged or only told to git (git add -N), or staged in a
+repository with no commit yet (UNBORN)."
+  (let ((kind (second file)))
+    (or (member section '(:untracked :ignored))
+        (and (eq section :staged) (or unborn (member kind '("new file" "copied") :test #'equal)))
+        ;; in the files alone, a new name is one git was told of without its text
+        (and (eq section :unstaged) (member kind '("new file" "copied" "renamed") :test #'equal)))))
+
+(defun git-diff-of-two-types-p (diff)
+  "True when DIFF, as GIT-PARSE-DIFF gives one, is of a file that became a
+link or stopped being one: in two parts, whose hunks no patch can take apart."
+  (some (lambda (hunk) (not (git-hunk-p hunk))) (rest diff)))
+
+(defun git-whole-only-words (path)
+  "What is said when a hunk of the file PATH is asked for alone and it is of
+another type than it was (GIT-DIFF-OF-TWO-TYPES-P)."
+  (format nil "~a is a file of another type now: it is staged, unstaged or reversed whole" (escape-controls path)))
 
 (defun git-diff-binary-p (diff)
   "True when DIFF, as GIT-PARSE-DIFF gives one, is of a binary file, which git shows no lines of."
@@ -940,9 +981,9 @@ written in by SUBSTITUTE-COMMAND-KEYS.")
 
 (defun git-status-head-lines (state)
   "The lines at the top of a status of STATE: its head, the branch in a face
-of its own (:git-status-branch), then its upstream and
-how far ahead and behind it is, when it has one, then what git is in the
-middle of and the keys going on with it, when it is."
+of its own (:git-status-branch), then its upstream and how far ahead and
+behind it is, when it has one, then what git is in the middle of and the keys
+going on with it, when it is."
   (append (list (list "Head:     "
                       (cons (if (git-state-branch state) (escape-controls (git-state-branch state)) "(detached)")
                             :git-status-branch)
@@ -969,7 +1010,8 @@ format given LEFT, its first part the indent) are not shown, and that
 \\[git-toggle-diff] on it shows as many more as STEP, at most LEFT. ENTRY is its
 entry, (:MORE SECTION) after a section's files, (:MORE SECTION PATH) after a
 file's changes."
-  (funcall line (format nil "~@?: TAB here shows ~:d more" what left (min step left))
+  (funcall line (format nil "~@?: ~a here shows ~:d more" what left
+                        (substitute-command-keys "\\<git-status-mode>\\[git-toggle-diff]") (min step left))
            :list-dim entry))
 
 (defun git-section-shown (files section limits)
@@ -1028,7 +1070,8 @@ or a commit."
        (:submodules (destructuring-bind (path kind) member
                       (funcall line (format nil "  ~a ~a" (column-text kind 16 :elide nil) (escape-controls path))
                                nil (list :submodule path))))
-       (:stashes (destructuring-bind (name subject) member
+       (:stashes (destructuring-bind (name subject hash) member
+                   (declare (ignore hash))
                    (funcall line
                             (format nil "  ~a ~a" name (escape-controls subject))
                             :git-status-commit (list :stash name))))
@@ -1088,10 +1131,11 @@ entries (ENTRY-LINES), when it shows only some of them: how many more files
 
 (defun git-status-render (buffer &optional (point :keep))
   "Fill BUFFER, a status, with its repository's state as last read: why it
-is looked at only, when it is (GIT-LOOK-ONLY-LINE), its head, then its sections (GIT-STATUS-SECTIONS),
-each under a heading saying how many it holds and folded as in any list in
-sections (SECTIONED-PIECES). The files ignored, kept from an earlier reading
-while their section was folded, are read again once it is open
+is looked at only, when it is (GIT-LOOK-ONLY-LINE), its head, then its
+sections (GIT-STATUS-SECTIONS), each under a heading saying how many it holds
+and folded as in any list in sections (SECTIONED-PIECES). The files ignored,
+kept from an earlier reading while their section was folded, are read again
+once it is open
 \(GIT-READ-IGNORED-WHEN-OPEN)."
   (git-read-ignored-when-open buffer)
   (let ((state (tuatara.buffer:buffer-local buffer 'git-state))
@@ -1176,9 +1220,12 @@ Obsolete since 0.90.51, with nothing in its place; it goes at 1.0."
    :test #'string= :from-end t))
 
 (defun git-shown-paths (buffer key)
-  "The paths whose changes the status BUFFER shows under the file KEY, (SECTION . PATH), names (GIT-ENTRY-PATHS)."
+  "The paths whose changes the status BUFFER shows under the file KEY,
+\(SECTION . PATH), names: what GIT-ENTRY-PATHS gives for one staged, else the
+file's own, git add -N having told git nothing of the name it had."
   (let* ((state (tuatara.buffer:buffer-local buffer 'git-state))
-         (file (and state (assoc (cdr key) (git-section-files state (car key)) :test #'string=))))
+         (file (and state (eq (car key) :staged)
+                    (assoc (cdr key) (git-state-staged state) :test #'string=))))
     (if file (git-entry-paths file) (list (cdr key)))))
 
 (defun git-refresh-status (buffer &key fresh)
@@ -1246,7 +1293,7 @@ why it is LOOK-ONLY."
   (setf (tuatara.buffer:buffer-local buffer 'git-look-only) look-only
         (tuatara.buffer:buffer-local buffer 'git-state) state
         (tuatara.buffer:buffer-local buffer 'git-directory) directory
-        (tuatara.buffer:buffer-local buffer 'git-stamps) stamps
+        (tuatara.buffer:buffer-local buffer 'git-stamps-read) stamps
         (tuatara.buffer:buffer-local buffer 'git-watched) watched
         (tuatara.buffer:buffer-local buffer 'git-elsewhere) elsewhere)
   (git-status-render buffer))
@@ -1329,7 +1376,7 @@ again is looked at once; one a waiting question is about, once it is answered
                         0)))
           ;; a reading under way wakes the editor as it ends, the tick looking again then
           (cond ((tuatara.buffer:buffer-local buffer 'git-reading) (setf reading t))
-                ((and paths (equalp (git-paths-stamps paths) (tuatara.buffer:buffer-local buffer 'git-stamps)))
+                ((and paths (equalp (git-paths-stamps paths) (tuatara.buffer:buffer-local buffer 'git-stamps-read)))
                  (setf (tuatara.buffer:buffer-local buffer 'git-disk-changed) nil))
                 ((plusp left) (setf soonest (min left (or soonest left))))
                 (t (setf (tuatara.buffer:buffer-local buffer 'git-disk-changed) nil)
@@ -1478,10 +1525,16 @@ NIL when no hunk is chosen."
           (unless whole (push i (rest hunk))))))
     (values (nreverse chosen) section)))
 
-(defun git-conflicted-file (chosen section)
-  "The first of the files CHOSEN (GIT-HUNKS-CHOSEN) of SECTION of the current
-status that git could not join (unmerged), or NIL."
-  (and (eq section :unmerged) (first (first chosen))))
+(defun git-say-hunks-refused (chosen section)
+  "Say, and return true, when the hunks CHOSEN (GIT-HUNKS-CHOSEN) of SECTION
+of the current status cannot be staged, unstaged or reversed by themselves:
+those of a file in conflict, or of one that became a link or stopped being
+one, which is changed whole."
+  (let* ((shown (tuatara.buffer:buffer-local (current-buffer) 'git-shown))
+         (two (find-if (lambda (path) (git-diff-of-two-types-p (gethash (cons section path) shown)))
+                       chosen :key #'first)))
+    (cond ((eq section :unmerged) (git-say-in-conflict (first (first chosen))) t)
+          (two (message "~a" (git-whole-only-words (first two))) t))))
 
 (defun hunk-changes-among (hunk numbers)
   "How many of the lines of HUNK, a list of its lines, at NUMBERS (from 0) are
@@ -1532,18 +1585,21 @@ before its changes can be reversed or staged in parts."
 (defun git-apply-hunks (chosen section how doing done)
   "Apply the changes CHOSEN (GIT-HUNKS-CHOSEN) of SECTION of the current
 status HOW (GIT-APPLY-ARGUMENTS) as a job doing DOING, then say DONE, a
-format given what they are called (GIT-HUNKS-WORDS); the selection ends. A
-file git could not join is refused: it is staged whole once put right."
-  (let ((conflicted (git-conflicted-file chosen section))
-        (patch (git-hunks-patch chosen section (not (eq how :stage)))))
-    (cond (conflicted (git-say-in-conflict conflicted))
-          ((null patch) (message "No change among the lines selected"))
-          (t (when (git-lines-selected-p (current-buffer)) (drop-selection))
-             (git-run doing
-                      (git-here)
-                      (git-apply-arguments how)
-                      (format nil done (git-hunks-words chosen section))
-                      :input patch)))))
+format given what they are called (GIT-HUNKS-WORDS); the selection ends.
+Those of a file changed only whole are refused (GIT-SAY-HUNKS-REFUSED)."
+  (unless (git-say-hunks-refused chosen section)
+    (let ((patch (git-hunks-patch chosen section (not (eq how :stage)))))
+      (cond ((null patch) (message "No change among the lines selected"))
+            (t (when (git-lines-selected-p (current-buffer)) (drop-selection))
+               (git-run doing
+                        (git-here)
+                        (git-apply-arguments how)
+                        (format nil done (git-hunks-words chosen section))
+                        :input patch))))))
+
+(defun git-stage-paths (top paths done)
+  "Stage PATHS, files of the repository at TOP, in the background; say DONE once done."
+  (git-run "Staging" top (list* "add" *git-paths-from-input*) done :input (git-paths-input paths)))
 
 (define-command git-stage (:cursors :once)
   "Stage the file on the line of the status, or on a section's title all of
@@ -1557,9 +1613,16 @@ its files; on a hunk, the hunk; with lines selected in hunks, those lines."
           (cond ((null files) (message "No file on this line"))
                 ((eq section :staged) (message "Staged already"))
                 ((eq section :ignored) (message "Ignored by git: it stages none of these"))
-                (t (git-run "Staging" (git-here) (list* "add" *git-paths-from-input*)
-                            (format nil "Staged ~d file~:p" (length files))
-                            :input (git-paths-input (mapcar #'first files)))))))))
+                (t (git-stage-paths (git-here) (mapcan #'git-entry-paths files)
+                                    (format nil "Staged ~d file~:p" (length files)))))))))
+
+(defun git-forget-paths (job top paths)
+  "On JOB's thread: take PATHS, files of the repository at TOP, out of its
+index, the files themselves left as they are, changed since they were staged
+too."
+  ;; -f for a file whose staged text is nowhere else: with --cached git never touches the file itself
+  (git-job-output job top (list* "rm" "--cached" "-r" "-q" "-f" *git-paths-from-input*)
+                  :input (git-paths-input paths)))
 
 (defun git-unborn-p (job top)
   "On JOB's thread: true when the repository at TOP has no commit yet."
@@ -1571,11 +1634,10 @@ background: back to HEAD, or out of the index altogether in a repository
 with no commit yet; say DONE once done."
   (start-git-job "Unstaging"
                  (lambda (job)
-                   (git-job-output job top (append (if (git-unborn-p job top)
-                                                       '("rm" "--cached" "-r" "-q")
-                                                       '("restore" "--staged"))
-                                                   *git-paths-from-input*)
-                                   :input (git-paths-input paths)))
+                   (if (git-unborn-p job top)
+                       (git-forget-paths job top paths)
+                       (git-job-output job top (list* "restore" "--staged" *git-paths-from-input*)
+                                       :input (git-paths-input paths))))
                  (lambda (text) (declare (ignore text)) (message "~a" done))
                  :refresh top))
 
@@ -1664,9 +1726,10 @@ and those left as they are, each (PATH WHY)."
 
 (defun git-reverse-work (top files section unborn)
   "The work, a function of the job, reversing the changes of FILES, each (PATH
-KIND), of SECTION of the status of the repository at TOP, UNBORN when it has no
-commit yet. Files git does not track, and new files staged once taken out of the
-index, are moved to the trash (GIT-TRASH-UNTRACKED). The changes of the others
+KIND [ORIGINAL]), of SECTION of the status of the repository at TOP, UNBORN
+when it has no commit yet. Files git has no earlier text of (GIT-NEW-FILE-P),
+once taken out of the index, are moved to the trash (GIT-TRASH-UNTRACKED), the
+file a new name was found to be renamed from put back. The changes of the others
 are undone in the file, and for those staged in the index too, a rename under
 both its names. A submodule is left as it is. It gives the paths whose changes
 were undone, those moved to the trash, and those left as they are, each (PATH
@@ -1674,24 +1737,24 @@ WHY)."
   (lambda (job)
     (let* ((submodules (remove "submodule" files :key #'second :test-not #'string=))
            (files (remove "submodule" files :key #'second :test #'string=))
-           (new (mapcar #'first (case section
-                                  ((:untracked :ignored) files)
-                                  (:staged (if unborn
-                                               files
-                                               (remove "new file" files :key #'second :test-not #'string=))))))
-           (changed (and (not (member section '(:untracked :ignored)))
-                         (let ((new-set (make-hash-table :test 'equal)))
-                           (dolist (path new) (setf (gethash path new-set) t))
-                           (mapcan (lambda (file) (and (not (gethash (first file) new-set)) (git-entry-paths file)))
-                                   files)))))
+           (new '()) (changed '())
+           ;; the names files had before, put back with them and not counted as files of their own
+           (originals (make-hash-table :test 'equal)))
+      (dolist (file files)
+        (destructuring-bind (path &rest before) (git-entry-paths file)
+          (if (git-new-file-p file section unborn) (push path new) (push path changed))
+          (dolist (original before)
+            (push original changed)
+            (setf (gethash original originals) t))))
+      (setf new (nreverse new) changed (nreverse changed))
       (when changed
         (git-job-output job top (append (list "restore") (and (eq section :staged) (list "--staged" "--worktree"))
                                         *git-paths-from-input*)
                         :input (git-paths-input changed)))
-      (when (and new (eq section :staged))
-        (git-job-output job top (list* "rm" "--cached" "-r" "-q" *git-paths-from-input*) :input (git-paths-input new)))
+      (when (and new (member section '(:staged :unstaged)))
+        (git-forget-paths job top new))
       (multiple-value-bind (moved left) (if new (git-trash-untracked job top new) (values '() '()))
-        (values (remove-if (lambda (path) (some (lambda (file) (equal path (third file))) files)) changed)
+        (values (remove-if (lambda (path) (gethash path originals)) changed)
                 moved
                 (append (mapcar (lambda (file)
                                   (list (first file) "a submodule, whose changes are its own repository's"))
@@ -1715,20 +1778,25 @@ file left as it is and why (LEFT, each (PATH WHY))."
 (define-command git-reverse (:cursors :once)
   "Reverse the changes of the file on the line of the status (on a
 section's title, of all its files), after asking, which says it cannot be
-undone: git kept no copy of them. A file not tracked, or a new file staged,
-is moved to the trash instead, from where it can be put back; a staged
-change is reversed in the index and the file both, a rename under both its
-names; a submodule is left as it is. On a hunk, its changes alone; with
-lines selected in hunks, those lines."
+undone: git kept no copy of them. A file not tracked, or a new file or a
+copy, staged or not, is moved to the trash instead, from where it can be put
+back; a staged change is reversed in the index and the file both, a rename
+under both its names; a submodule is left as it is. On a hunk, its changes
+alone (a new file's one hunk is the file); with lines selected in hunks, those
+lines."
   (multiple-value-bind (chosen section) (git-hunks-chosen)
-    (if chosen
-        (when (yes-or-no-p* (format nil "Reverse ~a~:[~;, staged and in the file~]?"
-                                    (git-hunks-words chosen section)
-                                    (eq section :staged))
-                            :details "It cannot be undone: git kept no copy of them.")
-          (git-apply-hunks chosen section (if (eq section :staged) :reverse-staged :reverse)
-                           "Reversing changes" "Reversed ~a"))
-        (git-reverse-files))))
+    (cond ((or (null chosen)
+               ;; the hunk of a new file is all of it, which has the trash to go to
+               (and (not (git-lines-selected-p (current-buffer)))
+                    (git-new-file-p (first (git-files (list-entry-at))) section (git-unborn-here-p))))
+           (git-reverse-files))
+          ((git-say-hunks-refused chosen section))
+          ((yes-or-no-p* (format nil "Reverse ~a~:[~;, staged and in the file~]?"
+                                 (git-hunks-words chosen section)
+                                 (eq section :staged))
+                         :details "It cannot be undone: git kept no copy of them.")
+           (git-apply-hunks chosen section (if (eq section :staged) :reverse-staged :reverse)
+                            "Reversing changes" "Reversed ~a")))))
 
 (defun git-reverse-files ()
   "Reverse the changes of the file on the line of the status, or of all the
@@ -1736,12 +1804,18 @@ files of the section whose title it is, after asking, as \\[git-reverse] does."
   (multiple-value-bind (files section) (git-files (list-entry-at))
     (cond ((null files) (message "No file on this line"))
           ((eq section :unmerged) (git-say-in-conflict (first (first files))))
-          ((let ((trash (member section '(:untracked :ignored))))
+          ((let* ((unborn (git-unborn-here-p))
+                  (new (count-if (lambda (file) (git-new-file-p file section unborn)) files))
+                  (trash (= new (length files))))
              (yes-or-no-p* (format nil "~:[Reverse the changes of~;Move to the trash~] ~:[~*~a~;~d files~*~]~
                                         ~:[~;, staged and in the file~]?"
                                    trash (rest files) (length files) (first (first files))
                                    (and (not trash) (eq section :staged)))
-                           :details (unless trash "It cannot be undone: git kept no copy of them.")))
+                           :details (cond (trash nil)
+                                          ((zerop new) "It cannot be undone: git kept no copy of them.")
+                                          (t (format nil "~d of them ~:*~[~;is~:;are~] new and moved to the trash. ~
+                                                          The rest cannot be undone: git kept no copy of them."
+                                                     new)))))
            (let ((top (git-here)))
              (start-git-job "Reversing changes" (git-reverse-work top files section (git-unborn-here-p))
                             (lambda (changed moved left)
@@ -1875,6 +1949,8 @@ line is first found in what is staged, past the changes not staged above it
                                              (git-line-before-hunks (rest (git-read-diff job directory :unstaged name))
                                                                     line)))
                                      (hunk (find-if (lambda (h) (git-hunk-covers-p h at)) (rest diff))))
+                                (when (git-diff-of-two-types-p diff)
+                                  (throw 'git-failed (git-whole-only-words (first name))))
                                 (when hunk
                                   (git-job-output job top (git-apply-arguments how)
                                                   :input (git-patch (first diff) (list hunk))))
@@ -1974,7 +2050,7 @@ else the work only reads."
                  (lambda (job)
                    (let ((arguments (if (functionp arguments) (funcall arguments job) arguments)))
                      (call-with-git-environment
-                      environment arguments
+                      environment top arguments
                       (lambda (environment)
                         (tuatara.text:octets->rope (coerce (git-job-octets job top arguments :environment environment
                                                                                             :limit *git-shown-limit*)

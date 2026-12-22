@@ -698,6 +698,17 @@ with the note's."
                                                     for note = (subseq ours s e)
                                                     unless (search "w:type=" note) collect note))))))
 
+(defun docx-template-part-relations (parts part)
+  "The relations of PART, a part of a Word document made from the template
+PARTS other than its text, as a list of one part (NAME . XML): the template's
+own with those to the pictures and links the note adds there; NIL when it adds
+none."
+  (let ((ours (docx-relations-of part))
+        (name (office-relations-part part)))
+    (when ours
+      (list (cons name (docx-merge-into (or (docx-part-text parts name) (docx-relationships ""))
+                                        "</Relationships>" (docx-relations-xml ours)))))))
+
 (defun docx-template-relations (parts)
   "The relations of the document part of a Word document made from the
 template PARTS: its own, with the parts of Tuatara's it lacks a relation to
@@ -713,7 +724,7 @@ and the pictures and links the note adds."
                                (and (not (search "/relationships/styles\"" theirs))
                                     (list "rIdTuataraStyles" "styles" "styles.xml" nil))))))
     (docx-merge-into theirs "</Relationships>"
-                     (concatenate 'string (docx-relations-xml needed) (docx-relations-xml (docx-relations *docx*))))))
+                     (concatenate 'string (docx-relations-xml needed) (docx-relations-xml (docx-relations-of "word/document.xml"))))))
 
 (defun docx-template-types (parts)
   "The content types of a Word document made from the template PARTS: its
@@ -750,21 +761,11 @@ that header; the template's design for Tuatara left out."
                   unless (string= name *docx-template-design-file*)
                     append (if (docx-header-part-p name)
                                ;; a picture in a header is named in the header's own relations
-                               (let ((saved (docx-relations *docx*)))
-                                 (setf (docx-relations *docx*) '())
-                                 (let* ((filled (docx-fill-xml (docx-part-text parts name)))
-                                        (own (docx-relations *docx*))
-                                        (rels-name (format nil "word/_rels/~a.rels" (subseq name 5))))
-                                   (setf (docx-relations *docx*) saved)
-                                   (cons (cons name filled)
-                                         (and own
-                                              (let ((merged (cons rels-name
-                                                                  (docx-merge-into
-                                                                   (or (docx-part-text parts rels-name)
-                                                                       (docx-relationships ""))
-                                                                   "</Relationships>" (docx-relations-xml own)))))
-                                                (push merged made)
-                                                (list merged))))))
+                               (let* ((*docx-part* name)
+                                      (filled (docx-fill-xml (docx-part-text parts name)))
+                                      (relations (docx-template-part-relations parts name)))
+                                 (setf made (append relations made))
+                                 (cons (cons name filled) relations))
                                (list (cons name octets))))))
       (remove-if (lambda (part)
                    (and (find (car part) made :key #'car :test #'string=) (not (member part made :test #'eq))))
@@ -792,7 +793,8 @@ note's, its relations and types with the pictures and links the note adds."
                          (cons "word/_rels/document.xml.rels" relations)
                          (cons "docProps/core.xml"
                                (docx-core (org-export-plain (org-export-title))
-                                          (org-export-plain (or (org-export-keyword "AUTHOR") "")))))))
+                                          (org-export-plain (or (org-export-keyword "AUTHOR") ""))))))
+         (replaced (append replaced (docx-template-part-relations parts "word/footnotes.xml"))))
     ;; the content types first, as Word writes them; the template's other parts as they are; the note's pictures
     (append replaced
             (remove-duplicates (remove-if (lambda (part) (assoc (car part) replaced :test #'string=)) other-parts)

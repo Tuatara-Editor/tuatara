@@ -40,16 +40,9 @@ glues, mathematics and points between them.")
 
 (define-record (synctex (:constructor make-synctex (inputs records count pages index boxes scale x-offset y-offset))
                        (:copier nil))
-  "A SyncTeX file read (READ-SYNCTEX). INPUTS are the files it names, a hash
-table of each file's number to its path. RECORDS hold COUNT records,
-+SYNCTEX-STRIDE+ numbers each: the kind (its place in *SYNCTEX-KINDS*) times
-2^24 plus the input's number, the line, x and y of the point it was put at
-(y down the page), its width, height and depth, and the record of the line's
-box holding it, or -1. PAGES are the pages, each (PAGE FIRST END), its
-records from FIRST below END. INDEX holds the records by input and line, in
-the order of the pages within each line (SYNCTEX-KEY). BOXES are the PDF's
-page boxes (PDF-PAGE-BOXES) or NIL. SCALE turns its units to points, after
-X-OFFSET and Y-OFFSET (in its units) are added."
+  "A SyncTeX file read (READ-SYNCTEX): the files it names, its records of
+where each line was put on the pages, indexed by file and line, and how to
+turn its units to points."
   (inputs nil :documentation "A hash table from the number of each file SYNCTEX names to its path.")
   (records nil :documentation "The records of SYNCTEX, +SYNCTEX-STRIDE+ numbers each.")
   (count nil :documentation "How many records SYNCTEX holds.")
@@ -156,15 +149,14 @@ is worked out once, not at every comparison."
     (stable-sort index #'< :key (lambda (record) (aref keys record)))))
 
 (defun read-synctex (octets &key boxes)
-  "The SyncTeX file whose octets are OCTETS, read as a SYNCTEX, with BOXES,
-the pages' boxes of the PDF it describes (PDF-PAGE-BOXES), kept for its
-lookups. Nothing in it is run: each line is read for what it says, numbers
-past 32 bits and lines of any other shape passed over, at most
-*SYNCTEX-MOST-RECORDS* records, *SYNCTEX-MOST-PAGES* pages,
-*SYNCTEX-MOST-INPUTS* files and boxes
-followed *SYNCTEX-MOST-DEPTH* deep, each line read in a time of its own
-length. NIL when it says no SyncTeX version. In a job, it ends when the job
-is asked to stop."
+  "The SyncTeX file whose octets are OCTETS, read as a SYNCTEX, with BOXES, the
+pages' boxes of the PDF it describes (PDF-PAGE-BOXES), kept for its lookups.
+Nothing in it is run: each line is read for what it says, numbers past 32 bits
+and lines of any other shape passed over, at most *SYNCTEX-MOST-RECORDS*
+records, *SYNCTEX-MOST-PAGES* pages, *SYNCTEX-MOST-INPUTS* files and boxes
+followed *SYNCTEX-MOST-DEPTH* deep, each line read in a time of its own length.
+NIL when it says no SyncTeX version. In a job, it ends when the job is asked to
+stop."
   (declare (type (simple-array (unsigned-byte 8) (*)) octets))
   (let ((n (length octets)))
     (unless (and (> n 16) (tuatara.text:octets-at-p octets "SyncTeX Version:" 0))

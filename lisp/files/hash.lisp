@@ -114,21 +114,21 @@ given, which stopping ends. SOURCE is closed at the end, however it comes
 DONE as it has them, SOURCE left open."
   (let ((ctx (evp-md-ctx-new))
         (null (sb-sys:int-sap 0)))
-    (when (sb-sys:sap= ctx null) (refuse "~a could not start a sum" *hash-library*))
+    (when (sb-sys:sap= ctx null) (refuse "OpenSSL could not start a sum"))
     (unwind-protect
          (progn
            (unless (= 1 (evp-digest-init ctx (ecase digest (:sha256 (evp-sha256)) (:md5 (evp-md5))) null))
-             (refuse "~a could not start a ~:[SHA-256~;MD5~] sum" *hash-library* (eq digest :md5)))
+             (refuse "OpenSSL could not start a ~:[SHA-256~;MD5~] sum" (eq digest :md5)))
            (loop for n = (if (car cancel) (return-from library-sum nil) (funcall source buffer))
                  while (plusp n)
                  do (unless (= 1 (sb-sys:with-pinned-objects (buffer)
                                    (evp-digest-update ctx (sb-sys:vector-sap buffer) n)))
-                      (refuse "~a could not add to a sum" *hash-library*))
+                      (refuse "OpenSSL could not add to a sum"))
                     (incf (car done) n))
            (let ((sum (make-array (if (eq digest :md5) 16 32) :element-type '(unsigned-byte 8))))
              (unless (= 1 (sb-sys:with-pinned-objects (sum)
                             (evp-digest-final ctx (sb-sys:vector-sap sum) null)))
-               (refuse "~a could not end a sum" *hash-library*))
+               (refuse "OpenSSL could not end a sum"))
              (tuatara.text:octets-hex sum)))
       (evp-md-ctx-free ctx))))
 
@@ -372,7 +372,7 @@ say) before anything is summed or copied; an error it signals stops the copy."
 after the other, by DIGEST (:SHA256 or :MD5), from *HASH-LIBRARY*, else from
 *HASH-PROGRAM* or md5sum."
   (let* ((source (range-source octets ranges))
-         (total (loop for (start . end) in ranges sum (- end start)))
+         (total (tuatara.text:ranges-octets ranges))
          (buffer (make-array (max 1 (min *hash-piece* total)) :element-type '(unsigned-byte 8))))
     (sum-source source buffer :digest digest)))
 

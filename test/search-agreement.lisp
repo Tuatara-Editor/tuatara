@@ -318,9 +318,9 @@ offsets, by one scan of the whole text as a string."
 
 (define-test (search-agreement joined-filters-find-what-each-finds)
   ;; the patterns of several filters lit as one find what each finds alone, a back reference and a
-  ;; condition on a group's number asking about the filter's own group
-  (let* ((text "xy ab c ee")
-         (patterns '("(x)y" "(a)?(?(1)b|c)" "(e)\\1"))
+  ;; condition on a group's number asking about the filter's own group, an octal character no group
+  (let* ((text (format nil "xy ab c ee kn~%o _S8"))
+         (patterns '("(x)y" "(a)?(?(1)b|c)" "(e)\\1" "((((((((((((k))))))))))))" "n\\12" "\\137" "\\1238"))
          (groups 0)
          (joined (format nil "~{(?:~a)~^|~}"
                          (mapcar (lambda (pattern)
@@ -1509,35 +1509,66 @@ between. A reference for texts whose lines end with a newline alone."
                      (matcher-matches rope (tuatara.defaults::make-pattern-matcher pattern :regex regex))
                      "~s~:[, as text~;~]" pattern regex))))))
 
-(defparameter *url-as-written*
-  (let ((inside "[A-Za-z0-9._~:/?#\\[\\]@!$&'*+,;=%-]"))
-    (format nil "(?<![A-Za-z0-9+.-])(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp][Ss]?)://(?:~a|\\(~a*\\))*~
-                 (?:[A-Za-z0-9_~~/#@$&*+=%-]|\\(~a*\\))"
-            inside inside inside))
-  "[[:url:]] as one regular expression, RFC 3986's characters and brackets
-held whole, which the library matches on short addresses: the reference for
-the code that reads an address however long.")
+(defun urls-as-written (text)
+  "Where the addresses [[:url:]] finds in TEXT lie, each (START END), worked
+out plainly: after each scheme's ://, the longest stretch of RFC 3986's
+characters and of round brackets held whole that ends with a character an
+address may end with, a closing round bracket, or a square one opened in it.
+The reference for the code that reads an address however long."
+  (let* ((inside "[A-Za-z0-9._~:/?#\\[\\]@!$&'*+,;=%-]")
+         (group (format nil "\\(~a*\\)" inside))
+         (scheme (cl-ppcre:create-scanner
+                  "(?<![A-Za-z0-9+.-])(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp][Ss]?)://"))
+         (whole (cl-ppcre:create-scanner (format nil "^(?:~a|~a)+$" inside group)))
+         (reach (cl-ppcre:create-scanner (format nil "(?:~a|[()])*" inside))))
+    (flet ((address-p (string)
+             (and (cl-ppcre:scan whole string)
+                  (let ((last (char string (1- (length string))))
+                        (outside (cl-ppcre:regex-replace-all group string "")))
+                    (case last
+                      (#\) t)
+                      (#\] (>= (count #\[ outside) (count #\] outside)))
+                      (t (or (alphanumericp last) (find last "_~/#@$&*+=%-"))))))))
+      (loop with at = 0
+            for (start from) = (multiple-value-list (cl-ppcre:scan scheme text :start at))
+            while start
+            for end = (loop for e from (nth-value 1 (cl-ppcre:scan reach text :start from)) above from
+                            when (address-p (subseq text from e)) return e)
+            when end collect (list start end)
+            do (setf at (or end (1+ start)))))))
 
 (define-test (search-agreement url-read-whole-at-any-length)
   ;; addresses ending in marks, brackets held or not, cases of the scheme and words
-  ;; around, against the pattern as one expression; then one of two million characters
+  ;; around, against a plain reading of each; then one of two million characters
   (let* ((*random-state* (sb-ext:seed-random-state 2026))
          (marks "a.,;:()/!?'[]x#=")
          (text (with-output-to-string (o)
                  (write-line "see http://example.org/a, and (https://x.nz/a) and https://nz.org/wiki/Kea_(bird)." o)
                  (write-line "FTP://H.nz/x.y; ftps://a/(b(c)d) http://a/(b http:// x https://a.b/c?d=e#h! end" o)
                  (write-line "xhttp://no.nz/ (http://p/q) file://x/y 'http://q.nz/r' http://a/((b)) http://a.b/c.." o)
+                 (write-line "http://[2001:db8::1] (http://[::1]) [http://[::1]] http://[::1]:80/x" o)
+                 (write-line "[http://a.nz/b] http://a/x[1]." o)
+                 (write-line "[[https://a.nz/b][text]] http://[fe80::1]] http://a/(x[1) http://a/[b(c]d)e]" o)
+                 (write-line "http://a/[b http://a/]b[c] http://a/b]" o)
                  (dotimes (i 400)
                    (format o "~a~a://~a~%" (char "x (" (random 3)) (nth (random 3) '("http" "HTTPS" "ftp"))
                            (coerce (loop repeat (random 30) collect (char marks (random (length marks)))) 'string)))))
          (rope (tuatara.text:string->rope text))
-         (wanted (plain-engine-matches text *url-as-written* nil)))
+         (wanted (urls-as-written text)))
     (true (> (length wanted) 150))
     (dolist (sizes (agreement-sizes))
       (let ((tuatara.syntax:*serial-window* (first sizes)) (tuatara.syntax:*parallel-piece* (second sizes)))
         (false (mismatch wanted (matcher-matches rope (tuatara.defaults::make-pattern-matcher "[[:url:]]" :regex t))
                          :test #'equal)
                "every address at ~a" sizes))))
+  ;; an address given as numbers (IPv6) keeps its bracket, and one a bracket was put around loses it
+  (dolist (case '(("see http://[2001:db8::1] and" (4 24)) ("http://[::1]" (0 12)) ("ftp://[::1]." (0 11))
+                  ("[http://[::1]]" (1 13)) ("[http://a.nz/b]" (1 14)) ("http://[::1]:80/x" (0 17))))
+    (destructuring-bind (text wanted) case
+      (is equal (list wanted)
+          (matcher-matches (tuatara.text:string->rope text)
+                           (tuatara.defaults::make-pattern-matcher "[[:url:]]" :regex t))
+          "~a" text)))
   (let* ((long (+ (length "http://example.org/") 2000000))
          (text (concatenate 'string "see http://example.org/" (make-string 2000000 :initial-element #\a)
                             ". end" (string #\Newline) "and http://b.example/x here" (string #\Newline)))

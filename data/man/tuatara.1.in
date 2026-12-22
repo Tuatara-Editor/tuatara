@@ -26,7 +26,7 @@ With
 .BR \-\-daemon ,
 one editor runs in the background, with no screen, and
 .B tuatara \-\-client
-shows it, a frame of its own, in the terminal it is run in; the daemon's
+shows it, a frame of its own, in the terminal it is run in; the daemon\(aqs
 buffers stay when a client closes, for the next client.
 Nothing starts the daemon unless you do: from a shell, or from the desktop as
 you log in, with the entry
@@ -36,7 +36,7 @@ writes.
 in a client stops it, asking about the changes not saved;
 .BR "tuatara \-\-stop" ,
 or SIGTERM as at logout, asks nothing, keeps the changes it may as auto-saved
-copies (never an encrypted file's text, nor a file opened safely), and ends;
+copies (never an encrypted file\(aqs text, nor a file opened safely), and ends;
 .B \-\-stop
 leaves the daemon running, and names the buffers, when a change can have no
 copy.
@@ -45,8 +45,8 @@ lists the daemons running, each with its clients and the buffers holding
 changes not saved.
 A daemon on another machine is shown the same way,
 .BR "tuatara \-\-client=HOST:" ,
-its socket brought here by the system's ssh; the files, programs and
-everything else stay on that machine, and nothing of this one's clipboard,
+its socket brought here by the system\(aqs ssh; the files, programs and
+everything else stay on that machine, and nothing of this one\(aqs clipboard,
 agents or terminal goes there, unless the machine is trusted with it
 .RB ( "M\-x server\-list" ):
 the ssh agent, each use of a key confirmed here; gpg-agent; the clipboard;
@@ -111,34 +111,34 @@ The message says which; a usage summary follows an option that is wrong.
 .SH FILES
 The directories are those of the variables above.
 .TP
-.I ~/.config/tuatara/init.lisp
+.I \(ti/.config/tuatara/init.lisp
 The init file, written the first time tuatara starts without one, every
 setting in it commented out.
 .BR tuatara\-init (5)
 describes it.
 .TP
-.I ~/.config/tuatara/
+.I \(ti/.config/tuatara/
 Your snippets, templates and logos.
 .TP
-.I ~/.local/state/tuatara/
+.I \(ti/.local/state/tuatara/
 What it remembers: files visited lately, places in them, bookmarks, the
 session, trust answers and the auto-saved copies.
 .TP
-.I ~/.local/share/tuatara/
+.I \(ti/.local/share/tuatara/
 The grammars you added and the packages fetched.
 .TP
-.I ~/.cache/tuatara/
+.I \(ti/.cache/tuatara/
 Files made again when they are gone, the debug log (debug.log) and the errors
-of the program's own (stderr.log); a daemon's log, daemon\-NAME.log.
+of the program\(aqs own (stderr.log); a daemon\(aqs log, daemon\-NAME.log.
 .TP
-.I ~/.local/state/tuatara/session\-daemon\-NAME
-The session of the daemon NAME, kept apart from an editor's own: its clients'
+.I \(ti/.local/state/tuatara/session\-daemon\-NAME
+The session of the daemon NAME, kept apart from an editor\(aqs own: its clients\(aq
 directories and their windows.
 .TP
 .I $XDG_RUNTIME_DIR/tuatara/
 The sockets of the daemons running, NAME.socket, and their locks.
 .TP
-.I ~/.config/autostart/tuatara\-daemon.desktop
+.I \(ti/.config/autostart/tuatara\-daemon.desktop
 The entry that has the desktop start the daemon as you log in, written by
 .BR \-\-generate\-autostart ;
 tuatara\-daemon\-NAME.desktop for the daemon NAME.

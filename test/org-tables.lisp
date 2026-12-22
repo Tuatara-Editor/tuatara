@@ -222,6 +222,25 @@ echo commented
 ")
   "An Org file whose source blocks write code files, as tested against Org 9.7.11's org-babel-tangle.")
 
+(define-test (org noweb-references-written-as-org-has-them)
+  ;; every reference of a line is put in place, the lines of its code after what stands before it; under
+  ;; strip-tangle it is taken out; of two blocks with one name the first is used
+  (flet ((written (noweb code)
+           (tuatara.defaults::code-file-text
+            (first (tuatara.defaults::org-code-files
+                    (tuatara.defaults::org-parse
+                     (format nil "#+name: a~%#+begin_src c~%A1~%A2~%#+end_src~%#+name: a~%#+begin_src c~%Second~%~
+                                  #+end_src~%#+name: b~%#+begin_src c~%B~%#+end_src~%~
+                                  #+begin_src c :tangle x.c :noweb ~a~%~a~%#+end_src~%"
+                             noweb code))
+                    "/x/n.org")))))
+    (is string= (format nil "f B, B end~%") (written "yes" "f <<b>>, <<b>> end"))
+    (is string= (format nil "// A1~%// A2 | A1~% | A2;~%  B~%")
+        (written "yes" (format nil "// <<a>> | <<a>>;~%  <<b>>")))
+    (is string= (format nil "1<<2 B <<none>> B~%") (written "yes" "1<<2 <<b>> <<none>> <<b>>"))
+    (is string= (format nil "f  end 1 << 2 >> 3~%") (written "strip-tangle" "f <<a>> end<<b()>> 1 << 2 >> 3"))
+    (is string= (format nil "f <<a>> end~%") (written "no" "f <<a>> end"))))
+
 (define-test (org tangle-all-code-blocks)
   (with-test-directory (dir)
     (let ((org (merge-pathnames "t.org" dir)))

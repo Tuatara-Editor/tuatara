@@ -4,7 +4,7 @@
 ;;;; A buffer is in NORMAL or INSERT state; its major mode's class says how
 ;;;; modal editing treats it (editing, support, excluded). modal-sync gives the
 ;;;; editor the keymap of the current buffer's state. Tuatara's own keys for the
-;;;; states are the modal layer's (lisp/modal/); *modal-editing* NIL turns the
+;;;; states are bound in lisp/modal/modal.lisp; *modal-editing* NIL turns the
 ;;;; states off, every buffer taking its mode's and the global keys.
 
 (in-package #:tuatara.defaults)
@@ -56,7 +56,7 @@ buffers, NORMAL's reading keys in support buffers, the leader on \\`SPC'.
 
 (defun buffer-modal-class (&optional (buffer (current-buffer)))
   "How the modal editing treats BUFFER: :editing (NORMAL and INSERT), :support
-(NORMAL's keys that read and select, and the leader, under the buffer's own
+\(NORMAL's keys that read and select, and the leader, under the buffer's own
 keys) or :excluded (it holds no keys), :excluded for every buffer while
 *MODAL-EDITING* is off. A buffer-local :modal-class overrides what its major
 mode inherits."

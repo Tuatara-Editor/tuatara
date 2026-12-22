@@ -59,8 +59,11 @@ reads what you type in a terminal.
   saved. It says =No daemon is running= when there is none. A daemon that
   ended without tidying up, its socket left behind, is said to be gone, and one
   that does not answer within 2 seconds, or whose connection fails while it is
-  asked, is said to be not answering; asking changes nothing in a daemon. =tuatara --daemons=pinetree= lists those on the
-  server pinetree, asked over ssh as a client on another machine is (below).
+  asked, is said to be not answering. One whose socket cannot be opened, for
+  want of permission say, is said to be =out of reach=, with the system's
+  reason. Asking changes nothing in a daemon. =tuatara --daemons=pinetree=
+  lists those on the server pinetree, asked over ssh as a client on another
+  machine is (below).
 
 Words that mean the same as for plain =tuatara= work after =--client= too: a
 line number such as =+40= before a file name, =--safe= and =--hex=. Chapter 12

@@ -944,13 +944,16 @@ running started, each with the project's other buffers opened in it
 \(PROJECT-TRUSTED-P): its servers still running are ended then, as after an
 evidence directory or an untrusted directory named in or above it, but while
 it is still being looked through for evidence directories, when none is
-started and those running are left (PROJECT-TRUSTED-P's :PENDING)."
+started and those running are left (PROJECT-TRUSTED-P's :PENDING). Before a
+server starts, the project is asked again as its tree stands now."
   (multiple-value-bind (trusted pending) (project-trusted-p root)
     (if trusted
         (remove nil
                 (mapcar (lambda (spec)
                           (or (lsp-server-for (getf spec :name) root)
                               (and start (installed-program (getf spec :command))
+                                   ;; about to run the project's program: its tree asked as it stands now
+                                   (project-trusted-p root :anew t)
                                    (let ((server (lsp-start spec root language)))
                                      (when server (lsp-connect-project server buffer))
                                      server))))

@@ -113,9 +113,11 @@ of their own in another window, found in the background (FILE-DIFFERENCES);
 \(DIFFERENCES-WITH-EACH). One showing these before is made afresh; one showing
 others of the same names is left as it is."
   (let* ((name (format nil "*Diff: ~a and ~a*" (tuatara.io:native-file-name old) (compared-words new)))
-         (before (tuatara.buffer:find-buffer name))
-         (taken (and before (not (equal (tuatara.buffer:buffer-local before 'compared) (list old new)))))
-         (buffer (fresh-made-buffer (if taken (tuatara.buffer:unique-buffer-name name) name)
+         (before (find (list old new) tuatara.buffer:*buffers*
+                       :key (lambda (buffer) (tuatara.buffer:buffer-local buffer 'compared)) :test #'equal))
+         (buffer (fresh-made-buffer (if before
+                                        (tuatara.buffer:buffer-name before)
+                                        (tuatara.buffer:unique-buffer-name name))
                                     'diff-mode
                                     (format nil "Comparing ~a with ~a...~%" (abbreviated-path old)
                                             (if (consp new) (compared-words new) (abbreviated-path new))))))

@@ -150,14 +150,14 @@ stretch without it is gone through many octets at a time.")
   "Index of the first occurrence of NEEDLE in the first FILLED octets of CHUNK
 starting at or after FROM and before BELOW (the start index limit), or NIL.
 Both are octet vectors. FROM below 0 counts as 0 and FILLED past the chunk as
-its length, so that nothing outside CHUNK is read. The places its first octet stands are found one
-octet at a time nearby (+NEAR-OCTETS+), else by POSITION, which looks at many
-octets at a time. The rest of it is compared there. Ignoring case, a letter's
-other case is looked for no further than the first case's next place, so the
-first found is the first there is, and no octet is looked at twice.
-OTHER-CASE, a cons kept by a caller that searches the same CHUNK again from
-where it left off, holds where the other case stands next and how far it was
-looked for, so that it is looked for once for the whole chunk."
+its length, so that nothing outside CHUNK is read. The places its first octet
+stands are found one octet at a time nearby (+NEAR-OCTETS+), else by POSITION,
+which looks at many octets at a time. The rest of it is compared there.
+Ignoring case, a letter's other case is looked for no further than the first
+case's next place, so the first found is the first there is, and no octet is
+looked at twice. OTHER-CASE, a cons kept by a caller that searches the same
+CHUNK again from where it left off, holds where the other case stands next and
+how far it was looked for, so that it is looked for once for the whole chunk."
   (declare (type octets chunk needle) (type fixnum from below filled) (optimize speed (safety 0)))
   (let ((n (length needle))
         (from (max from 0))
@@ -201,11 +201,12 @@ looked for, so that it is looked for once for the whole chunk."
 
 (defun scan-chunk-backward (chunk needle case-fold from &optional (filled (length chunk)) (floor 0))
   "Index of the last occurrence of NEEDLE in the first FILLED octets of CHUNK
-starting at or before FROM and at or after FLOOR, or NIL. As SCAN-CHUNK, backwards: the places its
-first octet stands found nearby one by one, else by POSITION from the end, a
-letter's other case looked for no further back than the first case's next
-place, the nearer to FROM taken first. FLOOR below 0 counts as 0 and FILLED
-past the chunk as its length, so that nothing outside CHUNK is read."
+starting at or before FROM and at or after FLOOR, or NIL. As SCAN-CHUNK,
+backwards: the places its first octet stands found nearby one by one, else by
+POSITION from the end, a letter's other case looked for no further back than
+the first case's next place, the nearer to FROM taken first. FLOOR below 0
+counts as 0 and FILLED past the chunk as its length, so that nothing outside
+CHUNK is read."
   (declare (type octets chunk needle) (type fixnum from filled floor) (optimize speed (safety 0)))
   (let ((n (length needle))
         (floor (max floor 0))

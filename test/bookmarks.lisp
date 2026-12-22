@@ -478,7 +478,7 @@
                                  #'wait-for-unbuffered-jobs :tick :tick)
                            :width 120)
                (declare (ignore editor))
-               (true (tuatara.frontend.fake:fake-frame-showing f "nothing written")))
+               (true (message-says f "nothing written")))
              (is equal '() (tuatara.io:directory-entries evidence)))
         (forget-all-bookmarks)))))
 

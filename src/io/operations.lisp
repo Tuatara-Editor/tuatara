@@ -58,7 +58,7 @@ is /etc/file."
 
 (defun rename-entry (from-dirfd old to-dirfd new flags)
   "Renameat2: the entry named at OLD (a pointer to a name ending in null
-(NUL)) of the directory open as FROM-DIRFD named NEW in TO-DIRFD's, with
+\(NUL)) of the directory open as FROM-DIRFD named NEW in TO-DIRFD's, with
 FLAGS (1 never over one there already, 2 the two swapped). 0 when done, else -1 and the errno."
   (if (zerop (%renameat2 from-dirfd old to-dirfd new flags))
       0
@@ -256,6 +256,12 @@ another name after does, and as a path typed for a directory does."
 directory's name as one to put another name after (\"/\" for an empty one)."
   (if (slash-ended-p name) name (concatenate 'string name "/")))
 
+(defun without-end-slash (name)
+  "NAME, a directory's path, without the / at its end (SLASH-ENDED), as a path
+is compared with others: \"/\" for the root, and for an empty one."
+  (let ((bare (string-right-trim "/" name)))
+    (if (string= bare "") "/" bare)))
+
 (defun directory-name (directory &key clean)
   "DIRECTORY (a string or pathname, ~ for the home directory) as an absolute
 native name ending with a slash; with CLEAN, . and .. taken away as they
@@ -314,7 +320,7 @@ by where the directory opened really is."
 
 (defun fd-entry-names (fd path)
   "The names (octets) of what is in the directory open as file descriptor
-(FD), but . and .., sorted; FD stays open."
+\(FD), but . and .., sorted; FD stays open."
   (let ((names '()))
     (map-directory-fd (lambda (octets)
                         (unless (dot-entry-name-p octets)
@@ -890,7 +896,7 @@ from it that is on the same device."
     (loop for here = (native directory) then up
           for up = (parent-path here)
           when (or (top-path-p here) (not (eql device (let ((stamp (path-stamp up))) (and stamp (stamp-dev stamp))))))
-            return (if (string= here "/") "/" (concatenate 'string (string-right-trim "/" here) "/")))))
+            return (slash-ended here))))
 
 (defun ensure-trash (trash)
   "Make TRASH, a trash directory, with its files/ and info/, for you alone
@@ -909,22 +915,26 @@ OWNER (a user id) when given."
     (and stamp (eq (stamp-kind stamp) :directory)
          (or (not owner-p) (= (stamp-uid stamp) owner)))))
 
+(defun shared-trash-sound-p (top)
+  "True when the drive whose top is TOP has a shared .Trash as the trash's
+rules ask: a directory itself, no symbolic link to one, with the sticky bit."
+  (let ((stamp (path-stamp (path-join top ".Trash") :follow nil :failure nil)))
+    (and stamp (eq (stamp-kind stamp) :directory)
+         (logtest #o1000 (stamp-mode stamp)))))
+
 (defun drive-trash-sound-p (trash top)
   "True when the trash TRASH on the drive whose top is TOP may be used: it,
 its files/ and info/ directories themselves and yours, none a symbolic link
-leading elsewhere; a shared .Trash above it a directory itself with the
-sticky bit, as the trash's rules ask. A trash put there by someone else, or
+leading elsewhere; a shared .Trash above it sound (SHARED-TRASH-SOUND-P). A
+trash put there by someone else, or
 with links in it, is left alone: deleting, putting back or putting in it
 could reach files outside it."
   (let ((uid (sb-posix:getuid)))
     (and (real-directory-p trash :owner uid)
          (real-directory-p (path-join trash "files/") :owner uid)
          (real-directory-p (path-join trash "info/") :owner uid)
-         (let ((shared (format nil "~a.Trash/" top)))
-           (or (not (uiop:string-prefix-p shared trash))
-               (let ((stamp (path-stamp (string-right-trim "/" shared) :follow nil :failure nil)))
-                 (and stamp (eq (stamp-kind stamp) :directory)
-                      (logtest #o1000 (stamp-mode stamp)))))))))
+         (or (not (uiop:string-prefix-p (slash-ended (path-join top ".Trash")) trash))
+             (shared-trash-sound-p top)))))
 
 (defun trash-for (path)
   "The trash directory a file at PATH goes to, as two values: the directory,
@@ -932,7 +942,7 @@ and the top it counts names from (NIL for your own trash, where names
 are whole). Your own trash when it is on the same file system; else, on
 that file system's top, .Trash/UID, with your user id (UID), when an
 administrator made .Trash (sticky, not a link), else .Trash-UID; on another
-drive, only a trash that is sound \(DRIVE-TRASH-SOUND-P), a FILE-SYSTEM-ERROR
+drive, only a trash that is sound (DRIVE-TRASH-SOUND-P), a FILE-SYSTEM-ERROR
 when neither is."
   (let* ((device (stamp-dev (or (path-stamp (parent-path path)) (fail "examine" path))))
          (home (home-trash)))
@@ -950,13 +960,9 @@ not there yet. One already there that is not a directory of yours itself (a
 symbolic link put there), or whose files/ or info/ is not, is left alone,
 nothing made or changed where it leads. A FILE-SYSTEM-ERROR when neither will
 do."
-  (let* ((uid (sb-posix:getuid))
-         (shared (path-join top ".Trash"))
-         (shared-stamp (path-stamp shared :follow nil)))
-    (dolist (trash (append (and shared-stamp
-                                (eq (stamp-kind shared-stamp) :directory)
-                                (logtest (stamp-mode shared-stamp) #o1000)
-                                (list (path-join shared (format nil "~d/" uid))))
+  (let ((uid (sb-posix:getuid)))
+    (dolist (trash (append (and (shared-trash-sound-p top)
+                                (list (path-join (path-join top ".Trash") (format nil "~d/" uid))))
                            (list (path-join top (format nil ".Trash-~d/" uid))))
                    (error 'file-system-error :operation "put in the trash" :path path
                                              :reason "the trash on its drive has links in it or is not yours"))
@@ -1038,7 +1044,7 @@ its name after; NIL when neither is there."
       (let ((directory (tuatara.runtime:ignoring-errors-reported ("finding where the directory of ~a really is" path)
                       (real-path (parent-path path))))
             (name (native-file-name path)))
-        (and directory name (not (member name '("." "..") :test #'string=))
+        (and directory name (not (dot-entry-name-p name))
              (path-join directory name)))))
 
 (defun really-within-p (path directory)
@@ -1201,7 +1207,7 @@ system uses them again.")
 elsewhere (*COPY-ON-WRITE-FILE-SYSTEMS*), where overwriting it leaves its old contents on disk."
   (and (member (path-file-system path :follow nil) *copy-on-write-file-systems*) t))
 
-(defun wipe-file (path &key cancel progress (passes 1))
+(defun wipe-file (path &key cancel progress (passes 1) check)
   "Wipe the file at PATH: its contents overwritten PASSES times with random
 octets, each pass put on disk, then the file emptied, renamed to a random
 name, deleted, and its directory's change put on disk; so that its contents and
@@ -1211,13 +1217,17 @@ refused with a FILE-SYSTEM-ERROR. The renaming and deleting go by its directory,
 held open, and only while the name still leads to the very file overwritten.
 CANCEL, a cons, stops it between pieces when its car turns true (:STOPPED
 returned, the file then partly overwritten); PROGRESS is called with the
-octets overwritten so far, all passes counted. Returns T once it is gone."
+octets overwritten so far, all passes counted. CHECK, a function of the file
+descriptor (FD) it is open as, for reading and writing, and its stamp, says
+before anything is written why the very file opened is not to be wiped, in
+words, or NIL: :REFUSED and the words are returned then. Returns T once it is
+gone."
   (let ((native (native path)))
     (call-with-parent
      native
      (lambda (dirfd own)
-       (let ((fd (open-examined dirfd own (logior sb-posix:o-wronly
-                                                  +o-nofollow+) native :operation "wipe" :wanted "a file"))
+       (let ((fd (open-examined dirfd own (logior (if check sb-posix:o-rdwr sb-posix:o-wronly) +o-nofollow+) native
+                                :operation "wipe" :wanted "a file"))
              (random nil)
              (buffer (make-array 65536 :element-type '(unsigned-byte 8))))
          (unwind-protect
@@ -1229,6 +1239,8 @@ octets overwritten so far, all passes counted. Returns T once it is gone."
                                             :reason (format nil
                                                             "it has ~d names: the others keep its contents"
                                                             (stamp-nlink stamp))))
+                (let ((words (and check (funcall check fd stamp))))
+                  (when words (return-from wipe-file (values :refused words))))
                 (dotimes (pass passes)
                   (sb-posix:lseek fd 0 sb-posix:seek-set)
                   (let ((done 0))

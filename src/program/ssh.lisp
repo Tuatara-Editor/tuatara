@@ -227,29 +227,40 @@ output, what CONTROL and ARGUMENTS say of LINK's connection."
   "Say on the error output SAID, what ssh and the machine HOST wrote on its
 error output, each line with its control characters written out; a line
 ended by a carriage return and a newline, as ssh ends its own, ends there."
-  (dolist (line (uiop:split-string (string-right-trim '(#\Newline) said) :separator '(#\Newline)))
+  (dolist (line (tuatara.text:text-lines said))
     (setf line (string-right-trim '(#\Return) line))
     (unless (zerop (length line))
       (format *error-output* "tuatara: ~a: ~a~%" host (shown line)))))
 
-(defun link-refusal (host code report name)
+(defun ssh-failure-words (host code doing complained)
+  "Why asking the Tuatara on HOST through ssh to DOING (\"list its daemons\",
+say) came to nothing, in words, from the exit code CODE of the command there,
+CODE NIL meaning it did not answer in time: no answer, ssh's connection lost,
+or no tuatara on the PATH there. COMPLAINED is what ssh wrote on its error
+output, which is shown below the words: they point to it only when it holds
+something. NIL for any other code."
+  (case code
+    ((nil) (format nil "~a did not ~a within ~d seconds: the connection is given up"
+                   host doing *ssh-answer-seconds*))
+    (255 (format nil "ssh lost its connection to ~a~:[~; (it says why below)~]" host (plusp (length complained))))
+    (127 (format nil "~a has no tuatara on the PATH ssh's commands are run with there" host))))
+
+(defun link-refusal (host code report name &optional complained)
   "What a client says when the Tuatara on HOST, asked through ssh where the
 daemon NAME listens, ended with the exit code CODE (NIL: it did not answer
 in time) having said REPORT (READ-DAEMON-REPORT, NIL when it said nothing of
 the kind, :REFUSED when it named a home directory or socket ssh cannot be
-given), in words; NIL when it said where and is this build."
-  (cond ((null code)
-         (format nil "~a did not say where its daemon listens within ~d seconds: the connection is given up"
-                 host *ssh-answer-seconds*))
-        ((eql code 255) (format nil "ssh lost its connection to ~a (it says why below)" host))
-        ((eql code 127) (format nil "~a has no tuatara on the PATH ssh's commands are run with there" host))
+given), and ssh COMPLAINED, shown below, in words; NIL when it said where and
+is this build."
+  (cond ((member code '(nil 127 255)) (ssh-failure-words host code "say where its daemon listens" complained))
         ((eq report :refused)
          (format nil "the Tuatara on ~a names its home directory or the daemon's socket with characters ssh is not ~
                       given here (letters, digits, /, ., _ and - only, the socket's path short enough): it cannot be ~
                       shown from another machine" host))
         ((null report)
          (format nil "the Tuatara on ~a is too old to be shown from another machine~:[~;, or could not say ~
-                      where its daemon listens (it says why below)~]: update it there" host (eql code 1)))
+                      where its daemon listens~:[~; (it says why below)~]~]: update it there"
+                 host (eql code 1) (plusp (length complained))))
         ((or (/= (getf report :protocol) tuatara.frontend:+protocol+)
              (string/= (getf report :version) (tuatara:version-line)))
          (format nil "the daemon ~a on ~a runs ~a; this is ~a: update one of them" name host
@@ -646,20 +657,11 @@ output."
                       1)
                (multiple-value-bind (code said complained)
                    (run-ssh link (ssh-arguments link :session :quiet :command (list (link-tuatara link) "--daemons")))
-                 (cond ((null code)
-                        (format *error-output* "tuatara: ~a did not list its daemons within ~d seconds~%"
-                                host *ssh-answer-seconds*)
-                        1)
-                       ((eql code 127)
-                        (format *error-output* "tuatara: ~a has no tuatara on the PATH ssh's commands are run with ~
-                                                there~%" host)
-                        1)
-                       ((eql code 255)
-                        (format *error-output* "tuatara: ssh lost its connection to ~a~%" host)
+                 (cond ((member code '(nil 127 255))
+                        (say-why (ssh-failure-words host code "list its daemons" complained))
                         (when complained (say-what-ssh-said host complained))
                         1)
-                       (t (dolist (line (uiop:split-string (string-right-trim '(#\Newline) said)
-                                                           :separator '(#\Newline)))
+                       (t (dolist (line (tuatara.text:text-lines said))
                             (format t "~a~%" (shown line)))
                           (when complained (say-what-ssh-said host complained))
                           code)))))
@@ -773,7 +775,7 @@ as two values."
                                                           (and start (list "--start"))))
                  :ask t)
       (multiple-value-bind (report refused) (read-daemon-report said)
-        (let ((why (link-refusal host code (or report refused) name)))
+        (let ((why (link-refusal host code (or report refused) name complained)))
           (when why
             (let ((found (and (null report) (not refused) (integerp code) (not (member code '(127 255)))
                               (far-version-words link))))

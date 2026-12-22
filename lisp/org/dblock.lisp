@@ -309,7 +309,7 @@ and says why."
           (incf (dblock-job-done job)))))
     (dblock-check-stop)
     (setf (dblock-job-texts job) (nreverse (dblock-job-texts job)))
-    (setf (dblock-job-status job) :done)))
+    (tuatara.runtime:publish (dblock-job-status job) :done)))
 
 (defun dblock-start (parse blocks &key count)
   "Make BLOCKS again (as DBLOCK-BLOCKS gives them) of PARSE, the ORG-PARSE of
@@ -961,7 +961,7 @@ that of the total when nothing separates them."
 (defun clocktable-entry-row (layout entry total cut)
   "The row of a clock table of LAYOUT for ENTRY, (LEVEL HEADLINE MINUTES
 PROPERTIES TAGS TIMESTAMP) of CLOCKTABLE-FILE-TABLE; the headline shortened
-to CUT characters when that is a number. TOTAL is the minutes all the rows
+to CUT columns when that is a number. TOTAL is the minutes all the rows
 share."
   (destructuring-bind (level headline minutes props entry-tags stamp) entry
     (let ((time-columns (clocktable-layout-time-columns layout))
@@ -999,7 +999,7 @@ shortened, the link kept."
 (defun clocktable-file-rows (layout params file minutes entries total cut narrow)
   "The rows of a clock table of LAYOUT for FILE with its MINUTES and ENTRIES, of
 TOTAL minutes in all: its own row when the table has a column for the file,
-then a row for each entry, their headlines cut to NARROW characters when CUT."
+then a row for each entry, their headlines cut to NARROW columns when CUT."
   (append (when (clocktable-layout-multifile layout)
             (list (clocktable-file-row layout params file
                                        (and (clocktable-flag params :filetitle) (clocktable-file-title file))
@@ -1027,7 +1027,8 @@ are data: a bar in a title, a link or a property keeps its column."
     (when (and (integerp narrow) (clocktable-flag params :link))
       (setf narrow (format nil "~d!" narrow)))
     (when (and (stringp narrow) (cl-ppcre:scan "^[0-9]+!$" narrow))
-      (setf cut t narrow (parse-integer narrow :junk-allowed t)))
+      ;; a width of more digits than any line has is none: the standard one
+      (setf cut t narrow (or (whole-number narrow :end (1- (length narrow)) :most-digits 9) 40)))
     (loop for row in (append
                       (when (and (integerp narrow) (not cut))
                         ;; the width mark Org puts above the table, over the headline's column
@@ -1174,7 +1175,7 @@ with its archives for file-with-archives (ORG-ARCHIVE-FILES-OF). Of a list, each
 name read from the directory of BUFFER's file (the block's own), those that are
 agenda files or stand beside that file (in its directory or under it, links
 followed). Another is left out and said, since a file must not have the editor
-read what it names. NIL for the scopes within the buffer."
+read what it names. :OWN for the scopes within the buffer."
   (cond ((listp scope)
          (let* ((agenda (org-agenda-file-paths))
                 (file (tuatara.buffer:buffer-file buffer))
@@ -1197,13 +1198,12 @@ read what it names. NIL for the scopes within the buffer."
                                     append (cons path (let ((text (nth-value 1 (clocktable-file-tree path))))
                                                         (and text (org-archive-files-of path text agenda)))))
                               :test #'equal :from-end t)))
-        ((string-equal scope "file-with-archives")
-         (let ((file (tuatara.buffer:buffer-file buffer)))
-           (and file (let ((path (tuatara.io:native file)))
-                       (cons path (let ((text (nth-value 1 (clocktable-own-tree buffer))))
-                                    (and text (org-archive-files-of path text))))))))
+        ((and (string-equal scope "file-with-archives") (tuatara.buffer:buffer-file buffer))
+         (let ((path (tuatara.io:native (tuatara.buffer:buffer-file buffer)))
+               (text (nth-value 1 (clocktable-own-tree buffer))))
+           (cons path (and text (org-archive-files-of path text)))))
         ((string-equal scope "agenda") (org-agenda-file-paths))
-        (t nil)))
+        (t :own)))
 
 (defun clocktable-file-tree (path)
   "The parse of the Org file at PATH as two values, its tree and text, from
@@ -1244,7 +1244,8 @@ gives it, the week and the month beginning as :wstart and :mstart say."
                     :wstart (clocktable-week-start params) :mstart (clocktable-month-start params)))
 
 (defparameter *clocktable-most-steps* 1000
-  "The most tables a stepped clock table writes: steps past that are left out, and said to be.")
+  "The most tables a stepped clock table writes: steps past that are left out,
+and said to be; those :stepskip0 leaves out do not count.")
 
 (defun clocktable-param-time (value)
   "The universal time a clock table's :tstart or :tend VALUE names, a
@@ -1252,47 +1253,100 @@ timestamp as written; NIL for none."
   (let ((ts (and (stringp value) (org-read-ts value))))
     (and ts (org-ts-time ts))))
 
+(defun clocktable-scope (params)
+  "The :scope of a clock table's PARAMS: a list of files, or a word in small
+letters (file without one, subtree, tree, tree2, agenda, agenda-with-archives,
+file-with-archives); NIL for one a clock table does not know."
+  (let ((scope (getf params :scope)))
+    (if (consp scope)
+        scope
+        (let ((word (string-downcase (princ-to-string (or scope "file")))))
+          (cond ((string= word "nil") "file")
+                ((cl-ppcre:scan "^(?:(?:file|agenda)(?:-with-archives)?|subtree|tree(?:[1-9]\\d?)?)$" word) word))))))
+
+(defun clocktable-refused-p (params)
+  "True, and said, when a clock table cannot be made of PARAMS: its :scope or
+its :block is none a clock table knows. Its block is then left as it was."
+  (cond ((null (clocktable-scope params))
+         (message "The clock table's :scope ~a is not one it knows: file, subtree, tree, tree2, agenda, ~
+                  agenda-with-archives, file-with-archives or a list of files" (getf params :scope))
+         t)
+        ((and (getf params :block) (null (nth-value 2 (clocktable-block-of params (org-now)))))
+         (message "The clock table's :block ~a is not one Org knows" (getf params :block))
+         t)))
+
+(defun clocktable-scope-root (scope tree)
+  "The headline of TREE, the parse of the buffer holding the block, a clock
+table of SCOPE covers with all under it: the one the block is under for
+subtree, the one of level 1 above it for tree, of level 2 for tree2; NIL, the
+whole file, for another scope or where the block is under none."
+  (when (and (stringp scope) (cl-ppcre:scan "^(?:sub)?tree" scope))
+    (let ((level (cond ((string= scope "subtree") nil)
+                       ((string= scope "tree") 1)
+                       (t (parse-integer scope :start 4)))))
+      (loop for headline = (org-current-headline tree (or *dblock-position*
+                                                          (org-parse-point (org-parse-now (current-buffer)))))
+              then (org-node-parent headline)
+            while (and headline level (> (org-property headline :level) level)
+                       (eq (org-node-type (org-node-parent headline)) 'headline))
+            finally (return headline)))))
+
+(defun clocktable-sources (params)
+  "What a clock table of PARAMS is made from, each (PATH TREE TEXT ROOT): the
+parse of each file of its :scope, TREE NIL for one that cannot be read, or that
+of the buffer holding the block, PATH then NIL when it has no file, with the
+headline ROOT the table is held to (CLOCKTABLE-SCOPE-ROOT). As a second value,
+true when they are files the scope names."
+  (let* ((scope (clocktable-scope params))
+         (buffer (current-buffer))
+         (files (memo-values *clocktable-parses* (cons :files scope)
+                             (lambda () (clocktable-scope-files scope buffer)))))
+    (if (eq files :own)
+        (let ((file (tuatara.buffer:buffer-file buffer)))
+          (multiple-value-bind (tree text) (clocktable-own-tree buffer)
+            (list (list (and file (tuatara.io:native file)) tree text (clocktable-scope-root scope tree)))))
+        (values (loop for path in files
+                      collect (multiple-value-bind (tree text) (clocktable-file-tree path) (list path tree text nil)))
+                t))))
+
+(defun clocktable-clocked-times (sources)
+  "The clocks in SOURCES (CLOCKTABLE-SOURCES), each (START . END) in universal
+time, the earliest begun first; as a second value, true when there is also a
+time given alone, which counts in every step of a stepped table."
+  (let ((times '()) (alone nil))
+    (loop for (nil tree text root) in sources
+          do (labels ((walk (node)
+                        (dolist (clock (clocktable-clocks node text))
+                          (cond ((atom clock) (setf alone t))
+                                ((< (car clock) (cdr clock)) (push clock times))))
+                        (dolist (child (org-node-children node))
+                          (when (eq (org-node-type child) 'headline) (walk child)))))
+               (when tree (walk (or root tree)))))
+    (values (sort times #'< :key #'car) alone)))
+
 (defun clocktable-one (params)
   "One clock table of PARAMS, as two values: its text (its caption, or
 :header's text instead, then the table) and its minutes."
   (let* ((now (org-now))
-         (scope-param (or (getf params :scope) "file"))
-         (scope (if (listp scope-param) scope-param (string-downcase (princ-to-string scope-param))))
+         (scope (clocktable-scope params))
          (block (getf params :block)))
+    (when (clocktable-refused-p params)
+      (return-from clocktable-one (values (or (getf params :content) "") 0)))
     (multiple-value-bind (bstart bend words) (if block (clocktable-block-of params now) (values nil nil nil))
-      (when (and block (null words))
-        (message "The clock table's :block ~a is not one Org knows" block)
-        (return-from clocktable-one (values (or (getf params :content) "") 0)))
       ;; the block's time when there is one, else the times given
       (let* ((tstart (if block bstart (clocktable-param-time (getf params :tstart))))
              (tend (if block bend (clocktable-param-time (getf params :tend))))
-             (buffer (current-buffer))
-             (files (memo-values *clocktable-parses*
-                                 (cons :files scope)
-                                 (lambda () (clocktable-scope-files scope buffer))))
-             (tables
-               (if files
-                   (loop for path in files
-                         collect (multiple-value-bind (tree text) (clocktable-file-tree path)
-                                   (if tree
-                                       (clocktable-file-table tree text path params tstart tend :link-path path)
-                                       (list path 0 '()))))
-                   (multiple-value-bind (tree text) (clocktable-own-tree buffer)
-                     (let ((root (and (member scope '("subtree" "tree") :test #'equal)
-                                      (let ((here (org-current-headline
-                                                   tree (or *dblock-position*
-                                                            (org-parse-point (org-parse-now buffer))))))
-                                        (if (string= scope "tree")
-                                            (loop for h = here then (org-node-parent h)
-                                                  while (and h (eq (org-node-type (org-node-parent h)) 'headline))
-                                                  finally (return h))
-                                            here))))
-                           (file (tuatara.buffer:buffer-file buffer)))
-                       (list (clocktable-file-table tree text (and file (tuatara.io:native file)) params tstart tend
-                                                    :root root :link-path (and file (tuatara.io:native file))))))))
+             (files nil)
+             (tables (multiple-value-bind (sources files-p) (clocktable-sources params)
+                       (setf files files-p)
+                       (loop for (path tree text root) in sources
+                             collect (if tree
+                                         (clocktable-file-table tree text path params tstart tend
+                                                                :root root :link-path path)
+                                         (list path 0 '())))))
              ;; a file with its archives is one file to the table
              (multifile (and files (not (clocktable-flag params :hidefiles))
-                             (not (and (stringp scope) (string-equal scope "file-with-archives")))))
+                             (not (equal scope "file-with-archives"))))
              (header (getf params :header))
              (caption (if (and (stringp header) (not (equalp header "nil")))
                           header
@@ -1345,7 +1399,7 @@ are). The block's old text when it has neither a block nor both times."
          (mstart (clocktable-month-start params))
          (block (getf params :block))
          (skip0 (clocktable-flag params :stepskip0)))
-    (multiple-value-bind (bstart bend words) (if block (clocktable-block-of params (org-now)) (values nil nil nil))
+    (multiple-value-bind (bstart bend) (if block (clocktable-block-of params (org-now)) (values nil nil))
       ;; without a start, from the year Org was born, as Org has it
       (let ((start (or (and block bstart)
                        (clocktable-param-time (getf params :tstart))
@@ -1355,38 +1409,45 @@ are). The block's old text when it has neither a block nor both times."
                (message "The clock table's :step ~a is not one Org knows: ~
                         day, week, semimonth, month, quarter or year" step)
                (or (getf params :content) ""))
-              ((and block (null words))
-               (message "The clock table's :block ~a is not one Org knows" block)
-               (or (getf params :content) ""))
+              ((clocktable-refused-p params) (or (getf params :content) ""))
               ((null end)
                (message "A clock table's :step needs a :block, or a :tend")
                (or (getf params :content) ""))
               (t
                (let* ((last-skipped nil)
                       (begun start)
-                      (written (with-output-to-string (out)
-                                (loop for made from 0
-                                      while (< start end)
-                                      do (dblock-progress (/ (- start begun) (- end begun)))
-                                         (when (>= made *clocktable-most-steps*)
-                                           (message "The clock table stops at ~d steps" *clocktable-most-steps*)
-                                           (return))
-                                         (let ((next (clocktable-step-next start step wstart mstart)))
-                                           ;; a step that gets nowhere would go on for ever
-                                           (when (<= next start)
-                                             (message "The clock table's steps go nowhere from ~a"
-                                                      (org-timestamp-text start :clock nil))
-                                             (return))
-                                           (multiple-value-bind (text total)
-                                               (clocktable-one (list* :header "" :step nil :block nil
-                                                                      :tstart (org-timestamp-text start)
-                                                                      :tend (org-timestamp-text (min end next))
-                                                                      params))
-                                             (setf last-skipped (and skip0 (zerop total)))
-                                             (unless last-skipped
-                                               (format out "~%~a~a~%~a" title (org-timestamp-text start :clock nil)
-                                                       text)))
-                                           (setf start next))))))
+                      (made 0)
+                      (written
+                        (multiple-value-bind (clocks alone)
+                            (if skip0 (clocktable-clocked-times (clocktable-sources params)) (values '() t))
+                          (with-output-to-string (out)
+                            (loop while (< start end)
+                                  do (dblock-progress (/ (- start begun) (- end begun)))
+                                     (let ((next (clocktable-step-next start step wstart mstart)))
+                                       ;; a step that gets nowhere would go on for ever
+                                       (when (<= next start)
+                                         (message "The clock table's steps go nowhere from ~a"
+                                                  (org-timestamp-text start :clock nil))
+                                         (return))
+                                       ;; a step no clock falls in is passed over without its table made
+                                       (loop while (and clocks (<= (cdr (first clocks)) start)) do (pop clocks))
+                                       (setf last-skipped t)
+                                       (cond ((or alone (and clocks (< (car (first clocks)) next)))
+                                              (when (>= made *clocktable-most-steps*)
+                                                (message "The clock table stops at ~d steps" *clocktable-most-steps*)
+                                                (return))
+                                              (multiple-value-bind (text total)
+                                                  (clocktable-one (list* :header "" :step nil :block nil
+                                                                         :tstart (org-timestamp-text start)
+                                                                         :tend (org-timestamp-text (min end next))
+                                                                         params))
+                                                (unless (and skip0 (zerop total))
+                                                  (setf last-skipped nil)
+                                                  (incf made)
+                                                  (format out "~%~a~a~%~a" title (org-timestamp-text start :clock nil)
+                                                          text))))
+                                             ((null clocks) (return)))
+                                       (setf start next)))))))
                  (cond ((zerop (length written)) (string #\Newline))
                        (last-skipped (concatenate 'string written (string #\Newline)))
                        (t written)))))))))

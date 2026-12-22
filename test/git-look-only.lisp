@@ -1167,3 +1167,47 @@ is First."
         (false (tuatara.frontend.fake:fake-frame-showing f "not given --end-of-options"))
         (true (search "+two" (tuatara.buffer:buffer-string (git-buffer-named "*git stash@{0}*")))))
       (kill-buffers-visiting dir))))
+
+(define-test (git shadow-made-while-head-moves-made-again)
+  ;; a checkout while a shadow is being copied: the next run of git reads the branch checked out, not the one before
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "branch" "two")
+    (let ((top (tuatara.git:repository-top (namestring dir))) (moved nil))
+      (multiple-value-bind (directory common) (tuatara.git::git-real-directories top)
+        (flet ((head ()
+                 (multiple-value-bind (shadow place) (tuatara.git::take-git-shadow top directory common)
+                   (prog1 (alexandria:read-file-into-string
+                           (concatenate 'string (tuatara.git::git-shadow-directory shadow) "HEAD"))
+                     (tuatara.git::let-go-of-git-shadow shadow place)))))
+          (sb-int:encapsulate 'tuatara.git::git-copy-tree 'moves
+                              (lambda (copy &rest arguments)
+                                (unless moved (setf moved t) (git-output dir "checkout" "-q" "two"))
+                                (apply copy arguments)))
+          (unwind-protect (head) (sb-int:unencapsulate 'tuatara.git::git-copy-tree 'moves))
+          (is equal (format nil "ref: refs/heads/two~%") (head))
+          ;; and once nothing moves, the same shadow serves
+          (is = 0 (nth-value 1 (counting-calls (tuatara.git::make-git-shadow-of) (head)))))))))
+
+(define-test (git linked-worktree-head-log-read-again)
+  ;; the log of a linked worktree's HEAD, in the worktree's own directory, is copied again once it changed
+  (with-test-directory (dir)
+    (let* ((top (tuatara.io:native dir))
+           (common (tuatara.io:path-join top "git/"))
+           (own (tuatara.io:path-join top "git/worktrees/tree/"))
+           (shadow (tuatara.git::make-git-shadow (tuatara.io:path-join top "shadow/"))))
+      (ensure-directories-exist (merge-pathnames "shadow/logs/" dir))
+      (put-file (ensure-directories-exist (merge-pathnames "git/logs/HEAD" dir)) "main")
+      (dolist (text '("one" "one more"))
+        (put-file (ensure-directories-exist (merge-pathnames "git/worktrees/tree/logs/HEAD" dir)) text)
+        (tuatara.git::git-copy-logs top own common shadow :all)
+        (is equal text (alexandria:read-file-into-string (merge-pathnames "shadow/logs/HEAD" dir)))))))
+
+(define-test (git branch-in-a-table-not-known)
+  ;; where references are in a table, the file HEAD names no branch: none is told, and none said to be detached
+  (with-test-directory (dir)
+    (uiop:run-program (list "git" "init" "-q" "--ref-format=reftable" "-b" "main" (namestring dir)))
+    (let ((trees (tuatara.git::git-worktrees-read (tuatara.git:repository-top (namestring dir)))))
+      (is equal '(nil t) (rest (first trees)))
+      (is equal "(branch not known)"
+          (tuatara.command:candidate-annotation (first (tuatara.git::git-worktree-candidates trees)))))))

@@ -10,7 +10,7 @@ It is the place for settings, keys of your own and the packages to load.
 An error in it is shown on the echo row and the editor starts anyway; the
 forms read before the error are kept.
 .SS Where it is
-.I ~/.config/tuatara/init.lisp
+.I \(ti/.config/tuatara/init.lisp
 or, when
 .B XDG_CONFIG_HOME
 is set,
@@ -33,7 +33,7 @@ what it does and, after
 what it is when it is not set; take away the leading
 .B ;;
 to use one.
-The tabs some languages' own tools require are set there, uncommented.
+The tabs some languages\(aq own tools require are set there, uncommented.
 .SS How it is read
 The forms are read in order, in the package
 .BR tuatara\-user ,
@@ -74,7 +74,7 @@ or
 .B :mode
 say.
 .B :map :leader
-binds in the leader's map, the keys after the leader key in the modal
+binds in the leader\(aqs map, the keys after the leader key in the modal
 layer, and after
 .B C\-x SPC
 in every buffer and state.
@@ -114,7 +114,7 @@ The starter shows each keyword with an example.
 .SS Safe defaults
 Nothing in the starter changes what tuatara does: every setting is commented
 out, so a start with the starter and one without an init file are the same.
-A project's language servers and tools run only when you answered that you
+A project\(aqs language servers and tools run only when you answered that you
 trust the project, and a package is compiled and loaded only after you
 answered the question about it (\fB*package\-ask\-before\-loading*\fR).
 The setting \fB*safe\-directories*\fR names directories whose files are always
@@ -127,19 +127,19 @@ Four directories, each named
 .IR tuatara/ ,
 and where the XDG variable is not set:
 .TP
-.I ~/.config/tuatara/
+.I \(ti/.config/tuatara/
 .RB ( XDG_CONFIG_HOME )
 What you wrote.
 .TP
-.I ~/.local/state/tuatara/
+.I \(ti/.local/state/tuatara/
 .RB ( XDG_STATE_HOME )
 What tuatara remembers of what you did.
 .TP
-.I ~/.local/share/tuatara/
+.I \(ti/.local/share/tuatara/
 .RB ( XDG_DATA_HOME )
 What you added to it, and what it fetched.
 .TP
-.I ~/.cache/tuatara/
+.I \(ti/.cache/tuatara/
 .RB ( XDG_CACHE_HOME )
 What it makes again when it is gone.
 .PP

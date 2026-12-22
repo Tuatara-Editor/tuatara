@@ -43,6 +43,15 @@ or narrow it; KIND :added, :changed or :deleted."
   "The name of the file at PATH from its directory, as git is given it there (GIT-OBJECT-NAME)."
   (concatenate 'string "./" (tuatara.io:native-file-name path)))
 
+(defun committed-path (path)
+  "Where git is asked for the text of the file at PATH: the file itself, or for a
+link the file it leads to, as git keeps for a link only where that is. NIL for
+one leading nowhere, or into evidence, whose repository is not looked at."
+  (if (eq :symlink (tuatara.io:path-kind path :follow nil))
+      (let ((real (tuatara.io:real-path path)))
+        (and real (not (may-be-evidence-p real)) real))
+      path))
+
 (defun committed-id (path &key cancel)
   "The id git gives the text of the file at PATH in HEAD, asked by one git
 process (RUN-GIT) that reads nothing of it; NIL when git has no such file,
@@ -142,7 +151,8 @@ order of place, or NIL for none."
 (define-record (vc-job (:include shown-text-job) (:constructor make-vc-job (buffer version)) (:copier nil))
   "The version-control marks of BUFFER's file worked out in the background
 from its text at VERSION, a look at a file shown (SHOWN-TEXT-JOB); RESULT,
-once done, (TRACKED HUNKS) as VC-START-REFRESH says.")
+once done, (TRACKED SPANS): whether git has the file, and the lines that differ
+from what it has (HUNK-SPANS).")
 
 (tuatara.runtime:define-job-words vc-job
   :doing "Comparing with git"
@@ -150,13 +160,14 @@ once done, (TRACKED HUNKS) as VC-START-REFRESH says.")
 
 (defun vc-start-refresh (buffer)
   "Work out in the background whether BUFFER's file is in git and its marks, a
-job (VC-JOB). Git is asked for the committed text's lines
-\(COMMITTED-LINE-HASHES, or COMMITTED-ID for a file too large to compare), and
-the texts are compared on a thread of their own, from the buffer's text as it is
-now, which never changes, so that nothing waits for it. The result is put in as
-the job is taken in. A refresh started before for BUFFER is stopped
-\(START-SHOWN-TEXT-JOB). The text of a file mapped from disk and compared is
-read as a slice (BUFFER-SLICE), which keeps the mapping while the job reads it."
+job (VC-JOB). Git is asked, where the file really is (COMMITTED-PATH), for the
+committed text's lines (COMMITTED-LINE-HASHES, or COMMITTED-ID for a file too
+large to compare), and the texts are compared on a thread of their own, from the
+buffer's text as it is now, which never changes, so that nothing waits for it.
+The result is put in as the job is taken in. A refresh started before for BUFFER
+is stopped (START-SHOWN-TEXT-JOB). The text of a file mapped from disk and
+compared is read as a slice (BUFFER-SLICE), which keeps the mapping while the
+job reads it."
   (let* ((path (tuatara.buffer:buffer-file buffer))
          (compare (and (tuatara.io:buffer-file-stamp buffer)
                        (<= (tuatara.buffer:buffer-size buffer) *vc-gutter-max-bytes*))))
@@ -165,12 +176,14 @@ read as a slice (BUFFER-SLICE), which keeps the mapping while the job reads it."
      (make-vc-job buffer nil) 'vc-refresh
      (lambda (job)
        (let ((cancel (tuatara.runtime:job-cancel job))
-             (rope (vc-job-rope job)))
-         (if compare
-             (multiple-value-bind (committed too-large) (committed-line-hashes path :cancel cancel)
-               (list (and (or committed too-large) t)
-                     (and committed (hunk-spans rope (diff-hunks committed (rope-line-hashes rope))))))
-             (list (and (committed-id path :cancel cancel) t) nil))))
+             (rope (vc-job-rope job))
+             (path (committed-path (tuatara.io:native path))))
+         (cond ((null path) '())
+               (compare
+                (multiple-value-bind (committed too-large) (committed-line-hashes path :cancel cancel)
+                  (list (and (or committed too-large) t)
+                        (and committed (hunk-spans rope (diff-hunks committed (rope-line-hashes rope)))))))
+               (t (list (and (committed-id path :cancel cancel) t) nil)))))
      :name "tuatara version control" :slice compare)))
 
 (defmethod tuatara.runtime:job-take-in ((job vc-job))

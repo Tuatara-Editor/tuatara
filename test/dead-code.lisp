@@ -15,7 +15,8 @@
 (in-package #:tuatara.tests)
 
 (defparameter *dead-code-allowed*
-  '(("compiler-core-toplevel" "named by a string when the compiling core is saved"))
+  '(("compiler-core-toplevel" "named by a string when the compiling core is saved")
+    ("git-stamps" "obsolete, and kept until 1.0 for a package that may call it"))
   "The definitions nothing calls that are kept, each (NAME REASON): the name as it is written, a few words on why.")
 
 (defun listing-form-p (text start)

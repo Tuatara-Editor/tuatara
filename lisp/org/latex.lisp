@@ -310,16 +310,37 @@ when its :EXPORT: drawer says contents: no."
   (dolist (child (org-node-children node))
     (org-latex-element child out)))
 
+(defun org-captioned-p (node)
+  "True when NODE has a #+CAPTION, not an empty one."
+  (let ((caption (getf (org-property node :affiliated) :caption)))
+    (and (stringp caption) (plusp (length (string-trim *org-blanks* caption))))))
+
 (defun org-latex-caption (node)
   "NODE's #+CAPTION as LaTeX, or NIL when it has none or an empty one."
-  (let ((caption (getf (org-property node :affiliated) :caption)))
-    (and (stringp caption)
-         (plusp (length (string-trim *org-blanks* caption)))
-         (org-latex-string caption))))
+  (and (org-captioned-p node) (org-latex-string (getf (org-property node :affiliated) :caption))))
+
+(defun org-latex-labelled-within-p (node)
+  "True when the label of the element NODE is written within it: in the
+environment of a special block, beside the caption of a table, a block of
+code or a picture on its own."
+  (case (org-node-type node)
+    (special-block t)
+    ((table src-block example-block fixed-width) (org-captioned-p node))
+    (paragraph (and (org-captioned-p node) (org-export-picture-alone-p node)))))
 
 (defun org-latex-name-label (node)
-  "\\label{...} for NODE when it has a #+NAME, else an empty string."
-  (if (org-property node :name) (format nil "\\label{~a}" (org-latex-label node)) ""))
+  "\\label{...} for NODE when it has a #+NAME and its label is written within
+it (ORG-LATEX-LABELLED-WITHIN-P), else an empty string."
+  (if (and (org-property node :name) (org-latex-labelled-within-p node))
+      (format nil "\\label{~a}" (org-latex-label node))
+      ""))
+
+(defun org-latex-place-label (node)
+  "What marks the place before NODE, an element with a #+NAME whose label is
+not written within it, so that a link to it leads there; else an empty string."
+  (if (and (org-property node :name) (not (org-latex-labelled-within-p node)))
+      (format nil "\\phantomsection\\label{~a}~%" (org-latex-label node))
+      ""))
 
 (defun latex-verbatim-escape (string out &key (start 0) (end (length string)) (column 0) (run 0) (tab-width 8))
   "Write STRING from START below END to OUT for a Verbatim environment that
@@ -558,7 +579,10 @@ part of another."
         (terpri out)))))
 
 (defun org-latex-element-itself (node type out)
-  "Write the element NODE, of TYPE, to OUT, as its kind is written."
+  "Write the element NODE, of TYPE, to OUT, as its kind is written, the mark a
+link to its name leads to before it (ORG-LATEX-PLACE-LABEL)."
+  (when (org-latex-printed-p type)
+    (write-string (org-latex-place-label node) out))
   (case type
     ((org-data section dynamic-block) (org-latex-elements node out))
     (headline (org-latex-headline node out))
@@ -576,10 +600,17 @@ part of another."
     (horizontal-rule (format out "\\noindent\\rule{\\linewidth}{0.5pt}~%"))
     (quote-block (format out "\\begin{quote}~%") (org-latex-elements node out) (format out "\\end{quote}~%"))
     (center-block (format out "\\begin{center}~%") (org-latex-elements node out) (format out "\\end{center}~%"))
-    (special-block (let ((name (org-property node :type)))
-                     (format out "\\begin{~a}~a~%" name (org-latex-name-label node))
+    (special-block (let* ((name (org-property node :type))
+                          ;; the name comes from the note as any words do: only one LaTeX can have is written
+                          (environment (cl-ppcre:scan "^[A-Za-z][A-Za-z0-9*-]*$" name)))
+                     (if environment
+                         (format out "\\begin{~a}~a~%" name (org-latex-name-label node))
+                         (progn (export-note "~s is no name of a LaTeX environment: what its block holds is ~
+                                              written alone"
+                                             name)
+                                (format out "~a~%" (org-latex-name-label node))))
                      (org-latex-elements node out)
-                     (format out "\\end{~a}~%" name)))
+                     (when environment (format out "\\end{~a}~%" name))))
     (verse-block (format out "\\begin{verse}~%")
                  (write-string (org-latex-objects-text node :newlines t) out)
                  (format out "~%\\end{verse}~%"))

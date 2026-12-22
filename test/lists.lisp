@@ -33,12 +33,6 @@ return the frontend and the editor."
       (values f (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                               :buffer (tuatara.buffer:find-buffer "*scratch*"))))))
 
-(defun echo-text (frontend)
-  "What the echo area says in FRONTEND's last frame, without the blanks around it."
-  (string-trim " "
-               (tuatara.frontend.fake:fake-screen-line frontend
-                                                       (1- (length (tuatara.frontend.fake:fake-screen frontend))))))
-
 (defun session-mark (editor)
   "The mark of EDITOR's current buffer, and whether it is active."
   (let ((b (session-buffer editor)))
@@ -108,6 +102,18 @@ a keyword, with where it stood: (NAME . POSITION)."
     (is equal '(12 "") (moved :lisp-mode "(insert #\\;)" "C-M-f"))
     (is equal '(12 "") (moved :lisp-mode "(insert #\\\")" "C-M-f"))
     (is equal '(12 "") (moved :lisp-mode "(insert #\\))" "C-M-f"))))
+
+(define-test (lists quoted-group-taken-whole)
+  ;; without a grammar too, the quote before a group belongs to it, but not a sign that goes with what is before it
+  (flet ((moved (text keys point)
+           (session-point (nth-value 1 (session-in nil text keys :point point)))))
+    (is = 4 (moved "foo '(a b)" "C-M-b" 10))
+    (is = 10 (moved "foo '(a b)" "C-M-f" 4))
+    (is = 1 (moved "(,@(a b) c)" "C-M-b" 8))
+    (is = 8 (moved "(,@(a b) c)" "C-M-f" 1))
+    (is = 4 (moved "foo 'c" "C-M-b" 6))
+    (is = 4 (moved "(a),(b)" "C-M-b" 7))
+    (is = 4 (moved "(a),(b)" "C-M-f" 3))))
 
 ;;; Groups
 
@@ -447,7 +453,7 @@ struct S {
     ;; outside strings and comments, nothing
     (multiple-value-bind (f editor) (session-in :lisp-mode "(foo bar)" "M-q" :point 2)
       (is string= "(foo bar)" (session-text editor))
-      (is string= "Nothing to fill here: Lisp mode fills only comments and strings" (echo-text f)))))
+      (true (message-says f "Nothing to fill here: Lisp mode fills only comments and strings")))))
 
 (define-test (lists fill-stops-at-a-bare-comment-marker-of-the-mode)
   ;; a line holding only the mode's own comment marker (here %) separates two comment paragraphs
@@ -466,6 +472,38 @@ struct S {
     ;; nor in a documentation string, where a heading is underlined
     (let ((text (format nil "(defun f ()~%  \"Summary.~%Parameters~%----------~%x one\"~%  (body))")))
       (is string= text (session-text (nth-value 1 (session-in :lisp-mode text "C-u 7 0 M-q" :point 30)))))))
+
+;; a sign that begins a later line belongs to its word unless the paragraph's first line has it too
+(define-test (lists fill-keeps-signs-that-begin-a-word)
+  (let ((tuatara-user:*fill-ask-column* nil))
+    (flet ((check (mode text expected)
+             (dolist (keys '("M-q" "C-x h M-x f i l l - r e g i o n RET"))
+               (is string= (format nil "~a~%" expected)
+                   (session-text (nth-value 1 (session-in mode (format nil "~a~%" text) keys)))
+                   "~a ~s ~a" mode text keys))))
+      (loop for sign across (remove-if #'tuatara.text:blank-char-p tuatara.defaults::*fill-prefix-characters*)
+            do (check :text-mode (format nil "colder than~%~a5 degrees there" sign)
+                      (format nil "colder than ~a5 degrees there" sign)))
+      (dolist (mode '(:text-mode :markdown-mode :org-mode))
+        (check mode (format nil "run it with~%--force to overwrite") "run it with --force to overwrite")
+        (check mode (format nil "this is~%**very** bold") "this is **very** bold"))
+      (check :text-mode (format nil "the count was~%> 5 that day") "the count was > 5 that day")
+      (check :markdown-mode (format nil "see report~%#42 for more") "see report #42 for more")
+      ;; a quotation's and a comment's own marks go from the later lines, the signs after them stay
+      (check :text-mode (format nil "> it was~%> -5 there") "> it was -5 there")
+      (check :text-mode (format nil ">it was~%>cold there") ">it was cold there")
+      (check :lisp-mode (format nil ";; it was~%;; -5 there") ";; it was -5 there")
+      (check :lisp-mode (format nil ";; it was~%;; #42 there") ";; it was #42 there"))))
+
+;; a sign against the paragraph's first word is not put before its other lines
+(define-test (lists fill-repeats-only-a-prefix)
+  (flet ((filled (mode text)
+           (session-text (nth-value 1 (session-in mode text (format nil "C-u 1 ~d M-q" (if (eq mode :lua-mode) 3 2)))))))
+    (is string= (format nil "-5 degrees~%there today~%") (filled :text-mode (format nil "-5 degrees there today~%")))
+    (is string= (format nil "**bold** and~%more words~%") (filled :text-mode (format nil "**bold** and more words~%")))
+    (is string= (format nil "> one two~%> three four~%") (filled :text-mode (format nil "> one two three four~%")))
+    ;; a comment's marker made of two signs is no list item
+    (is string= (format nil "-- one two~%-- three four~%") (filled :lua-mode (format nil "-- one two three four~%")))))
 
 (define-test (lists fill-region-fills-strings)
   ;; fill-region fills the paragraphs of a documentation string as fill-paragraph does, the

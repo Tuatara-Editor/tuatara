@@ -3,58 +3,7 @@
 
 (in-package #:tuatara.defaults)
 
-;;; List items
-
-(defparameter *item-mark*
-  (format nil "(?:[~a]|[0-9]+[.)]|[A-Za-z]\\))" "-+•‣◦⁃·–*")
-  "A regular expression for the mark of a list item: one of the signs -, +, •,
-‣, ◦, ⁃, ·, – and *, a number with . or ), or a letter with ).")
-
-(defparameter *item-checkbox* "\\[[ xX-]\\]"
-  "A regular expression for the check box that may follow a list item's mark:
-a space, x, X or - between square brackets.")
-
-(defparameter *item-head-scanner*
-  (cl-ppcre:create-scanner (concatenate 'string "^[ \\t]*(?:" *item-mark* "[ \\t]+(?:" *item-checkbox* "[ \\t]+)?)?"))
-  "Matches the start of a line up to the text of a list item: its indentation,
-its mark (*ITEM-MARK*) and its check box (*ITEM-CHECKBOX*), each there or not.")
-
 ;;; Columns
-
-(defun hanging-columns (head &key cells)
-  "The columns in where the text of the line beginning HEAD starts, once its
-indentation, its list mark (*ITEM-MARK*) and its checkbox are passed: where
-the rows the line wraps into (\\[soft-wrap-mode]) line up. With CELLS, an
-indented line with no bullet that has a second cell, set apart from the first
-by two spaces or more, hangs under that cell, as a table's rows do. At most
-30, so that a narrow window keeps room for its text."
-  (let* ((end (nth-value 1 (cl-ppcre:scan *item-head-scanner* head)))
-         (indent (indentation-end head))
-         (second-cell (and cells (plusp indent) (= end indent)
-                           (let ((gap (search "  " head :start2 indent)))
-                             (and gap (position #\Space head :start gap :test #'char/=))))))
-    (min 30 (tuatara.display:string-columns head :end (or second-cell end)))))
-
-(defun hanging-prefix (buffer line-start continuation)
-  "What a buffer shows before the rows a long line wraps into
-\(\\[soft-wrap-mode]), its :line-prefix-function: as many spaces as its HANGING
-setting says, a number, more by as far as a row of a section held in others is
-set in (ROW-INDENT), or for :CELLS where the text of the line beginning at
-LINE-START starts (HANGING-COLUMNS); nothing before a line's first row
-\(CONTINUATION false). The rows then continue under their own text."
-  (when continuation
-    (let* ((hang (tuatara.buffer:buffer-local buffer 'hanging))
-           (columns (cond ((integerp hang) (min 30 (+ hang (row-indent buffer line-start))))
-                          (hang (hanging-columns (buffer-line-head buffer line-start 128) :cells t))
-                          (t 0))))
-      (and (plusp columns) (spaces columns)))))
-
-(defun set-hanging (buffer hang)
-  "Make the rows a long line of BUFFER wraps into continue under their own
-text: HANG, a number, is how many columns in they start, :CELLS has each line's
-own indentation, bullet or second cell say (HANGING-PREFIX); NIL stops it."
-  (setf (tuatara.buffer:buffer-local buffer 'hanging) hang
-        (tuatara.buffer:buffer-local buffer :line-prefix-function) (and hang 'hanging-prefix)))
 
 (defun column-text (text width &key right (elide t))
   "TEXT in a column WIDTH columns wide: padded with spaces after it, or before
@@ -208,7 +157,7 @@ counted no further than past MOST."
 (defun table-list-head (items sections most)
   "The first ITEMS of a table, those of about MOST rows: with SECTIONS, whole
 sections at the top while they fit, the first cut to MOST members when it
-alone does not."
+alone does not, in a section of its own when it holds sections."
   (if sections
       (let ((count 0))
         (or (loop for section in items
@@ -216,9 +165,12 @@ alone does not."
                   while (<= (+ count size) most)
                   collect section
                   do (incf count size))
-            (let ((first (first items)))
-              (and first (not (inner-sections (rest first)))
-                   (list (cons (car first) (subseq (rest first) 0 (min most (length (rest first))))))))))
+            (destructuring-bind (&optional section &rest members) (first items)
+              (let ((inner (inner-sections members)))
+                (and members
+                     (list (cons section (if inner
+                                             (cons :sections (table-list-head inner t most))
+                                             (subseq members 0 (min most (length members)))))))))))
       (subseq items 0 (min most (length items)))))
 
 (defun table-filling-p (list)
@@ -398,6 +350,16 @@ a table being made to take again (TABLE-FILL-ASKED)."
       (push (cons section cells) (gethash item asked))
       cells)))
 
+(defun table-mark-keys (items sections marked-by)
+  "What the mark of each of ITEMS is kept by: MARKED-BY of each item and its
+section, ITEMS being sections (SECTION . MEMBERS) with SECTIONS. Complexity:
+O(number of items)."
+  (if sections
+      (let ((keys '()))
+        (map-section-members (lambda (member section) (push (funcall marked-by member section) keys)) items)
+        keys)
+      (mapcar (lambda (item) (funcall marked-by item nil)) items)))
+
 (defun render-table-list (list columns items cells
                           &rest options
                           &key (marked-by (lambda (item section) (declare (ignore section)) item))
@@ -408,37 +370,30 @@ a table being made to take again (TABLE-FILL-ASKED)."
 row for each of ITEMS, its cells what CELLS, a function of the item, its mark
 \(ENTRY-MARK) and its section, gives (TABLE-ROW-PIECES); CELLS must give the
 same row for the same item and mark whenever it is called, for a row is made
-again alone when its mark changes. With SECTIONS, ITEMS
-are sections, each (SECTION . MEMBERS), under headings that fold
-\(SECTIONED-PIECES, a section holding sections in place of members as it says;
-SECTION-TITLE naming each, SECTION-FACE giving the face of its heading,
-SECTION-NOTE words after it in the colour of warnings, SECTION-DETAIL words on
-lines under it), the titles and the rows
-set in two columns, so that a row starts under the text of its heading.
+again alone when its mark changes. With SECTIONS, ITEMS are sections, each
+\(SECTION . MEMBERS), under headings that fold (SECTIONED-PIECES, a section
+holding sections in place of members as it says; SECTION-TITLE naming each,
+SECTION-FACE giving the face of its heading, SECTION-NOTE words after it in the
+colour of warnings, SECTION-DETAIL words on lines under it), the titles and the
+rows set in two columns, so that a row starts under the text of its heading.
 MARKED-BY, a function of an item and its section, gives what its mark is kept
 by; with KEEP-MARKS, the marks of items no longer listed are dropped. The other
 OPTIONS go to RENDER-MADE-TABLE-LIST: BEFORE and AFTER, pieces above the titles
 and below the rows, and those of RENDER-PIECES. Each row's cells are kept as
 text, so that \\[search-filter-show-records] can try a pattern on one column.
 
-A table of more than *TABLE-LIST-ROWS-AT-ONCE* rows drawn while the editor
-runs is made a piece at a time, so that drawing it costs what its window
-shows: CELLS and the headings' functions are called on the editor's thread a
-few milliseconds at a time between keys, then the text is made in the
-background and put in place whole, point kept on its entry. Meanwhile LIST
-shows what it showed before, whole, or with no table before, its first rows
-\(*TABLE-LIST-HEAD*); drawing it again starts afresh. DRAWN, a function of
-LIST, is called once the whole table is in place, at once for a smaller one."
+A table of more than *TABLE-LIST-ROWS-AT-ONCE* rows drawn while the editor runs
+is made a piece at a time, so that drawing it costs what its window shows:
+CELLS and the headings' functions are called on the editor's thread a few
+milliseconds at a time between keys, then the text is made in the background
+and put in place whole, point kept on its entry. Meanwhile LIST shows what it
+showed before, whole, or with no table before, its first rows
+\(*TABLE-LIST-HEAD*); drawing it again starts afresh. DRAWN, a function of LIST,
+is called once the whole table is in place, at once for a smaller one."
   (when keep-marks
     (let ((table (list-mark-table list)))
       (when (and table (plusp (hash-table-count table)))
-        (keep-list-marks list (if sections
-                                  (let ((keys '()))
-                                    (map-section-members (lambda (member section)
-                                                           (push (funcall marked-by member section) keys))
-                                                         items)
-                                    keys)
-                                  (mapcar (lambda (item) (funcall marked-by item nil)) items))))))
+        (keep-list-marks list (table-mark-keys items sections marked-by)))))
   (drop-table-fill list)
   (let* ((mark-key (if sections
                        (lambda (entry)
@@ -471,6 +426,11 @@ LIST, is called once the whole table is in place, at once for a smaller one."
               ;; a list with no table yet shows its first rows meanwhile, their cells kept for the table
               (let ((asked (make-hash-table :test 'eq)))
                 (draw-now (table-list-head items sections *table-list-head*) (cells-kept-in asked row-cells))
+                (when sections
+                  ;; every section of the table is the list's already, for \\[list-toggle-all-folds]
+                  (setf (tuatara.buffer:buffer-local list 'list-sections)
+                        (loop for (item . section) across (table-fill-steps fill)
+                              when (eq item :section) collect section)))
                 (setf (tuatara.buffer:buffer-local list 'table-rows) (list columns cells marked-by sections)
                       (table-fill-head-p fill) t
                       (table-fill-asked fill) asked)))))))
@@ -479,13 +439,12 @@ LIST, is called once the whole table is in place, at once for a smaller one."
 (defun redraw-table-rows (list items)
   "Draw the rows of ITEMS again in LIST, a table made by RENDER-TABLE-LIST,
 each from what its CELLS give now, in place of its line: after a change to a
-few items (a mark, a label) the rest of the list is left as it is. An item
-in a folded section, or not listed, is passed over. The whole list is drawn
-again (REDRAW-LIST) while search filters narrow it, since they may now leave
-other entries, or when it was not made by RENDER-TABLE-LIST, or while a
-large table is being made for it (TABLE-FILL). O(entries + face
-spans) to find the rows and move what follows them, without making the other
-rows again."
+few items (a mark, a label) the rest of the list is left as it is. An item in a
+folded section, or not listed, is passed over. The whole list is drawn again
+\(REDRAW-LIST) while search filters narrow it, since they may now leave other
+entries, or when it was not made by RENDER-TABLE-LIST, or while a large table
+is being made for it (TABLE-FILL). O(entries + face spans) to find the rows and
+move what follows them, without making the other rows again."
   (let ((rows (tuatara.buffer:buffer-local list 'table-rows))
         (table (tuatara.buffer:buffer-local list 'list-table))
         (entries (tuatara.buffer:buffer-local list 'list-entries)))
@@ -587,11 +546,6 @@ is in a column with no width."
     (declare (ignore title shade))
     (let ((text (escape-controls text)))
       (if width (column-text text width :right right :elide elide) text))))
-
-(defun table-cell (column text)
-  "Obsolete since 0.90.53, and to be taken out of what tuatara exports at 1.0:
-use LIST-TABLE-COLUMN-TEXT, which does the same."
-  (list-table-column-text column text))
 
 (defun table-columns-width (columns last)
   "The columns a row of COLUMNS (TABLE-HEADING-PIECES) takes: the width of each,

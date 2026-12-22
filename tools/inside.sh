@@ -54,8 +54,9 @@ container_exists() {
   toolbox list --containers 2>/dev/null | awk -v n="$1" 'NR > 1 && $2 == n { found = 1 } END { exit !found }'
 }
 # own_environment_p: true when podman would find this account's own containers:
-# HOME is the account's home, XDG_RUNTIME_DIR is set, and XDG_DATA_HOME,
-# XDG_CONFIG_HOME and CONTAINERS_* are unset or the account's own. Else false,
+# HOME is the account's home, XDG_RUNTIME_DIR is set, XDG_DATA_HOME and
+# XDG_CONFIG_HOME are unset or the account's own, and no CONTAINERS_ variable
+# is set. Else false,
 # saying each thing that differs: with another HOME or data directory podman
 # moves to a new pause process, and every container started before can no
 # longer be entered until it is restarted. Set a fenced HOME or XDG_* directory
@@ -95,8 +96,8 @@ image_stale() {
     [ -n "$(find "$1/syntax" "$1/data" "$1/tools/build-image.lisp" "$1/tools/build-image.sh" -type f -newer "$image" \
               -print -quit)" ]
 }
-# names_this_machine FILE...: true, and where (the octet each is found at, with
-# the text around it), when a FILE names this machine's home directory ($HOME,
+# names_this_machine FILE...: true, and where (the lines, and the octet each is
+# found at with the text around it), when a FILE names this machine's home directory ($HOME,
 # or the directory it leads to), the account's name ($USER) or the machine's
 # host name, or cannot be read; false when none of them names any. Each name is
 # looked for in all the FILEs at once (however many there are). A host name is
@@ -107,7 +108,7 @@ image_stale() {
 # before a colon (program:work, as ssh and scp take it). Names under three
 # characters, and localhost, are not looked for.
 names_this_machine() {
-  local home real user name found=1 match pattern file count line lines status readable=()
+  local home real user name found=1 match pattern file count line lines status readable=() looked=" "
   [ $# -gt 0 ] || return 1
   home="${HOME%/}"; real="$(realpath -m "$home")"; user="${USER:-$(id -un)}"
   for file in "$@"; do
@@ -120,6 +121,9 @@ names_this_machine() {
   [ "${#readable[@]}" -gt 0 ] || return "$found"
   for name in "$home" "$real" "$user" "$(hostname 2>/dev/null)" "$(hostname -f 2>/dev/null)"; do
     [ "${#name}" -ge 3 ] && [ "$name" != localhost ] || continue
+    # the same name twice (the home directory and where it leads, a host name and its full one) is looked for once
+    case "$looked" in *" $name "*) continue ;; esac
+    looked="$looked$name "
     match=(-F); pattern="$name"
     if [ "$name" != "$home" ] && [ "$name" != "$real" ] && [ "$name" != "$user" ]; then
       match=(-F -w)
@@ -140,7 +144,7 @@ names_this_machine() {
       [ -n "$line" ] || continue
       file="${line%:*}"; count="${line##*:}"
       [ "$count" != 0 ] || continue
-      echo "$file names $name $count times, at:" >&2
+      echo "$file names $name on $count lines, at:" >&2
       grep -a -o -b "${match[@]}" -- "$pattern" "$file" | head -n 10 | while IFS=: read -r at _; do
         echo "  $at: $(dd if="$file" bs=1 skip=$((at > 40 ? at - 40 : 0)) count=120 status=none |
                        tr -c '[:print:]' '.')" >&2

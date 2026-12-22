@@ -130,7 +130,7 @@ about, or a key waits to be answered, look again when that time is up."
 
 (defvar *gc-time-seen* 0
   "Steel Bank Common Lisp (SBCL)'s time stood still for collections
-(SB-EXT:*GC-REAL-TIME*) as it was after the last collection, in internal
+\(SB-EXT:*GC-REAL-TIME*) as it was after the last collection, in internal
 time units: what the last one took is the difference.")
 
 (defun report-gc ()

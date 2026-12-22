@@ -13,7 +13,7 @@
   (:import-from #:tuatara.defaults
                 #:add-gutter-provider #:*after-save-functions* #:*before-save-functions* #:buffer-in-mode
                 #:buffer-indent-tabs-p #:buffer-language #:buffer-tab-width #:buffer-visiting #:commands-for-mode
-                #:directories-followed-changed #:entry-list-keys #:*file-renamed-functions* #:follow-directories-for
+                #:directories-followed-changed #:entry-list-keys #:*files-renamed-functions* #:follow-directories-for
                 #:forget-project-trust #:glob-alternatives #:glob-match #:go-to-definition #:goto #:goto-shown
                 #:indent-lines #:indent-region #:keep-shown-current #:keeping-list-selected #:language-key
                 #:language-modes #:language-name #:language-p #:*language-server-state-functions* #:line-edits

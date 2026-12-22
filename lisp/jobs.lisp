@@ -28,7 +28,7 @@ function of the offsets its ANCHORS stand at when its turn comes, and starts
 the job. SHADE is a function of those offsets and the offsets FROM and TO of
 the text shown, and gives the (START END) stretches it will change, painted
 while it waits. COUNTED is true when it needs BUFFER's lines counted first
-(LINES-UNCOUNTED-P). PLACE is where in BUFFER's undo history it was given
+\(LINES-UNCOUNTED-P). PLACE is where in BUFFER's undo history it was given
 \(TUATARA.BUFFER:MAKE-UNDO-PLACE), for its change to stand there
 \(JOB-BEGINS-WHERE-GIVEN)."
   (buffer nil :documentation "The buffer QUEUED-JOB waits in.")
@@ -75,7 +75,7 @@ counting that failed is not waited for."
 
 (defun job-busy-p (buffer)
   "True while a job in the background holds BUFFER's queue
-(TUATARA.RUNTIME:JOB-HOLDS-QUEUE-P): running, or ended and its result not yet
+\(TUATARA.RUNTIME:JOB-HOLDS-QUEUE-P): running, or ended and its result not yet
 taken in."
   (and (find-if #'tuatara.runtime:job-holds-queue-p (jobs-of buffer)) t))
 
@@ -697,20 +697,23 @@ function of the words saying why it gave nothing (WORK-LATER)."
   (failed nil :documentation "The function LATER-JOB calls on the editor's thread with why its work gave
 nothing, or NIL.")
   (result nil :documentation "What the work of LATER-JOB returned, once done.")
-  (between-commands nil :documentation "True when LATER-JOB is taken in only between commands."))
+  (between-commands nil :documentation "True when LATER-JOB is taken in only between commands.")
+  (at-exit :quiet :type (member :quiet :stop)
+           :documentation "What is done to LATER-JOB, running, at a kill of its buffer or an exit:
+:QUIET or :STOP (TUATARA.RUNTIME:JOB-AT-EXIT)."))
 
 (defmethod tuatara.runtime:job-between-commands-p ((job later-job))
   "True for JOB made to be taken in only between commands (WORK-LATER)."
   (later-job-between-commands job))
 
 (tuatara.runtime:define-job-words later-job
-  :at-exit :quiet
+  :at-exit (later-job-at-exit job)
   :doing (later-job-words job)
   :description (later-job-words job)
   :verb (later-job-words job)
   :left-words "not done")
 
-(defun work-later (buffer words work then &key failed finally between-commands)
+(defun work-later (buffer words work then &key failed finally between-commands (at-exit :quiet))
   "Run WORK, a function of no arguments, in the background as a job of BUFFER
 \(NIL for none), WORDS saying what it does (\"reading the colours\") in the
 mode line's P sign and \\[jobs-manager]; then call THEN with what WORK
@@ -721,11 +724,16 @@ has been killed. FINALLY, a function of no arguments, is called there last
 in every case, a killed BUFFER or the job forgotten too, once WORK has
 returned or will never begin (TUATARA.RUNTIME:WHEN-JOB-TAKEN-IN), to let go
 of what WORK took. With BETWEEN-COMMANDS, THEN is called only between
-commands, never inside one taking jobs in (TAKE-IN-SOON). Returns the job,
+commands, never inside one taking jobs in (TAKE-IN-SOON). AT-EXIT says what
+is done to WORK still running at a kill of BUFFER or an exit: :QUIET, as
+standard, stops it without asking, for work that only shows something; :STOP
+asks first, for work whose end matters, a change to be kept. Returns the job,
 for TAKE-IN-SOON. Called on the editor's thread. Complexity: O(1); returns at
 once."
+  (check-type at-exit (member :quiet :stop))
   (let ((job (tuatara.runtime:start-job-thread (let ((job (make-later-job buffer words work then failed)))
-                                                 (setf (later-job-between-commands job) between-commands)
+                                                 (setf (later-job-between-commands job) between-commands
+                                                       (later-job-at-exit job) at-exit)
                                                  job)
                                                (lambda (job)
                                                  (setf (later-job-result job) (funcall (later-job-work job))))
@@ -745,16 +753,15 @@ others: past that it is refused.")
 says were given up on the editor's thread in the background, with the full
 time, on a copy of the syntax tree, as a job of BUFFER said in WORDS
 \(WORK-LATER), taken in between commands; then call AGAIN, a function of no
-arguments, with them at hand (TUATARA.SYNTAX:*MATCHES-AT-HAND*), when BUFFER
-is still the one shown with its text as it was and STATE, a function of no
-arguments (its point unless given), giving what it gave now (EQUAL), else
-say it was not done. True when that is
-under way, or such work for WORDS is there already, running or waiting to
-be taken in (said then). NIL, nothing
-started, past *MATCHES-LATER-ROUNDS* rounds, for matches asked once already,
-or when the tree cannot be copied. COPY, when given, is a copy of the tree
-made already (TUATARA.SYNTAX:COPY-TREE-POINTER), let go once done with, or at
-once when nothing is started."
+arguments, with them at hand (TUATARA.SYNTAX:*MATCHES-AT-HAND*), when BUFFER is
+still the one shown with its text as it was and STATE, a function of no
+arguments (its point unless given), giving what it gave now (EQUAL), else say
+it was not done. True when that is under way, or such work for WORDS is there
+already, running or waiting to be taken in (said then). NIL, nothing started,
+past *MATCHES-LATER-ROUNDS* rounds, for matches asked once already, or when the
+tree cannot be copied. COPY, when given, is a copy of the tree made already
+\(TUATARA.SYNTAX:COPY-TREE-POINTER), let go once done with, or at once when
+nothing is started."
   (let ((request (tuatara.syntax:matches-given-up-request condition))
         (at-hand tuatara.syntax:*matches-at-hand*))
     (cond ((find-if (lambda (job) (and (later-job-p job) (equal words (later-job-words job))))

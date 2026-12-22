@@ -40,13 +40,13 @@ a pattern does not match, the mode line saying how many it leaves."
 colour, cycling through eight; :SPARSE only the separators, the quoted fields
 and the lines that start with #; :NONE nothing; NIL, the default, as set for
 text-mode or every buffer, else rich. Set it in the init file with
-(set-colouring 'csv-mode :sparse); \\[rotate-colouring] in a CSV buffer goes on
+\(set-colouring 'csv-mode :sparse); \\[rotate-colouring] in a CSV buffer goes on
 to the next.")
 
 (defun csv-colouring (mode)
   "The style a CSV or TSV buffer of major mode MODE (an instance) is coloured
 in: as set for CSV, else for the nearest mode it is made from or every buffer
-(COLOURING-RULE), else :RICH."
+\(COLOURING-RULE), else :RICH."
   (or *csv-colouring* (values (colouring-rule mode))))
 
 (defparameter *csv-faces*
@@ -64,13 +64,12 @@ a longer line is coloured up to here.")
   "How many octets from START of ROPE are the UTF-8 byte-order mark a file may
 begin with, which is no part of its first line's first field: 3 when START is
 0 and ROPE begins EF BB BF, else 0."
-  (if (and (zerop start) (>= (tuatara.text:rope-octet-length rope) 3)
-           (= (tuatara.text:rope-octet rope 0) #xef) (= (tuatara.text:rope-octet rope 1) #xbb)
-           (= (tuatara.text:rope-octet rope 2) #xbf))
-      3
+  (if (zerop start)
+      (tuatara.text:utf-8-mark-length (lambda (i) (tuatara.text:rope-octet rope i))
+                                      (tuatara.text:rope-octet-length rope))
       0))
 
-(defmacro do-csv-octets ((octet position quoted) (rope start end &key (quote '+quote-octet+) delimiter)
+(defmacro do-csv-octets ((octet position quoted) (rope start end &key (quote '+quote-octet+) delimiter closed)
                          &body body)
   "Run BODY for each octet of ROPE from START below END, read where the text is
 kept and nothing copied, a byte-order mark at the start of the text passed
@@ -78,33 +77,40 @@ over (BYTE-ORDER-MARK-LENGTH): OCTET bound to it and POSITION to where it is.
 QUOTED names a variable of the caller's, true inside quotes: BODY sees it as
 it was before the octet. QUOTE is the octet of the quote that encloses fields.
 Without DELIMITER every quote turns QUOTED over after it. With DELIMITER, the
-octet that separates fields, a quote opens a quoted field only where a field
-begins (at START, after DELIMITER or a line end), and two quotes inside one
-stand for one quote, BODY seeing QUOTED true for the second. BODY leaves the
-whole with RETURN, whose value the form then has; else NIL."
+octet that separates fields or a list of those that may, a quote opens a
+quoted field only where a field begins (at the start of the text, after
+DELIMITER or a line end), and two quotes inside one stand for one quote, BODY
+seeing QUOTED true for the second. CLOSED names a variable of the caller's that
+is true when the octet before START, and after the whole the last one read,
+closed a quoted field, so that text may be read a part at a time. BODY leaves
+the whole with RETURN, whose value the form then has; else NIL."
   (let ((node (gensym "NODE")) (from (gensym "FROM")) (to (gensym "TO")) (at (gensym "AT"))
         (i (gensym "I")) (visit (gensym "VISIT")) (q (gensym "QUOTE")) (d (gensym "DELIMITER"))
-        (before (gensym "BEFORE")) (closed (gensym "CLOSED")) (doubled (gensym "DOUBLED")))
+        (before (gensym "BEFORE")) (doubled (gensym "DOUBLED"))
+        (shut (or closed (gensym "CLOSED"))))
     `(block nil
-       (let ((,at ,start) (,q ,quote) (,d ,delimiter)
-             ;; the octet before, NIL at START; whether it closed a quoted field
-             (,before nil) (,closed nil))
-         (declare (type fixnum ,at) (type (unsigned-byte 8) ,q) (type (or null (unsigned-byte 8)) ,d ,before))
+       (let* ((,at ,start) (,q ,quote) (,d ,delimiter)
+              ;; the octet before, NIL where the text begins
+              (,before (and (< 0 ,at ,end) (tuatara.text:rope-octet ,rope (1- ,at))))
+              ,@(unless closed `((,shut nil))))
+         (declare (type fixnum ,at) (type (unsigned-byte 8) ,q) (type (or list (unsigned-byte 8)) ,d)
+                  (type (or null (unsigned-byte 8)) ,before))
          (incf ,at (byte-order-mark-length ,rope ,at))
          (flet ((,visit (,node ,from ,to)
                   (declare (type fixnum ,from ,to))
                   (loop for ,i of-type fixnum from ,from below ,to
                         do (let* ((,octet (tuatara.text:piece-octet ,node ,i))
                                   (,position (+ ,at (- ,i ,from)))
-                                  (,doubled (and ,d ,closed (= ,octet ,q))))
+                                  (,doubled (and ,d ,shut (= ,octet ,q))))
                              (declare (type (unsigned-byte 8) ,octet) (type fixnum ,position) (ignorable ,position))
                              (when ,doubled (setf ,quoted t))
-                             (setf ,closed nil)
+                             (setf ,shut nil)
                              ,@body
                              (cond ((or ,doubled (/= ,octet ,q)))
                                    ((null ,d) (setf ,quoted (not ,quoted)))
-                                   (,quoted (setf ,quoted nil ,closed t))
-                                   ((or (null ,before) (= ,before ,d) (= ,before 10) (= ,before 13))
+                                   (,quoted (setf ,quoted nil ,shut t))
+                                   ((or (null ,before) (if (consp ,d) (member ,before ,d) (= ,before ,d))
+                                        (= ,before 10) (= ,before 13))
                                     (setf ,quoted t)))
                              (setf ,before ,octet)))
                   (incf ,at (- ,to ,from))))
@@ -115,13 +121,14 @@ whole with RETURN, whose value the form then has; else NIL."
 
 (defun detect-delimiter (rope)
   "The octet that separates fields in ROPE: whichever of comma, semicolon, tab
-and pipe occurs most often outside quotes in the first line (up to 64 KB);
+and pipe occurs most often outside quoted fields in the first line (up to 64
+KB), a quote opening one only at the line's start or after one of the four;
 comma when none does. True as a second value when one does."
   (let* ((reach (min (tuatara.text:rope-octet-length rope) 65536))
          (end (or (tuatara.text:rope-find-line-end rope :end reach) reach))
          (counts (list (cons 44 0) (cons 59 0) (cons 9 0) (cons 124 0)))
          (quoted nil))
-    (do-csv-octets (b at quoted) (rope 0 end)
+    (do-csv-octets (b at quoted) (rope 0 end :delimiter (mapcar #'car counts))
       (unless quoted
         (let ((entry (assoc b counts))) (when entry (incf (cdr entry))))))
     (let ((best (reduce (lambda (a b) (if (> (cdr b) (cdr a)) b a)) counts)))
@@ -228,31 +235,33 @@ again while it is open."
   (setf (tuatara.buffer:buffer-local buffer :csv-delimiter) 9
         (tuatara.buffer:buffer-local buffer :csv-detecting) nil))
 
-(defun csv-count-fields (rope start end delimiter field quoted)
+(defun csv-count-fields (rope start end delimiter field quoted &optional closed)
   "The column index and quoting at the end of ROPE's octets from START below
-END (at most +CSV-SCAN-LIMIT+ of them), FIELD and QUOTED being those at START,
-as CSV-SCAN gives them: read where the text is kept, nothing copied."
+END (at most +CSV-SCAN-LIMIT+ of them), FIELD, QUOTED and CLOSED being those at
+START, as CSV-SCAN gives them: read where the text is kept, nothing copied."
   (declare (type fixnum start end field))
-  (do-csv-octets (b at quoted) (rope start (min end (+ start +csv-scan-limit+)) :delimiter delimiter)
+  (do-csv-octets (b at quoted)
+                 (rope start (min end (+ start +csv-scan-limit+)) :delimiter delimiter :closed closed)
     (when (and (= b delimiter) (not quoted)) (incf field)))
-  (values field quoted))
+  (values field quoted closed))
 
-(defun csv-scan (rope start end delimiter field quoted &key (ranges t))
+(defun csv-scan (rope start end delimiter field quoted &key (ranges t) closed)
   "Scan ROPE from byte START below END (at most +CSV-SCAN-LIMIT+ octets) as
-delimited data, its fields separated by DELIMITER, an octet, FIELD and QUOTED
-being the column index and quoting at START, which begins a field. A quote
-opens a quoted field only where a field begins (DO-CSV-OCTETS). Returns three
-values: the column ranges (START END FACE) when RANGES is true, and the column
-index and quoting at the end of the scan."
+delimited data, its fields separated by DELIMITER, an octet. FIELD and QUOTED
+are the column index and quoting at START, which may be in the middle of a
+field; CLOSED is true when the octet before START closed a quoted field. A
+quote opens a quoted field only where a field begins (DO-CSV-OCTETS). Returns
+four values: the column ranges (START END FACE) when RANGES is true, and the
+column index, quoting and CLOSED at the end of the scan."
   (declare (type fixnum start end field))
   (unless ranges
-    (multiple-value-bind (field quoted) (csv-count-fields rope start end delimiter field quoted)
-      (return-from csv-scan (values '() field quoted))))
+    (multiple-value-bind (field quoted closed) (csv-count-fields rope start end delimiter field quoted closed)
+      (return-from csv-scan (values '() field quoted closed))))
   (let* ((stop (min end (+ start +csv-scan-limit+)))
          (out '())
          (field-start start))
     (declare (type fixnum stop field-start))
-    (do-csv-octets (b here quoted) (rope start stop :delimiter delimiter)
+    (do-csv-octets (b here quoted) (rope start stop :delimiter delimiter :closed closed)
       (when (and (= b delimiter) (not quoted))
         (when (> here field-start)
           (push (list field-start here (aref *csv-faces* (mod field 8))) out))
@@ -260,14 +269,15 @@ index and quoting at the end of the scan."
         (setf field-start (1+ here))))
     (when (> stop field-start)
       (push (list field-start stop (aref *csv-faces* (mod field 8))) out))
-    (values (nreverse out) field quoted)))
+    (values (nreverse out) field quoted closed)))
 
-(defun csv-sparse-scan (rope start end delimiter quoted)
+(defun csv-sparse-scan (rope start end delimiter quoted &optional closed)
   "Scan ROPE from byte START below END (at most +CSV-SCAN-LIMIT+ octets) as
 delimited data coloured sparsely, its fields separated by DELIMITER, an octet,
-QUOTED being the quoting at START, as CSV-SCAN reads them. Returns
-two values: the ranges (START END FACE) of its quoted fields, in :string, and of
-its separators, in :csv-separator; and the quoting at the end of the scan."
+QUOTED and CLOSED being the quoting at START, as CSV-SCAN reads them. Returns
+three values: the ranges (START END FACE) of its quoted fields, in :string, and
+of its separators, in :csv-separator; and the quoting and CLOSED at the end of
+the scan."
   (declare (type fixnum start end))
   (let* ((stop (min end (+ start +csv-scan-limit+)))
          (out '())
@@ -279,14 +289,14 @@ its separators, in :csv-separator; and the quoting at the end of the scan."
              (cond ((and quoted (not was)) (setf opened (1- at)))
                    ((and was (not quoted)) (push (list opened at :string) out) (setf opened nil)))
              (setf was quoted)))
-      (do-csv-octets (b at quoted) (rope start stop :delimiter delimiter)
+      (do-csv-octets (b at quoted) (rope start stop :delimiter delimiter :closed closed)
         (turned at)
         (when (and (= b delimiter) (not quoted))
           (push (list at (1+ at) :csv-separator) out)))
       (turned stop))
     (when (and opened (< opened stop))
       (push (list opened stop :string) out))
-    (values (nreverse out) quoted)))
+    (values (nreverse out) quoted closed)))
 
 (defconstant +csv-record-checkpoint+ 16384
   "Octets between the record starts kept along a long scan for the start of a
@@ -444,7 +454,7 @@ only the separators, quoted fields and comment lines when SPARSE is true."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (ranges (list nil))
          (tail ranges)
-         (field 0) (quoted nil) (carried nil) (comment nil))
+         (field 0) (quoted nil) (closed nil) (carried nil) (comment nil))
     (flet ((add (list)
              (setf (cdr tail) list
                    tail (last tail))))
@@ -459,25 +469,26 @@ only the separators, quoted fields and comment lines when SPARSE is true."
                                                start))
                                (record (csv-record-start buffer line-start)))
                           (setf comment (and sparse (= record line-start) (csv-comment-line-p rope line-start)))
-                          (multiple-value-bind (r f q) (csv-scan rope record start delimiter 0 nil :ranges nil)
-                            (declare (ignore r))
-                            (setf field f quoted q))))
+                          (multiple-value-setq (field quoted closed)
+                            (csv-count-fields rope record start delimiter 0 nil))))
                        ;; a new line starts a record, unless a quoted field goes on over the line break
                        ((and (not (tuatara.display:row-continuation-p row)) (not quoted))
                         (setf field 0
+                              closed nil
                               comment (and sparse (csv-comment-line-p rope start)))))
                  (cond (comment
                         (when (< start end)
                           (add (list (list start end :comment))))
                         (setf carried t))
                        (sparse
-                        (multiple-value-bind (row-ranges q) (csv-sparse-scan rope start end delimiter quoted)
+                        (multiple-value-bind (row-ranges q c) (csv-sparse-scan rope start end delimiter quoted closed)
                           (add row-ranges)
-                          (setf quoted q carried t)))
+                          (setf quoted q closed c carried t)))
                        (t
-                        (multiple-value-bind (row-ranges f q) (csv-scan rope start end delimiter field quoted)
+                        (multiple-value-bind (row-ranges f q c)
+                            (csv-scan rope start end delimiter field quoted :closed closed)
                           (add row-ranges)
-                          (setf field f quoted q carried t)))))))
+                          (setf field f quoted q closed c carried t)))))))
     (cdr ranges)))
 
 (defun rows-match-p (bounds rows)
@@ -586,14 +597,14 @@ count its fields and once to place them (CSV-FIELD-SPANS)."
       (setf (svref fields i) (cons (aref spans (* 2 i)) (aref spans (1+ (* 2 i))))))))
 
 (defun csv-value-bounds (text start end)
-  "Where the value of the field of TEXT from START below END stands: spaces
-and carriage returns about it left out, and true as a third value when it is
-quoted, its quotes left out too (a doubled quote inside then stands for one).
-Makes nothing."
+  "Where the value of the field of TEXT from START below END stands: the field
+as written, spaces about it kept as RFC 4180 has them, a carriage return
+ending a record left out; and true as a third value when it is quoted, a
+double quote first and last, its quotes left out too (a doubled quote inside
+then stands for one). Makes nothing."
   (declare (type simple-string text) (type fixnum start end) (optimize speed))
-  (flet ((blank-p (c) (or (char= c #\Space) (char= c #\Return))))
-    (loop while (and (< start end) (blank-p (schar text start))) do (incf start))
-    (loop while (and (> end start) (blank-p (schar text (1- end)))) do (decf end)))
+  (when (and (> end start) (char= (schar text (1- end)) #\Return))
+    (decf end))
   (if (and (>= (- end start) 2) (char= (schar text start) #\") (char= (schar text (1- end)) #\"))
       (values (1+ start) (1- end) t)
       (values start end nil)))

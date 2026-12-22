@@ -116,7 +116,8 @@ directory with the cursor on it, not opened. A path on another machine
 (=/ssh:HOST:/directory/=) is listed there, and so is a name typed alone in a
 list of a directory there. A path that names nothing is said in the echo area
 (=... nothing is there=), and the list stays. A list opened safely opens the
-next one safely too.
+next one safely too. So does ~h~ from a list of files found or given in one, a
+search begun in one, and ~C-x C-j~ from a file opened safely.
 
 ~h j k l~ only move in a list. The keys that move by word or select text do
 nothing here, and the echo area says so. Each line is one whole entry, so
@@ -538,11 +539,11 @@ master out of it.
 
 ** Renaming
 
-~R~ renames the entry under the cursor in its place. The question offers the
-old name, so you can edit it rather than type it all again. A name only: a
-slash is refused, because moving is ~M~'s job. A buffer that visits the file
-follows it to its new name, and so do the recent files and other lists of the
-same directory.
+~R~ renames the entry under the cursor in its place. The question offers the old
+name, so you can edit it rather than type it all again. A name only: a slash is
+refused, because moving is ~M~'s job. A buffer that visits the file follows it
+to its new name, and so do the recent files, the bookmarks and other lists of
+the same directory. Renaming a directory takes all in it along.
 
 To rename many names at once, press ~C-x C-q~. The names of the directory's
 entries appear as text in a buffer of their own, one to a line. You can now
@@ -658,7 +659,18 @@ Unpacking is careful because an archive can hold anything. It happens in the
 background and shut in a sandbox. Nothing is written outside the directory you
 chose, whatever names are inside, and a file already there is left as it is.
 Everything is first unpacked into a new directory of its own and moved into
-place after, so a half-finished unpack never damages what you had. The files
+place after, so a half-finished unpack never damages what you had: what was
+unpacked before it stopped is kept beside it. Links are made last, each
+checked in the place it is made, among what the directory already holds. A
+link that leads out of the directory you chose, or to evidence, is not made,
+whether the unpack ends well or not, and the message names it. So is a link
+whose way goes through a name that is not there yet, or that has =..= after
+a name, as in =sub/..=, since what is made or renamed later could change
+where it leads. A link that starts with =../= is made when it stays inside. If Tuatara ends in
+the middle of an unpack, the unfinished =.unpacking= directory it leaves is
+taken away the next time you unpack into that directory on the same
+machine; on a drive shared over the network it is left for you. A file in
+an archive named like such a directory is not unpacked. The files
 are yours, with the permissions your umask gives; none is setuid, and no named
 pipe or device is made. Unpacking stops before the drive has less than
 =*archive-free-reserve*= free, which is a gigabyte unless you change it, so

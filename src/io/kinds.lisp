@@ -546,10 +546,7 @@ is told by the names of the entries in it, not by words in their contents."
 first line that is neither blank nor a # comment, a byte order mark (BOM)
 before it allowed, is [Desktop Entry], as programs that start launchers read
 them. HEAD has a character for each octet (Latin-1). Makes nothing."
-  (let ((at (if (and (>= (length head) 3) (char= (char head 0) (code-char #xEF))
-                     (char= (char head 1) (code-char #xBB)) (char= (char head 2) (code-char #xBF)))
-                3
-                0))
+  (let ((at (tuatara.text:utf-8-mark-length (lambda (i) (char-code (char head i))) (length head)))
         (end (length head)))
     (loop
       (setf at (or (position-if-not (lambda (c) (member c '(#\Space #\Tab #\Return #\Newline))) head :start at)
@@ -680,48 +677,62 @@ at HEADER: PDF document, version 1.7."
                 (let ((v (octets-ascii octets (+ header 5) (+ header 8)))) (and v (format nil "version ~a" v)))))
 
 (defun letter-mark-kind (o)
-  "What the file whose first octets are O is when they begin with a mark made
-of letters alone (MZ, ID3, true, OggS and the like), as OCTETS-KIND tells it:
-a description and a keyword, or NIL. Such a mark counts only when O holds a
-null (BINARY-HEAD-P), since a text can begin with the same letters."
-  (flet ((is (prefix) (octets-at-p o prefix 0)))
-    (when (binary-head-p o)
-      (cond
-        ((is "8BPS") (values (joined-words "Photoshop image" (multiple-value-call #'size-words (psd-size o))) :psd))
-        ((is "gimp xcf") (values "GIMP image" :xcf))
-        ((and (is "BZh") (octet-at o 3) (<= 49 (octet-at o 3) 57)) (values "bzip2 compressed data" :bzip2))
-        ((is "hsqs") (values "SquashFS file system" :squashfs))
-        ((is "KDMV") (values "VMware disk image" :vmdk))
-        ((is "vhdxfile") (values "Hyper-V disk image" :vhdx))
-        ((is "MZ") (values (pe-words o) :pe))
-        ((is "# FASL") (values "compiled Lisp (SBCL)" :fasl))
-        ((is "ID3") (values "MP3 audio" :mp3))
-        ((is "OggS")
-         (values (cond ((octets-find o "OpusHead" :end 64) "Opus audio")
-                       ((octets-find o "vorbis" :end 64) "Ogg Vorbis audio")
-                       ((octets-find o "theora" :end 64) "Ogg Theora video")
-                       (t "Ogg data"))
-                 :ogg))
-        ((is "fLaC") (values "FLAC audio" :flac))
-        ((is "MThd") (values "MIDI music" :midi))
-        ((is "regf") (values "Windows registry hive" :registry))
-        ((is "!BDN") (values (case (octet-at o 10)
-                               ((14 15) "Outlook mailbox (ANSI, before 2003)")
-                               (23 "Outlook mailbox (Unicode)")
-                               (36 "Outlook mailbox (Unicode, 4 KB pages)") (t "Outlook mailbox"))
-                             :pst))
-        ((is "MDMP") (values "Windows memory dump" :minidump))
-        ((or (is "OTTO") (is "true") (is "ttcf") (is "wOFF") (is "wOF2")) (values "font" :font))))))
+  "What the file whose first octets are O is when they hold a mark made of
+letters and digits alone (MZ, ID3, GIF89a, 070701, ustar, ftyp and the like),
+as OCTETS-KIND tells it: a description and a keyword, or NIL. Such a mark
+counts only when O holds a null (BINARY-HEAD-P), since a text can hold the
+same letters in the same place."
+  (let ((raw nil))
+    (flet ((is (prefix &optional (at 0)) (octets-at-p o prefix at)))
+      (when (binary-head-p o)
+        (cond
+          ;; the marks further in first: a tar archive begins with a file's name, which may be any letters
+          ((is "ustar" 257) (values "tar archive" :tar))
+          ((is "CD001" 32769) (values "ISO 9660 disc image" :iso))
+          ((or (is "GIF87a") (is "GIF89a"))
+           (values (joined-words "GIF image" (multiple-value-call #'size-words (gif-size o))) :gif))
+          ((and (is "RIFF") (is "WEBP" 8)) (values (webp-words o) :webp))
+          ((setf raw (raw-words o)) (values (format nil "Camera raw, ~a" raw) :raw))
+          ((is "ftyp" 4) (ftyp-words o))
+          ((and (is "RIFF") (is "AVI " 8)) (values "AVI video" :avi))
+          ((and (is "RIFF") (is "WAVE" 8)) (values "WAV audio" :wav))
+          ((and (is "FORM") (or (is "AIFF" 8) (is "AIFC" 8))) (values "AIFF audio" :aiff))
+          ((or (is "070701") (is "070702") (is "070707")) (values "cpio archive" :cpio))
+          ((is "8BPS") (values (joined-words "Photoshop image" (multiple-value-call #'size-words (psd-size o))) :psd))
+          ((is "gimp xcf") (values "GIMP image" :xcf))
+          ((and (is "BZh") (octet-at o 3) (<= 49 (octet-at o 3) 57)) (values "bzip2 compressed data" :bzip2))
+          ((is "hsqs") (values "SquashFS file system" :squashfs))
+          ((is "KDMV") (values "VMware disk image" :vmdk))
+          ((is "vhdxfile") (values "Hyper-V disk image" :vhdx))
+          ((is "MZ") (values (pe-words o) :pe))
+          ((is "# FASL") (values "compiled Lisp (SBCL)" :fasl))
+          ((is "ID3") (values "MP3 audio" :mp3))
+          ((is "OggS")
+           (values (cond ((octets-find o "OpusHead" :end 64) "Opus audio")
+                         ((octets-find o "vorbis" :end 64) "Ogg Vorbis audio")
+                         ((octets-find o "theora" :end 64) "Ogg Theora video")
+                         (t "Ogg data"))
+                   :ogg))
+          ((is "fLaC") (values "FLAC audio" :flac))
+          ((is "MThd") (values "MIDI music" :midi))
+          ((is "regf") (values "Windows registry hive" :registry))
+          ((is "!BDN") (values (case (octet-at o 10)
+                                 ((14 15) "Outlook mailbox (ANSI, before 2003)")
+                                 (23 "Outlook mailbox (Unicode)")
+                                 (36 "Outlook mailbox (Unicode, 4 KB pages)") (t "Outlook mailbox"))
+                               :pst))
+          ((is "MDMP") (values "Windows memory dump" :minidump))
+          ((or (is "OTTO") (is "true") (is "ttcf") (is "wOFF") (is "wOF2")) (values "font" :font)))))))
 
 (defun octets-kind (octets)
   "What the file whose first octets are OCTETS is, told by them alone: two
 values, a description in words (\"PNG image, 640 × 480, 8-bit RGBA\") and a
 keyword (:PNG); NIL for a file of plain text or of a kind not told. The more
 octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in).
-A mark made of letters alone (MZ, ID3, true, OggS and the like) tells its kind
-only when the octets hold a null (BINARY-HEAD-P), so that a text beginning
-with those letters stays text (TEXT-KIND-P)."
-  (let ((o octets) (raw nil) (pdf-at nil) (words nil) (kind nil))
+A mark made of letters and digits alone (MZ, ID3, GIF89a, 070701, ustar and
+the like) tells its kind only when the octets hold a null (BINARY-HEAD-P), so
+that a text with those letters there stays text (TEXT-KIND-P)."
+  (let ((o octets) (pdf-at nil) (words nil) (kind nil))
     (flet ((is (prefix &optional (at 0)) (octets-at-p o prefix at)))
       (cond
         ;; images
@@ -731,12 +742,8 @@ with those letters stays text (TEXT-KIND-P)."
         ((is '(#xFF #x4F #xFF #x51))
          (values (joined-words "JPEG 2000 codestream" (multiple-value-call #'size-words (j2k-size o))) :j2k))
         ((or (is *jxl-signature*) (and (is '(#xFF #x0A)) (jxl-header o))) (values (jxl-words o) :jxl))
-        ((or (is "GIF87a") (is "GIF89a"))
-         (values (joined-words "GIF image" (multiple-value-call #'size-words (gif-size o))) :gif))
-        ((and (is "RIFF") (is "WEBP" 8)) (values (webp-words o) :webp))
         ((and (is "BM") (member (octets-integer o 14 4) '(12 40 52 56 64 108 124)))
          (values (joined-words "BMP image" (multiple-value-call #'size-words (bmp-size o))) :bmp))
-        ((setf raw (raw-words o)) (values (format nil "Camera raw, ~a" raw) :raw))
         ((tiff-octets-p o)
          (let ((camera (tiff-raw-words o)))
            (if camera
@@ -770,11 +777,8 @@ with those letters stays text (TEXT-KIND-P)."
         ((is '(4 34 77 24)) (values "LZ4 compressed data" :lz4))
         ((is '(55 122 #xBC #xAF 39 28)) (values "7-Zip archive" :7z))
         ((is '(82 97 114 33 26 7)) (values (if (eql (octet-at o 6) 1) "RAR archive, version 5" "RAR archive") :rar))
-        ((is "ustar" 257) (values "tar archive" :tar))
-        ((or (is "070701") (is "070702") (is "070707")) (values "cpio archive" :cpio))
         ((is #.(format nil "!<arch>~%")) (values (if (is "debian-binary" 8) "Debian package" "ar archive") :ar))
         ((is '(#xED #xAB #xEE #xDB)) (values "RPM package" :rpm))
-        ((is "CD001" 32769) (values "ISO 9660 disc image" :iso))
         ((is '(81 70 73 #xFB)) (values "QEMU disk image (qcow)" :qcow))
         ;; programs
         ((is '(#x7F 69 76 70)) (values (elf-words o) :elf))
@@ -788,13 +792,9 @@ with those letters stays text (TEXT-KIND-P)."
                (values "Mach-O universal program (macOS)" :mach-o))))
         ((is '(0 97 115 109)) (values "WebAssembly module" :wasm))
         ;; sound and video
-        ((is "ftyp" 4) (ftyp-words o))
         ((is '(#x1A #x45 #xDF #xA3))
          (let ((type (ebml-doc-type o)))
            (values (if (equal type "webm") "WebM video" "Matroska video") :matroska)))
-        ((and (is "RIFF") (is "AVI " 8)) (values "AVI video" :avi))
-        ((and (is "RIFF") (is "WAVE" 8)) (values "WAV audio" :wav))
-        ((and (is "FORM") (or (is "AIFF" 8) (is "AIFC" 8))) (values "AIFF audio" :aiff))
         ((and (eql (octet-at o 0) #xFF) (member (octet-at o 1) '(#xFB #xF3 #xF2 #xFA)))
          (values "MP3 audio" :mp3))
         ((or (is '(0 0 1 #xBA)) (is '(0 0 1 #xB3))) (values "MPEG video" :mpeg))
@@ -865,6 +865,4 @@ keyword) is not known by (*KIND-EXTENSIONS*): a picture named .txt, a zip
 archive named .txt or .jpg, though not one named .kra. A name with no
 extension, a name starting with its only dot, and a kind without a rule never
 disagree."
-  (let* ((extension (let ((type (native-file-type name))) (and type (string-downcase type))))
-         (known (cdr (assoc kind *kind-extensions*))))
-    (and extension known (not (member extension known :test #'string=)) t)))
+  (and (native-file-type name) (assoc kind *kind-extensions*) (not (member kind (name-kinds name))) t))

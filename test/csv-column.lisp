@@ -531,3 +531,20 @@ FACE, alone or among others."
       ;; a search for the comma: its match on the separator's blanks, the current one and the other
       (is equal '(2 3) (csv-column-face-columns (spans "C-s , RET" 0) :search-current))
       (is equal '(1 2 3) (csv-column-face-columns (spans "C-s , RET" 1) :search-other)))))
+
+(define-test (csv-column starts-kept-while-no-width-changes)
+  ;; where the columns begin is worked out again when a width has grown or a column was added, not for each stretch
+  (let* ((state (tuatara.defaults::make-csv-column-state 0 44))
+         (widths (tuatara.defaults::csv-column-state-widths state))
+         (starts (progn (vector-push-extend 3 widths) (vector-push-extend 4 widths)
+                        (tuatara.defaults::csv-column-starts state)))
+         (gap tuatara.defaults::+csv-column-gap+))
+    (is equal (list 0 (+ 3 gap)) (coerce starts 'list))
+    ;; kept: what is there stays, though it is put out of step here
+    (setf (aref starts 1) 99)
+    (is = 99 (aref (tuatara.defaults::csv-column-starts state) 1))
+    (vector-push-extend 0 widths)
+    (is equal (list 0 (+ 3 gap) (+ 7 gap gap)) (coerce (tuatara.defaults::csv-column-starts state) 'list))
+    (setf (aref widths 0) 5)
+    (incf (tuatara.defaults::csv-column-state-stamp state))
+    (is = (+ 5 gap) (aref (tuatara.defaults::csv-column-starts state) 1))))

@@ -225,10 +225,11 @@ that wiped."
                     (awaited-answer-state awaited) :answered)))))))
 
 (defun abandon-awaited (awaited)
-  "Stop waiting for AWAITED, unless it has been answered."
+  "Stop waiting for AWAITED, its answer wiped when one came: the answer is
+not taken."
   (sb-thread:with-mutex ((awaited-answer-lock awaited))
-    (unless (eq :answered (awaited-answer-state awaited))
-      (setf (awaited-answer-state awaited) :abandoned))))
+    (wipe-string (shiftf (awaited-answer-answer awaited) nil))
+    (setf (awaited-answer-state awaited) :abandoned)))
 
 (defvar *questions-given-up* nil
   "NIL, or a cons whose car turns true once the questions put to you from
@@ -319,7 +320,7 @@ them."
                    (details (format nil "~a?~%~%Type yes~:[~; or the fingerprint~] to accept, anything else refuses."
                                     (subseq words 0 end) typed)))))
         (:local
-         (values "Your key's passphrase, stays here: " kind nil
+         (values "Passphrase of your key (stays here): " kind nil
                  (details (format nil "Your key's passphrase, which stays here: ~a" question))))
         (:server
          (values (format nil "The server asks: ~a: " (tuatara.display:shorten-string question +ssh-most-shown+))
@@ -430,33 +431,35 @@ script that asked, and NIL is given. NIL when nothing is waiting."
   "Read each question waiting in ASKING's pipe (READ-SSH-QUESTION), put it to
 you, and send the answer, or that there is none, as for a question that did
 not come whole, back to the script that asked it (SEND-SSH-ANSWER): a second
-question read with the first is answered after it, not left until the pipe
-is written again. True when each was given; NIL when one was not or too many
-have been asked, and the connection should end."
-  (let ((tuatara.runtime:*secret-at-hand* t))
+question read with the first is answered after it, one refused too, not left
+until the pipe is written again. True when each was given; NIL when one was
+not or too many have been asked, and the connection should end."
+  (let ((tuatara.runtime:*secret-at-hand* t)
+        (all-given t))
     (loop
       (multiple-value-bind (number question whole) (read-ssh-question asking)
-        (when (null number) (return t))
-        (unless (and (<= (incf (ssh-asking-asked asking)) +ssh-most-questions+)
-                     (let* ((answer (and whole (ask-ssh-person asking (tuatara.text:lenient-string question))))
-                            (line (if answer (tuatara.text:string-octets answer) (tuatara.text:make-octets 0)))
-                            (given (and answer (<= (length line) +ssh-most-answer+)))
-                            (end-at (and given (or (position 10 line) (length line))))
-                            (reply (tuatara.text:make-octets (if given (+ 3 end-at) 2))))
-                       (unwind-protect
-                            (progn
-                              (setf (aref reply 0) (char-code (if given #\y #\n))
-                                    (aref reply 1) 10)
-                              (when given
-                                (replace reply line :start1 2 :end2 end-at)
-                                (setf (aref reply (1- (length reply))) 10))
-                              (send-ssh-answer asking number reply)
-                              given)
-                         (wipe-string answer)
-                         (fill line 0)
-                         (fill reply 0))))
+        (when (null number) (return all-given))
+        (when (> (incf (ssh-asking-asked asking)) +ssh-most-questions+)
           (return nil))
-        (unless (ssh-asking-pending asking) (return t))))))
+        (unless (let* ((answer (and whole (ask-ssh-person asking (tuatara.text:lenient-string question))))
+                       (line (if answer (tuatara.text:string-octets answer) (tuatara.text:make-octets 0)))
+                       (given (and answer (<= (length line) +ssh-most-answer+)))
+                       (end-at (and given (or (position 10 line) (length line))))
+                       (reply (tuatara.text:make-octets (if given (+ 3 end-at) 2))))
+                  (unwind-protect
+                       (progn
+                         (setf (aref reply 0) (char-code (if given #\y #\n))
+                               (aref reply 1) 10)
+                         (when given
+                           (replace reply line :start1 2 :end2 end-at)
+                           (setf (aref reply (1- (length reply))) 10))
+                         (send-ssh-answer asking number reply)
+                         given)
+                    (wipe-string answer)
+                    (fill line 0)
+                    (fill reply 0)))
+          (setf all-given nil))
+        (unless (ssh-asking-pending asking) (return all-given))))))
 
 ;;; Questions of ssh run by another program
 

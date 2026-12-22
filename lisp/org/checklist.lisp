@@ -97,10 +97,15 @@ BUFFER: the cookies of the headline it is under brought up to date from its
 TODO sub-headlines, and that headline made done, with CLOSED:, or not, as all
 it counts are done or not \(*ORG-TODO-FOLLOWS-CHECKBOXES*). Then the same for
 the headline above it when this one changed. Point kept where it is. In a
-large note only the part holding OCTET is read (ORG-PARSE-AT-NOW)."
+large note only the part holding OCTET is read (ORG-PARSE-AT-NOW), unless the
+headline has a cookie and headlines under it to count."
   (let* ((parse (org-parse-at-now buffer octet))
-         (text (and parse (org-parse-text parse)))
-         (headline (and parse (org-current-headline (org-parse-tree parse) (org-parse-char parse octet)))))
+         (text (org-parse-text parse))
+         (headline (org-current-headline (org-parse-tree parse) (org-parse-char parse octet))))
+    (when (and headline (org-parse-view parse) (org-cookies-of headline text) (org-sub-headlines-p buffer octet))
+      (setf parse (org-parse-now buffer)
+            text (org-parse-text parse)
+            headline (org-current-headline (org-parse-tree parse) (org-parse-char parse octet))))
     (when headline
       (multiple-value-bind (total done) (org-cookie-counts headline)
         (let ((point (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
@@ -126,22 +131,20 @@ large note only the part holding OCTET is read (ORG-PARSE-AT-NOW)."
               (when target
                 (setf (tuatara.buffer:buffer-point buffer) (org-parse-octet parse begin))
                 ;; done by itself: noted with CLOSED: and when, whatever *org-log-done* says
-                (let ((*org-log-done* :time))
+                (let ((*org-log-done* :time) (*current-buffer* buffer))
                   (org-set-todo-to target))
                 (setf changed t))))
           (setf (tuatara.buffer:buffer-point buffer)
                 (tuatara.text:anchor-position point (tuatara.buffer:buffer-version buffer)))
           ;; the headline above, counting this one among its TODO sub-headlines
-          (when changed
-            (let ((parent (org-node-parent headline)))
-              (when (and parent (eq (org-node-type parent) 'headline))
-                (org-summary-todo buffer (org-parse-octet parse (org-node-begin parent)))))))))))
+          (when changed (org-todo-changed buffer (org-parse-octet parse begin))))))))
 
-(defun org-todo-changed (buffer)
-  "After the TODO keyword of the headline point is on changed in BUFFER: the
-headline above brought up to date, as ORG-SUMMARY-TODO does."
+(defun org-todo-changed (buffer &optional (octet (tuatara.buffer:buffer-point buffer)))
+  "After the TODO keyword of the headline OCTET is in (point unless given)
+changed in BUFFER: the headline above it brought up to date, as
+ORG-SUMMARY-TODO does."
   (let* ((parse (org-parse-now buffer))
-         (headline (org-current-headline (org-parse-tree parse) (org-parse-point parse)))
+         (headline (org-current-headline (org-parse-tree parse) (org-parse-char parse octet)))
          (parent (and headline (org-node-parent headline))))
     (when (and parent (eq (org-node-type parent) 'headline))
       (org-summary-todo buffer (org-parse-octet parse (org-node-begin parent))))))

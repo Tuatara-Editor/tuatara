@@ -15,7 +15,7 @@
   "The octets SCOPE, a list of (START . END) stretches or a BLOCK-SCOPE, spans."
   (if (block-scope-p scope)
       (- (block-scope-high scope) (block-scope-top scope))
-      (loop for (start . end) in scope sum (- end start))))
+      (tuatara.text:ranges-octets scope)))
 
 (defun scope-positions (scope)
   "What SCOPE, a list of (START . END) stretches or a BLOCK-SCOPE, reads its

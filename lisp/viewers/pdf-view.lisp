@@ -87,31 +87,13 @@ them, as steps from it: the next three and the one before.")
   "How many PDFs have their page and zoom kept for the next time.")
 
 (define-record (pdf-view (:constructor make-pdf-view (path)) (:copier nil))
-  "What a PDF's view (pdf-view-mode) knows. It holds the PDF's PATH, the PAGE
-shown (from 1), how many PAGES it has and the INFO its :INFO program printed,
-once the text is taken out. ZOOM is how the page is fitted, :PAGE or :WIDTH,
-and FACTOR is how much larger than that it is drawn. TOP and LEFT are the row
-and column of cells of the page shown at the window's top left (TOP :BOTTOM
-for the page's last rows). The pages drawn are IMAGES, each a
-PDF-PAGE-PICTURE, the last drawn first. JOB is the pages
-being drawn (a list), TEXT-JOB the text being taken out. STOPPED is the page
-and width (PAGE WIDTH) shown when \\[keyboard-quit] stopped the drawing, not
-drawn again until another is wanted. LAST-SEARCH is the last text searched for
-and where it was found. SAVED is whether the page and zoom are kept as they
-are. PAGE-STARTS is where in its text (in octets) each page after the first
-begins. COPY is the PDF's octets in memory that its programs read (a
-PDF-COPY), made once. MAKER is a function of the open file at PATH giving that
-copy's descriptor (TUATARA.IO:SEALED-COPY when NIL, a document made a PDF
-otherwise), MAKING is held while it is made. READING is a function of the
-view's buffer showing the file read as text instead, or NIL for the PDF's own
-text. WORDS is what the line over it calls the file shown (a PDF document when
-NIL). SPOT is the place of a page last shown or clicked, (PAGE X Y), X and Y
-fractions of the page from its top left; MARKED the place marked on it for a
-moment, a PDF-MARK (PDF-VIEW-SHOW-PLACE). SEEN is what the view was drawn and
-shown by at the last tick (PDF-VIEW-SEEN-P); RATIO-OF, its pages' width over
-their height with the INFO it was read from, as (INFO . RATIO)
-\(PDF-VIEW-RATIO)."
+  "What a PDF's view (pdf-view-mode) knows: the PDF, the page shown and how it
+is fitted, the pages drawn and the work drawing them, its text and marks.
+Each slot says what it holds."
   (path nil :documentation "The path of the PDF of PDF-VIEW.")
+  (stamp nil
+         :documentation "The stamp of the file of PDF-VIEW as it was when its visit judged it (:VIEWED-STAMP of the
+buffer made for it), or NIL.")
   (page 1 :documentation "The page of PDF-VIEW shown, counted from 1.")
   (pages nil :documentation "How many pages PDF-VIEW has, NIL until its text is taken out.")
   (info "" :documentation "What the :INFO program printed for PDF-VIEW, once its text is taken out.")
@@ -119,7 +101,7 @@ their height with the INFO it was read from, as (INFO . RATIO)
   (factor 1 :documentation "How much larger than the fit PDF-VIEW draws its page.")
   (top 0 :documentation "The row of cells of the page shown at the window's top, or :BOTTOM for the page's last rows.")
   (left 0 :documentation "The column of cells of the page shown at the window's left.")
-  (images '() :documentation "The pages drawn for PDF-VIEW, each (PAGE WIDTH IMAGE DARK), the last drawn first.")
+  (images '() :documentation "The pages drawn for PDF-VIEW, each a PDF-PAGE-PICTURE, the last drawn first.")
   (job nil :documentation "The pages of PDF-VIEW being drawn, a list of jobs.")
   (text-job nil :documentation "The job taking out the text of PDF-VIEW, or NIL.")
   (stopped nil
@@ -153,9 +135,7 @@ from (PDF-VIEW-RATIO)."))
 
 (define-record (pdf-page-picture (:constructor make-pdf-page-picture (page width image dark-generation dark))
                                  (:copier nil))
-  "A page of a PDF drawn for its view: PAGE (from 1), WIDTH in pixels, IMAGE,
-NIL when it could not be drawn, and DARK, its dark picture once made, for the
-theme's colours of DARK-GENERATION (TUATARA.DISPLAY:*FACE-GENERATION*)."
+  "A page of a PDF drawn for its view, and its dark picture once made."
   (page 1 :read-only t :documentation "The page a PDF-PAGE-PICTURE shows, from 1.")
   (width 0 :read-only t :documentation "How many pixels wide a PDF-PAGE-PICTURE was drawn.")
   (image nil :read-only t :documentation "The picture of a PDF-PAGE-PICTURE, or NIL when it could not be drawn.")
@@ -163,12 +143,8 @@ theme's colours of DARK-GENERATION (TUATARA.DISPLAY:*FACE-GENERATION*)."
   (dark nil :documentation "The dark picture of a PDF-PAGE-PICTURE once made, or NIL."))
 
 (define-record (pdf-mark (:constructor make-pdf-mark (page box)) (:copier nil))
-  "A place marked on a page of a PDF's view for a moment: PAGE, BOX the
-place as (LEFT TOP RIGHT BOTTOM), fractions of the page from its top left,
-UNTIL the internal real time it is taken off, set once it is first shown, and
-again when it is first shown on the page drawn for the window, FITTED then.
-SCROLL is true until the view has scrolled it into sight. IMAGE is the page's
-picture with the mark laid over it, made from SOURCE (PDF-VIEW-SHOW-PLACE)."
+  "A place marked on a page of a PDF's view for a moment
+\(PDF-VIEW-SHOW-PLACE), and the page's picture with the mark laid over it."
   (page nil :documentation "The page of PDF-MARK.")
   (box nil :documentation "The place marked as (LEFT TOP RIGHT BOTTOM), fractions of the page from its top left.")
   (until nil :documentation "The internal real time at which PDF-MARK is taken off, set once it is first shown.")
@@ -179,13 +155,9 @@ picture with the mark laid over it, made from SOURCE (PDF-VIEW-SHOW-PLACE)."
 
 (define-record (pdf-view-job (:include decoding-job) (:constructor make-pdf-view-job (page width &optional buffer))
                             (:copier nil))
-  "Work for a PDF's view on THREAD: page PAGE drawn WIDTH pixels wide (its
-IMAGE, its dark picture the RESULT), or the text taken out for BUFFER (PAGE
-NIL: TEXT, NOTES and INFO, where its pages begin the RESULT). DONE is true
-once it is over. REFUSAL is why the file could not be read, when it could not
-\(too large to be given to a decoder, gone). CANCEL, a cons, stops it when its
-car turns true. The text is a decoding job of the job runner, the pages are
-not (PDF-VIEW-START)."
+  "Work for a PDF's view on its thread: a page drawn, or the text taken out.
+The text is a decoding job of the job runner, the pages are not
+\(PDF-VIEW-START)."
   (page nil :documentation "The page PDF-VIEW-JOB draws, or NIL when it takes out the text.")
   (width nil :documentation "The width in pixels PDF-VIEW-JOB draws its page.")
   (image nil :documentation "The picture PDF-VIEW-JOB drew of its page.")
@@ -215,9 +187,8 @@ decoder or gone, or NIL."))
 
 (define-record (pdf-copy (:constructor make-pdf-copy (fd stamp)) (:copier nil))
   "A PDF's octets in memory, sealed (TUATARA.IO:SEALED-COPY), for its view's
-programs to read: file descriptor (FD), the copy; STAMP, the file's when it
-was made; USERS, how many are reading it; DROPPED once the view needs it no
-more, closed when the last user is done."
+programs to read; closed when the view needs it no more and the last reader
+is done."
   (fd nil :documentation "The descriptor of the sealed copy of PDF-COPY.")
   (stamp nil :documentation "The stamp of the file when PDF-COPY was made.")
   (users 0 :documentation "How many are reading PDF-COPY.")
@@ -278,13 +249,6 @@ it."
                 (t (incf (pdf-copy-users now))
                    (return now))))))))
 
-(defun pdf-view-checked-stamp (view)
-  "The stamp of the file VIEW shows as it was when its visit judged it, which
-every read of it must find again (:VIEWED-STAMP of the buffer showing VIEW);
-NIL when there is none to find."
-  (let ((buffer (find view *pdf-views* :key #'pdf-view-of)))
-    (and buffer (tuatara.buffer:buffer-local buffer :viewed-stamp))))
-
 (defun call-with-pdf-copy (view function &key same-as)
   "Call FUNCTION with the descriptor of VIEW's PDF copied in memory, sealed:
 the copy made the first time, and again when the file changed since. The
@@ -314,7 +278,7 @@ started by the job runner: \\[jobs-manager] lists it, \\[stop-job] and
 pages are not: many are drawn and given up as you turn them, and the mode
 line says the page."
   (let* ((editor *editor*)
-         (same-as (pdf-view-checked-stamp view))
+         (same-as (pdf-view-stamp view))
          (run (tuatara.runtime:carry-settings
                *decoding-carried-settings*
                (lambda (&rest ignore)
@@ -370,8 +334,8 @@ killed.")
 a job doing WORDS (QUIET as a PDF-VIEW-TASK has it); FINISH, a function of
 its result, takes it in on the editor's thread, VIEW killed in between or not.
 A file put in place of VIEW's since its visit judged it is refused
-\(PDF-VIEW-CHECKED-STAMP), whichever buffer the task is for."
-  (let ((same-as (pdf-view-checked-stamp view)))
+\(its STAMP), whichever buffer the task is for and whether VIEW's own is killed."
+  (let ((same-as (pdf-view-stamp view)))
     (tuatara.runtime:start-job-thread
      (make-pdf-view-task buffer words finish quiet)
      (tuatara.runtime:carry-settings
@@ -609,8 +573,9 @@ from, the rows and columns scrolled kept within the page."
 (defun pdf-view-take-in-text (buffer view job)
   "Give BUFFER, VIEW's, the text JOB took out, and VIEW its pages; say what
 there is when there is no text, that JOB was stopped, or why the file could
-not be read, that also in the echo area. Point goes to the start, or where
-the page of a place shown meanwhile begins (PDF-VIEW-SHOW-PLACE)."
+not be read, that also in the echo area. In the text, point goes where the
+page of a place shown meanwhile begins (PDF-VIEW-SHOW-PLACE), else where the
+view's page does; in the pages, to the start."
   (let* ((text (pdf-view-job-text job))
          (info (or (pdf-view-job-info job) ""))
          (stopped (car (pdf-view-job-cancel job)))
@@ -628,11 +593,13 @@ the page of a place shown meanwhile begins (PDF-VIEW-SHOW-PLACE)."
                                       (mapcar #'car notes))))
     (when (and refusal (not stopped))
       (message "~a was not read: ~a" name refusal))
-    (setf (tuatara.buffer:buffer-point buffer) (or (and (pdf-view-spot view) (pdf-view-text-p buffer)
+    (setf (pdf-view-page view) (max 1 (min (pdf-view-page view) (or (pdf-view-pages view) (pdf-view-page view))))
+          (tuatara.buffer:buffer-point buffer) (or (and (pdf-view-text-p buffer)
                                                         ;; a place shown before the text came: its page
-                                                        (pdf-view-page-start view (first (pdf-view-spot view))))
+                                                        (pdf-view-page-start view (if (pdf-view-spot view)
+                                                                                      (first (pdf-view-spot view))
+                                                                                      (pdf-view-page view))))
                                                    0)
-          (pdf-view-page view) (max 1 (min (pdf-view-page view) (or (pdf-view-pages view) (pdf-view-page view))))
           (tuatara.display:buffer-header-line buffer)
           (let* ((kind (format nil " ~a" (or (pdf-view-words view) "PDF document")))
                  (words (format nil "~a~{~a~}" kind (mapcar #'car notes)))
@@ -917,7 +884,8 @@ WORDS are as a PDF-VIEW has them, for a document shown as the PDF made of it."
     (when place
       (destructuring-bind (page zoom factor) (rest place)
         (setf (pdf-view-page view) page (pdf-view-zoom view) zoom (pdf-view-factor view) factor)))
-    (setf (buffer-owned-keymap buffer 'pdf-view) *pdf-view-override-keymap*
+    (setf (pdf-view-stamp view) (tuatara.buffer:buffer-local buffer :viewed-stamp)
+          (buffer-owned-keymap buffer 'pdf-view) *pdf-view-override-keymap*
           (tuatara.buffer:buffer-local buffer :refill) (lambda (buffer)
                                                          (pdf-view-reload buffer)
                                                          (message "Read ~a again" (tuatara.buffer:buffer-name buffer)))
@@ -928,13 +896,16 @@ WORDS are as a PDF-VIEW has them, for a document shown as the PDF made of it."
 
 (defun pdf-view-reload (buffer)
   "Read the PDF BUFFER shows again, as it is on disk now: its text and pages
-taken out and drawn anew, at the same page, zoom and place on the page (the
-last page, when it has fewer now), a place marked or clicked forgotten. The
-page shown stays on screen until its new picture comes."
+taken out and drawn anew, at the same page (in its text, the page point is
+on), zoom and place on the page (the last page, when it has fewer now), a
+place marked or clicked forgotten. The page shown stays on screen until its
+new picture comes."
   (let ((view (pdf-view-of buffer)))
     (when view
       (pdf-view-cancel-jobs view :text t)
-      (setf (pdf-view-images view) '()
+      ;; in its text, the page point is on, where point goes once the text is read again
+      (setf (pdf-view-page view) (pdf-view-page-now buffer)
+            (pdf-view-images view) '()
             (pdf-view-info view) ""
             (pdf-view-stopped view) nil
             (pdf-view-spot view) nil
@@ -1197,9 +1168,9 @@ text, or as they are again; for every PDF while the editor runs
 (define-command pdf-view-toggle-text (:cursors :once)
   "Switch the PDF's view between its pages and its text, to read, search and
 copy; the text opens at the page shown, and the pages at the page point is on.
-A Word document, an Excel workbook or a PowerPoint presentation shown as its
-pages is switched to it read as text, as an Org note, and back with the same
-key; one from outside, opened safely, to the text of its pages instead."
+A Word document, an Excel workbook, a PowerPoint presentation or an
+OpenDocument file shown as its pages is switched to it read as text, as an Org
+note, and back with the same key; one from outside, opened safely, to the text of its pages instead."
   (let* ((buffer (current-buffer)) (view (pdf-view-of buffer)))
     (cond ((null view))
           ((pdf-view-reading view) (funcall (pdf-view-reading view) buffer))
@@ -1254,7 +1225,7 @@ text, search as \\`C-s' does in any text."
   "How long a place shown on a PDF's page stays marked (PDF-VIEW-SHOW-PLACE).")
 
 (defun marked-colours ()
-  "The colours a mark on a page is laid over in, as two values for
+  "The colours a mark on a page is laid over in, a list of two for
 MARKED-IMAGE: the background colours of the faces :pdf-view-mark and
 :default, as #RRGGBB or NIL; taken on the editor's thread."
   (list (tuatara.display:colour-hex (nth-value 1 (tuatara.display:resolve-face-spec :pdf-view-mark)))
@@ -1413,37 +1384,45 @@ where its picture is not shown."
 programs that made it (creator and producer), when it was made and changed,
 its version, encryption and what it allows, JavaScript, forms, pages and
 their size, as its program reads them in the sandbox; the file's own name and
-size first. The PDF's words may be false: they are what it says."
+size first. The PDF's words may be false: they are what it says. For a
+document shown as a PDF made of it (an Office document's pages), what the
+document itself says, as \\[show-file-metadata] shows it, never what the PDF
+made of it says."
   (let ((path (pdf-view-path view)))
-    (pdf-view-task view buffer (format nil "Reading what ~a says of itself" (tuatara.io:native-file-name path))
-                   (lambda (fd)
-                     (let ((spec (getf (find-pdf-decoder) :info)))
-                       (and spec
-                            (multiple-value-bind (output outcome said)
-                                (tuatara.io:sandbox-run (first spec)
-                                                        (cons "-isodates" (rest spec))
-                                                        :input fd
-                                                        :output-limit 65536)
-                              (if (eq outcome :done)
-                                  ;; its File size is of what it read through a pipe: 0, not the file's
-                                  ;; each field a line, the line breaks of the PDF's own words written out
-                                  (format nil "~{~a~%~}"
-                                          (mapcar #'escape-controls
-                                                  (remove-if (lambda (field) (uiop:string-prefix-p "File size:" field))
-                                                             (info-fields (tuatara.text:lenient-string output)))))
-                                  (format nil "~a could not read it: ~a" (first spec) said))))))
-                   (lambda (facts)
-                     (show-help (format-with-keys nil (concatenate 'string
-                                                                   "What ~a says of itself, read in the sandbox~%~%"
-                                                                   "File:           ~a~%"
-                                                                   "File size:      ~:d octets~%~%~a")
-                                                  (tuatara.io:native-file-name path)
-                                                  path
-                                                  (let ((stamp (tuatara.io:path-stamp path :failure nil)))
-                                                    (and stamp (tuatara.io:stamp-size stamp)))
-                                                  (or facts "Nothing could be read."))))
-                   :quiet t)
-    (message "Reading what ~a says of itself..." (tuatara.io:native-file-name path))))
+    (if (pdf-view-maker view)
+        (show-file-metadata)
+        (progn
+          (pdf-view-task view buffer (format nil "Reading what ~a says of itself" (tuatara.io:native-file-name path))
+                         (lambda (fd)
+                           (let ((spec (getf (find-pdf-decoder) :info)))
+                             (and spec
+                                  (multiple-value-bind (output outcome said)
+                                      (tuatara.io:sandbox-run (first spec)
+                                                              (cons "-isodates" (rest spec))
+                                                              :input fd
+                                                              :output-limit 65536)
+                                    (if (eq outcome :done)
+                                        ;; its File size is of what it read through a pipe: 0, not the file's
+                                        ;; each field a line, the line breaks of the PDF's own words written out
+                                        (format nil "~{~a~%~}"
+                                                (mapcar #'escape-controls
+                                                        (remove-if (lambda (field)
+                                                                   (uiop:string-prefix-p "File size:" field))
+                                                                   (info-fields (tuatara.text:lenient-string output)))))
+                                        (format nil "~a could not read it: ~a" (first spec) said))))))
+                         (lambda (facts)
+                           (show-help (format-with-keys
+                                       nil (concatenate 'string
+                                                        "What ~a says of itself, read in the sandbox~%~%"
+                                                        "File:           ~a~%"
+                                                        "File size:      ~:d octets~%~%~a")
+                                       (tuatara.io:native-file-name path)
+                                       path
+                                       (let ((stamp (tuatara.io:path-stamp path :failure nil)))
+                                         (and stamp (tuatara.io:stamp-size stamp)))
+                                       (or facts "Nothing could be read."))))
+                         :quiet t)
+          (message "Reading what ~a says of itself..." (tuatara.io:native-file-name path))))))
 
 (define-major-mode pdf-attachments-mode special-mode
   "The files embedded in a PDF (\\<pdf-view-mode>\\[pdf-view-attachments] in
@@ -1472,23 +1451,34 @@ name holds a line that reads as another's, and the names may be split
 otherwise than the files are."
   (let* ((lines (uiop:split-string listing :separator '(#\Newline)))
          (count (whole-number (first lines) :end (position #\Space (first lines))))
-         (names '()) (numbered 0))
+         (names '()) (taken 0) (numbered 0))
+    ;; each name kept as its lines, the last first, joined once all are read
     (dolist (line (rest lines))
       (let* ((colon (position #\: line))
              (number (and colon (whole-number line :end colon))))
         (when (and number count (<= 1 number count)) (incf numbered))
-        (cond ((and number (= number (1+ (length names))))
-               (push (list number (string-trim " " (subseq line (1+ colon)))) names))
+        (cond ((and number (= number (1+ taken)))
+               (incf taken)
+               (push (list number (list (string-trim " " (subseq line (1+ colon))))) names))
               ((and names (plusp (length line)))
-               (setf (second (first names)) (format nil "~a ~a" (second (first names)) line))))))
-    (values (nreverse names) (and count (> numbered count)))))
+               (push line (second (first names)))))))
+    (values (loop for (number parts) in (nreverse names)
+                  collect (list number (format nil "~{~a~^ ~}" (reverse parts))))
+            (and count (> numbered count)))))
 
 (define-pdf-view-command pdf-view-attachments nil
   "List the files embedded in the PDF, in a buffer beside it, as its program
 reads them in the sandbox; there,
-\\<pdf-attachments-mode>\\[pdf-view-attachment-save] saves one."
+\\<pdf-attachments-mode>\\[pdf-view-attachment-save] saves one. For a
+document shown as a PDF made of it (an Office document's pages), say that
+what it holds is named in what it says of itself (\\[pdf-view-facts]): the
+PDF made of it holds none of its files."
   (let ((path (pdf-view-path view))
         (detach (getf (find-pdf-decoder) :detach)))
+    (when (pdf-view-maker view)
+      (message "~a is shown as a PDF made of it, which holds none of its files: \\<pdf-view-mode>\\[pdf-view-facts] ~
+                names what it holds" (tuatara.io:native-file-name path))
+      (return-from pdf-view-attachments nil))
     (pdf-view-task view buffer (format nil "Reading the files embedded in ~a" (tuatara.io:native-file-name path))
                    (lambda (fd)
                      (multiple-value-bind (output outcome said)

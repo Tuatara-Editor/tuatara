@@ -11,9 +11,18 @@ editor runs.
   :values (integer 1 *))
 
 (defparameter *fill-prefix-characters* (concatenate 'string "-–!|#%;>*·•‣⁃◦ " (string #\Tab))
-  "Characters the text before a paragraph's words may be made of, kept at
-the start of every line filled: an indentation, a comment's ;; or #, a
-quotation's >, a list's -.")
+  "Characters the text before a paragraph's words may be made of: an
+indentation, a comment's ;; or #, a quotation's >, a list's -. A line made of
+them alone has no words to fill (PREFIX-ONLY-P); where a line's words begin,
+LINE-WORDS-START says.")
+
+(defparameter *fill-prefix-scanner*
+  (let ((signs (cl-ppcre:quote-meta-chars (remove-if #'blank-char-p *fill-prefix-characters*))))
+    (cl-ppcre:create-scanner (format nil "^[ \\t]*(?:[~a]+[ \\t]+|>+(?![0-9=>]))*" signs)))
+  "Matches the text before the words of a paragraph's first line: its
+indentation, then signs of *FILL-PREFIX-CHARACTERS* with a blank after them, or
+a quotation's > against its words. Signs against a word are the word's: -5,
+#42, --force.")
 
 (defun buffer-fill-column (buffer)
   "The column BUFFER's lines are filled to."
@@ -55,16 +64,27 @@ the buffer's offered, which \\<minibuffer>\\[minibuffer-finish] alone keeps."
 an empty answer gives. Asks again while what is typed is no column."
   (read-whole-number "Fill column (default ~d): " (buffer-fill-column buffer) :refusal "Not a column."))
 
-(defun fill-prefix-of (text characters)
-  "The run at the start of TEXT made of CHARACTERS: a line's fill prefix."
-  (subseq text 0 (or (position-if-not (lambda (c) (find c characters)) text) (length text))))
+(defun comment-mark-end (text marker)
+  "Where the comment's mark at the start of TEXT, a line, ends: after its
+indentation, MARKER (a language's comment marker, or NIL), the marker's
+characters repeated (;;;) and, when a blank or the line's end follows them, the
+signs written against it (///, //!). 0 when TEXT is no comment."
+  (let* ((start (position-if-not #'blank-char-p text))
+         (end (and marker start (+ start (length marker)))))
+    (if (and end (<= end (length text)) (string= marker text :start2 start :end2 end))
+        (flet ((run-end (signs)
+                 (or (position-if-not (lambda (c) (or (find c marker) (find c signs))) text :start end)
+                     (length text))))
+          (let ((signs-end (run-end "/!#;%*-|")))
+            (if (or (= signs-end (length text)) (blank-char-p (char text signs-end)))
+                signs-end
+                (run-end ""))))
+        0)))
 
 (defun comment-line-p (buffer text)
   "True when TEXT, a line of BUFFER, is a comment: its first non-blank
 characters are the language's comment marker."
-  (let ((marker (mode-comment-syntax (buffer-major-mode buffer)))
-        (words (string-left-trim '(#\Space #\Tab) text)))
-    (and marker (>= (length words) (length marker)) (string= marker words :end2 (length marker)))))
+  (plusp (comment-mark-end text (mode-comment-syntax (buffer-major-mode buffer)))))
 
 (define-setting *fill-paragraph-limit* (* 1024 1024)
   "The most octets a paragraph may span to be filled, by itself
@@ -96,8 +116,8 @@ what it needs to read on (MODE-VERBATIM-AFTER).")
 
 (defgeneric mode-verbatim-after (mode text verbatim)
   (:documentation "Whether the line after the line TEXT, in a buffer of major mode MODE,
-is inside a block kept as written, VERBATIM saying whether TEXT's line is
-\(MODE-VERBATIM-LINE-P): what reading on line by line finds.")
+is inside a block kept as written, VERBATIM what MODE-VERBATIM-LINE-P, or this,
+gave for TEXT's line: what reading on line by line finds.")
   (:method (mode text verbatim)
     (declare (ignore mode text))
     verbatim))
@@ -138,16 +158,11 @@ returns true; that value, or NIL."
              (let ((value (funcall function (tuatara.buffer:buffer-line-text buffer p))))
                (when value (return value))))))
 
-(defun fill-characters (buffer)
-  "The characters a line's fill prefix in BUFFER is made of:
-*FILL-PREFIX-CHARACTERS* and the major mode's comment marker."
-  (let ((marker (mode-comment-syntax (buffer-major-mode buffer))))
-    (if marker (concatenate 'string *fill-prefix-characters* marker) *fill-prefix-characters*)))
-
 (defun prefix-only-p (buffer text)
   "True when TEXT, a line of BUFFER, is blank or made only of fill prefix
-characters (FILL-CHARACTERS), as a rule of hyphens or a quoting > alone is: it
-has no words to fill and ends a paragraph."
+characters (*FILL-PREFIX-CHARACTERS* and the mode's comment marker), as a rule
+of hyphens or a quoting > alone is: it has no words to fill and ends a
+paragraph."
   (let ((marker (mode-comment-syntax (buffer-major-mode buffer))))
     (every (lambda (c) (or (find c *fill-prefix-characters*) (and marker (find c marker)))) text)))
 
@@ -167,6 +182,20 @@ count as a marker)."
                (every (lambda (c) (or (find c ";#/-!* ") (char= c #\Tab) (find c marker)))
                       text))))))
 
+(defparameter *item-mark*
+  (format nil "(?:[~a]|[0-9]+[.)]|[A-Za-z]\\))" "-+•‣◦⁃·–*")
+  "A regular expression for the mark of a list item: one of the signs -, +, •,
+‣, ◦, ⁃, ·, – and *, a number with . or ), or a letter with ).")
+
+(defparameter *item-checkbox* "\\[[ xX-]\\]"
+  "A regular expression for the check box that may follow a list item's mark:
+a space, x, X or - between square brackets.")
+
+(defparameter *item-head-scanner*
+  (cl-ppcre:create-scanner (concatenate 'string "^[ \\t]*(?:" *item-mark* "[ \\t]+(?:" *item-checkbox* "[ \\t]+)?)?"))
+  "Matches the start of a line up to the text of a list item: its indentation,
+its mark (*ITEM-MARK*) and its check box (*ITEM-CHECKBOX*), each there or not.")
+
 (defparameter *item-start-scanner*
   (cl-ppcre:create-scanner (concatenate 'string "^" *item-mark* "(?:[ \\t]|$)"))
   "Matches a list item's mark at the start of a text, then a blank or the end.")
@@ -181,10 +210,7 @@ indentation, and in a comment after the comment's marker): a mark as
 *ITEM-MARK* says, a * only when indented. Each item is a paragraph of its own,
 as Org fills one."
   (let* ((marker (mode-comment-syntax (buffer-major-mode buffer)))
-         (words (string-left-trim '(#\Space #\Tab) text))
-         (words (if (and marker (comment-line-p buffer text))
-                    (string-left-trim (concatenate 'string marker (list #\Space #\Tab)) words)
-                    words)))
+         (words (string-left-trim '(#\Space #\Tab) (subseq text (comment-mark-end text marker)))))
     (and (cl-ppcre:scan *item-start-scanner* words)
          ;; * at the start of a line is an Org heading, indented an item
          (or (char/= (char words 0) #\*) (find (char text 0) '(#\Space #\Tab))))))
@@ -299,69 +325,96 @@ marks is one word (*MARKED-WORD-SCANNER*)."
                       (let ((next (position-if-not (lambda (c) (member c '(#\Space #\Tab))) line :start to)))
                         (or (null next) (>= (- next to) 2))))))
 
-(defparameter *item-mark-re* (cl-ppcre:create-scanner (concatenate 'string *item-mark* "[ \\t]+$"))
-  "A list item's mark (*ITEM-MARK*) at the end of the text before its words,
-and the blanks after it.")
+(defparameter *item-mark-scanner*
+  (cl-ppcre:create-scanner (concatenate 'string "(?:^|(?<=[ \\t]))" *item-mark* "[ \\t]+$"))
+  "Matches a list item's mark (*ITEM-MARK*) and the blanks after it at the end
+of the text before a line's words.")
 
-(defparameter *item-head-re*
-  (cl-ppcre:create-scanner (concatenate 'string "^(.*?)(" *item-mark* "[ \\t]+(?:" *item-checkbox* "[ \\t]+)?)$"))
-  "The text before a list item's words: what comes before its mark (an
-indentation, a comment's marker), then the mark (*ITEM-MARK*), its blanks and
-any check box.")
+(defparameter *written-item-scanner*
+  (cl-ppcre:create-scanner "^(?:[0-9]+[.)]|[A-Za-z]\\))[ \\t]+")
+  "Matches a list item's mark that is a number or a letter, and its blanks.")
 
-(defun fill-lines (lines column characters &key double-space marks)
+(defparameter *item-box-scanner* (cl-ppcre:create-scanner (concatenate 'string "^" *item-checkbox* "[ \\t]+"))
+  "Matches the check box after a list item's mark, and its blanks.")
+
+(defun first-line-words-start (line marker)
+  "Where the words of LINE, a paragraph's first, start, and as a second value
+where the mark of the list item it begins does, or NIL: after a comment's mark
+\(COMMENT-MARK-END, of MARKER), the signs before the words
+\(*FILL-PREFIX-SCANNER*), an item's mark and its check box."
+  (flet ((after (scanner position)
+           (or (nth-value 1 (cl-ppcre:scan scanner line :start position)) position)))
+    (let* ((signs-end (after *fill-prefix-scanner* (comment-mark-end line marker)))
+           (mark-end (after *written-item-scanner* signs-end))
+           (item (if (> mark-end signs-end)
+                     signs-end
+                     (cl-ppcre:scan *item-mark-scanner* line
+                                    :start (comment-mark-end line marker) :end signs-end))))
+      (values (if item (after *item-box-scanner* mark-end) mark-end) item))))
+
+(defun line-words-start (line marker signs)
+  "Where the words of LINE, a paragraph's second or a later one, start: after
+its comment's mark (COMMENT-MARK-END, of MARKER), its blanks, and those of
+SIGNS, the signs the paragraph's first line has before its words, that it has
+too. Any other sign is a word's, or a word: > 5, -5, #42."
+  (let* ((start (comment-mark-end line marker))
+         (end (nth-value 1 (cl-ppcre:scan *fill-prefix-scanner* line :start start)))
+         (i 0))
+    (or (position-if-not (lambda (c)
+                           (or (blank-char-p c)
+                               (and (< i (length signs)) (char= c (char signs i)) (incf i))))
+                         line :start start :end end)
+        end)))
+
+(defun fill-lines (lines column marker &key double-space marks)
   "LINES of one paragraph filled to COLUMN: the words re-flowed, each line
-starting with the first line's prefix (made of CHARACTERS) or the second line's
-after it. A paragraph whose first line begins with a list's mark (-, 1., a),
-after a comment's marker too), and a check box after it ([ ], [X], [-]),
-continues under its words. This holds whatever its other lines began with. A
-word that is an item's mark alone (– or 2.) is never put at the start of a
-line, where it would begin an item. With DOUBLE-SPACE, a word ending a
+starting with the first line's prefix (FIRST-LINE-WORDS-START, with MARKER the
+language's comment marker or NIL) or, after it, the second line's
+\(LINE-WORDS-START). A paragraph whose first line begins with a list's mark (-,
+1., a), after a comment's marker too), and a check box after it ([ ], [X],
+[-]), continues under its words. This holds whatever its other lines began
+with. A word that is an item's mark alone (– or 2.) is never put at the start of
+a line, where it would begin an item. With DOUBLE-SPACE, a word ending a
 sentence that had two blanks or a line end after it is followed by two spaces.
 With MARKS, the marks round keys written in (SUBSTITUTE-COMMAND-KEYS with
 :MARKS) take no room, and no line ends inside a key. A list of strings."
-  (let* ((first (let* ((line (first lines))
-                       (prefix (fill-prefix-of line characters))
-                       ;; a number or letter marking an item belongs to the prefix as a - does
-                       (head (or (nth-value 1 (cl-ppcre:scan "^(?:[0-9]+[.)]|[A-Za-z]\\))[ \\t]+" line
-                                                             :start (length prefix)))
-                                 (length prefix)))
-                       ;; and so does a check box after the mark
-                       (box (and (cl-ppcre:scan *item-mark-re* (subseq line 0 head))
-                                 (nth-value 1 (cl-ppcre:scan "^\\[[ xX-]\\][ \\t]+" line :start head)))))
-                  (subseq line 0 (or box head))))
-         (item (multiple-value-bind (match groups) (cl-ppcre:scan-to-strings *item-head-re* first)
-                 (and match
-                      ;; an item's lines go on under its words: its mark as spaces, a comment's marker kept
-                      (concatenate 'string (aref groups 0)
-                                   (spaces (- (text-columns first) (text-columns (aref groups 0))))))))
-         (rest (cond (item)
-                     ((second lines) (fill-prefix-of (second lines) characters))
-                     (t first)))
-         (words (loop for line in lines
-                      for i from 0
-                      append (line-words line (length (if (zerop i) first (fill-prefix-of line characters))) marks)))
-         (out '()) (current nil) (width 0) (gap " "))
-    (flet ((columns (text)
-             (text-columns (if marks (remove-if #'key-mark-p text) text))))
-      (loop for (word . wide) in words
-            do (let ((prefix (if out rest first)))
-                 (cond ((null current)
-                        (setf current (concatenate 'string prefix word)
-                              width (columns current)))
-                       ((<= (+ width (length gap) (columns word)) column)
-                        (setf current (concatenate 'string current gap word))
-                        (incf width (+ (length gap) (columns word))))
-                       ;; a mark alone stays on its line, even past COLUMN
-                       ((cl-ppcre:scan *lone-item-mark-scanner* word)
-                        (setf current (concatenate 'string current gap word))
-                        (incf width (+ (length gap) (columns word))))
-                       (t (push current out)
-                          (setf current (concatenate 'string rest word)
-                                width (columns current))))
-                 (setf gap (if (and double-space wide (sentence-end-word-p word)) "  " " ")))))
-    (when current (push current out))
-    (nreverse out)))
+  (multiple-value-bind (words-start item) (first-line-words-start (first lines) marker)
+    (let* ((first (subseq (first lines) 0 words-start))
+           ;; a paragraph of no comment has no comment's mark to take from its other lines
+           (marker (and (plusp (comment-mark-end first marker)) marker))
+           (signs (remove-if #'blank-char-p (subseq first (comment-mark-end first marker) item)))
+           (starts (cons words-start
+                         (mapcar (lambda (line) (line-words-start line marker signs)) (rest lines))))
+           (rest (cond
+                   ;; an item's lines go on under its words: its mark as spaces, a comment's marker kept
+                   (item (concatenate 'string (subseq first 0 item)
+                                      (spaces (- (text-columns first) (text-columns (subseq first 0 item))))))
+                   ((second lines) (subseq (second lines) 0 (second starts)))
+                   (t first)))
+           (words (loop for line in lines
+                        for start in starts
+                        append (line-words line start marks)))
+           (out '()) (current nil) (width 0) (gap " "))
+      (flet ((columns (text)
+               (text-columns (if marks (remove-if #'key-mark-p text) text))))
+        (loop for (word . wide) in words
+              do (let ((prefix (if out rest first)))
+                   (cond ((null current)
+                          (setf current (concatenate 'string prefix word)
+                                width (columns current)))
+                         ((<= (+ width (length gap) (columns word)) column)
+                          (setf current (concatenate 'string current gap word))
+                          (incf width (+ (length gap) (columns word))))
+                         ;; a mark alone stays on its line, even past COLUMN
+                         ((cl-ppcre:scan *lone-item-mark-scanner* word)
+                          (setf current (concatenate 'string current gap word))
+                          (incf width (+ (length gap) (columns word))))
+                         (t (push current out)
+                            (setf current (concatenate 'string rest word)
+                                  width (columns current))))
+                   (setf gap (if (and double-space wide (sentence-end-word-p word)) "  " " ")))))
+      (when current (push current out))
+      (nreverse out))))
 
 (defun paragraph-to-fill (buffer position)
   "Two values, the start and end of the paragraph of BUFFER at POSITION that
@@ -388,7 +441,7 @@ leaves it as it is, or it has no words."
                          (fill-lines lines
                                      (max 1 (- (buffer-fill-column buffer)
                                                (tuatara.display:line-prefix-columns buffer start)))
-                                     (fill-characters buffer)
+                                     (mode-comment-syntax (buffer-major-mode buffer))
                                      :double-space (sentence-end-double-space-p buffer))))
          (filled (with-output-to-string (out)
                    (loop for (line . more) on filled-lines

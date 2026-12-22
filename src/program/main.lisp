@@ -167,11 +167,11 @@ License, version 3 or later.
             "whether it runs, in lines a client on another machine reads"
             "over ssh, with where gpg here looks for its agent, and exit;"
             "with --start, start it first when none runs"))
-    (:flags (("--receive-file" "PATH"))
+    (:flags (("--receive-file" "SIZE:PATH"))
      :text ("write standard input, a file dropped on the window of a client"
-            "on another machine, at PATH, from your home directory unless it"
-            "begins with /, for you alone and under a name nothing has yet;"
-            "say where, and exit"))
+            "on another machine, SIZE octets of it, at PATH, from your home"
+            "directory unless it begins with /, for you alone and under a"
+            "name nothing has yet; say where, and exit"))
     (:flags (("--start"))
      :text ("with --client: start the daemon first when none runs")
      :why ("Use it in a script or as git's editor, where there may be no daemon yet:"
@@ -324,7 +324,9 @@ manual page is made from this table too.")
            "check-health in the window measures them."))
     (:names ("TUATARA_HEAP_MB")
      :text ("The most memory, in megabytes, tuatara's data may take. Not set: half the"
-            "machine's memory, from 2 GB to 16 GB. --dynamic-space-size overrides it.")
+            "machine's memory, from 2 GB to 16 GB. Less than 64 is taken as 64, which"
+            "leaves room over what tuatara needs to start."
+            "--dynamic-space-size overrides it.")
      :why ("The heap holds what the editor builds in memory: text you have typed or"
            "pasted and the undo history, the places of a split or many cursors,"
            "search indexes, pictures. Files you open are mapped, not held in it."
@@ -442,13 +444,21 @@ ROOT. NIL when none is set, or they cannot be read."
         (limit (memory-limit-kb)))
     (if (and total limit) (min total limit) (or total limit))))
 
+(defparameter *least-heap-mb* 64
+  "The smallest heap, in megabytes, $TUATARA_HEAP_MB is taken as. The
+executable needs about 50 to start and open a file; this leaves room over
+that.")
+
 (defun wanted-heap-mb (&key (setting (tuatara.runtime:own-variable "TUATARA_HEAP_MB")) (memory (memory-kb)))
   "The heap Tuatara wants, in megabytes: SETTING ($TUATARA_HEAP_MB) when it is
-a number, else half of MEMORY (kilobytes, the machine's), from 2 GB to 16 GB,
-so that work held in memory has room while the heap cannot outgrow the memory.
-NIL when neither is known."
-  (or (let ((mb (tuatara.text:whole-number setting))) (and mb (plusp mb) mb))
-      (and memory (max 2048 (min 16384 (floor memory 2048))))))
+a number, no less than *LEAST-HEAP-MB*, else half of MEMORY (kilobytes, the
+machine's), from 2 GB to 16 GB, so that work held in memory has room while the
+heap cannot outgrow the memory. NIL when neither is known. A second value is
+true when SETTING was raised to *LEAST-HEAP-MB*."
+  (let ((mb (tuatara.text:whole-number setting)))
+    (if (and mb (plusp mb))
+        (values (max mb *least-heap-mb*) (< mb *least-heap-mb*))
+        (and memory (max 2048 (min 16384 (floor memory 2048)))))))
 
 (defun heap-to-restart-with (&key (now (sb-ext:dynamic-space-size)) (built *built-heap*)
                                   (wanted (wanted-heap-mb))
@@ -690,7 +700,7 @@ one value given twice with two values is refused."
                  (let ((path (pop arguments)))
                    (if (plusp (length path))
                        (given-once :receive-file path argument)
-                       (fail "--receive-file needs the path to write after it"))))
+                       (fail "--receive-file needs SIZE:PATH, the size and the path to write, after it"))))
                 ((member argument '("--safe" "-R") :test #'string=) (given :safe))
                 ((string= argument "--hex") (given :hex))
                 ((string= argument "--tutor") (given :tutor))
@@ -1044,6 +1054,10 @@ the state the executable was saved with."
 (defun fit-editor-heap ()
   "Start this program again with the heap its machine wants for an editor
 \(HEAP-TO-RESTART-WITH), when that is another than it has; else go on."
+  ;; said on the first start alone, not again after the start with the heap fitted
+  (when (and (not (tuatara.runtime:own-variable "TUATARA_HEAP_DECIDED")) (nth-value 1 (wanted-heap-mb)))
+    (say-why (format nil "TUATARA_HEAP_MB is less than the ~d megabytes Tuatara needs: ~:*~d are taken"
+                     *least-heap-mb*)))
   (let ((mb (heap-to-restart-with)))
     (when mb (restart-with-heap mb))))
 

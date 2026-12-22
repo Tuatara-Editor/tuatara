@@ -411,8 +411,7 @@ when the looking stopped at its limit (see BEGINNING-OF-DEFUN)."
     (if query
         (multiple-value-bind (p moved) (rules-definition-move buffer query syntax position (- count) :start)
           (values p (or moved (zerop count))))
-        (multiple-value-bind (p found) (bracket-definition-start buffer position count)
-          (values p found)))))
+        (bracket-definition-start buffer position count))))
 
 (defun comment-marker-at-p (buffer position)
   "True when the comment marker of BUFFER's major mode begins at POSITION."
@@ -438,9 +437,7 @@ follows."
 (defun bracket-definition-end (buffer start)
   "The end of the definition beginning at START in BUFFER: where forward-sexp
 goes from there. Signals an error when its brackets do not balance."
-  (multiple-value-bind (end why) (sexp-motion buffer start 1)
-    (declare (ignore why))
-    (or end (refuse "The brackets do not balance"))))
+  (or (sexp-motion buffer start 1) (refuse "The brackets do not balance")))
 
 (defun bracket-end-of-defun (buffer position count)
   "Where \\[end-of-defun] goes from POSITION in BUFFER with COUNT, for

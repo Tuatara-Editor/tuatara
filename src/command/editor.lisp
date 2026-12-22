@@ -328,6 +328,15 @@ number, or NIL for none."
   (let ((argument (prefix-argument)))
     (and argument (cons argument (and (prefix-count) t)))))
 
+(defun call-without-prefix (function)
+  "Call FUNCTION as a command given no prefix argument, and give the command
+running now its own back after, however FUNCTION ends (PREFIX-GIVEN). Returns
+what FUNCTION returns."
+  (let ((given (prefix-given)))
+    (set-prefix *editor* nil)
+    (unwind-protect (funcall function)
+      (set-prefix *editor* (car given) (cdr given)))))
+
 (define-record (completion (:constructor make-completion
                                         (table &key annotate require-match history (separator #\/) (filter t)
                                                     select reselect preview source default keep-order none taken
@@ -426,7 +435,7 @@ was last called with, or :NONE.")
 (setf (documentation 'make-completion 'function) "Return the state of a completing read over TABLE.")
 
 (define-record (popup (:constructor %make-popup
-                                   (target start end table annotate document constituent &optional keep-order auto))
+                                   (target start end table annotate document constituent &optional keep-order auto again))
                      (:copier nil))
   "Completion in the text (COMPLETE-IN-TEXT). TARGET is the buffer the word is
 in, or :MINIBUFFER. In a buffer, START and END are anchors at the word's ends,
@@ -439,7 +448,9 @@ with a second value true when it may come later and is to be asked for again.
 CONSTITUENT is a function of a character, true for those a word is made of.
 KEEP-ORDER true lists the matches in TABLE's order, not the best first. AUTO
 is true for a list that opened by itself as the word was typed, with none
-chosen at first. CANDIDATES holds the matches of the word, INDEX the chosen
+chosen at first. AGAIN, for a TABLE that is only a part of what there is, is
+the function that asks for more as the word changes (COMPLETE-IN-TEXT), ASKING
+true while it was asked and has not yet answered. CANDIDATES holds the matches of the word, INDEX the chosen
 one (-1 for none) and SCROLL the first shown. SEPARATOR is true once
 \\<popup>\\[popup-insert-separator] put a space in the word, which then goes on
 past spaces. INPUT-SEEN is the word the candidates were matched against. SHOWN
@@ -451,12 +462,14 @@ was drawn from."
 buffer, an index in the minibuffer.")
   (end nil :read-only t :documentation "Where the completed word ends: an anchor in a buffer,
 the text after it in the minibuffer.")
-  (table '() :type list :read-only t :documentation "Every candidate of a completion in the text.")
+  (table '() :type list :documentation "Every candidate of a completion in the text.")
   (annotate nil :read-only t :documentation "The function giving what is said beside a candidate, or NIL.")
   (document nil :read-only t :documentation "The function giving a candidate's documentation, or NIL.")
   (constituent nil :read-only t :documentation "The function saying which characters a word is made of.")
   (keep-order nil :read-only t :documentation "True when the matches are listed in the table's order.")
   (auto nil :read-only t :documentation "True for a list that opened by itself as the word was typed.")
+  (again nil :documentation "The function asking for the candidates again as the word changes, or NIL.")
+  (asking nil :documentation "True while the candidates for the word as it is now are asked for.")
   (candidates #() :type simple-vector :documentation "The candidates matching the word, best first.")
   (index 0 :type fixnum :documentation "The index of the chosen candidate, -1 while none is.")
   (scroll 0 :type fixnum :documentation "The index of the first candidate shown.")
@@ -465,7 +478,7 @@ a space in the word.")
   (input-seen nil :documentation "The word the candidates were matched against.")
   (shown nil :documentation "The documentation last shown, as (CANDIDATE ROOM LINES
 WIDTH ROWS): its lines broken for ROOM columns, the box WIDTH wide
-(DOCUMENTATION-LINES), and its rows once made (POPUP-DOCUMENTATION-BOX).")
+\(DOCUMENTATION-LINES), and its rows once made (POPUP-DOCUMENTATION-BOX).")
   (list-kept nil :documentation "The list last drawn and what it was drawn from, as
 \(FROM ROWS WIDTH) (POPUP-LIST-BOX), or NIL."))
 
@@ -657,6 +670,10 @@ thread and while no editor runs."
 and while no editor runs."
   (and (running-editor) (not (away-from-editor-p))))
 
+(defmethod tuatara.runtime:host-waits-briefly-p ((host editor-host))
+  "True on the editor's own thread (ON-EDITOR-THREAD-P)."
+  (on-editor-thread-p))
+
 (defmethod tuatara.runtime:host-wake ((host editor-host))
   "Wake the running editor (WAKE-EDITOR) from another thread."
   (let ((running (away-from-editor-p)))
@@ -683,7 +700,7 @@ and wake the running editor to take it in."
 (defun log-message (text)
   "Add TEXT, a message just shown, to the *Messages* buffer (made when there is
 none): a line of its own, or the last line counted up when it says the same
-(\"Saved [2 times]\"). The buffer keeps *MESSAGES-KEPT* lines (ADD-TO-LOG).
+\(\"Saved [2 times]\"). The buffer keeps *MESSAGES-KEPT* lines (ADD-TO-LOG).
 A message said while a secret is, or was, at hand is not kept: its words may
 hold the secret. Called on a thread other than the running editor's, TEXT is
 handed to the editor's thread, which keeps it when it is next woken

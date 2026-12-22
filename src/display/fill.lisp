@@ -20,8 +20,8 @@ characters of PARTS."
           ((> spaces 1) (list (make-string (1- spaces) :initial-element #\Space))))))
 
 (defun fill-words (words column &key (start 0) (indent 0) (width #'char-columns) cut keep-spaces)
-  "WORDS, a list of strings, filled into lines that reach no further than
-COLUMN columns, a space between each two words of a line, WIDTH giving each
+  "WORDS, a list of strings, filled into lines that reach no further than COLUMN
+columns, a space between each two words of a line, WIDTH giving each
 character's columns (CHAR-COLUMNS unless given; STRING-COLUMNS): the first
 line follows START columns already taken, each later one is set in by INDENT
 \(not part of the lines returned). An empty word is left out, unless
@@ -29,14 +29,16 @@ KEEP-SPACES is true: then WORDS are a text split at single spaces (for example
 by UIOP:SPLIT-STRING), and each empty word stands for one more space of a run,
 kept at the front of the word after it (at the end of the last word for a run
 ending the text), so that the lines joined by single spaces give the text
-back, as text quoted from a file must be shown. A word too long
-for a line of its own (for the first line, what START leaves of it) has one
-to itself, or with CUT is cut into pieces that fit, never inside a grapheme
-cluster; a character wider than the columns left still takes a piece of its
-own, which then reaches past COLUMN. Returns the lines, NIL for no words.
-Nothing in the words is looked up or changed, but for where CUT cuts them: a
-text from a file is filled as it is. Complexity: O(n), n the characters of
-WORDS."
+back, as text quoted from a file must be shown. A word too long for a line of
+its own (for the first line, what START leaves of it) has one to itself, or
+with CUT is cut into pieces that fit, never inside a grapheme cluster: the
+first to the room START leaves, or to the later lines' room where it leaves
+none, each later one to what INDENT leaves; a word is not cut where INDENT
+leaves no room, and stands whole on a line of its own; a character wider
+than the columns left still takes a piece of its own, which then reaches past
+COLUMN. Returns the lines, NIL for no words. Nothing in the words is looked up
+or changed, but for where CUT cuts them: a text from a file is filled as it
+is. Complexity: O(n), n the characters of WORDS."
   (let ((lines '()) (line '()) (used start)
         (words (if keep-spaces (join-space-runs words) words)))
     (flet ((end-line ()
@@ -48,7 +50,10 @@ WORDS."
           (let ((wide (string-columns word :width width)))
             (when cut
               (let ((from 0))
-                (loop for room = (- column (if (or line lines) indent start))
+                ;; a first line START leaves no room on is cut as the later lines are; where INDENT leaves
+                ;; them none, the word stands whole
+                (loop for room = (let ((room (- column (if (or line lines) indent start))))
+                                   (if (plusp room) room (- column indent)))
                       while (and (plusp room) (> wide room))
                       do (let* ((piece (max 1 (chars-in-columns word room :start from :width width)))
                                 (to (+ from piece)))
@@ -58,7 +63,9 @@ WORDS."
                            (setf from to)))
                 (when (plusp from)
                   (setf word (subseq word from)))))
-            (cond ((null line) (push word line) (setf used (+ (if lines indent start) wide)))
+            ;; nothing is left of a word whose last piece was cut off
+            (cond ((zerop (length word)))
+                  ((null line) (push word line) (setf used (+ (if lines indent start) wide)))
                   ((<= (+ used 1 wide) column) (push word line) (incf used (1+ wide)))
                   (t (end-line) (push word line) (setf used (+ indent wide)))))))
       (end-line))

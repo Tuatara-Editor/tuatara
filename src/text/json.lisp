@@ -53,6 +53,24 @@ where it is null."
   "True when VALUE, read JSON, is true."
   (eq value t))
 
+(defun json-integer (value &rest path)
+  "The integer PATH leads to in VALUE, read JSON (JSON-GET), or
+NIL when it is anything else."
+  (let ((found (apply #'json-get value path)))
+    (and (integerp found) found)))
+
+(defun json-text (value &rest path)
+  "The string PATH leads to in VALUE, read JSON (JSON-GET), or
+NIL when it is anything else."
+  (let ((found (apply #'json-get value path)))
+    (and (stringp found) found)))
+
+(defun json-items (value &rest path)
+  "The array PATH leads to in VALUE, read JSON (JSON-GET), as a
+vector; an empty one when it is anything else."
+  (let ((found (apply #'json-get value path)))
+    (if (and (vectorp found) (not (stringp found))) found #())))
+
 ;;; Reading
 ;;;
 ;;; One walk over the grammar serves both readers: JSON-READ makes the value,
@@ -412,21 +430,3 @@ Complexity: linear in the size of what is written."
                    (t (error "~s cannot be written as JSON" value)))))
         (out value)
         nil)))
-
-(defun json-integer (value &rest path)
-  "The integer PATH leads to in VALUE, read JSON (JSON-GET), or
-NIL when it is anything else."
-  (let ((found (apply #'json-get value path)))
-    (and (integerp found) found)))
-
-(defun json-text (value &rest path)
-  "The string PATH leads to in VALUE, read JSON (JSON-GET), or
-NIL when it is anything else."
-  (let ((found (apply #'json-get value path)))
-    (and (stringp found) found)))
-
-(defun json-items (value &rest path)
-  "The array PATH leads to in VALUE, read JSON (JSON-GET), as a
-vector; an empty one when it is anything else."
-  (let ((found (apply #'json-get value path)))
-    (if (and (vectorp found) (not (stringp found))) found #())))

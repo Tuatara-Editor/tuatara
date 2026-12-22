@@ -1,4 +1,4 @@
-;;;; lisp/lsp/client.lisp --- Talking to language servers: their programs, the messages, the answers.
+;;;; lisp/lsp/client.lisp --- Talking to language servers: the messages to and from them, and the answers.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; A language server is a program run for a project and a language, in the
@@ -130,18 +130,18 @@ waiting for an answer under way (LSP-ACTING-P)."))
 
 (defvar *lsp-said-kept* 20
   "How many of a language server's last lines on its error output are kept,
-for \\[lsp-events] and to say why it stopped.")
+for \\[lsp-events] and to say why it stopped; 0 for none.")
 
 (defvar *lsp-said-length* 300
   "The most octets of a line a language server writes on its error output that are kept.")
 
 (defun push-capped (item list count most)
   "LIST, of COUNT items, with ITEM before it, kept to about MOST items: cut
-back to MOST once it holds twice as many. Two values: the list and how many
-it holds."
-  (if (< count (* 2 most))
-      (values (cons item list) (1+ count))
-      (values (cons item (subseq list 0 (1- most))) most)))
+back to MOST once it holds twice as many, and empty when MOST is 0. Two
+values: the list and how many it holds."
+  (cond ((not (plusp most)) (values '() 0))
+        ((< count (* 2 most)) (values (cons item list) (1+ count)))
+        (t (values (cons item (subseq list 0 (1- most))) most))))
 
 (defun lsp-note-event (server to-it text)
   "Keep the start of TEXT, a message to SERVER (TO-IT true) or from it, among
@@ -243,15 +243,25 @@ which is SIZE octets."
 \(LSP-REQUEST's SECONDS), each (DEADLINE SERVER ID), DEADLINE as
 TUATARA.RUNTIME:DEADLINE-IN gives it.")
 
+(defun lsp-send-request (server method &optional params keep)
+  "Send SERVER a request for METHOD with PARAMS under its next number. KEEP, a
+function, is called with the number before anything is sent, to keep what
+waits for the answer. Two values: the number, and true when the request was
+sent, NIL when SERVER is no longer there."
+  (let ((id (shiftf (lsp-server-next-id server) (1+ (lsp-server-next-id server)))))
+    (when keep (funcall keep id))
+    (values id (lsp-send server (tuatara.text:json-object "jsonrpc" "2.0" "id" id "method" method
+                                                          "params" (or params :omit))))))
+
 (defun lsp-request (server method params then &key seconds)
   "Ask SERVER METHOD with PARAMS; THEN is called on the editor's thread with
 the answer's result and its error (a JSON object, or NIL) once it comes.
 With SECONDS, a question not answered in that time is no longer wanted
 \(LSP-CANCEL), THEN called with no result and the error :TIMEOUT
 \(LSP-GIVE-UP-LATE). Returns the request's number."
-  (let ((id (shiftf (lsp-server-next-id server) (1+ (lsp-server-next-id server)))))
-    (setf (gethash id (lsp-server-waiting server)) then)
-    (if (lsp-send server (tuatara.text:json-object "jsonrpc" "2.0" "id" id "method" method "params" (or params :omit)))
+  (multiple-value-bind (id sent)
+      (lsp-send-request server method params (lambda (id) (setf (gethash id (lsp-server-waiting server)) then)))
+    (if sent
         (when seconds
           (push (list (tuatara.runtime:deadline-in seconds) server id) *lsp-deadlines*))
         (when (remhash id (lsp-server-waiting server))
@@ -269,15 +279,15 @@ up for want of an answer (LSP-REQUEST's SECONDS) is not."
   (when (remhash id (lsp-server-waiting server))
     (lsp-notify server "$/cancelRequest" (tuatara.text:json-object "id" id))))
 
-(defun call-waiting (server then result error doing)
-  "Call THEN, what waited for an answer of SERVER, with RESULT and ERROR as
-the answer. When it fails, that is noted in *Messages*, and in the debug log
-with DOING, a format control taking the server's name, saying what was being
-done; the caller goes on to the others."
-  (handling-errors-reported (doing (lsp-server-name server))
-      (funcall then result error)
+(defun call-waiting (who doing then &rest arguments)
+  "Call THEN, what waited for an answer or for work done in the background,
+with ARGUMENTS. When it fails, that is noted in *Messages*, WHO (a server's
+name) named, and in the debug log with DOING, a format control taking WHO,
+saying what was being done; the caller goes on to the others."
+  (handling-errors-reported (doing who)
+      (apply then arguments)
     (error (e)
-      (log-message (format nil "~a: what waited for an answer failed: ~a" (lsp-server-name server) e)))))
+      (log-message (format nil "~a: what waited for an answer failed: ~a" who e)))))
 
 (defun lsp-give-up-late ()
   "Give up each request of *LSP-DEADLINES* past its time, telling what waited
@@ -292,7 +302,7 @@ due, or NIL when none waits."
                 ((minusp left)
                  (setf *lsp-deadlines* (remove entry *lsp-deadlines*))
                  (lsp-cancel server id)
-                 (call-waiting server then nil :timeout "giving up waiting for ~a"))
+                 (call-waiting (lsp-server-name server) "giving up waiting for ~a" then nil :timeout))
                 (t (setf soonest (if soonest (min soonest left) left)))))))
     (and soonest (max 0.01 soonest))))
 
@@ -365,15 +375,17 @@ server gives it, so that it comes while the editor's thread waits too."
 (defun lsp-promise (server method params)
   "Ask SERVER METHOD with PARAMS, the answer kept in the LSP-PROMISE returned,
 for any thread to wait for (LSP-PROMISE-WAIT). Asked on the editor's thread."
-  (let* ((id (shiftf (lsp-server-next-id server) (1+ (lsp-server-next-id server))))
-         (promise (make-lsp-promise server id)))
-    (sb-thread:with-mutex ((lsp-server-lock server))
-      (setf (gethash id (lsp-server-promised server)) promise))
-    (unless (lsp-send server (tuatara.text:json-object "jsonrpc" "2.0" "id" id "method" method
-                                                       "params" (or params :omit)))
-      (sb-thread:with-mutex ((lsp-server-lock server))
-        (remhash id (lsp-server-promised server)))
-      (keep-promise promise nil (tuatara.text:json-object "message" "the server is not running")))
+  (let ((promise nil))
+    (multiple-value-bind (id sent)
+        (lsp-send-request server method params
+                          (lambda (id)
+                            (setf promise (make-lsp-promise server id))
+                            (sb-thread:with-mutex ((lsp-server-lock server))
+                              (setf (gethash id (lsp-server-promised server)) promise))))
+      (unless sent
+        (sb-thread:with-mutex ((lsp-server-lock server))
+          (remhash id (lsp-server-promised server)))
+        (keep-promise promise nil (tuatara.text:json-object "message" "the server is not running"))))
     promise))
 
 (defun promise-answered (server id)
@@ -634,41 +646,20 @@ failed."
 
 (defun lsp-take-in-background ()
   "Hand what the work of *LSP-BACKGROUND* that is done made to what waits for
-it; a failure is noted in *Messages*, and NIL handed on."
+it (CALL-WAITING); a failure of the work is noted in *Messages*, and NIL
+handed on."
   (dolist (entry *lsp-background*)
     (destructuring-bind (cell . then) entry
       (when (car cell)
         (setf *lsp-background* (remove entry *lsp-background*))
-        (funcall then (if (eq (first (car cell)) :error)
+        (call-waiting "A language server" "handing on the work on ~a's answer" then
+                      (if (eq (first (car cell)) :error)
                           (progn (log-message (format nil "Work on a language server's answer failed: ~a"
                                                       (second (car cell))))
                                  nil)
                           (first (car cell))))))))
 
-(defun lsp-tick (editor)
-  "Take in what servers sent (LSP-TAKE-IN) and the work done on it in the
-background (LSP-TAKE-IN-BACKGROUND), send the changes waiting
-\(LSP-SEND-CHANGES), and give up the questions not answered in their time
-\(LSP-GIVE-UP-LATE); look again when the soonest change still waiting or
-question's time is due, at once when not all that servers sent was taken in,
-else not until a server sends something or a key is typed."
-  (declare (ignore editor))
-  (let ((left (nth-value 1 (lsp-take-in))))
-    (lsp-take-in-background)
-    (lsp-send-changes)
-    (let* ((changes (lsp-changes-due-in))
-           (late (lsp-give-up-late))
-           (soonest (if (and changes late) (min changes late) (or changes late))))
-      ;; what was left of what servers sent taken in soon, keys and drawing first
-      (if left (min 0.001 (or soonest 0.001)) soonest))))
-
-;;; Starting and stopping
-
-(defun lsp-server-for (name root)
-  "The server NAME running for the project at ROOT, or NIL."
-  (find-if (lambda (s) (and (string= (lsp-server-name s) name) (string= (lsp-server-root s) root)
-                            (not (eq (lsp-server-status s) :stopped))))
-           *lsp-servers*))
+;;; Commands a server leaves to its editor
 
 (defvar *lsp-client-commands* (make-hash-table :test 'equal)
   "Commands a server names that the editor runs itself, by name: functions of
@@ -678,275 +669,3 @@ the server and the command's arguments (a vector).")
   "Define how the editor runs NAME, a command a server leaves to its editor,
 SERVER and ARGUMENTS bound."
   (lsp-handler-form '*lsp-client-commands* name (list server arguments) body))
-
-(defun lsp-capabilities ()
-  "What Tuatara can do, as the protocol's initialize tells a server."
-  (let ((o #'tuatara.text:json-object))
-    (funcall o
-             "general" (funcall o "positionEncodings" #("utf-8" "utf-16"))
-             "workspace" (funcall o "configuration" t "workspaceFolders" t "applyEdit" t
-                                  "workspaceEdit" (funcall o "documentChanges" t)
-                                  "inlayHint"
-                                  (funcall o "refreshSupport" t)
-                                  "semanticTokens"
-                                  (funcall o "refreshSupport" t)
-                                  "symbol" (funcall o) "diagnostics" (funcall o "refreshSupport" t)
-                                  "codeLens" (funcall o "refreshSupport" t)
-                                  "didChangeWatchedFiles"
-                                  (funcall o "dynamicRegistration" t "relativePatternSupport" t))
-             "window" (funcall o "workDoneProgress" t "showMessage" (funcall o))
-             ;; the commands of a server's own that Tuatara runs itself (DEFINE-LSP-CLIENT-COMMAND)
-             "experimental" (funcall o "commands"
-                                     (funcall o "commands"
-                                              (coerce (loop for name being the hash-keys of *lsp-client-commands*
-                                                            collect name)
-                                                      'vector)))
-             "textDocument"
-             (funcall o "synchronization" (funcall o "didSave" t "dynamicRegistration" :false)
-                      "publishDiagnostics" (funcall o "relatedInformation" :false "versionSupport" t)
-                      "completion" (funcall o "completionItem"
-                                            (funcall o "snippetSupport" t
-                                                     "documentationFormat" #("plaintext" "markdown")
-                                                     "resolveSupport"
-                                                     (funcall o "properties"
-                                                              #("documentation" "detail" "additionalTextEdits"))))
-                      "hover" (funcall o "contentFormat" #("plaintext" "markdown"))
-                      "signatureHelp"
-                      (funcall o "signatureInformation" (funcall o "documentationFormat" #("plaintext" "markdown")))
-                      "definition" (funcall o) "references" (funcall o) "implementation" (funcall o)
-                      "typeDefinition" (funcall o)
-                      "rename" (funcall o)
-                      "formatting" (funcall o) "rangeFormatting" (funcall o)
-                      "codeAction" (funcall o "codeActionLiteralSupport"
-                                            (funcall o
-                                                     "codeActionKind"
-                                                     (funcall o "valueSet" #("" "quickfix" "refactor" "refactor.extract"
-                                                                             "refactor.inline" "refactor.rewrite"
-                                                                             "source" "source.organizeImports"))))
-                      "inlayHint" (funcall o) "callHierarchy" (funcall o) "documentHighlight" (funcall o)
-                      "diagnostic" (funcall o "relatedDocumentSupport" :false)
-                      "codeLens" (funcall o) "foldingRange" (funcall o "lineFoldingOnly" t) "selectionRange" (funcall o)
-                      "documentSymbol" (funcall o "hierarchicalDocumentSymbolSupport" t)
-                      "semanticTokens" (funcall o "requests" (funcall o "full" t) "formats" #("relative")
-                                                "tokenTypes" (lsp-token-kinds)
-                                                "tokenModifiers" #()
-                                                "overlappingTokenSupport" :false "multilineTokenSupport" :false)))))
-
-(defun lsp-start (spec root language)
-  "Start the server SPEC (a plist as LANGUAGE-SERVER-COMMANDS gives) for the
-project at ROOT and LANGUAGE, and ask it to begin; the server, or NIL when its
-program cannot be started (said so)."
-  (let* ((command (getf spec :command))
-         (program (installed-program command))
-         (options (let ((text (getf spec :options)))
-                    (and text (handler-case (tuatara.text:json-read text)
-                                (tuatara.text:json-error (e)
-                                  (message "~a's options are not JSON (~a): none given" (getf spec :name) e)
-                                  nil)))))
-         (server (make-lsp-server (getf spec :name) command root language options (editor-job-waker))))
-    (unless program
-      (message "~a is not installed: no language server for ~a" (first command) (abbreviated-path root))
-      (return-from lsp-start nil))
-    (setf (lsp-server-process server)
-          (handling-errors-reported ("starting ~a" (getf spec :name))
-              (tuatara.io:start-program (cons program (rest command)) :directory root
-                                        :input :stream :output :stream :error :stream :external-format :latin-1
-                                        :environment (append (getf spec :environment)
-                                                             (tuatara.io:program-environment)))
-            (error (e) (message "~a could not be started: ~a" (getf spec :name) e) (return-from lsp-start nil))))
-    (push server *lsp-servers*)
-    (lsp-start-reading server)
-    (lsp-start-writing server)
-    (lsp-request server "initialize"
-                 (tuatara.text:json-object
-                  "processId" (sb-posix:getpid)
-                  "clientInfo" (tuatara.text:json-object "name" "Tuatara")
-                  "rootUri" (path-uri root) "rootPath" (tuatara.io:native root)
-                  "workspaceFolders"
-                  (vector (tuatara.text:json-object "uri" (path-uri root) "name" (tuatara.io:native-file-name root)))
-                  "capabilities" (lsp-capabilities)
-                  "initializationOptions" (or options :omit))
-                 (lambda (result error)
-                   (if error
-                       (progn (message "~a did not start: ~a" (lsp-server-name server) (lsp-error-words error))
-                              (lsp-stop server))
-                       (lsp-server-ready server result))))
-    (message "Starting ~a for ~a" (lsp-server-name server) (abbreviated-path root))
-    server))
-
-(defun lsp-server-ready (server result)
-  "SERVER answered its start with RESULT: keep what it can do, tell it all is
-ready, and open the documents that waited for it."
-  (let ((capabilities (tuatara.text:json-get result "capabilities")))
-    (setf (lsp-server-capabilities server) capabilities
-          (lsp-server-encoding server)
-          (if (equal (tuatara.text:json-get capabilities "positionEncoding") "utf-8") :utf-8 :utf-16)
-          (lsp-server-status server) :ready)
-    (lsp-notify server "initialized" (tuatara.text:json-object))
-    (dolist (doc (lsp-server-documents server))
-      (lsp-open-document server doc))
-    (message "~a is ready for ~a" (lsp-server-name server) (abbreviated-path (lsp-server-root server)))))
-
-(defun lsp-stop (server)
-  "Close SERVER's documents, ask it to end, and end it, with the programs it
-started (TUATARA.IO:DONE-WITH-PROGRAM), if it has not a second later; what
-waited for its answers is told it stopped, and its project's directories are
-no longer watched for it."
-  (unless (eq (lsp-server-status server) :stopped)
-    (dolist (doc (copy-list (lsp-server-documents server)))
-      (lsp-forget-document server doc))
-    (let ((waiting (loop for then being the hash-values of (lsp-server-waiting server) collect then)))
-      (clrhash (lsp-server-waiting server))
-      (when (eq (lsp-server-status server) :ready)
-        ;; asked, its answer not waited for
-        (lsp-send server (tuatara.text:json-object "jsonrpc" "2.0" "method" "shutdown"
-                                                   "id" (shiftf (lsp-server-next-id server)
-                                                                (1+ (lsp-server-next-id server)))))
-        (lsp-notify server "exit"))
-      (setf (lsp-server-status server) :stopped
-            *lsp-servers* (remove server *lsp-servers*))
-      (directories-followed-changed)
-      (sb-concurrency:send-message (lsp-server-outbox server) :end)
-      (let ((process (lsp-server-process server)))
-        (when process
-          (tuatara.runtime:make-guarded-thread
-           (lambda ()
-             (sleep 1)
-             (tuatara.io:done-with-program process))
-           :name "tuatara server ending")))
-      (break-promises server "the server stopped")
-      (forget-file-diagnostics server)
-      (dolist (then waiting)
-        (call-waiting server then nil (tuatara.text:json-object "message" "the server stopped")
-                      "telling what waited for ~a that it stopped")))))
-
-(defun lsp-server-ended (server why)
-  "SERVER's program ended, or must (WHY, words): say so, with its last words,
-and stop it, each buffer it served marked as failed by it (LSP-BUFFER-STATE)
-until a server opens it again."
-  (unless (eq (lsp-server-status server) :stopped)
-    (message "~a stopped (~a)~@[: ~a~]" (lsp-server-name server) why (first (lsp-said server)))
-    (dolist (doc (lsp-server-documents server))
-      ;; LSP-DOC is defined in a later file: called, not inlined
-      (locally (declare (notinline lsp-doc-buffer))
-        (setf (tuatara.buffer:buffer-local (lsp-doc-buffer doc) 'lsp-failed) t)))
-    (lsp-stop server)))
-
-(defun lsp-buffer-state (buffer)
-  "How language servers serve BUFFER, for the mode line's sign
-\(*LANGUAGE-SERVER-STATE-FUNCTIONS*): :READY while one that is ready has it
-open, :FAILED once the one that served it died (LSP-SERVER-ENDED), else NIL."
-  (cond ((find :ready (buffer-servers buffer) :key #'lsp-server-status) :ready)
-        ((tuatara.buffer:buffer-local buffer 'lsp-failed) :failed)))
-
-(defun lsp-stop-all (&optional editor)
-  "End every language server (as the editor stops)."
-  (declare (ignore editor))
-  (mapc #'lsp-stop *lsp-servers*))
-
-;;; The server's own questions, and what it tells
-
-(define-lsp-request "workspace/configuration" (server params)
-  ;; each item asked: what the server was given at its start under that section, else null
-  (let ((options (lsp-server-options server)))
-    (map 'vector (lambda (item)
-                   (let ((section (tuatara.text:json-text item "section")))
-                     (or (and options section
-                              (apply #'tuatara.text:json-get options (uiop:split-string section :separator ".")))
-                         :null)))
-         (tuatara.text:json-items params "items"))))
-
-(define-lsp-request "workspace/workspaceFolders" (server params)
-  (let ((root (lsp-server-root server)))
-    (vector (tuatara.text:json-object "uri" (path-uri root) "name" (tuatara.io:native-file-name root)))))
-
-(define-lsp-request "window/workDoneProgress/create" (server params) :null)
-
-(define-lsp-request "window/showMessageRequest" (server params)
-  (message "~a: ~a" (lsp-server-name server) (tuatara.text:json-text params "message"))
-  :null)
-
-(define-lsp-notification "window/showMessage" (server params)
-  ;; errors and warnings said; the rest kept in *Messages*
-  (let ((text (format nil "~a: ~a" (lsp-server-name server) (tuatara.text:json-text params "message"))))
-    (if (member (tuatara.text:json-integer params "type") '(1 2))
-        (message "~a" text)
-        (log-message text))))
-
-(define-lsp-notification "window/logMessage" (server params)
-  (tuatara.runtime:debug-report :file "~a: ~a" (lsp-server-name server) (tuatara.text:json-text params "message")))
-
-(define-lsp-notification "$/progress" (server params)
-  (let ((token (princ-to-string (tuatara.text:json-get params "token")))
-        (value (tuatara.text:json-get params "value")))
-    ;; each piece of work the server does (indexing, checking), as (TITLE WORDS PERCENT)
-    (if (equal (tuatara.text:json-text value "kind") "end")
-        (remhash token (lsp-server-progress server))
-        (let* ((before (gethash token (lsp-server-progress server)))
-               (title (or (tuatara.text:json-text value "title") (first before)))
-               (percent (tuatara.text:json-get value "percentage")))
-          (setf (gethash token (lsp-server-progress server))
-                (list title
-                      (format nil "~@[~a~]~@[: ~a~]" title (tuatara.text:json-text value "message"))
-                      ;; the figure only rises
-                      (if (realp percent) (max (round percent) (or (third before) 0)) (third before))))))))
-
-(defun server-work (servers &key projects)
-  "The work SERVERS are doing, each (WORDS PERCENT NAME), PERCENT NIL when the
-server does not say, NAME the server's, with PROJECTS its project's after it."
-  (loop for server in servers
-        append (loop for (nil words percent) being the hash-values of (lsp-server-progress server)
-                     collect (list words percent
-                                   (if projects
-                                       (format nil
-                                               "~a ~a"
-                                               (lsp-server-name server)
-                                               (abbreviated-path (lsp-server-root server)))
-                                       (lsp-server-name server))))))
-
-(defun lsp-outside-work (&optional (buffer nil buffer-p))
-  "The language servers' work, as *OUTSIDE-WORK-FUNCTIONS* has it: that of
-the servers BUFFER is open in, or with none given that of every server, each
-with its project."
-  (if buffer-p
-      (server-work (buffer-servers buffer))
-      (server-work *lsp-servers* :projects t)))
-
-;;; What went to and from the servers
-
-(define-major-mode lsp-events-mode special-mode
-  "The last messages to and from the language servers (\\[lsp-events]), the
-newest last: when, which way (→ to the server, ← from it), and the message's
-start; then the server's last lines on its error output. \\<lsp-events-mode>\\[revert-buffer] lists them
-again; \\[quit-window] closes."
-  :lighter "Events" :interactive nil)
-
-(defun lsp-events-pieces (servers)
-  "The text of the list of SERVERS' events, as RENDER-PIECES takes it."
-  (if (null servers)
-      (list (format nil "~%   No language server is running~%"))
-      (loop for server in servers
-            append (list* (cons (format nil "~a for ~a (~(~a~))~%" (lsp-server-name server)
-                                        (abbreviated-path (lsp-server-root server)) (lsp-server-status server))
-                                :header-line)
-                          (append
-                           (loop for (time to-it text) in (reverse (sb-thread:with-mutex ((lsp-server-lock server))
-                                                                     (copy-list (lsp-server-events server))))
-                                 collect (format nil "~a ~:[←~;→~] ~a~%"
-                                                 (format-time "%T" time) to-it (tuatara.text:one-line text)))
-                           (when (lsp-said server)
-                             (cons (format nil "~%  Its error output, the last lines:~%")
-                                   (mapcar (lambda (line) (format nil "  ~a~%" line)) (reverse (lsp-said server)))))
-                           (list (string #\Newline)))))))
-
-(define-command lsp-events (:cursors :once)
-  "List the last messages to and from the language servers the current buffer
-is open in (all those running when it is in none), the newest last, and what
-each said on its error output: to see what a server was asked and answered
-when it does not do what it should; the last *LSP-EVENTS-KEPT* of each are
-kept."
-  (let* ((servers (or (buffer-servers (current-buffer)) *lsp-servers*))
-         (list (buffer-in-mode "*Language server events*" 'lsp-events-mode)))
-    (render-pieces list (lambda () (lsp-events-pieces servers)) :point :start)
-    (show-buffer list)
-    (goto (tuatara.buffer:buffer-size list))))

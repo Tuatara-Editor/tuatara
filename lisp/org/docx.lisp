@@ -17,7 +17,7 @@
 
 (define-record (docx (:constructor make-docx ()) (:copier nil))
   "What a Word document being written gathers besides its text: RELATIONS, each
-\(ID TYPE TARGET EXTERNAL), the files and addresses its XML names; MEDIA, each
+\(PART . RELATIONS), the files and addresses the XML of a part names; MEDIA, each
 \(NAME . OCTETS), its pictures; LISTS, each (ID KIND START DEPTH), the numbered and
 bulleted lists; FOOTNOTES, each (ID . XML). The counts of FIGURES and TABLES.
 NUMBERS, each headline's number by node. BOOKMARKS, a name by node. SECTION, the
@@ -27,7 +27,9 @@ first number its lists take, above a template's. MEDIA-PREFIX, what its
 pictures' names begin with. PICTURES, each (PATH NAME), the file each picture
 in MEDIA was taken from and its name there. DRAWINGS, how many
 pictures it shows."
-  (relations '() :documentation "The files and addresses the XML of DOCX names, each (ID TYPE TARGET EXTERNAL).")
+  (relations '()
+             :documentation "The files and addresses the XML of DOCX names, for each part naming any (PART . RELATIONS),
+each relation (ID TYPE TARGET EXTERNAL), the latest first.")
   (media '() :documentation "The pictures of DOCX, each (NAME . OCTETS).")
   (pictures '()
             :documentation "The file each picture in the media of DOCX was taken from, each (PATH NAME) with its name
@@ -83,16 +85,29 @@ Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/~a\" 
 TargetMode=\"External\"~]/>"
                 id type (xml-escape target) external)))))
 
+(defvar *docx-part* "word/document.xml"
+  "The part of the Word document being written, whose relations what is written
+names (DOCX-RELATION): its text, its footnotes, or a header or footer.")
+
+(defun docx-relations-of (part)
+  "The relations PART of the document being written has been given
+\(DOCX-RELATION), the latest first."
+  (cdr (assoc part (docx-relations *docx*) :test #'string=)))
+
+
 (defun docx-relation (type target &key external)
-  "The id of a relation of the document to TARGET, of TYPE (image, hyperlink),
-made the first time it is asked for."
-  (let ((found (find-if (lambda (r) (and (string= (second r) type) (string= (third r) target)))
-                        (docx-relations *docx*))))
+  "The id of a relation of the part being written (*DOCX-PART*) to TARGET, of
+TYPE (image, hyperlink), made the first time it is asked for there: a relation
+belongs to the part that names it."
+  (let* ((relations (docx-relations-of *docx-part*))
+         (found (find-if (lambda (r) (and (string= (second r) type) (string= (third r) target))) relations)))
     (if found
         (first found)
         ;; a name of their own, so that a template's relations keep theirs
-        (let ((id (format nil "rIdTuatara~d" (1+ (length (docx-relations *docx*))))))
-          (push (list id type target external) (docx-relations *docx*))
+        (let ((id (format nil "rIdTuatara~d" (1+ (length relations))))
+              (entry (or (assoc *docx-part* (docx-relations *docx*) :test #'string=)
+                         (first (push (list *docx-part*) (docx-relations *docx*))))))
+          (push (list id type target external) (cdr entry))
           id))))
 
 (defun docx-bookmark (node)
@@ -301,7 +316,8 @@ the PDF measures its box, holding none of what it hides."
   "Write the footnote reference NODE to OUT, its text among the document's
 footnotes; nothing, its text not written, when the option f leaves notes out."
   (when (org-export-option "f")
-    (let* ((definition (org-export-footnote-text
+    (let* ((*docx-part* "word/footnotes.xml")
+           (definition (org-export-footnote-text
                         node
                         (lambda (inline)
                           (format nil "<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>~a</w:p>"
@@ -321,14 +337,37 @@ footnotes; nothing, its text not written, when the option f leaves notes out."
 <w:footnoteReference w:id=\"~d\"/></w:r>"
               id))))
 
+(defun docx-plain-object (node out)
+  "Write the words the object NODE of a title shows to OUT, without its markup:
+a link's description or else its target, nothing for a footnote, a place or a
+snippet of another export."
+  (flet ((within () (write-string (org-export-contents-text node #'docx-plain-objects) out)))
+    (case (org-node-type node)
+      ((bold italic underline strike-through radio-target) (within))
+      ((code verbatim inline-src-block) (write-string (org-property node :value) out))
+      (entity (write-string (or (and (org-export-option "e") (gethash (org-property node :name) *org-entities*))
+                                (org-export-written node))
+                            out))
+      (link (if (org-node-contents-begin node)
+                (within)
+                (write-string (string-left-trim "*" (org-property node :path)) out)))
+      ((subscript superscript) (if (org-export-script-p node) (within) (write-string (org-export-written node) out)))
+      (line-break (write-char #\Space out))
+      ((footnote-reference target export-snippet inline-babel-call) nil)
+      (t (write-string (org-export-written node) out)))))
+
+(defun docx-plain-objects (objects begin end out)
+  "Write the text from BEGIN below END to OUT, OBJECTS the objects in it, as plain words (DOCX-PLAIN-OBJECT)."
+  (org-export-objects-between objects begin end out
+                              :text #'export-smart-quotes :object #'docx-plain-object :blank #'spaces))
+
 (defun docx-plain-title (text)
   "TEXT, a heading's title as written once its macros are expanded, as plain
 words for the contents and links: a hidden text [redacted], other export
-snippets (@@latex:...@@) left out, so that neither markup nor what is hidden
-shows."
-  (cl-ppcre:regex-replace-all *org-export-snippet-re*
-                              (cl-ppcre:regex-replace-all *org-redaction-scanner* text *redacted-words*)
-                              ""))
+snippets (@@latex:...@@), footnotes and places left out, a link as its words,
+so that neither markup nor what is hidden shows."
+  (let ((*org-export-text* (cl-ppcre:regex-replace-all *org-redaction-scanner* text *redacted-words*)))
+    (string-trim " " (org-export-contents-text (org-parse-line *org-export-text*) #'docx-plain-objects))))
 
 (defun docx-link-words (target)
   "What a link with no words of its own shows of TARGET: a heading's number
@@ -431,7 +470,10 @@ it, as the PDF export's does."
                                 (member (string-downcase (or (tuatara.io:native-file-type made) ""))
                                         '("png" "jpg" "jpeg")
                                         :test #'string=))
-                           made)
+                           (if (> (tuatara.io:stamp-size (tuatara.io:path-stamp made)) *note-picture-limit*)
+                               (export-note "~a is too large a picture for a Word document, more than ~d MB"
+                                            (tuatara.io:native-file-name full) (floor *note-picture-limit* 1048576))
+                               made))
                           ((eq why :outside) nil)
                           (why (export-note "~a" why))
                           (t (export-note "~a: a Word document takes PNG and JPEG pictures, not this one"
@@ -448,7 +490,8 @@ it, as the PDF export's does."
                  ;; the file once in the document's media, the relation in the part being filled
                  (name (or (second (assoc picture (docx-pictures *docx*) :test #'equal))
                            (let ((name (docx-media-name picture)))
-                             (push (cons name (tuatara.io:file-octets picture)) (docx-media *docx*))
+                             (push (cons name (tuatara.io:file-octets picture :limit *note-picture-limit*))
+                                   (docx-media *docx*))
                              (push (list picture name) (docx-pictures *docx*))
                              name)))
                  (id (docx-relation "image" (format nil "media/~a" name)))
@@ -1079,11 +1122,11 @@ w:val=\"~a\"/>~]<w:qFormat/>~@[<w:pPr>~a</w:pPr>~]~@[<w:rPr>~a</w:rPr>~]</w:styl
 </w:style>" id name rpr)))
           (paragraph "Normal" "Normal")
           (paragraph "Title" "Title" :next "Normal"
-                     :ppr "<w:jc w:val=\"center\"/><w:spacing w:before=\"480\" w:after=\"240\"/>"
+                     :ppr "<w:spacing w:before=\"480\" w:after=\"240\"/><w:jc w:val=\"center\"/>"
                      :rpr (format nil "~a<w:b/><w:sz w:val=\"40\"/><w:szCs w:val=\"40\"/>" (font sans)))
           (paragraph "Subtitle" "Subtitle" :ppr "<w:jc w:val=\"center\"/>" :rpr "<w:sz w:val=\"28\"/>")
-          (paragraph "Author" "Author" :ppr "<w:jc w:val=\"center\"/><w:spacing w:after=\"0\"/>")
-          (paragraph "Date" "Date" :ppr "<w:jc w:val=\"center\"/><w:spacing w:after=\"360\"/>")
+          (paragraph "Author" "Author" :ppr "<w:spacing w:after=\"0\"/><w:jc w:val=\"center\"/>")
+          (paragraph "Date" "Date" :ppr "<w:spacing w:after=\"360\"/><w:jc w:val=\"center\"/>")
           (loop for level from 1 to 9
                 for size in '(32 28 24 22 22 22 22 22 22)
                 do (paragraph (format nil "Heading~d" level) (format nil "heading ~d" level) :next "Normal"
@@ -1112,7 +1155,7 @@ w:after=\"120\"/><w:outlineLvl w:val=\"~d\"/>"
                      "footnote text"
                      :ppr "<w:spacing w:after=\"0\"/>"
                      :rpr "<w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/>")
-          (paragraph "Footer" "footer" :ppr "<w:jc w:val=\"right\"/><w:spacing w:after=\"0\"/>")
+          (paragraph "Footer" "footer" :ppr "<w:spacing w:after=\"0\"/><w:jc w:val=\"right\"/>")
           (character-style "VerbatimChar" "Verbatim Char" (font mono))
           (character-style "Hyperlink" "Hyperlink" (format nil "<w:color w:val=\"~a\"/>" (docx-ink)))
           (character-style "FootnoteReference" "footnote reference" "<w:vertAlign w:val=\"superscript\"/>"))
@@ -1193,6 +1236,10 @@ xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properti
 xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>~a</dc:title><dc:creator>~a</dc:creator></cp:coreProperties>"
                  (xml-escape title) (xml-escape author)))
 
+(defun docx-place-paragraph (name &optional style)
+  "A paragraph of a Word template holding the place NAME ({{{body}}}) alone, in the style STYLE when it is given."
+  (format nil "<w:p>~@[<w:pPr><w:pStyle w:val=\"~a\"/></w:pPr>~]<w:r><w:t>{{{~a}}}</w:t></w:r></w:p>" style name))
+
 (defun built-in-docx-template ()
   "Tuatara's own look for Word documents as a Word template's parts, each
 (NAME . OCTETS) as DOCX-READ-DIRECTORY gives a template's: an A4 page, its
@@ -1203,9 +1250,8 @@ your own is."
   (flet ((octets (text) (tuatara.text:string-octets text))
          (kept (name style)
            ;; a paragraph of STYLE kept only when the note gives NAME a value
-           (format nil "<w:p><w:r><w:t>{{{#~a}}}</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"~a\"/></w:pPr><w:r>~
-<w:t>{{{~a}}}</w:t></w:r></w:p><w:p><w:r><w:t>{{{/~a}}}</w:t></w:r></w:p>"
-                   name style name name)))
+           (concatenate 'string (docx-place-paragraph (concatenate 'string "#" name)) (docx-place-paragraph name style)
+                        (docx-place-paragraph (concatenate 'string "/" name)))))
     (mapcar (lambda (part) (cons (car part) (octets (cdr part))))
             (list (cons "[Content_Types].xml"
                         (docx-xml-part "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">~
@@ -1234,14 +1280,14 @@ Target=\"word/document.xml\"/>~
 Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" ~
 Target=\"docProps/core.xml\"/>")))
                   (cons "word/document.xml"
-                        (docx-xml-part "<w:document ~a><w:body>~a~a~a~a<w:p><w:r><w:t>{{{contents}}}</w:t></w:r>~
-</w:p><w:p><w:r><w:t>{{{body}}}</w:t></w:r></w:p>~
+                        (docx-xml-part "<w:document ~a><w:body>~a~a~a~a~a~a~
 <w:sectPr><w:footerReference w:type=\"default\" r:id=\"rId5\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/>~
 <w:pgMar w:top=\"1417\" w:right=\"1588\" w:bottom=\"1417\" w:left=\"1588\" w:header=\"709\" w:footer=\"709\" ~
 w:gutter=\"0\"/><w:cols w:space=\"720\"/></w:sectPr></w:body></w:document>"
                                        *docx-namespaces*
                                        (kept "title" "Title") (kept "subtitle" "Subtitle") (kept "author" "Author")
-                                       (kept "date" "Date")))
+                                       (kept "date" "Date")
+                                       (docx-place-paragraph "contents") (docx-place-paragraph "body")))
                   (cons "word/styles.xml"
                         (docx-styles (chosen-fonts)))
                   (cons "word/settings.xml"

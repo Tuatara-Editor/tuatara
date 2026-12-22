@@ -360,10 +360,11 @@ Third page words at last.
         (let ((f (export-session org (export-command "show-line-in-pdf") :width 200)))
           (true (tuatara.frontend.fake:fake-frame-showing f "notes.org was not made into a PDF in this session")))
         ;; a part of it exported alone that has changed since: said, never the whole note exported in its place
-        (let ((tuatara.export::*org-pdf-exports*
-                (list (tuatara.export::make-org-pdf-source (tuatara.io:native (tuatara.io:expand-path (namestring org)))
-                                                           "part.tex" (namestring (merge-pathnames "part.pdf" dir))
-                                                           (format nil "* Two") #() #(1) nil))))
+        (let ((tuatara.export::*pdf-exports*
+                (list (tuatara.export::make-pdf-source :org
+                                                       (tuatara.io:native (tuatara.io:expand-path (namestring org)))
+                                                       "part.tex" (namestring (merge-pathnames "part.pdf" dir))
+                                                       (format nil "* Two") #() #(1) nil))))
           (let ((f (export-session org (export-command "show-line-in-pdf") :width 200)))
             (true (tuatara.frontend.fake:fake-frame-showing f "The part of notes.org made into part.pdf has changed"))
             (false (probe-file (merge-pathnames "notes.pdf" dir))))))
@@ -532,30 +533,35 @@ opened again after."
     (let* ((org (namestring (merge-pathnames "notes.org" dir)))
            (pdf (namestring (merge-pathnames "notes.pdf" dir)))
            (job (tuatara.export::make-pdf-export nil org :org nil nil "the text as asked" nil))
-           (buffer (tuatara.buffer:make-buffer "notes.org" :text (format nil "a~%b~%c~%") :file org)))
+           (buffer (tuatara.buffer:make-buffer "notes.org" :text (format nil "a~%* b~%c~%") :file org)))
+      ;; the text a subtree's export writes: its title made from its headline, its last line ended
       (setf (tuatara.export::pdf-export-status job) :done (tuatara.export::pdf-export-pdf job) pdf
-            (tuatara.export::pdf-export-tex job) "notes.tex" (tuatara.export::pdf-export-text job) (format nil "b~%c")
-            (tuatara.export::pdf-export-origins job) #(2 3) (tuatara.export::pdf-export-map job) #())
+            (tuatara.export::pdf-export-tex job) "notes.tex"
+            (tuatara.export::pdf-export-text job) (format nil "#+title: b~%* b~%c~%")
+            (tuatara.export::pdf-export-origins job) #(2 2 3) (tuatara.export::pdf-export-map job) #()
+            (tuatara.export::pdf-export-lines job) (vector "a" "* b" "c" ""))
       (tuatara.export::install-pdf-sync)
       (unwind-protect
            (progn
              (tuatara.export::note-pdf-export job)
-             (let ((kept (tuatara.export::org-pdf-export pdf)))
-               (true (tuatara.export::org-pdf-source-p kept))
+             (let ((kept (tuatara.export::kept-pdf-export pdf)))
+               (true (tuatara.export::pdf-source-p kept))
                ;; a part exported alone: current while its lines are as they were where they came from
                (true (tuatara.export::org-export-current-p kept buffer))
                (tuatara.buffer:buffer-insert buffer (tuatara.buffer:buffer-goto-line buffer 2) "changed ")
                (false (tuatara.export::org-export-current-p kept buffer)))
-             ;; the PDF made again from its LaTeX: forgotten
+             ;; the PDF made again from its LaTeX: kept as made of that, the Org file's export forgotten
              (let ((latex (tuatara.export::make-pdf-export nil "notes.tex" :latex nil nil nil nil)))
                (setf (tuatara.export::pdf-export-status latex) :done (tuatara.export::pdf-export-pdf latex) pdf)
                (tuatara.export::note-pdf-export latex)
-               (false (tuatara.export::org-pdf-export pdf)))
+               (is eq :latex (tuatara.export::pdf-source-kind (tuatara.export::kept-pdf-export pdf)))
+               (is = 1 (count pdf tuatara.export::*pdf-exports* :key #'tuatara.export::pdf-source-pdf
+                                                               :test #'equal)))
              ;; the Org file's buffer killed: forgotten
              (tuatara.export::note-pdf-export job)
              (tuatara.buffer:kill-buffer buffer)
-             (false (tuatara.export::org-pdf-export pdf)))
-        (setf tuatara.export::*org-pdf-exports* '())
+             (false (tuatara.export::kept-pdf-export pdf)))
+        (setf tuatara.export::*pdf-exports* '())
         (when (tuatara.buffer:live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))))))
 
 (define-test (pdf-sync one-read-at-a-time)
@@ -791,8 +797,8 @@ opened again after."
            (alias (concatenate 'string (namestring dir) "alias"))
            (tex (concatenate 'string alias "/notes.tex"))
            (org (concatenate 'string alias "/notes.org"))
-           (kept (tuatara.export::make-org-pdf-source org tex (concatenate 'string alias "/notes.pdf")
-                                                      (format nil "* A~%") #() nil nil)))
+           (kept (tuatara.export::make-pdf-source :org org tex (concatenate 'string alias "/notes.pdf")
+                                                  (format nil "* A~%") #() nil nil)))
       (ensure-directories-exist real)
       (alexandria:write-string-into-file "x" (concatenate 'string real "notes.tex"))
       (sb-posix:symlink real alias)
@@ -812,31 +818,31 @@ opened again after."
 
 (define-test (pdf-sync part-of-other-length-changed)
   ;; a part exported alone whose lines are more than its places in the file: not current
-  (let* ((kept (tuatara.export::make-org-pdf-source "/tmp/notes.org" "notes.tex" "notes.pdf" (format nil "b~%c~%d")
-                                                     #() #(2 3) nil))
+  (let* ((kept (tuatara.export::make-pdf-source :org "/tmp/notes.org" "notes.tex" "notes.pdf" (format nil "b~%c~%d")
+                                                #() #(2 3) nil))
          (buffer (tuatara.buffer:make-buffer "part-lengths.org" :text (format nil "a~%b~%c~%"))))
     (unwind-protect (false (tuatara.export::org-export-current-p kept buffer))
       (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (pdf-sync org-exports-kept-few)
   ;; what leads from an Org file to its PDF is kept for the last few PDFs alone, the enhanced export's said so
-  (let ((tuatara.export::*org-pdf-exports* '()))
+  (let ((tuatara.export::*pdf-exports* '()))
     (dotimes (i 6)
       (let ((job (tuatara.export::make-pdf-export nil (format nil "/notes/n~d.org" i) :org nil nil nil (oddp i))))
         (setf (tuatara.export::pdf-export-status job) :done
               (tuatara.export::pdf-export-pdf job) (format nil "/notes/n~d.pdf" i))
         (tuatara.export::note-pdf-export job)))
-    (is = tuatara.export::*pdf-sync-kept* (length tuatara.export::*org-pdf-exports*))
-    (true (tuatara.export::org-pdf-source-enhanced (tuatara.export::org-pdf-export "/notes/n5.pdf")))
-    (false (tuatara.export::org-pdf-export "/notes/n0.pdf"))))
+    (is = tuatara.export::*pdf-sync-kept* (length tuatara.export::*pdf-exports*))
+    (true (tuatara.export::pdf-source-enhanced (tuatara.export::kept-pdf-export "/notes/n5.pdf")))
+    (false (tuatara.export::kept-pdf-export "/notes/n0.pdf"))))
 
 (define-test (pdf-sync note-read-in-place)
   ;; whether a note is as its PDF was made, its macros and where its export goes are read where the note is kept,
   ;; never a copy of all of it
   (let* ((text (format nil "#+macro: who first~%#+export_file_name: out~%* A~%b~%"))
          (buffer (tuatara.buffer:make-buffer "note-in-place.org" :text text))
-         (kept (tuatara.export::make-org-pdf-source "/tmp/notes.org" "notes.tex" "notes.pdf" text #() nil nil
-                                                    (tuatara.buffer:buffer-text buffer)))
+         (kept (tuatara.export::make-pdf-source :org "/tmp/notes.org" "notes.tex" "notes.pdf" text #() nil nil
+                                                (tuatara.buffer:buffer-text buffer)))
          (copies 0))
     (sb-int:encapsulate 'tuatara.text:rope-string 'counted
                         (lambda (function rope &rest arguments)
@@ -881,3 +887,53 @@ opened again after."
                    zero)))
     (is = (tuatara.defaults::synctex-count (synctex-of (text nil)))
         (tuatara.defaults::synctex-count (synctex-of (text t))))))
+
+(define-test (pdf-sync remote-org-export-kept-by-its-copy)
+  ;; an Org file on another machine is exported in a directory of its own in the cache: what is kept of the export
+  ;; is found by the copy here its buffer visits
+  (let ((job (tuatara.export::make-pdf-export nil "/cache/export/x1/notes.org" :org :view nil nil nil)))
+    (setf (tuatara.export::pdf-export-copy job) "/remote-copies/box/notes.org"
+          (tuatara.export::pdf-export-tex job) "/cache/export/x1/notes.tex"
+          (tuatara.export::pdf-export-pdf job) "/cache/export/x1/notes.pdf")
+    (is string= "/remote-copies/box/notes.org"
+        (tuatara.export::pdf-source-source (tuatara.export::pdf-source-of job)))))
+
+(define-test (pdf-sync remote-latex-export-kept)
+  ;; a LaTeX file on another machine is exported in a directory of its own in the cache: that export is kept, found
+  ;; by the copy here its buffer visits, and a line of the LaTeX read there leads back to the same line of the copy
+  (with-test-directory (dir)
+    (let* ((tuatara.export::*pdf-exports* '())
+           (made (tuatara.io:native (tuatara.io:expand-path (namestring (merge-pathnames "paper.tex" dir)))))
+           (copy "/remote-copies/box/paper.tex")
+           (job (tuatara.export::make-pdf-export nil made :latex :view nil nil nil)))
+      (alexandria:write-string-into-file "\\relax" made)
+      (setf (tuatara.export::pdf-export-copy job) copy
+            (tuatara.export::pdf-export-pdf job) (tuatara.export::replaced-type made "pdf")
+            (tuatara.export::pdf-export-status job) :done)
+      (tuatara.export::note-pdf-export job)
+      (let ((kept (tuatara.export::kept-export-of copy :latex)))
+        (true kept)
+        (is string= made (tuatara.export::pdf-source-tex kept))
+        (is equal (list copy 12)
+            (multiple-value-list
+             (tuatara.export::exported-source-line kept (tuatara.io:real-path-or-parent made) 12)))
+        (false (tuatara.export::kept-export-of copy :org))))))
+
+(define-test (pdf-sync export-forgotten-when-its-pdf-changes)
+  ;; what is kept of an export holds while its PDF is the one made: one made again elsewhere, or removed, is not
+  ;; taken for it
+  (with-test-directory (dir)
+    (let* ((tuatara.export::*pdf-exports* '())
+           (tex (namestring (merge-pathnames "paper.tex" dir)))
+           (pdf (namestring (merge-pathnames "paper.pdf" dir)))
+           (job (tuatara.export::make-pdf-export nil tex :latex :view nil nil nil)))
+      (alexandria:write-string-into-file "%PDF-1.7 made" pdf)
+      (setf (tuatara.export::pdf-export-pdf job) pdf (tuatara.export::pdf-export-status job) :done)
+      (tuatara.export::note-pdf-export job)
+      (true (tuatara.export::kept-pdf-export pdf))
+      (true (tuatara.export::kept-export-of tex :latex))
+      (alexandria:write-string-into-file "%PDF-1.7 made again outside" pdf :if-exists :supersede)
+      (false (tuatara.export::kept-pdf-export pdf))
+      (false (tuatara.export::kept-export-of tex :latex))
+      (delete-file pdf)
+      (false (tuatara.export::kept-pdf-export pdf)))))

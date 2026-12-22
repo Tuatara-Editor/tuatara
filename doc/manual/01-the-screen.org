@@ -111,7 +111,8 @@ A window is a part of the frame that shows one piece of text. Each window has
 a mode line under it, a row that describes what the window shows.
 
 The echo area is the last row of the frame. Tuatara says short things there,
-such as =Wrote /home/you/list.txt=.
+such as =Wrote /home/you/list.txt=. A message wider than the frame is cut
+at the last column, which shows =…=; =*Messages*= has the whole of it.
 
 The minibuffer is the row where Tuatara asks you a question. The question is
 called the prompt, and what you type after it is your answer. While a question
@@ -621,6 +622,7 @@ work only while a question is open, so =M-x= does not list their commands.
 | none  | ~C-j~, ~M-RET~             | =minibuffer-submit-input=           | Gives the answer exactly as typed, whatever is selected. |
 | none  | ~C-g~, ~ESC~               | =minibuffer-cancel=                 | Gives up the question. |
 | none  | ~DEL~, ~C-h~               | =minibuffer-backward-delete-char=   | Deletes the character before the cursor. |
+| none  | ~C-d~, ~<delete>~          | =minibuffer-delete-char=            | Deletes the character at the cursor. |
 | none  | ~C-b~, ~<left>~            | =minibuffer-backward-char=          | Moves the cursor left. |
 | none  | ~C-f~, ~<right>~           | =minibuffer-forward-char=           | Moves the cursor right. |
 | none  | ~C-a~, ~<home>~            | =minibuffer-beginning=              | Moves to the start of the answer. |

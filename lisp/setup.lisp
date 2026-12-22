@@ -135,9 +135,9 @@
   (mode-exit (buffer-major-mode buffer) buffer))
 
 (defun install-modes ()
-  "Choose major modes for visited files and let modes colour text and extend the mode line;
-bind \\`C-M-i' to complete the word at point in every programming language's buffers.
-Idempotent: the hooks are named functions."
+  "Choose major modes for visited files and let modes colour text and extend
+the mode line; bind \\`C-M-i' to complete the word at point in every
+programming language's buffers. Idempotent: the hooks are named functions."
   (pushnew 'set-auto-mode tuatara.buffer:*find-file-functions*)
   (pushnew 'leave-mode-on-kill tuatara.buffer:*kill-buffer-functions*)
   (pushnew 'syntax-highlights-for-window *syntax-highlight-functions*)
@@ -184,7 +184,7 @@ on, so that a setting written wrong never stops the editor starting."
   (handling-errors-reported ("~a" what)
       (funcall function)
     (error (e)
-      (message "~a failed (check the init file's settings): ~a" what e)
+      (message "~a failed (check the init file's settings): ~a" what (tuatara.runtime:failure-words e :said t))
       nil)))
 
 (defparameter *global-prefix-labels*
@@ -220,22 +220,54 @@ parent modes put under \\`C-c', so that \\`C-c' there goes to the program it run
             when (= 1 (length key))
               do (define-key keymap (format nil "C-c ~a" key) :undefined)))))
 
+(defvar *mirrored-keys* (make-hash-table :test 'eq :weakness :key)
+  "For each major mode's keymap, what MIRROR-MODE-KEYS has put under \\`C-c' in
+it, as a list of (KEY . BINDING), so that it can be brought in line again once
+the mode's keys have changed.")
+
+(defun mirrored-key-p (keymap key binding)
+  "True when BINDING is under \\`C-c' KEY, a string, for KEYMAP because
+MIRROR-MODE-KEYS put it there, in KEYMAP or the nearest of its parents that
+binds the key there, and not because the key was bound there itself."
+  (let ((specs (tuatara.frontend:parse-key-sequence (format nil "C-c ~a" key))))
+    (loop for map = keymap then (keymap-parent map)
+          while map
+          when (lookup-key map specs :parents nil)
+            return (eq binding (cdr (assoc key (gethash map *mirrored-keys*) :test #'string=))))))
+
 (defun mirror-mode-keys (name)
   "Put the keys of one character the major mode called NAME binds itself (a
-list's h, r, q) under \\`C-c' too, and take away there those it takes away;
-those under \\`C-c' already left alone. A parent mode's keys are under its own
-\\`C-c', which the mode's falls through to."
+list's h, r, q) under \\`C-c' too, and take away there those it takes away.
+Run again, it follows the keys changed since: one given another command or
+none is so under \\`C-c' as well. Those bound under \\`C-c' themselves are left
+alone, and so are those taken away there. A parent mode's keys are under its
+own \\`C-c', which the mode's falls through to."
   (let* ((keymap (mode-keymap name))
-         (inherited (and (keymap-parent keymap) (keymap-entries (keymap-parent keymap)))))
-    (loop for (spec . binding) in (keymap-entries keymap)
-          for key = (tuatara.frontend:key-description spec)
-          for under = (format nil "C-c ~a" key)
-          when (and (= 1 (length key)) (graphic-char-p (char key 0)) (char/= (char key 0) #\Space)
-                    (symbolp binding) binding
-                    (not (eq binding (cdr (assoc spec inherited :test #'equal)))))
-            do (let ((there (lookup-key keymap (tuatara.frontend:parse-key-sequence under))))
-                 (cond ((not (eq binding :undefined)) (unless there (define-key keymap under binding)))
-                       ((and there (not (eq there :undefined))) (define-key keymap under :undefined)))))))
+         (inherited (and (keymap-parent keymap) (keymap-entries (keymap-parent keymap))))
+         (before (gethash keymap *mirrored-keys*))
+         (now '())
+         (by-hand '()))
+    (flet ((under (key) (format nil "C-c ~a" key))
+           (there (key &key (parents t))
+             (lookup-key keymap (tuatara.frontend:parse-key-sequence (format nil "C-c ~a" key)) :parents parents)))
+      ;; what was put there for a key as it was, taken away again; changed or taken away by hand since, it stays so
+      (loop for (key . binding) in before
+            do (if (eq binding (there key :parents nil))
+                   (define-key keymap (under key) nil)
+                   (push (cons key binding) by-hand)))
+      (loop for (spec . binding) in (keymap-entries keymap)
+            for key = (tuatara.frontend:key-description spec)
+            when (and (= 1 (length key)) (graphic-char-p (char key 0)) (char/= (char key 0) #\Space)
+                      (symbolp binding) binding
+                      (not (assoc key by-hand :test #'string=))
+                      (not (eq binding (cdr (assoc spec inherited :test #'equal)))))
+              do (let ((there (there key)))
+                   (when (if (eq binding :undefined)
+                             (and there (not (eq there :undefined)))
+                             (or (null there) (mirrored-key-p keymap key there)))
+                     (define-key keymap (under key) binding)
+                     (push (cons key binding) now)))))
+    (setf (gethash keymap *mirrored-keys*) (nconc now by-hand))))
 
 (defun mirror-context-keys ()
   "Put every mode's keys of one character (a list's h, r, q) under \\`C-c' too,
@@ -392,19 +424,23 @@ gutter, and what a question acts on."
     (mirror-context-keys)
     (install-theme)
     (load-user-config)
-    ;; the logs in the cache directory the init file chose
-    (after-init-step "Moving the logs to *cache-directory*"
+    ;; each directory the init file named looked at now, so that one not there is said at once
+    (after-init-step "Making the directories the init file chose"
                      (lambda ()
-                       ;; each directory the init file named looked at now, so that one not there is said at once
                        (when *cache-directory*
                          (ignoring-errors-reported ("making the cache directory") (tuatara.io:cache-directory)))
                        (when *state-directory*
                          (ignoring-errors-reported ("making the state directory") (tuatara.io:state-directory)))
                        (when *packages-directory*
                          (ignoring-errors-reported ("making the packages directory")
-                           (tuatara.packages:packages-directory)))
+                           (tuatara.packages:packages-directory)))))
+    (after-init-step "Looking for directories kept in memory"
+                     (lambda ()
                        (let ((words (tuatara.io:directories-in-memory-words)))
-                         (when words (message "~{~a~^; ~}" words)))
+                         (when words (message "~{~a~^; ~}" words)))))
+    ;; the logs in the cache directory the init file chose
+    (after-init-step "Moving the logs to *cache-directory*"
+                     (lambda ()
                        (tuatara.io:move-session-log)
                        (unless tuatara.runtime:*debug-log-path*
                          (setf tuatara.runtime:*debug-log-path*

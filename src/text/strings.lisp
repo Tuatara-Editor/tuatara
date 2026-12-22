@@ -59,6 +59,34 @@ Time and memory grow with the octets read."
                      (incf count))))
         (if (= count (length out)) out (subseq out 0 count))))))
 
+(defun utf-16-octets (string &key (start 0) (end (length string)) big-endian)
+  "STRING from START below END as UTF-16 octets, the inverse of UTF-16-TEXT:
+two octets for each character up to U+FFFF and four for a character past it
+\(a surrogate pair), least significant octet first unless BIG-ENDIAN. No
+byte-order mark is written. A surrogate code (U+D800 to U+DFFF) in STRING,
+which stands for no character, is written as U+FFFD. Returns a vector of
+OCTETS. Time and memory grow with the characters read."
+  (declare (type string string) (type fixnum start end))
+  (let* ((count (loop for i of-type fixnum from start below end
+                      count (> (char-code (char string i)) #xFFFF)))
+         (out (make-array (* 2 (+ (- end start) count)) :element-type '(unsigned-byte 8)))
+         (at 0))
+    (declare (type fixnum count at))
+    (flet ((put (unit)
+             (declare (type (unsigned-byte 16) unit))
+             (if big-endian
+                 (setf (aref out at) (ash unit -8) (aref out (1+ at)) (logand unit #xFF))
+                 (setf (aref out at) (logand unit #xFF) (aref out (1+ at)) (ash unit -8)))
+             (incf at 2)))
+      (loop for i of-type fixnum from start below end
+            do (let ((code (char-code (char string i))))
+                 (cond ((<= #xD800 code #xDFFF) (put #xFFFD))
+                       ((> code #xFFFF)
+                        (put (+ #xD800 (ash (- code #x10000) -10)))
+                        (put (+ #xDC00 (logand (- code #x10000) #x3FF))))
+                       (t (put code))))))
+    out))
+
 (defun octets-text (octets start end)
   "OCTETS from START below END as text: UTF-8 when it is, else as Latin-1
 \(each octet its character); a null (NUL) and what follows left out."
@@ -284,6 +312,17 @@ by more: a long name then costs nothing. Three rows of B's length are made."
 longer one; TEXT the same as GIVEN, case ignored, counts too."
   (let ((most (if (<= (length given) 4) 1 2)))
     (<= (edit-distance given text most) most)))
+
+(defun names-near (given names &key also)
+  "Those of NAMES, strings, a letter or two from GIVEN (NAME-NEAR-P), three at
+most, to offer in place of a name written wrong. ALSO, a function of a name,
+gives another form of it that may be meant, or NIL."
+  (loop for name in names
+        for other = (and also (funcall also name))
+        when (or (name-near-p given name) (and other (name-near-p given other)))
+          collect name into near
+        until (= (length near) 3)
+        finally (return near)))
 
 (defun blank-text-p (string &optional (start 0) end)
   "True when STRING from START below END (its end when NIL) holds nothing but
@@ -577,6 +616,11 @@ as it was."
                           (< (car range) (cdr (first merged)))))
           (setf (cdr (first merged)) (max (cdr (first merged)) (cdr range)))
           (push (cons (car range) (cdr range)) merged)))))
+
+(defun ranges-octets (ranges)
+  "The octets the stretches RANGES, each (START . END), cover, those two of
+them share counted twice."
+  (loop for (start . end) in ranges sum (- end start)))
 
 (defparameter *number-width-most* 1000
   "The widest a number may be padded to by NUMBER-FORMATTER's %d.")

@@ -63,10 +63,11 @@ of names (BOOKMARK-RECORD)."
   (bookmark-record name (file-place-path place) (file-place-offset place) (file-place-context place) categories
                    (file-place-safe place)))
 
-(defun copy-bookmark (bookmark &key (name (bookmark-name bookmark)) (categories (bookmark-categories bookmark)))
-  "BOOKMARK under NAME and in CATEGORIES, a list of names, each as BOOKMARK has
-it when not given, all else kept."
-  (bookmark-record name (bookmark-path bookmark) (bookmark-offset bookmark) (bookmark-context bookmark) categories
+(defun copy-bookmark (bookmark &key (name (bookmark-name bookmark)) (path (bookmark-path bookmark))
+                                    (categories (bookmark-categories bookmark)))
+  "BOOKMARK under NAME, of the file at PATH and in CATEGORIES, a list of names,
+each as BOOKMARK has it when not given, all else kept."
+  (bookmark-record name path (bookmark-offset bookmark) (bookmark-context bookmark) categories
                    (bookmark-safe bookmark)))
 
 (defun bookmark-place (bookmark)
@@ -462,23 +463,23 @@ file's size)."
           (values (nreverse bookmarks) bad)))))
 
 (defun import-bookmarks (theirs bad ask &key (agree-hosts 'ask-bookmark-hosts))
-  "Add THEIRS, bookmarks read from a file (READ-BOOKMARKS-FILE), to yours,
-and return the words saying how many were added, skipped, replaced and
-renamed, how many on other machines were left out, and BAD, how many lines
-of the file made none. Those on machines Tuatara would ask about before
-connecting (REMOTE-HOST-KNOWN-P) are kept only when AGREE-HOSTS, called with
-those machines' names and how many bookmarks are on them, says true; else
-they are left out. One of a name none of yours has is added. One of the name
-and place (file and octet) of one of yours is skipped. For one of the name of
-one of yours keeping another place, ASK is called with yours, theirs and the free name theirs would take beside
-yours (NAME<2> and so on: FREE-NUMBERED-NAME), and says :OURS to keep yours
-\(skipped), :THEIRS to have theirs take its place (replaced), or :BOTH to add
-theirs under that name (renamed). Everything is asked before anything
-changes, so that when ASK signals QUIT nothing has. Those added are put
-first, in their order; one replacing yours stands where yours stood. Called
-on the editor's thread. Complexity: O(THEIRS), the buffers looked through for
-each on another machine, and a question for each of the names both have that
-keep two places."
+  "Add THEIRS, bookmarks read from a file (READ-BOOKMARKS-FILE), to yours, and
+return the words saying how many were added, skipped, replaced and renamed, how
+many on other machines were left out, and BAD, how many lines of the file made
+none. Those on machines Tuatara would ask about before connecting
+\(REMOTE-HOST-KNOWN-P) are kept only when AGREE-HOSTS, called with those
+machines' names and how many bookmarks are on them, says true; else they are
+left out. One of a name none of yours has is added. One of the name and place
+\(file and octet) of one of yours is skipped. For one of the name of one of yours
+keeping another place, ASK is called with yours, theirs and the free name theirs
+would take beside yours (NAME<2> and so on: FREE-NUMBERED-NAME), and says :OURS
+to keep yours (skipped), :THEIRS to have theirs take its place (replaced), or
+:BOTH to add theirs under that name (renamed). Everything is asked before
+anything changes, so that when ASK signals QUIT nothing has. Those added are put
+first, in their order; one replacing yours stands where yours stood. Called on
+the editor's thread. Complexity: O(THEIRS), the buffers looked through for each
+on another machine, and a question for each of the names both have that keep two
+places."
   (let* ((far (remove-if-not (lambda (bookmark)
                                (let ((path (bookmark-path bookmark)))
                                  (and (remote-name-p path) (not (remote-host-known-p (remote-name-host path))))))
@@ -603,10 +604,18 @@ out, and how many lines were bad."
                              (handler-case (message "~a" (import-bookmarks theirs bad #'ask-bookmark-conflict))
                                (quit () (message "Import stopped: no bookmark changed"))))))))))))
 
+(defun bookmarks-renamed (pairs)
+  "Have the bookmarks in the files renamed by PAIRS, each (FROM . TO), or in a
+directory renamed, lead to where those are now."
+  (state-list-follow *bookmarks* (moved-path-function pairs)
+                     :path #'bookmark-path
+                     :renamed (lambda (bookmark path) (copy-bookmark bookmark :path path))))
+
 (defun install-bookmarks ()
   "Bind the bookmarks' keys under \\`C-x m': \\`C-x m m' sets one, \\`C-x m b'
 goes to one, \\`C-x m l' manages them (\\[bookmark-manager]), \\`C-x m d' deletes one;
-and the manager's own."
+and the manager's own. Have them follow files renamed."
+  (pushnew 'bookmarks-renamed *files-renamed-functions*)
   (define-keys *global-keymap* '(("C-x m m" bookmark-set) ("C-x m b" bookmark-jump) ("C-x m l" bookmark-manager)
                                  ("C-x m d" bookmark-delete)))
   (entry-list-keys 'bookmarks-mode "the bookmark manager (\\[bookmark-manager])")

@@ -845,3 +845,80 @@ the background, its colours then drawn (SESSION-AWAITED)."
                                                                 :width 100 :height 12)))
         (setf said (tuatara.frontend.fake:fake-frame-showing f "nothing moved"))))
     (true said)))
+
+(define-modal-test (org headlines-above-follow-in-a-large-note)
+  ;; the last box under a heading ticked makes it done, and the heading above it in turn, whatever the size of
+  ;; the note; a heading counting tasks under it does not count its own boxes instead
+  (dolist (rest (list "" (with-output-to-string (out)
+                           (dotimes (i 1000) (format out "* Headline ~d~%some text under it, line ~d~%" i i)))))
+    (flet ((after (keys text &aux (tuatara.defaults::*org-log-checkboxes* nil))
+             (let ((now (org-text-after keys (concatenate 'string text rest))))
+               (cl-ppcre:regex-replace-all "CLOSED: \\[[^]]*\\]"
+                                           (subseq now 0 (- (length now) (length rest))) "CLOSED"))))
+      (is string= (format nil "* DONE G [1/1]~%CLOSED~%** DONE P [1/1]~%CLOSED~%x~%- [X] a~%")
+          (after "j j j C-c C-c" (format nil "* TODO G [0/1]~%** TODO P [0/1]~%x~%- [ ] a~%")))
+      (is string= (format nil "* TODO G [0/1]~%- [X] a~%** TODO P~%")
+          (after "j C-c C-c" (format nil "* TODO G [0/1]~%- [ ] a~%** TODO P~%"))))))
+
+(define-test (org summary-of-a-buffer-not-shown)
+  ;; what follows from a box is written in the buffer asked about, not in the one shown
+  (let ((other (tuatara.buffer:make-buffer "other.org" :text (format nil "* TODO P [0/1]~%- [X] a~%"))))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::set-major-mode other 'tuatara.defaults::org-mode)
+           (is string= (format nil "* TODO Shown [0/1]~%")
+               (session-text
+                (nth-value 1 (with-functions-replaced ((tuatara.defaults::org-set-todo
+                                                        (lambda (step)
+                                                          (declare (ignore step))
+                                                          (tuatara.defaults::org-summary-todo other 0))))
+                               (run-keys "M-x o r g - m o d e RET C-c C-t"
+                                         :text (format nil "* TODO Shown [0/1]~%"))))))
+           (true (uiop:string-prefix-p "* DONE P" (tuatara.buffer:buffer-string other))))
+      (tuatara.buffer:kill-buffer other))))
+
+(define-test (org new-task-with-the-notes-own-keyword)
+  ;; a new task's heading has the first keyword of the note's #+TODO: line
+  (is string= (format nil "#+TODO: OPEN | SHUT~%* A~%* OPEN ~%")
+      (org-text-after "C-n M-S-RET" (format nil "#+TODO: OPEN | SHUT~%* A~%")))
+  (is string= (format nil "* A~%* TODO ~%") (org-text-after "M-S-RET" (format nil "* A~%"))))
+
+(define-test (org tag-written-as-org-reads-it)
+  ;; a character Org reads in no tag becomes _, so that what is written is a tag
+  (is string= (format nil "* A :my_tag:@home:~%")
+      (org-text-after "C-c C-q m y - t a g : @ h o m e RET" (format nil "* A~%"))))
+
+(define-test (org repeat-in-a-heading-goes-on)
+  ;; a task whose repeating date, or rule, is in its title moves on when done, as one with it below does
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 9 5 10 2026))
+        (tuatara.defaults::*org-log-repeat* nil))
+    (is string= (format nil "* TODO X <2026-10-12 Mon +1w>~%")
+        (org-text-after "C-c C-t C-c C-t" (format nil "* TODO X <2026-10-05 Mon +1w>~%")))
+    (let ((after (org-text-after "C-c C-t C-c C-t" (format nil "* TODO X <%%(diary-float t 1 1)>~%"))))
+      (true (uiop:string-prefix-p (format nil "* TODO X <%%(diary-float t 1 1)>~%") after) "~a" after)
+      (true (search ":LAST_REPEAT: [2026-10-05" after) "~a" after))))
+
+(define-test (org parse-now-is-of-the-text-now)
+  ;; the text changed while its parse is waited for: waited for again, so that the parse given is of the text now
+  (let ((buffer (tuatara.buffer:make-buffer "large.org"
+                                            :text (with-output-to-string (out)
+                                                    (dotimes (i 20000) (format out "* Headline ~d~%text~%" i)))))
+        (changed nil))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::set-major-mode buffer 'tuatara.defaults::org-mode)
+           (tuatara.buffer:buffer-insert buffer 0 (format nil "* Before~%"))
+           (with-functions-replaced ((tuatara.defaults::wait-until-interruptibly
+                                      (lambda (ready &rest more)
+                                        (declare (ignore more))
+                                        (unless changed
+                                          (setf changed t)
+                                          (tuatara.buffer:buffer-insert buffer 0 (format nil "* First~%")))
+                                        (loop repeat 2000 until (funcall ready) do (sleep 0.01))
+                                        t)))
+             (let ((parse (let ((tuatara.command:*editor* (or tuatara.command:*editor* :none))
+                                (tuatara.defaults::*org-parse-at-once* 0))
+                            (tuatara.defaults::org-parse-now buffer))))
+               (true changed)
+               (is string= (tuatara.buffer:buffer-string buffer) (tuatara.defaults::org-parse-text parse)))))
+      (tuatara.buffer:kill-buffer buffer))))

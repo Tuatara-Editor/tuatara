@@ -111,7 +111,7 @@ parent changes while it is looked at."
 (defun process-group-and-session (pid buffer)
   "The process group and the session of the process with process id (PID), as
 two values, read from /proc into BUFFER, octets enough for the line it
-reads \(1024); NIL when there is no such process."
+reads (1024); NIL when there is no such process."
   (let ((fd (handler-case (sb-posix:open (format nil "/proc/~d/stat" pid) (logior sb-posix:o-rdonly +o-cloexec+))
               (sb-posix:syscall-error () nil))))
     (when fd

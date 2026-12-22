@@ -35,12 +35,14 @@ seed="${FUZZ_SEED:-$(date +%s)}" deadline=10
 while [ $# -gt 0 ]; do
   case "$1:$#" in
     -n:1|--seed:1|--deadline:1) echo "$1 needs a value. $usage" >&2; exit 2 ;;
-    -n:*) rounds=$2; shift 2 ;;
-    --seed:*) seed=$2; shift 2 ;;
-    --deadline:*) deadline=$2; shift 2 ;;
+    -n:*|--seed:*|--deadline:*)
+      [[ "$2" =~ ^[0-9]+$ ]] || { echo "$1 takes a whole number, not $2. $usage" >&2; exit 2; }
+      case "$1" in -n) rounds=$2 ;; --seed) seed=$2 ;; --deadline) deadline=$2 ;; esac
+      shift 2 ;;
     *) echo "$usage" >&2; exit 2 ;;
   esac
 done
+[[ "$seed" =~ ^[0-9]+$ ]] || { echo "FUZZ_SEED takes a whole number, not $seed. $usage" >&2; exit 2; }
 home="$PWD/build/fuzz/$kind-home"
 log="$PWD/build/fuzz/$kind.log"
 # the fuzzer fences the rest (tools/fence.lisp); compiled files go to the

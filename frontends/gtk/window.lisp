@@ -27,7 +27,7 @@ the room *GUI-PADDING* asks for, telling the editor when the number of rows or
 columns changed."
   (destructuring-bind (top right bottom left)
       (setf (gtk-padding f) (multiple-value-list (tuatara.frontend:padding-sides *gui-padding*)))
-    (let ((columns (max 1 (floor (- width left right) (cell-width f))))
+    (let ((columns (grid-columns f (- width left right)))
           (rows (max +fewest-rows+ (floor (- height top bottom) (cell-height f)))))
       (sb-thread:with-mutex ((gtk-lock f))
         (setf (gtk-room-height f) (- height top bottom))
@@ -113,9 +113,7 @@ closed and the editor told at once, to say that it could not be opened."
     (unwind-protect
          (progn
            (open-window f)
-           (gtk-widget-realize (gtk-window f))
-           (setf (gtk-drawn-by f) (window-renderer-name (gtk-window f))
-                 opened t))
+           (setf opened t))
       (unless opened
         (close-window f)
         (sb-thread:with-mutex ((gtk-lock f))
@@ -283,7 +281,8 @@ changes."
 (defun open-window (f)
   "Open F's window, on GTK's thread: a drawing area sized to the font's cells,
 taking keys through an input method, the wheel, the first mouse button, files
-dropped on it and the focus."
+dropped on it and the focus; realised, with what draws it noted
+\(GTK-DRAWN-BY)."
   (let ((font (font-name)))
     (setf (gtk-fonts f) (make-fonts font)
           (gtk-font-in-use f) font))
@@ -356,17 +355,16 @@ dropped on it and the focus."
       (gtk-widget-add-controller area controller))
     (g-signal-connect window "close-request" (callback on-close-request) data)
     (gtk-window-present window)
-    (gtk-widget-grab-focus area)))
+    (gtk-widget-grab-focus area)
+    (gtk-widget-realize window)
+    (setf (gtk-drawn-by f) (window-renderer-name window))))
 
 (defun log-stderr-unless-terminal ()
   "When standard error goes to no terminal, as when the desktop starts the
 window, send it to stderr.log in the cache directory (TUATARA.IO:SESSION-LOG),
 so that what goes wrong is kept for reading afterwards."
   (unless (tuatara.io:terminal-p 2)
-    (let ((fd (tuatara.io:session-log "the window")))
-      (when fd
-        (sb-posix:dup2 fd 2)
-        (tuatara.runtime:close-fd-quietly fd "the session log")))))
+    (tuatara.io:stderr-to-session-log "the window")))
 
 (defun icon-directories ()
   "The directories holding the program's icon, laid out as an icon theme is
@@ -596,8 +594,6 @@ loaded."
   (use-program-icon)
   (let ((f (make-gtk-frontend)))
     (open-window f)
-    (gtk-widget-realize (gtk-window f))
-    (setf (gtk-drawn-by f) (window-renderer-name (gtk-window f)))
     f))
 
 (defun open-plain-window ()

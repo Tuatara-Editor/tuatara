@@ -251,11 +251,11 @@ not parsed."
   "The entries of the headings FINDER, from MODE-OUTLINE, finds in ROPE from
 LOW below HIGH, whose syntax tree is TREE or NIL, as OUTLINE-ENTRIES gives
 them, no more than OUTLINE-MOST-HEADINGS (true as a second value when only the
-first were listed), their lines coloured
-by the query COLOURS with FACES when it is given. They are found in a thread of
-the background while the editor waits, \\`C-g' giving up the command. When the
-search does not end at once then, BUFFER's file stays mapped for it
-\(BUFFER-LENT-P) while it ends on its own."
+first were listed), their lines coloured by the query COLOURS with FACES when
+it is given. They are found in a thread of the background while the editor
+waits, \\`C-g' giving up the command. When the search does not end at once
+then, BUFFER's file stays mapped for it (BUFFER-LENT-P) while it ends on its
+own."
   (let* ((halted nil) (result nil) (cut nil) (failure nil) (most (outline-most-headings))
          (copy (and tree (tuatara.syntax:copy-tree-pointer tree)))
          (thread (ignoring-errors-reported ("starting the search for headings")
@@ -296,7 +296,7 @@ octet the heading begins at, as a cons.")
 
 (defun outline-shown-range (editor window rows)
   "The line of the heading \\[buffer-outline] shows in WINDOW, as a list of one
-(START END :outline-preview) range over ROWS; NIL when it shows none there."
+\(START END :outline-preview) range over ROWS; NIL when it shows none there."
   (declare (ignore editor))
   (let ((shown *outline-shown*))
     (when (and shown (eq (car shown) window))
@@ -407,13 +407,12 @@ in the question that only the first headings are listed."
 headings, Lisp's comments of three semicolons and top-level forms, and in a
 language parsed with tree-sitter its definitions and headings (a function, a
 type, a Markdown heading), each shown as its line after its number, in the
-order of the text. Typing narrows the list, and a digit and a space typed
-first (2 SPC) keep only the headings that many levels deep or less, as a
-prefix argument does. Moving in the list shows each heading in the window;
+order of the text. Typing narrows the list, and a digit and a space typed first
+\(2 SPC) keep only the headings that many levels deep or less, as a prefix
+argument does. Moving in the list shows each heading in the window;
 \\<minibuffer>\\[minibuffer-finish] goes there, leaving the mark where point
 was, and \\[minibuffer-cancel] goes back. The list opens on the heading point
-is under.
-In a narrowed buffer, the headings of the part shown."
+is under. In a narrowed buffer, the headings of the part shown."
   (let* ((buffer (current-buffer))
          (mode (buffer-major-mode buffer))
          (finder (mode-outline mode buffer))

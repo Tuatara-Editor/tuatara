@@ -234,11 +234,42 @@ touched them."
     (let ((size (tuatara.text:rope-octet-length (tuatara.text:version-rope to))))
       (and (= (cdr span) size) (= (car span) (max 0 (- size *local-words-reach*)))))))
 
+(defparameter *local-words-mark* (tuatara.text:string-octets "LocalWords:")
+  "The octets that begin a file's own word list on a line.")
+
+(defun local-word-lists (buffer)
+  "Where BUFFER's own word lists are, within *LOCAL-WORDS-REACH* octets of its
+end: a list in order of (START . END), from after \"LocalWords:\" on a line to
+that line's end. The octets are looked through in a scratch block, so that
+nothing is made where there is no list. O(*LOCAL-WORDS-REACH*)."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (size (tuatara.buffer:buffer-size buffer))
+         (from (max 0 (- size *local-words-reach*)))
+         (mark *local-words-mark*)
+         (length (length mark))
+         (n (- size from))
+         (found '()))
+    (declare (type tuatara.text:octets mark) (type fixnum size from length n))
+    (with-scratch-vectors ((block n))
+      (declare (type tuatara.text:octets block))
+      (tuatara.text:rope-copy-into rope from size block)
+      (loop with i of-type fixnum = 0
+            while (<= (+ i length) n)
+            do (if (and (= (aref block i) (aref mark 0))
+                        (loop for k of-type fixnum from 1 below length
+                              always (= (aref block (+ i k)) (aref mark k))))
+                   (let* ((start (+ from i length)) (end (tuatara.text:rope-line-end rope start)))
+                     (push (cons start end) found)
+                     (setf i (- end from)))
+                   (incf i))))
+    (nreverse found)))
+
 (defun local-words (buffer)
   "The words BUFFER's own word list takes as right; those after
 \"LocalWords:\" on its lines near its end (*LOCAL-WORDS-REACH*), written as
 comments (# LocalWords: Aotearoa Ōtaki in Org, the same after ;; in Lisp), a
-table of strings; read again when the text near the end changes."
+table of strings; looked for again when the text near the end changes, and read
+again only when the lists did."
   (let ((version (tuatara.buffer:buffer-version buffer))
         (kept (tuatara.buffer:buffer-local buffer :local-words)))
     (cond ((and kept (eq (first kept) version)) (third kept))
@@ -248,27 +279,49 @@ table of strings; read again when the text near the end changes."
                  (second kept) (max 0 (- (tuatara.buffer:buffer-size buffer) *local-words-reach*)))
            (third kept))
           (t
-           (let* ((size (tuatara.buffer:buffer-size buffer))
-                  (start (max 0 (- size *local-words-reach*)))
-                  (text (tuatara.text:lenient-string
-                         (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start start :end size)))
-                  (words (make-hash-table :test 'equal)))
-             ;; the list's own name is no word spelt wrong
-             (setf (gethash "LocalWords" words) t)
-             (cl-ppcre:do-register-groups (list) ("LocalWords:([^\\n]*)" text)
-               (dolist (w (uiop:split-string list :separator '(#\Space #\Tab #\Return)))
-                 (when (plusp (length w)) (setf (gethash w words) t))))
-             (setf (tuatara.buffer:buffer-local buffer :local-words) (list version start words))
-             words)))))
+           (let ((start (max 0 (- (tuatara.buffer:buffer-size buffer) *local-words-reach*)))
+                 (lists (loop for (from . to) in (local-word-lists buffer)
+                              collect (tuatara.text:lenient-string
+                                       (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer)
+                                                                 :start from :end to)))))
+             (if (and kept (equal (fourth kept) lists))
+                 (setf (first kept) version (second kept) start)
+                 (let ((words (make-hash-table :test 'equal)))
+                   ;; the list's own name is no word spelt wrong
+                   (setf (gethash "LocalWords" words) t)
+                   (dolist (list lists)
+                     (dolist (w (uiop:split-string list :separator '(#\Space #\Tab #\Return)))
+                       (when (plusp (length w)) (setf (gethash w words) t))))
+                   (setf kept (list version start words lists)
+                         (tuatara.buffer:buffer-local buffer :local-words) kept)))
+             (third kept))))))
+
+(defparameter *block-comment-marks*
+  '(("/*" . "*/") ("<!--" . "-->") ("(*" . "*)") ("{-" . "-}") ("#|" . "|#") ("{#" . "#}") ("--[[" . "]]"))
+  "What begins a comment that has an end, and what ends it, in the languages
+that have them.")
+
+(defun local-list-end (buffer start end)
+  "Where the words of BUFFER's own word list from START to END, as
+LOCAL-WORD-LISTS gives it, end: before the blanks at its end and, when the list
+is in a comment begun on its line that ends there too (/* LocalWords: foo */),
+before the mark that ends it."
+  (let* ((head (line-before buffer start))
+         (text (tuatara.buffer:buffer-string buffer :start start :end end))
+         (trimmed (string-right-trim '(#\Space #\Tab #\Return) text))
+         (closer (loop for (opener . closer) in *block-comment-marks*
+                       when (and (search opener head) (uiop:string-suffix-p trimmed closer)) return closer))
+         (words (if closer (subseq trimmed 0 (- (length trimmed) (length closer))) trimmed)))
+    (+ start (tuatara.text:string-octet-length (string-right-trim '(#\Space #\Tab) words)))))
 
 (defun add-local-word (buffer word)
   "Add WORD to BUFFER's own word list: to its last LocalWords line near its
-end while that stays within the fill column, else on a new one at the end,
-written as a comment of the buffer's language (# in Org, ;; in Lisp), or as a
-line of its own in plain text. Nothing is added when the list has WORD
-already: :LISTED then, else T. Refused (REFUSE) where the language has no
-comments to hold the list in (CSV, Markdown), as a line there would be part of
-the data or show as text."
+end while that stays within the fill column (before the mark that ends a comment
+there), else on a new one at the end, written as a comment of the buffer's
+language (# in Org, ;; in Lisp), or as a line of its own in plain text. Nothing
+is added when the list has WORD already: :LISTED then, else T. Refused (REFUSE)
+where the language has no comments to hold the list in (CSV, Markdown), as a
+line there would be part of the data or show as text."
   (check-writable buffer)
   (let ((mode (buffer-major-mode buffer)))
     (unless (or (mode-comment-syntax mode) (member (type-of mode) '(text-mode fundamental-mode)))
@@ -279,15 +332,16 @@ the data or show as text."
   (when (gethash word (local-words buffer))
     (return-from add-local-word :listed))
   (let* ((size (tuatara.buffer:buffer-size buffer))
-         (from (max 0 (- size *local-words-reach*)))
-         ;; read as octets, as LOCAL-WORDS does: FROM may fall inside a character
-         (at (search (tuatara.text:string-octets "LocalWords:")
-                     (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start from :end size)
-                     :from-end t))
-         (line-end (and at (tuatara.buffer:buffer-line-end buffer (+ from at)))))
-    (if (and line-end
-             (<= (+ (tuatara.buffer:buffer-column buffer line-end) 1 (length word)) (buffer-fill-column buffer)))
-        (tuatara.buffer:buffer-insert buffer line-end (format nil " ~a" word))
+         (list (first (last (local-word-lists buffer)))))
+    (if (and list
+             (<= (+ (tuatara.buffer:buffer-column buffer (cdr list)) 1 (length word)) (buffer-fill-column buffer)))
+        (let ((end (local-list-end buffer (car list) (cdr list))))
+          ;; apart from a mark written against the last word
+          (tuatara.buffer:buffer-insert buffer end
+                                        (if (member (tuatara.buffer:buffer-char-at buffer end)
+                                                    '(nil #\Space #\Tab #\Newline #\Return))
+                                            (format nil " ~a" word)
+                                            (format nil " ~a " word))))
         (multiple-value-bind (marker commenting) (mode-comment-syntax (buffer-major-mode buffer))
           (let ((prefix (or commenting marker)))
             (tuatara.buffer:buffer-insert
@@ -397,9 +451,9 @@ Nothing without enchant, which is said once (SPELLING-NOTE-LANGUAGES)."
 (defun spelling-answered-in (window &optional rows)
   "The words ROWS of WINDOW show spelt wrong, each (START END WORD), once
 every one of them is answered, the editor waiting meanwhile (\\`C-g' stops
-it, and NIL is returned); and the languages, as a second value. Without
-ROWS, the rows WINDOW shows, read again after the wait, as the window may
-have been drawn anew meanwhile."
+it and the command: which words are wrong is not known); and the languages, as
+a second value. Without ROWS, the rows WINDOW shows, read again after the wait,
+as the window may have been drawn anew meanwhile."
   (let ((buffer (tuatara.display:window-buffer window)))
     (flet ((wrong-in-rows ()
              (let ((rows (or rows (tuatara.display:window-rows window))))
@@ -410,11 +464,12 @@ have been drawn anew meanwhile."
             (let ((words (mapcar #'third unknown)))
               (spelling-ask languages words buffer)
               ;; asked again while waiting: a lot dropped for newer ones (*SPELLING-BACKLOG*) still gets answered
-              (when (wait-until-interruptibly (lambda ()
-                                                (spelling-ask languages words buffer)
-                                                (every (lambda (w) (spelling-known languages w buffer)) words))
-                                              :message "Checking the spelling...")
-                (values (nth-value 0 (wrong-in-rows)) languages))))))))
+              (unless (wait-until-interruptibly (lambda ()
+                                                  (spelling-ask languages words buffer)
+                                                  (every (lambda (w) (spelling-known languages w buffer)) words))
+                                                :message "Checking the spelling...")
+                (keyboard-quit-signal "Stopped: the spelling is not all checked"))
+              (values (nth-value 0 (wrong-in-rows)) languages)))))))
 
 (defun spelling-ready (buffer)
   "Signal an error unless BUFFER's words can be checked here."
@@ -459,7 +514,7 @@ one before; the count's worth. Says so when there is none within
       (let ((point (point)) (at (point)) (found nil))
         (loop
           (let* ((rows (spelling-rows-from window at forward))
-                 (wrong (or (spelling-answered-in window rows) '())))
+                 (wrong (spelling-answered-in window rows)))
             (when (zerop (length rows)) (return))
             (setf found (if forward
                             (find-if (lambda (w) (> (first w) point)) wrong)

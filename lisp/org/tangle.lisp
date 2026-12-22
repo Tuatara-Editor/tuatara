@@ -51,10 +51,11 @@ no, :padline yes, :noweb no), with :mkdirp as *CODE-FILES-MAKE-DIRECTORIES* says
     merged))
 
 (defun org-named-blocks (tree)
-  "A table from each #+NAME: of TREE's source blocks to the block."
+  "A table from each #+NAME: of TREE's source blocks to the block, the first of two with one name."
   (let ((table (make-hash-table :test 'equal)))
     (org-walk-tree tree (lambda (node)
-                          (when (and (eq (org-node-type node) 'src-block) (org-property node :name))
+                          (when (and (eq (org-node-type node) 'src-block) (org-property node :name)
+                                     (not (gethash (org-property node :name) table)))
                             (setf (gethash (org-property node :name) table) node))))
     table))
 
@@ -63,28 +64,38 @@ no, :padline yes, :noweb no), with :mkdirp as *CODE-FILES-MAKE-DIRECTORIES* says
 the references left are left as they are written.")
 
 (defun org-expand-noweb (code names &optional (depth 0) (within '()) (budget (list *noweb-limit*)))
-  "CODE with each <<name>> on its own in a line put in place by the code of the
-block of that #+NAME: in NAMES, every line of it with what came before the
-reference on its line. <<name()>>, which would run the block, names not known, a
-block's reference to itself or to a block it is within (WITHIN), and references
-past *NOWEB-LIMIT* (BUDGET) left as they are."
-  (if (> depth 20)
-      code
-      (cl-ppcre:regex-replace-all
-       "(?m)^(.*?)<<([^<>()\\n]+)>>(.*)$" code
-       (lambda (match before name after)
-         (let* ((key (string-trim " " name))
-                (block (gethash key names)))
-           (if (or (null block) (member key within :test #'string=) (minusp (car budget)))
-               match
-               (let* ((lines (uiop:split-string (org-expand-noweb (org-trim-code (org-block-code block)) names
-                                                                   (1+ depth) (cons key within) budget)
-                                                :separator '(#\Newline)))
-                      (text (format nil "~{~a~^~%~}~a"
-                                    (mapcar (lambda (line) (concatenate 'string before line)) lines) after)))
-                 (decf (car budget) (length text))
-                 (if (minusp (car budget)) match text)))))
-       :simple-calls t)))
+  "CODE with each <<name>> put in place by the code of the block of that
+#+NAME: in NAMES, every line of it with what stands before the reference on its
+line, from the end of the reference before it when there is one. <<name()>>,
+which would run the block, names not known, a block's reference to itself or to
+a block it is within (WITHIN), and references past *NOWEB-LIMIT* (BUDGET) are
+left as they are."
+  (let ((past 0))          ; where the reference before ends
+    (if (> depth 20)
+        code
+        (cl-ppcre:regex-replace-all
+         "<<([^<>()\\n]+)>>" code
+         (lambda (code start end match-start match-end group-starts group-ends)
+           (declare (ignore start end))
+           (let* ((key (string-trim " " (subseq code (aref group-starts 0) (aref group-ends 0))))
+                  (block (gethash key names))
+                  (newline (position #\Newline code :start past :end match-start :from-end t))
+                  (before (subseq code (if newline (1+ newline) past) match-start))
+                  (match (subseq code match-start match-end)))
+             (setf past match-end)
+             (if (or (null block) (member key within :test #'string=) (minusp (car budget)))
+                 match
+                 (let ((text (cl-ppcre:regex-replace-all
+                              "\\n"
+                              (org-expand-noweb (org-trim-code (org-block-code block)) names
+                                                (1+ depth) (cons key within) budget)
+                              (list (format nil "~%~a" before)))))
+                   (decf (car budget) (length text))
+                   (if (minusp (car budget)) match text)))))))))
+
+(defun org-strip-noweb (code)
+  "CODE with its <<name>> references taken out, those that would run a block, <<name()>>, too."
+  (cl-ppcre:regex-replace-all "<<(?![ \\t])[^<>\\n]+(?<![ \\t])>>" code ""))
 
 (defun org-commented-p (node)
   "True when NODE is under a COMMENT headline, which Org writes nothing of."
@@ -118,9 +129,10 @@ Only the permissions are taken: setuid, setgid and sticky are left out."
   (multiple-value-bind (match groups) (cl-ppcre:scan-to-strings "^(?:#?o)?([0-7]{3,4})$" (string-trim " " value))
     (and match (logand #o777 (parse-integer (aref groups 0) :radix 8)))))
 
-(defparameter *org-noweb-expanding* '("yes" "tangle" "strip-tangle" "no-export" "strip-export")
+(defparameter *org-noweb-expanding* '("yes" "tangle" "no-export" "strip-export")
   "The values of a block's :noweb under which its <<name>> references are put
-in place as it is written to its file.")
+in place as it is written to its file; under strip-tangle they are taken out
+\(ORG-STRIP-NOWEB), and under any other left as written.")
 
 (defun org-tangle-file-name (tangle language base)
   "The file a source block of LANGUAGE, as its header names it, writes to when
@@ -135,12 +147,14 @@ file."
 
 (defun org-block-tangled-code (node arguments names)
   "The code the source block NODE writes, as its header ARGUMENTS say: its
-<<name>> references put in place from NAMES (ORG-EXPAND-NOWEB) under
-*ORG-NOWEB-EXPANDING*, trimmed (ORG-TRIM-CODE)."
-  (let ((code (org-block-code node)))
-    (org-trim-code (if (member (cdr (assoc "noweb" arguments :test #'string=)) *org-noweb-expanding* :test #'string=)
-                       (org-expand-noweb code names 0 (let ((own (org-property node :name))) (and own (list own))))
-                       code))))
+<<name>> references put in place from NAMES (ORG-EXPAND-NOWEB) or taken out
+\(*ORG-NOWEB-EXPANDING*), trimmed (ORG-TRIM-CODE)."
+  (let ((code (org-block-code node))
+        (noweb (cdr (assoc "noweb" arguments :test #'string=))))
+    (org-trim-code (cond ((member noweb *org-noweb-expanding* :test #'string=)
+                          (org-expand-noweb code names 0 (let ((own (org-property node :name))) (and own (list own)))))
+                         ((equal noweb "strip-tangle") (org-strip-noweb code))
+                         (t code)))))
 
 (defun code-file-add-block (file code arguments)
   "Add CODE, a source block's, to the pieces of FILE, a CODE-FILE, as the

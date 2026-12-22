@@ -220,7 +220,15 @@ and fourth values."
                    (getf before :resident) (getf after :resident))
              (let ((text (tuatara.terminal-emulator::emulator-text e)))
                (true (search (format nil "~%250000~%") text))
-               (true (search (format nil "~%299999~%") text)))))
+               (true (search (format nil "~%299999~%") text)))
+             ;; read whole, as the history view reads it, it is compressed again once quiet
+             (let ((unpacked (getf (emulator-memory e) :resident)))
+               (setf deadline (tuatara.runtime:deadline-in 10))
+               (loop until (or (< (getf (emulator-memory e) :resident) unpacked)
+                               (<= (tuatara.runtime:seconds-left deadline) 0))
+                     do (sleep 0.02))
+               (true (< (getf (emulator-memory e) :resident) unpacked) "~:d octets unpacked, not compressed again"
+                     unpacked))))
       (setf tuatara-user:*terminal-compress-after* was))))
 
 (define-test (emulator many-marks-on-one-character)
@@ -561,3 +569,41 @@ they run in Tuatara's own program, which runs no scripts as SBCL does."
     (unwind-protect (tuatara.terminal-emulator::stop-emulator e)
       (sb-int:unencapsulate 'tuatara.terminal-emulator::write-to-library 'stopping))
     (is = 0 written)))
+
+(define-test (emulator directory-told-without-looking-at-it)
+  ;; the program's directory is read from what the system keeps of the program, never looked at itself, so that a
+  ;; directory on a mount that does not answer cannot hold up the editor
+  (with-test-directory (dir)
+    (with-emulator (e "sh" (list "-c" "echo end; sleep 5") :columns 60 :rows 4 :directory dir)
+      (emulator-screen e :until (screen-has "end"))
+      (let ((looked '()))
+        (dolist (name '(tuatara.io:path-kind tuatara.io:path-stamp))
+          (sb-int:encapsulate name 'looked (let ((name name))
+                                            (lambda (function &rest arguments)
+                                              (push name looked)
+                                              (apply function arguments)))))
+        (unwind-protect
+             (is equal (namestring (truename dir))
+                 (tuatara.terminal-emulator::emulator-directory e))
+          (dolist (name '(tuatara.io:path-kind tuatara.io:path-stamp))
+            (sb-int:unencapsulate name 'looked)))
+        (is equal '() looked)))))
+
+(define-test (emulator directory-gone-or-not-utf-8)
+  ;; the program's directory removed: none; one named in octets that are not UTF-8: that directory, its octets kept
+  (with-test-directory (dir)
+    (with-emulator (e "sh" (list "-c" "mkdir gone; cd gone; rmdir ../gone; echo end; sleep 5") :columns 60 :rows 4
+                      :directory dir)
+      (emulator-screen e :until (screen-has "end"))
+      (false (tuatara.terminal-emulator::emulator-directory e))))
+  (with-test-directory (dir)
+    (with-emulator (e "bash" (list "-c" "mkdir $'b\\xff'; cd $'b\\xff'; echo end; sleep 5") :columns 60 :rows 4
+                      :directory dir)
+      (emulator-screen e :until (screen-has "end"))
+      (let ((directory (tuatara.terminal-emulator::emulator-directory e)))
+        (true directory)
+        (is eq :directory (and directory (tuatara.io:path-kind directory)))
+        (is equal (list (char-code #\b) #xDCFF (char-code #\/))
+            (and directory (map 'list #'char-code (subseq directory (- (length directory) 3)))))
+        ;; taken away by the shell, as the test directory's own removal reads names as UTF-8
+        (uiop:run-program (list "sh" "-c" "rmdir -- \"$1\"/b?" "sh" (namestring dir)) :ignore-error-status t)))))

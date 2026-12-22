@@ -239,8 +239,11 @@ in one git only reads, read without git (GIT-WORKTREES-READ)."
 
 (defun git-worktree-candidates (trees)
   "TREES, worktrees as PARSE-GIT-WORKTREES gives them, as candidates of a question: the path, the branch beside it."
-  (mapcar (lambda (tree) (make-candidate (abbreviated-path (first tree))
-                                         :value (first tree) :annotation (or (second tree) "(detached)")))
+  (mapcar (lambda (tree)
+            (destructuring-bind (path branch &optional unknown) tree
+              (make-candidate (abbreviated-path path)
+                              :value path
+                              :annotation (or branch (if unknown "(branch not known)" "(detached)")))))
           trees))
 
 (defun git-ask-worktree (prompt top then &key others)

@@ -527,16 +527,20 @@ refused, and the lines count as written once the save has ended."
             (tuatara.buffer:kill-buffer buffer)))))))
 
 (defmethod tuatara.runtime:job-take-in ((job write-back-job))
-  "Say what was written and what was not, and make the lines read-only once none
-of them is waiting to be written."
+  "Say what was written and what was not, why in *Messages*, and make the lines
+read-only once none of them is waiting to be written. Past half the lines
+*Messages* keeps (*MESSAGES-KEPT*), it is said how many more reasons there are."
   (let* ((buffer (tuatara.runtime:job-buffer job))
          (refused (reverse (write-back-job-refused job)))
          (unsaved (loop for record in (write-back-job-saving job)
                         unless (fourth record)
                           collect (format nil "~a changed but not saved" (tuatara.buffer:buffer-name (first record))))))
-    (loop for why in (append refused (reverse (write-back-job-left job)) unsaved)
-          for count below 20
-          do (message "~a" why))
+    (let* ((reasons (append refused (reverse (write-back-job-left job)) unsaved))
+           (more (- (length reasons) (max 1 (floor (or *messages-kept* 0) 2)))))
+      (loop for why in reasons
+            repeat (- (length reasons) (max 0 more))
+            do (message "~a" why))
+      (when (plusp more) (message "and ~:d more not written" more)))
     (when (and (live-buffer-p buffer) (null (results-changes buffer)))
       (end-results-editing buffer))
     (message (concatenate 'string "~@[~a; ~]Wrote ~:d line~:p in ~:d file~:p"

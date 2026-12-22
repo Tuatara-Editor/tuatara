@@ -187,7 +187,8 @@ a drawer's first line opens it.
 ~M-RET~ makes a new heading of the same level, after the subtree the cursor
 is in. You can press it anywhere under a heading. It leaves you in NORMAL
 state with the cursor after the new stars, so press ~i~ and type the heading.
-~M-S-RET~ does the same and writes =TODO= for you, which starts a task.
+~M-S-RET~ does the same and writes =TODO= for you, which starts a task; in a
+note with a =#+TODO:= line of its own it writes the first keyword there.
 
 *** Moving and changing level
 
@@ -274,7 +275,8 @@ A line that begins with a hyphen and a space is an item. A line that begins
 with =1.= and a space is an item of a numbered list. An item set in further
 than the one above it is a sub-item of that one. A line written as
 =- term :: what it means= is an item of a description list, useful for a
-short glossary.
+short glossary. A numbered item written =1. name :: text= keeps =name ::= in
+an export, as it does everywhere else.
 
 #+begin_example
 - Weed the beds
@@ -564,7 +566,9 @@ above it, so tagging a whole project once is enough.
 
 ~C-c C-q~ sets the tags of the heading the cursor is under. It offers the
 tags the heading has. Type the words with spaces between them, or nothing to
-remove them all. You can also type tags by hand. The tags of your agenda
+remove them all. A tag holds letters, digits and =_ @ # %=; any other character
+you type becomes =_=, so =my-tag= is written =my_tag=. You can also type tags
+by hand. The tags of your agenda
 files are offered too. When those files are large and have changed since
 they were last read, the question opens at once with the tags known so far,
 and the files are read in the background for the next time.
@@ -717,11 +721,11 @@ For a reminder, press ~C-x a c r~, type a title, then =50m=.
 *** Things that come round again
 
 The last rows of the table make a date that repeats. A repeating date is
-written with a mark after it, as in =<2026-10-13 Tue +1w>= for every week.
-When you mark a repeating task =DONE=, it is not closed. Its date moves on to
-the next time, it becomes =TODO= again, and a note of when you last did it is
-kept under it. This is the way to keep track of the rubbish day, the rent
-and watering the lemon tree. A task done late goes on to its first date still
+written with a mark after it, as in =<2026-10-13 Tue +1w>= for every week, in
+the heading's line or under it. When you mark a repeating task =DONE=, it is
+not closed. Its date moves on to the next time, it becomes =TODO= again, and a
+note of when you last did it is kept under it. This is the way to keep track of
+the rubbish day, the rent and watering the lemon tree. A task done late goes on to its first date still
 to come; the weeks missed are not owed. =++1w= is read as =+1w=, and =.+1w=
 counts the week from the day you mark it done.
 
@@ -1468,9 +1472,13 @@ and writes the link as each of them does:
 In Markdown and LaTeX a link to a file is the file's path alone, from the
 file's own directory when it is there or below it, else the whole path. A
 Markdown link to a name with spaces may be written =<My Notes.md>= or
-=My%20Notes.md=; either opens =My Notes.md=. A link whose name holds a
-control character, as =%00= writes one, leads nowhere.
-Square brackets in the words of a Markdown link are written =\[= and =\]=,
+=My%20Notes.md=; either opens =My Notes.md=. Parentheses in an address or a
+name may stand as they are when they come in pairs, as in
+=[w](https://en.wikipedia.org/wiki/Foo_(bar))=. The link commands write the
+name so that it is read back as it is: a =%=, =#=, =<=, =>= or backslash in a
+file's name is written as =%25= and so on. A link whose name holds a control
+character, as =%00= writes one, leads nowhere. Square brackets and backslashes
+in the words of a Markdown link are written after a backslash, =\[= and =\]=,
 and a LaTeX link whose braces do not pair is refused. In LaTeX the words
 offered, a note's title say, are written so that =%=, =#=, =&=, =_= and =^=
 print as themselves; words you type with one of them bare are refused.
@@ -1727,7 +1735,11 @@ colour of your text. The program is shut in the sandbox: it sees TeX's own
 files and your fonts and nothing else, and it never runs without the
 sandbox. Until a formula is drawn, and where pictures cannot be shown (in
 tmux, or a terminal without them), it shows as written; so does one LaTeX
-cannot set.
+cannot set. Drawing stopped with ~C-g~, or that failed, is not begun again
+until the text changes. When the LaTeX program takes too long, as it can the
+first time while it builds its font caches, the formulas are tried once more
+after half a minute; taking too long again, they wait for the text to change,
+and the echo area says so.
 
 Each formula is drawn after =*formula-preamble*= (amsmath and amssymb as
 standard) and the note's =#+LATEX_HEADER:= lines above its first heading,
@@ -1970,6 +1982,22 @@ section on clocking above describes (=M-x org-clock-report= puts one in):
 It takes Org's parameters (=:scope=, =:block=, =:maxlevel=, =:step=,
 =:formatter= and the rest), and it is made again like any other block. A clock
 table laid out your own way is described under "Writers of your own" below.
+
+=:scope= says which headlines are counted:
+
+- =file=, as without it :: the whole file the block is in;
+- =subtree= :: the headline the block is under, and all under that;
+- =tree= :: the headline of level 1 above the block; =tree2= the one of level 2,
+  =tree3= of level 3 and so on;
+- =agenda= :: the agenda files, with their archives for =agenda-with-archives=;
+- =file-with-archives= :: the file with its archive files;
+- =("a.org" "b.org")= :: those files, when they are agenda files or stand in the
+  directory of the block's file or below it.
+
+With any other word for =:scope=, or a =:block= it does not know, the block is
+left as it was and the echo area says why. A table with a =:step= holds at most
+1000 tables; =:stepskip0 t= leaves out the steps with no time in them, and those
+do not count.
 
 **** Notes with formatted names
 
@@ -2799,7 +2827,8 @@ check-health~ tells you whether Tuatara found one. A Word document needs
 nothing else installed.
 
 The export commands have no keys. Run them with ~M-x~. The command you ran
-last is offered first there, so exporting again after a change is ~M-x RET~.
+last is offered first there, so exporting again after a change is ~M-x RET~. An export that replaces a file, a PDF beside a LaTeX file for
+one, keeps the permissions of the file it replaces.
 
 *** What goes at the top of the note
 
@@ -2964,7 +2993,12 @@ Each family also has a command that stops at the LaTeX file and makes no
 PDF, ~M-x org-export-latex~ and ~M-x org-export-latex-enhanced~, for people
 who want to work on the LaTeX themselves. If you have a LaTeX file of your
 own, ~M-x latex-export-pdf~ and its two companions make a PDF from
-it in the same three ways.
+it in the same three ways. A document split into files in subdirectories,
+=\include{chapters/one}= and the like, is made as it is; the LaTeX program
+writes its working files in a directory of the editor's own, never beside the
+document. The directories of the first 256 files it takes in are made before
+the program runs, and a few more as the program asks for them; when there
+are more, the echo area says how many.
 
 *** From a line to the PDF and back
 
@@ -2989,7 +3023,9 @@ this session, exporting it again the same way when the note has changed, and
 When only a subtree or the selected lines were exported and they have changed,
 it says so and leaves the export to you, as the part cannot be told again from
 what is selected now.
-There is no key for it in Org files.
+There is no key for it in Org files. For a file on another machine, whose
+export is made in a directory of its own, the PDF exported last in this
+session is used, as for a file here.
 
 When the PDF was made some other way, without the note of where the lines
 went, Tuatara says so and names the command that makes the PDF again.
@@ -3040,7 +3076,9 @@ The simplest start is ~M-x export-template-copy-latex~. It copies one of the
 built-in templates to your directory and opens it for you to change. If someone
 gives you a Word or LaTeX document and asks for reports that look like it,
 ~M-x export-template-from-docx~ and ~M-x export-template-from-latex~ make a
-template from that document. A document from outside or in an evidence
+template from that document. What a Word document says of itself and of who
+made it (its author and company, its own properties, the picture of its first
+page) is left out of the template. A document from outside or in an evidence
 directory is not read: Tuatara reads it with its own readers, outside the
 sandbox, so it says why and makes nothing.
 

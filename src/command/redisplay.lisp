@@ -881,9 +881,9 @@ point in its own way (*POINT-MARKED-FUNCTIONS*)."
 (defvar *ruler-functions* '()
   "Functions of a window giving the columns of its text marked by a line down
 the window, over the text's backgrounds but under *FACES-OVER-RULERS*: each a
-list of (COLUMN FACE),
-COLUMN counted from 0 at the line's start (the fill column's in
-:display-fill-column, point's in :current-column), or NIL for none.")
+list of (COLUMN FACE), COLUMN counted from 0 at the line's start (the fill
+column's in :display-fill-column, point's in :current-column), or NIL for
+none.")
 
 (defparameter *faces-over-rulers* '(:current-line :soft-wrap-row :split-cursor :split-cursor-insert)
   "The faces a line down the window (*RULER-FUNCTIONS*) is painted under: the
@@ -1303,8 +1303,8 @@ drawn large take as many screen rows where the frontend draws all rows alike
         (when (plusp (tuatara.display:window-header-rows window))
           (let ((header-top (tuatara.display:area-top window)))
             (multiple-value-bind (text spans)
-                (tuatara.runtime:ignoring-errors-reported ("drawing a header line")
-                  (funcall (tuatara.display:buffer-header-line (tuatara.display:window-buffer window)) window))
+                (tuatara.runtime:call-hook-function
+                 (tuatara.display:buffer-header-line (tuatara.display:window-buffer window)) window)
               (push (list left width (if (stringp text) text "") (and (listp spans) (remove nil spans :key #'third))
                           :header-line)
                     (aref screen header-top)))
@@ -1384,18 +1384,19 @@ window once, making nothing."
         (progn (%map-frame-windows #'look (editor-frame editor)) nil))))
 
 (defun redisplay (editor)
-  "Lay out every window with its point visible and paint a frame: each
-window's text rows and its mode line, the selected window's in :mode-line and
-the others' in :mode-line-inactive, a divider between windows side by side,
-the bottom panel (echo area, or the minibuffer with its candidates, or the key
+  "Lay out every window with its point visible and paint a frame: each window's
+text rows and its mode line, the selected window's in :mode-line and the
+others' in :mode-line-inactive, a divider between windows side by side, the
+bottom panel (echo area, or the minibuffer with its candidates, or the key
 hints), and the cursor; every window again when laying one out changed what
 another was shown in place of its text (*REPLACEMENTS-GENERATION*). Nothing
 here waits for a large file's lines to be counted: what needs them shows
 without them meanwhile. While recorded keys play, only the candidates of a
-question are brought up to date: nothing is drawn. While a window shows a secret buffer (FRAME-SECRET-P), a failure in
-drawing is reported without its text. The colours of texts in other languages
-drawn in the frame share one moment of the editor's time
-\(TUATARA.SYNTAX:WITH-QUICK-BUDGET), the rest worked out in the background."
+question are brought up to date: nothing is drawn. While a window shows a
+secret buffer (FRAME-SECRET-P), a failure in drawing is reported without its
+text. The colours of texts in other languages drawn in the frame share one
+moment of the editor's time (TUATARA.SYNTAX:WITH-QUICK-BUDGET), the rest worked
+out in the background."
   (tuatara.syntax:with-quick-budget
     (paint-frame editor)))
 

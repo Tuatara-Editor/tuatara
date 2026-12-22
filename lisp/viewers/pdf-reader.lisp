@@ -38,8 +38,8 @@ knows of it, a hash table. Under :WRITTEN is where each object is written, by
 \(NUMBER . GENERATION), the last first. Under :OBJECT-STREAMS are its object
 streams, and under :OBJECTS every object it writes. Under :PACKED is the
 object stream holding each object, by number. Under :ENTRIES and :TRAILER is
-what its cross-reference says (PDF-CROSS-REFERENCE). Under :DECODED are the
-object streams it names, decoded. Under :SCANNED it is true once an object
+what its cross-reference says (PDF-CROSS-REFERENCE). Under :DECODED are its
+object streams, decoded, each by where it is written. Under :SCANNED it is true once an object
 was found by scanning the file instead. Under :ASKED it is how many objects
 were looked for. Each object found is there too, by (NUMBER . GENERATION).
 NIL elsewhere: each object is then looked for through the whole file.")
@@ -73,7 +73,7 @@ something ends, against what the reading of the PDF may walk (PDF-WALK-REACH)."
 else each octet its character."
   (cond ((and (>= (length octets) 2) (= (aref octets 0) #xFE) (= (aref octets 1) #xFF))
          (utf-16-text octets :big-endian t))
-        ((and (>= (length octets) 3) (= (aref octets 0) #xEF) (= (aref octets 1) #xBB) (= (aref octets 2) #xBF))
+        ((plusp (tuatara.text:utf-8-mark-length (lambda (i) (aref octets i)) (length octets)))
          (octets-text octets 3 (length octets)))
         (t (tuatara.text:octets-latin-1 octets))))
 
@@ -385,6 +385,12 @@ passes as well."
 DICTIONARY is none."
   (and (pdf-dictionary-p dictionary) (cdr (assoc key dictionary :test #'string=))))
 
+(defun pdf-given (dictionary key)
+  "The value of KEY (a name with its /) in DICTIONARY, as PDF-GET gives it,
+but NIL when it is written as null, which in a PDF is the same as no KEY."
+  (let ((value (pdf-get dictionary key)))
+    (if (equal value "null") nil value)))
+
 (defun pdf-array-items (value)
   "VALUE as a list: its items when it is an array, else a list of it alone;
 NIL for NIL."
@@ -472,9 +478,9 @@ a PDF-INDIRECT with where its stream lies; NIL when none begins there, or with
 ONLY, a number, when the one there has another number, its value then not read.
 A stream's length is the one its dictionary gives when endstream follows it
 there, else as far as endstream, found by ENDSTREAM-FROM, a function of where to
-look from, when given (else PDF-ENDSTREAM-WITHIN-REACH); its end is confirmed when that
-/Length, written there or in an object written just after the stream, reaches an
-endstream."
+look from, when given (else PDF-ENDSTREAM-WITHIN-REACH); its end is confirmed
+when that /Length, written there or in an object written just after the
+stream, reaches an endstream."
   (let ((n (length octets)))
     (multiple-value-bind (number after) (pdf-integer-at octets at)
       (multiple-value-bind (generation after) (and number (or (null only) (eql number only))
@@ -628,7 +634,9 @@ it."
     (flet ((embedded ()
              (or embedded (setf embedded (pdf-embedded-file-numbers octets objects)))))
       (let* ((sections (append (mapcar #'car (pdf-sections octets))
-                               (loop for stream in holding append (pdf-sections-within octets stream))))
+                               (loop with kinds = (make-hash-table)
+                                     for stream in holding
+                                     append (pdf-sections-within octets stream kinds))))
              (named (remove nil (mapcar (lambda (at) (tuatara.text:octets-search mark octets :start at)) sections)))
              (eofs (sort (remove-duplicates
                           (append outside (remove-if-not (lambda (at) (pdf-stream-holding objects at t)) named)))
@@ -667,52 +675,61 @@ reached from the document's catalog, by its embedded files' name tree or a
 page's annotation (/FS). Objects are taken from OBJECTS (a vector of
 PDF-INDIRECT, the last of a number written last) and the object streams
 among them, those past *PDF-OBJECT-STREAMS-READ* octets not read; the last
-trailer naming /Root gives the catalog. At most 100,000 dictionaries are
-gone through."
-  (let ((numbers (make-hash-table)) (written (make-hash-table)) (packed (make-hash-table)) (read 0) (steps 0))
+trailer naming /Root gives the catalog. Each object is read once, however
+many refer to it, and at most 100,000 dictionaries of the two trees are gone
+through. In a job, it ends when the job is asked to stop."
+  (let ((numbers (make-hash-table)) (written (make-hash-table)) (packed (make-hash-table)) (values (make-hash-table))
+        (found (or *pdf-objects-found* (make-hash-table :test 'equal))) (steps 0))
     (loop for object across objects
           do (setf (gethash (pdf-indirect-number object) written) object)
-             (when (and (pdf-indirect-stream-start object) (<= read *pdf-object-streams-read*)
-                        (equal (pdf-get (pdf-indirect-value object) "/Type") "/ObjStm"))
-               (multiple-value-bind (data offsets) (pdf-object-stream-contents octets object)
-                 (when data
-                   (incf read (length data))
-                   (loop for (number . at) across offsets
-                         do (unless (gethash number packed)
-                              (setf (gethash number packed) (cons data at))))))))
+             (when (pdf-object-stream-p object)
+               (multiple-value-bind (data offsets) (pdf-object-stream-decoded octets found object)
+                 (loop for (number . at) across (or offsets #())
+                       do (unless (gethash number packed)
+                            (setf (gethash number packed) (cons data at)))))))
     (labels ((value (v)
                (let ((number (pdf-ref-p v)))
                  (cond ((null number) v)
                        ((gethash number written) (pdf-indirect-value (gethash number written)))
-                       ((gethash number packed)
-                        (destructuring-bind (data . at) (gethash number packed) (pdf-object-at data at)))
-                       (t nil))))
-             (step-p () (< (incf steps) 100000))
+                       (t (multiple-value-bind (value known) (gethash number values)
+                            (if known
+                                value
+                                (setf (gethash number values)
+                                      (let ((place (gethash number packed)))
+                                        (and place (values (pdf-object-at (car place) (cdr place))))))))))))
              (file (spec)
                (let ((files (value (pdf-get (value spec) "/EF"))))
+                 (tuatara.runtime:job-check-stop)
                  (when (pdf-dictionary-p files)
                    (loop for (nil . file) in files
                          for number = (pdf-ref-p file)
                          when number do (setf (gethash number numbers) t)))))
-             (names (node depth)
-               (let ((node (value node)))
-                 (when (and (pdf-dictionary-p node) (< depth 32) (step-p))
-                   (loop for (nil spec) on (pdf-array-items (value (pdf-get node "/Names"))) by #'cddr
-                         do (file spec))
-                   (dolist (kid (pdf-array-items (value (pdf-get node "/Kids"))))
-                     (names kid (1+ depth))))))
-             (pages (node depth)
-               (let ((node (value node)))
-                 (when (and (pdf-dictionary-p node) (< depth 32) (step-p))
-                   (dolist (annotation (pdf-array-items (value (pdf-get node "/Annots"))))
-                     (let ((annotation (value annotation)))
-                       (when (pdf-dictionary-p annotation) (file (pdf-get annotation "/FS")))))
-                   (dolist (kid (pdf-array-items (value (pdf-get node "/Kids"))))
-                     (pages kid (1+ depth)))))))
-      (let ((catalog (value (some (lambda (section) (pdf-get (cdr section) "/Root")) (pdf-sections octets)))))
+             (walk-tree (function root)
+               ;; FUNCTION on each dictionary of the tree under ROOT, by its /Kids, each object once
+               (let ((seen (make-hash-table)) (waiting '()))
+                 (flet ((add (item)
+                          (let ((number (pdf-ref-p item)))
+                            (unless (or (and number (shiftf (gethash number seen) t)) (>= steps 100000))
+                              (incf steps)
+                              (push item waiting)))))
+                   (add root)
+                   (loop while waiting
+                         do (tuatara.runtime:job-check-stop)
+                            (let ((node (value (pop waiting))))
+                              (when (pdf-dictionary-p node)
+                                (funcall function node)
+                                (mapc #'add (pdf-array-items (value (pdf-get node "/Kids")))))))))))
+      (let ((catalog (value (some (lambda (section) (pdf-given (cdr section) "/Root")) (pdf-sections octets)))))
         (when (pdf-dictionary-p catalog)
-          (names (pdf-get (value (pdf-get catalog "/Names")) "/EmbeddedFiles") 0)
-          (pages (pdf-get catalog "/Pages") 0))))
+          (walk-tree (lambda (node)
+                       (loop for (nil spec) on (pdf-array-items (value (pdf-get node "/Names"))) by #'cddr
+                             do (file spec)))
+                     (pdf-get (value (pdf-get catalog "/Names")) "/EmbeddedFiles"))
+          (walk-tree (lambda (node)
+                       (dolist (annotation (pdf-array-items (value (pdf-get node "/Annots"))))
+                         (let ((annotation (value annotation)))
+                           (when (pdf-dictionary-p annotation) (file (pdf-get annotation "/FS"))))))
+                     (pdf-get catalog "/Pages")))))
     numbers))
 
 (defun pdf-data-header (octets stream)
@@ -783,25 +800,41 @@ reaches is none."
        (let ((header (pdf-data-header octets stream)))
          (and header (pdf-own-saves-p octets stream header)))))
 
-(defun pdf-table-names-objects-p (octets at shift)
+(defun pdf-object-kind-at (octets at kinds)
+  "The number of the object written in OCTETS at AT, and true when it is a
+cross-reference stream, as two values; NIL when none is written there, or AT
+is not within OCTETS. Kept in KINDS, a hash table, by where its number
+begins, so that a place named many times is read once."
+  (let ((at (and (< -1 at (length octets))
+                 (position-if-not #'pdf-white-p octets :start at))))
+    (if at
+        (let ((kind (or (gethash at kinds)
+                        (setf (gethash at kinds)
+                              (let ((object (pdf-indirect-object-at octets at)))
+                                (cons (and object (pdf-indirect-number object))
+                                      (and object
+                                           (equal (pdf-get (pdf-indirect-value object) "/Type") "/XRef"))))))))
+          (values (car kind) (cdr kind)))
+        (values nil nil))))
+
+(defun pdf-table-names-objects-p (octets at shift kinds)
   "True when the cross-reference table at AT in OCTETS lists two used
 entries at least and its entries, at most 50 read, all name objects written
-at their offsets moved by SHIFT."
+at their offsets moved by SHIFT. KINDS is the hash table of what is written
+where (PDF-OBJECT-KIND-AT)."
   (let ((matched 0) (strange nil))
     (map-pdf-cross-reference-table
      (lambda (number offset generation kind)
        (declare (ignore generation))
        (when (eq kind :used)
-         (let* ((place (+ offset shift))
-                (object (and (< -1 place (length octets)) (pdf-indirect-object-at octets place))))
-           (if (and object (eql (pdf-indirect-number object) number))
-               (incf matched)
-               (setf strange t))))
+         (if (eql number (pdf-object-kind-at octets (+ offset shift) kinds))
+             (incf matched)
+             (setf strange t)))
        (or strange (>= matched 50)))
      octets at)
     (and (>= matched 2) (not strange))))
 
-(defun pdf-sections-within (octets stream)
+(defun pdf-sections-within (octets stream &optional (kinds (make-hash-table)))
   "The cross-reference sections of the PDF in OCTETS itself written within
 STREAM's octets (a PDF-INDIRECT): one a startxref there names at its place
 in the file (PDF-OFFSET-BASE added), or a table whose entries, at most 50
@@ -809,31 +842,34 @@ read and two at least, all name the file's own objects where the file
 writes them. Within data holding a %PDF- header (PDF-DATA-HEADER), a PDF
 kept as data, a section that also stands where offsets counted from that
 header put it is that file's own, and none of these. A list of their
-offsets."
+offsets. Each place named is read once, however often it is named; KINDS, a
+hash table given to each call for one file, keeps what is written where
+\(PDF-OBJECT-KIND-AT). In a job, it ends when the job is asked to stop."
   (let* ((start (pdf-indirect-stream-start stream)) (end (pdf-indirect-stream-end stream))
          (base (pdf-offset-base octets))
          (header (pdf-data-header octets stream))
-         (found '()))
-    (flet ((within-p (at) (and (integerp at) (<= start at) (< at end))))
-      (loop for at = (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "startxref")) octets
-                                               :start start :end end)
-              then (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "startxref")) octets
-                                             :start (+ at 9) :end end)
-            while at
-            do (let ((n (pdf-integer-at octets (+ at 9) end)))
-                 (when (and n (within-p (+ n base)) (pdf-section-at-p octets (+ n base))
-                            (not (and header (pdf-section-at-p octets (+ n header)))))
-                   (pushnew (+ n base) found))))
-      (loop for at = (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "xref")) octets
-                                               :start start :end end)
-              then (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "xref")) octets
-                                             :start (+ at 4) :end end)
-            while at
-            do (unless (or (and (>= at 5) (tuatara.text:octets-at-p octets "start" (- at 5))) (member at found))
-                 (when (and (pdf-table-names-objects-p octets at 0)
-                            (not (and header (pdf-table-names-objects-p octets at (- header base)))))
-                   (push at found)))))
-    found))
+         (named (make-hash-table))
+         (found (make-hash-table))
+         (startxref (load-time-value (tuatara.text:string-octets "startxref")))
+         (xref (load-time-value (tuatara.text:string-octets "xref"))))
+    (loop for at = (tuatara.text:octets-search startxref octets :start start :end end)
+            then (tuatara.text:octets-search startxref octets :start (+ at 9) :end end)
+          while at
+          do (tuatara.runtime:job-check-stop)
+             (let ((n (pdf-integer-at octets (+ at 9) end)))
+               (when (and n (<= start (+ n base)) (< (+ n base) end) (not (shiftf (gethash n named) t))
+                          (pdf-section-at-p octets (+ n base) kinds)
+                          (not (and header (pdf-section-at-p octets (+ n header) kinds))))
+                 (setf (gethash (+ n base) found) t))))
+    (loop for at = (tuatara.text:octets-search xref octets :start start :end end)
+            then (tuatara.text:octets-search xref octets :start (+ at 4) :end end)
+          while at
+          do (tuatara.runtime:job-check-stop)
+             (unless (or (and (>= at 5) (tuatara.text:octets-at-p octets "start" (- at 5))) (gethash at found))
+               (when (and (pdf-table-names-objects-p octets at 0 kinds)
+                          (not (and header (pdf-table-names-objects-p octets at (- header base) kinds))))
+                 (setf (gethash at found) t))))
+    (loop for at being the hash-keys of found collect at)))
 
 (defun pdf-holds-save-signs-p (octets stream embedded)
   "Where the data of STREAM, a PDF-INDIRECT of the PDF in OCTETS that is no
@@ -873,13 +909,13 @@ by, as written, and where that startxref is, as two values (PDF-STARTXREF)."
                                      :start start :end end :from-end t)))
     (values (and at (values (pdf-integer-at octets (+ at 9) end))) at)))
 
-(defun pdf-section-at-p (octets at)
+(defun pdf-section-at-p (octets at &optional (kinds (make-hash-table)))
   "True when a cross-reference section of the PDF in OCTETS begins at AT: a
-table (xref) or a cross-reference stream."
+table (xref) or a cross-reference stream. KINDS is the hash table of what is
+written where, when many places are looked at (PDF-OBJECT-KIND-AT)."
   (and (integerp at) (< -1 at (length octets))
        (or (tuatara.text:octets-at-p octets "xref" (pdf-skip-space octets at))
-           (let ((object (pdf-indirect-object-at octets at)))
-             (and object (equal (pdf-get (pdf-indirect-value object) "/Type") "/XRef"))))))
+           (nth-value 1 (pdf-object-kind-at octets at kinds)))))
 
 (defvar *pdf-offset-base-kept* (cons (sb-ext:make-weak-pointer nil) 0)
   "The PDF PDF-OFFSET-BASE last worked out for, held weakly, and its base.")
@@ -999,54 +1035,81 @@ stream's decoding ends at one.")
 (defun pdf-stream-filters (dictionary)
   "The filters a stream's DICTIONARY names, each (NAME . PARAMETERS), in the
 order they are undone."
-  (let ((filters (pdf-array-items (pdf-get dictionary "/Filter")))
+  (let ((filters (pdf-array-items (pdf-given dictionary "/Filter")))
         (parameters (let ((p (pdf-get dictionary "/DecodeParms")))
                       (if (pdf-dictionary-p p) (list p) (pdf-array-items p)))))
     (loop for filter in filters for k from 0
           collect (cons filter (let ((p (nth k parameters))) (and (pdf-dictionary-p p) p))))))
 
+(defun pdf-tiff-predicted (data colours bits columns)
+  "DATA undone of TIFF's predictor, in place, and returned: rows of COLUMNS
+pixels, the last cut short or not, of COLOURS samples of BITS each, each
+sample written as its difference from the one a pixel before it."
+  (declare (type (simple-array (unsigned-byte 8) (*)) data) (type (integer 1 32) colours) (type (integer 1 16) bits)
+           (type (integer 1 1000000) columns))
+  (let ((n (length data)) (most (1- (ash 1 bits))) (row (ceiling (* colours bits columns) 8)))
+    (flet ((sample (start k)
+             (if (= bits 16)
+                 (+ (ash (aref data (+ start (* 2 k))) 8) (aref data (+ start (* 2 k) 1)))
+                 (multiple-value-bind (octet within) (floor (* k bits) 8)
+                   (ldb (byte bits (- 8 bits within)) (aref data (+ start octet))))))
+           (put (start k value)
+             (if (= bits 16)
+                 (setf (aref data (+ start (* 2 k))) (ash value -8)
+                       (aref data (+ start (* 2 k) 1)) (logand value 255))
+                 (multiple-value-bind (octet within) (floor (* k bits) 8)
+                   (setf (ldb (byte bits (- 8 bits within)) (aref data (+ start octet))) value)))))
+      (declare (inline sample put))
+      (loop for start from 0 below n by row
+            do (tuatara.runtime:job-check-stop)
+               (loop for k from colours below (min (* colours columns) (floor (* 8 (- n start)) bits))
+                     do (put start k (logand most (+ (sample start k) (sample start (- k colours))))))))
+    data))
+
+(defun pdf-png-predicted (data pixel row)
+  "DATA undone of PNG's predictors: rows of ROW octets, each after an octet
+naming how it was made, PIXEL octets to a pixel; a last row cut short gives
+the octets there are of it."
+  (declare (type (simple-array (unsigned-byte 8) (*)) data) (type fixnum pixel row))
+  (multiple-value-bind (rows rest) (floor (length data) (1+ row))
+    (declare (type fixnum rows rest))
+    (let ((out (make-array (+ (* rows row) (max 0 (1- rest))) :element-type '(unsigned-byte 8) :initial-element 0)))
+      (dotimes (r (if (plusp rest) (1+ rows) rows) out)
+        (let ((kind (if (< (* r (1+ row)) (length data)) (aref data (* r (1+ row))) 0))
+              (in (1+ (* r (1+ row))))
+              (at (* r row)))
+          (declare (type fixnum in at))
+          (dotimes (k (min row (- (length out) at)))
+            (let* ((x (aref data (+ in k)))
+                   (left (if (>= k pixel) (aref out (+ at k (- pixel))) 0))
+                   (up (if (plusp r) (aref out (+ at k (- row))) 0))
+                   (corner (if (and (plusp r) (>= k pixel)) (aref out (+ at k (- row) (- pixel))) 0)))
+              (setf (aref out (+ at k))
+                    (logand 255 (+ x (case kind
+                                       (1 left) (2 up) (3 (floor (+ left up) 2))
+                                       (4 (let* ((p (- (+ left up) corner)) (pa (abs (- p left)))
+                                                 (pb (abs (- p up)))
+                                                 (pc (abs (- p corner))))
+                                            (cond ((and (<= pa pb) (<= pa pc)) left)
+                                                  ((<= pb pc) up)
+                                                  (t corner))))
+                                       (t 0))))))))))))
+
 (defun pdf-predicted (data parameters)
   "DATA undone of the predictor PARAMETERS (a filter's /DecodeParms) name:
-PNG's (10 to 15) row by row, or TIFF's (2); DATA itself for none."
+PNG's (10 to 15) row by row, or TIFF's (2), a last row cut short as far as it
+goes; DATA itself for none."
   (let ((predictor (or (pdf-get parameters "/Predictor") 1))
         (data (coerce data '(simple-array (unsigned-byte 8) (*)))))
-    (declare (type (simple-array (unsigned-byte 8) (*)) data))
     (if (not (and (integerp predictor) (>= predictor 2)))
         data
         (let* ((colours (let ((c (pdf-get parameters "/Colors"))) (if (and (integerp c) (<= 1 c 32)) c 1)))
                (bits (let ((b (pdf-get parameters "/BitsPerComponent"))) (if (member b '(1 2 4 8 16)) b 8)))
-               (columns (let ((c (pdf-get parameters "/Columns"))) (if (and (integerp c) (<= 1 c 1000000)) c 1)))
-               (pixel (max 1 (ceiling (* colours bits) 8)))
-               (row (ceiling (* colours bits columns) 8)))
+               (columns (let ((c (pdf-get parameters "/Columns"))) (if (and (integerp c) (<= 1 c 1000000)) c 1))))
           (if (= predictor 2)
-              (let ((out (copy-seq data)))
-                (when (= bits 8)
-                  (loop for start from 0 below (length out) by row
-                        do (loop for k from (+ start pixel) below (min (length out) (+ start row))
-                                 do (setf (aref out k) (logand 255 (+ (aref out k) (aref out (- k pixel))))))))
-                out)
-              (let* ((rows (floor (length data) (1+ row)))
-                     (out (make-array (* rows row) :element-type '(unsigned-byte 8) :initial-element 0)))
-                (declare (type (simple-array (unsigned-byte 8) (*)) out) (type fixnum rows row pixel))
-                (dotimes (r rows out)
-                  (let ((kind (aref data (* r (1+ row))))
-                        (in (1+ (* r (1+ row))))
-                        (at (* r row)))
-                    (dotimes (k row)
-                      (let* ((x (aref data (+ in k)))
-                             (left (if (>= k pixel) (aref out (+ at k (- pixel))) 0))
-                             (up (if (plusp r) (aref out (+ at k (- row))) 0))
-                             (corner (if (and (plusp r) (>= k pixel)) (aref out (+ at k (- row) (- pixel))) 0)))
-                        (setf (aref out (+ at k))
-                              (logand 255 (+ x (case kind
-                                                 (1 left) (2 up) (3 (floor (+ left up) 2))
-                                                 (4 (let* ((p (- (+ left up) corner)) (pa (abs (- p left)))
-                                                           (pb (abs (- p up)))
-                                                           (pc (abs (- p corner))))
-                                                      (cond ((and (<= pa pb) (<= pa pc)) left)
-                                                            ((<= pb pc) up)
-                                                            (t corner))))
-                                                 (t 0)))))))))))))))
+              (pdf-tiff-predicted (copy-seq data) colours bits columns)
+              (pdf-png-predicted data (max 1 (ceiling (* colours bits) 8))
+                                 (ceiling (* colours bits columns) 8)))))))
 
 (defun pdf-decoded-out (size limit)
   "An adjustable vector of octets for a stream being decoded, room for about
@@ -1173,7 +1236,7 @@ file keeps is not read. Nothing in it is run."
     (flet ((whole ()
              ;; the octets as a vector of their own: copied only when they are part of RAW
              (if (and (zerop from) (= to (length data))) data (subseq data from to))))
-      (cond ((pdf-get dictionary "/F")
+      (cond ((pdf-given dictionary "/F")
              (values nil "its data is kept in another file, which is not read"))
             ((> (length filters) *pdf-most-filters*)
              (values nil (format nil "it names ~:d filters, more than are undone (*pdf-most-filters*)"
@@ -1251,6 +1314,15 @@ it holds none."
       (multiple-value-bind (value end) (pdf-object-at data (cdr pair))
         (make-pdf-indirect :number number :generation 0 :value value :at (cdr pair) :end end :packed-in in)))))
 
+(defun pdf-object-stream-p (object)
+  "True when OBJECT, a PDF-INDIRECT, is an object stream: a stream whose
+/Type says so, or which gives an /N and a /First, as readers take one that
+leaves its /Type out."
+  (and (pdf-indirect-stream-start object)
+       (let ((dictionary (pdf-indirect-value object)))
+         (or (equal (pdf-get dictionary "/Type") "/ObjStm")
+             (and (pdf-get dictionary "/N") (pdf-get dictionary "/First") t)))))
+
 (defun pdf-object-stream-contents (octets stream)
   "The decoded octets of STREAM, an object stream of the PDF in OCTETS (a
 PDF-INDIRECT), and where each object it holds begins in them
@@ -1264,6 +1336,28 @@ does not say where its objects are, NIL, NIL and why, in words."
         (cond (offsets (values data offsets))
               ((and data (null why)) (values nil nil "it does not say where its objects are"))
               (t (values nil nil (or why "it could not be decoded"))))))))
+
+(defun pdf-object-stream-decoded (octets found stream)
+  "The decoded octets of STREAM, an object stream of the PDF in OCTETS (a
+PDF-INDIRECT), and where its objects begin, as PDF-OBJECT-STREAM-CONTENTS
+gives them, kept in FOUND, what is known of the file, by where the stream is
+written, so that each is decoded once. NIL, NIL and why, in words, when it
+cannot be decoded, or the object streams decoded so far and this one as it is
+written pass *PDF-OBJECT-STREAMS-READ* octets."
+  (let ((decoded (or (gethash :decoded found) (setf (gethash :decoded found) (make-hash-table))))
+        (at (pdf-indirect-at stream))
+        (length (- (pdf-indirect-stream-end stream) (pdf-indirect-stream-start stream))))
+    (tuatara.runtime:job-check-stop)
+    (values-list
+     (or (gethash at decoded)
+         (setf (gethash at decoded)
+               (if (> (+ length (gethash :decoded-octets found 0)) *pdf-object-streams-read*)
+                   (list nil nil (format nil "the object streams before it pass ~:d octets ~
+                                              (*pdf-object-streams-read*)"
+                                         *pdf-object-streams-read*))
+                   (let ((contents (multiple-value-list (pdf-object-stream-contents octets stream))))
+                     (incf (gethash :decoded-octets found 0) (max length (length (first contents))))
+                     contents)))))))
 
 (defparameter *pdf-most-objects-found* 200
   "The most objects of one PDF looked for while it is read through
@@ -1305,8 +1399,7 @@ octets hold is never taken for an object."
        (push (pdf-indirect-at object)
              (gethash (cons (pdf-indirect-number object) (pdf-indirect-generation object)) table))
        (vector-push-extend object objects)
-       (when (and (pdf-indirect-stream-start object)
-                  (equal (pdf-get (pdf-indirect-value object) "/Type") "/ObjStm"))
+       (when (pdf-object-stream-p object)
          (if (< count 500)
              (push object object-streams)
              (incf past))
@@ -1333,24 +1426,20 @@ and :OBJECT-STREAMS-PAST."
 found once while it is read through (PDF-OBJECTS-SCANNED)."
   (gethash :objects (pdf-objects-scanned octets)))
 
-(defun pdf-objects-packed (octets streams)
+(defun pdf-objects-packed (octets found)
   "The object streams of the PDF in OCTETS holding each object, as a hash
 table of an object's number to (STREAM DATA OFFSETS INDEX), the first
-stream that holds it: those of STREAMS (PDF-OBJECTS-WRITTEN), until
-*PDF-OBJECT-STREAMS-READ* octets of them are decoded, and at most a million
-objects."
-  (let ((table (make-hash-table)) (read 0))
-    (dolist (stream streams table)
-      (tuatara.runtime:job-check-stop)
-      (multiple-value-bind (data offsets) (pdf-object-stream-contents octets stream)
-        (when data
-          (loop for (number) across offsets
-                for index from 0
-                while (< (hash-table-count table) 1000000)
-                do (unless (gethash number table)
-                     (setf (gethash number table) (list stream data offsets index))))
-          (when (> (incf read (length data)) *pdf-object-streams-read*)
-            (return table)))))))
+stream that holds it: those FOUND, what is known of the file, has under
+:OBJECT-STREAMS (PDF-OBJECTS-SCANNED), until *PDF-OBJECT-STREAMS-READ* octets
+of them are decoded, and at most a million objects."
+  (let ((table (make-hash-table)))
+    (dolist (stream (gethash :object-streams found) table)
+      (multiple-value-bind (data offsets) (pdf-object-stream-decoded octets found stream)
+        (loop for (number) across (or offsets #())
+              for index from 0
+              while (< (hash-table-count table) 1000000)
+              do (unless (gethash number table)
+                   (setf (gethash number table) (list stream data offsets index))))))))
 
 (defparameter *pdf-most-sections* 64
   "The most cross-reference sections of one PDF followed by their /Prev
@@ -1427,7 +1516,7 @@ them can be read."
       (let ((trailers (remove-if-not #'pdf-dictionary-p (mapcar #'cdr sections))))
         (and sections
              (values entries
-                     (or (find-if (lambda (trailer) (pdf-get trailer "/Info")) trailers) (first trailers))
+                     (or (find-if (lambda (trailer) (pdf-given trailer "/Info")) trailers) (first trailers))
                      too-many))))))
 
 (defun pdf-trailer (octets)
@@ -1461,26 +1550,16 @@ when it says nothing of it, or it is not where it says."
 
 (defun pdf-object-stream-named (octets found number)
   "The decoded octets of the object stream NUMBER of the PDF in OCTETS and
-where its objects begin (PDF-OBJECT-STREAM-CONTENTS), as two values, kept in
-FOUND, what is known of the file, so that each is decoded once. NIL when it
-is no object stream; NIL, NIL and why, in words, when it cannot be decoded
-or the object streams decoded so far pass *PDF-OBJECT-STREAMS-READ* octets."
-  (let ((decoded (or (gethash :decoded found) (setf (gethash :decoded found) (make-hash-table)))))
-    (values-list
-     (multiple-value-bind (kept known) (gethash number decoded)
-       (if known
-           kept
-           (setf (gethash number decoded)
-                 (let ((stream (pdf-find-object octets number 0)))
-                   (cond ((not (and stream (null (pdf-indirect-packed-in stream)) (pdf-indirect-stream-start stream)))
-                          nil)
-                         ((> (incf (gethash :decoded-octets found 0)
-                                   (- (pdf-indirect-stream-end stream) (pdf-indirect-stream-start stream)))
-                             *pdf-object-streams-read*)
-                          (list nil nil (format nil "the object streams before it pass ~:d octets ~
-                                                     (*pdf-object-streams-read*)"
-                                                *pdf-object-streams-read*)))
-                         (t (multiple-value-list (pdf-object-stream-contents octets stream)))))))))))
+where its objects begin, or why it cannot be read (PDF-OBJECT-STREAM-DECODED,
+FOUND what is known of the file). NIL when it is no object stream. One the
+cross-reference says is itself packed in an object stream, which no PDF may
+have, is taken where the file writes it."
+  (let* ((entries (gethash :entries (pdf-cross-reference-known octets found)))
+         (stream (if (eq :packed (first (and entries (gethash number entries))))
+                     (pdf-written-object octets (pdf-objects-scanned octets found) number 0)
+                     (pdf-find-object octets number 0))))
+    (when (and stream (null (pdf-indirect-packed-in stream)) (pdf-indirect-stream-start stream))
+      (pdf-object-stream-decoded octets found stream))))
 
 (defun pdf-find-object (octets number generation)
   "The object NUMBER GENERATION of the PDF in OCTETS, as a PDF-INDIRECT, or
@@ -1491,7 +1570,9 @@ holds (PDF-OBJECTS-WRITTEN), and then :SCANNED is noted as true in what is
 known of the file. While the PDF is read through (WITH-PDF-OBJECTS-FOUND),
 where objects are is found once for all, and past *PDF-MOST-OBJECTS-FOUND*
 objects looked for, none is found."
-  (let ((found (or *pdf-objects-found* (make-hash-table :test 'equal))) (key (cons number generation)))
+  (let* ((found (or *pdf-objects-found* (make-hash-table :test 'equal)))
+         (*pdf-objects-found* found)
+         (key (cons number generation)))
     (multiple-value-bind (object known) (gethash key found)
       (cond (known object)
             ((> (incf (gethash :asked found 0)) *pdf-most-objects-found*) nil)
@@ -1502,15 +1583,20 @@ objects looked for, none is found."
                              (t (setf (gethash :scanned found) t)
                                 (pdf-scanned-object octets found number generation))))))))))
 
+(defun pdf-written-object (octets found number generation)
+  "The object NUMBER GENERATION as the PDF in OCTETS writes it last, FOUND
+what a scan of the file found (PDF-OBJECTS-SCANNED); NIL when it writes none."
+  (loop for start in (gethash (cons number generation) (gethash :written found))
+          thereis (pdf-indirect-object-at octets start)))
+
 (defun pdf-scanned-object (octets found number generation)
   "The object NUMBER GENERATION as the PDF in OCTETS writes it last, else as
 an object stream holds it, found by scanning the file (PDF-OBJECTS-SCANNED,
 FOUND what is known of it); NIL when it is in neither."
   (pdf-objects-scanned octets found)
-  (or (loop for start in (gethash (cons number generation) (gethash :written found))
-            thereis (pdf-indirect-object-at octets start))
+  (or (pdf-written-object octets found number generation)
       (let* ((packed (or (gethash :packed found)
-                         (setf (gethash :packed found) (pdf-objects-packed octets (gethash :object-streams found)))))
+                         (setf (gethash :packed found) (pdf-objects-packed octets found))))
              (place (gethash number packed)))
         (and place
              (destructuring-bind (stream data offsets index) place
@@ -1559,8 +1645,7 @@ for all that reads the file."
          (unread '())
          (places (cons octets (loop for stream in (gethash :object-streams found)
                                     for (data nil why) = (multiple-value-list
-                                                          (pdf-object-stream-named octets found
-                                                                                   (pdf-indirect-number stream)))
+                                                          (pdf-object-stream-decoded octets found stream))
                                     when data collect data
                                     when why do (let ((kept (assoc why unread :test #'string=)))
                                                   (if kept (incf (cdr kept)) (push (cons why 1) unread))))))

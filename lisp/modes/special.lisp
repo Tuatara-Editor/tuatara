@@ -11,13 +11,12 @@
 ;;;; under titles, control characters in their cells escaped; the lists of
 ;;;; marked-list-mode have their entries marked in one way, those of
 ;;;; sectioned-list-mode their sections folded in one way. Each list says how
-;;;; it is made again (its :REFILL local), which
-;;;; revert-buffer runs, on r and g r in every one of them; KEEP-SHOWN-CURRENT
-;;;; names the lists made again by themselves while shown, when what they show
-;;;; has changed; q leaves each of them alike (quit-window). The marks are in
-;;;; list-marks.lisp, the sections in list-sections.lisp, the columns in
-;;;; list-tables.lisp, and making again, keeping current and moving from entry
-;;;; to entry in list-kept-current.lisp.
+;;;; it is made again (its :REFILL local), which revert-buffer runs, on r and
+;;;; g r in every one of them; KEEP-SHOWN-CURRENT names the lists made again by
+;;;; themselves while shown, when what they show has changed; q leaves each of
+;;;; them alike (quit-window). The marks are in list-marks.lisp, the sections in
+;;;; list-sections.lisp, the columns in list-tables.lisp, and making again,
+;;;; keeping current and moving from entry to entry in list-kept-current.lisp.
 
 (in-package #:tuatara.defaults)
 
@@ -212,7 +211,7 @@ those after it where they are (MOVE-MADE-SPANS)."
 (defun made-spans-shown (buffer rows)
   "The parts of BUFFER's made text shown in a face within ROWS, the rows laid
 out for a window, what a fold or a search filter hides between them left out
-(MADE-SPANS-BETWEEN)."
+\(MADE-SPANS-BETWEEN)."
   (loop for (from . to) in (tuatara.display:shown-ranges rows :buffer buffer)
         nconc (made-spans-between buffer from to)))
 
@@ -362,28 +361,27 @@ KEYS) the text of BUFFER, read-only (SET-MADE-TEXT, with KEY and REFILL), and
 put point back. PIECES may be a function of no arguments making them: it is
 called, and called again when the text is made again (\\[revert-buffer]), with
 the same FIRST-LINE, KEYS, KEY, REDRAW and MARK-KEY, unless REFILL says
-otherwise; such PIECES take no ENTRIES, which would not be made again.
-REDRAW, a function of BUFFER, draws it again from what it holds, when its
-marks or folds change, where making it again (REFILL) would read the disk
-\(REDRAW-LIST). ENTRIES, a list or a vector, are what the lines
-from line FIRST-LINE on show, one each, for LIST-ENTRY-AT; MARK-KEY, a
-function of an entry, gives what a mark on it is kept by (ENTRY-MARK-KEY), NIL
-for an entry that takes none. POINT :keep keeps point on the entry it was on
-while that is still listed (an entry made again found by its likeness), else
-on its line, at the same column as far as the line goes (point on an entry
-gone stays among the entries' lines). :line does the same at the line's start.
-:start puts it at the start. :button puts it on the first button (else the
-start). :first-entry puts it at the start of the line of the first entry that
-is not a section's heading (LIST-HEADING-P), or of line FIRST-LINE when
-there is none: where a list just opened is used from. A number puts it at the
-start of that line, one of the entries' lines when there are ENTRIES. Each
-window showing BUFFER keeps its own point so too, and shows it from the same
-line as before. With ASIDE, PIECES being a function that reads nothing of the
-editor's (a program's output, a file), they and their text are made in the
-background, a job of BUFFER, and put in place in one step once ready, BUFFER
-showing what it showed meanwhile; a later RENDER-PIECES of BUFFER, aside or
-not, wins over one still being made. ASIDE takes no KEYS, which are looked
-up on the editor's thread. Returns BUFFER."
+otherwise; such PIECES take no ENTRIES, which would not be made again. REDRAW,
+a function of BUFFER, draws it again from what it holds, when its marks or
+folds change, where making it again (REFILL) would read the disk (REDRAW-LIST).
+ENTRIES, a list or a vector, are what the lines from line FIRST-LINE on show,
+one each, for LIST-ENTRY-AT; MARK-KEY, a function of an entry, gives what a
+mark on it is kept by (ENTRY-MARK-KEY), NIL for an entry that takes none. POINT
+:keep keeps point on the entry it was on while that is still listed (an entry
+made again found by its likeness), else on its line, at the same column as far
+as the line goes (point on an entry gone stays among the entries' lines). :line
+does the same at the line's start. :start puts it at the start. :button puts it
+on the first button (else the start). :first-entry puts it at the start of the
+line of the first entry that is not a section's heading (LIST-HEADING-P), or of
+line FIRST-LINE when there is none: where a list just opened is used from. A
+number puts it at the start of that line, one of the entries' lines when there
+are ENTRIES. Each window showing BUFFER keeps its own point so too, and shows
+it from the same line as before. With ASIDE, PIECES being a function that reads
+nothing of the editor's (a program's output, a file), they and their text are
+made in the background, a job of BUFFER, and put in place in one step once
+ready, BUFFER showing what it showed meanwhile; a later RENDER-PIECES of
+BUFFER, aside or not, wins over one still being made. ASIDE takes no KEYS,
+which are looked up on the editor's thread. Returns BUFFER."
   ;; what this drawing is known by: a text made aside is put in place only while it is the latest
   (setf (tuatara.buffer:buffer-local buffer 'render-stamp) (list nil))
   (when (functionp pieces)

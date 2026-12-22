@@ -423,7 +423,7 @@ help left out."
   (is string= "[2026-10-05 Mon 09:00]"
       (aref (nth-value 1 (cl-ppcre:scan-to-strings tuatara.defaults::*org-done-note-scanner*
                                                    "- State \"DONE\"       from \"TODO\"       [2026-10-05 Mon 09:00]"))
-            0))
+            1))
   (is string= "[2026-10-05 Mon 09:00]"
       (aref (nth-value 1
                        (cl-ppcre:scan-to-strings tuatara.defaults::*org-closed-or-clock-scanner*
@@ -2620,6 +2620,27 @@ help left out."
       (is equal "<2026-10-26 Mon +1w>" (menu "start=2026-10-23" "repeats=weekly" "mon"))
       (is equal "<2026-10-26 Mon +1w>" (words "every monday")))))
 
+;; a repeat given a number of times comes that many times, when its day is one not every month or year has, and when
+;; its days are years apart; every so many is any number
+(define-test (org repeat-menu-comes-as-often-as-asked)
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 12 23 10 2026)))
+    (flet ((days (count &rest arguments)
+             (let ((value (tuatara.defaults::repeat-value (list* (format nil "ends=~dx" count) arguments)))
+                   (start (tuatara.defaults::repeat-start arguments)))
+               (and value
+                    (mapcar (lambda (day) (tuatara.dates:format-day "%F" day))
+                            (tuatara.defaults::repeat-days value start 99 (+ start 36525)))))))
+      (is equal '("2027-01-31" "2027-03-31" "2027-05-31" "2027-07-31")
+          (days 4 "start=2027-01-31" "repeats=monthly-day"))
+      (is equal '("2028-02-29" "2032-02-29" "2036-02-29") (days 3 "start=2028-02-29" "repeats=yearly"))
+      (is equal '("2026-11-02" "2036-11-02" "2046-11-02") (days 3 "start=2026-11-02" "repeats=yearly" "every=10"))
+      (is equal '("2026-11-02" "2026-11-04" "2026-11-06") (days 3 "start=2026-11-02" "repeats=daily" "every=2"))
+      (is equal "It does not come 200 times in a hundred years"
+          (nth-value 1 (tuatara.defaults::repeat-value '("start=2026-11-02" "repeats=yearly" "ends=200x"))))))
+  (is = 1000 (tuatara.defaults::repeat-every '("every=1000")))
+  (is = 1000 (tuatara.defaults::repeat-every '("repeats=custom" "every=1000 weeks")))
+  (is string= "week" (tuatara.defaults::repeat-unit '("repeats=custom" "every=1000 weeks"))))
+
 (define-test (org repeat-days-long-after-the-start)
   ;; the days to come of a repeat that began long ago: found at once, not stepped to
   (let* ((today (tuatara.dates:day-number 2026 10 23))
@@ -3686,3 +3707,118 @@ buffer of FILE killed first."
   (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 12 23 10 2026)))
     (run-keys "M-x o r g - m o d e RET C-c C-s C-r C-g" :text (format nil "* TODO Thing~%"))
     (false tuatara.defaults::*repeat-menu-target*)))
+
+(defun agenda-lines-of (text day today)
+  "The lines the agenda has on DAY, today being TODAY (day numbers), of a file holding TEXT, each (TYPE TIME TITLE)."
+  (uiop:with-temporary-file (:pathname path :type "org")
+    (alexandria:write-string-into-file text path :if-exists :supersede)
+    (let ((tuatara.defaults::*org-now* (tuatara.dates:day-universal-time today 12 0)))
+      (mapcar (lambda (item) (list (tuatara.defaults::org-item-type item) (tuatara.defaults::org-item-time item)
+                                   (tuatara.defaults::org-item-title item)))
+              (tuatara.defaults::org-agenda-day day :files (list (namestring path)) :today today :log t)))))
+
+(define-test (org agenda-repeating-reminder-on-its-days)
+  ;; a scheduled reminder that repeats is listed at its time on each day it comes, today too, and is never
+  ;; carried forward to the days between
+  (let ((today (tuatara.dates:day-number 2026 12 20)))
+    (dolist (date '("<2026-12-13 Sun 09:00 +1w>" "<%%(diary-float t 0 3) 09:00>"))
+      (is equal '(("Water plants" 900))
+          (mapcar (lambda (line) (list (third line) (second line)))
+                  (agenda-lines-of (format nil "* Water plants :reminder:~%SCHEDULED: ~a~%" date) today today))
+          "~a" date))
+    (loop for ahead in '(1 7 8 14)
+          for listed in '(0 1 0 1)
+          do (is = listed (length (agenda-lines-of (format nil "* Water plants :reminder:~%~
+                                                               SCHEDULED: <2026-12-13 Sun 09:00 +1w>~%")
+                                                   (+ today ahead) today))
+                 "~d days on" ahead))
+    (is = 0 (length (agenda-lines-of (format nil "* Water plants :reminder:~%SCHEDULED: <2026-12-13 Sun 09:00 +1w>~%")
+                                     (1+ today) (1+ today))))))
+
+(define-test (org agenda-done-by-the-files-own-keyword)
+  ;; a repeating task noted done by the file's own keyword is in the log as one noted DONE is; one cancelled is not
+  (flet ((task (title state)
+           (format nil "* TODO ~a~%SCHEDULED: <2026-12-27 Sun +1w>~%- State \"~a\"   from \"TODO\"       ~
+                        [2026-12-20 Sun 10:00]~%"
+                   title state)))
+    (let ((today (tuatara.dates:day-number 2026 12 20)))
+      (is equal '("FINISHED A" "DONE B")
+          (mapcar #'third (agenda-lines-of (format nil "#+TODO: TODO WAIT | FINISHED DONE CANCELLED~%~a~a~a~a"
+                                                   (task "A" "FINISHED") (task "B" "DONE") (task "C" "WAIT")
+                                                   (task "D" "CANCELLED"))
+                                           today today))))))
+
+(define-test (org notice-before-midnight)
+  ;; an entry soon after midnight is told its minutes before, on the day before; told once for its day
+  (uiop:with-temporary-file (:pathname path :type "org")
+    (alexandria:write-string-into-file
+     (format nil "* Train :notify:~%<2026-12-21 Mon 00:05>~%* Trip :notify:~%:PROPERTIES:~%:NOTIFY_BEFORE: 50h~%:END:~%~
+                  <2026-12-24 Thu 10:00>~%* TODO Untagged~%SCHEDULED: <2026-12-21 Mon 00:05>~%")
+     path :if-exists :supersede)
+    (let ((tuatara.defaults::*org-notify-tag* "notify") (tuatara.defaults::*org-notify-before* 10)
+          (files (list (namestring path))))
+      (flet ((due (minute hour day)
+               (let* ((now (encode-universal-time 0 minute hour day 12 2026)) (tuatara.defaults::*org-now* now))
+                 (multiple-value-list
+                  (tuatara.defaults::org-notify-due (tuatara.defaults::org-notify-items files now) now)))))
+        (clrhash tuatara.defaults::**org-notify-sent**)
+        (destructuring-bind (told next) (due 50 23 20)
+          (is equal '() told)
+          (is = (encode-universal-time 0 55 23 20 12 2026) next "the next look is as the notice begins"))
+        (let ((told (first (due 56 23 20))))
+          (is equal '("Train") (mapcar #'second told))
+          (true (uiop:string-prefix-p "00:05, in 9 min" (third (first told))))
+          (setf (gethash (first (first told)) tuatara.defaults::**org-notify-sent**) t)
+          (is equal '() (first (due 1 0 21)) "not told again after midnight"))
+        (clrhash tuatara.defaults::**org-notify-sent**)
+        (let ((told (first (due 0 9 22))))
+          (is equal '("Trip") (mapcar #'second told))
+          (true (uiop:string-prefix-p "10:00, in 2 days 1 hour" (third (first told))) "~s" told))
+        ;; a notice without end, as a file from anywhere may ask for, has a year of days worked out and no more
+        (with-functions-replaced ((tuatara.defaults::org-notify-minutes-before (constantly (expt 10 12)))
+                                  (tuatara.defaults::org-agenda-day (lambda (day &rest more)
+                                                                      (declare (ignore more))
+                                                                      (list day))))
+          (is = 367 (length (tuatara.defaults::org-notify-items files (encode-universal-time 0 0 9 22 12 2026)))))))))
+
+(define-test (org agenda-file-too-large-said-once)
+  ;; a file past the limit is refused once, not each time the agenda is drawn, and waits on nothing
+  (uiop:with-temporary-file (:pathname path :type "org")
+    (alexandria:write-string-into-file (format nil "* TODO A~%") path :if-exists :supersede)
+    (let ((tuatara.defaults::*org-file-read-limit* 4) (path (namestring path)) (reads 0))
+      (unwind-protect
+           (with-functions-replaced ((tuatara.defaults::org-read-file-text
+                                      (lambda (path) (declare (ignore path)) (incf reads) nil)))
+             (dotimes (i 3) (is equal '() (tuatara.defaults::org-agenda-entries path)))
+             (is = 1 reads)
+             (let ((tuatara.defaults::*org-agenda-at-once* 0))
+               (true (tuatara.defaults::org-agenda-files-read-soon-p (list path)))))
+        (remhash path tuatara.defaults::*org-agenda-file-cache*)))))
+
+(define-test (org agenda-files-forgotten-on-the-editors-thread-alone)
+  ;; asking for the agenda files away from the editor's thread lets go of nothing the agenda keeps
+  (with-test-directory (dir)
+    (let ((tuatara.defaults::*org-agenda-files* (list (namestring dir)))
+          (tuatara.defaults::*org-agenda-paths-kept* nil))
+      (setf (gethash "/nowhere/else.org" tuatara.defaults::*org-agenda-file-cache*) (list :key nil nil nil))
+      (unwind-protect
+           (let ((files tuatara.defaults::*org-agenda-files*) (editor-thread sb-thread:*current-thread*))
+             (sb-thread:join-thread
+              (sb-thread:make-thread (lambda ()
+                                       (let ((tuatara.defaults::*org-agenda-files* files)
+                                             (tuatara.command::*running-editor* (cons nil editor-thread)))
+                                         (tuatara.defaults::org-agenda-file-paths)))))
+             (true (gethash "/nowhere/else.org" tuatara.defaults::*org-agenda-file-cache*)))
+        (remhash "/nowhere/else.org" tuatara.defaults::*org-agenda-file-cache*)))))
+
+(define-test (org mapped-text-copied-once)
+  ;; a file mapped from disk and edited is copied for another thread once while its text stays the same
+  (let ((buffer (tuatara.buffer:make-buffer "mapped" :text (format nil "* TODO A~%"))))
+    (tuatara.buffer:buffer-insert buffer 0 (format nil "x~%"))
+    (setf (tuatara.buffer:buffer-mapping buffer) :mapped)
+    (unwind-protect
+         (let ((text (tuatara.defaults::org-open-text buffer)))
+           (true (eq text (tuatara.defaults::org-open-text buffer)))
+           (tuatara.buffer:buffer-insert buffer 0 "y")
+           (is string= (format nil "yx~%* TODO A~%") (tuatara.defaults::org-open-text buffer)))
+      (setf (tuatara.buffer:buffer-mapping buffer) nil))))

@@ -112,7 +112,7 @@ step for undo. After typing "weekend" and deleting the "d" with ~DEL~, one ~u~
 | Modal | Non-modal         | Command                  | What it does                      |
 |-------+-------------------+--------------------------+-----------------------------------|
 | none  | any character key | =self-insert-command=    | Puts the character in. With a number, that many times. With an input method on and no number, the character goes through its rules. |
-| none  | ~RET~, ~C-j~      | =newline=                | Starts a new line, indented as the buffer's mode indents it. Spaces left at the end of the line before go. A number gives that many line breaks. |
+| none  | ~RET~, ~C-j~      | =newline=                | Starts a new line, indented as the buffer's mode indents it. Spaces left at the end of the line before go, but two or more after the words of a Markdown line, which break the line there, stay, and so do those of a patch. A number gives that many line breaks. |
 | none  | ~C-o~             | =open-line=              | Puts a line break in after the cursor, and the cursor stays before it. The new line is not indented. |
 | none  | ~TAB~             | =indent-for-tab-command= | In plain text, Org and CSV, goes on to the next tab stop. In code, indents the line. |
 | none  | ~C-z TAB~         | =tab-to-tab-stop=        | Goes on to the next tab stop in any buffer. A number goes that many stops on. |
@@ -216,7 +216,7 @@ ring over it, and chapter 4 describes it.
 |-------+-----------+-----------------------+--------------------------------------------|
 | none  | ~C-t~     | =transpose-chars=     | Swaps the two characters about the cursor and moves on past them. At the end of a line, swaps the last two. A number carries the character before the cursor that many characters on. |
 | none  | ~M-t~     | =transpose-words=     | Swaps the words about the cursor. A number carries a word that many words on. |
-| none  | ~C-x C-t~ | =transpose-lines=     | Swaps this line with the one before it. A number carries the line that many lines on, and a negative number carries it back. |
+| none  | ~C-x C-t~ | =transpose-lines=     | Swaps this line with the one before it, and is refused when there is only one line. A number carries the line that many lines on, and a negative number carries it back. |
 | none  | ~C-M-t~   | =transpose-sexps=     | Swaps the balanced pieces about the cursor, such as two bracketed groups. Chapter 13 says more about it. |
 | none  | ~M-^~     | =join-line=           | Joins this line to the one before it. The line break goes, and the spaces around it become one space, or none before a closing bracket or after an opening one. With a number first, joins the next line to this one. With a selection, joins all the lines it touches. |
 | ~g j~ | ~C-z g j~ | =join-selected-lines= | In NORMAL state. Pulls the next line up onto this one. A number pulls that many. With a selection, joins the lines it touches into one. |
@@ -308,7 +308,7 @@ while it is on.
 | Modal | Non-modal           | Command                   | What it does                    |
 |-------+---------------------+---------------------------+---------------------------------|
 | none  | ~C-q~               | =quoted-insert=           | Puts in the character the next key stands for. |
-| none  | ~M-x insert-tab~    | =insert-tab=              | Puts in a tab character, whatever the tab settings say. |
+| none  | ~M-x insert-tab~    | =insert-tab=              | Puts in a tab character, whatever the tab settings say. A number puts in that many. |
 | none  | ~C-x 8 RET~         | =insert-char=             | Asks for a Unicode name, such as =em dash=, or a code in hex such as =e9=, =U+00E9= or =#xe9=. The names that fit are listed as you type. A number first puts the character in that many times. |
 | none  | ~C-x 8 &~           | =insert-digraph=          | Asks for the two keys of a digraph, =e'= for é, =->= for an arrow, =<<= for a guillemet. With a selection, the character wraps it in a pair, such as « ». It works from NORMAL state too. |
 | none  | ~M-x list-digraphs~ | =list-digraphs=           | Lists every digraph, the common ones first, then all by script, signs under Symbols and control characters last. |
@@ -335,11 +335,13 @@ mode ~TAB~ indents the line as the language does, which chapter 13 describes.
 
 Filling re-flows a paragraph so that no line is longer than the fill column,
 which is 80 as standard. The words stay in order, and the text that starts each
-line (an indent, a ~>~ for a quotation, a comment mark) is kept. Each item of a
-list is filled as a paragraph of its own, and its lines go on under its words,
-past the mark and any check box: =- [ ] a task= continues six columns in. A
-line with no words, only such marks (a rule of hyphens =---=, a ~>~ alone in a
-quotation), ends a paragraph and is left as it is.
+line (an indent, a ~>~ for a quotation, a comment mark) is kept. Only what the
+paragraph's first line starts with counts as such: a later line that happens to
+begin with =-5=, =#42= or =--force= keeps it as a word. Each item of a list is
+filled as a paragraph of its own, and its lines go on under its words, past the
+mark and any check box: =- [ ] a task= continues six columns in. A line with no
+words, only such marks (a rule of hyphens =---=, a ~>~ alone in a quotation),
+ends a paragraph and is left as it is.
 
 *** Commands
 
@@ -410,8 +412,11 @@ turn it on, and it never runs in a file opened safely or shown as bytes.
 | ~z p~ | ~C-z z p~                    | =spellcheck-previous=         | Goes to the word spelt wrong before the cursor. |
 | ~z =~ | ~C-z z =~                    | =spellcheck-correct=          | Offers suggestions for the word, lets you type a replacement, or keeps the word as right. |
 | ~z g~ | ~C-z z g~                    | =spellcheck-add-word=         | Adds the word to your own word list for a language. Other programs that use enchant share that list. |
-| ~z f~ | ~C-z z f~                    | =spellcheck-add-word-to-file= | Keeps the word as right in this file only, in a =LocalWords:= line at the end of it, written as a comment. |
+| ~z f~ | ~C-z z f~                    | =spellcheck-add-word-to-file= | Keeps the word as right in this file only, in a =LocalWords:= line at the end of it, written as a comment. A list in a comment such as =/* LocalWords: ... */= gets the word before the comment ends. |
 | none  | ~M-x spellcheck-languages~   | =spellcheck-languages=        | Sets the languages this buffer is checked in, such as =en_NZ sv_SE=. |
+
+While the speller works, ~C-g~ stops the search for a wrong word, and the echo
+area says that not all the words were checked.
 
 ~z n~, ~z p~, ~z =~, ~z g~ and ~z f~ work in NORMAL state. In the other states
 they are ~C-z z n~, ~C-z z p~, ~C-z z =~, ~C-z z g~ and ~C-z z f~.
@@ -495,12 +500,13 @@ they say so and change nothing.
 ** Recording keys
 
 When you want the same few keys on line after line, record them once and play
-them back. ~C-x (~ starts recording, ~C-x )~ stops, and ~C-x e~ plays the keys
-as if you had pressed them again. What you type in answer to a question is
-recorded too, so a search for a word searches for the same word each time. The
-mouse is not recorded, and a passphrase is never recorded. A play stops where a
-passphrase was typed and leaves that question to you. While you record, the mode
-line shows =Rec=.
+them back. Other editors call such a recording a macro, or a keyboard macro.
+~C-x (~ starts recording, ~C-x )~ stops, and ~C-x e~ plays the keys as if you
+had pressed them again. What you type in answer to a question is recorded too,
+so a search for a word searches for the same word each time. The mouse is not
+recorded, and a passphrase is never recorded. A play stops where a passphrase
+was typed and leaves that question to you. While you record, the mode line shows
+=Rec=.
 
 A number before ~C-x e~ plays that many times, and 0 plays until a play fails. A
 play fails when a command in it fails, a search finds nothing or a move cannot
@@ -511,6 +517,11 @@ press another key. Each play is one step for undo. A long run shows its progress
 in the mode line as =Played 120/300=, and ~C-g~ stops it between two plays.
 ~C-g~ while recording gives the recording up, and the keys recorded before it
 are kept. In INSERT state the first ~C-g~ only leaves INSERT state.
+
+Tuatara keeps one recording at a time, and a new one takes its place. To keep
+more than one, give each a name with ~M-x name-recorded-keys~ before you record
+the next. A register (chapter 4) cannot hold recorded keys: it keeps text, a
+block of columns, a place or a number.
 
 #+begin_try Try it, with a numbered list of birds
 1. Press ~C-x C-f~, type =~/birds.txt=, ~RET~. Press ~i~, type =kea=, ~RET~,
@@ -535,7 +546,7 @@ are kept. In INSERT state the first ~C-g~ only leaves INSERT state.
 | none  | ~C-x )~                               | =stop-recording-keys=             | Ends the recording. The keys are kept for ~C-x e~. |
 | none  | ~C-x e~                               | =play-recorded-keys=              | Plays the recorded keys. A number plays them that many times. |
 | none  | ~M-x insert-keys-counter~             | =insert-keys-counter=             | Types a number and adds 1 to it, so recorded keys number the lines as they go. A number first adds that number. |
-| none  | ~M-x set-keys-counter~                | =set-keys-counter=                | Sets the number typed next.       |
+| none  | ~M-x set-keys-counter~                | =set-keys-counter=                | Sets the number typed next, which may be below 0 (=-5=). |
 | none  | ~M-x set-keys-counter-format~         | =set-keys-counter-format=         | Sets how the counter is written: =%d= for the number, =%03d= for three digits with zeros, =%3d= with spaces before, =%-3d= with spaces after, and =Item %d.= for =Item 7.= |
 | none  | ~M-x name-recorded-keys~              | =name-recorded-keys=              | Gives the recorded keys a name, which then plays them as =M-x NAME=. The name lasts while Tuatara runs. |
 | none  | ~M-x insert-recorded-keys-definition~ | =insert-recorded-keys-definition= | Types the init file lines that make the keys a command again and bind it to a key. You put them in the init file yourself. |

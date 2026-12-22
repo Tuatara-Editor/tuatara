@@ -237,8 +237,8 @@ file, or killed, its copies deleted before this one was written."
                      (tuatara.buffer:buffer-local buffer 'auto-save-failed) nil)
                (refill-open-list "*Auto-saves*" 'auto-saves-mode))
         (:failed (unless (tuatara.buffer:buffer-local buffer 'auto-save-failed)
-                   (message "Auto-saving ~a failed: ~a" (tuatara.buffer:buffer-name buffer)
-                            (tuatara.runtime:job-ending-words job)))
+                   (message "~a could not be auto-saved: ~a" (tuatara.buffer:buffer-name buffer)
+                            (or (tuatara.runtime:job-error job) "it ended unexpectedly")))
                  ;; when, in internal time units: tried again once the longest wait is over
                  (setf (tuatara.buffer:buffer-local buffer 'auto-save-failed) (get-internal-real-time))))
       (unless (tuatara.buffer:buffer-modified-p buffer) (delete-auto-save buffer)))))
@@ -300,7 +300,9 @@ otherwise."
 (define-command recover-file (:cursors :once)
   "Take into the current buffer the changes auto-saved for its file (*AUTO-SAVE*)
 after asking, as one edit: \\[undo] takes it back, a save writes it to the file.
-For a buffer whose file has no auto-saved copy newer than it, says so."
+A copy larger than *AUTO-SAVE-SIZE-LIMIT*, made while it was higher, is
+recovered too, the question saying its size. For a buffer whose file has no
+auto-saved copy newer than it, says so."
   (let ((buffer (current-buffer)))
     (cond ((null (tuatara.buffer:buffer-file buffer)) (message "~a visits no file" (tuatara.buffer:buffer-name buffer)))
           ((tuatara.io:safe-visit-p buffer) (message "~a is opened safely: nothing is recovered into it"
@@ -308,24 +310,27 @@ For a buffer whose file has no auto-saved copy newer than it, says so."
           ((buffer-read-only-p buffer) (message "~a is read-only: \\[read-only-mode] first"
                                                 (tuatara.buffer:buffer-name buffer)))
           (t (multiple-value-bind (copy time) (auto-save-newer-p buffer)
-               (cond ((null copy) (message "~a has no auto-saved changes newer than its file"
-                                           (tuatara.buffer:buffer-name buffer)))
-                     ((y-or-n-p* (format nil
-                                         "Recover ~a from its changes auto-saved ~a?"
-                                         (tuatara.buffer:buffer-name buffer)
-                                         (short-time-words time)))
-                      (recover-in-background buffer copy))
-                     (t (message "Nothing recovered"))))))))
+               (let ((size (and copy (tuatara.io:path-size copy))))
+                 (cond ((null copy) (message "~a has no auto-saved changes newer than its file"
+                                             (tuatara.buffer:buffer-name buffer)))
+                       ((y-or-n-p* (format nil "Recover ~a from its changes auto-saved ~a~@[ (~a, over ~a)~]?"
+                                           (tuatara.buffer:buffer-name buffer) (short-time-words time)
+                                           (and (> size *auto-save-size-limit*) (octets-words size))
+                                           (octets-words *auto-save-size-limit*)))
+                        (recover-in-background buffer copy (max size *auto-save-size-limit*)))
+                       (t (message "Nothing recovered")))))))))
 
-(defun recover-in-background (buffer copy)
-  "Read COPY, BUFFER's auto-saved changes, on a thread of its own, then put it
-in BUFFER as one edit on the editor's thread: unless BUFFER was killed or
-changed meanwhile, which is said."
+(defun recover-in-background (buffer copy limit)
+  "Read COPY, BUFFER's auto-saved changes, on a thread of its own, no more than
+LIMIT octets, then put it in BUFFER as one edit on the editor's thread: unless
+BUFFER was killed or changed meanwhile, or COPY grew past LIMIT, which is
+said."
   (let ((before (tuatara.buffer:buffer-text buffer)))
     (message "Reading ~a's auto-saved changes..." (tuatara.buffer:buffer-name buffer))
     (tuatara.runtime:make-guarded-thread
      (lambda ()
-       (let ((octets (handler-case (tuatara.io:file-octets copy :limit *auto-save-size-limit*)
+       (let ((octets (handler-case
+                         (tuatara.io:file-octets copy :limit limit)
                        (error (e) (princ-to-string e)))))
          (defer-action
           (lambda ()
@@ -458,10 +463,10 @@ point as AUTO-SAVES-SHOW says."
 (define-command auto-saves-manager (:cursors :once)
   "List the auto-saved copies of changes not saved (*AUTO-SAVE-DIRECTORY*), the
 newest first, those newer than their file in a section before the rest: after a
-crash or a quit without saving, what can be taken back.
-There \\<auto-saves-mode>\\[list-visit] opens the file on the line and offers to take its
-changes in (\\[recover-file]), \\[list-delete-marked] deletes the marked copies or the one on
-the line."
+crash or a quit without saving, what can be taken back. There
+\\<auto-saves-mode>\\[list-visit] opens the file on the line and offers to take
+its changes in (\\[recover-file]), \\[list-delete-marked] deletes the marked
+copies or the one on the line."
   (let ((buffer (buffer-in-mode "*Auto-saves*" 'auto-saves-mode)))
     (show-buffer buffer)
     (auto-saves-show buffer)))
@@ -479,9 +484,9 @@ text as it is, nothing in it run."
 
 (defmethod visit-entry ((mode auto-saves-mode) list copy other)
   "Open the file of COPY and offer to take its changes in (\\[recover-file]); a
-file no longer there is opened as a new one."
-  (declare (ignore list other))
-  (visit-path (getf copy :file))
+file no longer there is opened as a new one. With OTHER in another window."
+  (declare (ignore list))
+  (visit-path (getf copy :file) :show (lambda (b) (if other (pop-to-buffer b :other t) (show-buffer b))))
   (if (auto-save-newer-p (current-buffer))
       (recover-file)
       (message "The copy is older than ~a: nothing to take in" (abbreviated-path (getf copy :file)))))

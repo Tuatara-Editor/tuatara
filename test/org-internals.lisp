@@ -1260,10 +1260,22 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
           (coerce (nth-value 1 (cl-ppcre:scan-to-strings tuatara.defaults::*org-boxes-ticked-scanner* note)) 'list)
           "~a" note))))
 
-(define-test (org-internals priority-cookie-takes-letters-only)
-  (is string= "A" (tuatara.defaults::org-heading-priority-letter "Task [#A] now"))
-  (is string= "B" (tuatara.defaults::org-heading-priority-letter "Task [#1] now"))
-  (is = 0 (tuatara.defaults::org-heading-priority "Task [#C]")))
+;; a priority is the cookie after the keyword, a letter, as the parser reads it: one among the words of a title is
+;; words; a checkbox's is at the start of its words
+(define-test (org-internals priority-cookie-where-it-stands)
+  (let ((entries (tuatara:org-agenda-file-entries
+                  "/x/priorities.org"
+                  (format nil "* TODO [#A] Call~%* TODO Reply about the [#A] ticket~%* [#1] Odd~%* [#C] Last~%~
+                               - [ ] [#A] Box~%- [ ] Box of [#C] items~%"))))
+    (is equal '(("A" 2000) ("B" 1000) ("B" 1000) ("C" 0) ("A" 2000) ("B" 1000))
+        (mapcar (lambda (entry)
+                  (list (tuatara.defaults::agenda-entry-property-value entry "PRIORITY")
+                        (tuatara.defaults::agenda-entry-priority entry)))
+                entries)))
+  (is equal '("TODO" nil nil " Reply about the [#A] ticket")
+      (multiple-value-list (tuatara.defaults::org-agenda-text-parts "TODO Reply about the [#A] ticket" "TODO")))
+  (is equal '("TODO" " " "[#A]" " Call")
+      (multiple-value-list (tuatara.defaults::org-agenda-text-parts "TODO [#A] Call" "TODO"))))
 
 (define-test (org-internals block-closed-by-its-own-end)
   ;; inside a source block a #+begin_quote line is code, and only #+end_src ends it; the lines of a buffer and

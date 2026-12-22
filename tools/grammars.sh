@@ -41,23 +41,18 @@ if [ "${1:-}" = --record ]; then
   shift
   if [ $# -eq 0 ]; then
     echo "Usage: tools/grammars.sh --record NAME... (or --all): name the grammars whose change you have read." >&2
-    exit 1
+    exit 2
   elif [ "$1" = --all ] && [ $# -eq 1 ]; then
     record="all"
   else
-    for name in "$@"; do
-      if ! grammar_listed "$name"; then
-        echo "tools/grammars.sh: no grammar called $name in syntax/grammars.tsv: nothing recorded." >&2
-        exit 1
-      fi
-    done
+    grammars_listed_or_stop tools/grammars.sh "$@"
     record="all $*"
   fi
 fi
 # what the build is made from: a file of them missing stops the script, saying which
 shopt -s nullglob
 inputs=("$root/syntax/grammars.tsv" "$root/syntax/grammar-inputs.sha256" "$root/syntax/syntax.c"
-        "$root/syntax/helper.c" "$root/syntax/safe-ctype.h" "$root/syntax/counted-memory.h"
+        "$root/syntax/helper.c" "$root/syntax/syntax.h" "$root/syntax/safe-ctype.h" "$root/syntax/counted-memory.h"
         "$root"/syntax/patches/*.patch "$root"/syntax/licenses/*.txt "$root/tools/grammars.sh"
         "$root/tools/grammars-inside.sh" "$root/tools/grammar-build.sh" "$root/tools/fetch.sh"
         "$root/tools/licence-names.sh")

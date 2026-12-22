@@ -141,10 +141,15 @@ class Screen:
             self.column = min(self.columns - 1, (self.column // 8 + 1) * 8)
 
     def _put(self, char):
-        """Draw CHAR at the cursor and move on, wrapping at the right edge as xterm does."""
-        width = 2 if unicodedata.east_asian_width(char) in "WF" else 1
-        if unicodedata.combining(char):
+        """Draw CHAR at the cursor and move on, wrapping at the right edge as xterm does.
+
+        A character that takes no cell (a combining mark, a variation selector,
+        a zero-width joiner) joins the one drawn before it.
+        """
+        if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+            self._join(char)
             return
+        width = 2 if unicodedata.east_asian_width(char) in "WF" else 1
         if self.wrap_pending or self.column + width > self.columns:
             self.column = 0
             self._index()
@@ -158,6 +163,19 @@ class Screen:
             self.wrap_pending = True
         else:
             self.column += width
+
+    def _join(self, char):
+        """Add CHAR to the character before the cursor, in its cell; nothing at the start of a row."""
+        column = self.column if self.wrap_pending else self.column - 1
+        row = self.grid[self.row]
+        if column > 0 and (row[column][0] if self.colours else row[column]) == "":
+            column -= 1
+        if column < 0:
+            return
+        if self.colours:
+            row[column] = (row[column][0] + char, row[column][1])
+        else:
+            row[column] += char
 
     def _index(self):
         """Move the cursor down one row, scrolling the margins' rows up at the bottom margin."""

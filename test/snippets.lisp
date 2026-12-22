@@ -131,16 +131,16 @@
     (is string= (format nil "line1~%line2") (session-text (nth-value 1 (run-keys "c r TAB" :text ""))))
     ;; the snippets read are kept, and read again once their files change; the directory is
     ;; looked at no more than once a second, so a TAB costs no listing of it
-    (let* ((place (tuatara.io:native (tuatara.defaults::own-subdirectory (first tuatara-user:*snippet-directories*)
-                                                                         "fundamental-mode")))
-           (kept (third (gethash place tuatara.defaults::*snippets-read-by-directory*))))
+    (let* ((key (cons (first tuatara-user:*snippet-directories*) "fundamental-mode"))
+           (place (tuatara.io:native (tuatara.defaults::own-subdirectory (car key) (cdr key))))
+           (kept (third (gethash key tuatara.defaults::*snippets-read-by-directory*))))
       (true kept)
       (is eq (first kept) (first (tuatara.defaults::user-snippets-of "fundamental-mode")))
       (alexandria:write-string-into-file (format nil "# key: zp~%# --~%changed and longer")
                                          (concatenate 'string place "zero")
                                          :if-exists :supersede)
       (is eq (first kept) (first (tuatara.defaults::user-snippets-of "fundamental-mode")))
-      (decf (first (gethash place tuatara.defaults::*snippets-read-by-directory*)) internal-time-units-per-second)
+      (decf (first (gethash key tuatara.defaults::*snippets-read-by-directory*)) internal-time-units-per-second)
       (is string= "changed and longer" (session-text (nth-value 1 (run-keys "z p TAB" :text ""))))))
   ;; a choice never closed is text
   (is equal '("x ${1|a,b") (tuatara.defaults::parse-snippet-body "x ${1|a,b"))

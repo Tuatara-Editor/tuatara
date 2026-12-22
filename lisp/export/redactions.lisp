@@ -40,7 +40,7 @@ paragraph. Complexity: O(length of TEXT)."
          (map-org-hiding-calls (lambda (start end written from to)
                                  (let ((name (org-hiding-kind written)))
                                    (when (member name hidden :test #'string=)
-                                     (push (list start end (subseq text from to) name) found))))
+                                     (push (list start end (org-macro-commas (subseq text from to)) name) found))))
                                text)))
       (:latex
        (let ((names (format nil "~{~a~^|~}" (mapcar #'cl-ppcre:quote-meta-chars *latex-redaction-commands*)))
@@ -49,7 +49,7 @@ paragraph. Complexity: O(length of TEXT)."
          (when (plusp (length names))
            ;; an argument may hold groups of its own (\R{John \textbf{Otago}}): it reaches its closing brace,
            ;; and the next call is looked for after it, so that a call inside another is part of that one
-           (let ((scanner (cl-ppcre:create-scanner (format nil "\\\\(~a)[ \\t]*\\n?[ \\t]*\\{" names))))
+           (let ((scanner (cl-ppcre:create-scanner (format nil "\\\\(~a)[ \\t]*(?:\\r?\\n)?[ \\t]*\\{" names))))
              (loop
                (multiple-value-bind (start open rs re) (cl-ppcre:scan scanner text :start at)
                  (unless start (return))
@@ -411,16 +411,31 @@ shows it in another window, \\[list-visit-other] the list staying selected;
 \\`q' closes."
   :lighter "Redactions" :interactive nil)
 
+(defparameter *redaction-line-around* 100
+  "How many characters of its line a place listed in *Redactions* is shown with
+before it, and after it: the rest of a longer line is left out, … in its place.")
+
+(defun redaction-line-around (text position length)
+  "The line of TEXT that LENGTH characters at POSITION are in, blanks at its
+ends left out, cut to *REDACTION-LINE-AROUND* characters before them and after
+them. Complexity: O(LENGTH), however long the line."
+  (let* ((from (max 0 (- position *redaction-line-around*)))
+         (to (min (length text) (+ position length *redaction-line-around*)))
+         (newline (position #\Newline text :start from :end position :from-end t))
+         (end (position #\Newline text :start position :end to)))
+    (format nil "~:[~;…~]~a~:[~;…~]"
+            (and (null newline) (plusp from) (char/= #\Newline (char text (1- from))))
+            (string-trim '(#\Space #\Tab #\Return) (subseq text (if newline (1+ newline) from) (or end to)))
+            (and (null end) (< to (length text)) (char/= #\Newline (char text to))))))
+
 (defun show-redaction-findings (buffer text findings &optional (rope (tuatara.buffer:buffer-text buffer)))
   "List FINDINGS (REDACTION-FINDINGS) of BUFFER, whose text is TEXT, in
-*Redactions*: under the hidden text each gives away, each place with its line.
+*Redactions*: under the hidden text each gives away, each place with its line,
+as much as *REDACTION-LINE-AROUND* shows of a long one.
 ROPE is TEXT as a rope, BUFFER's text when TEXT was taken of it (its text as
 it is now unless given): the lines are numbered in it, and each place shows
 the same octet of BUFFER."
-  (flet ((line-text (position)
-           (subseq text (1+ (or (position #\Newline text :end position :from-end t) -1))
-                   (or (position #\Newline text :start position) (length text))))
-         (line-number (octet)
+  (flet ((line-number (octet)
            (if (eq rope (tuatara.buffer:buffer-text buffer))
                (tuatara.buffer:buffer-line-number buffer octet)
                (tuatara.text:byte->line rope octet))))
@@ -445,7 +460,8 @@ the same octet of BUFFER."
                                  (entry (list :place buffer octet)))
                             (funcall put (format nil "  ~a:~d  ~a" (tuatara.buffer:buffer-name buffer) line needle)
                                      nil entry)
-                            (funcall put (format nil "    | ~a" (string-trim '(#\Space #\Tab) (line-text position)))
+                            (funcall put (format nil "    | ~a"
+                                                 (redaction-line-around text position (length needle)))
                                      nil entry))))))))
       (let ((list (set-search-filtering (buffer-in-mode "*Redactions*" 'redactions-mode)
                                         :nouns "places" :heading (lambda (entry) (eq (first entry) :hidden)))))
@@ -501,8 +517,11 @@ not end well."
            (message "~a" (tuatara.runtime:job-ending-words job)))
           ((not (live-buffer-p buffer)))
           ((null spans)
-           (message "Nothing in ~a is hidden (redact unless redact:nil, protect with protect:t)"
-                    (tuatara.buffer:buffer-name buffer)))
+           (message "Nothing in ~a is hidden (~a)" (tuatara.buffer:buffer-name buffer)
+                    (cond ((eq (redactions-look-kind job) :org) "redact unless redact:nil, protect with protect:t")
+                          (*latex-redaction-commands*
+                           (format nil "looked for: ~{\\~a~^, ~}" *latex-redaction-commands*))
+                          (t "*latex-redaction-commands* names no command"))))
           ((null findings)
            (message "None of the ~d text~:p hidden in ~a shows anywhere else in it" (length spans)
                     (tuatara.buffer:buffer-name buffer)))
@@ -614,11 +633,14 @@ lines declare, with what it stands for."
                   collect (make-candidate name :annotation (format nil "declared: ~a" body))))))
 
 (defun macro-argument-text (text name)
-  "TEXT written as the one argument of a call of the macro NAME: for a macro
-declared with #+macro:, each comma not after a backslash written \\, so that
-the text is not split at it; for R and P, which take their whole text, as it
-is."
-  (if (org-hiding-kind name) text (cl-ppcre:regex-replace-all "(?<!\\\\)," text "\\\\,")))
+  "TEXT written as the one argument of a call of the macro NAME, so that the
+call stands for TEXT as it is (ORG-MACRO-COMMAS): for a macro declared with
+#+macro:, each comma written \\, so that the text is not split at it; for R
+and P, which take their whole text, only a \\, of TEXT, given one backslash
+more."
+  (if (org-hiding-kind name)
+      (cl-ppcre:regex-replace-all "\\\\," text "\\\\\\\\,")
+      (cl-ppcre:regex-replace-all "," text "\\\\,")))
 
 (defvar *org-last-macro* "R"
   "The macro \\[org-macro-wrap] wrapped text in last, offered first the next time.")
@@ -648,7 +670,8 @@ the call away. While reading, a call shows as its text, in the face
                                          (org-macro-choices buffer)
                                          :require-match t :keep-order t)))
             (tuatara.buffer:buffer-replace buffer start end
-                                           (format nil "{{{~a(~a)}}}" chosen (macro-argument-text inside chosen)))
+                                           (format nil "{{{~a(~a)}}}" chosen
+                                                   (macro-argument-text (org-macro-commas inside) chosen)))
             (drop-selection)
             (setf (tuatara.buffer:buffer-point buffer) start
                   *org-last-macro* chosen)
@@ -679,7 +702,7 @@ again. \\[org-macro-wrap] wraps text again."
     (if (null call)
         (message "Point is in no macro call with text to leave")
         (destructuring-bind (start end name inside) call
-          (let ((text (cl-ppcre:regex-replace-all "\\\\," inside ",")))
+          (let ((text (org-macro-commas inside)))
             (tuatara.buffer:buffer-replace buffer start end text)
             (drop-selection)
             (setf (tuatara.buffer:buffer-point buffer) start)

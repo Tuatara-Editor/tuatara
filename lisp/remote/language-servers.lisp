@@ -293,9 +293,11 @@ being taken away.")
              (:taking-away "Taking away"))
     :description (format nil "~:[Taking away~;Bringing~] ~a on ~a" (server-program-job-path job)
                          (server-program-job-program job) (server-program-job-host job))
-    :verb "bring it"
-    :left-words (format nil "~a stays listed there, what was copied can be taken away"
-                        (server-program-job-program job)))
+    :verb (if (server-program-job-path job) "bring it" "take it away")
+    :left-words (if (server-program-job-path job)
+                    (format nil "~a stays listed there, what was copied can be taken away"
+                            (server-program-job-program job))
+                    (format nil "~a may still be there" (server-program-job-program job))))
 
 (defmethod tuatara.runtime:job-percent ((job server-program-job))
   "How much of the program has been sent."
@@ -320,7 +322,7 @@ not brought is not ours."
         (refuse "~a is not a plain file on ~a: it is left alone" name host))
       (multiple-value-bind (sum why) (server-sum host path)
         (unless sum (refuse "~a on ~a could not be checked, so it is left alone: ~a" name host why))
-        (unless (member sum (remove name entries :key #'first :test-not #'string=) :key #'second :test #'string=)
+        (unless (find-if (lambda (entry) (and (string= (first entry) name) (string= (second entry) sum))) entries)
           (refuse "~a on ~a is not what this command put there: it is left alone" name host))
         sum))))
 

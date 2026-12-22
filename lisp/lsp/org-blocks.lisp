@@ -511,6 +511,6 @@ followed for those written to one (OPEN-FILES-CHANGED)."
   (pushnew 'open-files-changed tuatara.buffer:*find-file-functions*)
   (pushnew 'open-files-changed tuatara.buffer:*kill-buffer-functions*)
   (pushnew 'open-files-changed *after-save-functions*)
-  (pushnew 'open-files-changed *file-renamed-functions*)
+  (pushnew 'open-files-changed *files-renamed-functions*)
   (setf tuatara.buffer:*find-file-functions*
         (append (remove 'org-blocks-visit tuatara.buffer:*find-file-functions*) (list 'org-blocks-visit))))

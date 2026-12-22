@@ -542,3 +542,14 @@ the entry's last use 1000 seconds before now. Its copy on disk gone after."
         (tuatara.defaults::stop-using-cache-directory directory b)
         (tuatara.buffer:kill-buffer a)
         (tuatara.buffer:kill-buffer b)))))
+
+(define-test (cache every-directory-titled)
+  ;; each directory of the cache the source makes is called in words in the list of the cache, not by its name
+  (let ((made '()))
+    (dolist (file (directory (merge-pathnames "lisp/**/*.lisp" (asdf:system-source-directory :tuatara))))
+      (cl-ppcre:do-register-groups (name)
+          ("\\(private-cache-directory (?:\\(format nil )?\"([a-z-]+/)" (alexandria:read-file-into-string file))
+        (pushnew name made :test #'string=)))
+    (true (> (length made) 5))
+    (dolist (name made)
+      (isnt string= (string-right-trim "/" name) (tuatara.defaults::cache-group-title name)))))

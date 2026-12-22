@@ -1226,6 +1226,13 @@ the stack, whatever this machine does."
         (mapcar (lambda (element) (subseq xml (car element) (cdr element))) (tuatara.text:xml-elements xml "w:p")))
     (is equal '("w:p" "w:p") (mapcar #'first (tuatara.text:xml-top-elements xml 8 (- (length xml) 9))))))
 
+(define-test (core-edges xml-short-comment-agreed)
+  ;; "<!-->" ends no comment for any of the readers: the element inside is in the comment for each
+  (let ((xml "<r><!--><a/>--><b/></r>"))
+    (is equal '("#document" nil ("r" nil ("b" nil))) (tuatara.text:xml-parse xml))
+    (is equal '() (tuatara.text:xml-elements xml "a"))
+    (is equal '("b") (mapcar #'first (tuatara.text:xml-top-elements xml 3 (- (length xml) 4))))))
+
 (define-test (core-edges backup-of-a-long-name)
   ;; a file whose name is near the longest a name may be has a backup beside it all the same
   (with-test-directory (dir)

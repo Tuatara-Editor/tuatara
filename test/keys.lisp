@@ -73,6 +73,22 @@ the editor TUATARA.COMMAND:*EDITOR* is bound to."
       (tuatara.command:echo "Visit with \\[find-file], ~a" "then")
       (is string= said (tuatara.command:editor-message editor)))))
 
+(define-test (keys-in-text echo-row-ends-in-ellipsis)
+  ;; a message wider than the row ends in an ellipsis in its last column and
+  ;; *Messages* keeps it whole; one that fits exactly is left as it is
+  (with-editor-session (editor "" :width 40 :height 8)
+    (let* ((long "not done: evil.tar: tar failed: the reason follows here")
+           (echo (lambda () (first (car (last (tuatara.command:panel-rows editor)))))))
+      (tuatara.command:message "~a" long)
+      (is = 40 (tuatara.command::panel-columns (funcall echo)))
+      (is string= (concatenate 'string (subseq long 0 39) "…") (funcall echo))
+      (true (search long (tuatara.buffer:buffer-string (tuatara.command:messages-buffer))))
+      (tuatara.command:message "~a" (make-string 40 :initial-element #\x))
+      (is string= (make-string 40 :initial-element #\x) (funcall echo))
+      ;; wide characters count two columns
+      (tuatara.command:message "~a" (make-string 21 :initial-element (code-char #x4E2D)))
+      (is string= (concatenate 'string (make-string 19 :initial-element (code-char #x4E2D)) "…") (funcall echo)))))
+
 (define-test (keys-in-text coloured-where-shown)
   ;; a message's keys, in the echo area
   (with-editor-session (editor "" :width 80 :height 8)

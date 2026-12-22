@@ -340,12 +340,12 @@ where it shows none."
 (defun rimu-preview-decode (job fd path size limit pixels here list)
   "On JOB's thread, read the start of the file open on FD, at PATH, SIZE
 octets, at most LIMIT of them, into JOB, shown from the rimu list LIST, with
-what it tells of the file's kind;
-then what the preview shows of it: an Office document's or a PDF's text and
-page, an image's picture PIXELS (RIMU-PREVIEW-PIXELS) at most, or the text a
-package gives for it (*PREVIEW-TEXT-FUNCTIONS*). Unless HERE, the file may be
-read in the editor (READ-HERE-P), it is read only by programs shut in by the
-sandbox: an Office document's page alone, and no package's text."
+what it tells of the file's kind; then what the preview shows of it: an
+Office document's or a PDF's text and page, an image's picture PIXELS
+\(RIMU-PREVIEW-PIXELS) at most, or the text a package gives for it
+\(*PREVIEW-TEXT-FUNCTIONS*). Unless HERE, the file may be read in the editor
+\(READ-HERE-P), it is read only by programs shut in by the sandbox: an Office
+document's page alone, and no package's text."
   (let* ((cancel (rimu-preview-job-cancel job))
          (octets (tuatara.io:read-fd-start fd path size limit))
          (kind (multiple-value-list (octets-kind-of-file fd octets)))
@@ -388,7 +388,7 @@ is shown from its start alone."
 (defun rimu-preview-read (job source editor list)
   "Start reading on a thread of its own the file JOB is for, as SOURCE keeps
 it (RIMU-SOURCE, NIL for the disk), for the preview in EDITOR of an entry of
-LIST, the rimu list \(RIMU-PREVIEW-DECODE), read in the editor only where
+LIST, the rimu list (RIMU-PREVIEW-DECODE), read in the editor only where
 READ-HERE-P allows it for LIST; however it ends, JOB is done and EDITOR woken.
 Returns JOB."
   (let* ((entry (rimu-preview-job-entry job))
@@ -451,12 +451,13 @@ the rest at once."
 is, when its first octets tell (KIND, as (WORDS KEYWORD) from
 TUATARA.IO:OCTETS-KIND), over the hex dump too, followed by NOTES, each (TEXT
 . FACE), such as a PDF's pages; and, in the :warning face, the extension its
-name has when that is not one of the kind's."
+name has when that is not one of the kind's, its control and invisible
+characters written out (ESCAPE-CONTROLS)."
   (destructuring-bind (&optional words keyword) kind
     (when words
       (let* ((dot (position #\. name :from-end t))
              (named (and (tuatara.io:kind-name-disagrees-p keyword name)
-                         (format nil "(named ~a)" (subseq name dot))))
+                         (format nil "(named ~a)" (escape-controls (subseq name dot)))))
              (spans '())
              (text (with-output-to-string (out)
                      (format out " ~a" words)
@@ -703,8 +704,8 @@ file on another machine is opened with \\`RET' instead."
                               (not (rimu-list-p (rimu-preview-buffer state)))
                               window (member window (editor-windows))
                               (list (tuatara.display:window-point window) (tuatara.display:window-start window)))))
-           (setf (rimu-preview-job state) nil
-                 (rimu-preview-wanted state) (cons entry directory)
+           (rimu-preview-drop-job state)
+           (setf (rimu-preview-wanted state) (cons entry directory)
                  (rimu-preview-shown state) entry)
            (if (rimu-directory-p entry)
                (let ((shown (rimu-preview-buffer state)))

@@ -81,7 +81,7 @@ TUATARA.IO:PATH-CLASS-FROM-MOUNTS takes them: each (PLACE . CLASS), CLASS
 :PSEUDO, :REMOTE or :LOCAL by the type of its file system. Read anew at each
 call, nothing kept, so that it may be called from any thread."
   (loop for (nil nil place type) in (ignoring-errors-reported ("reading the drives mounted") (mounts-shown))
-        collect (cons (if (string= place "/") place (string-right-trim "/" place))
+        collect (cons (tuatara.io:without-end-slash place)
                       (if type (tuatara.io:mount-type-class type) :local))))
 
 (defun path-mount-class (path)

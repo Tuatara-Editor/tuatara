@@ -118,11 +118,13 @@ program's words.")
 
 (defun copy-file-name (kind n path)
   "The name the copy of the file at PATH goes by: KIND, a word of letters,
-and N, with PATH's ending when it is a short one of letters and digits
+and N, with PATH's ending when it is a short one of the letters A to Z and digits
 \(master-1.jpg), so that nothing else of PATH reaches the program."
   (let ((ending (tuatara.io:native-file-type path)))
     (format nil "~a-~d~@[.~(~a~)~]" kind n
-            (and ending (<= 1 (length ending) 5) (every #'alphanumericp ending) ending))))
+            (and ending (<= 1 (length ending) 5)
+                 (every (lambda (c) (and (char< c (code-char 128)) (digit-char-p c 36))) ending)
+                 ending))))
 
 (defun copies-original-names (text names)
   "TEXT with each copy's name in it, as the program run on the copies saw it,
@@ -151,22 +153,21 @@ AppImage may print a line of its own before; NIL when there is none."
 (defun run-on-copies (program groups arguments &rest keys &key cancel (memory tuatara-user:*sandbox-memory*) directories
                       &allow-other-keys)
   "Run PROGRAM, a full path (USER-PROGRAM-PATH), shut in on private copies of
-files, as SANDBOX-RUN runs a program (KEYS are its own), and delete the
-copies once it is done. GROUPS are the files, each (KIND . PATHS): each is
-copied into a new directory of its own in sandbox-copies/ in the cache
+files, as SANDBOX-RUN runs a program (KEYS are its own), and delete the copies
+once it is done. GROUPS are the files, each (KIND . PATHS): each is copied into
+a new directory of its own in sandbox-copies/ in the cache
 \(NEW-PRIVATE-DIRECTORY), named by KIND and its place in PATHS from 1
-\(COPY-FILE-NAME). One of PATHS may be (PATH . NAME), for the copy here of a
-file on another machine: PATH is read, and NAME stands for it in the table
-returned and in what is said. The program sees them in *COPIES-PLACE*, read only.
+\(COPY-FILE-NAME). One of PATHS may be (PATH . NAME), for the copy here of a file
+on another machine: PATH is read, and NAME stands for it in the table returned
+and in what is said. The program sees them in *COPIES-PLACE*, read only.
 ARGUMENTS is a function given one argument for each group, the list of its
 copies' names as the program sees them, returning the program's arguments.
-PROGRAM is made ready as SHUT-IN-PROGRAM makes it, an AppImage unpacked first; DIRECTORIES
-are shown to it besides. The memory all the sandbox's programs may take
-together (*SANDBOX-TOTAL-MEMORY*) is raised to MEMORY for the run. Returns
-four values: what it printed, how it went and what it said, as SANDBOX-RUN
-gives them, and a table of each copy's name as the program sees it to its
-file's path (COPIES-ORIGINAL-NAMES). Call it from a job's thread, CANCEL
-being the job's."
+PROGRAM is made ready as SHUT-IN-PROGRAM makes it, an AppImage unpacked first;
+DIRECTORIES are shown to it besides. The memory all the sandbox's programs may
+take together (*SANDBOX-TOTAL-MEMORY*) is raised to MEMORY for the run. Returns
+four values: what it printed, how it went and what it said, as SANDBOX-RUN gives
+them, and a table of each copy's name as the program sees it to its file's path
+\(COPIES-ORIGINAL-NAMES). Call it from a job's thread, CANCEL being the job's."
   (multiple-value-bind (run shown) (shut-in-program program cancel)
     (tuatara.runtime:job-check-stop)
     (let ((directory (new-private-directory (private-cache-directory "sandbox-copies/")))

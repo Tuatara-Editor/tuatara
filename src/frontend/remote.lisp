@@ -199,6 +199,15 @@ octets it had when that was more than +MOST-TEXT+, nothing of it kept."
           ((<= octets +most-text+) (values nil (apply #'concatenate 'string (reverse pieces))))
           (t (values nil octets)))))
 
+(defun gather-names (gathered names)
+  "Add NAMES, the next of the names of files dropped, to GATHERED, (COUNT .
+NAMES) of those come so far, the last first, or NIL: the new GATHERED. All
+are counted, the first +MOST-DROPPED+ kept."
+  (destructuring-bind (count . kept) (or gathered '(0))
+    (dolist (name names (cons count kept))
+      (when (< count +most-dropped+) (push name kept))
+      (incf count))))
+
 (defconstant +most-waiting-events+ 1024
   "The most events of one client waiting for the editor to take them: past
 it, what the client sends is not read until the editor has taken some.")
@@ -228,6 +237,9 @@ it, what the client sends is not read until the editor has taken some.")
              :documentation "The calls of the frame being painted, in order.")
    (kept-calls :initform (make-array 64 :element-type 'fixnum :adjustable t :fill-pointer 0) :reader remote-kept-calls
                :documentation "Where PAINTING has each row painted as the frame before painted it.")
+   (kept-extra :initform 0 :type fixnum :accessor remote-kept-extra
+               :documentation "How many octets longer the frame being painted is when its rows painted as the
+frame before painted them are written out in full (a frame sent whole).")
    (kept :initform (make-array +most-rows+ :initial-element nil) :reader remote-kept
          :documentation "Each row's painting as last sent, as octets, by row.")
    (kept-lengths :initform (make-array +most-rows+ :element-type 'fixnum :initial-element 0)
@@ -263,6 +275,8 @@ it, what the client sends is not read until the editor has taken some.")
            :documentation "When the client last gave no answer in time, an internal real time, or NIL.")
    (pasted :initform '() :accessor remote-pasted
            :documentation "The pieces of a paste come so far, as GATHER-TEXT keeps them, by the reading thread alone.")
+   (dropped :initform '() :accessor remote-dropped
+            :documentation "The files dropped named so far, as GATHER-NAMES keeps them, by the reading thread alone.")
    (stopping :accessor remote-stopping
              :documentation "A function of no arguments, true once the frontend is being stopped.")
    (cut-said :initform nil :accessor remote-cut-said
@@ -449,22 +463,39 @@ sends what it should not, which ends the connection."
       (close-descriptors (shiftf (inbox-descriptors inbox) '()))
       (end-connection remote reason))))
 
+(defun gather-event (remote event &optional more)
+  "EVENT, as TAKE-EVENT read it from REMOTE's client, whole: NIL while MORE of
+it follows in the next message (a paste, files dropped), else the event to go
+to the editor, or NIL, and the event saying what of it was left out for being
+past the most taken, or NIL."
+  (let ((frame (remote-frame remote)))
+    (flet ((said (control &rest arguments) (make-event :said :frame frame :text (apply #'format nil control arguments))))
+      (cond ((stringp event)
+             (multiple-value-bind (gathered whole) (gather-text (remote-pasted remote) event more)
+               (setf (remote-pasted remote) gathered)
+               (cond (more nil)
+                     ((stringp whole) (make-event :paste :text whole :frame frame))
+                     (t (values nil (said "Paste of ~,1f MB left out: more than ~d MB"
+                                          (/ whole 1048576) (floor +most-text+ 1048576)))))))
+            ((eq (event-kind event) :drop)
+             (let ((gathered (gather-names (remote-dropped remote) (event-files event))))
+               (setf (remote-dropped remote) (and more gathered))
+               (unless more
+                 (values (make-event :drop :files (reverse (rest gathered)) :column (event-column event)
+                                           :row (event-row event) :frame frame)
+                         (and (> (first gathered) +most-dropped+)
+                              (said "~:d of the files dropped left out: more than ~:d at once"
+                                    (- (first gathered) +most-dropped+) +most-dropped+))))))
+            (t event)))))
+
 (defun take-from-client (remote kind inbox)
   "Act on the message of KIND REMOTE's client sent, being read from INBOX:
 an event goes to the editor, an answer to the question it names, what
 the screen is now to REMOTE-FACTS. NIL when the client is going."
   (ecase kind
     (:event
-     (multiple-value-bind (event more) (take-event inbox (remote-frame remote))
-       (when (stringp event)
-         ;; a paste comes in pieces, an event once whole; one past +MOST-TEXT+ is left out, and said
-         (multiple-value-bind (gathered whole) (gather-text (remote-pasted remote) event more)
-           (setf (remote-pasted remote) gathered
-                 event (cond (more nil)
-                             ((stringp whole) (make-event :paste :text whole :frame (remote-frame remote)))
-                             (t (make-event :said :frame (remote-frame remote)
-                                                  :text (format nil "Paste of ~,1f MB left out: more than ~d MB"
-                                                                (/ whole 1048576) (floor +most-text+ 1048576))))))))
+     (multiple-value-bind (event left-out)
+         (multiple-value-call #'gather-event remote (take-event inbox (remote-frame remote)))
        (when event
          (case (event-kind event)
            (:resize (let ((facts (copy-facts (remote-facts remote))))
@@ -474,6 +505,7 @@ the screen is now to REMOTE-FACTS. NIL when the client is going."
            (:close (setf event (make-event :detached :frame (remote-frame remote)))))
          (incf (remote-received remote))
          (push-event remote event))
+       (when left-out (push-event remote left-out))
        t))
     (:facts
      (let ((facts (take-facts inbox)) (before (remote-facts remote)))
@@ -885,6 +917,7 @@ rows kept from it are forgotten, and this frame sends every row in full."
     (fill (remote-kept-lengths f) 0))
   (empty-outbox (remote-painting f))
   (setf (fill-pointer (remote-kept-calls f)) 0
+        (remote-kept-extra f) 0
         (remote-frame-pictures f) '())
   (when (remote-far-pictures f)
     (sb-thread:with-mutex ((remote-lock f))
@@ -910,13 +943,14 @@ left out, with room kept for every row to say so.")
   "Paint ROW of the frame with STRING in FACE and SPANS, as FRONTEND-PUT-ROW
 says, kept as the client is to be sent it."
   (when (< -1 row +most-rows+)
-    (let* ((box (remote-painting f)) (start (outbox-fill box)))
+    (let* ((box (remote-painting f)) (start (outbox-fill box)) (most (- +most-frame+ (remote-kept-extra f))))
       (put-row-call box (remote-names f) row string face spans scales over parts)
-      ;; a frame larger than a client takes: the row's text alone, and past that a word in its place
-      (when (> (outbox-fill box) +most-frame+)
+      ;; a frame larger than a client takes, measured as if sent whole: the row's text alone, and past that
+      ;; a word in its place
+      (when (> (outbox-fill box) most)
         (setf (outbox-fill box) start)
         (put-row-call box (remote-names f) row string nil nil nil nil nil)
-        (when (> (outbox-fill box) +most-frame+)
+        (when (> (outbox-fill box) most)
           (setf (outbox-fill box) start)
           (put-row-call box (remote-names f) row *row-left-out* nil nil nil nil nil))
         (row-left-out f))
@@ -927,7 +961,8 @@ says, kept as the client is to be sent it."
             ;; painted as the frame before painted it: said so in three octets
             (progn (setf (outbox-fill box) start)
                    (vector-push-extend start (remote-kept-calls f))
-                   (put-kept-row-call box row))
+                   (put-kept-row-call box row)
+                   (incf (remote-kept-extra f) (- length (- (outbox-fill box) start))))
             (progn (unless (and kept (<= length (length kept)))
                      (setf kept (setf (svref (remote-kept f) row) (tuatara.text:make-octets (max 64 length)))))
                    (replace kept (outbox-octets box) :start2 start :end2 end)
@@ -1349,14 +1384,25 @@ NIL when they could not be sent."
 
 (defun put-facts-message (box frontend kind &optional (request (make-request)))
   "Put a message of KIND (:ATTACH, whole, with REQUEST, or :FACTS) in BOX
-saying what FRONTEND is."
-  (when (eq kind :attach)
-    (refuse-unsendable-request request))
-  (let ((at (begin-message box kind)))
-    (put-facts box frontend :whole (eq kind :attach))
-    (when (eq kind :attach)
-      (put-request box request))
-    (end-message box at)))
+saying what FRONTEND is. An attach longer than the editor takes goes without
+the variants of FRONTEND's fonts, then without its fonts; one whose files'
+names alone are too much is refused, in words."
+  (let ((start (outbox-fill box)))
+    (flet ((put-attach (whole)
+             (setf (outbox-fill box) start)
+             (let ((at (begin-message box :attach)))
+               (put-facts box frontend :whole whole)
+               (put-request box request)
+               (end-message box at)
+               (message-fits-p box at))))
+      (cond ((eq kind :attach)
+             (refuse-unsendable-request request)
+             (unless (some #'put-attach '(:all :families :no-fonts))
+               (setf (outbox-fill box) start)
+               (tuatara.runtime:refuse "The names of the files are too long to be opened all at once: open fewer")))
+            (t (let ((at (begin-message box kind)))
+                 (put-facts box frontend)
+                 (end-message box at)))))))
 
 (defun use-settings (settings &key before at-start)
   "Give each of SETTINGS, (NAME . VALUE) of *DISPLAY-SETTINGS* as the editor
@@ -1424,7 +1470,12 @@ what the editor says is closed here."
             (progn
               (unless (plusp (tuatara.io:poll-fd fd tuatara.io:+pollin+ (max 1 (ceiling (* 1000 seconds)))))
                 (return-from ask-editor-status :silent))
-              (read-hello inbox)
+              (handler-case (read-hello inbox)
+                (remote-refused (condition)
+                  ;; a hello cut short by the deadline: said, but not all of it, in time
+                  (if (and (tuatara.runtime:deadline-passed-p deadline) (null (remote-refused-other condition)))
+                      (return-from ask-editor-status :silent)
+                      (error condition))))
               (unless (eq (read-message inbox) :settings)
                 (error 'remote-refused :words "The editor said no settings."))
               (take-settings inbox)
@@ -1827,11 +1878,11 @@ asked): frames are complete, so only the last of a run is drawn."
 
 (defun paint-arrived (client)
   "Paint on CLIENT's frontend what its editor has sent since this was last
-done, and answer its questions, in the order they came. An editor on
-another machine puts nothing in the clipboard, unless it is shared with it
-and CLIENT's window has the keyboard, and then text with no control
-characters (SHOWN-WORDS), and is lent no
-terminal; the files sent it are named to it once there."
+done, and answer its questions, in the order they came. An editor on another
+machine puts nothing in the clipboard, unless it is shared with it and CLIENT's
+window has the keyboard, and then text with no control characters
+\(SHOWN-WORDS), and is lent no terminal; the files sent it are named to it once
+there."
   (let ((frontend (remote-client-frontend client))
         (far (remote-client-far client))
         (items (sb-thread:with-mutex ((remote-client-lock client))
@@ -1924,17 +1975,13 @@ be, nothing is named."
 
 (defun send-event (client event)
   "Send CLIENT's editor EVENT, read from CLIENT's frontend, when it is of a
-kind the editor takes; a paste in pieces. Files dropped are not named to an
+kind the editor takes. Files dropped are not named to an
 editor on another machine: they are sent there when it is let have them
 \(SEND-DROPPED). NIL when it could not be sent."
   (or (not (sendable-event-p event))
       (and (remote-client-far client) (eq (event-kind event) :drop) (send-dropped client event))
       (send-to-editor client
-                      (lambda (box)
-                        (if (eq (event-kind event) :paste)
-                            (loop for (piece . more) on (text-pieces (event-text event))
-                                  do (put-event box event :text piece :more more))
-                            (put-event box event))))))
+                      (lambda (box) (put-event box event)))))
 
 (defun send-facts (client)
   "Send CLIENT's editor what CLIENT's screen is when it has changed since it

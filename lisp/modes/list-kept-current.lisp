@@ -68,19 +68,22 @@ makes nothing.")
   "Tick function: make again each list kept current (KEEP-SHOWN-CURRENT) that a
 window of EDITOR shows and whose key has changed since it was filled; a list
 whose key is the same is left as it is, as is one a waiting question is about
-\(BUFFER-HELD-BY-QUESTION-P). Wants no tick of its own."
+\(BUFFER-HELD-BY-QUESTION-P). A list whose key cannot be had, or that cannot be
+made again, is said once and left as it is, the others kept current all the
+same. Wants no tick of its own."
   (let ((seen *shown-lists-seen*))
     (setf (fill-pointer seen) 0)
     (do-frames-windows (window editor)
       (let ((buffer (and window (tuatara.display:window-buffer window))))
         (when (and buffer (not (find buffer seen)) (not (buffer-held-by-question-p buffer)))
           (vector-push-extend buffer seen)
-          (let ((kind (shown-list-kind buffer)))
-            (when (and kind (not (equal (funcall (second kind) buffer)
-                                        (tuatara.buffer:buffer-local buffer 'list-key))))
-              (if (third kind)
-                  (funcall (third kind) buffer window)
-                  (refill-list buffer)))))))
+          (destructuring-bind (&optional mode key follow) (shown-list-kind buffer)
+            (when mode
+              (multiple-value-bind (now failure) (call-hook-function key buffer)
+                (unless (or (typep failure 'error) (equal now (tuatara.buffer:buffer-local buffer 'list-key)))
+                  (if follow
+                      (call-hook-function follow buffer window)
+                      (call-hook-function 'refill-list buffer)))))))))
     (fill seen nil)
     (setf (fill-pointer seen) 0))
   nil)

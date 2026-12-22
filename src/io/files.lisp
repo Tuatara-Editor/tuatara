@@ -94,11 +94,22 @@ the system allows (your own files). PATH names it in messages."
                                    (error 'file-system-error :operation operation :path path
                                                              :reason "it was replaced while it was opened")))))))
              (multiple-value-bind (fd errno) (try (if safe (logior flags +o-noatime+) flags))
-               ;; another's file: its access time cannot be kept, it is read all the same
+               ;; another's file: its access time cannot be kept, it is read all the same, but with :KEEP-TIMES
+               ;; only where its drive keeps no access times
                (when (and (null fd) safe (eql errno sb-posix:eperm))
+                 (when (and (eq safe :keep-times) (not (times-kept-p handle (eq kind :directory))))
+                   (error 'file-system-error :operation operation :path path
+                                             :reason "it is another's, and reading it would change its access time"))
                  (multiple-value-setq (fd errno) (try flags)))
                (or fd (fail operation path errno)))))
       (sb-posix:close handle))))
+
+(defun times-kept-p (fd directory)
+  "True when reading the file open as file descriptor (FD), a DIRECTORY when
+that is true, changes no access time whoever owns it: its drive is mounted
+read-only or keeps no access times (noatime, or nodiratime for a directory)."
+  (let ((flags (first (fd-statvfs-fields fd 72))))
+    (and flags (or (logtest flags 1) (logtest flags 1024) (and directory (logtest flags 2048))))))
 
 (defun open-for-reading (path safe &key (accept '(:regular :directory)) (operation "open") (wanted "a file")
                                         (follow t) arriving)
@@ -108,7 +119,8 @@ when it is of a kind ACCEPT lists (a file or a directory as standard):
 anything else, a named pipe or a device, is refused without being opened, a
 FILE-SYSTEM-ERROR saying for OPERATION it is not WANTED (OPEN-EXAMINED).
 With SAFE, its access time is left alone where the system allows (your
-own files). Refused for a file still arriving (REFUSE-ARRIVING-FILE), unless
+own files); with SAFE :KEEP-TIMES, another's is refused as well, unless its
+drive keeps no access times (TIMES-KEPT-P). Refused for a file still arriving (REFUSE-ARRIVING-FILE), unless
 ARRIVING, for a caller that reads only the parts that have come."
   (unless arriving
     (refuse-arriving-file path))
@@ -277,7 +289,7 @@ however a link is changed meanwhile."
 (defun take-opened-file (buffer opened)
   "Give BUFFER, whose text is now that of OPENED, an OPENED-FILE, what OPENED
 says of its file: the mapping its text reads, its stamp, how its text is kept
-(FILE-ISOLATION), the class of its file system, its line ending, and its last
+\(FILE-ISOLATION), the class of its file system, its line ending, and its last
 octets, to tell later whether it only grew (NOTE-FILE-TAIL)."
   (let ((rope (opened-file-rope opened)))
     (setf (tuatara.buffer:buffer-mapping buffer) (opened-file-mapping opened)
@@ -371,28 +383,33 @@ to, NIL when that is nowhere; else NIL.")
 (setf (documentation 'make-listed 'function) "Return a LISTED entry with the given fields."
       (documentation 'listed-p 'function) "True when OBJECT is a LISTED entry.")
 
-(defun list-directory (directory &key labels)
+(defun list-directory (directory &key labels (links t) keep-times)
   "The entries of DIRECTORY, those whose names start with a dot among them and
 . and .. too, as LISTED entries in the order the system gives them, with
 LABELS what ls -l marks after their permissions (LISTED-LABEL). Only the
 directory is opened, without changing its access time where the system allows
-(your own directories); what is in it is examined, never opened, so that named pipes
+\(your own directories); what is in it is examined, never opened, so that named pipes
 and devices are safe to list, and nothing is mounted where an entry or a link leads to an
-automount point (as under /net). NIL, and the reason as a second value, when it
-cannot be read."
+automount point (as under /net). With LINKS NIL no link is read or followed,
+which would change its access time: its entry has no target. With KEEP-TIMES a
+directory that would have its access time changed is not read at all
+\(OPEN-FOR-READING). NIL, and the reason as a second value, when it cannot be
+read."
   (handler-case
-      (let ((fd (open-for-reading directory t :accept '(:directory) :wanted "a directory"))
+      (let ((fd (open-for-reading directory (if keep-times :keep-times t) :accept '(:directory)
+                                  :wanted "a directory"))
             (entries '()))
         (unwind-protect
              (map-directory-fd
               (lambda (octets)
                 (push (multiple-value-bind (stamp used device) (statx-octets fd octets +at-symlink-nofollow+)
                         (let* ((kind (and stamp (stamp-kind stamp)))
-                               (target (and (eq kind :symlink) (link-octets fd octets))))
+                               (link (and links (eq kind :symlink)))
+                               (target (and link (link-octets fd octets))))
                           (make-listed (tuatara.text:octets-string octets) octets stamp (or used 0)
                                        (and (member kind '(:character-device :block-device)) device)
                                        (and target (tuatara.text:octets-string target))
-                                       (and (eq kind :symlink) (values (statx-octets fd octets 0)))
+                                       (and link (values (statx-octets fd octets 0)))
                                        (and labels stamp (entry-label fd octets)))))
                       entries))
               fd directory)
@@ -400,26 +417,30 @@ cannot be read."
         (nreverse entries))
     (file-system-error (e) (values nil (file-system-error-reason e)))))
 
-(defun directory-names (directory &key (keep (constantly t)))
+(defun directory-names (directory &key (keep (constantly t)) limit)
   "The names of the entries of DIRECTORY, hidden ones included but not . and
 .., in the order the system gives them, each a string (an octet that is no
 UTF-8 as its raw byte's character); only those whose octets KEEP, a
-predicate, takes. Nothing in it is examined, so that a large directory, or
-one on a slow drive, is read in one pass over its names. NIL, and the reason
-as a second value, when it cannot be read."
+predicate, takes, and with LIMIT the first LIMIT of those, nothing read after
+them. Nothing in it is examined, so that a large directory, or one on a slow
+drive, is read in one pass over its names. NIL, and the reason as a second
+value, when it cannot be read."
   (handler-case
       (let ((fd (open-for-reading directory t :accept '(:directory) :wanted "a directory"))
-            (names '()))
+            (names '()) (count 0))
         (unwind-protect
-             (map-directory-fd (lambda (octets)
-                                 (unless (or (dot-entry-name-p octets) (not (funcall keep octets)))
-                                   (push (tuatara.text:octets-string octets) names)))
-                               fd directory)
+             (block reading
+               (map-directory-fd (lambda (octets)
+                                   (when (and limit (>= count limit)) (return-from reading))
+                                   (unless (or (dot-entry-name-p octets) (not (funcall keep octets)))
+                                     (incf count)
+                                     (push (tuatara.text:octets-string octets) names)))
+                                 fd directory))
           (sb-posix:close fd))
         (nreverse names))
     (file-system-error (e) (values nil (file-system-error-reason e)))))
 
-(defun directory-entries (directory &key stamps (order #'string<))
+(defun directory-entries (directory &key stamps (order #'string<) (links t) keep-times)
   "The entries of DIRECTORY, hidden ones included, sorted by name with ORDER
 \(a predicate of two names, STRING< as standard). They are lists of the name
 \(an octet that is no UTF-8 as its raw byte's character), the kind (as
@@ -428,9 +449,12 @@ nowhere), the size in octets and the entry's own kind (:SYMLINK for a link,
 whatever it leads to; :OTHER when it could not be examined). With STAMPS they
 hold the STAMP of what it leads to (NIL when it could not be examined). Read
 as LIST-DIRECTORY reads it: only the directory is opened, so named pipes and
-devices in it are safe to list, and nothing is examined twice. NIL, and the
-reason as a second value, when it cannot be read."
-  (multiple-value-bind (listed reason) (list-directory (native (directory-pathname directory)))
+devices in it are safe to list, and nothing is examined twice. With LINKS NIL no
+link is read or followed, and its kind and stamp are its own. With KEEP-TIMES,
+as LIST-DIRECTORY has it. NIL, and the reason as a second value, when it cannot
+be read."
+  (multiple-value-bind (listed reason)
+      (list-directory (native (directory-pathname directory)) :links links :keep-times keep-times)
     (values (sort (loop for entry in listed
                         for octets = (listed-octets entry)
                         unless (dot-entry-name-p octets)
@@ -549,7 +573,7 @@ it read and let go."
                   (t (when (< count most) (write-char c out))
                      (incf count)))))))
 
-(defun read-stream-octets (stream &key limit cancel wipe drain)
+(defun read-stream-octets (stream &key limit cancel wipe drain seconds)
   "Everything STREAM gives, a stream on a pipe or a file nothing has been read
 from yet (a program's output), as one vector of octets (READ-OUTPUTS). With
 LIMIT, reading stops once more than LIMIT octets came: NIL, and true as a
@@ -557,13 +581,14 @@ second value; with DRAIN too, it goes on to the end of STREAM, what comes
 past LIMIT let go, and the first LIMIT octets are given, true as a second
 value (what a program says of itself, never left unread for it to wait on).
 CANCEL, a cons, stops reading when its car turns true, while it waits too:
-what was read so far, and true as a third value. With WIPE, every piece read
-is filled with zeros once the vector holds it, or once it is let go, so that
-what was read is left only in the vector given."
+what was read so far, and true as a third value. SECONDS, when given, is how
+long it reads at most: what was read by then, and true as a fourth value. With
+WIPE, every piece read is filled with zeros once the vector holds it, or once
+it is let go, so that what was read is left only in the vector given."
   (multiple-value-bind (outputs over late cancelled)
-      (read-outputs (list (sb-sys:fd-stream-fd stream)) (list limit) (list drain) :cancel cancel :wipe wipe)
-    (declare (ignore late))
-    (values (first outputs) (first over) cancelled)))
+      (read-outputs (list (sb-sys:fd-stream-fd stream)) (list limit) (list drain)
+                    :cancel cancel :wipe wipe :deadline (and seconds (tuatara.runtime:deadline-in seconds)))
+    (values (first outputs) (first over) cancelled (and late (not cancelled)))))
 
 (defun copy-descriptor (input output &key (path "standard input") limit cancel wipe)
   "Copy everything the open descriptor INPUT gives, to its end, to the open
@@ -574,18 +599,20 @@ its car turns true, while it waits too, true then as a third value. With
 WIPE, the block is filled with zeros however the copy ends, so that nothing
 copied is left in memory (decrypted text). Waits: call it from a thread
 doing work in the background; in a job, asking it to stop ends the copy,
-however long INPUT waits to give more (a pipe that never ends)."
+whether INPUT waits to give more or always has more (a pipe that never
+ends)."
   (let ((block (make-array (* 1024 1024) :element-type '(unsigned-byte 8)))
         (size 0))
     (unwind-protect
-         (loop (loop until (plusp (poll-fd input +pollin+ 1000))
-                     do (tuatara.runtime:job-check-stop)
-                        (when (and cancel (car cancel)) (return-from copy-descriptor (values size nil t))))
-               (let ((got (read-fd-into input block :path path)))
-                 (when (zerop got) (return size))
-                 (when (and limit (> (+ size got) limit)) (return-from copy-descriptor (values size t nil)))
-                 (write-octets output block :end got :path path)
-                 (incf size got)))
+         ;; asked before every block, as an input that always has more is never waited for
+         (loop (tuatara.runtime:job-check-stop)
+               (when (and cancel (car cancel)) (return (values size nil t)))
+               (when (plusp (poll-fd input +pollin+ 1000))
+                 (let ((got (read-fd-into input block :path path)))
+                   (when (zerop got) (return size))
+                   (when (and limit (> (+ size got) limit)) (return (values size t nil)))
+                   (write-octets output block :end got :path path)
+                   (incf size got))))
       (when wipe (fill block 0)))))
 
 (defun copy-descriptor-to-scratch (input &key (path "standard input"))
@@ -594,8 +621,8 @@ with no name in the cache directory (OPEN-SCRATCH-FILE), so that its size is
 bounded by the disk and not by memory (COPY-DESCRIPTOR). Returns the
 descriptor of that file and the octets it holds, as two values. Waits: call
 it from a thread doing work in the background; in a job, asking it to stop
-ends the copy, however long INPUT waits to give more (a pipe that never
-ends)."
+ends the copy, whether INPUT waits to give more or always has more (a pipe
+that never ends)."
   (let ((fd (open-scratch-file (cache-directory)))
         (done nil))
     (unwind-protect
@@ -606,7 +633,7 @@ ends)."
 
 (defun scratch-file-text (fd size path)
   "The text of the file open as file descriptor (FD) of SIZE octets
-(COPY-DESCRIPTOR-TO-SCRATCH), as two values: a rope, and the mapping it
+\(COPY-DESCRIPTOR-TO-SCRATCH), as two values: a rope, and the mapping it
 reads, or NIL. One of at most *MEMORY-READ-LIMIT* octets is read into
 memory and FD closed; a larger one is mapped, as a large file is, and the
 mapping owns FD from then on. FD is closed when it cannot be read or mapped."
@@ -776,16 +803,19 @@ none was given."
 
 (defun end-safe-visit (buffer)
   "Make BUFFER, visiting its file safely, visit it as usual from now on
-(VISIT-FILE): read-only only when this user may not write the file, or, for a
-file not there, make it in its directory. Its text stays as it was read, kept
-from other programs' changes as before, and each time its file is read again
-it stays as usual, unless the file is to open safely for a reason that would
-have kept it so (HOST-VISIT-SAFELY-REASON). Returns BUFFER."
-  (let ((path (tuatara.buffer:buffer-file buffer)))
+\(VISIT-FILE): read-only only when this user may not write the file, or, for a
+file not there, make it in its directory. One whose text is stale
+\(NOTE-DISK-STATUS) stays read-only until it is read again. Its text stays as
+it was read, kept from other programs' changes as before, and each time its
+file is read again it stays as usual, unless the file is to open safely for a
+reason that would have kept it so (HOST-VISIT-SAFELY-REASON). Returns BUFFER."
+  (let* ((path (tuatara.buffer:buffer-file buffer))
+         (read-only (and path (not (file-writable-p path)))))
     (setf (safe-visit-p buffer) nil
-          (tuatara.buffer:buffer-local buffer :safe-visit-ended) t
-          (tuatara.buffer:buffer-read-only-p buffer)
-          (and path (not (file-writable-p path))))
+          (tuatara.buffer:buffer-local buffer :safe-visit-ended) t)
+    (if (eq (file-disk-state buffer) :stale)
+        (setf (tuatara.buffer:buffer-local buffer :read-only-before-stale) read-only)
+        (setf (tuatara.buffer:buffer-read-only-p buffer) read-only))
     buffer))
 
 ;;; Noticing changes on disk
@@ -897,9 +927,9 @@ or while it is being saved, *BEFORE-EDIT-FUNCTIONS* asked about the whole text
 changed, which they may refuse, and the copies of its old text being made
 stopped."
   (unless (tuatara.buffer:buffer-file buffer)
-    (refuse "Buffer ~a visits no file." (tuatara.buffer:buffer-name buffer)))
+    (refuse "Buffer ~a visits no file" (tuatara.buffer:buffer-name buffer)))
   (when (save-of buffer)
-    (refuse "Buffer ~a is being saved; revert it once the save is done." (tuatara.buffer:buffer-name buffer)))
+    (refuse "Buffer ~a is being saved; revert it once the save is done" (tuatara.buffer:buffer-name buffer)))
   (tuatara.buffer:run-before-edit buffer :all)
   (stop-snapshots-of buffer))
 
@@ -1016,7 +1046,7 @@ stands where the file was when the reading began."
   (let ((buffer (tuatara.runtime:job-buffer job)))
     (when (tuatara.buffer:live-buffer-p buffer)
       (setf (tuatara.buffer:buffer-local buffer :appending) nil)
-      (when (and (eq (append-job-status job) :done)
+      (when (and (eq (tuatara.runtime:published (append-job-status job)) :done)
                  (eq (buffer-file-stamp buffer) (append-job-recorded job))
                  (equalp (tuatara.buffer:buffer-local buffer :file-tail) (append-job-tail job))
                  (not (saving-p buffer)))

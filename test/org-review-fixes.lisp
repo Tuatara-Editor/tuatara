@@ -128,8 +128,8 @@
 
 (define-test (template-import docx-page-size-when-the-document-gives-none)
   ;; a document with no page size in its section is set on A4, not on a page an inch square
-  (let ((tuatara.defaults::*docx-reading* (tuatara.defaults::docx-reading-of
-                                           "s.docx" (tuatara.defaults::zip-octets '(("word/document.xml" . "<w:document/>"))))))
+  (let ((tuatara.defaults::*office-reading* (tuatara.defaults::docx-reading-of
+                                             "s.docx" (tuatara.defaults::zip-octets '(("word/document.xml" . "<w:document/>"))))))
     (dolist (section (list nil "<w:sectPr></w:sectPr>"))
       (let ((latex (tuatara.defaults::docx-import-latex "t" "" '() section '() nil)))
         (true (search "paperwidth=21.00cm, paperheight=29.70cm" latex) "~a" latex)))))
@@ -199,9 +199,8 @@
 
 (define-test (office-view odf-insertions-keep-only-what-is-shown)
   (let ((tuatara.defaults::*odf-inserted* (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
-        (tuatara.defaults::*odf-changes* (make-hash-table :test 'equal))
-        (tuatara.defaults::*odf-open-changes* (list "a")))
-    (setf (gethash "a" tuatara.defaults::*odf-changes*) (list :kind :inserted :from 0))
+        (tuatara.defaults::*odf-open-changes* (list (tuatara.defaults::make-odf-change :inserted nil nil ""))))
+    (setf (tuatara.defaults::odf-change-from (first tuatara.defaults::*odf-open-changes*)) 0)
     (dotimes (i 200) (tuatara.defaults::odf-note-inserted (make-string 50 :initial-element #\x)))
     (true (< (length tuatara.defaults::*odf-inserted*)
              (+ tuatara.defaults::*office-value-length-limit* 100)))))

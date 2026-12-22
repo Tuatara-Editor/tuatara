@@ -46,7 +46,7 @@
            (with-open-file (o file :direction :output :if-exists :supersede)
              (format o "(bind-key \"C-c u\" 'no-such-command)~%"))
            (let ((tuatara.defaults:*config-file* file))
-             (multiple-value-bind (f editor) (run-keys "" :text "abc")
+             (multiple-value-bind (f editor) (run-keys "" :text "abc" :width 300)
                (declare (ignore editor))
                (true (tuatara.frontend.fake:fake-frame-showing f "Error in" "no-such-command")))))
       (ignore-errors (delete-file file))
@@ -129,6 +129,35 @@
       (tuatara-user:unbind-key "o" :map :leader)
       (tuatara-user:unbind-key "o" :map :leader :mode '(org-mode markdown-mode text-mode))
       (tuatara-user:unbind-key "C-c z" :map :normal :mode 'org-mode))))
+
+(define-modal-test (config keys-for-modes-in-support-buffers)
+  (let ((ran '()))
+    (tuatara.command:define-command support-key-probe (:interactive nil) "Note that a test's key ran."
+      (push t ran))
+    (flet ((runs (keys)
+             (setf ran '())
+             (run-keys keys :text "abc")
+             ran)
+           (agenda ()
+             ;; a support buffer whose keys are the lists', not the support keymap
+             (setf (tuatara.buffer:buffer-local (tuatara.command:current-buffer) :tuatara-support-keymap)
+                   tuatara.defaults::*tuatara-list-keymap*)))
+      (unwind-protect
+           (progn
+             (tuatara-user:bind-key "Z" 'support-key-probe :map :support :mode 'buffers-mode)
+             (tuatara-user:bind-key "o z" 'support-key-probe :map :leader :mode 'buffers-mode)
+             (true (runs "C-x C-b Z"))
+             (true (runs "C-x C-b SPC o z"))
+             (true (runs (list "C-x C-b" #'agenda "j" "Z")))
+             ;; not in other support buffers, nor in NORMAL state
+             (false (runs "C-h m Z"))
+             (false (runs "Z"))
+             ;; under the list's own keys
+             (tuatara-user:bind-key "m" 'support-key-probe :map :support :mode 'buffers-mode)
+             (false (runs "C-x C-b m")))
+        (tuatara-user:unbind-key "Z" :map :support :mode 'buffers-mode)
+        (tuatara-user:unbind-key "m" :map :support :mode 'buffers-mode)
+        (tuatara-user:unbind-key "o" :map :leader :mode 'buffers-mode)))))
 
 (define-modal-test (config leader-on-another-key)
   (unwind-protect
@@ -240,6 +269,48 @@
       (when (and (boundp symbol) (eq :special (sb-int:info :variable :kind symbol))
                  (not (tuatara.runtime:setting-obsolete symbol)))
         (true (search (string-downcase (symbol-name symbol)) starter) "~(~a~) in the starter init file" symbol)))))
+
+;; A paragraph of the starter init file: its words, then the settings it sets, commented out.
+(defun starter-paragraphs ()
+  "The paragraphs of the starter init file, each a list of its lines, split at blank lines."
+  (let ((paragraphs '()) (lines '()))
+    (dolist (line (append (uiop:split-string tuatara.defaults::*starter-config* :separator '(#\Newline)) (list ""))
+                  (nreverse paragraphs))
+      (if (zerop (length (string-trim " " line)))
+          (when lines (push (nreverse lines) paragraphs) (setf lines '()))
+          (push line lines)))))
+
+;; the value after "Not set:" is checked where it is nil, t or a whole number
+(defun starter-code-line-p (line)
+  "True when LINE, of the starter init file, is a form commented out (a call of a function or macro the init file
+has), not words that open with a parenthesis."
+  (cl-ppcre:register-groups-bind (name) ("^\\s*;; \\(([a-z-]+)[ )]" line)
+    (let ((symbol (find-symbol (string-upcase name) :tuatara-user)))
+      (and symbol (or (fboundp symbol) (special-operator-p symbol))))))
+
+(define-test (config starter-paragraphs-stand-alone)
+  ;; each setting of the starter init file has a paragraph of its own: no words of another after the setting in
+  ;; one paragraph, and the value it gives after "Not set:", when that is nil, t or a whole number, is the
+  ;; setting's own
+  (dolist (paragraph (starter-paragraphs))
+    (let ((code (position-if #'starter-code-line-p paragraph)))
+      (when code
+        (let ((words (find-if (lambda (line) (cl-ppcre:scan "^\\s*;; [^ ]" line))
+                              (remove-if #'starter-code-line-p paragraph) :start code)))
+          (false words "~a, after ~a" words (nth code paragraph))))
+      (let ((name (cl-ppcre:register-groups-bind (name)
+                      ("^\\s*;; \\(setf (\\*[^ ]+\\*)" (or (and code (nth code paragraph)) ""))
+                    name))
+            (said (cl-ppcre:register-groups-bind (value)
+                      ("Not set: (nil|t|[0-9][0-9,]*)(?:[.;:)]|, )" (format nil "~{~a ~}" paragraph))
+                    (remove #\, value))))
+        (when (and name said)
+          (let ((symbol (find-symbol (string-upcase name) :tuatara-user)))
+            (when (and symbol (boundp symbol))
+              (let ((value (tuatara.runtime:setting-standard-value symbol)))
+                (cond ((string= said "nil") (false value "~a is ~s, not nil" name value))
+                      ((string= said "t") (is eq t value "~a is ~s, not t" name value))
+                      ((integerp value) (is = (parse-integer said) value "~a" name)))))))))))
 
 (define-modal-test (config starting-past-a-slip)
   ;; an init file setting the pairs as one dotted pair: the editor starts, says the value is
@@ -427,7 +498,7 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
                                ("*CONFLICT-MARKERS-MAX-BYTES*" :tuatara.defaults)
                                ("*DOCX-READ-MOST-STAND-INS*" :tuatara.defaults)
                                ("*MAGICK-LARGEST-SIDE*" :tuatara.defaults)
-                               ("*LATEX-IMPORT-PICTURE-LIMIT*" :tuatara.defaults)
+                               ("*LATEX-IMPORT-PICTURE-LIMIT*" nil)
                                ("*ORG-MACRO-LIMIT*" :tuatara.defaults)
                                ("*GLOBAL-MARK-RING-MAX*" nil)
                                ("*PICTURE-SECONDS*" nil)
@@ -941,3 +1012,18 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
         (is string= init (tuatara.defaults::config-path "init.lisp"))
         (let ((tuatara.defaults:*config-file* nil))
           (is string= init (tuatara.io:native (tuatara.defaults::config-file))))))))
+
+(define-test (config label-goes-with-its-command)
+  ;; a labelled key given another command loses the label; the same command again, or a label given first, keeps it
+  (let ((map (tuatara.command:make-keymap :name "labels")) (h (first (tuatara.frontend:parse-key-sequence "h"))))
+    (flet ((label () (tuatara.command:key-label map h)))
+      (tuatara.command:set-key-label map "h" "undo it")
+      (tuatara.command:define-key map "h" 'undo)
+      (is equal "undo it" (label))
+      (tuatara.command:define-key map "h" 'undo)
+      (is equal "undo it" (label))
+      (tuatara.command:define-key map "h" 'redo)
+      (is equal nil (label))
+      (tuatara.command:set-key-label map "h" "redo it")
+      (tuatara.command:define-key map "h x" 'undo)
+      (is equal nil (label)))))

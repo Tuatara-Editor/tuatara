@@ -344,13 +344,19 @@ EXISTING_MODES = {"git-commit-mode"}
 # .properties Java's properties (Emacs's conf-javaprop-mode) and bitbake's
 # conf/*.conf, which would take any conf directory's files; 'comment' replaces
 # Helix's comment token where it is wrong: DBML's line comments begin // (Helix
-# says ;), Kconfig's # (Helix gives none); 'definitions' is the query that finds
+# says ;), Kconfig's, Wren's, HDL's and pip's have one Helix gives none for, as
+# 'block_comment' does for Blade; Helix's .h.in stands for the end of a name,
+# config.h.in; 'definitions' is the query that finds
 # a file's definitions where the text objects' would find none of the headings
 # and environments a reader goes by (LaTeX's)
 OVERRIDES = {"pascal": {"drop": ["inc"]}, "php": {"drop": ["inc"]}, "sourcepawn": {"drop": ["inc"]},
              "ini": {"drop": ["properties"]}, "nasm": {"drop": ["S"]}, "gas": {"add": ["S"]},
              "bitbake": {"drop": [{"glob": "conf/*.conf"}, {"glob": "conf/*/*.{inc,conf}"}]},
-             "dbml": {"comment": "//"}, "kconfig": {"comment": "#"},
+             "cpp": {"drop": [{"glob": ".hpp.in"}, {"glob": ".h.in"}],
+                     "add": [{"glob": "*.hpp.in"}, {"glob": "*.h.in"}]},
+             "dbml": {"comment": "//"}, "kconfig": {"comment": "#"}, "wren": {"comment": "//"},
+             "hdl": {"comment": "//"}, "pip-requirements": {"comment": "#"},
+             "blade": {"block_comment": {"start": "{{--", "end": "--}}"}},
              "latex": {"definitions": "[(part) (chapter) (section) (subsection) (subsubsection) (paragraph)"
                                       " (subparagraph)\n (generic_environment) (math_environment)"
                                       " (verbatim_environment) (listing_environment) (minted_environment)\n"
@@ -728,7 +734,7 @@ def main():
         lang_symbol = name.replace(".", "-").replace("_", "-")
         if mode and mode not in EXISTING_MODES:
             opts = [f":lighter {lisp_string(lighter)}"]
-            block = language["block_comment"]
+            block = override.get("block_comment", language["block_comment"])
             # a comment token that is a block comment's two ends, OCaml's (**), comments no line
             if comment and not (isinstance(block, dict) and comment == block["start"] + block["end"]):
                 # a line is commented as Emacs comments one: ;; in the Lisps

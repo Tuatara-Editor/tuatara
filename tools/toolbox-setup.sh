@@ -24,7 +24,9 @@ mapfile -t packages < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$here/fedora-pa
 toolbox run --container "$name" sudo dnf install -y --skip-unavailable "${packages[@]}"
 
 # csvdt, which the csvdt package runs and its tests run for real, is no Fedora package: its own
-# release's RPM for this processor, pinned and checked against the SHA-256 the release publishes (SHA256SUMS)
+# release's RPM for this processor, pinned and checked against the SHA-256 the release publishes (SHA256SUMS).
+# The version is the one the package's own pin names (:newest in its csvdt.lisp), moved with it;
+# tools/check-updates.sh says when a newer csvdt is out.
 csvdt_version=1.4.3
 processor="$(uname -m)"
 case "$processor" in

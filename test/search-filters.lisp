@@ -877,7 +877,7 @@ with y hidden between them and after the last.")
     ;; counting words counts the records shown
     (with-records (f buffer path) ((list "C-x / s x RET M-x c o u n t - w o r d s RET") :text *filter-test-pairs*)
       (true (tuatara.frontend.fake:fake-frame-showing f "Buffer has 4 lines"))
-      (true (tuatara.frontend.fake:fake-frame-showing f "3 lines hidden by the search filters left out")))
+      (true (message-says f "3 lines hidden by the search filters left out")))
     ;; with no filter, everything between is copied, and nothing said of it
     (with-records (f buffer path) ((list (line-start-of 1) "V j j y" (see-kill)) :text *filter-test-pairs*)
       (is string= (format nil "a1,x~%b2,y~%a3,x~%") *seen-kill*)
@@ -1568,7 +1568,7 @@ tiny pieces, a few lines each, so that a small text exercises it."
   ;; a condition on a group's number names the group further on too
   (is string= "(a)?(?(3)b|c)" (tuatara.defaults::shift-group-references "(a)?(?(1)b|c)" 2))
   ;; a set and \Q...\E hold no references, and a number past the groups is a character
-  (is string= "[\\1](a)\\2\\Q\\1\\E\\12" (tuatara.defaults::shift-group-references "[\\1](a)\\1\\Q\\1\\E\\12" 1))
+  (is string= "[\\1](a)\\2\\Q\\1\\E\\x{A}" (tuatara.defaults::shift-group-references "[\\1](a)\\1\\Q\\1\\E\\12" 1))
   ;; literal text lit as itself, letters beyond ASCII too
   (let ((pattern (tuatara.defaults::search-quote "café (x)" t :parsed nil)))
     (true (tuatara.syntax:compile-regex pattern))
@@ -2078,3 +2078,19 @@ JSON and the value looked up in what is read: the oracle of the JSON Lines filte
         (let ((rope (tuatara.buffer:buffer-text buffer)))
           (is = (tuatara.text:rope-line-end rope (1+ (tuatara.text:rope-line-end rope 0)))
               (tuatara.defaults::csv-record-end rope 0 :delimiter 44) "~s" mark))))))
+
+(define-test (search-filters list-of-filters-outlives-them)
+  ;; the list of a file's filters, shown while the file leaves the mode they were made in, says there are none
+  (with-records (f buffer path) ('() :text (format nil "name,place~%kiwi,Akaroa~%tui,Raglan~%"))
+    (tuatara:add-search-filter buffer "kiwi")
+    (let ((list (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "filters"))))
+      (unwind-protect
+           (progn
+             (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::filtered-list) buffer)
+             (is = 2 (length (tuatara.defaults::search-filters-key list)))
+             (tuatara.modes:set-major-mode buffer 'tuatara.defaults::special-mode)
+             (false (tuatara.defaults::list-filtering buffer))
+             (is equal '(nil) (tuatara.defaults::search-filters-key list))
+             (tuatara.defaults::search-filters-render list buffer)
+             (true (search "No filters" (tuatara.buffer:buffer-string list))))
+        (tuatara.buffer:kill-buffer list)))))

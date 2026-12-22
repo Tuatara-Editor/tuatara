@@ -187,10 +187,10 @@ plus what it needs. It will find a match of more than 4 KB that runs across
 lines only when the text after the match is already in view. For a block such
 as =BEGIN[\s\S]*?END= use a thorough command instead. It finds every match of
 up to a megabyte, at up to twice the time. The prompt says =thorough= when it
-is in use. A replacement, and a count with the =n= flag, is always thorough:
-it finds every match of up to a megabyte, so none is left out for being long.
-The count shown before a search's prompt has the reach of the search itself,
-so the two agree.
+is in use, and ~C-s~ after ~RET~ goes on as thoroughly. A replacement, and a
+count with the =n= flag, is always thorough: it finds every match of up to a
+megabyte, so none is left out for being long. The count shown before a search's
+prompt has the reach of the search itself, so the two agree.
 
 #+begin_try Try it, with a list of names
 1. Press ~C-x C-f~, type =~/birds.txt= and press ~RET~. Press ~i~ and type these
@@ -486,17 +486,18 @@ file before, and =foo\n= does not find a last line that has no line break
 after it.
 
 Files that are not text are not searched: binary files, UTF-16 text (it holds
-zero bytes), pictures, archives and encrypted files, and files you may not read.
-The question counts them in brackets, as in =[3 files not searched]=, and so
-does the first line of the list. It counts what it skipped too, as in
-=[12 left out]=, and the first line of the list says how many of each kind:
-hidden, backups, symbolic links and those =.gitignore= leaves out. A directory
-skipped counts as one. Text in another encoding than UTF-8, such as Latin-1, is
-searched as the bytes stored, so a letter outside ASCII is found only where it
-is written in UTF-8. At most =*search-files-lines-limit*= lines are listed. When
-the search stops there, the question says =[first 2,000 lines only]=, the first
-line of the list says so too, and ~M-g n~ says
-=Line 5 of the first 2,000 found=.
+zero bytes), pictures, archives and encrypted files, and files you may not
+read. A text that only begins with the letters such a file begins with,
+=GIF89a= or =070701=, is text and is searched. The question counts them in
+brackets, as in =[3 files not searched]=, and so does the first line of the
+list. It counts what it skipped too, as in =[12 left out]=, and the first line
+of the list says how many of each kind: hidden, backups, symbolic links and
+those =.gitignore= leaves out. A directory skipped counts as one. Text in
+another encoding than UTF-8, such as Latin-1, is searched as the bytes stored,
+so a letter outside ASCII is found only where it is written in UTF-8. At most
+=*search-files-lines-limit*= lines are listed. When the search stops there, the
+question says =[first 2,000 lines only]=, the first line of the list says so
+too, and ~M-g n~ says =Line 5 of the first 2,000 found=.
 
 Each key you type stops the search before it and starts a new one, even in
 the middle of a pattern that is slow on some line. A pattern that takes more
@@ -537,10 +538,11 @@ A big directory takes a while to read. Name the directories you search often in
 *indexed-directories* (list "~/notes/"))=. Tuatara then keeps their file names
 and text in memory. It reads them in the background when it starts, and again
 when something changes on disk. After that ~M-s g~ in them answers at once, and
-so does the search of your files with formatted names. While a directory is
-being read the mode line shows =U= after the =P= sign, and while a kept
-directory is searched it shows =S=. They stand always in the same place and are
-faint when idle (=*indexing-indicator*=, =*searching-indicator*=).
+so does the search of your files with formatted names. A search you start in a
+hidden or ignored directory below one kept reads that directory itself. While a
+directory is being read the mode line shows =U= after the =P= sign, and while a
+kept directory is searched it shows =S=. They stand always in the same place
+and are faint when idle (=*indexing-indicator*=, =*searching-indicator*=).
 
 By default what was read is also kept on disk between sessions
 (=*indexes-kept-on-disk*=), so that at the next start only the files that

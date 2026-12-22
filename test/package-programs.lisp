@@ -584,3 +584,28 @@ be fetched, and that it works with OLDEST and later."
         (sb-int:unencapsulate 'tuatara.command:defer-action 'now)
         (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'answered))
       (is = 2 typed))))
+
+(define-test (package-programs old-versions-go-whatever-the-directory-is-called)
+  ;; a packages directory written with .. in it: the version fetched before is deleted all the same
+  (with-program-to-fetch (need served)
+    (let ((tuatara-user:*packages-directory* (concatenate 'string tuatara-user:*packages-directory* "../packages//")))
+      (is eq nil (fetch-demo-program need))
+      (let ((path (tuatara.packages::need-file-path need)))
+        (false (search ".." path))
+        (declare-demo-program served "1.5.0")
+        (is eq nil (fetch-demo-program need))
+        (is eq nil (tuatara.io:path-kind path))
+        (is = 1 (length (tuatara.packages::own-entries (tuatara.packages::need-programs-directory need)
+                                                       :directory)))))))
+
+(define-test (package-programs much-said-while-fetching)
+  ;; a fetch whose program says more on its error output than a pipe holds goes on, what it says read meanwhile
+  (with-program-to-fetch (need served)
+    (sb-int:encapsulate 'tuatara.packages::curl-command 'talking
+                        (lambda (function address size)
+                          (declare (ignore function address size))
+                          (list "/bin/sh" "-c" (format nil "head -c 300000 /dev/zero >&2; exec cat '~a'" served))))
+    (unwind-protect
+         (is eq nil (handler-case (sb-ext:with-timeout 20 (fetch-demo-program need))
+                      (sb-ext:timeout () :waited-in-vain)))
+      (sb-int:unencapsulate 'tuatara.packages::curl-command 'talking))))

@@ -62,7 +62,7 @@ last defined or forgotten.")
 
 (defun require-mode (name)
   "The MODE-INFO of major mode NAME; refuses when there is no such mode."
-  (or (find-mode name) (refuse "No major mode named ~(~a~)." name)))
+  (or (find-mode name) (refuse "No major mode named ~(~a~)" name)))
 
 (defun mode-keymap (name)
   "The keymap of major mode NAME."
@@ -76,22 +76,23 @@ last defined or forgotten.")
   "The names of all major modes, sorted."
   (sort (hash-table-keys *modes*) #'string< :key #'symbol-name))
 
+(defun mode-names-near (given)
+  "The names of the major modes a letter or two from GIVEN, a string, as written
+or without their -mode: three at most, in lower case."
+  (let ((names (mapcar (lambda (mode) (string-downcase (symbol-name mode))) (mode-names))))
+    (names-near given names
+                :also (lambda (name) (and (uiop:string-suffix-p name "-mode") (subseq name 0 (- (length name) 5)))))))
+
 (defun mode-named (name)
   "The major mode NAME stands for, matched by name from any package: the mode
 of that name, or the one of that name with -mode after it, as org stands for
 org-mode. Signals an error when there is none, naming the few modes whose
-names are a letter or two from it (NAME-NEAR-P)."
+names are a letter or two from it (MODE-NAMES-NEAR)."
   (let ((modes (mode-names)))
     (or (find (symbol-name name) modes :key #'symbol-name :test #'string=)
         (find (concatenate 'string (symbol-name name) "-MODE") modes :key #'symbol-name :test #'string=)
-        (let* ((given (string-downcase (symbol-name name)))
-               (near (loop for mode in modes
-                           for text = (string-downcase (symbol-name mode))
-                           when (or (name-near-p given text)
-                                    (and (uiop:string-suffix-p text "-mode")
-                                         (name-near-p given (subseq text 0 (- (length text) 5)))))
-                             collect text)))
-          (refuse "No major mode called ~a~@[; perhaps ~{~a~^, ~}~]." given (subseq near 0 (min 3 (length near))))))))
+        (let ((given (string-downcase (symbol-name name))))
+          (refuse "No major mode called ~a~@[; perhaps ~{~a~^, ~}~]" given (mode-names-near given))))))
 
 (defun mode-file-rules (name)
   "The rules that choose major mode NAME for a file, as four values, each a

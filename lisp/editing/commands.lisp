@@ -101,21 +101,46 @@ widened first, and that said, when BYTE is outside the part of it shown."
 
 ;;; Motion
 
+(defparameter *beyond-plain-octets* (cons 13 (loop for octet from 128 below 256 collect octet))
+  "The octets that may be part of a character of more than one: those past ASCII, and a carriage return.")
+
+(defun plain-steps (rope byte count forward)
+  "How many characters of ROPE on from BYTE (back from it unless FORWARD), no
+more than COUNT, are sure to be an octet each: a run of ASCII, but for the
+last of it, which an accent may follow, or a newline whose carriage return is
+before it. 0 in a file not all arrived yet. O(log n + COUNT)."
+  (let* ((size (tuatara.text:rope-octet-length rope))
+         (beside (if forward byte (1- byte))))
+    (if (or (not (< -1 beside size)) (tuatara.text:rope-holes rope) (>= (tuatara.text:rope-octet rope beside) 128))
+        0
+        (let* ((bound (if forward (min size (+ byte count 1)) (max 0 (- byte count 1))))
+               (end (if forward
+                        (or (tuatara.text:rope-find-any-octet rope *beyond-plain-octets* :start byte :end bound) bound)
+                        (let ((at (tuatara.text:rope-find-any-octet rope *beyond-plain-octets*
+                                                                    :start bound :end byte :from-end t)))
+                          (if at (1+ at) bound)))))
+          (max 0 (min count (1- (abs (- end byte)))))))))
+
 (defun cluster-forward (buffer byte &optional (count 1))
   "Byte offset COUNT characters as a reader counts them after BYTE in BUFFER
 \(before, for a negative COUNT), clamped to the text: grapheme clusters, a
 letter with its accents or an emoji with its skin tone one step
 \(TUATARA.TEXT:ROPE-NEXT-BOUNDARY), a carriage return and the newline after it
-one step in a :CRLF buffer (TUATARA.BUFFER:BUFFER-FORWARD-CHAR)."
-  (let ((rope (tuatara.buffer:buffer-text buffer)))
-    (loop repeat (abs count)
-          for next = (if (plusp count)
-                         (max (tuatara.buffer:buffer-forward-char buffer byte)
-                              (tuatara.text:rope-next-boundary rope byte t))
-                         (min (tuatara.buffer:buffer-forward-char buffer byte -1)
-                              (tuatara.text:rope-previous-boundary rope byte t)))
-          until (= next byte)
-          do (setf byte next))
+one step in a :CRLF buffer (TUATARA.BUFFER:BUFFER-FORWARD-CHAR). For a large
+COUNT, runs of ASCII are stepped over at once (PLAIN-STEPS)."
+  (let ((rope (tuatara.buffer:buffer-text buffer)) (left (abs count)) (forward (plusp count)))
+    (loop while (plusp left)
+          do (let ((plain (if (> left 64) (plain-steps rope byte left forward) 0)))
+               (if (plusp plain)
+                   (setf byte (if forward (+ byte plain) (- byte plain)) left (- left plain))
+                   (let ((next (if forward
+                                   (max (tuatara.buffer:buffer-forward-char buffer byte)
+                                        (tuatara.text:rope-next-boundary rope byte t))
+                                   (min (tuatara.buffer:buffer-forward-char buffer byte -1)
+                                        (tuatara.text:rope-previous-boundary rope byte t)))))
+                     (when (= next byte) (return))
+                     (setf byte next)
+                     (decf left)))))
     byte))
 
 (defun rectangle-char-motion (count)
@@ -599,50 +624,61 @@ Refused when *TEXT-SCAN-LIMIT* comes first."
              (when (and (= p scan) (> scan limit)) (refuse "No start of the word within ~a" (scan-limit-words))))
     p))
 
-(defun sexp-end-after (buffer position &key (limit *text-scan-limit*))
+(defun quoted-group-start (buffer position)
+  "Where the expression whose opening bracket is at POSITION of BUFFER starts:
+at the quote characters before the bracket (' ` , # and @, as in '(a b)), or
+at the bracket when there are none or they go with what stands before them, a
+word or another group's end."
+  (let ((p position))
+    (loop repeat 8
+          while (member (buffer-char-before buffer p) '(#\' #\` #\, #\# #\@))
+          do (setf p (tuatara.buffer:buffer-forward-char buffer p -1)))
+    (let ((before (buffer-char-before buffer p)))
+      (if (or (null before) (blank-char-p before) (find before tuatara.text:*openers*)) p position))))
+
+(defun sexp-end-after (buffer position)
   "The byte offset where the balanced expression after POSITION in BUFFER ends,
-by the text alone: skipping whitespace, then a bracketed group or a symbol.
-Brackets in strings and comments are not told apart. A second value is false
-when the brackets do not balance (no partner before the end of the text, or
-within LIMIT octets, *TEXT-SCAN-LIMIT* by default); the offset is then just
+by the text alone: skipping whitespace, then a bracketed group with any quote
+before it, or a symbol. Brackets in strings and comments are not told apart. A
+second value is false when the brackets do not balance (no partner before the
+end of the text, or within *TEXT-SCAN-LIMIT* octets); the offset is then just
 after the bracket. A symbol without its end within *TEXT-SCAN-LIMIT* is
 refused."
-  (let ((p (skip-blanks buffer position)) (balanced t))
-    (let ((c (tuatara.buffer:buffer-char-at buffer p)))
-      (cond ((null c))
-            ((find c tuatara.text:*openers*)
-             (let ((end (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) p
-                                                         :limit limit)))
-               (if end
-                   (setf p end)
-                   (setf p (tuatara.buffer:buffer-forward-char buffer p) balanced nil))))
-            ((find c tuatara.text:*closers*))
-            (t (setf p (symbol-run-end buffer p)))))
+  (let* ((p (skip-blanks buffer position)) (balanced t)
+         (c (tuatara.buffer:buffer-char-at buffer p)))
+    (flet ((opener-at-p (p)
+             (let ((c (tuatara.buffer:buffer-char-at buffer p)))
+               (and c (find c tuatara.text:*openers*)))))
+      (unless (or (null c) (find c tuatara.text:*closers*))
+        (let ((end (if (opener-at-p p) p (symbol-run-end buffer p))))
+          (if (and (opener-at-p end) (or (= end p) (= p (quoted-group-start buffer end))))
+              (let ((partner (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) end
+                                                              :limit *text-scan-limit*)))
+                (setf p (or partner (tuatara.buffer:buffer-forward-char buffer end))
+                      balanced (and partner t)))
+              (setf p end)))))
     (values p balanced)))
 
-(defun sexp-start-before (buffer position &key (limit *text-scan-limit*))
+(defun sexp-start-before (buffer position)
   "The byte offset where the balanced expression ending at or before POSITION in
 BUFFER begins, by the text alone: skipping whitespace backward, then a bracketed
 group or a symbol with any quote before it. Brackets in strings and comments are
 not told apart. A second value is false when the brackets do not balance (no
-partner after the start of the text, or within LIMIT octets, *TEXT-SCAN-LIMIT*
-by default); the offset is then that of the bracket. A symbol without its start
-within *TEXT-SCAN-LIMIT* is refused."
+partner after the start of the text, or within *TEXT-SCAN-LIMIT* octets); the
+offset is then that of the bracket. A symbol without its start within
+*TEXT-SCAN-LIMIT* is refused."
   (let ((p position) (balanced t))
     (setf p (skip-blanks buffer p :backward t))
     (let ((c (buffer-char-before buffer p)))
       (cond ((null c))
             ((find c tuatara.text:*closers*)
              (let ((start (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) p :backward t
-                                                           :limit limit)))
+                                                           :limit *text-scan-limit*)))
                (if start
-                   (setf p start)
+                   (setf p (quoted-group-start buffer start))
                    (setf p (tuatara.buffer:buffer-forward-char buffer p -1) balanced nil))))
             ((find c tuatara.text:*openers*))
-            (t (setf p (symbol-run-end buffer p :backward t))
-               ;; a quote or other prefix character belongs to the expression
-               (loop while (member (buffer-char-before buffer p) '(#\' #\` #\, #\# #\@))
-                     do (setf p (tuatara.buffer:buffer-forward-char buffer p -1))))))
+            (t (setf p (symbol-run-end buffer p :backward t)))))
     (values p balanced)))
 
 (defun ready-syntax (buffer)
@@ -734,9 +770,10 @@ one at a time, saying why when it cannot go on."
   "Move forward over a balanced expression. In a language with a grammar that
 is the next expression as the grammar reads it: a word, or a bracketed group,
 a string or a quoted form taken whole, comments passed over; strings, comments
-and character literals never count as brackets. Elsewhere it is a bracketed
-group or a symbol. At a closing bracket it stops: the expression around point
-ends there. With a count, that many; a negative count moves backward."
+and character literals never count as brackets. Elsewhere it is a symbol, or a
+bracketed group with the quote before it. At a closing bracket it stops: the
+expression around point ends there. With a count, that many; a negative count
+moves backward."
   (move-by-sexps (prefix)))
 
 (define-command backward-sexp ()
@@ -991,7 +1028,7 @@ when there are no rules for indenting any of the lines."
                 (take (own line stop))))
             (if ruled (nreverse changes) :none))))))
 
-(defun indent-lines (buffer start end &key blank-lines group)
+(defun indent-lines (buffer start end &key blank-lines group later)
   "Indent the lines of BUFFER from the one holding START to the one ending the
 range below END, each to the column its mode gives: each line as if those
 before it were already indented. Blank lines are left alone unless
@@ -1000,26 +1037,109 @@ others are indented with spaces, or tabs and spaces where BUFFER wants tabs
 (INDENTATION-TEXT). One undoable change, joining the one before when GROUP.
 The lines of a block of code in a language of its own, a note's source
 block, are indented as that language's mode indents them, from the block's
-own indentation (MODE-LINE-INDENTS). Returns how many lines changed, :NONE
-when the mode has no rules for indenting, or :TOO-LARGE, having said so, for
-more text than is indented at once (TOO-LARGE-HERE-P)."
+own indentation (MODE-LINE-INDENTS). With LATER, more lines than
+*INDENT-LATER-LINES* indented by a syntax tree are worked out in the
+background (INDENT-LINES-LATER). Returns how many lines changed, :LATER when
+they are being worked out in the background, :NONE when the mode has no
+rules for indenting, or :TOO-LARGE, having said so, for more text than is
+indented at once (TOO-LARGE-HERE-P)."
   (when (too-large-here-p start end "Indenting")
     (return-from indent-lines :too-large))
-  (let* ((last (range-last-place buffer start end))
-         (changes (let ((*tab-columns* (buffer-tab-width buffer)))
-                    (mode-line-indents buffer start last blank-lines))))
-    (if (eq changes :none)
-        :none
-        (let ((edits (loop for (line . column) in changes
-                           for (width blank current) = (multiple-value-list (line-indentation buffer line))
-                           unless (or (and blank (not blank-lines)) (= current column))
-                             collect (tuatara.text:make-edit line (+ line width)
-                                                             (and (plusp column)
-                                                                  (tuatara.text:string-octets
-                                                                   (indentation-text buffer column)))))))
-          (when edits
-            (tuatara.buffer:buffer-edit buffer (coerce edits 'vector) :group group))
-          (length edits)))))
+  (let ((last (range-last-place buffer start end)))
+    (if (and later (indent-lines-later buffer start last blank-lines))
+        :later
+        (let ((changes (let ((*tab-columns* (buffer-tab-width buffer)))
+                         (mode-line-indents buffer start last blank-lines))))
+          (if (eq changes :none)
+              :none
+              (apply-line-indents buffer changes blank-lines group))))))
+
+(defun apply-line-indents (buffer changes blank-lines group)
+  "Put each line of BUFFER that CHANGES, a list of (LINE . COLUMN) as
+MODE-INDENT-LINES gives it, names at its column, as INDENT-LINES does, in one
+undoable change, joining the one before when GROUP: blank lines left alone
+unless BLANK-LINES, a line at its column already kept as it is. Returns how
+many lines changed."
+  (let ((edits (loop for (line . column) in changes
+                     for (width blank current) = (multiple-value-list (line-indentation buffer line))
+                     unless (or (and blank (not blank-lines)) (= current column))
+                       collect (tuatara.text:make-edit line (+ line width)
+                                                       (and (plusp column)
+                                                            (tuatara.text:string-octets
+                                                             (indentation-text buffer column)))))))
+    (when edits
+      (tuatara.buffer:buffer-edit buffer (coerce edits 'vector) :group group))
+    (length edits)))
+
+(defparameter *indent-later-lines* 1000
+  "The most lines indented by a syntax tree on the editor's thread at once:
+more are worked out in the background (INDENT-LINES-LATER).")
+
+(defun indent-lines-later (buffer start last blank-lines)
+  "Work out in the background how BUFFER's mode indents the lines from the one
+holding START to the one holding LAST, when they are more than
+*INDENT-LATER-LINES*, the mode indents by its syntax tree, which is ready, and
+no block of code in another language is among them; then indent them as
+INDENT-LINES does, in one undoable change, when BUFFER's text is still as it
+was, else say it was not done. Never while recorded keys play or BUFFER has
+cursors: the lines are indented at once then. Asked again while such work
+for BUFFER is under way, it waits for that to be done, and is then asked of
+the same lines (counted from the first) as they are. True when that is under
+way. Complexity: O(lines) to see; the work itself in the background."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (mode (buffer-major-mode buffer))
+         (language (mode-language mode))
+         (first (tuatara.text:byte->line rope start))
+         (final (tuatara.text:byte->line rope last))
+         (syntax (and language (> (- final first) *indent-later-lines*)
+                      (not (keys-playing-p)) (not (split-here-p buffer))
+                      (language-compiled-query language :indent)
+                      (null (mode-code-blocks mode buffer start last nil))
+                      (ready-syntax buffer)))
+         (waiting (tuatara.buffer:buffer-local buffer 'indent-later)))
+    (cond ((null syntax) nil)
+          (waiting
+           ;; after the work under way, whose own change it must not take for another's
+           (setf (cdr waiting) (append (cdr waiting) (list (list first final blank-lines))))
+           (echo "Indenting the lines once those under way are done")
+           t)
+          (t (let ((copy (tuatara.syntax:copy-tree-pointer (tuatara.syntax:syntax-tree syntax))))
+               (when copy
+                 (indent-later-job buffer mode rope (tuatara.syntax:syntax-grammar syntax) copy start last blank-lines)
+                 t))))))
+
+(defun indent-later-job (buffer mode rope grammar copy start last blank-lines)
+  "Start the work INDENT-LINES-LATER does for BUFFER of MODE, whose text is
+ROPE, its tree COPY in GRAMMAR, let go once done with, for the lines from the
+one holding START to the one holding LAST; the requests that came meanwhile
+are taken up after it, or dropped with it when the text changed."
+  (let ((version (tuatara.buffer:buffer-version buffer))
+        (width (buffer-tab-width buffer))
+        (cell (list :running))
+        (applied nil))
+    (setf (tuatara.buffer:buffer-local buffer 'indent-later) cell)
+    (work-later buffer "indenting the lines"
+                (lambda ()
+                  (let ((*tab-columns* width))
+                    (mode-indent-lines mode rope (tuatara.syntax:text-syntax grammar rope copy) start last
+                                       blank-lines)))
+                (lambda (changes)
+                  (if (eq version (tuatara.buffer:buffer-version buffer))
+                      (progn (setf applied t)
+                             (message "Indented ~d line~:p" (apply-line-indents buffer changes blank-lines nil)))
+                      (message "Indenting the lines was not done: the text changed meanwhile")))
+                :finally (lambda ()
+                           (tuatara.syntax:free-tree copy)
+                           (when (eq cell (tuatara.buffer:buffer-local buffer 'indent-later))
+                             (setf (tuatara.buffer:buffer-local buffer 'indent-later) nil))
+                           (when (and applied (live-buffer-p buffer))
+                             (loop for (first final blanks) in (cdr cell)
+                                   for text = (tuatara.buffer:buffer-text buffer)
+                                   do (indent-lines buffer (tuatara.text:line->byte text first)
+                                                    (tuatara.text:line->byte text final)
+                                                    :blank-lines blanks :later t))))
+                :between-commands t)
+    (echo "Indenting the lines in the background")))
 
 (define-setting *indent-new-lines* t
   "Whether a line is indented as it is begun. That is after \\`RET', and on a
@@ -1110,19 +1230,33 @@ tree says when one is ready; NIL without one."
   (let ((syntax (ready-syntax buffer)))
     (and syntax (member (tuatara.syntax:text-kind-around syntax position) '(:string :comment)) t)))
 
+(defgeneric mode-keeps-line-end-blanks-p (mode buffer start end)
+  (:documentation "True when the blanks of BUFFER, in major mode MODE, from START below END
+say something at the end of a line, so that \\[newline] leaves them there (in
+Markdown two spaces break the line; in a patch every blank is the text's).")
+  (:method (mode buffer start end)
+    (declare (ignore mode buffer start end))
+    nil))
+
+(defmethod mode-keeps-line-end-blanks-p ((mode diff-mode) buffer start end)
+  "A patch's blanks are those of the file it changes."
+  (declare (ignore buffer start end))
+  t)
+
 (define-command newline ()
   "Insert a line end at point: a newline, or in a buffer whose lines end with a
 carriage return and a newline (a Windows file), both; with a count, that many,
 and none for 0. The new line is then indented as the language's mode indents
 it, and the spaces left at the end of the line before go, outside strings and
-comments (see *INDENT-NEW-LINES*)."
+comments (see *INDENT-NEW-LINES*). Two spaces or more after the words of a
+Markdown line, which break the line there, stay, and so do a patch's."
   (let* ((b (current-buffer)) (n (insert-count)) (trimmed nil))
     (when (zerop n) (return-from newline))
     ;; a line just begun and left blank loses its blanks
     (forget-typed-indentation b)
     (when (and *indent-new-lines* (not (in-string-or-comment-p b (point))))
       (let ((start (space-bounds b (point))) (p (point)))
-        (when (< start p)
+        (when (and (< start p) (not (mode-keeps-line-end-blanks-p (buffer-major-mode b) b start p)))
           (tuatara.buffer:buffer-delete b start p)
           (goto start)
           (setf trimmed t))))
@@ -1130,9 +1264,10 @@ comments (see *INDENT-NEW-LINES*)."
     (indent-typed-line b :group t)))
 
 (define-command insert-tab ()
-  "Insert a tab character at point, whatever the tab settings say;
-\\[tab-to-tab-stop] (tab-to-tab-stop) goes on to the next tab stop as they say."
-  (goto (tuatara.buffer:buffer-insert (current-buffer) (point) (string #\Tab))))
+  "Insert a tab character at point, whatever the tab settings say, or with a
+count, that many; \\[tab-to-tab-stop] (tab-to-tab-stop) goes on to the next tab
+stop as they say."
+  (goto (tuatara.buffer:buffer-insert (current-buffer) (point) (repeated-text (string #\Tab) (insert-count)))))
 
 (defparameter *typing-commands* '(self-insert-command delete-backward-char delete-char)
   "The commands of typing: characters typed and deleted one after another undo
@@ -1173,10 +1308,12 @@ hides (REFUSE-HIDDEN-DELETION); a carriage return and the newline after it
 that an edge would part go together (TUATARA.BUFFER:WHOLE-LINE-ENDS). With
 SPLIT-AT, a position between them, the text before it goes at the front of
 the kill and the rest after it, so that kills made on both sides of point
-read in order. What the buffer's mode does after a kill follows it
-\(MODE-KILL-FOLLOW-UP). Returns where the text killed was, START moved by
-what the mode changed."
+read in order. Refused, nothing put on the kill ring, when the text reaches
+outside the part of BUFFER shown. What the buffer's mode does after a kill
+follows it (MODE-KILL-FOLLOW-UP). Returns where the text killed was, START
+moved by what the mode changed."
   (multiple-value-setq (start end) (tuatara.buffer:whole-line-ends buffer start end))
+  (tuatara.buffer:check-within-narrowing buffer start end)
   (refuse-hidden-deletion buffer start end)
   (let ((follow-up (mode-kill-follow-up (buffer-major-mode buffer) buffer start end)))
     (if (and split-at (< start split-at end))
@@ -1291,7 +1428,7 @@ spans."
     (unless folds-checked (refuse-hidden-deletions buffer spans))
     (when before (funcall before))
     (if (and (every #'null (rest replacements))
-             (or (> (loop for (s . e) in spans sum (- e s)) tuatara.buffer:*large-edit-octets*)
+             (or (> (tuatara.text:ranges-octets spans) tuatara.buffer:*large-edit-octets*)
                  ;; a rope made aside is spliced from a smaller size; a string's length counts its
                  ;; characters, each one octet at least
                  (if (tuatara.text:rope-p first)
@@ -1395,10 +1532,14 @@ always kept, however large. Lower it to hold less memory with kills.
 - nil: no limit but *KILL-RING-LENGTH*."
   :values (or (member nil) (integer 1 *)))
 
-(defun push-kill (text)
-  "Put TEXT first on the kill ring, forgetting the kills past *KILL-RING-LENGTH*,
-and the oldest past *KILL-RING-OCTETS* together."
-  (let ((tail (nthcdr (1- (max 1 *kill-ring-length*)) (push text (editor-kill-ring *editor*)))))
+(defun push-kill (text &key under)
+  "Put TEXT first on the kill ring, or with UNDER second, under the newest
+kill, forgetting the kills past *KILL-RING-LENGTH*, and the oldest past
+*KILL-RING-OCTETS* together; the first is always kept."
+  (if (and under (editor-kill-ring *editor*))
+      (push text (rest (editor-kill-ring *editor*)))
+      (push text (editor-kill-ring *editor*)))
+  (let ((tail (nthcdr (1- (max 1 *kill-ring-length*)) (editor-kill-ring *editor*))))
     (when tail (setf (cdr tail) nil)))
   (when *kill-ring-octets*
     (let ((total 0))
@@ -1436,10 +1577,7 @@ did not go to the clipboard, put it second, under that kill, which is newer."
       (when (and text (plusp (length text))
                  (not (equal text *clipboard-sent*))
                  (not (equal text (first (editor-kill-ring *editor*)))))
-        (push-kill text)
-        (when under
-          (let ((ring (editor-kill-ring *editor*)))
-            (when (cdr ring) (rotatef (first ring) (second ring)))))
+        (push-kill text :under under)
         (setf *clipboard-sent* text)))))
 
 (defun span-texts (buffer spans &key string)
@@ -1448,10 +1586,11 @@ kill: a string, or when more octets than *CLIPBOARD-SIZE-LIMIT* and STRING is
 false, a rope sharing the buffer's own (TUATARA.BUFFER:BUFFER-SLICE), made at
 once and copying nothing whatever its size. Such a kill stays good after its
 buffer is killed."
-  (if (and (not string) (> (loop for (start . end) in spans sum (- end start)) *clipboard-size-limit*))
+  (if (and (not string) (> (tuatara.text:ranges-octets spans) *clipboard-size-limit*))
       (reduce #'kill-join (mapcar (lambda (span) (tuatara.buffer:buffer-slice buffer (car span) (cdr span))) spans))
-      (apply #'concatenate 'string
-             (mapcar (lambda (span) (tuatara.buffer:buffer-string buffer :start (car span) :end (cdr span))) spans))))
+      (with-output-to-string (out)
+        (loop for (start . end) in spans
+              do (write-string (tuatara.buffer:buffer-string buffer :start start :end end) out)))))
 
 (defun region-text (buffer start end &key string)
   "The text of BUFFER from START below END as its windows show it, to copy,
@@ -1698,10 +1837,7 @@ selection and that command: a longer run of keys is a keyboard macro's work."
         (message "There is no command to repeat")
         (destructuring-bind (command given . key) entry
           (when (eq (car *repeat-selection*) entry)
-            (let ((own (prefix-given)))
-              (set-prefix *editor* nil)
-              (funcall (cdr *repeat-selection*))
-              (set-prefix *editor* (car own) (cdr own))))
+            (call-without-prefix (cdr *repeat-selection*)))
           (unless (prefix-argument)
             (set-prefix *editor* (car given) (cdr given)))
           (let ((typed (editor-this-key *editor*)))

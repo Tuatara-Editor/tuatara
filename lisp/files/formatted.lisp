@@ -124,7 +124,7 @@ header.
 (set-formatted-file-header :org (format nil \"#+title: {title}~%#+date: {date}~2%\"))."
   (let ((type (assoc kind *formatted-file-types*)))
     (unless type
-      (refuse "~s is no kind of file; use one of ~{~(~s~)~^ ~}." kind (mapcar #'first *formatted-file-types*)))
+      (refuse "~s is no kind of file; use one of ~{~(~s~)~^ ~}" kind (mapcar #'first *formatted-file-types*)))
     (setf *formatted-file-types*
           (substitute (list* (first type) (second type) (third type) header (nthcdr 4 type)) type
                       *formatted-file-types*))
@@ -330,55 +330,126 @@ Org, 2026-09-27 in text, 2026-09-27T21:34:46+13:00 in Markdown."
 
 ;;; Reading a note's front matter
 
-(defun front-matter (head style)
-  "The title and the tags HEAD, the start of a note, gives in its front matter,
-the lines at its top before a blank line or the body, as two values. In Org
-\(STYLE :org) they are its #+title: and #+filetags: lines among its keyword
-lines (comments among them too). In Markdown (:markdown) or text (:text) they
-are its title and tags lines (title = and tags = in Markdown's TOML). Markdown's
-front matter is between lines of --- or +++. A title in double quotes is read as
-written in them (\" a quote); the tags a list of words, as :a:b: in Org, [\"a\",
-\"b\"] in Markdown, a  b in text. NIL for a title it has not, or an empty one,
-and for no tags. Only the first 4096 characters of HEAD are looked at."
-  (let ((lines (uiop:split-string (subseq head 0 (min (length head) 4096)) :separator '(#\Newline)))
-        (title nil) (tags nil))
-    (when (and lines (member (string-right-trim '(#\Return #\Space) (first lines)) '("---" "+++") :test #'string=))
-      (pop lines))
+(defun note-header (lines style &key cut)
+  "Where the header of a note is among LINES, its first lines, as three values:
+the first line of it, the line after it, and how its fields are written, :ORG
+\(#+title: X), :TEXT and :YAML (title: X) or :TOML (title = X). The first two
+are the same when it has none: where a header would go. STYLE is the note's
+\(*FORMATTED-FILE-TYPES*). In Org the comment lines and the drawer of
+properties at the top stay before the header, which is keyword lines, with
+comments among them. A text file's is fields, with title or tags among them, and
+a line of dashes under them. Markdown's is what stands between two lines of ---
+\(YAML) or of +++ (TOML), those lines counted. With CUT, LINES are not all of
+the note, and a header they do not see the end of reaches to their end."
+  (flet ((bare (n) (and (< n (length lines)) (string-right-trim '(#\Return #\Space #\Tab) (elt lines n))))
+         (dashes-p (line) (and (plusp (length line)) (every (lambda (c) (char= c #\-)) line))))
+    (ecase style
+      (:org
+       (let ((at 0) (start 0) (end nil))
+         ;; what stays before the header: comments and the drawer, empty lines between them
+         (loop for line = (bare at)
+               while (and line (or (string= line "") (header-comment-p line) (string-equal line ":PROPERTIES:")))
+               do (if (string-equal line ":PROPERTIES:")
+                      (let ((closed (loop for n from (1+ at) below (length lines)
+                                          when (string-equal (string-left-trim " " (bare n)) ":END:") return n)))
+                        (if closed (setf at (1+ closed) start at) (return)))
+                      (progn (incf at) (unless (string= line "") (setf start at)))))
+         (loop for n from at
+               for line = (bare n)
+               while (and line (or (header-field-parts line :org) (header-comment-p line)))
+               unless (header-comment-p line) do (setf end (1+ n)))
+         (if end (values at end :org) (values start start :org))))
+      (:text
+       (let* ((end (or (loop for n from 0 below (length lines)
+                             unless (header-field-parts (bare n) :text) return n)
+                       (length lines)))
+              (told (loop for n from 0 below end
+                            thereis (member (header-field-parts (bare n) :text) '("title" "tags")
+                                            :test #'string-equal))))
+         (values 0 (cond ((not told) 0) ((dashes-p (bare end)) (1+ end)) (t end)) :text)))
+      (:markdown
+       (let* ((fence (find (bare 0) '("---" "+++") :test #'equal))
+              (closed (and fence (loop for n from 1 below (length lines) when (string= fence (bare n)) return n))))
+         (values 0 (cond (closed (1+ closed)) ((and fence cut) (length lines)) (t 0))
+                 (if (equal fence "+++") :toml :yaml)))))))
+
+(defun header-comment-p (line)
+  "True when LINE of an Org file is a comment: # alone, or before a space."
+  (and (uiop:string-prefix-p "#" line) (or (= (length line) 1) (char= (char line 1) #\Space))))
+
+(defun header-field-parts (line syntax)
+  "The name of the field LINE of a header gives, written as SYNTAX (NOTE-HEADER)
+writes them, and as a second value where what it says begins in LINE; NIL for
+another line."
+  (multiple-value-bind (start end starts ends)
+      ;; each scanner made once, not for every line
+      (cl-ppcre:scan (ecase syntax
+                       (:org (load-time-value (cl-ppcre:create-scanner "^#\\+([^\\s:]+):[ \\t]*") t))
+                       ((:text :yaml) (load-time-value (cl-ppcre:create-scanner "^([\\w-]+)[ \\t]*:[ \\t]*") t))
+                       (:toml (load-time-value (cl-ppcre:create-scanner "^([\\w-]+)[ \\t]*=[ \\t]*") t)))
+                     line)
+    (and start (values (subseq line (aref starts 0) (aref ends 0)) end))))
+
+(defun header-field-names (syntax)
+  "What a header written as SYNTAX (NOTE-HEADER) calls the title and the
+keywords, as two values."
+  (values "title" (if (eq syntax :org) "filetags" "tags")))
+
+(defun without-order-mark (text)
+  "TEXT without the byte order mark (BOM) it may begin with, and as a second
+value that mark, or an empty string."
+  (if (and (plusp (length text)) (char= (char text 0) (code-char #xFEFF)))
+      (values (subseq text 1) (subseq text 0 1))
+      (values text "")))
+
+(defun front-matter (head style &key (cut (>= (length head) 4096)))
+  "The title, the tags and the identifier HEAD, the start of a note, gives in
+its front matter, its header (NOTE-HEADER) read as a note of STYLE (:org,
+:markdown, :text) has it, as three values: what its #+title:, #+filetags: and
+#+identifier: lines say in Org, its title, tags and identifier fields in
+Markdown and text, the identifier only when it is one (20260927T213446). A
+title in double quotes is read as written in them (\" a quote); the tags a
+list of words, as :a:b: in Org, [\"a\", \"b\"] in Markdown, a  b in text. NIL
+for a title it has not, or an empty one, for no tags and for no identifier.
+Only the first 4096 characters of HEAD are looked at; CUT is true when they
+may not be the whole note."
+  (let ((lines (mapcar (lambda (line) (string-right-trim '(#\Return #\Space #\Tab) line))
+                       (uiop:split-string (without-order-mark (subseq head 0 (min (length head) 4096)))
+                                          :separator '(#\Newline))))
+        (title nil) (tags nil) (identifier nil))
     (flet ((unquoted (value)
              (if (and (>= (length value) 2) (char= (char value 0) #\") (char= (char value (1- (length value))) #\"))
                  (cl-ppcre:regex-replace-all "\\\\([\"\\\\])" (subseq value 1 (1- (length value))) "\\1")
                  value)))
-      (dolist (line lines)
-        (let ((line (string-right-trim '(#\Return #\Space #\Tab) line)))
-          (multiple-value-bind (key value)
-              (multiple-value-bind (match groups)
-                  ;; each scanner made once, not for every line
-                  (cl-ppcre:scan-to-strings (if (eq style :org)
-                                                (load-time-value (cl-ppcre:create-scanner "^#\\+(\\w+):(.*)$") t)
-                                                (load-time-value (cl-ppcre:create-scanner "^(\\w+)\\s*[:=](.*)$") t))
-                                            line)
-                (if match (values (aref groups 0) (string-trim '(#\Space #\Tab) (aref groups 1))) (values nil nil)))
-            (cond ((and key (string-equal key "title") (null title))
-                   (setf title (if (eq style :org) value (unquoted value))))
-                  ((and key (string-equal key (if (eq style :org) "filetags" "tags")) (null tags))
-                   (setf tags (tuatara.text:split-words (string-trim "[]" value)
-                                                        (if (eq style :org)
-                                                            '(#\: #\Space #\Tab)
-                                                            '(#\, #\" #\' #\Space #\Tab)))))
-                  (key)
-                  ;; a comment among Org's keyword lines
-                  ((and (eq style :org) (uiop:string-prefix-p "#" line)))
-                  (t (return)))))))
-    (values (and title (plusp (length title)) title) tags)))
+      (multiple-value-bind (start end syntax) (note-header lines style :cut cut)
+        (multiple-value-bind (title-name tags-name) (header-field-names syntax)
+          (loop for line in (subseq lines start end)
+                ;; what follows the first table of TOML is in that table
+                until (and (eq syntax :toml) (uiop:string-prefix-p "[" line))
+                do (multiple-value-bind (name from) (header-field-parts line syntax)
+                     (cond ((null name))
+                           ((and (string-equal name title-name) (null title))
+                            (setf title (if (eq syntax :org) (subseq line from) (unquoted (subseq line from)))))
+                           ((and (string-equal name tags-name) (null tags))
+                            (setf tags (tuatara.text:split-words (string-trim "[]" (subseq line from))
+                                                                 (if (eq syntax :org)
+                                                                     '(#\: #\Space #\Tab)
+                                                                     '(#\, #\" #\' #\Space #\Tab)))))
+                           ((and (string-equal name "identifier") (null identifier))
+                            (setf identifier (unquoted (subseq line from))))))))))
+    (values (and title (plusp (length title)) title)
+            tags
+            (and identifier (= (length identifier) 15) (identifier-at-start-p identifier)
+                 (identifier-time identifier) identifier))))
 
 (defun note-front-matter (path)
-  "The title and the tags the note at PATH gives in its front matter
-\(FRONT-MATTER), as two values, read from its first lines as
+  "The title, the tags and the identifier the note at PATH gives in its front
+matter (FRONT-MATTER), as three values, read from its first lines as
 TUATARA.IO:FILE-HEAD reads them, untouched; NIL for a file of no kind notes
 are kept in (*FORMATTED-FILE-TYPES*) or one that cannot be read."
   (let* ((type (formatted-file-type-for (name-extension (tuatara.io:native-file-name path))))
          (octets (and type (tuatara.io:file-head path 4096))))
-    (and octets (front-matter (tuatara.text:lenient-string octets) (third type)))))
+    (and octets (front-matter (tuatara.text:lenient-string octets) (third type) :cut (>= (length octets) 4096)))))
 
 ;;; Listing the notes
 
@@ -815,7 +886,7 @@ subdirectory chosen), the title, the keywords, the kind of file (an entry of
   (let* ((prompts (remove-if (lambda (question) (member question skip)) *formatted-file-prompts*))
          (directory *formatted-file-directory*) (keywords '())
          (type (or (find *formatted-file-type* *formatted-file-types* :key #'first) (first *formatted-file-types*)))
-         (template (formatted-template-text (first (formatted-templates))))
+         (template "") ; the blank one
          (subdirectories (and (member :subdirectory prompts) (list-formatted-subdirectories)))
          (keyword-listing (and (member :keywords prompts) (multiple-value-list (list-formatted-keywords)))))
     (unwind-protect
@@ -833,20 +904,14 @@ subdirectory chosen), the title, the keywords, the kind of file (an entry of
       (when (second keyword-listing) (stop-gathering (second keyword-listing))))
     (values directory title keywords type template)))
 
-(defun ask-formatted-file (&key (title ""))
-  "Ask what *FORMATTED-FILE-PROMPTS* says (ASK-FORMATTED-FILE-ANSWERS, TITLE
-offered for the title), and make the file: a new one with a formatted name in
-*FORMATTED-FILE-DIRECTORY*."
-  (multiple-value-bind (directory title keywords type template) (ask-formatted-file-answers :title title)
-    (make-formatted-file directory title keywords (second type) :template template)))
-
 (define-command new-file-formatted (:cursors :once)
   "Make a new file with a formatted name in *FORMATTED-FILE-DIRECTORY*:
 asks what *FORMATTED-FILE-PROMPTS* says (as standard the title, the
 subdirectory, the keywords, the kind of file and the template), and names it as
 find-file-formatted does, with the header for its kind. Nothing is written
 until it is saved."
-  (ask-formatted-file))
+  (multiple-value-bind (directory title keywords type template) (ask-formatted-file-answers)
+    (make-formatted-file directory title keywords (second type) :template template)))
 
 (define-command open-file-formatted (:cursors :once)
   "Open one of your files with formatted names, those in

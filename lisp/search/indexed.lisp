@@ -338,6 +338,17 @@ about PIECE octets."
 
 ;;; Kept on disk between sessions
 
+(defparameter *index-format* 4
+  "The number in the first line of an index kept on disk (SAVE-INDEX). It is
+raised when what is kept changes, and when what counts as text does
+\(TUATARA.IO:OCTETS-KIND), so that a file found not to be text before is looked
+at again: an index of another number is not taken.")
+
+(defun index-head (index)
+  "The first lines of INDEX kept on disk: the format's number and the
+directory it keeps."
+  (format nil "tuatara index ~d~%R ~a~%" *index-format* (escape-path (directory-index-root index))))
+
 (defun index-cache-directory (root)
   "The directory the index of ROOT is kept in on disk, made if needed, for you
 alone: indexes/ in the cache directory, then ROOT's name written as one file
@@ -468,7 +479,7 @@ and not a link."
     (tuatara.io:write-private-file
      (concatenate 'string directory "index")
      (with-output-to-string (out)
-       (format out "tuatara index 3~%R ~a~%" (escape-path (directory-index-root index)))
+       (write-string (index-head index) out)
        (loop for p across (directory-index-pieces index)
              for corpus = (index-piece-corpus p)
              do (format out "P ~a ~d ~d ~a~%" (index-piece-file p) (length (file-corpus-paths corpus))
@@ -497,7 +508,7 @@ the piece's start, within it. A piece whose file is not as it was written
 of its files is read from them again."
   (let ((text (ignoring-errors-reported ("reading the index kept in ~a" directory)
                 (tuatara.io:file-text (concatenate 'string directory "index") :missing nil)))
-        (head (format nil "tuatara index 3~%R ~a~%" (escape-path (directory-index-root index)))))
+        (head (index-head index)))
     (when (and text (uiop:string-prefix-p head text))
       (ignoring-errors-reported ("reading the index kept in ~a" directory)
         (let ((pieces '()) (not-text (make-hash-table :test 'equal)) (current nil))
@@ -740,12 +751,15 @@ CHANGED: only those directories listed again."
 (defun index-for (directory)
   "The index kept read that holds DIRECTORY (its root, or a directory under
 it), once it has been read, and as a second value DIRECTORY's path from its
-root (\"\" for the root itself); NIL when there is none."
+root (\"\" for the root itself); NIL when there is none. A directory an index
+left out, hidden or as a .gitignore file says, is not in it: its files are
+found only by reading the directory itself."
   (let ((wanted (ignoring-errors-reported ("reading the directory name ~s" directory) (directory-name directory))))
     (when wanted
       (dolist (index *directory-indexes*)
-        (let ((root (directory-index-root index)))
-          (when (and (directory-index-ready index) (uiop:string-prefix-p root wanted))
+        (let ((root (directory-index-root index)) (tree (directory-index-tree index)))
+          (when (and (directory-index-ready index) (uiop:string-prefix-p root wanted)
+                     tree (nth-value 1 (gethash wanted tree)))
             (return (values index (subseq wanted (length root))))))))))
 
 (defun index-search-start (index inside)

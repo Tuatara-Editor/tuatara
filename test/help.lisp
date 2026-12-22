@@ -643,3 +643,26 @@ second when that row does not go on from it."
         (false (search ", " words) "~a" words))
       (true (search "not there" (tuatara.defaults::directory-words (list (concatenate 'string odd "/none?")))))
       (is string= "/no/such/s*rc/lisp/x.lisp" (tuatara.defaults::source-file-here "/no/such/s*rc/lisp/x.lisp")))))
+
+(define-test (help made-again-when-read-again)
+  ;; the help of a command, a function and a key is made again by revert-buffer, the keys as they are then
+  (let ((made 0))
+    (sb-int:encapsulate 'tuatara.defaults::describe-command-pieces 'counted
+                        (lambda (old symbol) (incf made) (funcall old symbol)))
+    (sb-int:encapsulate 'tuatara.defaults::describe-function-pieces 'counted
+                        (lambda (old symbol) (incf made) (funcall old symbol)))
+    (unwind-protect
+         (dolist (keys '("M-x d e s c r i b e - c o m m a n d RET h e x - m o d e RET"
+                         "M-x d e s c r i b e - f u n c t i o n RET h e x - m o d e RET"
+                         "M-x d e s c r i b e - k e y RET C-x C-s"))
+           (multiple-value-bind (f editor) (run-keys keys :text "" :width 100 :height 30)
+             (declare (ignore f))
+             (let ((help (tuatara.buffer:find-buffer "*Help*"))
+                   (before made))
+               (true help)
+               (when help
+                 (let ((tuatara.command:*editor* editor))
+                   (funcall (tuatara.buffer:buffer-local help :refill) help))
+                 (is > before made "~a" keys)))))
+      (sb-int:unencapsulate 'tuatara.defaults::describe-command-pieces 'counted)
+      (sb-int:unencapsulate 'tuatara.defaults::describe-function-pieces 'counted))))

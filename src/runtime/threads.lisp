@@ -53,6 +53,15 @@ that may make writes seen out of order (many ARM ones) too. Returns VALUE."
        (sb-thread:barrier (:write))
        (setf ,place ,made))))
 
+(defmacro published (place)
+  "The value of PLACE, read without a lock where another thread sets it by
+PUBLISH, such as a mark that work is done: what that thread wrote before it
+set PLACE is seen whole by every read after this one, of other places too, on
+a processor that may take reads out of order (many ARM ones) too. Reading
+PLACE and then only what it holds needs no PUBLISHED; reading it and then
+another place does."
+  `(prog1 ,place (sb-thread:barrier (:read))))
+
 (defmacro with-lisp-float-traps (&body body)
   "Run BODY with the floating-point traps Lisp code is written for: a division
 by zero, an overflow or an operation with no answer signals an error rather
@@ -235,12 +244,3 @@ THREAD is NIL, work that never had one."
 not end within SECONDS, and is left to end on its own."
   (debug-report :job "~a did not stop within ~a s (thread ~a); left to end on its own"
                 what seconds (sb-thread:thread-name thread)))
-
-(defmacro published (place)
-  "The value of PLACE, read without a lock where another thread sets it by
-PUBLISH, such as a mark that work is done: what that thread wrote before it
-set PLACE is seen whole by every read after this one, of other places too, on
-a processor that may take reads out of order (many ARM ones) too. Reading
-PLACE and then only what it holds needs no PUBLISHED; reading it and then
-another place does."
-  `(prog1 ,place (sb-thread:barrier (:read))))

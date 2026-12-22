@@ -95,8 +95,7 @@ every client is offered is no client's own."
   "True when BUFFER is offered to CLIENT where buffers are chosen from (the
 buffers to switch to, the one used before, the files to save): it is
 CLIENT's, or no one's, or CLIENT sees all (CLIENT-SEES-ALL-P)."
-  (let ((clients (buffer-clients buffer)))
-    (and (or (client-sees-all-p client) (null clients) (member client clients)) t)))
+  (or (null (buffer-clients buffer)) (client-own-buffer-p client buffer)))
 
 (defun client-buffers (&optional (buffers tuatara.buffer:*buffers*) (client (current-client)))
   "Those of BUFFERS offered to CLIENT (CLIENT-SEES-BUFFER-P), in their order."

@@ -181,14 +181,22 @@ START below END, OPEN not escaped (WRAPPED-MATCH)."
 (defun wrap-spans (buffer bounds open close)
   "Put the characters OPEN and CLOSE around each stretch of BOUNDS, a list of
 \(START END) octets of BUFFER in order, or take them off every one when they
-stand just outside every one already (ALREADY-WRAPPED-P); one change for undo
+stand just outside every one already (ALREADY-WRAPPED-P), a delimiter between
+two stretches that stands for both taken off once; one change for undo
 \(DELETE-SPANS). Two values: the positions DELETE-SPANS returns, two for each
 stretch, and whether the pairs were taken off."
   (let ((off (every (lambda (bound) (already-wrapped-p buffer (first bound) (second bound) open close)) bounds)))
     (values (if off
-                (delete-spans buffer (loop for (s e) in bounds
-                                           collect (cons (tuatara.buffer:buffer-forward-char buffer s -1) s)
-                                           collect (cons e (tuatara.buffer:buffer-forward-char buffer e))))
+                (let* ((spans (loop for (s e) in bounds
+                                    collect (cons (tuatara.buffer:buffer-forward-char buffer s -1) s)
+                                    collect (cons e (tuatara.buffer:buffer-forward-char buffer e))))
+                       (positions (delete-spans buffer (loop for (span next) on spans
+                                                             unless (equal span next) collect span)))
+                       (i -1))
+                  (coerce (loop for (span next) on spans
+                                collect (aref positions (1+ i))
+                                unless (equal span next) do (incf i))
+                          'vector))
                 (delete-spans buffer (loop for (s e) in bounds collect (cons s s) collect (cons e e))
                               :replacements (loop with opening = (string open) and closing = (string close)
                                                   repeat (length bounds) collect opening collect closing)))

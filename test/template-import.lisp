@@ -639,8 +639,8 @@ said of it."
 
 (define-test (template-import docx-section-marks-in-linear-time)
   ;; a long section of pages turned sideways, full of headings, is marked in time in step with its length
-  (let ((tuatara.defaults::*docx-reading* (tuatara.defaults::docx-reading-of
-                                           "s.docx" (tuatara.defaults::zip-octets '(("word/document.xml" . "<w:document/>")))))
+  (let ((tuatara.defaults::*office-reading* (tuatara.defaults::docx-reading-of
+                                             "s.docx" (tuatara.defaults::zip-octets '(("word/document.xml" . "<w:document/>")))))
         (sideways "<w:sectPr><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/></w:sectPr>")
         (upright "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>"))
     (flet ((seconds (count)
@@ -740,3 +740,120 @@ said of it."
       (let ((latex (alexandria:read-file-into-string tex)))
         (true (search "\\fancyhead[R]{Survey" latex))
         (false (search "Even words" latex))))))
+
+(defun latex-note-of (latex)
+  "LATEX, the inside of a LaTeX document, as the text of an Org note."
+  (let* ((tuatara.defaults::*latex-org-source* latex)
+         (tuatara.defaults::*latex-org-text* (tuatara.defaults::latex-blank-comments latex))
+         (tuatara.defaults::*latex-group-ends* nil)
+         (tuatara.defaults::*latex-org-levels* '("section" "subsection"))
+         (tuatara.defaults::*template-import* (tuatara.defaults::make-template-import)))
+    (tuatara.defaults::latex-org-note-text 0 (length latex))))
+
+(define-test (template-import latex-words-after-a-command-kept)
+  ;; a command left out of the note takes its own groups with it and no more
+  (loop for (latex note) in '(("\\noindent {Important words} after" "Important words after")
+                              ("\\large{\\textbf{Title}} x" "*Title* x")
+                              ("{\\bfseries {Bold name} rest}" "Bold name rest")
+                              ("\\noindent [1] First" "[1] First")
+                              ("\\centering{Word}" "Word")
+                              ("\\label{sec:a}{Kept} b" "Kept b")
+                              ("a \\setlength{\\parskip}{1pt}{Kept}" "a Kept")
+                              ("a \\addcontentsline{toc}{section}{Left out} b" "a b")
+                              ("a \\vspace*{2pt} b \\color[rgb]{1,0,0} c" "a b c")
+                              ("a \\linebreak[4] b" "a b"))
+        do (is string= note (cl-ppcre:regex-replace-all " +" (latex-note-of latex) " "))))
+
+(define-test (template-import latex-environments-own-groups-left-out)
+  (loop for (latex note) in '(("\\begin{figure}[ht]
+Words
+\\end{figure}" "Words")
+                              ("\\begin{minipage}[t]{0.5\\textwidth}Hi\\end{minipage}" "Hi")
+                              ("\\begin{multicols}{2}Hi\\end{multicols}" "Hi")
+                              ("\\begin{wrapfigure}{r}{0.5\\textwidth}Hi\\end{wrapfigure}" "Hi")
+                              ("\\begin{center}{Hi} [there]\\end{center}" "Hi [there]")
+                              ("\\begin{lstlisting}[language=C, caption=x]
+int x;
+\\end{lstlisting}" "#+begin_src c
+int x;
+#+end_src")
+                              ("\\begin{lstlisting}[numbers=left]
+int x;
+\\end{lstlisting}" "#+begin_example
+int x;
+#+end_example")
+                              ("\\begin{minted}[linenos]{python}
+x = 1
+\\end{minted}" "#+begin_src python
+x = 1
+#+end_src")
+                              ("\\begin{verbatim*}
+a \\b {c}
+\\end{verbatim*}" "#+begin_example
+a \\b {c}
+#+end_example")
+                              ("\\begin{tabular}[t]{ll}
+a & b \\\\ \\cmidrule(lr){1-2}
+c & d
+\\end{tabular}" "| a | b |
+|-
+| c | d |"))
+        do (is string= note (latex-note-of latex))))
+
+(define-test (template-import latex-renewed-commands-are-no-fields)
+  ;; \renewcommand sets what LaTeX has already: the template keeps it, and only new commands are asked for
+  (with-test-directory (dir)
+    (let ((source (namestring (merge-pathnames "renewed.tex" dir)))
+          (tex (namestring (merge-pathnames "out/renewed.tex" dir)))
+          (tuatara.defaults::*note-templates-directory* (namestring (merge-pathnames "nt/" dir))))
+      (alexandria:write-string-into-file
+       (format nil "\\documentclass{article}~%\\renewcommand{\\arraystretch}{1.3}~%\\newcommand{\\refnumber}{REF-1}~%~
+                    \\title{T}~%\\begin{document}~%\\maketitle~%\\section{One}~%Words \\refnumber~%\\end{document}~%")
+       source)
+      (let ((note (alexandria:read-file-into-string (tuatara.defaults::latex-import source "renewed" :tex tex)))
+            (template (alexandria:read-file-into-string tex)))
+        (true (search "\\renewcommand{\\arraystretch}{1.3}" template) "~a" template)
+        (false (search "arraystretch" note) "~a" note)
+        (true (search "REF-1" note) "~a" note)))))
+
+(define-test (template-import docx-control-around-a-marked-word)
+  ;; a spelling mark (w:proofErr) in a control within a line is no paragraph
+  (let ((tuatara.defaults::*template-import* (tuatara.defaults::make-template-import)))
+    (is string= "<w:p><w:sdt><w:sdtPr><w:alias w:val=\"Name\"/></w:sdtPr><w:sdtContent><w:r><w:t>{{{name_field}}}</w:t></w:r></w:sdtContent></w:sdt></w:p>"
+        (tuatara.defaults::docx-import-controls
+         "<w:p><w:sdt><w:sdtPr><w:alias w:val=\"Name\"/></w:sdtPr><w:sdtContent><w:proofErr w:type=\"spellStart\"/><w:r><w:t>Bob</w:t></w:r></w:sdtContent></w:sdt></w:p>"))))
+
+(define-test (template-import docx-relations-left-out-however-named)
+  ;; a left out part is told from the part's directory or the root; an address on the web is none
+  (is string= "<R><Relationship Id=\"e\" Target=\"people/x\" TargetMode=\"External\"/><Relationship Id=\"f\" Target=\"styles.xml\"/></R>"
+      (tuatara.defaults::docx-import-left-out-relations
+       "<R><Relationship Id=\"a\" Target=\"/word/comments.xml\"/><Relationship Id=\"b\" Target=\"comments.xml\"/><Relationship Id=\"c\" Target=\"../customXml/item1.xml\"/><Relationship Id=\"d\" Target=\"docProps/app.xml\"/><Relationship Id=\"e\" Target=\"people/x\" TargetMode=\"External\"/><Relationship Id=\"f\" Target=\"styles.xml\"/></R>")))
+
+(define-test (template-import docx-facts-of-its-writer-left-out)
+  ;; who made the document, for whom, and a picture of its first page never reach the template
+  (with-test-directory (dir)
+    (let* ((source (write-docx-parts
+                    (merge-pathnames "facts.docx" dir)
+                    (append
+                     (remove "_rels/.rels" (remove "[Content_Types].xml" (docx-report-parts) :key #'car :test #'string=)
+                             :key #'car :test #'string=)
+                     '(("[Content_Types].xml" . "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/><Override PartName=\"/customXml/itemProps1.xml\" ContentType=\"application/x\"/></Types>")
+                       ("_rels/.rels" . "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties\" Target=\"docProps/app.xml\"/><Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail\" Target=\"docProps/thumbnail.jpeg\"/></Relationships>")
+                       ("docProps/app.xml" . "<Properties><Company>Raglan Surveys</Company></Properties>")
+                       ("docProps/custom.xml" . "<Properties><property name=\"Client\">Otago</property></Properties>")
+                       ("docProps/thumbnail.jpeg" . "a picture")
+                       ("customXml/item1.xml" . "<data>Otago</data>")
+                       ("customXml/itemProps1.xml" . "<item/>")))))
+           (words (nth-value 1 (import-docx-into dir source "facts"))))
+      (flet ((there-p (name) (probe-file (merge-pathnames (format nil "t/facts/~a" name) dir)))
+             (part (name) (tuatara.io:file-text (format nil "~at/facts/~a" (namestring dir) name))))
+        (dolist (name '("docProps/app.xml" "docProps/custom.xml" "docProps/thumbnail.jpeg" "customXml/item1.xml"
+                        "customXml/itemProps1.xml"))
+          (false (there-p name) "~a" name))
+        (false (search "Bird Survey" (part "docProps/core.xml")))
+        (false (search "docProps/app.xml" (part "[Content_Types].xml")))
+        (false (search "customXml" (part "[Content_Types].xml")))
+        (let ((relations (part "_rels/.rels")))
+          (true (search "word/document.xml" relations))
+          (false (search "docProps" relations) "~a" relations))
+        (true (find-if (lambda (w) (search "its properties, the picture" w)) words) "~s" words)))))

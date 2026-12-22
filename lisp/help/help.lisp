@@ -333,8 +333,8 @@ others are where Steel Bank Common Lisp (SBCL)'s source records say."
 file a link that shows the definition. Every command is offered, those made
 for another kind of buffer too."
   (let ((chosen (completing-read "Describe command: " (command-candidates :everywhere t) :require-match t)))
-    (when (symbolp chosen)
-      (show-help-pieces (describe-command-pieces chosen)))))
+    (when (and chosen (symbolp chosen))
+      (show-help-pieces (lambda () (describe-command-pieces chosen))))))
 
 (defun function-kind (symbol)
   "What SYMBOL names as an operator, in words: a command, a special operator, a
@@ -448,8 +448,8 @@ alone describes it."
                                   (and symbol (fboundp symbol) symbol))))))
          (chosen (completing-read "Describe function: " (function-candidates)
                                   :require-match t :default here)))
-    (when (and (symbolp chosen) chosen)
-      (show-help-pieces (describe-function-pieces chosen)))))
+    (when (and chosen (symbolp chosen))
+      (show-help-pieces (lambda () (describe-function-pieces chosen))))))
 
 (define-command describe-key (:cursors :once)
   "Read a key sequence and show the command it runs and that command's
@@ -468,10 +468,10 @@ documentation, the question taken away once the keys are read."
               (show-help-pieces (list (cons (tuatara.frontend:key-sequence-description specs) :help-key-binding)
                                       (format nil " is undefined.~%")))
               (return))
-             (t (show-help-pieces (cons (format nil "~a runs the command ~(~a~).~%~%"
-                                                (mark-key (tuatara.frontend:key-sequence-description specs))
-                                                binding)
-                                        (describe-command-pieces binding)))
+             (t (let ((keys (tuatara.frontend:key-sequence-description specs)))
+                  (show-help-pieces (lambda ()
+                                      (cons (format nil "~a runs the command ~(~a~).~%~%" (mark-key keys) binding)
+                                            (describe-command-pieces binding)))))
                 (return)))))))
 
 (defun tuatara-variables ()
@@ -600,7 +600,7 @@ words typed, in *Apropos*. Each name is a link to its description:
            (dolist (s (sort commands #'string< :key #'symbol-name))
              (let ((s s) (name (string-downcase (symbol-name s))))
                (put "  ")
-               (put name :button (lambda () (show-help-pieces (describe-command-pieces s))))
+               (put name :button (lambda () (show-help-pieces (lambda () (describe-command-pieces s)))))
                ;; the keys from the 31st column
                (put (format nil
                             "~a~a~%    ~a~%"

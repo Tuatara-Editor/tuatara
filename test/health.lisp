@@ -400,3 +400,14 @@ a moment.")
       (dolist (name '(tuatara.syntax:syntax-helper-program tuatara.syntax:grammar-directories))
         (sb-int:unencapsulate name 'counted)))
     (is = 0 here)))
+
+(define-test (health old-bubblewrap-said)
+  ;; a bubblewrap older than the one with the fix of a known hole is said to be worth updating, a later one is not
+  (flet ((words (version)
+           (sb-int:encapsulate 'tuatara.io::bwrap-version-text 'said
+                               (lambda (function program) (declare (ignore function program)) version))
+           (unwind-protect (tuatara.defaults::sandbox-health-words version)
+             (sb-int:unencapsulate 'tuatara.io::bwrap-version-text 'said))))
+    (true (search "CVE-2026-87766" (words "bubblewrap 0.11.0")))
+    (true (search "no network" (words "bubblewrap 0.11.0")))
+    (false (search "CVE" (words "bubblewrap 0.12.0")))))

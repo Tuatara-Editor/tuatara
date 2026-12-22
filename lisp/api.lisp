@@ -36,6 +36,24 @@ not arrived, for what is there cannot then be told."
   (tuatara.text:rope-check-arrived rope start end)
   (tuatara.text:rope-find-octet rope value :start start :end end))
 
+(defun rope-find-line-end (rope &key (start 0) (end (tuatara.text:rope-octet-length rope)))
+  "The offset of the first octet of ROPE, a buffer's text, from START below END
+that ends a line, or NIL: a newline, or a carriage return no newline follows
+\(the octet after END looked at for one at END - 1), as the editor counts its
+lines. Refused (NOT-ARRIVED) when part of that range of a file has not
+arrived, for what is there cannot then be told. Complexity: O(log n + END -
+START)."
+  (tuatara.text:rope-check-arrived rope start (min (tuatara.text:rope-octet-length rope) (1+ end)))
+  (tuatara.text:rope-find-line-end rope :start start :end end))
+
+(defun rope-char-start (rope byte)
+  "Where the character of ROPE, a buffer's text, that holds octet BYTE begins:
+BYTE itself when a character begins there, else as far back as the first
+octet of the UTF-8 character it is part of. Refused (NOT-ARRIVED) when the
+octets before BYTE looked at have not arrived. Complexity: O(log n)."
+  (tuatara.text:rope-check-arrived rope (max 0 (- byte 3)) byte)
+  (tuatara.text:rope-char-start rope byte))
+
 (defun agenda-entry-get (entry field)
   "What the agenda entry ENTRY (as ORG-AGENDA-FILE-ENTRIES gives them) holds
 for FIELD. :FILE is the path of its file. :TEXT is the whole text of that file
@@ -52,10 +70,10 @@ the texts of the active timestamps in its text, its planning line's left out.
 :KIND is :HEADLINE, or :CHECKBOX for a list item with a checkbox kept as a
 task. :PRIORITY is Org's number for it, 2000 for [#A], 1000 for [#B] and none,
 0 for [#C]. :CATEGORY is its category. :LOGS is what its log says, in order.
-Each is one of \(:CLOSED TIMESTAMP NIL NIL) for its CLOSED: line. \(:CLOCK
+Each is one of (:CLOSED TIMESTAMP NIL NIL) for its CLOSED: line. (:CLOCK
 FROM DURATION STOPPED OPEN) is for a CLOCK: line, FROM its start as written,
 DURATION as written (1:05) and STOPPED the time of day it stopped (10:00) when
-it has an end, OPEN true while it has none. \(:DONE-NOTE TIMESTAMP NIL NIL
+it has an end, OPEN true while it has none. (:DONE-NOTE TIMESTAMP NIL NIL
 TICKED) is for a note of being done, TICKED (DONE . TOTAL) of its checkboxes
 when the line after says so, else NIL."
   (ecase field
@@ -82,16 +100,16 @@ when the line after says so, else NIL."
     (:logs (agenda-entry-logs entry))))
 
 (defun org-ts-get (ts field)
-  "What the timestamp TS (as ORG-READ-TS reads one) holds for FIELD. :ACTIVE
-is true for <...>, NIL for [...]. :YEAR, :MONTH and :DAY are its date as
-written. :DAY-NUMBER is its day as a day number (DAY-NUMBER), a date past its
-month's end counted on into the next. :HOUR and :MINUTE are its time, NIL
-without one. :END-HOUR and :END-MINUTE are the end of its time range, NIL
-without one. :ENDS-NEXT-DAY is true when that range ends before it starts
-\(22:00-06:00) and so on the next day. :REPEATER is how it repeats, :CUMULATE (+), :CATCH-UP (++) or
-:RESTART (.+), NIL when it does not. :REPEAT-VALUE and :REPEAT-UNIT are how
+  "What the timestamp TS (as ORG-READ-TS reads one) holds for FIELD. :ACTIVE is
+true for <...>, NIL for [...]. :YEAR, :MONTH and :DAY are its date as written.
+:DAY-NUMBER is its day as a day number (DAY-NUMBER), a date past its month's
+end counted on into the next. :HOUR and :MINUTE are its time, NIL without one.
+:END-HOUR and :END-MINUTE are the end of its time range, NIL without one.
+:ENDS-NEXT-DAY is true when that range ends before it starts (22:00-06:00) and
+so on the next day. :REPEATER is how it repeats, :CUMULATE (+), :CATCH-UP (++)
+or :RESTART (.+), NIL when it does not. :REPEAT-VALUE and :REPEAT-UNIT are how
 often, the unit #\\h, #\\d, #\\w, #\\m or #\\y. :WARNING is how its warning
-counts, :ALL (-) or :FIRST \(--), NIL without one. :WARNING-VALUE and
+counts, :ALL (-) or :FIRST (--), NIL without one. :WARNING-VALUE and
 :WARNING-UNIT are how long before, in the same units."
   (ecase field
     (:active (org-ts-active ts))
@@ -116,7 +134,7 @@ counts, :ALL (-) or :FIRST \(--), NIL without one. :WARNING-VALUE and
 :KIND is one of :FLOAT (the Nth or last weekday of a month), :CYCLIC (every N
 days), :BLOCK (every day from one date to another), :ANNIVERSARY (a day each
 year) and :DATE (the days whose year, month and day are as given). It is also
-one of :WEEKDAYS \(the days of the week listed, 0 for Sunday to 6 for
+one of :WEEKDAYS (the days of the week listed, 0 for Sunday to 6 for
 Saturday), :ALL (the days all its rules take) or :ANY (the days any of them
 takes). :ARGUMENTS is what its form says, as ORG-READ-RULE reads them. :HOUR,
 :MINUTE, :END-HOUR and :END-MINUTE are the time written after it, or NIL.
@@ -171,6 +189,7 @@ next day."
     tuatara.command:pop-to-buffer tuatara.command:abbreviated-path tuatara.modes:find-or-make-buffer
     ;; a buffer's text as it stands, unchanged by later edits, for work in the background
     tuatara.buffer:buffer-text tuatara.text:rope-octet-length rope-octet tuatara.text:rope-copy-into rope-find-octet
+    rope-find-line-end rope-char-start
     rope-string tuatara.text:make-rope tuatara.text:rope-line-start tuatara.text:rope-line-end
     ;; asking and waiting
     tuatara.command:read-string tuatara.command:finish-minibuffer tuatara.command:quit tuatara.command:completing-read
@@ -184,7 +203,7 @@ next day."
     ;; telling what has just happened, on the desktop and in *Notifications*
     notify
     ;; lists and text made by a command
-    set-made-text render-pieces render-table-list redraw-table-rows pieces-text collecting-pieces table-cell
+    set-made-text render-pieces render-table-list redraw-table-rows pieces-text collecting-pieces
     list-table-column-text table-heading-pieces table-row-pieces list-entry-at tuatara.terminal-emulator:ansi-pieces
     set-search-filtering
     search-filters search-filter-p search-filter-string search-filter-where search-filter-match-p light-search-filters
@@ -245,13 +264,14 @@ next day."
     ;; evidence, and the places nothing is written in
     tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+
-    tuatara.io:jpeg-frame-marker-p
+    tuatara.io:jpeg-frame-marker-p map-png-chunks
     tuatara.io:*compound-file-signature*
     ;; octets, text and dates
     tuatara.text:octets tuatara.text:octets-at-p tuatara.text:octets-search tuatara.text:octets-integer
     tuatara.text:octets-signed tuatara.text:base64-octets tuatara.text:base64-string tuatara.text:octets-words
     tuatara.text:octets-string
-    tuatara.text:octets-latin-1 tuatara.text:charset-text tuatara.text:utf-16-text tuatara.text:string-octets
+    tuatara.text:octets-latin-1 tuatara.text:charset-text tuatara.text:utf-16-text tuatara.text:utf-16-octets tuatara.text:string-octets
+    tuatara.text:string-at-p tuatara.text:octets-put-integer
     tuatara.text:string-octet-length tuatara.text:char-octet-length tuatara.text:string-octet-char-index
     tuatara.text:fold-content-line
     tuatara.text:content-text-escaped tuatara.text:content-parameter-text
@@ -280,7 +300,7 @@ next day."
     ;; Org entries as the agenda reads them, their timestamps, dates by rule and times cancelled or moved
     org-agenda-file-entries agenda-entry-get org-read-ts make-org-ts org-ts-get org-ts-text org-ts-time-text
     org-day-timestamp-text org-read-rule org-rule-get org-rule-text-p org-rule-part-text org-rule-next
-    org-occurrence-notes org-occurrence-note repeat-rule-text repeat-months repeat-open-end org-agenda-main-file
+    org-occurrence-notes org-occurrence-note org-rule-timestamp org-rule-months org-rule-open-end org-agenda-main-file
     org-capture-with org-planning-line-p *org-cancel-keywords*
     ;; an Org file written to while it may be open: its buffer, its new text by lines, saved
     tuatara.io:visit-file put-text-by-lines line-edits save-buffer-with-care

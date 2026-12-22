@@ -770,12 +770,9 @@ bisects. Complexity: O(n log n) in the stretches."
 (defun touched-p (touched start end)
   "True when one of TOUCHED's stretches, put in order by ORDER-TOUCHED,
 reaches from START to END, both included. Complexity: O(log n)."
-  (let ((low 0) (high (floor (fill-pointer touched) 2)))
-    ;; LOW ends as the count of stretches that start at END or before
-    (loop while (< low high)
-          do (let ((middle (floor (+ low high) 2)))
-               (if (<= (aref touched (* 2 middle)) end) (setf low (1+ middle)) (setf high middle))))
-    (and (plusp low) (>= (aref touched (1+ (* 2 (1- low)))) start))))
+  (let ((count (tuatara.runtime:bisect (i 0 (floor (fill-pointer touched) 2)) (<= (aref touched (* 2 i)) end))))
+    ;; of the COUNT stretches that start at END or before, the last reaches furthest
+    (and (plusp count) (>= (aref touched (1+ (* 2 (1- count)))) start))))
 
 (defun fill-change-windows (carried new stretches touched)
   "The CHANGE-WINDOWs of CARRIED for STRETCHES, what differs between its text
@@ -976,11 +973,17 @@ the result. BIAS is :BEFORE (stays before text inserted at it) or :AFTER
 possibly stale; use ANCHOR-POSITION.")
   (bias :before :type (member :before :after) :documentation "ANCHOR's bias, :BEFORE or :AFTER."))
 
+(defun check-anchor-position (version position)
+  "Signal an error unless byte POSITION is within VERSION's text."
+  (declare (type fixnum position))
+  (let ((size (rope-octet-length (version-rope version))))
+    (unless (<= 0 position size)
+      (error "Anchor position ~a is outside the text (0..~a)." position size))))
+
 (defun make-anchor (version position &key (bias :before))
   "Return an anchor at byte POSITION of VERSION with BIAS (:BEFORE by default)."
   (declare (type fixnum position))
-  (unless (<= 0 position (rope-octet-length (version-rope version)))
-    (error "Anchor position ~a is outside the text (0..~a)." position (rope-octet-length (version-rope version))))
+  (check-anchor-position version position)
   (%make-anchor (version-link version) position bias))
 
 (defun anchor-position (anchor version)
@@ -997,8 +1000,7 @@ a successor of it."
 (defun anchor-move (anchor version position)
   "Set ANCHOR to byte POSITION of VERSION."
   (declare (type fixnum position))
-  (unless (<= 0 position (rope-octet-length (version-rope version)))
-    (error "Anchor position ~a is outside the text (0..~a)." position (rope-octet-length (version-rope version))))
+  (check-anchor-position version position)
   (setf (anchor-cached anchor) position
         (anchor-link anchor) (version-link version))
   anchor)

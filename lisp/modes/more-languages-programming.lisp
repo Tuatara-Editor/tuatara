@@ -95,7 +95,7 @@
   :comment "//"
   :extensions ("cc" "hh" "c++" "cpp" "hpp" "ipp" "tpp" "cxx" "hxx" "ixx" "txx" "ino" "C" "H" "cu" "cuh" "cppm" "h++"
                "ii" "inl")
-  :file-names (".hpp.in" ".h.in"))
+  :patterns ("/[^/]*\\.hpp\\.in$" "/[^/]*\\.h\\.in$"))
 
 (define-language cpp
   "C++ source and its headers, parsed with tree-sitter-cpp."
@@ -1031,6 +1031,7 @@
 (define-major-mode hdl-mode prog-mode
   "The hardware description language of Nand2Tetris."
   :lighter "HDL"
+  :comment "//"
   :extensions ("hdl"))
 
 (define-language hdl
@@ -1461,6 +1462,7 @@
 (define-major-mode wren-mode prog-mode
   "Wren scripts."
   :lighter "Wren"
+  :comment "//"
   :extensions ("wren"))
 
 (define-language wren

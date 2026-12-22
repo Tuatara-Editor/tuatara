@@ -13,6 +13,7 @@ buffer in MODE holding TEXT, asked by PROSE-P and by PROSE-TEST, as two values."
     (unwind-protect
          (progn
            (tuatara.defaults::set-major-mode b mode)
+           (let ((tuatara.syntax:*syntax-wait* 5)) (tuatara.defaults::ready-syntax b))
            (let ((at (tuatara.text:string-octet-length text :end (search mark text))))
              (values (tuatara.defaults::prose-p b at)
                      (funcall (tuatara.defaults::prose-test b) at))))
@@ -31,11 +32,14 @@ buffer in MODE holding TEXT, asked by PROSE-P and by PROSE-TEST, as two values."
   (true (prose-at 'tuatara.defaults::fundamental-mode "Run `ls a." "a.")))
 
 (define-test (prose half-typed)
-  (true (tuatara.defaults::half-typed-p "Run ~ls -l."))
-  (true (tuatara.defaults::half-typed-p "=a.b."))
+  (true (tuatara.defaults::half-typed-p "Run ~ls -l." :org t))
+  (true (tuatara.defaults::half-typed-p "=a.b." :org t))
   (true (tuatara.defaults::half-typed-p "See [[https://a.b/c."))
-  (false (tuatara.defaults::half-typed-p "So a = b."))
-  (false (tuatara.defaults::half-typed-p "Run ~ls~ now.")))
+  (false (tuatara.defaults::half-typed-p "So a = b." :org t))
+  (false (tuatara.defaults::half-typed-p "Run ~ls~ now." :org t))
+  ;; Org's marks say nothing in another language
+  (false (tuatara.defaults::half-typed-p "It takes ~5 minutes. the"))
+  (true (prose-at 'tuatara.defaults::markdown-mode "It takes about ~5 minutes. the next" "next")))
 
 (define-test (prose special-blocks-are-prose)
   ;; a block of a name of your own (#+begin_note) holds prose to fill and to check the spelling of,

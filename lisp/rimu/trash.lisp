@@ -318,13 +318,16 @@ another name asked for; NIL when none is given."
 (defun trash-restore-question (things refused)
   "Ask whether to put THINGS back, answered by one key (Y-OR-N-P*), true for
 yes. Its details say where they go and REFUSED, each (THING . WHY), those
-left in the trash (TRASH-RESTORE-REFUSAL)."
+left in the trash (TRASH-RESTORE-REFUSAL), their paths' control and invisible
+characters written out (ESCAPE-CONTROLS)."
   (let ((directories (remove-duplicates (mapcar (lambda (thing)
-                                              (abbreviated-path (tuatara.io:parent-path (trashed-path thing)))) things)
+                                              (escape-controls
+                                               (abbreviated-path (tuatara.io:parent-path (trashed-path thing)))))
+                                            things)
                                     :test #'string= :from-end t)))
     (ask-list-question (y-or-n-p*)
       (list-question "Put back" "thing" things
-                     :name-of (lambda (thing) (abbreviated-path (trashed-path thing)))
+                     :name-of (lambda (thing) (escape-controls (abbreviated-path (trashed-path thing))))
                      :details (format nil "Put back to:~%~{  ~a~%~}~@[~%Left in the trash:~%~{  ~a~%~}~]"
                                       directories (and refused (trash-refused-words refused)))))))
 

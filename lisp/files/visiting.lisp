@@ -119,8 +119,16 @@ asked."
 (defun writing-chosen-p (native)
   "True when NATIVE, a path remembered, is never offered first in a question
 whose answer is written to: in one of *UNTRUSTED-DIRECTORIES* (NAMED-SAFE-P), or
-in an evidence directory (EVIDENCE-PATH-P)."
-  (or (named-safe-p native) (evidence-path-p native)))
+when the directory it offers, itself or the one a file is in, is evidence where
+it really is (EVIDENCE-PLACE-P)."
+  (or (named-safe-p native)
+      (evidence-place-p (if (tuatara.io:slash-ended-p native) native (tuatara.io:parent-path native)))))
+
+(defun evidence-place-p (native)
+  "True when NATIVE, a path offered as a place to write, is evidence where it
+really is (EVIDENCE-PATH-P), a link at its end followed: a link to an
+evidence directory, or to a file in one, is evidence here."
+  (evidence-path-p native :follow t))
 
 (defun last-chosen-native-directory (&key writing)
   "The directory, a native name ending in /, of the latest path chosen in a
@@ -159,15 +167,15 @@ place."
     (if (and directory (not (slow-listing-p directory)))
         (abbreviated-path directory)
         (let ((here (buffer-directory (current-buffer))))
-          (if (and writing (evidence-path-p here)) "~/" (abbreviated-path here))))))
+          (if (and writing (evidence-place-p here)) "~/" (abbreviated-path here))))))
 
 (defun writing-start (initial)
   "INITIAL, the text a question whose answer is written to starts with, or
 in its place, when it names a place in an evidence directory, the directory
 PATH-QUESTION-START offers for writing, with INITIAL's name after it when
-INITIAL names a file."
+INITIAL names a file. A link to evidence counts as evidence (EVIDENCE-PLACE-P)."
   (if (and initial (plusp (length initial))
-           (evidence-path-p (tuatara.io:native (tuatara.io:expand-path initial))))
+           (evidence-place-p (tuatara.io:native (tuatara.io:expand-path initial))))
       (concatenate 'string (path-question-start :writing t)
                    (if (tuatara.io:slash-ended-p initial) "" (tuatara.io:native-file-name initial)))
       initial))
@@ -179,7 +187,8 @@ result is a table from its name, a directory's with a slash after it, to its
 place among them, 0 the latest. Those in one of *UNTRUSTED-DIRECTORIES* are left out
 \(UNTRUSTED-DIRECTORY-OF, which may ask the disk; called where the directory is read),
 and with WRITING, for a question whose answer is written to, those in an
-evidence directory (EVIDENCE-PATH-P): only the paths in DIRECTORY are asked."
+evidence directory or leading to one (EVIDENCE-PLACE-P): only the paths in
+DIRECTORY are asked."
   (let ((ranks (make-hash-table :test 'equal)) (length (length directory)))
     (loop for path in chosen
           for place from 0
@@ -187,7 +196,7 @@ evidence directory (EVIDENCE-PATH-P): only the paths in DIRECTORY are asked."
             do (let* ((slash (position #\/ path :start length))
                       (name (if slash (subseq path length (1+ slash)) (subseq path length))))
                  ;; what is in one of *untrusted-directories*, or evidence for a place to write, is offered first never
-                 (unless (or (untrusted-directory-of path) (and writing (evidence-path-p path)))
+                 (unless (or (untrusted-directory-of path) (and writing (evidence-place-p path)))
                    (unless (gethash name ranks) (setf (gethash name ranks) place))
                    ;; a directory chosen itself, its name ending in / or not
                    (unless (or slash (gethash (concatenate 'string name "/") ranks))
@@ -344,11 +353,10 @@ path: before the / a directory's ends with."
 
 (defun branch-point (name names &key (key #'identity))
   "Where NAME, the last part of a path typed, last branches from the other
-entries of its directory, NAMES, each the string KEY gives of it (a
-directory's with its / or not): the
-longest start it shares with one of them that does not begin with NAME
-whole, 0 when it shares none. Deleting the rest leaves the start that
-matches them too. Complexity: O(entries × length of NAME), nothing made."
+entries of its directory, NAMES, each the string KEY gives of it (a directory's
+with its / or not): the longest start it shares with one of them that does not
+begin with NAME whole, 0 when it shares none. Deleting the rest leaves the start
+that matches them too. Complexity: O(entries × length of NAME), nothing made."
   (let ((most 0) (length (length name)))
     (dolist (other names most)
       (let* ((other (funcall key other))
@@ -385,15 +393,15 @@ none are listed yet."
 
 (define-command minibuffer-path-backward-delete (:interactive nil)
   "In a question for a file or a directory, delete back by the branches of the
-path, the reverse of \\`TAB', as *PATH-DELETE-BY-BRANCHES* says. After a whole name,
-just after a directory's / (which goes) or after a file's name as an entry is
-named, paint the end of the name past where it last shares a start with
-another entry of its directory; the next \\<path-question>\\[minibuffer-path-backward-delete]
-deletes what is painted
-and paints back to the branch before, until the directory alone is left, all
-its entries listed. Typing adds to the path as ever, and any other key takes
-the paint away. Within a name still being typed, or with the setting nil,
-delete the character before the cursor."
+path, the reverse of \\`TAB', as *PATH-DELETE-BY-BRANCHES* says. After a whole
+name, just after a directory's / (which goes) or after a file's name as an entry
+is named, paint the end of the name past where it last shares a start with
+another entry of its directory; the next
+\\<path-question>\\[minibuffer-path-backward-delete] deletes what is painted and
+paints back to the branch before, until the directory alone is left, all its
+entries listed. Typing adds to the path as ever, and any other key takes the
+paint away. Within a name still being typed, or with the setting nil, delete the
+character before the cursor."
   (let* ((text (editor-minibuffer-text *editor*))
          (point (editor-minibuffer-point *editor*))
          (by-branches (and tuatara-user:*path-delete-by-branches* (= point (length text))))
@@ -485,30 +493,28 @@ reading, and how many entries there are, as a question's SOURCE gives them."
     (when listing (stop-gathering listing))))
 
 (defun read-path (prompt &key writing initial keep preview details)
-  "Ask with PROMPT for a path, as READ-FILE-PATH and READ-DIRECTORY-PATH do.
-The question starts from INITIAL (as standard the directory of the path chosen
-last in such a question, else the directory the current buffer stands in, by
-PATH-QUESTION-START). With WRITING, for a question whose answer is written
-to, it is never a place in an evidence directory, which is then neither where
-the question starts (WRITING-START) nor ranked first among the entries. The
-name is completed against the entries of the directory being typed
-\(DIRECTORY-CANDIDATES; with KEEP, a function of an entry's name, those it is true
-for, a directory's name ending in /), matched by any part of the name. While
-nothing is typed after the directory, the entry chosen there last comes first,
-the others in order of name; as you type, the best matches
-first, those chosen lately before others. A / or ~/ typed after it starts the
-path again (SUBSTITUTE-FILE-INPUT), the line holding just that
-\(REWRITE-FILE-INPUT), and
-\\<path-question>\\[minibuffer-home-directory] starts it from ~/. The line
-typed is selected while it names a directory (ends in /), unpainted, as typing
-adds to it, else the first entry matching.
-\\[minibuffer-path-backward-delete] deletes back by the branches of the path.
-A directory chosen is gone into, its entries offered in turn. With
-PREVIEW, a function as CALL-WITH-WINDOW-PREVIEW gives, the file selected is
-shown meanwhile. Returns the path, and as a second value true when it is the
-line typed, taken as it is (\\<minibuffer>\\[minibuffer-finish] on it, or
-\\[minibuffer-submit-input]), NIL when it is a file chosen. DETAILS are shown
-beside the question while it is asked, a directory gone into included
+  "Ask with PROMPT for a path, as READ-FILE-PATH and READ-DIRECTORY-PATH do. The
+question starts from INITIAL (as standard the directory of the path chosen last
+in such a question, else the directory the current buffer stands in, by
+PATH-QUESTION-START). With WRITING, for a question whose answer is written to,
+it is never a place in an evidence directory, which is then neither where the
+question starts (WRITING-START) nor ranked first among the entries. The name is
+completed against the entries of the directory being typed
+\(DIRECTORY-CANDIDATES; with KEEP, a function of an entry's name, those it is
+true for, a directory's name ending in /), matched by any part of the name.
+While nothing is typed after the directory, the entry chosen there last comes
+first, the others in order of name; as you type, the best matches first, those
+chosen lately before others. A / or ~/ typed after it starts the path again
+\(SUBSTITUTE-FILE-INPUT), the line holding just that (REWRITE-FILE-INPUT), and
+\\<path-question>\\[minibuffer-home-directory] starts it from ~/. The line typed
+is selected while it names a directory (ends in /), unpainted, as typing adds to
+it, else the first entry matching. \\[minibuffer-path-backward-delete] deletes
+back by the branches of the path. A directory chosen is gone into, its entries
+offered in turn. With PREVIEW, a function as CALL-WITH-WINDOW-PREVIEW gives, the
+file selected is shown meanwhile. Returns the path, and as a second value true
+when it is the line typed, taken as it is (\\<minibuffer>\\[minibuffer-finish]
+on it, or \\[minibuffer-submit-input]), NIL when it is a file chosen. DETAILS
+are shown beside the question while it is asked, a directory gone into included
 \(CALL-WITH-QUESTION-DETAILS)."
   (when details
     (return-from read-path
@@ -835,8 +841,8 @@ buffer."
   "Open the octets of the file at PATH, shown by a view as WHAT (its pages,
 its picture), safely (read-only, nothing acted on), in the hex view, in the
 window; the view stays as it was."
-  (let ((octets (visit-path path :safe t)))
-    (hex-view-on octets)
+  (let ((buffer (visit-path path :safe t)))
+    (hex-view-on buffer)
     (message "~a's octets, opened safely: \\[kill-buffer] or \\[switch-to-buffer] goes back to ~a"
              (tuatara.io:native-file-name path) what)))
 
@@ -1097,36 +1103,43 @@ removed by a command, so that the lists showing them read them again.")
 made, renamed, written or removed."
   (run-hook *paths-changed-functions* paths))
 
-(defvar *file-renamed-functions* '()
-  "Functions called with FROM and TO, native paths, once the file FROM is
-renamed TO and the buffers visiting it follow it (FOLLOW-RENAMED-FILE).")
+(defvar *files-renamed-functions* '()
+  "Functions called with a list of (FROM . TO), native paths, once the files and
+directories FROM are renamed TO and the buffers visiting them, or files in them,
+follow (FOLLOW-MOVED-PATHS). MOVED-PATH-FUNCTION tells from it where a path went.")
 
-(defun follow-renamed-file (from to)
-  "Have the buffers visiting FROM visit TO, the same file renamed, named after
-it, its stamp noted again (TUATARA.IO:NOTE-FILE-RENAMED), and tell
-*FILE-RENAMED-FUNCTIONS*."
-  (dolist (buffer tuatara.buffer:*buffers*)
-    (when (equal (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path from))
-      (let ((old-name (tuatara.io:native-file-name from)))
-        (setf (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path to))
-        (tuatara.io:note-file-renamed buffer)
-        (when (string= (tuatara.buffer:buffer-name buffer) old-name)
-          (setf (tuatara.buffer:buffer-name buffer)
-                (tuatara.buffer:unique-buffer-name (tuatara.io:native-file-name to)))))))
-  (run-hook *file-renamed-functions* from to))
+(defun moved-path-function (pairs)
+  "A function of a native path giving where it is once PAIRS, each (FROM . TO),
+were renamed: the TO of its own pair, or within that of the directory it is in;
+NIL for a path none of them moved. Complexity of a call: the directories the
+path names, however many PAIRS are."
+  (let ((moved (make-hash-table :test 'equal)))
+    (loop for (from . to) in pairs
+          do (setf (gethash (string-right-trim "/" from) moved) (string-right-trim "/" to)))
+    (lambda (path)
+      (loop for end = (length (string-right-trim "/" path)) then (position #\/ path :end end :from-end t)
+            while (and end (plusp end))
+            do (let ((to (gethash (subseq path 0 end) moved)))
+                 (when to (return (concatenate 'string to (subseq path end)))))))))
 
 (defun follow-moved-paths (pairs)
   "Have the buffers visiting a file moved by PAIRS, each (FROM . TO) of native
-names, a directory's files too, visit it where it went (FOLLOW-RENAMED-FILE)."
-  (dolist (buffer tuatara.buffer:*buffers*)
-    (let ((file (tuatara.buffer:buffer-file buffer)))
-      (when file
-        (let ((native (tuatara.io:native file)))
-          (loop for (from . to) in pairs
-                when (tuatara.io:path-within-p native from)
-                  do (follow-renamed-file
-                      native (concatenate 'string to (subseq native (length (string-right-trim "/" from)))))
-                     (return)))))))
+names, a directory's files too, visit it where it went, each named after it when
+that is another name, its stamp noted again (TUATARA.IO:NOTE-FILE-RENAMED), and
+tell *FILES-RENAMED-FUNCTIONS*."
+  (when pairs
+    (let ((moved (moved-path-function pairs)))
+      (dolist (buffer tuatara.buffer:*buffers*)
+        (let* ((file (tuatara.buffer:buffer-file buffer))
+               (from (and file (tuatara.io:native file)))
+               (to (and from (funcall moved from))))
+          (when to
+            (let ((old-name (tuatara.io:native-file-name from)) (new-name (tuatara.io:native-file-name to)))
+              (setf (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path to))
+              (tuatara.io:note-file-renamed buffer)
+              (when (and (string= (tuatara.buffer:buffer-name buffer) old-name) (string/= old-name new-name))
+                (setf (tuatara.buffer:buffer-name buffer) (tuatara.buffer:unique-buffer-name new-name))))))))
+    (run-hook *files-renamed-functions* pairs)))
 
 (defun check-not-saving (paths)
   "An error when a buffer is being saved into one of PATHS (or a directory's
@@ -1138,28 +1151,25 @@ files): what it writes would land at the old name once moved."
 
 (defun rename-path-following (from to &key (on-disk t) (tell t))
   "Rename the file or directory FROM to TO, native names, the buffers visiting it
-following it (FOLLOW-RENAMED-FILE), or those visiting a file in the directory
-\(FOLLOW-MOVED-PATHS), and with TELL say so to the lists showing them
-\(PATHS-CHANGED). An error, nothing renamed, while a buffer is being saved
+or a file in it following it (FOLLOW-MOVED-PATHS), and with TELL say so to the
+lists showing them (PATHS-CHANGED). An error, nothing renamed, while a buffer is being saved
 into it. With ON-DISK NIL, only the buffers follow: a file not written yet,
 or one another program renamed."
   (when on-disk
     (check-not-saving (list from))
-    (tuatara.io:rename-path from to))
-  (if (eq :directory (tuatara.io:path-kind to :follow nil))
-      (follow-moved-paths (list (cons from to)))
-      (follow-renamed-file from to))
+    ;; one moved out of a directory of untrusted files is not trusted for it
+    (call-keeping-untrusted from to (lambda () (tuatara.io:rename-path from to))))
+  (follow-moved-paths (list (cons from to)))
   (when tell
     (paths-changed (list from to))))
 
 (defun find-file-reading (safe &key (prompt (if safe "Find file safely: " "Find file: "))
                                     (show (lambda (buffer) (show-buffer buffer))))
-  "Ask for a file with PROMPT (READ-FILE-PATH) and show it with SHOW, a
-function of the buffer (in the selected window by default): visited as usual,
-or with SAFE safely (VISIT-PATH), a directory listed so, its list shown by
-SHOW too. A name that does not exist becomes a new file, except for a safe
-visit. The path is remembered
-as the latest chosen (NOTE-CHOSEN-PATH) unless it opened safely."
+  "Ask for a file with PROMPT (READ-FILE-PATH) and show it with SHOW, a function
+of the buffer (in the selected window by default): visited as usual, or with
+SAFE safely (VISIT-PATH), a directory listed so, its list shown by SHOW too. A
+name that does not exist becomes a new file, except for a safe visit. The path
+is remembered as the latest chosen (NOTE-CHOSEN-PATH) unless it opened safely."
   (multiple-value-bind (path kind) (read-file-path prompt :preview *preview-files* :note nil)
     (cond ((null path))
           ;; a directory taken as typed: listed in rimu, shown as SHOW shows
@@ -1231,10 +1241,13 @@ came, is left as it is till all of it is here, how much has come said."
                    (progn
                      (visit-as-usual b)
                      (message "~a is open as usual now~:[~;, as its octets: pictures are not shown here~]~
-                               ~:[~;; read-only, since you may not write it~]"
+                               ~[~;; read-only, since you may not write it~;; read-only, since its file was ~
+                               written over meanwhile: \\[revert-buffer] reads it again~]"
                               (tuatara.buffer:buffer-name b)
                               (tuatara.buffer:buffer-local b :octets-for-want-of-pictures)
-                              (buffer-read-only-p b)))))))))))
+                              (cond ((eq (tuatara.io:file-disk-state b) :stale) 2)
+                                    ((buffer-read-only-p b) 1)
+                                    (t 0))))))))))))
 
 (defun view-in-place-of (b)
   "The buffer of the view of *FILE-VIEWS* that shows B's file, which B visits
@@ -1368,14 +1381,14 @@ evidence) is kept opened safely, without asking."
               (t (save-buffer-with-care b :path path)))))))
 
 (define-command rename-visited-file (:cursors :once)
-  "Give the file the current buffer visits a new name, asked for as any path
-is, its own offered to change: a name alone keeps it in its directory, a path
-\(~/notes/a.org, ../a.org) moves it there on the same drive. The file itself
-is renamed, not written again, and the buffer follows it, named after it, in the mode its
-new name calls for; changes not saved stay so. A name there already, or
-one another buffer visits, is refused. A buffer with no file is saved under
-the name asked for, as \\[write-file] does; a file visited safely, or on
-another machine, is left as it is."
+  "Give the file the current buffer visits a new name, asked for as any path is,
+its own offered to change: a name alone keeps it in its directory, a path
+\(~/notes/a.org, ../a.org) moves it there on the same drive. The file itself is
+renamed, not written again, and the buffer follows it, named after it, in the
+mode its new name calls for; changes not saved stay so. A name there already, or
+one another buffer visits, is refused. A buffer with no file is saved under the
+name asked for, as \\[write-file] does; a file visited safely, or on another
+machine, is left as it is."
   (let* ((b (current-buffer))
          (file (tuatara.buffer:buffer-file b)))
     (cond ((null file) (write-file))

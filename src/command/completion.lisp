@@ -416,7 +416,7 @@ TUATARA.DISPLAY:FIT-COLUMNS cuts them with KEYS (PANEL-CHAR-COLUMNS)."
   "FIELD (a string, or a list (TEXT FACE WIDTH CUT)) as its text, face, width
 and way of cutting (:MIDDLE, or NIL for the end); a field without a face has
 DEFAULT-FACE. Control and invisible characters in the text are written out
-(ESCAPE-CONTROLS), the spans of a FACE that is a list moved to match."
+\(ESCAPE-CONTROLS), the spans of a FACE that is a list moved to match."
   (if (stringp field)
       (values (escape-controls field) default-face nil nil)
       (destructuring-bind (text &optional (face default-face) width cut) field
@@ -563,10 +563,10 @@ string for NIL."
 
 (defun prefix-entries (keymaps prefix)
   "For the key specs PREFIX, the entries reachable one key further in KEYMAPS
-(consulted in order, earlier maps shadowing later ones): a list of
-(KEY-DESCRIPTION . NAME) sorted by key, NAME being the command name or
+\(consulted in order, earlier maps shadowing later ones): a list of
+\(KEY-DESCRIPTION . NAME) sorted by key, NAME being the command name or
 \"+prefix\" for a nested keymap, or the label the key was given instead
-(SET-KEY-LABEL). A key taken away there (:UNDEFINED) is left out. The
+\(SET-KEY-LABEL). A key taken away there (:UNDEFINED) is left out. The
 prefix is followed into each keymap and each of its parents, the nearest
 first, as a key typed after it is: a mode's g keys and those its parent
 mode's g has (g r) are shown together."

@@ -615,6 +615,48 @@ shown at the end of a row after a space."
       (true (tuatara.frontend.fake:fake-frame-showing f "TIFF image, 6000 × 6000")))
     (rimu-forget)))
 
+(define-test (rimu preview-misleading-extension-escaped)
+  ;; a name whose extension disagrees with its kind is named in the warning with its controls written out
+  (let ((buffer (tuatara.buffer:make-buffer "*preview kind line*")))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::rimu-preview-kind-line buffer '("PDF document" :pdf)
+                                                     (format nil "a.tx~ct" (code-char 27)))
+           (let ((text (funcall (tuatara.display:buffer-header-line buffer) nil)))
+             (true (search "(named .tx^[t)" text) "~s" text)
+             (false (find (code-char 27) text))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (rimu quick-edit-stops-the-preview-read)
+  ;; o while the preview is still being read: that reading is told to stop
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "a.txt" dir) "x")
+    (rimu-forget)
+    (let ((tuatara-user:*rimu-preview* t) (tuatara-user:*rimu-preview-delay* 0) (gate (sb-thread:make-semaphore))
+          (cancelled :none))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-preview-decode 'held
+                          (lambda (function &rest arguments)
+                            (sb-thread:wait-on-semaphore gate :timeout 10)
+                            (apply function arguments)))
+      (unwind-protect
+           (run-keys (list (format nil "M-x r i m u RET C-a C-k ~a C-j" (rimu-typed (namestring dir)))
+                           (lambda ()
+                             (let ((editor tuatara.command:*editor*))
+                               (loop repeat 200
+                                     until (let ((state tuatara.defaults::*rimu-preview-state*))
+                                             (and state (tuatara.defaults::rimu-preview-job state)))
+                                     do (sleep 0.02)
+                                        (tuatara.defaults::rimu-tick editor)
+                                        (tuatara.defaults::rimu-preview-follow editor))
+                               (let ((job (tuatara.defaults::rimu-preview-job tuatara.defaults::*rimu-preview-state*)))
+                                 (tuatara.defaults::rimu-quick-edit)
+                                 (setf cancelled (car (tuatara.defaults::rimu-preview-job-cancel job)))))))
+                     :width 140 :height 40)
+        (sb-thread:signal-semaphore gate)
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-preview-decode 'held)
+        (rimu-forget))
+      (is eq t cancelled))))
+
 (define-modal-test (rimu quick-edit)
   (with-rimu-tree (dir)
     (let* ((path (tuatara.io:expand-path (merge-pathnames "text.txt" dir)))
@@ -807,7 +849,7 @@ a Make tag naming it, its text after the directory."
     ;; a maker's scanner TIFF, with no camera's EXIF: a TIFF still
     (is equal '("TIFF image, 160 × 120" :tiff)
         (kind (coerce (tiff-octets '((256 3 1 160) (257 3 1 120)) :make "NIKON") 'list)))
-    (is equal '("Camera raw, Fujifilm RAF" :raw) (kind "FUJIFILMCCD-RAW 0201FF383501"))
+    (is equal '("Camera raw, Fujifilm RAF" :raw) (kind "FUJIFILMCCD-RAW 0201FF383501" (list 0 0)))
     (is equal '("Camera raw, Canon CR3" :raw) (kind (list 0 0 0 24) "ftypcrx " (list 0 0 0 1) "crx isom"))
     ;; an AVIF and a HEIF with their size: the largest of their pictures, not a thumbnail's, from
     ;; the item properties alone (meta, iprp, ipco), the same four letters in other boxes not taken
@@ -1575,6 +1617,147 @@ and the editor."
         (setf tuatara.defaults::*rimu-waiting* '())
         (rimu-forget)))))
 
+(defun rimu-list-names (list)
+  "The names the rimu list LIST holds, in alphabetical order, once its job, if
+any, is over and shown."
+  (let ((job (tuatara.defaults::rimu-list-job list)))
+    (when job
+      (sb-thread:join-thread (tuatara.defaults::rimu-job-thread job) :default nil :timeout 10)
+      (tuatara.defaults::rimu-take-in list job)))
+  (sort (map 'list #'tuatara.io:listed-name
+             (tuatara.defaults::rimu-listing-entries (tuatara.defaults::rimu-list-listing list)))
+        #'string<))
+
+(define-test (rimu laid-out-while-read-again)
+  ;; I or s while the directory is read again: the list shows what was read, the file made meanwhile, and point
+  ;; goes where the reading said
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "old.txt" dir) "x")
+    (let ((list (tuatara.defaults::rimu-make-list (namestring dir)))
+          (gate (sb-thread:make-semaphore))
+          (hold nil))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-read 'hold
+                          (lambda (rimu-read directory)
+                            (when hold (sb-thread:wait-on-semaphore gate :timeout 10))
+                            (funcall rimu-read directory)))
+      (unwind-protect
+           (progn
+             (tuatara.defaults::rimu-update list :wait nil)
+             (is equal '("." ".." "old.txt") (rimu-list-names list))
+             (put-file (merge-pathnames "new.txt" dir) "x")
+             (setf hold t)
+             (tuatara.defaults::rimu-update list :reread t :point-on (tuatara.text:string-octets "new.txt") :wait nil)
+             (tuatara.defaults::rimu-update list :wait nil)
+             (let ((job (tuatara.defaults::rimu-list-job list)))
+               (is equalp (tuatara.text:string-octets "new.txt") (tuatara.defaults::rimu-job-point-on job)
+                   "point goes where the job taken over said"))
+             (setf hold nil)
+             (sb-thread:signal-semaphore gate 2)
+             (is equal '("." ".." "new.txt" "old.txt") (rimu-list-names list)))
+        (sb-thread:signal-semaphore gate 2)
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'hold)
+        (setf tuatara.defaults::*rimu-waiting* '())
+        (rimu-forget)))))
+
+(define-test (rimu one-read-while-laid-out-again)
+  ;; I, H or s typed again and again while the directory is read: that one read goes on, no other starts, and the
+  ;; list is laid out again once it is shown
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "old.txt" dir) "x")
+    (let ((list (tuatara.defaults::rimu-make-list (namestring dir)))
+          (gate (sb-thread:make-semaphore))
+          (hold nil)
+          (reads (list 0)))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-read 'hold
+                          (lambda (rimu-read directory)
+                            (sb-ext:atomic-incf (car reads))
+                            (when hold (sb-thread:wait-on-semaphore gate :timeout 10))
+                            (funcall rimu-read directory)))
+      (unwind-protect
+           (progn
+             (tuatara.defaults::rimu-update list :wait nil)
+             (is equal '("." ".." "old.txt") (rimu-list-names list))
+             (setf hold t (car reads) 0)
+             (tuatara.defaults::rimu-update list :reread t :wait nil)
+             (dotimes (i 3)
+               (tuatara.defaults::rimu-update list :point-on (tuatara.text:string-octets "old.txt") :wait nil))
+             (setf hold nil)
+             (sb-thread:signal-semaphore gate 4)
+             (is equal '("." ".." "old.txt") (rimu-list-names list))
+             (is = 1 (car reads) "one read, the one under way")
+             (true (tuatara.buffer:buffer-local list 'tuatara.defaults::rimu-lay-out-again)
+                   "laid out again once shown"))
+        (sb-thread:signal-semaphore gate 4)
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'hold)
+        (setf tuatara.defaults::*rimu-waiting* '()
+              tuatara.defaults::*rimu-flagged* (remove list tuatara.defaults::*rimu-flagged*))
+        (rimu-forget)))))
+
+(define-test (rimu read-again-after-the-read-under-way)
+  ;; asked to be read again while it is read, a list waits for that read and then reads once more, never two at once,
+  ;; and shows what was made after the first began
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "old.txt" dir) "x")
+    (let ((list (tuatara.defaults::rimu-make-list (namestring dir)))
+          (gate (sb-thread:make-semaphore))
+          (hold nil)
+          (reads (list 0)))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-read 'hold
+                          (lambda (rimu-read directory)
+                            (sb-ext:atomic-incf (car reads))
+                            (when hold (sb-thread:wait-on-semaphore gate :timeout 10))
+                            (funcall rimu-read directory)))
+      (unwind-protect
+           (progn
+             (tuatara.defaults::rimu-update list :wait nil)
+             (is equal '("." ".." "old.txt") (rimu-list-names list))
+             (setf hold t (car reads) 0)
+             (tuatara.defaults::rimu-update list :reread t :wait nil)
+             (put-file (merge-pathnames "new.txt" dir) "x")
+             (dotimes (i 2) (tuatara.defaults::rimu-update list :reread t :wait nil))
+             (is = 1 (car reads) "no second read while one runs")
+             (setf hold nil)
+             (sb-thread:signal-semaphore gate 4)
+             (rimu-list-names list)
+             (tuatara.defaults::rimu-update-flagged 'tuatara.defaults::rimu-read-again :reread t)
+             (is equal '("." ".." "new.txt" "old.txt") (rimu-list-names list))
+             (is = 2 (car reads) "read once more after it"))
+        (sb-thread:signal-semaphore gate 4)
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'hold)
+        (setf tuatara.defaults::*rimu-waiting* '()
+              tuatara.defaults::*rimu-flagged* (remove list tuatara.defaults::*rimu-flagged*))
+        (rimu-forget)))))
+
+(define-test (rimu failed-read-said-after-a-layout-key)
+  ;; a layout key between a read that failed and its being shown: why it failed is said, and that the list shows
+  ;; the directory as last read
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "old.txt" dir) "x")
+    (let ((list (tuatara.defaults::rimu-make-list (namestring dir)))
+          (fail nil))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-read 'failing
+                          (lambda (rimu-read directory)
+                            (when fail (error "the disk is gone"))
+                            (funcall rimu-read directory)))
+      (unwind-protect
+           (progn
+             (tuatara.defaults::rimu-update list :wait nil)
+             (is equal '("." ".." "old.txt") (rimu-list-names list))
+             (setf fail t)
+             (tuatara.defaults::rimu-update list :reread t :wait nil)
+             (sb-thread:join-thread (tuatara.defaults::rimu-job-thread (tuatara.defaults::rimu-list-job list))
+                                    :default nil :timeout 10)
+             (setf fail nil)
+             (tuatara.defaults::rimu-update list :wait nil)
+             (with-messages-said (said)
+               (is equal '("." ".." "old.txt") (rimu-list-names list))
+               (true (search "Could not list" (said)))
+               (true (search "as last read" (said)))))
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'failing)
+        (setf tuatara.defaults::*rimu-waiting* '()
+              tuatara.defaults::*rimu-flagged* (remove list tuatara.defaults::*rimu-flagged*))
+        (rimu-forget)))))
+
 (define-test (rimu texts)
   ;; sizes as ls -h writes them, every figure rounded up
   (is equal '("0" "1023" "1.0K" "4.1K" "10K" "24K" "1.0M" "1.5M" "12G")
@@ -1765,6 +1948,28 @@ and the editor."
         (dolist (list (list plain safe))
           (when (tuatara.buffer:live-buffer-p list) (tuatara.buffer:kill-buffer list)))))))
 
+(define-test (rimu safe-carried-to-lists-made-from-it)
+  ;; the list of a file opened safely, a search begun from it and h from that search are opened safely too
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "a.txt" dir) "x")
+    (rimu-forget)
+    (let ((safe '()))
+      (flet ((note () (push (tuatara.io:safe-visit-p (tuatara.command:current-buffer)) safe)))
+        (run-keys (list (format nil "M-x f i n d - f i l e - s a f e l y RET C-a C-k ~a C-j"
+                                (rimu-typed (namestring (merge-pathnames "a.txt" dir))))
+                        "M-x r i m u - j u m p RET"
+                        (lambda ()
+                          (note)
+                          (tuatara.defaults::rimu-show-found (list :kind :name :directory (tuatara.io:native dir)
+                                                                   :pattern "*.txt")
+                                                             "*Found a*")
+                          (note))
+                        (lambda () (tuatara.defaults::rimu-up) (note)))
+                  :width 100 :height 20))
+      (loop repeat 200 while tuatara.runtime:*jobs* do (sleep 0.02))
+      (is equal '(t t t) (reverse safe))
+      (rimu-forget))))
+
 (define-modal-test (rimu bindings-none-here)
   (with-rimu-tree (dir)
     (rimu-session dir "?" :width 120 :height 40)
@@ -1794,10 +1999,10 @@ and the editor."
              (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::rimu-sizes) t)
              (hold nil nil)
              (false (tuatara.defaults::rimu-size-wanted-p directory entries) "wanted by no list")
-             (hold nil (tuatara.defaults::make-rimu-job 1 nil nil))
+             (hold nil (tuatara.defaults::make-rimu-job 1 directory nil nil))
              (true (tuatara.defaults::rimu-size-wanted-p directory entries) "wanted by the list reading it")
              (flet ((laying-out (listing)
-                      (let ((job (tuatara.defaults::make-rimu-job 2 nil nil)))
+                      (let ((job (tuatara.defaults::make-rimu-job 2 directory nil nil)))
                         (setf (tuatara.defaults::rimu-job-listing job) listing)
                         job)))
                (hold nil (laying-out (tuatara.defaults::make-rimu-listing directory entries nil nil)))
@@ -2701,19 +2906,29 @@ holds it, a (STRING . FACE), or NIL."
           (sb-posix:chmod closed #o755)))
       (is equal '(nil t) kept "the sizes kept of the directory read in part and of the one read whole"))))
 
-(define-test (rimu two-argument-column-shown)
-  ;; a column whose function takes a directory and its entries only, as packages wrote them before the list's
-  ;; buffer was given, shows its texts; one that fails says so once
+(define-test (rimu column-function-of-three-arguments)
+  ;; a column's function takes a directory, its entries and the list's buffer: one that cannot take three is refused
+  ;; in words as the column is set, and none is set; one that fails says so once
   (with-test-directory (dir)
     (put-file (merge-pathnames "one.txt" dir) "one")
     (let ((columns tuatara.defaults::*rimu-columns*)
           (listing (tuatara.defaults::rimu-read (tuatara.io:native dir))))
       (flet ((column (name)
-               (find name tuatara.defaults::*rimu-columns* :key #'tuatara.defaults::rimu-column-name)))
+               (find name tuatara.defaults::*rimu-columns* :key #'tuatara.defaults::rimu-column-name))
+             (refusal (cells)
+               (handler-case (progn (tuatara.defaults::rimu-set-column :test-two cells) nil)
+                 (tuatara.runtime:refusal (refusal) (princ-to-string refusal)))))
         (unwind-protect
              (progn
-               (tuatara.defaults::rimu-set-column :test-two (lambda (directory entries)
-                                                              (declare (ignore directory))
+               (true (search "takes 2 arguments, not three"
+                             (or (refusal (lambda (directory entries) (list directory entries))) "")))
+               (true (search "more than three arguments"
+                             (or (refusal (lambda (a b c d) (list a b c d))) "")))
+               (false (column :test-two))
+               (false (refusal (lambda (directory entries &optional buffer) (list directory entries buffer))))
+               (false (refusal (lambda (&rest arguments) arguments)))
+               (tuatara.defaults::rimu-set-column :test-two (lambda (directory entries buffer)
+                                                              (declare (ignore directory buffer))
                                                               (map 'vector (constantly "two") entries)))
                (true (every (lambda (cell) (equal cell "two"))
                             (tuatara.defaults::rimu-cells listing (column :test-two) nil)))
@@ -2765,7 +2980,7 @@ holds it, a (STRING . FACE), or NIL."
   (with-test-directory (dir)
     (let* ((buffer (tuatara.defaults::rimu-make-list (namestring dir)))
            (job (tuatara.defaults::make-rimu-job (tuatara.buffer:buffer-local buffer 'tuatara.defaults::rimu-generation)
-                                                 nil t)))
+                                                 (tuatara.defaults::rimu-list-directory buffer) nil t)))
       (unwind-protect
            (progn
              (setf (tuatara.defaults::rimu-job-reason job) "the disk went away")

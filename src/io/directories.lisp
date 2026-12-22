@@ -132,7 +132,16 @@ same, for a cheap EQ."
 data home ($XDG_DATA_HOME, or .local/share in HOME), then .fonts in HOME;
 HOME is your home directory unless given."
   (list (path-join (native (data-home home)) "fonts")
-        (format nil "~a/.fonts" (string-right-trim "/" (native home)))))
+        (path-join (native home) ".fonts")))
+
+(defun plain-directory-name (directory)
+  "DIRECTORY as DIRECTORY-NAME gives it, with any . and .. and doubled / in it
+taken out as the system follows them (REAL-PATH-SO-FAR); one written without
+them is left as it is, a link in it too."
+  (let ((name (directory-name directory)))
+    (if (string= name (slash-ended (clean-path name)))
+        name
+        (slash-ended (real-path-so-far name)))))
 
 (defun chosen-directory (setting standard)
   "The directory the setting SETTING (a symbol) names, as a pathname, when it
@@ -141,7 +150,9 @@ be there already: while it is not, its drive not mounted, one of the same
 name in memory ($XDG_RUNTIME_DIR/tuatara/, gone when the computer stops) is
 used in its place and noted in *DIRECTORIES-IN-MEMORY*, so that nothing kept
 for it lands on another drive; the note goes once the directory is there or the
-setting is changed. A FILE-SYSTEM-ERROR when there is no such memory either,
+setting is changed. One written with . or .. in it, or / doubled, is given
+without them, as the system finds it, so that the names of what is in it can be
+told to be. A FILE-SYSTEM-ERROR when there is no such memory either,
 or when the directory is one nothing may be written in (WRITING-REFUSED)."
   (let ((chosen (symbol-value setting)))
     (flet ((forget-in-memory ()
@@ -151,7 +162,7 @@ or when the directory is one nothing may be written in (WRITING-REFUSED)."
         (forget-in-memory))
       (if (null chosen)
           (directory-pathname (ensure-private-directory standard))
-          (let ((name (directory-name chosen)))
+          (let ((name (plain-directory-name chosen)))
             (check-writing name (format nil "keep files (~(~a~)) in" setting))
             (if (eq :directory (path-kind name))
                 (progn (forget-in-memory)
@@ -225,6 +236,16 @@ began. NIL when the log cannot be made. A daemon's log is named for it
               (handler-case (sb-posix:write fd sap (length octets)) (sb-posix:syscall-error () nil))))
           fd)))))
 
+(defun stderr-to-session-log (what)
+  "Send standard error to a new session log for the session WHAT is
+\(SESSION-LOG): true when it was sent; NIL, standard error left as it was,
+when the log cannot be made."
+  (let ((fd (session-log what)))
+    (when fd
+      (sb-posix:dup2 fd 2)
+      (tuatara.runtime:close-fd-quietly fd "the session log")
+      t)))
+
 (defun move-session-log ()
   "When standard error goes to stderr.log in the standard cache directory and
 *CACHE-DIRECTORY* names another, send it to a new stderr.log there instead.
@@ -233,14 +254,11 @@ the directory when it is left empty. What the session wrote before its init file
 was read was only the line saying what it is. Called once the init file is
 read."
   (let ((standard (native (merge-pathnames "tuatara/stderr.log" (cache-home)))))
-    (when (and *cache-directory* *session-log-words* (fd-on-path-p 2 standard))
-      (let ((fd (session-log *session-log-words*)))
-        (when fd
-          (sb-posix:dup2 fd 2)
-          (sb-posix:close fd)
-          (unless (tuatara.runtime:lock-held-p standard :shared t)
-            (dolist (n '("" ".1" ".2" ".3"))
-              (handler-case (sb-posix:unlink (concatenate 'string standard n)) (sb-posix:syscall-error () nil)))
-            ;; the directory too, when nothing else is in it
-            (handler-case (sb-posix:rmdir (native (merge-pathnames "tuatara/" (cache-home))))
-              (sb-posix:syscall-error () nil))))))))
+    (when (and *cache-directory* *session-log-words* (fd-on-path-p 2 standard)
+               (stderr-to-session-log *session-log-words*))
+      (unless (tuatara.runtime:lock-held-p standard :shared t)
+        (dolist (log (tuatara.runtime:rotated-log-names standard))
+          (handler-case (sb-posix:unlink log) (sb-posix:syscall-error () nil)))
+        ;; the directory too, when nothing else is in it
+        (handler-case (sb-posix:rmdir (native (merge-pathnames "tuatara/" (cache-home))))
+          (sb-posix:syscall-error () nil))))))

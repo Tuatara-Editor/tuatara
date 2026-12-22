@@ -142,7 +142,7 @@ its prompt and what is typed on the last row, else the message there."
      (tuatara.frontend:frontend-put-row
       frontend 2 (substitute-command-keys
                   "Debug mode (\\[debug-mode]) keeps what went wrong, and where, in *Debug* and its log."))
-     (let ((last (max 3 (1- (editor-height editor)))))
+     (let ((last (max 0 (1- (editor-height editor)))))
        (if (editor-minibuffer-active editor)
            (let* ((prompt (escape-controls (editor-minibuffer-prompt editor)))
                   (typed (minibuffer-shown-text editor))

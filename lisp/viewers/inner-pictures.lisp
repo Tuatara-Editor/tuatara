@@ -18,7 +18,30 @@
 (in-package #:tuatara.defaults)
 
 (defparameter *inner-pictures-most* 256
-  "The most pictures read of one file's structure: past them the rest are left out.")
+  "The most pictures read of one file's structure: past them the rest are left
+out, and how many is said (LEAVE-OUT-PICTURES).")
+
+(defvar *inner-pictures-left-out* nil
+  "While INNER-PICTURES reads a file, what was left out past
+*INNER-PICTURES-MOST*: (COUNT . MORE), COUNT pictures counted, MORE true when
+others past them were not even counted.")
+
+(defun leave-out-pictures (count &optional more)
+  "Count COUNT pictures of a file past *INNER-PICTURES-MOST* as left out, and
+with MORE say that others past them were not counted, while INNER-PICTURES
+reads it (*INNER-PICTURES-LEFT-OUT*); elsewhere, nothing."
+  (let ((left *inner-pictures-left-out*))
+    (when left
+      (incf (car left) count)
+      (when more (setf (cdr left) t)))))
+
+(defun pictures-left-out-words (left)
+  "What LEFT, (COUNT . MORE) as *INNER-PICTURES-LEFT-OUT* holds it, says was
+left out, in words (12 more not listed, at least 12 more not listed); NIL
+when nothing was."
+  (destructuring-bind (count . more) left
+    (and (or more (plusp count))
+         (format nil "~:[~;at least ~]~:d more not listed" more count))))
 
 (defparameter *inner-pictures-compared* 16
   "The most pictures inside one file that M-x show-file-metadata compares with
@@ -109,8 +132,10 @@ OCTETS."
               until (or (null size) (member (key (+ at 4)) '("Layr" "Lr16" "Lr32") :test #'string=))
               do (setf at (+ at 12 size (mod (- size) 4))))
         (when (and at (<= (+ at 14) length))
-          (let ((count (min (abs (or (signed (+ at 12) 2) 0)) *inner-pictures-most*))
-                (record (+ at 14)))
+          (let* ((all (abs (or (signed (+ at 12) 2) 0)))
+                 (count (min all *inner-pictures-most*))
+                 (record (+ at 14)))
+            (leave-out-pictures (- all count))
             (loop repeat count
                   do (let* ((channels (int (+ record 16) 2))
                             (blend-at (and channels (+ record 18 (* 6 channels))))
@@ -184,14 +209,36 @@ group's record, one left empty) is listed, not drawn."
 
 ;;; TIFF: a chain of directories, one a picture
 
+(defparameter *tiff-directories-counted* 4096
+  "How many directories of a TIFF past *INNER-PICTURES-MOST* are read only to
+be counted as left out: past them, more are only said to be there.")
+
+(defun tiff-directory-label (entries name page index big)
+  "What the TIFF directory of ENTRIES (its tags as TIFF-ENTRIES gives them) is,
+in words: a smaller copy, a transparency mask, or a page, its INDEX from 0
+said when PAGE, the octets of its page tag (big-endian when BIG), gives no
+number; with its name from NAME, the octets of its name tag, when it has one."
+  (let* ((name (and name (escape-controls (string-trim '(#\Nul #\Space)
+                                                       (octets-text name 0 (min (length name) 200))))))
+         (subfile (let ((e (assoc 254 entries))) (if e (fourth e) 0)))
+         (old (fourth (assoc 255 entries)))
+         (what (flet ((int (at) (tuatara.text:octets-integer page at 2 :big-endian big)))
+                 (cond ((or (logtest subfile 1) (eql old 2)) "a smaller copy")
+                       ((logtest subfile 4) "a transparency mask")
+                       ((and page (= (length page) 4) (plusp (int 2)))
+                        (format nil "page ~d of ~d" (1+ (int 0)) (int 2)))
+                       (t (format nil "page ~d" (1+ index)))))))
+    (if (plusp (length name)) (format nil "~a \"~a\"" what name) what)))
+
 (defun tiff-inner-pictures (fd head size)
   "The pictures of the TIFF open as file descriptor (FD), whose first octets
-are HEAD, of SIZE octets: one for each directory of its chain, in order,
-each followed by the Photoshop layers it keeps, at most
-*INNER-PICTURES-MOST* directories, each read where it stands and visited
-once. Frames are counted as ImageMagick draws them: a directory's layers
-of pixels right after it."
-  (let ((big (= (aref head 0) 77)) (seen '()) (pictures '()) (frame 0))
+are HEAD, of SIZE octets: one for each directory of its chain, in order, each
+followed by the Photoshop layers it keeps, at most *INNER-PICTURES-MOST*
+pictures in all, each directory read where it stands and visited once; the
+directories past them counted as left out, up to *TIFF-DIRECTORIES-COUNTED*
+more, their layers not read. Frames are counted as ImageMagick draws them: a
+directory's layers of pixels right after it."
+  (let ((big (= (aref head 0) 77)) (seen (make-hash-table)) (pictures '()) (count 0) (frame 0))
     (labels ((int (octets at n) (tuatara.text:octets-integer octets at n :big-endian big))
              (directory-at (at)
                ;; the octets of the directory at AT, its count, entries and the offset of the next
@@ -221,20 +268,8 @@ of pixels right after it."
                               (list (round (* x x-dots)) (round (* y y-dots)))
                               (list (round x) (round y))))))
              (label (octets entries index)
-               (let* ((name-entry (assoc 285 entries))
-                      (name (let ((v (and name-entry (value-octets octets name-entry))))
-                              (and v (escape-controls (string-trim '(#\Nul #\Space)
-                                                                   (octets-text v 0 (min (length v) 200)))))))
-                      (subfile (let ((e (assoc 254 entries))) (if e (fourth e) 0)))
-                      (old (fourth (assoc 255 entries)))
-                      (page (assoc 297 entries))
-                      (page-octets (and page (value-octets octets page)))
-                      (what (cond ((or (logtest subfile 1) (eql old 2)) "a smaller copy")
-                                  ((logtest subfile 4) "a transparency mask")
-                                  ((and page-octets (= (length page-octets) 4) (plusp (int page-octets 2 2)))
-                                   (format nil "page ~d of ~d" (1+ (int page-octets 0 2)) (int page-octets 2 2)))
-                                  (t (format nil "page ~d" (1+ index))))))
-                 (if (plusp (length name)) (format nil "~a \"~a\"" what name) what)))
+               (flet ((value (tag) (let ((entry (assoc tag entries))) (and entry (value-octets octets entry)))))
+                 (tiff-directory-label entries (value 285) (value 297) index big)))
              (layers (octets entries)
                ;; the Photoshop layers of the directory, as pictures from the frame after its own
                (let* ((entry (assoc 37724 entries))
@@ -248,22 +283,36 @@ of pixels right after it."
                      (setf frame next)
                      layer-pictures)))))
       (loop with at = (int head 4 4)
-            for index from 0 below *inner-pictures-most*
-            while (and at (plusp at) (not (member at seen)))
-            do (push at seen)
+            for index from 0
+            while (and at (plusp at) (not (gethash at seen)))
+            do (setf (gethash at seen) t)
+               (tuatara.runtime:job-check-stop)
+               ;; past the most, the directories are counted a while longer, then the rest only said to be there
+               (when (>= index (+ *inner-pictures-most* *tiff-directories-counted*))
+                 (leave-out-pictures 0 t)
+                 (return))
                (let ((octets (directory-at at)))
                  (unless octets (return))
                  (multiple-value-bind (entries reader next) (tuatara.io:tiff-entries octets :ifd 0 :most 512
                                                                                            :little (not big))
                    (declare (ignore reader))
-                   (let ((place (place octets entries)))
-                     (push (make-inner-picture (label octets entries index)
-                                               (format nil "its directory at octet ~:d~@[, placed at ~{~d, ~d~}~]"
-                                                       at place)
-                                               (fourth (assoc 256 entries)) (fourth (assoc 257 entries))
-                                               (progn (incf frame) (list :frame index)))
-                           pictures))
-                   (setf pictures (revappend (layers octets entries) pictures))
+                   (cond ((>= count *inner-pictures-most*)
+                          ;; its layers, not read, are not counted
+                          (leave-out-pictures 1 (and (assoc 37724 entries) t)))
+                         (t (let ((place (place octets entries)))
+                              (push (make-inner-picture (label octets entries index)
+                                                        (format nil "its directory at octet ~:d~@[, ~
+                                                                     placed at ~{~d, ~d~}~]" at place)
+                                                        (fourth (assoc 256 entries)) (fourth (assoc 257 entries))
+                                                        (progn (incf frame) (list :frame index)))
+                                    pictures)
+                              (incf count))
+                            (if (< count *inner-pictures-most*)
+                                (dolist (layer (layers octets entries))
+                                  (if (< count *inner-pictures-most*)
+                                      (progn (push layer pictures) (incf count))
+                                      (leave-out-pictures 1)))
+                                (leave-out-pictures 0 (and (assoc 37724 entries) t)))))
                    (setf at next)))))
     (nreverse pictures)))
 
@@ -306,6 +355,8 @@ to begin as a JPEG does, at most *INNER-PICTURES-MOST* of them."
                            (make-inner-picture "the picture itself" "from octet 0" width height (list :frame 0))))))
     (labels ((kept (label place at length)
                ;; a JPEG kept at AT, LENGTH octets, when it is there
+               (when (and (>= (length pictures) *inner-pictures-most*) (inner-octets-source at length size :jpeg))
+                 (leave-out-pictures 1))
                (when (and (< (length pictures) *inner-pictures-most*) (inner-octets-source at length size :jpeg))
                  (let ((start (tuatara.io:read-fd-exactly fd (min length 65536) at)))
                    (when (and start (tuatara.text:octets-at-p start '(#xFF #xD8 #xFF)))
@@ -388,9 +439,13 @@ larger one is shown and listed as its first picture alone.")
 PNG of its own keeps: those that say how its pixels are read.")
 
 (defun map-png-chunks (function octets)
-  "Call FUNCTION with the type (four letters), where the data begins and where
-it ends of each chunk of the PNG in OCTETS, in order, to IEND: at most
-100,000, each checked to lie within OCTETS."
+  "Call FUNCTION with three arguments for each chunk of the PNG (Portable
+Network Graphics) file held in OCTETS, a vector of octets (type OCTETS): the
+chunk's type, a string of four letters such as \"IHDR\", the index in OCTETS
+where its data begins and the index where its data ends. The chunks come in
+order, to the one named IEND; at most 100,000 are visited, and one that does
+not lie wholly within OCTETS ends the walk. Returns NIL. The signature (the
+first eight octets) is not checked."
   (let ((at 8))
     (loop repeat 100000
           while (<= (+ at 12) (length octets))
@@ -425,6 +480,7 @@ are walked once."
          (cond ((string= type "IHDR") (unless header (setf header (cons data end))))
                ((string= type "fcTL")
                 (setf taken (and (= (- end data) 26) (< (length frames) *inner-pictures-most*)))
+                (when (and (= (- end data) 26) (not taken)) (leave-out-pictures 1))
                 (when taken
                   (let ((denominator (int (+ data 22) 2)))
                     (push (list :width (int (+ data 4) 4) :height (int (+ data 8) 4)
@@ -540,16 +596,23 @@ first octets are HEAD, of SIZE octets: the picture itself (its first
 frame), then each frame after it, with where it lies on the picture, how
 long it is shown and how it is laid over the frame before. Each chunk's
 header is read where it stands, at most 100,000 chunks and
-*INNER-PICTURES-MOST* frames; NIL for a WebP that is no animation."
+*INNER-PICTURES-MOST* frames, those past them counted as left out; NIL for a WebP that is no animation."
   (when (and (tuatara.text:octets-at-p head "RIFF") (tuatara.text:octets-at-p head "WEBPVP8X" 8))
-    (let ((frames '()) (at 12))
-      (loop repeat 100000
-            while (and (<= (+ at 8) size) (< (length frames) *inner-pictures-most*))
-            do (let* ((header (tuatara.io:read-fd-exactly fd 8 at))
+    (let ((frames '()) (count 0) (at 12))
+      (loop for chunks from 0
+            while (<= (+ at 8) size)
+            do (when (= chunks 100000)
+                 (when (>= count *inner-pictures-most*) (leave-out-pictures 0 t))
+                 (return))
+               (when (zerop (mod chunks 1024)) (tuatara.runtime:job-check-stop))
+               (let* ((header (tuatara.io:read-fd-exactly fd 8 at))
                       (type (and header (tuatara.text:octets-latin-1 header :end 4)))
                       (length (and header (tuatara.text:octets-integer header 4 4))))
                  (unless (and type length (<= (+ at 8 length) size)) (return))
-                 (when (and (string= type "ANMF") (>= length 16))
+                 (when (and (string= type "ANMF") (>= length 16) (>= count *inner-pictures-most*))
+                   (leave-out-pictures 1))
+                 (when (and (string= type "ANMF") (>= length 16) (< count *inner-pictures-most*))
+                   (incf count)
                    (let ((frame (tuatara.io:read-fd-exactly fd 16 (+ at 8))))
                      (flet ((int (from) (tuatara.text:octets-integer frame from 3)))
                        (push (list :x (* 2 (int 0)) :y (* 2 (int 3)) :width (1+ (int 6)) :height (1+ (int 9))
@@ -753,18 +816,23 @@ structure checked to lie within its box; NIL when there is no meta box."
 
 (defun heif-inner-pictures (fd head size)
   "The pictures of the HEIF (HEIC, AVIF) open as file descriptor (FD), whose
-first octets are HEAD, of SIZE octets: the picture itself (its primary
-item), then each other item that is a picture, named by what it is to the
-others (a thumbnail, a depth map, an HDR gain map, a tile of a picture made
-of tiles), with its size and where its data lies. Only an item kept as a
-JPEG is drawn; the others are listed. NIL when it keeps one picture only."
+first octets are HEAD, of SIZE octets: the picture itself (its primary item),
+then each other item that is a picture, named by what it is to the others (a
+thumbnail, a depth map, an HDR gain map, a tile of a picture made of tiles, the
+tiles themselves not listed), with its size and where its data lies, at most
+*INNER-PICTURES-MOST* in all, the others counted as left out. Only an item kept
+as a JPEG is drawn; the others are listed. NIL when it keeps one picture only."
   (declare (ignore head))
   (let ((octets (tuatara.io:read-fd-exactly fd (min size *heif-read*) 0)))
     (multiple-value-bind (items primary) (and octets (heif-structure octets))
       (let* ((pictures (remove-if-not (lambda (i) (member (getf (cdr i) :kind) *heif-picture-kinds* :test #'string=))
                                       items))
              (main (find primary pictures :key (lambda (i) (getf (cdr i) :id))))
-             (tiles (loop for i in pictures append (cdr (assoc "dimg" (getf (cdr i) :refs) :test #'string=)))))
+             (tiles (let ((tiles (make-hash-table)))
+                      (dolist (i pictures tiles)
+                        (tuatara.runtime:job-check-stop)
+                        (dolist (id (cdr (assoc "dimg" (getf (cdr i) :refs) :test #'string=)))
+                          (setf (gethash id tiles) t))))))
         (when (and main (rest pictures))
           (flet ((place (entry)
                    (destructuring-bind (&key id kind at length hidden &allow-other-keys) (cdr entry)
@@ -772,12 +840,15 @@ JPEG is drawn; the others are listed. NIL when it keeps one picture only."
                              id kind hidden at (and length (octets-words length))))))
             (cons (make-inner-picture "the picture itself (its primary item)" (place main)
                                       (getf (cdr main) :width) (getf (cdr main) :height) (list :frame 0))
-                  (loop for entry in pictures
+                  (loop with count = 1
+                        for entry in pictures
                         for plist = (cdr entry)
-                        for count from 1
-                        while (< count *inner-pictures-most*)
-                        unless (or (eq entry main) (member (getf plist :id) tiles))
-                          collect (let* ((thumbnail (assoc "thmb" (getf plist :refs) :test #'string=))
+                        unless (or (eq entry main) (gethash (getf plist :id) tiles))
+                          if (>= count *inner-pictures-most*)
+                            do (leave-out-pictures 1)
+                          else
+                            do (incf count)
+                            and collect (let* ((thumbnail (assoc "thmb" (getf plist :refs) :test #'string=))
                                          (aux (assoc "auxl" (getf plist :refs) :test #'string=))
                                          (grid (assoc "dimg" (getf plist :refs) :test #'string=))
                                          (of (cdr (or thumbnail aux))))
@@ -797,24 +868,28 @@ JPEG is drawn; the others are listed. NIL when it keeps one picture only."
 
 (defun inner-pictures (fd head kind &key (size (tuatara.io:fd-size fd)))
   "The pictures the file open as file descriptor (FD), whose first octets are
-HEAD, of KIND (TUATARA.IO:OCTETS-KIND's keyword) and SIZE octets, keeps, the
+HEAD (its first TUATARA.IO:+BINARY-SAMPLE+ octets, read here when HEAD is
+NIL), of KIND (TUATARA.IO:OCTETS-KIND's keyword) and SIZE octets, keeps, the
 one a viewer shows first, as INNER-PICTURE records; NIL for a kind not read
 so or a file keeping one picture only. Read by Tuatara alone, a few small
 reads, nothing in the file run. A second value, words saying the pictures
 inside could not be read, when reading them failed (a damaged or crafted
-file): the first is NIL then."
-  (multiple-value-bind (pictures failure)
-      (and head size
-           (ignoring-errors-reported ("reading the pictures inside a file")
-             (case kind
-               (:tiff (and (tuatara.io:tiff-octets-p head) (tiff-inner-pictures fd head size)))
-               (:jpeg (jpeg-inner-pictures fd head size))
-               (:png (apng-inner-pictures fd head size))
-               (:webp (webp-inner-pictures fd head size))
-               ((:heif :avif) (heif-inner-pictures fd head size)))))
-    (if failure
-        (values nil "the pictures inside it could not be read")
-        (and (rest pictures) pictures))))
+file): the first is NIL then. A third value, the words saying how many were
+left out past *INNER-PICTURES-MOST* (PICTURES-LEFT-OUT-WORDS), or NIL."
+  (let ((*inner-pictures-left-out* (cons 0 nil)))
+    (multiple-value-bind (pictures failure)
+        (and size (member kind '(:tiff :jpeg :png :webp :heif :avif))
+             (ignoring-errors-reported ("reading the pictures inside a file")
+               (setf head (or head (tuatara.io:read-fd-start fd "the picture" size tuatara.io:+binary-sample+)))
+               (case kind
+                 (:tiff (and (tuatara.io:tiff-octets-p head) (tiff-inner-pictures fd head size)))
+                 (:jpeg (jpeg-inner-pictures fd head size))
+                 (:png (apng-inner-pictures fd head size))
+                 (:webp (webp-inner-pictures fd head size))
+                 ((:heif :avif) (heif-inner-pictures fd head size)))))
+      (if failure
+          (values nil "the pictures inside it could not be read")
+          (values (and (rest pictures) pictures) nil (pictures-left-out-words *inner-pictures-left-out*))))))
 
 ;;; Drawing and comparing
 
@@ -945,30 +1020,30 @@ compared, those past them said to be not."
 
 (defun inner-pictures-metadata (path kind &key fd size head &allow-other-keys)
   "A list of the one section \"Pictures inside\" of the note of the file at
-PATH, of KIND, open as file descriptor (FD), of SIZE octets, whose first
-octets are HEAD (read here when not given), when it keeps
-more pictures than the one shown: each with what it is, its size, where it
-lies, how it compares with the picture shown, and a link that shows it in
-the image's view (\\`RET' on it); when they could not be read, a section
-saying so. NIL when it keeps one picture only."
-  (let ((head (and (member kind '(:tiff :jpeg :png :webp :heif :avif))
-                   (or head (tuatara.io:read-fd-start fd path size tuatara.io:+binary-sample+)))))
-    (multiple-value-bind (pictures failure) (and head (inner-pictures fd head kind :size size))
-      (cond (failure (list (format nil "* Pictures inside~%~@(~a~): the file may be damaged.~%~%" failure)))
-            (pictures
-             (let ((compared (inner-pictures-compared fd kind pictures
-                                                      :cancel (tuatara.runtime:current-job-cancel))))
-               (list (with-output-to-string (s)
-                       (format s "* Pictures inside~%")
-                       (loop for picture in pictures
-                             for n from 1
-                             for words in (cons "the picture a viewer shows" compared)
-                             do (format s "- Picture ~d :: ~a~@[ ~a~]~%" n
-                                        (metadata-value (format nil "~a; ~a; ~a" (inner-picture-words picture)
-                                                                (inner-picture-place picture) words))
-                                        (and (inner-picture-source picture)
-                                             (org-link-text (format nil "file:~a::picture ~d" path n) "show it"))))
-                       (terpri s)))))))))
+PATH, of KIND, open as file descriptor (FD), of SIZE octets, whose first octets
+are HEAD (read by INNER-PICTURES when not given), when it keeps more pictures
+than the one shown: each with what it is, its size, where it lies, how it
+compares with the picture shown, and a link that shows it in the image's view
+\(\\`RET' on it), and how many were left out past *INNER-PICTURES-MOST*; when
+they could not be read, a section saying so. NIL when it keeps one picture
+only."
+  (multiple-value-bind (pictures failure left) (inner-pictures fd head kind :size size)
+    (cond (failure (list (format nil "* Pictures inside~%~@(~a~): the file may be damaged.~%~%" failure)))
+          (pictures
+           (let ((compared (inner-pictures-compared fd kind pictures
+                                                    :cancel (tuatara.runtime:current-job-cancel))))
+             (list (with-output-to-string (s)
+                     (format s "* Pictures inside~%")
+                     (loop for picture in pictures
+                           for n from 1
+                           for words in (cons "the picture a viewer shows" compared)
+                           do (format s "- Picture ~d :: ~a~@[ ~a~]~%" n
+                                      (metadata-value (format nil "~a; ~a; ~a" (inner-picture-words picture)
+                                                              (inner-picture-place picture) words))
+                                      (and (inner-picture-source picture)
+                                           (org-link-text (format nil "file:~a::picture ~d" path n) "show it"))))
+                     (when left (format s "- Left out :: ~a~%" (metadata-value left)))
+                     (terpri s))))))))
 
 (defun inner-picture-search-index (search count)
   "The index from 0 of the picture SEARCH names, the part after :: of a link

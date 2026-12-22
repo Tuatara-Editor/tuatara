@@ -42,7 +42,7 @@ newline it covers, to the window's edge.")
 own, a name without a size; NIL for the window's.")
   (height nil :documentation "How many rows tall a window of its own draws a line
 beginning in FACE, and its letters as many times as wide: more than 1, at most 3
-(5/4, 3/2, 2); NIL for one.")
+\(5/4, 3/2, 2); NIL for one.")
   (inherit nil :documentation "The face FACE inherits unspecified attributes from, or NIL.")
   (base '() :documentation "The attributes FACE's definition gave it, as a property
 list; themes start from these."))
@@ -117,7 +117,7 @@ than 65535, which no client could be sent; NIL for anything else."
                                       (inherit nil inherit-p))
   "Set the given attributes of face NAME, creating the face if needed; attributes
 not given are left as they are. For themes and init files:
-(set-face-attributes :comment :fg :cyan :italic nil)."
+\(set-face-attributes :comment :fg :cyan :italic nil)."
   (let ((face (or (find-face name) (setf (gethash name *faces*) (%make-face name)))))
     (when doc-p (setf (face-doc face) doc))
     (when fg-p (setf (face-fg face) fg))
@@ -158,7 +158,7 @@ SET-FACE-ATTRIBUTES sets it. Returns the face."
   "A theme: NAME, DOC, and SETTINGS, a list of (FACE . ATTRIBUTES) where
 ATTRIBUTES is a property list as for SET-FACE-ATTRIBUTES. A colour there may be
 a role, a symbol such as GROUND or COMMENT, which the theme's PALETTE, a list of
-(ROLE COLOUR), turns into a colour; a COLOUR in the palette may itself be
+\(ROLE COLOUR), turns into a colour; a COLOUR in the palette may itself be
 another role of it. FACES-FROM names a theme whose settings apply before this
 one's own, with their roles taken from this theme's palette, and whose palette
 gives the roles this one leaves out. A COLOURLESS theme removes every colour,
@@ -232,24 +232,42 @@ given. Linear in the settings times the palette."
                                            (role-p value)) (theme-role-colour theme value) value))))
             settings)))
 
-(defun reset-face (face)
-  "Return FACE to the attributes its definition gave it."
+(defvar *user-face-settings* '()
+  "Face settings made by you (SET-USER-FACE, the init file's SET-FACE), as
+a list of (FACE . ATTRIBUTES) in the order the faces were first set, each
+attribute once with the value set last; applied after any theme, so your own
+choices always win.")
+
+(defun themed-attributes (face theme)
+  "The attributes FACE has with THEME, a theme or NIL, in force, as a property
+list for SET-FACE-ATTRIBUTES: those of its definition, then THEME's settings
+for it, its colours taken away when THEME has none, then your own
+\(*USER-FACE-SETTINGS*)."
+  (let ((attributes (copy-list (face-base face))))
+    (flet ((lay (more)
+             ;; the first of a key given twice is the one applied, as keyword arguments go
+             (loop for (key) on more by #'cddr do (setf (getf attributes key) (getf more key)))))
+      (when theme
+        (dolist (spec (theme-specs theme (face-name face))) (lay (cdr spec)))
+        (when (theme-colourless theme) (lay '(:fg nil :bg nil :underline-colour nil))))
+      (lay (cdr (assoc (face-name face) *user-face-settings*))))
+    attributes))
+
+(defun dress-face (face theme)
+  "Give FACE the look it has with THEME, a theme or NIL, in force
+\(THEMED-ATTRIBUTES), and nothing of the look it had."
   (setf (face-fg face) nil (face-bg face) nil (face-bold face) nil (face-italic face) nil
         (face-underline face) nil (face-underline-colour face) nil (face-reverse face) nil (face-dim face) nil
         (face-extend face) nil (face-font face) nil (face-height face) nil (face-inherit face) nil)
-  (apply #'set-face-attributes (face-name face) (face-base face))
+  (apply #'set-face-attributes (face-name face) (themed-attributes face theme))
   face)
 
 (defun register-face (name doc attributes)
-  "Define face NAME with DOC and ATTRIBUTES as its base, then reapply the
-current theme's settings for it, so redefining a face keeps the theme."
+  "Define face NAME with DOC and ATTRIBUTES as its base, looking as the theme
+in force and your own settings have it, so redefining a face keeps both."
   (let ((face (set-face-attributes name :doc doc)))
     (setf (face-base face) attributes)
-    (reset-face face)
-    (let ((theme (and *current-theme* (gethash *current-theme* *themes*))))
-      (when theme
-        (dolist (spec (theme-specs theme name))
-          (apply #'set-face-attributes name (cdr spec)))))
+    (dress-face face (and *current-theme* (gethash *current-theme* *themes*)))
     (publish *face-generation* (1+ *face-generation*))
     face))
 
@@ -280,7 +298,7 @@ again the theme in force, or one it takes its faces from, applies it again."
   "Define theme NAME, documented by DOC, as face settings (FACE ATTRIBUTE VALUE
 ...), for example (:comment :fg \"#6b7385\" :italic t). A face a theme does not
 mention keeps its base attributes. To turn off a base attribute, give it NIL
-(:region :reverse nil :bg \"#3b4252\").
+\(:region :reverse nil :bg \"#3b4252\").
 
 Options may come before the settings:
 - :PALETTE ((ROLE COLOUR) ...) names the theme's colours by role, so that a
@@ -303,12 +321,6 @@ Options may come before the settings:
     `(register-theme ',name ,doc
                      ',body
                      :colourless ,colourless :palette ',palette :faces-from ',faces-from)))
-
-(defvar *user-face-settings* '()
-  "Face settings made by you (SET-USER-FACE, the init file's SET-FACE), as
-a list of (FACE . ATTRIBUTES) in the order the faces were first set, each
-attribute once with the value set last; applied after any theme, so your own
-choices always win.")
 
 (defun set-user-face (name &rest attributes)
   "Set ATTRIBUTES of face NAME as your own choice: applied now, and again
@@ -359,17 +371,9 @@ theme's settings apply, then your own (*USER-FACE-SETTINGS*). NIL leaves
 out the theme. Returns the theme's name."
   (let* ((theme (and name (or (find-theme name) (error "No theme named ~(~a~)." name))))
          (specs (and theme (theme-specs theme))))
-    (maphash (lambda (face-name face) (declare (ignore face-name)) (reset-face face)) *faces*)
-    (when theme
-      (dolist (spec specs)
-        (apply #'set-face-attributes (car spec) (cdr spec)))
-      (when (theme-colourless theme)
-        (maphash (lambda (face-name face)
-                   (declare (ignore face-name))
-                   (setf (face-fg face) nil (face-bg face) nil (face-underline-colour face) nil))
-                 *faces*)))
-    (dolist (setting *user-face-settings*)
-      (apply #'set-face-attributes (car setting) (cdr setting)))
+    ;; a face only THEME names is made, to be found by what asks for it
+    (dolist (spec specs) (unless (find-face (car spec)) (set-face-attributes (car spec))))
+    (maphash (lambda (face-name face) (declare (ignore face-name)) (dress-face face theme)) *faces*)
     (setf *current-theme* (and theme (theme-name theme)))
     (tuatara.runtime:run-hook *theme-applied-functions*)
     (incf *theme-generation*)
@@ -490,20 +494,12 @@ as three values; NIL when it is not one."
 (defun face-attribute-in-theme (name attribute theme)
   "The value of ATTRIBUTE (as FACE-ATTRIBUTE takes it) of face NAME as THEME,
 a theme or its name, would make it, following :inherit, without applying
-THEME: the face's own definition, then THEME's settings for it, then yours
-\(*USER-FACE-SETTINGS*). NIL when no face in the chain gives it, or for a
-colour when THEME has none."
+THEME (THEMED-ATTRIBUTES). NIL when no face in the chain gives it."
   (let ((theme (if (theme-p theme) theme (find-theme theme))))
-    (unless (and theme (member attribute '(:fg :bg :underline-colour)) (theme-colourless theme))
-      (flet ((as-themed (name face)
-               (let ((attributes (copy-list (face-base face))))
-                 (when theme
-                   (dolist (spec (theme-specs theme name))
-                     (loop for (key value) on (cdr spec) by #'cddr do (setf (getf attributes key) value))))
-                 (loop for (key value) on (cdr (assoc name *user-face-settings*)) by #'cddr
-                       do (setf (getf attributes key) value))
-                 (values (getf attributes attribute) (or (getf attributes :inherit) (face-inherit face))))))
-        (values (walk-inherited name #'as-themed))))))
+    (values (walk-inherited name (lambda (name face)
+                                   (declare (ignore name))
+                                   (let ((attributes (themed-attributes face theme)))
+                                     (values (getf attributes attribute) (getf attributes :inherit))))))))
 
 (defun basic-colour-index (name)
   "The number in the terminal palette of the basic colour NAME (:red 1,
@@ -600,7 +596,7 @@ with colours taken on the editor's thread. Complexity: O(1)."
 
 (defun nearest-palette-index (colour count)
   "The index of the colour among the first COUNT colours of the xterm palette
-(8, 16 or 256) nearest to COLOUR, a string \"#rrggbb\", by squared distance in RGB."
+\(8, 16 or 256) nearest to COLOUR, a string \"#rrggbb\", by squared distance in RGB."
   (multiple-value-bind (r g b) (parse-hex-colour colour)
     (unless r (error "Not a colour of the form #rrggbb: ~s." colour))
     (let ((best 0) (best-distance most-positive-fixnum))

@@ -26,8 +26,9 @@
 # that many seconds.
 #
 # quicklisp_setup  prints where Quicklisp's setup.lisp is, as tools/quicklisp.lisp
-# finds it: the file QUICKLISP_SETUP names, else ~/quicklisp/ or
-# ~/.local/share/quicklisp/; returns 1, saying so, when there is none.
+# finds it: the file QUICKLISP_SETUP names when it is set, else the one in
+# ~/quicklisp/ or ~/.local/share/quicklisp/; returns 1, saying so, when it is
+# not there.
 #
 # fetch_commit DIR URL COMMIT  makes DIR a checkout of the repository at URL
 # at COMMIT (40 hexadecimal digits: a branch or tag name, which can move, is
@@ -127,8 +128,13 @@ shown() {
 
 quicklisp_setup() {
   local setup
-  for setup in "${QUICKLISP_SETUP:-}" "$HOME/quicklisp/setup.lisp" "$HOME/.local/share/quicklisp/setup.lisp"; do
-    if [ -n "$setup" ] && [ -f "$setup" ]; then echo "$setup"; return 0; fi
+  if [ -n "${QUICKLISP_SETUP:-}" ]; then
+    if [ -f "$QUICKLISP_SETUP" ]; then echo "$QUICKLISP_SETUP"; return 0; fi
+    echo "tools/${0##*/}: QUICKLISP_SETUP names $QUICKLISP_SETUP, which is not there" >&2
+    return 1
+  fi
+  for setup in "$HOME/quicklisp/setup.lisp" "$HOME/.local/share/quicklisp/setup.lisp"; do
+    if [ -f "$setup" ]; then echo "$setup"; return 0; fi
   done
   echo "tools/${0##*/}: Quicklisp is not installed: see HACKING.org" >&2
   return 1

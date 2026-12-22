@@ -459,8 +459,8 @@ files not mapped by then are closed."
                  pieces)
             :parallelism (max 1 (- (tuatara.runtime:cpu-count) 2)))
            (mend-seams job))
-         (cond ((car (rewrite-cancel job)) (setf (rewrite-status job) :stopped))
-               ((rewrite-count-only job) (setf (rewrite-status job) :done))
+         (cond ((car (rewrite-cancel job)) (tuatara.runtime:publish (rewrite-status job) :stopped))
+               ((rewrite-count-only job) (tuatara.runtime:publish (rewrite-status job) :done))
                (t (let* ((ropes (piece-files-ropes (rewrite-files job)
                                                    (loop for piece across pieces
                                                          collect (list (rewrite-piece-writer piece)
@@ -479,8 +479,9 @@ files not mapped by then are closed."
                              ;; where the stretches edited so far stand, worked out here: the editor works out only
                              ;; those edited from now on
                              (when (consp dirties) (rewrite-regions job dirties))
-                             (setf (rewrite-result job) counted (rewrite-status job) :done))
-                            (t (setf (rewrite-status job) :stopped))))))))
+                             (setf (rewrite-result job) counted)
+                             (tuatara.runtime:publish (rewrite-status job) :done))
+                            (t (tuatara.runtime:publish (rewrite-status job) :stopped))))))))
     (when (rewrite-files job) (discard-piece-files (rewrite-files job)))))
 
 ;;; Mapping offsets between the text read and the text written
@@ -964,7 +965,7 @@ is taken in as stopped, though its work had ended by then: its result is left
 out."
   (let ((buffer (rewrite-buffer job)))
     (when (and (eq (rewrite-status job) :done) (car (rewrite-cancel job)))
-      (setf (rewrite-status job) :stopped))
+      (tuatara.runtime:publish (rewrite-status job) :stopped))
     (when (rewrite-tracker-function job)
       (setf (tuatara.buffer:buffer-change-functions buffer)
             (remove (rewrite-tracker-function job) (tuatara.buffer:buffer-change-functions buffer))))

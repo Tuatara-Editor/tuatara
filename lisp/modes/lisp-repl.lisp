@@ -33,7 +33,7 @@ the working buffer, the one the Lisp typed sees as current. \\[lisp-repl-tab] an
                "\\[lisp-repl-previous-input] and \\[lisp-repl-next-input] bring back earlier input, "
                "\\[lisp-repl-change-working-buffer] chooses the working buffer." (string #\Newline))
   "What *Lisp REPL* begins with, the keys it names written in when it is put there
-(SUBSTITUTE-COMMAND-KEYS).")
+\(SUBSTITUTE-COMMAND-KEYS).")
 
 (defun lisp-repl-prompt (buffer)
   "The prompt of *Lisp REPL* BUFFER: the name of the package input is read in, then \"> \"."

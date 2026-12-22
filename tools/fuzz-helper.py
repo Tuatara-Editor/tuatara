@@ -32,9 +32,10 @@ KNOWN = [OP_GRAMMAR, OP_PARSER, OP_PARSER_DELETE, OP_PARSE, OP_COPY, OP_TREE_DEL
          OP_DISABLE, OP_MATCHES, OP_ANCESTRY, OP_SELECT, OP_CHILDREN, OP_HAS_ERROR, OP_RESET, OP_MEMORY,
          OP_PARSE_RANGES, OP_MATCHES_MANY, OP_CHILDREN_MANY, OP_EDITS]
 # what the helper says it speaks as it starts (OP_VERSION), and the statuses of a reply refused
-PROTOCOL, TOO_LARGE, TOO_MANY = 4, 2, 3
-# the octets given for a part's matches in place of them: none known, too many
-NO_MATCHES, TOO_MANY_LENGTH = 0xffffffff, 0xfffffffe
+PROTOCOL, TOO_LARGE, TOO_MANY, PARTIAL = 5, 2, 3, 4
+# the octets given for a part's matches in place of them: none known, too many; the top bit of any other
+# says the query cursor dropped some of them
+NO_MATCHES, TOO_MANY_LENGTH, PARTIAL_LENGTH = 0xffffffff, 0xfffffffe, 0x80000000
 
 # languages, with rules for them that capture much and test text
 LANGUAGES = {
@@ -95,6 +96,23 @@ def connect():
     other.close()
     mine.settimeout(120)
     return mine
+
+
+def reconnected(connection):
+    """A new connection in place of CONNECTION, which the helper closed, counted; None when the helper has ended.
+    A connection closed may come just before the helper's end, so it is given a second to end first."""
+    connection.close()
+    try:
+        proc.wait(timeout=1)
+        return None
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        new = connect()
+    except OSError:
+        return None
+    stats['closed'] += 1
+    return new
 
 
 conn = connect()
@@ -210,11 +228,9 @@ def interfering():
             failures.append(silent())
             stopping.set()
         except (Ended, ConnectionError, OSError):
-            if proc.poll() is not None:
+            other = reconnected(other)
+            if other is None:
                 return
-            stats['closed'] += 1
-            other.close()
-            other = connect()
 
 
 def word():
@@ -259,7 +275,7 @@ def made_request():
         body = u(query, word())
     elif op == OP_MATCHES:
         body = u(query, tree, word(), word(), most(), ms(), floor())
-    elif op in (OP_ANCESTRY,):
+    elif op == OP_ANCESTRY:
         body = u(tree, word(), word())
     elif op == OP_SELECT:
         body = u(tree, word(), word(), rnd.randrange(6))
@@ -370,6 +386,7 @@ def checked_sized(data, at, most, length, what):
     size = struct.unpack_from('<I', data, at)[0]
     if size in (NO_MATCHES, TOO_MANY_LENGTH):
         return at + 4
+    size &= ~PARTIAL_LENGTH
     if at + 4 + size > len(data):
         raise Mismatch('%s: %d octets of matches past the reply' % (what, size))
     checked_matches(data[at + 4:at + 4 + size], most, length, what)
@@ -382,7 +399,7 @@ def checked(op, body, status, data):
     w = lambda i: at_word(body, i)
     if op == OP_MATCHES and status in (TOO_LARGE, TOO_MANY) and data:
         raise Mismatch('OP_MATCHES: status %d with %d octets' % (status, len(data)))
-    if status != 0:
+    if status != 0 and not (op == OP_MATCHES and status == PARTIAL):
         return
     if op == OP_MATCHES:
         checked_matches(data, w(4), lengths.get(w(1)), 'OP_MATCHES')
@@ -431,44 +448,48 @@ def most():
     return rnd.choice([0, 1, 2, 3, rnd.randrange(64), 4096, 0xfffffffd, 0xfffffffe, word()])
 
 
-# well-made first: a parser and rules for each language
-for name, source in LANGUAGES.items():
-    status, data = request(OP_PARSER, name.encode())
-    if status == 0:
-        parsers[name] = struct.unpack('<I', data)[0]
-    number = len(queries) + 1
-    status, data = request(OP_QUERY, u(number, len(name)) + padded(name.encode()) + source)
-    if status == 0 and data[:4] == u(0):
-        queries[name] = number
+def first_requests():
+    """Well-made requests first: a parser and rules for each language."""
+    for name, source in LANGUAGES.items():
+        status, data = request(OP_PARSER, name.encode())
+        if status == 0:
+            parsers[name] = struct.unpack('<I', data)[0]
+        number = len(queries) + 1
+        status, data = request(OP_QUERY, u(number, len(name)) + padded(name.encode()) + source)
+        if status == 0 and data[:4] == u(0):
+            queries[name] = number
 
-if two:
-    other_thread = threading.Thread(target=interfering, daemon=True)
-    other_thread.start()
-for _ in range(rounds):
+
+def one_round():
+    """A request made to be wrong, its reply checked; now and then a parse stopped and old trees let go of."""
+    op, body = made_request()
+    # the tree a parse begins from and those given with texts, for the second connection
+    using[:] = [w for w in struct.unpack('<%dI' % (len(body) // 4), body[:len(body) // 4 * 4])[:2]] \
+        if op in (OP_PARSE, OP_PARSE_RANGES) else []
+    began = time.monotonic()
+    status, data = request(op, body)
+    took = time.monotonic() - began
+    checked(op, body, status, data)
+    # matches of the large rules given a few milliseconds come back within them, and a second
+    given = at_word(body, 5)
+    if op == OP_MATCHES and at_word(body, 0) in large and 1 <= given <= 50 and took > given / 1000 + 1:
+        raise Mismatch('OP_MATCHES: %.1f s for matches given %d ms' % (took, given))
+    take(op, status, data, body)
+    if rnd.random() < 0.05 and parsers:
+        # a parse stopped over the first connection, which has no reply
+        with connecting:
+            first.sendall(u(4, 0, OP_CANCEL) + u(rnd.choice(list(parsers.values()) + [0, 0xffffffff])))
+    while len(trees) > 40:
+        with held:
+            gone = trees.pop(0)
+        request(OP_TREE_DELETE, u(gone))
+
+
+for step in itertools.chain([first_requests], itertools.repeat(one_round, rounds)):
     if stopping.is_set():
         break
     try:
-        op, body = made_request()
-        # the tree a parse begins from and those given with texts, for the second connection
-        using[:] = [w for w in struct.unpack('<%dI' % (len(body) // 4), body[:len(body) // 4 * 4])[:2]] \
-            if op in (OP_PARSE, OP_PARSE_RANGES) else []
-        began = time.monotonic()
-        status, data = request(op, body)
-        took = time.monotonic() - began
-        checked(op, body, status, data)
-        # matches of the large rules given a few milliseconds come back within them, and a second
-        given = at_word(body, 5)
-        if op == OP_MATCHES and at_word(body, 0) in large and 1 <= given <= 50 and took > given / 1000 + 1:
-            raise Mismatch('OP_MATCHES: %.1f s for matches given %d ms' % (took, given))
-        take(op, status, data, body)
-        if rnd.random() < 0.05 and parsers:
-            # a parse stopped over the first connection, which has no reply
-            with connecting:
-                first.sendall(u(4, 0, OP_CANCEL) + u(rnd.choice(list(parsers.values()) + [0, 0xffffffff])))
-        while len(trees) > 40:
-            with held:
-                gone = trees.pop(0)
-            request(OP_TREE_DELETE, u(gone))
+        step()
     except socket.timeout:
         if proc.poll() is None:
             print(silent())
@@ -476,14 +497,19 @@ for _ in range(rounds):
             sys.exit(1)
         break
     except (Ended, ConnectionError):
-        if proc.poll() is not None:
+        if step is first_requests:
+            print('the helper closed a connection during the first requests: %d parsers and %d rules made of %d'
+                  % (len(parsers), len(queries), len(LANGUAGES)))
+        conn = reconnected(conn)
+        if conn is None:
             break
-        stats['closed'] += 1
-        conn.close()
-        conn = connect()
     except Mismatch as why:
         print(why)
         sys.exit(1)
+    finally:
+        # the second connection's thread, once the first requests are made or given up
+        if step is first_requests and two:
+            threading.Thread(target=interfering, daemon=True).start()
 
 stopping.set()
 if failures:
@@ -497,7 +523,8 @@ print('rounds %d, seed %d: %d answered, %d refused, %d connections closed by the
       % (rounds, seed, stats['answered'], stats['refused'], stats['closed'], stats['interfering'],
          'alive' if alive else 'ENDED (exit %s)' % proc.returncode))
 first.close()
-conn.close()
+if conn:
+    conn.close()
 if other:
     other.close()
 try:

@@ -144,11 +144,11 @@ selected window the buffer SHOW returns for it, or the window's own when SHOW
 returns NIL; when SHOW returns a position as a second value, there, in the
 middle of the window. SHOW is called with the candidate and a function to give
 the buffers made only for the preview. However FUNCTION ends, the window shows
-what it showed before, as it showed it, buffers already open that were shown
-elsewhere have point back where it was, and the buffers made for the preview are
-killed, where point was in their files not remembered. A place outside the part
-shown of a narrowed buffer is shown widened, as choosing it shows it, and
-narrowed again after."
+what it showed before, as it showed it, and buffers already open that were shown
+elsewhere have point back where it was. A buffer made for the preview is killed
+once another is shown or the call ends, where point was in its file not
+remembered. A place outside the part shown of a narrowed buffer is shown
+widened, as choosing it shows it, and narrowed again after."
   (let* ((window (editor-window *editor*))
          (original (tuatara.display:window-buffer window))
          (point (tuatara.display:window-point window))
@@ -158,44 +158,50 @@ narrowed again after."
          (moved '())
          ;; narrowed buffers widened to show a place outside: each (BUFFER . NARROWING)
          (widened '()))
-    (unwind-protect
-         (funcall function
-                  (lambda (candidate)
-                    (destructuring-bind (&optional buffer position &rest more)
-                        ;; a preview that fails shows nothing, its condition never taken for a place
-                        (and candidate (ignoring-errors-reported ("showing a choice")
-                                         (multiple-value-list
-                                          (funcall show candidate (lambda (b) (pushnew b made))))))
-                      (declare (ignore more))
-                      ;; nothing selected for a moment (the list being worked out again):
-                      ;; what is shown stays, rather than the window's own buffer and back
-                      (let ((buffer (if candidate (or buffer original) (tuatara.display:window-buffer window))))
-                        (unless (eq buffer (tuatara.display:window-buffer window))
-                          (tuatara.display:set-window-buffer window buffer :remember nil)
-                          (when (eq buffer original)
-                            (setf (tuatara.display:window-point window) point
-                                  (tuatara.display:window-start window) start)))
-                        (when position
-                          (unless (or (eq buffer original) (member buffer made) (assoc buffer moved))
-                            (push (cons buffer (tuatara.buffer:buffer-point buffer)) moved))
-                          (let ((at (min position (tuatara.buffer:buffer-size buffer))))
-                            (when (/= at (tuatara.buffer:within-narrowing buffer at))
-                              (push (cons buffer (tuatara.buffer:buffer-narrowing buffer)) widened)
-                              (tuatara.buffer:widen-buffer buffer))
-                            (setf (tuatara.display:window-point window) at))
-                          (tuatara.display:window-recenter window))))))
-      (loop for (buffer . narrowing) in widened
-            when (and (live-buffer-p buffer) (null (tuatara.buffer:buffer-narrowing buffer)))
-              do (setf (tuatara.buffer:buffer-narrowing buffer) narrowing)
-                 (tuatara.buffer:keep-within-narrowing buffer))
-      (when (member window (editor-windows *editor*))
-        (unless (eq original (tuatara.display:window-buffer window))
-          (tuatara.display:set-window-buffer window original :remember nil))
-        (setf (tuatara.display:window-point window) point
-              (tuatara.display:window-start window) start))
-      (loop for (buffer . was) in moved
-            when (live-buffer-p buffer)
-              do (setf (tuatara.buffer:buffer-point buffer) (min was (tuatara.buffer:buffer-size buffer))))
-      (let ((tuatara.buffer:*kill-buffer-functions* (remove 'save-place-of tuatara.buffer:*kill-buffer-functions*)))
-        (dolist (buffer made)
-          (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer)))))))
+    (flet ((kill-made (&optional shown)
+             ;; the buffers made for the preview but SHOWN
+             (let ((tuatara.buffer:*kill-buffer-functions*
+                     (remove 'save-place-of tuatara.buffer:*kill-buffer-functions*)))
+               (dolist (buffer (remove shown made))
+                 (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))))
+             (setf made (and shown (member shown made) (list shown)))))
+      (unwind-protect
+           (funcall function
+                    (lambda (candidate)
+                      (destructuring-bind (&optional buffer position &rest more)
+                          ;; a preview that fails shows nothing, its condition never taken for a place
+                          (and candidate (ignoring-errors-reported ("showing a choice")
+                                           (multiple-value-list
+                                            (funcall show candidate (lambda (b) (pushnew b made))))))
+                        (declare (ignore more))
+                        ;; nothing selected for a moment (the list being worked out again):
+                        ;; what is shown stays, rather than the window's own buffer and back
+                        (let ((buffer (if candidate (or buffer original) (tuatara.display:window-buffer window))))
+                          (unless (eq buffer (tuatara.display:window-buffer window))
+                            (tuatara.display:set-window-buffer window buffer :remember nil)
+                            (when (eq buffer original)
+                              (setf (tuatara.display:window-point window) point
+                                    (tuatara.display:window-start window) start)))
+                          (when position
+                            (unless (or (eq buffer original) (member buffer made) (assoc buffer moved))
+                              (push (cons buffer (tuatara.buffer:buffer-point buffer)) moved))
+                            (let ((at (min position (tuatara.buffer:buffer-size buffer))))
+                              (when (/= at (tuatara.buffer:within-narrowing buffer at))
+                                (push (cons buffer (tuatara.buffer:buffer-narrowing buffer)) widened)
+                                (tuatara.buffer:widen-buffer buffer))
+                              (setf (tuatara.display:window-point window) at))
+                            (tuatara.display:window-recenter window))
+                          (kill-made buffer)))))
+        (loop for (buffer . narrowing) in widened
+              when (and (live-buffer-p buffer) (null (tuatara.buffer:buffer-narrowing buffer)))
+                do (setf (tuatara.buffer:buffer-narrowing buffer) narrowing)
+                   (tuatara.buffer:keep-within-narrowing buffer))
+        (when (member window (editor-windows *editor*))
+          (unless (eq original (tuatara.display:window-buffer window))
+            (tuatara.display:set-window-buffer window original :remember nil))
+          (setf (tuatara.display:window-point window) point
+                (tuatara.display:window-start window) start))
+        (loop for (buffer . was) in moved
+              when (live-buffer-p buffer)
+                do (setf (tuatara.buffer:buffer-point buffer) (min was (tuatara.buffer:buffer-size buffer))))
+        (kill-made)))))

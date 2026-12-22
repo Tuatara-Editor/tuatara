@@ -16,16 +16,36 @@
 (defun git-ask-stash (prompt top then)
   "Ask with PROMPT for a stash of the repository at TOP, offered with their
 subjects (the one on point's line first, else the latest), then call THEN
-with its name (stash@{0}); said so when there is none."
-  (let ((at (git-stash-at-point)))
+with its name (stash@{0}) and its hash; said so when there is none."
+  (let* ((state (tuatara.buffer:buffer-local (current-buffer) 'git-state))
+         ;; by its hash: another may have its name by now
+         (at (third (assoc (git-stash-at-point) (and state (git-state-stashes state)) :test #'equal)))
+         (read '()))
     (flet ((shown (stash) (format nil "~a ~a" (first stash) (escape-controls (second stash)))))
       (git-ask-one-of "Reading the stashes" top #'git-stashes prompt "No stash"
-                      (lambda (name) (when (git-name-p name) (funcall then name)))
+                      (lambda (name)
+                        (let ((stash (assoc name read :test #'string=)))
+                          (when stash (funcall then name (third stash)))))
                       :candidates (lambda (stashes)
+                                    (setf read stashes)
                                     (mapcar (lambda (stash) (make-candidate (shown stash) :value (first stash)))
                                             stashes))
                       :default (lambda (stashes)
-                                 (shown (or (assoc at stashes :test #'equal) (first stashes))))))))
+                                 (shown (or (find at stashes :key #'third :test #'equal) (first stashes))))))))
+
+(defun git-run-on-stash (doing top arguments name hash done)
+  "Run git stash with ARGUMENTS and then the stash NAME for the repository at
+TOP, as a job doing DOING, and say DONE once it has. A stash made or dropped
+while the question was open gives NAME to another: when its commit is not HASH
+any more, nothing is done, which is said."
+  (start-git-job doing
+                 (lambda (job)
+                   (unless (equal hash (string-trim '(#\Newline)
+                                                    (git-job-try job top (list "rev-parse" "--verify" "-q" name))))
+                     (throw 'git-failed (format nil "~a is another stash now: nothing was done" name)))
+                   (git-job-output job top (append (list "stash") arguments (list name))))
+                 (lambda (text) (declare (ignore text)) (message "~a" done))
+                 :refresh top))
 
 (defun git-stash-push (doing done arguments)
   "Put changes aside as a stash with a message asked for (git's own, WIP on
@@ -58,40 +78,45 @@ is staged in place in the files and staged."
 kept; git says when they meet changes of their own."
   (with-git-repository (top)
     (git-ask-stash "Apply stash: " top
-                   (lambda (name)
-                     (git-run "Applying a stash" top (list "stash" "apply" name) (format nil "Applied ~a" name))))))
+                   (lambda (name hash)
+                     (git-run-on-stash "Applying a stash" top (list "apply") name hash
+                                       (format nil "Applied ~a" name))))))
 
 (define-command git-stash-pop (:cursors :once)
   "Bring the changes of a stash, asked for, back into the files and drop it;
 one whose changes meet others is kept, said so."
   (with-git-repository (top)
     (git-ask-stash "Pop stash: " top
-                   (lambda (name)
-                     (git-run "Popping a stash" top (list "stash" "pop" name) (format nil "Popped ~a" name))))))
+                   (lambda (name hash)
+                     (git-run-on-stash "Popping a stash" top (list "pop") name hash
+                                       (format nil "Popped ~a" name))))))
 
 (define-command git-stash-drop (:cursors :once)
   "Drop a stash, asked for, after asking: its changes are gone."
   (with-git-repository (top)
     (git-ask-stash "Drop stash: " top
-                   (lambda (name)
+                   (lambda (name hash)
                      (when (yes-or-no-p* (format nil "Drop ~a?" name) :details "It cannot be undone.")
-                       (git-run "Dropping a stash" top (list "stash" "drop" name) (format nil "Dropped ~a" name)))))))
+                       (git-run-on-stash "Dropping a stash" top (list "drop") name hash
+                                         (format nil "Dropped ~a" name)))))))
 
 (define-command git-stash-branch (:cursors :once)
   "Make a new branch, asked for, of a stash, asked for: checked out at the
 commit the stash was made on, its changes brought back, the stash dropped."
   (with-git-repository (top)
     (git-ask-stash "Branch from stash: " top
-                   (lambda (name)
+                   (lambda (name hash)
                      (let ((branch (git-read-name (format nil "Branch from ~a: " name) '())))
                        (when branch
-                         (git-run "Making a branch of a stash" top (list "stash" "branch" branch name)
-                                  (format nil "On the new branch ~a, ~a brought back" branch name))))))))
+                         (git-run-on-stash "Making a branch of a stash" top (list "branch" branch) name hash
+                                           (format nil "On the new branch ~a, ~a brought back" branch name))))))))
 
 (define-command git-stash-show (:cursors :once)
   "Show a stash, asked for: the files it changes and its changes."
   (with-git-repository (top)
-    (git-ask-stash "Show stash: " top (lambda (name) (git-show-commit top name :stash t)))))
+    (git-ask-stash "Show stash: " top (lambda (name hash)
+                                         (declare (ignore hash))
+                                         (git-show-commit top name :stash t)))))
 
 (define-menu git-stash-menu (:title "Stash" :show git-menu-shows-p :note git-menu-note)
   "Open the stash menu: put changes aside (all, only what is staged, or

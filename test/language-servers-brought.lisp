@@ -403,3 +403,12 @@ FAKES put first on their PATH; skipped when there is no sftp-server here."
   (unwind-protect
        (fail (tuatara.defaults::server-manifest "build.example") 'tuatara.runtime:refusal)
     (sb-int:unencapsulate 'tuatara.defaults::run-on-server 'long-list)))
+
+(define-test (remote-files language-server-removal-words)
+  ;; taking one away is spoken of as taking it away, failed or stopped, bringing one as bringing it
+  (let ((removing (tuatara.defaults::make-server-program-job nil "box" "rust-analyzer" nil))
+        (bringing (tuatara.defaults::make-server-program-job nil "box" "rust-analyzer" "/here/rust-analyzer")))
+    (is string= "take it away" (tuatara.runtime:job-verb removing))
+    (is string= "bring it" (tuatara.runtime:job-verb bringing))
+    (false (search "copied" (tuatara.runtime:job-left-words removing)))
+    (true (search "copied" (tuatara.runtime:job-left-words bringing)))))

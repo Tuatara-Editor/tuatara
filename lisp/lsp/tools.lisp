@@ -74,9 +74,10 @@ one), as *KNOWN-LANGUAGE-TOOLS* keeps it, or NIL."
 
 (defun setting-entry (setting language)
   "The entry of LANGUAGE in SETTING, an alist of a language's symbol and what
-is chosen for it, compared by name; NIL when it has none."
+is chosen for it, compared by name, whether it is named by a symbol or a
+string; NIL when it has none."
   (let ((name (language-key language)))
-    (assoc name setting :test (lambda (a b) (and (symbolp b) (string-equal a (symbol-name b)))))))
+    (assoc name setting :test (lambda (a b) (and (typep b '(or symbol string)) (string-equal a b))))))
 
 (define-setting *lsp-languages* t
   "The languages whose language servers are used. A language left out has no
@@ -117,14 +118,56 @@ not known (none of a program's) left out."
           collect (list* :name server known))))
 
 (defparameter *usual-formatters-beside-servers*
-  '(("rust" "rustfmt" "--edition" "2021")
+  '(("rust" "rustfmt" "--edition" cargo-edition)
     ("python" "ruff" "format" "-")
     ("c" "clang-format")
     ("cpp" "clang-format")
     ("bash" "shfmt"))
   "The usual formatters of the languages whose known tools leave laying code
 out to a language server: each (LANGUAGE PROGRAM ARGUMENT...), the code given
-on its standard input and taken back laid out from its standard output.")
+on its standard input and taken back laid out from its standard output. An
+ARGUMENT that is a symbol is a function of the project's directory giving it
+\(FORMATTER-ARGUMENTS).")
+
+(defun formatter-arguments (command directory)
+  "The arguments of COMMAND, a formatter as LANGUAGE-FORMATTER-COMMAND gives
+it, for the project in DIRECTORY, a native name: each function among them
+replaced by what it returns. It may read the project's files: called on the
+job's thread."
+  (mapcar (lambda (argument) (if (symbolp argument) (funcall argument directory) argument)) (rest command)))
+
+(defun toml-value (text table key)
+  "What KEY is given in TABLE of TEXT, a file in TOML (Cargo.toml), as it is
+written there, or NIL. TABLE and KEY are dotted names; the file is read a line
+at a time, for a value on the line of its key."
+  (flet ((name (written) (remove-if (lambda (c) (member c '(#\Space #\Tab #\" #\'))) written)))
+    (let ((here nil))
+      (dolist (line (tuatara.text:text-lines text) nil)
+        (cl-ppcre:register-groups-bind (header) ("^\\s*\\[([^\\[\\]]+)\\]\\s*(?:#.*)?$" line)
+          (setf here (name header)))
+        (when (equal here table)
+          (cl-ppcre:register-groups-bind (written value) ("^([^=#\\[]+)=\\s*(.*?)\\s*$" line)
+            (when (string= (name written) key) (return value))))))))
+
+(defparameter *largest-cargo-file* (* 1024 1024)
+  "The largest Cargo.toml read for the edition a project is written in, in octets.")
+
+(defun cargo-edition (directory)
+  "The edition of Rust the project in DIRECTORY, a native name, is written
+in, as its Cargo.toml says, or that of the workspace it is in where it leaves
+it to that; \"2021\" when none says."
+  (labels ((text (directory)
+             (ignoring-errors-reported ("reading a Cargo.toml")
+               (tuatara.io:file-text (tuatara.io:path-join directory "Cargo.toml")
+                                     :limit *largest-cargo-file* :too-large (constantly nil) :missing nil)))
+           (year (text table)
+             (let ((value (and text (toml-value text table "edition"))))
+               (and value (cl-ppcre:register-groups-bind (year) ("^[\"'](\\d{4})[\"']" value) year)))))
+    (or (year (text directory) "package")
+        (loop for above = directory then (and (not (tuatara.io:top-path-p above)) (tuatara.io:parent-path above))
+              while above
+                thereis (year (text above) "workspace.package"))
+        "2021")))
 
 (defun language-formatter-command (language)
   "The formatter of LANGUAGE, the program and its arguments, as
@@ -147,7 +190,7 @@ servers \\[server-bring-language-server] brings to it are kept: a directory of
 the editor's own, looked in after the PATH, so that nothing of yours is hidden
 and the commands ssh runs need no PATH of their own. On this machine they are
 kept in tuatara/language-servers/ in the data home
-\\(BROUGHT-LANGUAGE-SERVERS-HERE).")
+\(BROUGHT-LANGUAGE-SERVERS-HERE).")
 
 (defun brought-language-servers-here ()
   "The directory of the language servers brought to this machine, looked in

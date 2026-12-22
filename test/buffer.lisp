@@ -969,3 +969,113 @@ before a newline or a combining mark too, counts one."
            (true (search "-two" (tuatara.defaults::unified-diff '("one" "two" "three") '("one" "2" "three")))))
       (sb-int:unencapsulate 'tuatara.defaults::rope-line-hashes 'alike)
       (sb-int:unencapsulate 'tuatara.defaults::string-hashes 'alike))))
+
+(defun lengths-by-line (text)
+  "How many characters each line of TEXT, a rope, holds, in order."
+  (loop with start = 0
+        for end = (tuatara.text:rope-line-end text start)
+        collect (nth-value 1 (tuatara.buffer::rope-line-column text end))
+        until (= end (tuatara.text:rope-octet-length text))
+        do (setf start (1+ end))))
+
+(defun lengths-after-edits (lengths edits)
+  "LENGTHS, how many characters each line held (LENGTHS-BY-LINE), as EDITS,
+told of one change (FOLLOW-EDITS), leave them; NIL for a line EDITS alone do
+not tell the length of."
+  (loop for at from (- (length edits) 6) downto 0 by 6
+        do (destructuring-bind (first-line first-column last-line last-column lines columns)
+               (coerce (subseq edits at (+ at 6)) 'list)
+             (let ((rest (let ((length (nth last-line lengths))) (and length (- length last-column)))))
+               (setf lengths (append (subseq lengths 0 first-line)
+                                     (if (zerop lines)
+                                         (list (and rest (+ first-column columns rest)))
+                                         (append (make-list lines) (list (and rest (+ columns rest)))))
+                                     (nthcdr (1+ last-line) lengths))))))
+  lengths)
+
+(defun octets-of-list (list)
+  "The octets of LIST, a list of them, as an octet vector."
+  (coerce list 'tuatara.text:octets))
+
+(define-test (buffer edits-followed-beside-raw-octets)
+  ;; edits beside octets that are no whole characters, which join with what is put in or part, touching each
+  ;; other and the ends of the text: every change is told, and the columns told add up to the lines' own lengths,
+  ;; as they do for whole characters
+  (let ((random (sb-ext:seed-random-state 2323)) (trials 1500))
+    (dolist (alphabet '(#(97 98 10 13) #(97 10 #xC3 #xA9 #xE2 #x82 #xAC) #(#xF0 #x9F #x98 #x80 97)
+                        #(97 #xE2 #x82 #xAC #x80 #x80) #(#xE2 #x82 #x82 #xAC 13 10)))
+      (flet ((text (most)
+               (map-into (tuatara.text:make-octets (random most random))
+                         (lambda () (aref alphabet (random (length alphabet) random))))))
+        (let ((wrong '()) (untold '()) (told-whole 0) (checked 0))
+          (dotimes (trial trials)
+            (with-test-buffer (b "*raw-follow*" :text (text 12))
+              (tuatara.buffer:ensure-indexed b)
+              (let* ((text (tuatara.buffer:buffer-text b)) (lengths (lengths-by-line text)) (told nil)
+                     (size (tuatara.text:rope-octet-length text))
+                     (starts (loop for i from 0 to size when (tuatara.text:char-boundary-p text i) collect i))
+                     ;; places in order, a place twice making two edits touch; the text's ends often among them
+                     (places (sort (loop repeat (* 2 (1+ (random 3 random)))
+                                         collect (case (random 6 random)
+                                                   (0 0)
+                                                   (1 size)
+                                                   (t (elt starts (random (length starts) random)))))
+                                   #'<))
+                     (edits (loop for (start end) on places by #'cddr
+                                  for insert = (text 5)
+                                  for last-end = -1 then previous
+                                  for previous = end
+                                  ;; two insertions at one place are one
+                                  unless (and (= start end) (or (= start last-end) (zerop (length insert))))
+                                    collect (tuatara.text:make-edit start end insert))))
+                (when edits
+                  (tuatara.buffer:follow-edits b (lambda (b edits) (declare (ignore b)) (setf told edits)))
+                  (tuatara.buffer:buffer-edit b (coerce edits 'vector))
+                  (cond ((eq told :all) (incf told-whole))
+                        ((null told) (push (list (tuatara.text:rope-octets text) edits) untold))
+                        (t (incf checked)
+                           (let ((now (lengths-by-line (tuatara.buffer:buffer-text b)))
+                                 (model (lengths-after-edits lengths told)))
+                             (unless (and (= (length now) (length model))
+                                          (every (lambda (m n) (or (null m) (= m n))) model now))
+                               (push (list (tuatara.text:rope-octets text) edits told) wrong)))))))))
+          (false untold "~d changes never told, one ~s" (length untold) (first untold))
+          (false wrong "~d changes told wrong, one ~s" (length wrong) (first wrong))
+          ;; most changes are told edit by edit and checked; the whole text seldom, never for whole characters
+          (true (> checked (floor trials 2)) "~d of ~d changes checked" checked trials)
+          (true (< told-whole (if (= 13 (aref alphabet 3)) 1 (floor trials 4))) "~d told as the whole text"
+                told-whole)))))
+  ;; one character made of what two touching edits put in: told, as the whole text or edit by edit
+  (with-test-buffer (b "*raw-follow*" :text "ab")
+    (tuatara.buffer:ensure-indexed b)
+    (let ((told nil))
+      (tuatara.buffer:follow-edits b (lambda (b edits) (declare (ignore b)) (setf told edits)))
+      (tuatara.buffer:buffer-edit b (vector (tuatara.text:make-edit 0 1 (octets-of-list '(#xE2)))
+                                            (tuatara.text:make-edit 1 2 (octets-of-list '(#x82 #xAC)))))
+      (is equal (string (code-char #x20AC)) (tuatara.buffer:buffer-string b))
+      (true told))))
+
+(define-test (buffer edits-followed-whole-after-a-failure)
+  ;; a change whose lines and columns cannot be worked out is told as the whole text; and after a follower failed,
+  ;; the change after is told to it as the whole text, as those it missed were never told
+  (with-test-buffer (b "*follow-failing*" :text (format nil "ab~%cd~%"))
+    (tuatara.buffer:ensure-indexed b)
+    (let ((told '()) (fail-next t))
+      (tuatara.buffer:follow-edits b (lambda (b edits) (declare (ignore b))
+                                       (push edits told)
+                                       (when fail-next (setf fail-next nil) (error "a follower gone wrong"))))
+      (let ((tuatara.runtime:*hook-failures-said* nil))
+        (tuatara.buffer:buffer-insert b 0 "x")
+        (tuatara.buffer:buffer-insert b 0 "y"))
+      (is equal :all (first told))
+      (is = 2 (length told))
+      (setf told '())
+      (sb-int:encapsulate 'tuatara.buffer::batch-line-edits 'failing
+                          (lambda (function &rest arguments)
+                            (declare (ignore function arguments))
+                            (error "no lines and columns")))
+      (unwind-protect (let ((tuatara.runtime:*hook-failures-said* nil))
+                        (tuatara.buffer:buffer-insert b 0 "z"))
+        (sb-int:unencapsulate 'tuatara.buffer::batch-line-edits 'failing))
+      (is equal '(:all) told))))
+

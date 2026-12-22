@@ -9,9 +9,10 @@
 (defun shift-group-references (pattern by)
   "PATTERN, a regular expression, with each back reference (\\1, \\12) and
 each condition on a group's number ((?(1)...)) naming the group BY further
-on, as it is when BY groups come before it in a longer pattern. A number more
-than PATTERN has groups is an octal character, kept as it is, and so is what
-a set ([...]) or \\Q...\\E holds."
+on, as it is when BY groups come before it in a longer pattern. A number of two
+digits or more that is more than PATTERN has groups is an octal character: it
+is written by its code (\\12 as \\x{A}), since the longer pattern may have a
+group of that number. What a set ([...]) or \\Q...\\E holds is kept as it is."
   (if (zerop by)
       pattern
       (let ((groups (tuatara.syntax:pattern-group-count pattern)) (n (length pattern)) (i 0))
@@ -25,10 +26,19 @@ a set ([...]) or \\Q...\\E holds."
                            ((and (char= c #\\) (< (1+ i) n) (digit-char-p (char pattern (1+ i)))
                                  (char/= (char pattern (1+ i)) #\0))
                             (let* ((end (or (position-if-not #'digit-char-p pattern :start (1+ i)) n))
-                                   (number (parse-integer pattern :start (1+ i) :end end)))
-                              (if (<= number groups)
+                                   (number (parse-integer pattern :start (1+ i) :end end))
+                                   (octal (min end (+ i 4)
+                                               (or (position-if-not (lambda (c) (digit-char-p c 8)) pattern
+                                                                    :start (1+ i))
+                                                   n))))
+                              (if (or (<= number groups) (< number 10))
                                   (format out "\\~d" (+ by number))
-                                  (write-string pattern out :start i :end end))
+                                  ;; up to three octal digits, the digits after them standing for themselves
+                                  (let ((code (if (> octal (1+ i))
+                                                  (parse-integer pattern :start (1+ i) :end octal :radix 8)
+                                                  0)))
+                                    (format out "\\x{~x}" (logand #xFF code))
+                                    (write-string pattern out :start octal :end end)))
                               (setf i end)))
                            ((and (char= c #\() (< (+ i 3) n) (string= "(?(" pattern :start2 i :end2 (+ i 3))
                                  (digit-char-p (char pattern (+ i 3))))

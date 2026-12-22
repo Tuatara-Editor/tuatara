@@ -169,11 +169,14 @@ directory is not safe."
   "How the daemon NAME stands, asked over the connection a client makes
 \(TUATARA.FRONTEND:ASK-EDITOR-STATUS), *STATUS-SECONDS* at most: its status
 plist, :GONE when nothing listens at its socket (a daemon that ended
-without taking it away), :SILENT when it does not answer in time, or words
-when it refuses the asking, is another build or the connection fails."
+without taking it away), :SILENT when it does not answer in time or is too
+busy to take the connection, or words when it refuses the asking, is another
+build, or the connection fails or cannot be made (no permission to it, say)."
   (multiple-value-bind (fd errno) (tuatara.io:connect-to (tuatara.defaults:daemon-path name "socket"))
     (if (null fd)
-        (if (member errno (list sb-posix:econnrefused sb-posix:enoent)) :gone :silent)
+        (cond ((member errno (list sb-posix:econnrefused sb-posix:enoent)) :gone)
+              ((member errno (list sb-posix:eagain sb-posix:etimedout sb-posix:eintr)) :silent)
+              (t (format nil "out of reach: ~a" (tuatara.io:errno-reason errno))))
         (unwind-protect
              (handler-case (tuatara.frontend:ask-editor-status fd *status-seconds*)
                (tuatara.frontend:remote-refused (condition) (refusal-words condition name))
@@ -342,8 +345,7 @@ in."
     (when (and (not (eql code 0)) (plusp (length words)))
       (tuatara.runtime:ignoring-errors-reported ("showing why the client could not show its daemon")
         (tuatara.frontend.gtk:show-in-window
-         (lambda (f) (show-words f (uiop:split-string (string-right-trim '(#\Newline) words)
-                                                      :separator '(#\Newline)))))))
+         (lambda (f) (show-words f (tuatara.text:text-lines words))))))
     code))
 
 (defun window-lines (lines width)

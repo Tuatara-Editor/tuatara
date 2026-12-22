@@ -29,7 +29,8 @@
     "-z" "--exit-code" "--quiet" "--check" "--minimal" "--patience" "--histogram" "--text" "-a" "--cc"
     "--abbrev" "--no-abbrev" "--irreversible-delete" "-D" "--no-prefix"
     "--unified=" "-U#" "--diff-filter=" "--stat=" "--relative=" "--abbrev=" "--word-diff=" "--word-diff"
-    "--diff-algorithm=" "--find-renames=" "--find-copies=" "-M#" "-C#" "--src-prefix=" "--dst-prefix=")
+    "--diff-algorithm=" "--find-renames=" "--find-copies=" "-M#" "-C#" "--src-prefix=" "--dst-prefix="
+    "--submodule=short")
   "The options of git's differences that only shape what they show.")
 
 (defparameter *git-log-options*
@@ -354,14 +355,18 @@ read (git refusing the repository), an error otherwise reported."
 
 (defun git-head-branch (top head)
   "The branch the file HEAD of a worktree of the repository at TOP names, or
-NIL for a detached HEAD or one that cannot be read."
+NIL for a detached HEAD or one that cannot be read. NIL, and true as a second
+value, when the file does not say: where references are in a table (reftable),
+it names refs/heads/.invalid, a name no branch can have."
   (let ((text (handler-case (git-small-file top head "HEAD") (git-refused () ""))))
-    (and (uiop:string-prefix-p "ref: refs/heads/" text) (subseq text 16))))
+    (cond ((string= text "ref: refs/heads/.invalid") (values nil t))
+          ((uiop:string-prefix-p "ref: refs/heads/" text) (values (subseq text 16) nil)))))
 
 (defun git-worktrees-read (top)
   "The worktrees of the repository at TOP, read without git (which, on a
 shadow, would list the shadow), as PARSE-GIT-WORKTREES gives them: (PATH
-BRANCH) each, the main one first, then those its common directory's
+BRANCH) each, true after them when which branch it is on is not known
+\(GIT-HEAD-BRANCH), the main one first, then those its common directory's
 worktrees/ names, by the gitdir file of each (relative to it, or not), in
 the order of their names. GIT-REFUSED when it has no directory of git's own
 git could read (GIT-REAL-DIRECTORIES)."
@@ -370,20 +375,23 @@ git could read (GIT-REAL-DIRECTORIES)."
                                           (tuatara.io:parent-path (string-right-trim "/" common))
                                           common)))
          (linked (tuatara.io:path-join common "worktrees/")))
-    (cons (list main (git-head-branch top (tuatara.io:path-join common "HEAD")))
-          (loop for (name nil nil own) in (sort (copy-list (ignoring-errors-reported ("reading ~a" linked)
-                                                               (tuatara.io:directory-entries linked)))
-                                                #'string< :key #'first)
-                for place = (tuatara.io:slash-ended (tuatara.io:path-join linked name))
-                for gitdir = (and (eq own :directory)
-                                  (handler-case (git-small-file top (tuatara.io:path-join place "gitdir") "gitdir")
-                                    (git-refused () nil)))
-                when (plusp (length gitdir))
-                  collect (let ((path (tuatara.io:clean-path (if (uiop:string-prefix-p "/" gitdir)
-                                                                 gitdir
-                                                                 (tuatara.io:path-join place gitdir)))))
-                            (list (if (uiop:string-suffix-p path "/.git") (subseq path 0 (- (length path) 5)) path)
-                                  (git-head-branch top (tuatara.io:path-join place "HEAD"))))))))
+    (flet ((tree (path place)
+             (multiple-value-bind (branch unknown) (git-head-branch top (tuatara.io:path-join place "HEAD"))
+               (list* path branch (and unknown (list t))))))
+      (cons (tree main common)
+            (loop for (name nil nil own) in (sort (copy-list (ignoring-errors-reported ("reading ~a" linked)
+                                                                 (tuatara.io:directory-entries linked)))
+                                                  #'string< :key #'first)
+                  for place = (tuatara.io:slash-ended (tuatara.io:path-join linked name))
+                  for gitdir = (and (eq own :directory)
+                                    (handler-case (git-small-file top (tuatara.io:path-join place "gitdir") "gitdir")
+                                      (git-refused () nil)))
+                  when (plusp (length gitdir))
+                    collect (let ((path (tuatara.io:clean-path (if (uiop:string-prefix-p "/" gitdir)
+                                                                   gitdir
+                                                                   (tuatara.io:path-join place gitdir)))))
+                              (tree (if (uiop:string-suffix-p path "/.git") (subseq path 0 (- (length path) 5)) path)
+                                    place)))))))
 
 ;;; Its shadow
 
@@ -508,17 +516,18 @@ opened. NIL when ROOT is not there."
         (walk (tuatara.io:slash-ended root) "" 0)))
     (nreverse rows)))
 
-(defun git-repository-state (directory common directories)
-  "What a shadow of the repository whose own directories are DIRECTORY and COMMON is
-made again by. It is the state of its HEAD, settings, packed references,
-shallow commits, patterns left out and reference table, and of DIRECTORIES, the
-directories of its references. These change whenever one is written (git writes a
-reference to a new name, then renames it over the old)."
+(defun git-repository-state (directory common rows)
+  "What a shadow of the repository whose own directories are DIRECTORY and
+COMMON is made again by. It is the state of its HEAD, settings, packed
+references, shallow commits, patterns left out and reference table, and ROWS,
+that of the directories of its references (GIT-FILE-ROW). These change
+whenever one is written (git writes a reference to a new name, then renames it
+over the old)."
   (list (git-file-row (tuatara.io:path-join directory "HEAD"))
         (mapcar (lambda (name) (git-file-row (tuatara.io:path-join common name)))
                 '("config" "packed-refs" "shallow" "info/exclude" "reftable/" "reftable/tables.list"
                   "objects/info/" "objects/pack/" "objects/info/alternates"))
-        (mapcar #'git-file-row directories)))
+        rows))
 
 (defun git-file-most (what)
   "The most octets a file copied into a shadow may hold as WHAT (*GIT-SHADOW-FILE-MOST*)."
@@ -606,15 +615,17 @@ taken away when FROM is not there."
 (defun git-copy-tree (top from to what shadow)
   "Copy the directory FROM, of the repository at TOP, into TO, in SHADOW: its
 directories made, its files copied as WHAT (GIT-COPY-FILE), a link or anything
-else left out unopened; the directories, where they are in FROM, as a list."
-  (let ((directories (list (tuatara.io:slash-ended from))))
+else left out unopened. Two values: the directories, where they are in FROM, as
+a list, and the state each was in before it was looked into (GIT-FILE-ROW)."
+  (let ((directories (list (tuatara.io:slash-ended from)))
+        (rows (list (git-file-row from))))
     (ensure-directories-exist (sb-ext:parse-native-namestring (tuatara.io:slash-ended to)))
-    (dolist (row (git-tree-entries top from) (nreverse directories))
-      (destructuring-bind (path kind &rest stamp) row
-        (declare (ignore stamp))
+    (dolist (entry (git-tree-entries top from) (values (nreverse directories) (nreverse rows)))
+      (destructuring-bind (path kind &rest row) entry
         (let ((target (tuatara.io:path-join to path)))
           (if (eq kind :directory)
               (progn (push (tuatara.io:slash-ended (tuatara.io:path-join from path)) directories)
+                     (push row rows)
                      (ensure-directories-exist (sb-ext:parse-native-namestring (tuatara.io:slash-ended target))))
               (git-copy-file top (tuatara.io:path-join from path) target what shadow)))))))
 
@@ -735,7 +746,11 @@ were copied last, to a new place first and then put in the old one's, so that a
 run of git reading the shadow meanwhile finds whole logs."
   (let* ((from (tuatara.io:path-join common (if (eq which :stash) "logs/refs/stash" "logs/")))
          (rows (if (eq which :stash) (git-file-row from) (git-tree-entries top from)))
-         (key (cons which rows)))
+         ;; a linked worktree's HEAD has its log in the worktree's own directory
+         (key (list* which
+                     (and (eq which :all) (string/= directory common)
+                          (git-file-row (tuatara.io:path-join directory "logs/HEAD")))
+                     rows)))
     (unless (equal key (git-shadow-logs-stamps shadow))
       (let ((place (git-shadow-directory shadow)))
         (if (eq which :stash)
@@ -774,7 +789,8 @@ an empty one to run in. Its objects' directories are looked at first
   (let* ((place (new-private-directory (git-shadows-directory)))
          (shadow (make-git-shadow place)))
     (handler-bind ((error (lambda (e) (declare (ignore e)) (delete-private-directory place))))
-      (let ((settings (git-repository-settings top common shadow))
+      (let ((before (git-repository-state directory common '()))
+            (settings (git-repository-settings top common shadow))
             (own (string-right-trim "/" (tuatara.io:parent-path common))))
         (setf (git-shadow-elsewhere shadow)
               (remove-if (lambda (objects) (tuatara.io:path-within-p objects own)) (git-object-directories top common)))
@@ -784,16 +800,18 @@ an empty one to run in. Its objects' directories are looked at first
                        "packed-refs" shadow)
         (dolist (name '("shallow" "info/exclude"))
           (git-copy-file top (tuatara.io:path-join common name) (tuatara.io:path-join place name) name shadow))
-        (setf (git-shadow-directories shadow)
-              (git-copy-tree top (tuatara.io:path-join common "refs/") (tuatara.io:path-join place "refs/")
-                             "references" shadow))
+        (multiple-value-bind (directories rows)
+            (git-copy-tree top (tuatara.io:path-join common "refs/") (tuatara.io:path-join place "refs/")
+                           "references" shadow)
+          ;; what was there before any of it was copied: changed meanwhile, the shadow is made again next time
+          (setf (git-shadow-directories shadow) directories
+                (git-shadow-state shadow) (append (butlast before) (list rows))))
         (when (tuatara.io:path-kind (tuatara.io:path-join common "reftable/") :follow nil)
           (git-copy-tree top (tuatara.io:path-join common "reftable/") (tuatara.io:path-join place "reftable/")
                          "packed-refs" shadow))
         (dolist (name '("refs/" "objects/" "empty/" "logs/"))
           (ensure-directories-exist (sb-ext:parse-native-namestring (tuatara.io:path-join place name))))
-        (setf (git-shadow-settings shadow) settings
-              (git-shadow-state shadow) (git-repository-state directory common (git-shadow-directories shadow)))
+        (setf (git-shadow-settings shadow) settings)
         shadow))))
 
 (defun git-index-rows (directory)
@@ -853,7 +871,8 @@ made holds up no other's. LET-GO-OF-GIT-SHADOW lets go of it."
                          (setf (gethash directory *git-shadows*) (make-git-shadow-place)))))))
     (sb-thread:with-mutex ((git-shadow-place-lock place))
       (let ((shadow (git-shadow-place-current place)))
-        (unless (and shadow (equal (git-repository-state directory common (git-shadow-directories shadow))
+        (unless (and shadow (equal (git-repository-state directory common
+                                                         (mapcar #'git-file-row (git-shadow-directories shadow)))
                                    (git-shadow-state shadow)))
           (when shadow
             (setf (git-shadow-place-current place) nil)
@@ -946,9 +965,10 @@ settings."
   "The empty tree's name in repositories of other hashes than SHA-1, by
 their extensions.objectFormat; SHA-1's is 4b825dc642cb6eb9a060e54bf8d69288fbee4904.")
 
-(defun git-empty-tree (settings)
-  "The name of the empty tree in a repository whose extensions are SETTINGS."
-  (or (cdr (assoc (second (assoc "objectformat" settings :test #'string=)) *git-empty-trees* :test #'equal))
+(defun git-empty-tree (format)
+  "The name of the empty tree in a repository whose objects are named by the
+hash FORMAT (sha1, sha256), NIL for SHA-1."
+  (or (cdr (assoc format *git-empty-trees* :test #'equal))
       "4b825dc642cb6eb9a060e54bf8d69288fbee4904"))
 
 (defparameter *git-commands-taking-no-programs*
@@ -1120,7 +1140,10 @@ shadow later. The shadow is let go of once FUNCTION returns. A system's git
                     (words (if (equal (first words) "blame") (git-blame-raw-words words top directory) words)))
                (funcall function
                         (append (ldiff arguments (git-command-words arguments))
-                                (list (format nil "--attr-source=~a" (git-empty-tree (git-shadow-settings shadow))))
+                                (list (format nil "--attr-source=~a"
+                                              (git-empty-tree (second (assoc "objectformat"
+                                                                             (git-shadow-settings shadow)
+                                                                             :test #'string=)))))
                                 (git-reading-words words))
                         (git-shadow-environment common shadow (if raw empty top))
                         (if raw empty directory)

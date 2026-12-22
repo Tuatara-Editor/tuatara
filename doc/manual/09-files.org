@@ -74,7 +74,8 @@ opens as a list of its files.
 
 When Tuatara runs in a window of its own, you can also drag files from your
 file manager and drop them on it. Each one opens in the window it was dropped
-on. If you want these opened safely, which is the careful way described in
+on. Of more than 1,024 dropped at once, the first 1,024 open and the echo area
+says how many were left out. If you want these opened safely, which is the careful way described in
 chapter 12, set =*open-dropped-files-safely*=. With ~C-u~ before ~C-x C-f~ a
 file opens safely too. ~M-x find-file-safely~ does the same.
 
@@ -277,7 +278,9 @@ the text on the screen is no longer what the file holds, and the buffer is
 read-only until you read the file again. A program that writes the file in
 place at its old size and sets its time back is caught too, by the time of the
 file's last change, which no program can set back; a change of the file's
-permissions alone also makes such a buffer stale.
+permissions alone also makes such a buffer stale. A name you visited that is a
+link, such as =latest.log=, and is turned to a file in another directory is
+followed there.
 
 In every case Tuatara asks before it does anything to your text. A file that
 was changed on disk and a buffer with changes of your own are two versions
@@ -454,9 +457,15 @@ the name, which you can have filled in by =*formatted-file-extension*=.
 
 You can give an old file a formatted name. ~C-x n r~ asks for a title and
 keywords, offering the ones the file already has, and renames the file. The
-identifier is kept if the file has one, or made from the time the file last
-changed. The extension is kept. A buffer that shows the file follows the new
-name, and the list of recent files is updated.
+identifier is kept if the file's name has one. If not, the one in the file's
+header is taken, as =#+identifier:= in Org; else one is made from the time
+the file last changed. When another file in the directory already has the
+header's identifier, a new one is made, written in the header too, and the
+message says so. The extension is kept. A buffer that shows the file follows the new
+name, and the list of recent files is updated. The title and the keywords are
+written into the header the file has, also one that stands below a drawer of
+properties or a comment in Org, or between lines of =+++= in Markdown. A file
+without a header gets one.
 
 ~C-x n k~ changes only the keywords. It keeps the titles and asks once for new
 keywords, which it gives to the file, or to every marked file when you use it
@@ -922,11 +931,15 @@ background first, so the question can come after a short wait, and the editor
 answers your keys meanwhile. Saving a new =.gpg= file asks the same way and
 saves once you have chosen. Encrypting also offers, once, to wipe the originals.
 Say no if you are not sure, since a wiped file cannot be recovered and a solid
-state disk may keep old copies anyway. ~M-x wipe-file~ does that wipe by itself.
+state disk may keep old copies anyway. An original that could not be read to its
+end, or that changed since, is never wiped. ~M-x wipe-file~ does that wipe by
+itself.
 ~M-x gpg-decrypt-file~ writes a decrypted copy, after warning you that its text
 is then on disk: for one file to a name you give, for several to their names
 without =.gpg=. Of several that would get one name (=a.gpg= and =a.asc=), only
-the first is decrypted and the others are named as left out. To read an
+the first is decrypted and the others are named as left out. When the minibuffer
+asks for passphrases, a file encrypted to a key of yours asks for that key's;
+~RET~ alone leaves it to gpg-agent. To read an
 encrypted file, open the =.gpg= file instead. While its buffer still waits for
 the passphrase, or shows that it could not be decrypted, nothing is saved from
 it, so those words never take the place of the encrypted file.
@@ -960,6 +973,11 @@ signature by ...; BAD signature by ...". The answer begins "Good signature"
 only when there is one signature, it holds, and gpg ended without an error.
 When gpg fails after a good signature, as when a forged block follows a signed
 one, the answer begins "Not verified".
+
+Of several files marked in a directory list, one message says how many have a
+good signature and names those that have not. What was found of each is listed in
+a window of its own, unless every signature is good and by a key you trust fully
+or your own.
 
 Read the answer for what it says. A good signature tells you the text has not
 changed since that key signed it. It does not tell you the text is safe, and it

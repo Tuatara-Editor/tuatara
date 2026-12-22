@@ -66,7 +66,7 @@ pattern."))
 
 (define-record (chosen-records (:constructor make-chosen-records (version marks count)) (:copier nil))
   "The records a filter of records chosen by hand holds
-\\(\\[selected-filter-hide-records]), as places in the text that move with the
+\(\\[selected-filter-hide-records]), as places in the text that move with the
 edits made around them. MARKS is a vector of fixnums, two for each run of
 records chosen in a row, in order: the start of its first line and where the
 text of its last line ends, as offsets into the text of VERSION. COUNT is how

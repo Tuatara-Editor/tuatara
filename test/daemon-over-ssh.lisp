@@ -641,6 +641,19 @@ processes."
     ;; one that is not a report at all is still taken for an older Tuatara
     (is eq nil (nth-value 1 (tuatara.program::read-daemon-report "tuatara: --daemon-socket is not an option")))))
 
+(define-test (daemon ssh-failures-said-as-they-are)
+  ;; a command over ssh that came to nothing is said alike for the client and the listing: a timeout gives the
+  ;; connection up; a lost connection points to what ssh said only when it said something
+  (flet ((said (code complained &optional (doing "list its daemons"))
+           (tuatara.program::ssh-failure-words "kea" code doing complained)))
+    (true (search ": the connection is given up" (said nil "")))
+    (is string= "ssh lost its connection to kea" (said 255 ""))
+    (is string= "ssh lost its connection to kea (it says why below)" (said 255 (format nil "Connection reset~%")))
+    (false (said 0 ""))
+    (is string= (said nil "" "say where its daemon listens")
+        (tuatara.program::link-refusal "kea" nil nil "default" ""))
+    (false (search "says why below" (tuatara.program::link-refusal "kea" 1 nil "default" "")))))
+
 (define-test (daemon password-sent-to-another-machine)
   ;; a password asked in the frame of a client on another machine says it is typed into that machine
   (with-test-daemon (name)

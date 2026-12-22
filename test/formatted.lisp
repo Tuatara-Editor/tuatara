@@ -245,7 +245,7 @@ file sets them."
              (let ((buffer (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
                (is string= "--case-notes.org.gpg" (subseq (tuatara.buffer:buffer-name buffer) 15))
                (false (tuatara.buffer:buffer-read-only-p buffer))
-               (true (fake-frame-showing* f "saving asks to make it"))
+               (true (message-says f "saving asks to make it"))
                (false (probe-file (merge-pathnames "new/" dir))))))
       (kill-buffers-visiting dir))))
 
@@ -934,9 +934,9 @@ file sets them."
 
 (define-test (formatted only-text-read)
   (with-test-directory (dir)
-    ;; told by their first octets, even with no zero octet near the start: not read as text
+    ;; told by their first octets, a PDF even with no zero octet near the start: not read as text
     (put-file (merge-pathnames "paper.txt" dir) (format nil "%PDF-1.4~%a needle in a pdf~%"))
-    (put-file (merge-pathnames "picture" dir) (format nil "GIF89a needle"))
+    (put-file (merge-pathnames "picture" dir) (format nil "GIF89a~c needle" (code-char 0)))
     (put-file (merge-pathnames "note.txt" dir) (format nil "a needle in text~%"))
     (put-file (merge-pathnames "drawing.svg" dir) (format nil "<svg><text>a needle drawn</text></svg>~%"))
     (false (tuatara.defaults::read-text-file (namestring (merge-pathnames "paper.txt" dir))))
@@ -1552,7 +1552,7 @@ file sets them."
   (with-test-directory (dir)
     (let ((path (concatenate 'string (tuatara.io:native dir) "20260927T213446--walk__garden.org")))
       (alexandria:write-string-into-file (format nil "#+title: Walk~%#+filetags: :garden:~%") path)
-      (is equal '("Walk" ("garden")) (multiple-value-list (tuatara.defaults::note-front-matter path)))
+      (is equal '("Walk" ("garden") nil) (multiple-value-list (tuatara.defaults::note-front-matter path)))
       (is string= "Walk" (tuatara.defaults::title-for-renaming path)))))
 
 (define-test (formatted note-readers-take-front-matter-only)
@@ -1840,3 +1840,45 @@ file sets them."
       (is string= "new header" (fourth (assoc :org tuatara.defaults::*formatted-file-types*)))
       (is string= "text header" (fourth (assoc :text tuatara.defaults::*formatted-file-types*))))
     (is equal copy types)))
+
+(define-test (formatted header-found-alike-for-reading-and-writing)
+  ;; whatever header a note's title is read from is the one written anew, none put above it: one after a drawer
+  ;; of properties or comments, Markdown's in TOML, one after a byte order mark; what is no header is neither read
+  ;; nor written in
+  (flet ((check (style text title tags expected)
+           (is equal (list title tags nil) (multiple-value-list (tuatara.defaults::front-matter text style)) "~s" text)
+           (is string= expected
+               (tuatara.defaults::text-with-header text (assoc style tuatara.defaults::*formatted-file-types*)
+                                                   "New \"one\"" '("a" "b") "20260101T101010" 0)))
+         (lines (&rest lines) (format nil "~{~a~%~}" lines))
+         (marked (text) (concatenate 'string (string (code-char #xFEFF)) text)))
+    (check :org (lines "# -*- mode: org -*-" "#+title: Old" "#+filetags: :x:" "" "Body") "Old" '("x")
+           (lines "# -*- mode: org -*-" "#+title: New \"one\"" "#+filetags: :a:b:" "" "Body"))
+    (check :org (lines ":PROPERTIES:" ":ID: 1" ":END:" "#+title: Old" "# words" "#+filetags: :x:" "" "Body") "Old" '("x")
+           (lines ":PROPERTIES:" ":ID: 1" ":END:" "#+title: New \"one\"" "# words" "#+filetags: :a:b:" "" "Body"))
+    (check :markdown (lines "+++" "date = 2026-01-01" "title = \"Old\"" "tags = [" "  \"x\"," "]" "[extra]" "title = \"E\""
+                            "+++" "Body")
+           "Old" nil
+           (lines "+++" "date = 2026-01-01" "title = \"New \\\"one\\\"\"" "tags = [\"a\", \"b\"]" "[extra]" "title = \"E\""
+                  "+++" "Body"))
+    (check :markdown (lines "+++" "[extra]" "title = \"E\"" "+++" "Body") nil nil
+           (lines "+++" "title = \"New \\\"one\\\"\"" "tags = [\"a\", \"b\"]" "[extra]" "title = \"E\"" "+++" "Body"))
+    (check :org (marked (lines "#+title: Old" "Body")) "Old" nil
+           (marked (lines "#+title: New \"one\"" "#+filetags: :a:b:" "Body")))
+    (check :markdown (marked (lines "---" "title: Old" "---" "Body")) "Old" nil
+           (marked (lines "---" "title: \"New \\\"one\\\"\"" "tags: [\"a\", \"b\"]" "---" "Body")))
+    (check :text (lines "date: x" "title: Old" "Body") "Old" nil
+           (lines "date: x" "title: New \"one\"" "tags: a  b" "Body"))
+    ;; no header: a new one goes above the text, below a drawer, after the mark
+    (flet ((anew (style text)
+             (tuatara.defaults::text-with-header text (assoc style tuatara.defaults::*formatted-file-types*)
+                                                 "New" '() "20260101T101010" 0)))
+      (false (tuatara.defaults::front-matter (lines "title: Old" "" "Body") :markdown))
+      (true (uiop:string-prefix-p (lines ":PROPERTIES:" ":ID: 1" ":END:" "#+title: New")
+                                  (anew :org (lines ":PROPERTIES:" ":ID: 1" ":END:" "* Heading"))))
+      (true (uiop:string-prefix-p (marked "title:      New") (anew :text (marked "Body"))))
+      (true (uiop:string-suffix-p (anew :org (lines "" "Body")) (lines "" "" "Body")))
+      (true (uiop:string-prefix-p "#+title: New" (anew :org "")))))
+  ;; the head of a long note, whose header is not seen to end
+  (is string= "Old" (tuatara.defaults::front-matter (format nil "---~%title: Old~%") :markdown :cut t))
+  (false (tuatara.defaults::front-matter (format nil "---~%title: Old~%") :markdown)))

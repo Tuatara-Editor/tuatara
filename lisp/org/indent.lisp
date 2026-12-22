@@ -65,10 +65,9 @@ be drawn large; looked up once for each change of the faces (*FACE-GENERATION*).
 A picture shown on it takes the rows the picture needs, below one the text
 goes round, and one the text goes round none (INLINE-PICTURE-ROWS). Where
 the window can draw rows large, a headline is as tall as its level's face's
-:height, (set-face :org-level-1 :height 1.25); one
-past the eighth level as the eighth, whose colours go round to the first's
-again. Any other line is one row. No headline is looked up while no level's
-face has a :height."
+:height, (set-face :org-level-1 :height 1.25); one past the eighth level as the
+eighth, whose colours go round to the first's again. Any other line is one row.
+No headline is looked up while no level's face has a :height."
   (multiple-value-bind (rows below) (inline-picture-rows buffer line-start window)
     (if rows
         (values rows below)

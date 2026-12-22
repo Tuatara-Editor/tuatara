@@ -22,10 +22,11 @@
   "How many months the calendar shows. When there are several, the month point
 is in is among them, as many before it as after (one more after for an even
 number).
-- a whole number: that many months, three as standard; twelve for a year.
+- a whole number from 1 to 120 (ten years): that many months, three as
+  standard; twelve for a year. A larger number is refused.
 - nil: as many as fit side by side in its window (*CALENDAR-MONTHS-PER-ROW*,
   or the window's width)."
-  :values (or (member nil) (integer 1 *)))
+  :values (or (member nil) (integer 1 120)))
 
 (define-setting *calendar-months-per-row* nil
   "How many months the calendar shows side by side, the rest of
@@ -227,7 +228,7 @@ it is now, its days marked again, point on the same day (\\[revert-buffer])."
   (let ((day (calendar-date-at buffer)))
     (destructuring-bind (year month) (tuatara.buffer:buffer-local buffer 'calendar-shown)
       (calendar-render buffer year month))
-    (when day (calendar-show-day buffer day))))
+    (when day (calendar-show-day buffer day :from day))))
 
 (defun calendar-shown-range (buffer)
   "The first and last day numbers BUFFER shows, as two values."
@@ -258,13 +259,15 @@ text; NIL before the first."
   "The day point is on in the current calendar, today when none."
   (or (calendar-date-at (current-buffer)) (org-today)))
 
-(defun calendar-show-day (buffer day &key centre)
+(defun calendar-show-day (buffer day &key centre
+                                          (from (and (plusp (length (calendar-days-of buffer)))
+                                                     (calendar-date-at buffer))))
   "Put point on the day DAY in the calendar BUFFER, on its last digit, the
-months shown moved so that DAY's is in the middle when it is not
-shown, or with CENTRE. The day point leaves is kept for \\<*tuatara-calendar-keymap*>\\[calendar-jump-back]."
-  (let ((from (and (plusp (length (calendar-days-of buffer))) (calendar-date-at buffer))))
-    (when (and from (/= from day))
-      (setf (tuatara.buffer:buffer-local buffer 'calendar-last-day) from)))
+months shown moved so that DAY's is in the middle when it is not shown, or
+with CENTRE. FROM, the day point leaves (the day it is on, as standard), is
+kept for \\<*tuatara-calendar-keymap*>\\[calendar-jump-back]."
+  (when (and from (/= from day))
+    (setf (tuatara.buffer:buffer-local buffer 'calendar-last-day) from))
   (when (or centre (not (calendar-visible-p buffer day)))
     (multiple-value-bind (year month) (day-date day)
       (calendar-render buffer year month)))
@@ -391,9 +394,9 @@ to that many ends before it."
   (calendar-show-day (current-buffer) (day-number (day-date (calendar-cursor-date)) 12 31)))
 
 (defun calendar-scroll (months)
-  "Show the months MONTHS on from those shown (back, when negative).
-Point stays on its day when it is still shown, else
-goes to today when today is, else to the first day of the middle month."
+  "Show the months MONTHS on from those shown (back, when negative). Point
+stays on its day when it is still shown, else goes to today when today is,
+else to the first day of the middle month."
   (let* ((buffer (current-buffer))
          (old (calendar-cursor-date))
          (today (org-today)))
@@ -402,7 +405,8 @@ goes to today when today is, else to the first day of the middle month."
         (calendar-render buffer y m)
         (calendar-show-day buffer (cond ((calendar-visible-p buffer old) old)
                                         ((calendar-visible-p buffer today) today)
-                                        (t (day-number y m 1))))))))
+                                        (t (day-number y m 1)))
+                           :from old)))))
 
 (define-command calendar-scroll-left (:cursors :once)
   "Show the next month, the months moving left; with a count, that many."
@@ -704,22 +708,21 @@ CALENDAR-CHOSEN, a list of day numbers) and today."
     (let* ((from (tuatara.display:row-start (aref rows 0)))
            (to (tuatara.display:row-shown-end (aref rows (1- (length rows)))))
            (today (org-today))
-           (marked (tuatara.buffer:buffer-local buffer 'calendar-marked)))
-      (list (made-spans-between buffer from to)
-            (when marked
-              (loop for (day start end) across (calendar-days-of buffer)
-                    when (and (< start to) (> end from))
-                    append (loop for face in (calendar-day-faces (gethash day marked))
-                                 collect (list start end face))))
-            ;; the days chosen, looked through only while a date question has some
-            (let ((chosen (tuatara.buffer:buffer-local buffer 'calendar-chosen)))
-              (when chosen
-                (loop for (day start end) across (calendar-days-of buffer)
-                      when (and (< start to) (> end from) (member day chosen))
-                        collect (list start end :calendar-chosen))))
-            (loop for (day start end) across (calendar-days-of buffer)
-                  when (and (< start to) (> end from) (= day today))
-                    collect (list start end :calendar-today))))))
+           (marked (tuatara.buffer:buffer-local buffer 'calendar-marked))
+           (chosen (tuatara.buffer:buffer-local buffer 'calendar-chosen))
+           (days (calendar-days-of buffer))
+           (spans '()))
+      ;; one pass over the days, in the order of their numbers, those shown kept
+      (loop for (day start end) across days
+            when (and (< start to) (> end from))
+              do (when marked
+                   (dolist (face (calendar-day-faces (gethash day marked)))
+                     (push (list start end face) spans)))
+                   (when (and chosen (member day chosen))
+                     (push (list start end :calendar-chosen) spans))
+                   (when (= day today)
+                     (push (list start end :calendar-today) spans)))
+      (list (made-spans-between buffer from to) (nreverse spans)))))
 
 (defmethod mode-marks-point-p ((mode calendar-mode))
   "The calendar marks the day at point itself (CALENDAR-POINT-HIGHLIGHTS)."

@@ -97,6 +97,20 @@ every element whose name is NAME whatever its prefix (sheet, x:sheet)."
       (walk node))
     (nreverse found)))
 
+(defun xml-outermost (node names &key except)
+  "The outermost elements of NODE, itself among them, whose name is one of
+NAMES, in order: none of one within another. With EXCEPT, names too, what is
+within an element of such a name is not looked at."
+  (let ((found '()))
+    (labels ((walk (n)
+               (let ((name (xml-name n)))
+                 (cond ((null name))
+                       ((member name names :test #'string=) (push n found))
+                       ((member name except :test #'string=))
+                       (t (mapc #'walk (xml-children n)))))))
+      (walk node))
+    (nreverse found)))
+
 (defun xml-standard-names (tree namespaces)
   "TREE, an XML document as XML-PARSE reads it, its elements' and attributes'
 names written in place with the prefixes NAMESPACES gives their namespaces,
@@ -209,28 +223,33 @@ is refused, as made to exhaust the reader.")
   "The most elements an XML document read by XML-PARSE may have, as standard:
 past it the document is refused, as made to exhaust the memory.")
 
+(defun xml-section-end (text at opening closing &optional (end (length text)))
+  "Where the section of TEXT that OPENING begins at AT ends: just past the
+first CLOSING after OPENING, before END, else END. A comment is the section
+from \"<!--\" to \"-->\", so \"<!-->\" ends none."
+  (let ((close (search closing text :start2 (min end (+ at (length opening))) :end2 end)))
+    (if close (+ close (length closing)) end)))
+
 (defun xml-declaration-end (text start)
   "Where the declaration or DTD of TEXT beginning at START, at its <!, ends:
 the index of its closing >, or of TEXT's end when it has none. Its brackets
 are counted, and what is quoted and the comments and processing instructions
 inside it are passed over whole, so that a > or ] in them ends nothing."
   (let ((brackets 0) (quoted nil) (j (+ start 2)) (n (length text)))
-    (flet ((past (end-mark from)
-             (let ((e (search end-mark text :start2 from)))
-               (if e (+ e (length end-mark) -1) n))))
-      (loop while (< j n)
-            do (let ((c (char text j)))
-                 (cond (quoted (when (char= c quoted) (setf quoted nil)))
-                       ((or (char= c #\") (char= c #\')) (setf quoted c))
-                       ((and (char= c #\<) (< (+ j 3) n) (string= "<!--" text :start2 j :end2 (+ j 4)))
-                        (setf j (past "-->" (+ j 4))))
-                       ((and (char= c #\<) (< (1+ j) n) (char= (char text (1+ j)) #\?))
-                        (setf j (past "?>" (+ j 2))))
-                       ((char= c #\[) (incf brackets))
-                       ((char= c #\]) (decf brackets))
-                       ((and (char= c #\>) (<= brackets 0)) (return))))
-               (incf j)))
-    j))
+    ;; a comment or instruction is passed over to its last character
+    (loop while (< j n)
+          do (let ((c (char text j)))
+               (cond (quoted (when (char= c quoted) (setf quoted nil)))
+                     ((or (char= c #\") (char= c #\')) (setf quoted c))
+                     ((and (char= c #\<) (< (+ j 3) n) (string= "<!--" text :start2 j :end2 (+ j 4)))
+                      (setf j (1- (xml-section-end text j "<!--" "-->"))))
+                     ((and (char= c #\<) (< (1+ j) n) (char= (char text (1+ j)) #\?))
+                      (setf j (1- (xml-section-end text j "<?" "?>"))))
+                     ((char= c #\[) (incf brackets))
+                     ((char= c #\]) (decf brackets))
+                     ((and (char= c #\>) (<= brackets 0)) (return))))
+             (incf j))
+    (min j n)))
 
 (defun xml-parse (text &key (most *xml-most-elements*))
   "TEXT, an XML document, as a tree: each element (NAME ATTRIBUTES .
@@ -252,7 +271,7 @@ second value."
                  (unless lt (return))
                  (setf i lt)
                  (cond ((and (< (+ i 3) n) (string= "<!--" text :start2 i :end2 (+ i 4)))
-                        (setf i (let ((e (search "-->" text :start2 i))) (if e (+ e 3) n))))
+                        (setf i (xml-section-end text i "<!--" "-->")))
                        ((and (< (+ i 8) n) (string= "<![CDATA[" text :start2 i :end2 (+ i 9)))
                         (let ((e (or (search "]]>" text :start2 i) n)))
                           (when stack (add (subseq text (+ i 9) e)))
@@ -358,10 +377,9 @@ part of it once."
                                             (first kinds))
                                            ((and cdata (<= cdata i)) (second kinds)))))
                           (unless kind (return))
-                          (let* ((at (svref kind 2))
-                                 (closer (svref kind 1))
-                                 (close (search closer xml :start2 (min end (+ at (length (svref kind 0)))) :end2 end)))
-                            (vector-push-extend (cons at (if close (+ close (length closer)) end)) ranges)
+                          (let ((at (svref kind 2)))
+                            (vector-push-extend (cons at (xml-section-end xml at (svref kind 0) (svref kind 1) end))
+                                                ranges)
                             (setf p (cdr (aref ranges (1- (fill-pointer ranges))))))))))
       (lambda (i)
         (read-to i)
@@ -451,9 +469,9 @@ END) as XML-ELEMENTS gives them, or NIL; what follows it is not looked at."
         (unless (and at (< (1+ at) end)) (return))
         (cond
           ((string= "<!--" xml :start2 at :end2 (min end (+ at 4)))
-           (setf p (let ((close (search "-->" xml :start2 (+ at 4) :end2 end))) (if close (+ close 3) end))))
+           (setf p (xml-section-end xml at "<!--" "-->" end)))
           ((string= "<![CDATA[" xml :start2 at :end2 (min end (+ at 9)))
-           (setf p (let ((close (search "]]>" xml :start2 (+ at 9) :end2 end))) (if close (+ close 3) end))))
+           (setf p (xml-section-end xml at "<![CDATA[" "]]>" end)))
           ((member (char xml (1+ at)) '(#\/ #\? #\!))
            (setf p (1+ at)))
           (t

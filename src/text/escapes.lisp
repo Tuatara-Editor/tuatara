@@ -90,24 +90,27 @@ an index of the 256-colour palette (the sixteen colours as 0 to 15); or
 colour may be written with semicolons (38;5;N, 38;2;R;G;B) or colons (38:5:N,
 38:2::R:G:B), an underline's style with colons (4:3 curly, 4:0 none); a
 double underline (21) is an underline. An underline's colour (58, with the
-parts a colour takes) and other parameters are passed over."
+parts a colour takes) and other parameters are passed over. A sequence whose
+parameters begin with <, =, > or ? sets no graphics (xterm's key settings,
+written ESC [ > 4 ; 2 m) and changes nothing."
   (flet ((colour (code kind value)
            (funcall function
                     (if (eq kind :rgb)
                         (if (= code 38) :foreground-rgb :background-rgb)
                         (if (= code 38) :foreground :background))
                     value)))
-    (let ((parameters (sgr-parameters text from end)))
+    (let ((parameters (unless (and (< from end) (find (char text from) "<=>?"))
+                        (sgr-parameters text from end))))
       (loop while parameters
             do (let ((code (pop parameters)))
                  (if (consp code)
                      (case (first code)
                        (4 (funcall function :underline (not (eql 0 (second code)))))
                        ((38 48)
-                        ;; 38:2::R:G:B holds a colour space after the 2, left out
+                        ;; 38:2::R:G:B holds a colour space after the 2, left out, and may hold more after the colour
                         (let ((parts (rest code)))
                           (multiple-value-bind (kind value)
-                              (sgr-colour (if (and (eql (first parts) 2) (= (length parts) 5))
+                              (sgr-colour (if (and (eql (first parts) 2) (>= (length parts) 5))
                                               (list* 2 (cddr parts))
                                               parts))
                             (colour (first code) kind value)))))

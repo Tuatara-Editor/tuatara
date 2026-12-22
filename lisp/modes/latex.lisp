@@ -485,12 +485,12 @@ sign or dollar, a comment, $ or $$, \\[ or \\(, and \\begin{NAME} (the name as
 group).")
 
 (defun latex-opener (text start end name-start name-end)
-  "What the match of *LATEX-OPENER-SCANNER* in TEXT from START to END begins, as
-two values: how many characters its opener takes and what closes it, as
+  "What the match of *LATEX-OPENER-SCANNER* in TEXT from START to END begins,
+as two values: how many characters its opener takes and what closes it, as
 LATEX-FORMULA-END takes it; :COMMENT or :SKIP in place of the number, and no
 closer, for a comment, or an environment whose text is not read
-\(*LATEX-SKIPPED-ENVIRONMENTS*);
-NIL for no formula, and the place to go on from as a third value."
+\(*LATEX-SKIPPED-ENVIRONMENTS*); NIL for no formula, and the place to go on from
+as a third value."
   (let ((name (and name-start (subseq text name-start name-end))))
     (case (char text start)
       (#\% (values :comment nil))

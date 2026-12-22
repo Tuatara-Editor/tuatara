@@ -137,9 +137,9 @@ field the first record or the header has is offered, empty or not, up to
 
 (defun answered-field (answer offered keyed)
   "The field ANSWER names among OFFERED (as OFFERED-FIELDS gives them): a
-name (in any case when none is written so); for fields that go by their
-number, a number, or $ and a number, the first numbered as
-*COLUMN-NUMBER-START* says ($1 as standard), a number below it refused
+name, the first of those alike (in any case when none is written so); for
+fields that go by their number, a number, or $ and a number, the first numbered
+as *COLUMN-NUMBER-START* says ($1 as standard), a number below it refused
 \(USER-COUNT-INDEX); for KEYED fields, any other name as typed. NIL for the
 whole record (an empty answer, \"whole record\" or $*); :UNKNOWN for anything
 else."
@@ -165,16 +165,17 @@ for the whole record; and what WORDS, a function of the field, names it by
   (let* ((candidates (cons (make-candidate "whole record" :annotation "the line as it is")
                            (loop for (name field sample) in offered
                                  for shown = (and sample (tuatara.display:shorten-string sample 40 :one-line t))
+                                 ;; chosen, the field itself: two columns may have one name
                                  collect (if name
-                                             (make-candidate name :annotation
+                                             (make-candidate name :value field :annotation
                                                              (format nil "~@[$~d ~]~@[~a~]"
                                                                      (and (integerp field)
                                                                           (user-count-number field :column))
                                                                      shown))
                                              (make-candidate (format nil "$~d" (user-count-number field :column))
-                                                             :annotation (or shown ""))))))
+                                                             :value field :annotation (or shown ""))))))
          (answer (completing-read prompt candidates :keep-order t))
-         (field (answered-field answer offered keyed)))
+         (field (if (stringp answer) (answered-field answer offered keyed) answer)))
     (when (eq field :unknown)
       (refuse "No such column~@[: ~a~] (~:[~;a name, or ~]a number from ~d)"
               (and (not *secret-at-hand*) (string-trim " " answer)) (some #'first offered)
@@ -262,8 +263,8 @@ quoted."
 
 (defun dotenv-each (text length field fn)
   "The name (field 0) or value (field 1) of an environment file's line, export
-before it left out, the value's quotes taken off, a comment after an unquoted
-one left out."
+before it left out, the value's quotes taken off (a \\\" within double quotes
+does not end it), a comment after an unquoted one left out."
   (let* ((start (or (position-if-not #'space-or-tab-char-p text :end length) length))
          (start (if (and (<= (+ start 7) length) (string= "export " text :start2 start :end2 (+ start 7)))
                     (+ start 7)
@@ -274,11 +275,17 @@ one left out."
         (0 (funcall fn text start (trimmed-end text start equals)))
         (1 (let* ((from (or (position-if-not #'space-or-tab-char-p text :start (1+ equals) :end length) length))
                   (quote (and (< from length) (find (char text from) "\"'")))
-                  (close (and quote (position quote text :start (1+ from) :end length))))
+                  (close (and quote
+                              (loop for i = (1+ from) then (1+ i)
+                                    while (< i length)
+                                    do (cond ((char= (char text i) quote) (return i))
+                                             ((and (char= quote #\") (char= (char text i) #\\)) (incf i)))))))
              (if close
                  (funcall fn text (1+ from) close)
                  (funcall fn text from
-                          (trimmed-end text from (or (search " #" text :start2 from :end2 length) length))))))))))
+                          ;; the blank before a comment may be the one after the equals sign
+                          (trimmed-end text from (max from (or (search " #" text :start2 (1+ equals) :end2 length)
+                                                               length)))))))))))
 
 (defmethod mode-record-fields ((mode dotenv-mode) buffer)
   "An environment file's name and value."

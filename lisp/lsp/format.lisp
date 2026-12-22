@@ -107,11 +107,12 @@ formatter run outside the sandbox runs the project's settings and plugins."
            (not (project-trusted-p (format-project-directory buffer language)))
            "its project is not trusted, and *format-in-sandbox* is nil")))
 
-(defun formatter-output (program command input directory cancel)
-  "What the formatter PROGRAM (its full name) of COMMAND (as chosen, the program
-and its arguments) prints when given INPUT (octets) from DIRECTORY, as two
-values: the octets, or NIL when it failed, and what it said then. Shut in
-the sandbox when *FORMAT-IN-SANDBOX*."
+(defun formatter-output (program arguments input directory cancel)
+  "What the formatter PROGRAM (its full name) prints when given ARGUMENTS, and
+INPUT (octets) to read, from DIRECTORY, as two values: the octets, or NIL when
+it failed, and what it said then. Shut in the sandbox when
+*FORMAT-IN-SANDBOX*. It is ended when the job it runs in is stopped, or CANCEL
+\(a cons) has its car turned true."
   (if *format-in-sandbox*
       (let ((directories (remove-duplicates
                           (remove-if-not #'tuatara.io:shown-place-p
@@ -123,7 +124,7 @@ the sandbox when *FORMAT-IN-SANDBOX*."
          "tuatara-format" input
          (lambda (fd)
            (multiple-value-bind (output outcome said)
-               (tuatara.io:sandbox-run program (rest command)
+               (tuatara.io:sandbox-run program arguments
                                        :input fd :seconds *format-seconds* :cancel cancel
                                        :output-limit (+ (* 4 (length input)) (* 1024 1024))
                                        :directories directories
@@ -136,12 +137,13 @@ the sandbox when *FORMAT-IN-SANDBOX*."
                                             (tuatara.io:place-unshown-words directory "the formatter"))))
                (t (values nil (sandbox-outcome-words outcome said :label "it" :seconds-setting '*format-seconds*))))))))
       (multiple-value-bind (output said code)
-          (tuatara.io:filter-through-program (cons program (rest command))
+          (tuatara.io:filter-through-program (cons program arguments)
                                              (lambda (fd)
                                                ;; a formatter that ends before reading all of it failed
                                                (handler-case (tuatara.io:write-octets fd input :path program)
                                                  (tuatara.io:file-system-error () nil)))
-                                             :seconds *format-seconds* :directory directory)
+                                             :job tuatara.runtime:*job* :seconds *format-seconds*
+                                             :directory directory)
         (if (and output (eql code 0))
             (values output nil)
             (values nil (if (plusp (length said)) said "it failed"))))))
@@ -217,7 +219,8 @@ formatter of the whole file is not run then, and that is said."
                      (rope (tuatara.text:version-rope version))
                      (input (tuatara.text:rope-octets rope)))
                 (multiple-value-bind (output said)
-                    (formatter-output program command input directory (tuatara.runtime:job-cancel job))
+                    (formatter-output program (formatter-arguments command directory) input directory
+                                      (tuatara.runtime:job-cancel job))
                   (let ((refused (formatter-output-refusal input output)))
                     (setf (format-job-edits job)
                           (and output (not refused)

@@ -26,21 +26,10 @@ heading of its column, and the function giving the rules' text.")
 
 (define-record (health-check (:include tuatara.runtime:job) (:constructor make-health-check (languages))
                             (:copier nil))
-  "The rules of LANGUAGES being checked, a job, GRAMMARS the grammar of each
-(or NIL), found on the check's thread. Once done, RESULTS holds for
-each language a list of (KIND . STATUS), STATUS :GOOD, :NONE (no such rules),
-:UNCHECKED (no grammar to check them with) or (:BAD . TEXT), SANDBOX what
-trying the sandbox found, (STATUS DETAIL) as TUATARA.IO:SANDBOX-STATUS gives,
-DECODERS what decodes files here, as sentences, and EXPORTERS what makes
-files of others (PDFs of Org and LaTeX), as sentences; TOOLS, for each
-language, its formatter and servers as LANGUAGE-TOOLS-WORDS says them;
-DRAWING, for each way the window can be drawn, (RENDERER . FIGURES) as
-TUATARA.FRONTEND:FRONTEND-MEASURE-DRAWING gives them, and RENDERER the
-way the settings ask for (*GUI-RENDERER*); EVIDENCE, what is said of the
-evidence directories (EVIDENCE-HEALTH-LINES); NEEDS, the programs Tuatara and
-each package loaded look for (HEALTH-NEEDS); HELPER, the program that runs the
-grammars, or NIL, and GRAMMAR-PLACES, the directories grammars are looked for
-in, in words, both found on the check's thread."
+  "The check of what this editor has here (\\[check-health]), a job: the
+rules of its languages, its grammars, sandbox, decoders, exporters and the
+programs it looks for, found on the check's thread. Each slot says what it
+holds."
   (languages '() :read-only t :documentation "The languages whose rules HEALTH-CHECK checks.")
   (grammars '()
             :documentation "The grammar of each language of HEALTH-CHECK, or NIL, found on the check's thread.")
@@ -357,6 +346,19 @@ of their names. The values are only looked at: none is refused or set back."
                 faults))))
     (sort faults #'string<)))
 
+(defun sandbox-health-words (detail)
+  "What \\[check-health] says of a sandbox that works, DETAIL its program and
+version (TUATARA.IO:SANDBOX-STATUS): what it shuts in, and that a bubblewrap
+older than 0.12 is worth updating."
+  (format nil "~a: programs decoding files run shut in, with no network and no file but the one they decode~
+               ~:[~;, system calls they need not make refused (seccomp)~]~@[; ~a~]"
+          detail (tuatara.io:sandbox-filtered-p)
+          (and (search "bubblewrap" detail)
+               (not (tuatara.io:bwrap-version-at-least-p 0 12))
+               (format nil "older than 0.12, it lacks the fix of CVE-2026-87766, files made outside the sandbox ~
+                            by links as it is set up: no way to it through Tuatara is known, but it is worth ~
+                            updating"))))
+
 (defun health-problems (check)
   "What failed among the languages, grammars and results of CHECK, a
 HEALTH-CHECK, and the sandbox it tried, and the settings holding a value they
@@ -436,11 +438,29 @@ the system's own."
 
 (defun write-health-report (check)
   "Write the report of CHECK, which is done, into *HEALTH-PIECES*."
-  (let* ((languages (health-check-languages check))
-         (grammars (health-check-grammars check))
-         (results (health-check-results check))
-         (tools (health-check-tools check))
-         (frontend (and *editor* (editor-frontend *editor*))))
+  (write-health-facts check)
+  (dolist (line (health-check-evidence check))
+    (health-put line)
+    (health-newline))
+  (write-health-needs (health-check-needs check))
+  (write-health-languages check)
+  (write-health-modes)
+  (health-heading "Problems")
+  (let ((problems (health-problems check)))
+    (if problems
+        (dolist (problem problems)
+          (health-put "✘ " :list-bad)
+          (health-put problem)
+          (health-newline))
+        (health-put (format nil "None found.~%")))))
+
+(defun write-health-facts (check)
+  "Write the heading of the report of CHECK into *HEALTH-PIECES*, then the facts
+of this editor: its init file, grammars and parsing, the frontend's own, how
+fast it draws, the sandbox, the decoders and the exporters."
+  (let ((languages (health-check-languages check))
+        (grammars (health-check-grammars check))
+        (frontend (and *editor* (editor-frontend *editor*))))
     (health-put "Tuatara health: what each language and mode has here" :heading)
     (health-put (format nil "~%~%"))
     (flet ((fact (label text &optional face)
@@ -490,10 +510,7 @@ nothing else is parsed")
         (declare (ignore rest))
         (when status
           (fact "Sandbox" (if (eq status :ready)
-                              (format nil "~a: programs decoding files run shut in, with no network ~
-and no file but the one they decode~:[~;, system calls they need not make ~
-refused (seccomp)~]"
-                                      detail (tuatara.io:sandbox-filtered-p))
+                              (sandbox-health-words detail)
                               (format nil "~a: no file is decoded; images, PDFs and the like are shown as octets ~
 and text"
                                       detail))
@@ -503,12 +520,16 @@ and text"
             do (fact label words))
       (loop for words in (health-check-exporters check)
             for label = "Export" then ""
-            do (fact label words)))
-    (dolist (line (health-check-evidence check))
-      (health-put line)
-      (health-newline))
-    (write-health-needs (health-check-needs check))
-    ;; the languages
+            do (fact label words)))))
+
+(defun write-health-languages (check)
+  "Write the table of the languages of CHECK into *HEALTH-PIECES*: for each,
+its grammar, its rules, its formatter and its server, and what the marks in it
+mean."
+  (let ((languages (health-check-languages check))
+        (grammars (health-check-grammars check))
+        (results (health-check-results check))
+        (tools (health-check-tools check)))
     (health-heading "Languages")
     (let* ((formatter-width 15)
            (widths (list* 14 7 (append (loop for (kind heading) in *health-rules*
@@ -543,45 +564,40 @@ Indent Lisp: by Lisp mode's own rules. Defuns brackets: \\[beginning-of-defun]
 and \\[end-of-defun] go by opening brackets at the start of a line. Formatter
 and Server: each language's usual programs, or *language-formatters* and
 *language-servers*; ✓ after one installed, the others not used until they are.~%")
-                                         :marks t))
-    ;; the modes
-    (health-heading "Major modes")
-    (let* ((names (mode-names))
-           (own (remove-if-not #'special-mode-name-p names))
-           (files (remove-if #'special-mode-name-p names))
-           (width (reduce #'max files :key (lambda (n) (length (symbol-name n))) :initial-value 4)))
-      (loop for (heading w) in `(("Mode" ,width) ,@*health-mode-columns*)
-            do (health-cell heading w :header-line))
-      (health-put "Files" :header-line)
-      (health-newline)
-      (dolist (name files)
-        (let* ((mode (make-instance name))
-               (language (mode-language mode)))
-          (health-cell (string-downcase name) width)
-          (health-cell (if language (language-key language) "–")
-                       (second (first *health-mode-columns*)) (unless language :list-dim))
-          (let ((comment (multiple-value-bind (marker insert opener closer) (mode-comment-style mode)
-                           (declare (ignore marker))
-                           ;; a comment with an end, as <!-- -->
-                           (or insert (and opener (format nil "~a ~a" opener closer))))))
-            (health-cell (or comment "–") (second (second *health-mode-columns*)) (unless comment :list-dim)))
-          (health-cell (mode-tab-words name) (second (third *health-mode-columns*)))
-          (let ((words (mode-files-words name)))
-            (if words
-                (health-put-words words (+ width 1 (reduce #'+ *health-mode-columns* :key (lambda (c) (1+ (second c)))))
-                                  (max 80 (report-width)))
-                (health-put "–" :list-dim)))
-          (health-newline)))
-      (health-put (format nil "~%The editor's own buffers: ~{~(~a~)~^, ~}.~%" own)))
-    ;; what failed
-    (health-heading "Problems")
-    (let ((problems (health-problems check)))
-      (if problems
-          (dolist (problem problems)
-            (health-put "✘ " :list-bad)
-            (health-put problem)
-            (health-newline))
-          (health-put (format nil "None found.~%"))))))
+                                         :marks t))))
+
+(defun write-health-modes ()
+  "Write the table of the major modes into *HEALTH-PIECES*: for each mode of
+files, its language, comments, tabs and the files it is for; then the
+editor's own buffers' modes."
+  (health-heading "Major modes")
+  (let* ((names (mode-names))
+         (own (remove-if-not #'special-mode-name-p names))
+         (files (remove-if #'special-mode-name-p names))
+         (width (reduce #'max files :key (lambda (n) (length (symbol-name n))) :initial-value 4)))
+    (loop for (heading w) in `(("Mode" ,width) ,@*health-mode-columns*)
+          do (health-cell heading w :header-line))
+    (health-put "Files" :header-line)
+    (health-newline)
+    (dolist (name files)
+      (let* ((mode (make-instance name))
+             (language (mode-language mode)))
+        (health-cell (string-downcase name) width)
+        (health-cell (if language (language-key language) "–")
+                     (second (first *health-mode-columns*)) (unless language :list-dim))
+        (let ((comment (multiple-value-bind (marker insert opener closer) (mode-comment-style mode)
+                         (declare (ignore marker))
+                         ;; a comment with an end, as <!-- -->
+                         (or insert (and opener (format nil "~a ~a" opener closer))))))
+          (health-cell (or comment "–") (second (second *health-mode-columns*)) (unless comment :list-dim)))
+        (health-cell (mode-tab-words name) (second (third *health-mode-columns*)))
+        (let ((words (mode-files-words name)))
+          (if words
+              (health-put-words words (+ width 1 (reduce #'+ *health-mode-columns* :key (lambda (c) (1+ (second c)))))
+                                (max 80 (report-width)))
+              (health-put "–" :list-dim)))
+        (health-newline)))
+    (health-put (format nil "~%The editor's own buffers: ~{~(~a~)~^, ~}.~%" own))))
 
 (defun health-pieces (check)
   "The report of CHECK, which is done, as pieces for RENDER-PIECES, the keys

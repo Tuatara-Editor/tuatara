@@ -33,11 +33,16 @@ arch_image=docker.io/library/archlinux:latest@$arch_digest
 
 pinned_container() {
   local name="$1" image="$2" setup="$3" processor
-  case "$(uname -m)" in x86_64) processor=amd64 ;; aarch64) processor=arm64 ;; *) processor="$(uname -m)" ;; esac
+  case "$(uname -m)" in
+    x86_64) processor=amd64 ;;
+    aarch64) processor=arm64 ;;
+    *) processor="$(uname -m)" ;;
+  esac
   own_environment_p || return 1
   if podman container exists "$name" &&
-     [ "$(podman container inspect -f '{{index .Config.Labels "tuatara.image"}} {{index .Config.Labels "tuatara.arch"}}' \
-           "$name")" != "$image $processor" ]; then
+     [ "$(podman container inspect \
+           -f '{{index .Config.Labels "tuatara.image"}} {{index .Config.Labels "tuatara.arch"}}' "$name")" != \
+       "$image $processor" ]; then
     podman rm -f "$name" >/dev/null
   fi
   if ! podman container exists "$name"; then

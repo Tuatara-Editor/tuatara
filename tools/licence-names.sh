@@ -19,6 +19,11 @@
 #          the licence files of DIRECTORY, one path a line: those at its top
 #          named LICENSE, LICENCE, COPYING, COPYRIGHT or UNLICENSE (in any
 #          case, with any ending), and the texts of its LICENSES/ directory
+#        tools/licence-names.sh --copy DESTINATION DIRECTORY...
+#          copy the licence files (as --files finds them) of the first
+#          DIRECTORY that has any into the directory DESTINATION, made for
+#          them, and say which, one path a line; exit 1, copying nothing,
+#          when none has any
 #        tools/licence-names.sh --untexted FILE...
 #          the licences the FILEs name whose text is in none of them
 #        tools/licence-names.sh --agrees LABEL FILE...
@@ -70,13 +75,22 @@ THE SOFTWARE IS PROVIDED"; then
     fi
   fi
   if has "This is free and unencumbered software released into the public domain"; then echo Unlicense; fi
-  if has "CC0 1.0 Universal" || { has "Creative Commons Legal Code" && has "CC0"; }; then echo CC0-1.0; fi
+  if { has "Creative Commons Legal Code" && has "CC0" && has "Statement of Purpose"; } ||
+     named "CC0 1.0 Universal"; then
+    echo CC0-1.0
+  fi
   if has "DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE"; then echo WTFPL; fi
-  if has "Mozilla Public License Version 2.0" || has "Mozilla Public License, version 2.0" ||
+  if { has "Mozilla Public License" &&
+       has "\"Contributor\" means each individual or legal entity that creates, contributes to the creation of"; } ||
+     named "Mozilla Public License Version 2.0" || named "Mozilla Public License, version 2.0" ||
      named "Mozilla Public License, v. 2.0"; then
     echo MPL-2.0
   fi
-  if has "The Artistic License 2.0"; then echo Artistic-2.0; fi
+  if { has "The Artistic License 2.0" &&
+       has "This license establishes the terms under which a given free software Package may be copied"; } ||
+     named "The Artistic License 2.0"; then
+    echo Artistic-2.0
+  fi
   if has "By obtaining and/or copying this work, you (the licensee) agree" ||
      named "W3C Software and Document" || named "https://www.w3.org/copyright/software-license"; then
     echo W3C-20150513
@@ -131,6 +145,20 @@ if [ "${1:-}" = --files ]; then
   [ $# -eq 2 ] || { echo "Usage: tools/licence-names.sh --files DIRECTORY" >&2; exit 2; }
   licence_files "$2" | LC_ALL=C sort
   exit 0
+fi
+
+if [ "${1:-}" = --copy ]; then
+  [ $# -ge 3 ] || { echo "Usage: tools/licence-names.sh --copy DESTINATION DIRECTORY..." >&2; exit 2; }
+  destination="$2"; shift 2
+  for directory in "$@"; do
+    found="$(licence_files "$directory" | LC_ALL=C sort)"
+    [ -n "$found" ] || continue
+    mkdir -p "$destination"
+    while IFS= read -r file; do cp "$file" "$destination/"; done <<< "$found"
+    echo "$found"
+    exit 0
+  done
+  exit 1
 fi
 
 if [ "${1:-}" = --agrees ]; then

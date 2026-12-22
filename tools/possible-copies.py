@@ -171,8 +171,8 @@ def docstring(text, start):
 
 def added_definitions(base, head):
     """A list of (file, name, docstring) for each definition the changes add in a Lisp file of the tree."""
-    command = (["git", "diff", "-U0", "--no-color", "--end-of-options", base] + ([head] if head else [])
-               + ["--", "*.lisp"])
+    command = (["git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--end-of-options", base]
+               + ([head] if head else []) + ["--", "*.lisp"])
     diff = run(*command)
     lines = {}
     path = None
@@ -182,7 +182,8 @@ def added_definitions(base, head):
         elif path and line.startswith("+("):
             lines.setdefault(path, []).append(line[1:])
     if not head:
-        for path in run("git", "ls-files", "--others", "--exclude-standard", "--", "*.lisp").split():
+        for path in filter(None, run("git", "ls-files", "-z", "--others", "--exclude-standard", "--",
+                                     "*.lisp").split("\0")):
             lines.setdefault(path, []).extend(each for each in read_text(path).splitlines() if each.startswith("("))
     found = []
     for path, added in lines.items():

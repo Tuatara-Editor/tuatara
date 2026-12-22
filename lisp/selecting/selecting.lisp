@@ -268,6 +268,14 @@ deletes."
         ((banked-p) (delete-banked))
         (t (kill-selection-or-chars :widen t))))
 
+(defun end-copied-lines (buffer end)
+  "Give the kill just made of whole lines of BUFFER, the last ending at END,
+its line end when that line is the text's last and has none, so that it pastes
+as lines."
+  (when (and (= end (tuatara.buffer:buffer-size buffer))
+             (not (kill-ends-line-p (first (editor-kill-ring *editor*)))))
+    (kill-text (string #\Newline) :append t)))
+
 (define-command copy-selection-or-char ()
   "Copy the selection, or COUNT characters at point when nothing is selected. A
 line selection is widened to whole lines, the last line given its line end when
@@ -288,10 +296,7 @@ shown are copied."
         (multiple-value-setq (start end) (char-span (prefix))))
       (cond ((and start (< start end))
              (copy-region-text b start end)
-             ;; whole lines, the last with no line end: copied with one, to be pasted as lines
-             (when (and lines (= end (tuatara.buffer:buffer-size b))
-                        (not (tuatara.text:rope-line-start-p (tuatara.buffer:buffer-text b) end)))
-               (kill-text (string #\Newline) :append t))
+             (when lines (end-copied-lines b end))
              (setf (tuatara.buffer:buffer-mark-active-p b) nil)
              (line-selection-clear))
             (t (message "Nothing to copy"))))))
@@ -610,7 +615,7 @@ line between the two a comment has where it has an end (<!-- --> in HTML,
 (define-command indent-selection-or-line ()
   "Indent the lines the selection touches, or the current line, as the
 language's mode indents them. The selection ends."
-  (when (eq (on-selected-lines #'indent-lines) :none)
+  (when (eq (on-selected-lines (lambda (buffer start end) (indent-lines buffer start end :later t))) :none)
     (message "No indentation rules for ~a" (or (buffer-mode-name (current-buffer)) "this buffer"))))
 
 ;;; Repeating a change with its selection

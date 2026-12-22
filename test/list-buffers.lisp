@@ -127,13 +127,6 @@ is filled again only when the jobs have changed.")
              (is equal '((4 6 push-button)) buttons)))
       (tuatara.buffer:kill-buffer b))))
 
-(define-test (list-buffers obsolete-table-cell-is-list-table-column-text)
-  ;; the retired name still answers, as its new name does, in a column with a width and in one with none
-  (dolist (column (list (first tuatara.defaults::*buffers-columns*) (car (last tuatara.defaults::*buffers-columns*))
-                        (second tuatara.defaults::*buffers-columns*)))
-    (dolist (text '("" "short" "a-name-longer-than-any-column-could-hold-at-all"))
-      (is string= (tuatara.defaults::list-table-column-text column text) (tuatara.defaults::table-cell column text)))))
-
 (define-test (list-buffers table-columns)
   ;; the table helper lays out *Buffers*' and *Jobs*' titles and rows as they were written by hand
   (flet ((text (pieces) (tuatara.defaults::pieces-text pieces)))

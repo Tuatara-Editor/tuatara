@@ -328,12 +328,20 @@ only there in buffers of that mode and the modes made from it.
 Second, =:mode= is a quicker way to say the same. It takes one mode or a
 list. A key bound for a mode never changes what the same key does in other
 modes, so you can give ~SPC m l~ one meaning in Org and another in code
-without either getting in the other's way.
+without either getting in the other's way. With =:map :support= the key is one
+of that kind of list's, as =(bind-key "Z" 'command :map :support :mode
+'buffers-mode)=, unless the list has that key itself. Bind it without =:map= to
+take the key from the list.
 
 Third, labels. The key hints (chapter 8) show the name of a command beside
 each key. A label is a name of your own to show instead. The two ways to give
 one are in the table: put the label and the command together in a pair, or
-bind a prefix to =nil= and give it a label.
+bind a prefix to =nil= and give it a label. A key given another command loses
+the label it had.
+
+A key of one character that a mode or a list has, as =h= in the buffer list, is
+under ~C-c~ there too. Change it in the init file and ~C-c h~ follows; what
+you bind under ~C-c~ yourself is left as you put it.
 
 Which keys are free? ~C-h k~ followed by a key says what the key does now. A key
 with nothing bound says so. ~C-c~ followed by a letter is a good place to start,
@@ -842,7 +850,8 @@ off. ~p d~ says which day of the year the cursor is on, and ~p c~ says the week
 and the ISO date.
 
 Three settings change how the calendar looks. By default it shows three months
-and weeks begin on Monday. =*calendar-months*= set to 12 shows a whole year.
+and weeks begin on Monday. =*calendar-months*= set to 12 shows a whole year;
+it takes 120 at most, ten years.
 =*calendar-week-start-day*= set to 0 begins weeks on Sunday.
 =*calendar-months-per-row*= says how many months stand side by side. It is as
 many as fit when it is =nil=.
@@ -894,15 +903,17 @@ them and export them like any others. Everything about how they are named
 and written is a setting.
 
 The directory is =*journal-directory*=. The word that marks an entry, so that
-entries can be told from your other notes, is =*journal-keyword*=; it may have
-a dash, a space or capitals, as =daily-log=. An entry
-lasts a day as standard. =*journal-interval*= makes it a week, a month or a
-year. The kind of file is =*journal-file-type*=, one of =:org=, =:markdown= or
-=:text=. =*journal-title-format*= says what the title looks like. It may add
-the time, or ask each time. =*journal-file-name*=, when set, gives entries plain
-names such as =2026-03-20.org= in place of formatted ones; with
-=2026-03-20.org.gpg= they are encrypted, and still begin with their title.
-=*journal-org-header*= is the text an Org entry starts with.
+entries can be told from your other notes, is =*journal-keyword*=; it may have a
+dash, a space or capitals, as =daily-log=. An entry lasts a day as standard.
+=*journal-interval*= makes it a week, a month or a year. The kind of file is
+=*journal-file-type*=, one of =:org=, =:markdown= or =:text=.
+=*journal-title-format*= says what the title looks like. It may add the time, or
+ask each time. =*journal-file-name*=, when set, gives entries plain names such
+as =2026-03-20.org= in place of formatted ones; with =2026-03-20.org.gpg= they
+are encrypted, and still begin with their title. With plain names that pattern
+alone says how long an entry lasts: ="%G-W%V.org"= makes one a week, and
+=*journal-interval*= is not looked at. =*journal-org-header*= is the text an Org
+entry starts with.
 
 #+begin_src lisp
 (setf *journal-directory* "~/journal/")

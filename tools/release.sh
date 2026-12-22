@@ -26,8 +26,8 @@
 # does. The grammars and the terminal library are built here first and
 # copied there, never compiled again; as they are built from the working
 # tree, it stops when syntax/, lisp/terminal/ or tools/ differ from the last
-# commit. Everything else it carries is the last commit's. build/tuatara, the program of this
-# checkout, is left as it is. tools/appimage.sh and tools/distro-packages.sh
+# commit. Everything else it carries is the last commit's. build/tuatara, the
+# program of this checkout, is left as it is. tools/appimage.sh and tools/distro-packages.sh
 # make their packages of the release.
 # Usage: tools/release.sh  (does nothing when the release is up to date)
 set -euo pipefail
@@ -110,17 +110,12 @@ while IFS=$'\t' read -r name directory; do
   esac
   kept="$out/licenses/lisp/$text"
   if [ ! -d "$kept" ]; then
-    found=""
-    if [ -n "$directory" ]; then
-      found="$(bash tools/licence-names.sh --files "$directory")"
-    fi
-    if [ -n "$found" ]; then
-      mkdir -p "$kept"
-      while IFS= read -r file; do cp "$file" "$kept/"; done <<< "$found"
-    elif [ -f "data/licenses/$text.txt" ]; then
-      mkdir -p "$kept"; cp "data/licenses/$text.txt" "$kept/LICENSE"
-    else
-      unlicensed="$unlicensed $name"
+    if [ -z "$directory" ] || ! bash tools/licence-names.sh --copy "$kept" "$directory" >/dev/null; then
+      if [ -f "data/licenses/$text.txt" ]; then
+        mkdir -p "$kept"; cp "data/licenses/$text.txt" "$kept/LICENSE"
+      else
+        unlicensed="$unlicensed $name"
+      fi
     fi
   fi
   if [ -n "$directory" ]; then

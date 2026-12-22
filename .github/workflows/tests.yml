@@ -16,7 +16,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: tests-${{ github.ref }}-${{ github.event_name }}
+  group: tests-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

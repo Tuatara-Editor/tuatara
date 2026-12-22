@@ -116,9 +116,6 @@ what lies from FROM below TO, as INJECTION-TEXTS; NIL when there are none."
   (let ((names (query-captures query))
         (properties (query-properties query))
         (found '())
-        ;; seven numbers for each node holding such text: its match's pattern,
-        ;; 0 when all its children count, 1 when only its named ones are left
-        ;; out, else 2; the part of it wanted; its start, end and symbol
         (texts (make-array 0 :element-type 'fixnum))
         (count 0)
         (asked 0))
@@ -239,7 +236,8 @@ children of its nodes that need them in PAIRS from the FIRST of STARTS on
           do (if (directive-p (aref properties pattern) :injection.combined)
                  (let ((entry (assoc (cons pattern name) combined :test #'equal)))
                    (if entry
-                       (setf (cdr entry) (append (cdr entry) ranges))
+                       ;; in no order, put in order as they are merged: a text of many matches costs no more each
+                       (setf (cdr entry) (revappend ranges (cdr entry)))
                        (push (cons (cons pattern name) ranges) combined)))
                  (push (list name (tuatara.text:merge-ranges ranges)) layers)))
     (dolist (entry (reverse combined) layers)
@@ -248,7 +246,7 @@ children of its nodes that need them in PAIRS from the FIRST of STARTS on
 (defun injection-layers (query tree rope start end &optional (from 0) (to most-positive-fixnum))
   "The texts in another language that QUERY, a language's injection rules,
 finds in TREE (the tree of ROPE) touching octets START below END: a list of
-(NAME RANGES), NAME the language as the rules name it, or as (:SHEBANG LINE)
+\(NAME RANGES), NAME the language as the rules name it, or as (:SHEBANG LINE)
 or (:FILENAME NAME) where a #! line or a file name says which, and RANGES its
 text, each (START . END), in order, of it only what lies from FROM below TO:
 all of a node's text when the rules include its children, the parts between
@@ -284,8 +282,7 @@ value (PARSE-ROPE). A failure turns the grammar off (NOTE-PARSE-FAILURE)."
     (unless (or (null helper) (grammar-off-p grammar (or *parsing-buffer* helper)))
       (multiple-value-bind (tree why)
           (parse-rope-ranges grammar rope ranges :limit *injection-time-limit* :helper helper
-                                                 :budget (parse-memory-limit (loop for (start . end) in ranges
-                                                                                   sum (- end start))))
+                                                 :budget (parse-memory-limit (tuatara.text:ranges-octets ranges)))
         (note-parse-failure grammar why helper)
         (values tree why)))))
 
@@ -327,9 +324,11 @@ megabytes) costs no more than a short one.")
 
 (defun injection-cut (rope byte)
   "Where to cut a text in another language near BYTE of ROPE: the start of
-BYTE's line when it is near, else a character boundary."
+BYTE's line when it is within 4,096 octets, else a character boundary."
   (let ((newline (tuatara.text:rope-find-line-end-backward rope :start (max 0 (- byte 4096)) :end byte)))
-    (if newline (1+ newline) (tuatara.text:rope-char-start rope byte))))
+    (cond (newline (1+ newline))
+          ((<= byte 4096) 0)
+          (t (tuatara.text:rope-char-start rope byte)))))
 
 (defparameter *later-colours-stretch* (* 16 1024)
   "The octets of the stretches of a text in another language whose colours
@@ -472,7 +471,7 @@ how deep in texts in other languages it lies, OFFSETS its ranges, each
 the start of its first range; COLUMNS the column, in octets, each range
 starts at in its line, and OCTETS the text of each, as a grammar may read
 them. Colours worked out in the background are kept by where the text is
-\(*INJECTED-TREES*), their OFFSETS, COLUMNS and OCTETS NIL."
+\(*INJECTED-PLACED*), their OFFSETS, COLUMNS and OCTETS NIL."
   (name nil :read-only t :documentation "The language of the text, as the rules name it.")
   (query nil :read-only t :documentation "The colouring rules the colours were worked out with.")
   (faces nil :read-only t :documentation "The faces the colours were worked out in.")
@@ -506,7 +505,7 @@ for the text from octet START below END: it lies wholly within that, so
 that none of its colours depend on where that begins or ends, and is short."
   (and *injected-colours* ranges
        (<= start (car (first ranges))) (<= (cdr (car (last ranges))) end)
-       (<= (loop for (s . e) in ranges sum (- e s)) *injected-text-most*)))
+       (<= (tuatara.text:ranges-octets ranges) *injected-text-most*)))
 
 (defun octet-column (rope byte)
   "The column, in octets, octet BYTE of ROPE stands at in its line."
@@ -672,9 +671,8 @@ background holds it whole (MAP-STRETCH-PIECES)."
 (defun placed-colours (key start end)
   "The colours of the text kept by KEY, (NAME RANGES), worked out in the
 background for a stretch holding octets START below END, as COLOURS-STRETCH
-gives it (*INJECTED-PLACED*):
-a KEPT-LAYER, or a number, how often working them out failed; NIL when
-there are none."
+gives it (*INJECTED-PLACED*): a KEPT-LAYER, or a number, how often working them
+out failed; NIL when there are none."
   (loop for (from to kept) in (and *injected-placed* (gethash key *injected-placed*))
         when (and (<= from start) (<= end to)) return kept))
 
@@ -741,7 +739,7 @@ or is being worked on in the background (LATER-P)."
                                      (and (or tree (not known))
                                           (make-layer-work :name name :grammar grammar :ranges ranges
                                                            :colours colours :faces faces
-                                                           :inner (and inner (< depth *injection-depth*) inner)
+                                                           :inner (and (< depth *injection-depth*) inner)
                                                            :locals (and face-of locals) :face-of face-of
                                                            :key key :tree tree
                                                            :local-from (max (car (first ranges))
@@ -757,7 +755,7 @@ kept) and its rules' matches from octet START below END."
                                           (list (layer-work-locals layer) (layer-work-local-from layer) end))
                                      (and (layer-work-inner layer) (list (layer-work-inner layer) start end))))
                    *injection-time-limit*
-                   (parse-memory-limit (loop for (s . e) in (layer-work-ranges layer) sum (- e s)))))
+                   (parse-memory-limit (tuatara.text:ranges-octets (layer-work-ranges layer)))))
 
 (defun layer-own-colours (layer tree rope start end)
   "The colours of LAYER's text, a LAYER-WORK parsed as TREE, from octet START
@@ -799,13 +797,13 @@ asked again. A copy of a tree ITEM holds is let go with it when dropped."
               (setf (rest last) nil)))))))
 
 (defun later-colours (rope item)
-  "A KEPT-LAYER of the colours of ITEM's text, (LAYER WORK START END TREE)
-as INJECTED-PARSE has it, from octet START below END of ROPE, those of text
-in yet other languages in it among them, worked out by WORK from TREE with
-the time work away from the editor's thread is given, and as a second value
-what WORK gives as its second when that is a function, to be called on the
-editor's thread as the colours are taken in, else NIL. The trees of the text in yet other languages
-are let go once done."
+  "A KEPT-LAYER of the colours of ITEM's text, (LAYER WORK START END TREE) as
+INJECTED-PARSE has it, from octet START below END of ROPE, those of text in yet
+other languages in it among them, worked out by WORK from TREE with the time
+work away from the editor's thread is given, and as a second value what WORK
+gives as its second when that is a function, to be called on the editor's
+thread as the colours are taken in, else NIL. The trees of the text in yet
+other languages are let go once done."
   (destructuring-bind (layer work start end tree) item
     (let ((table (make-hash-table :test 'equal))
           (base (car (first (layer-work-ranges layer)))))
@@ -851,8 +849,8 @@ trees parsed too when the work does not end."
                                                                   (layer-work-ranges layer) nil '()
                                                                   *injection-time-limit*
                                                                   (parse-memory-limit
-                                                                   (loop for (s . e) in (layer-work-ranges layer)
-                                                                         sum (- e s)))))
+                                                                   (tuatara.text:ranges-octets
+                                                                    (layer-work-ranges layer)))))
                                                    #'identity :helper helper))))
                 (results (loop for item in items
                                collect (cond ((not (rest item)) (pop left))
@@ -916,36 +914,37 @@ it was started. Returns at once."
         (setf (injected-parse-thread job)
               (handler-case
                   (tuatara.runtime:make-guarded-thread
-               (lambda ()
-                 ;; counted until its results are handed over and the editor woken
-                 (tuatara.runtime:counting-pending-work
-                   (let ((*helper* helper)
-                         (*parsing-buffer* buffer)
-                         (results :none))
-                     ;; handed over however the work ends, a lack of memory too: each text then failed
-                     (unwind-protect
-                          (setf results (handler-case (injected-results job rope items helper)
-                                          (error (failure)
-                                            (tuatara.runtime:debug-report
-                                             :job "work on text in another language in ~a failed: ~a"
-                                             (tuatara.buffer:buffer-name buffer)
-                                             (tuatara.runtime:failure-words failure))
-                                            :none)))
-                       (when (eq results :none)
-                         (setf results (mapcar #'failed-result items)))
-                       (let ((current (sb-thread:with-mutex ((injections-kept-lock kept))
-                                        (setf (injected-parse-results job) results
-                                              (injected-parse-finished job) t)
-                                        (sb-thread:condition-broadcast (injections-kept-done kept))
-                                        (eq (injections-kept-job kept) job))))
-                         (if current
-                             (when (injected-parse-host job)
-                               (tuatara.runtime:ignoring-errors-reported
-                                   ("waking the editor after working on text in ~a" (tuatara.buffer:buffer-name buffer))
-                                 (tuatara.runtime:host-wake (injected-parse-host job))))
-                             ;; given up on meanwhile: nobody takes the trees in
-                             (free-job-trees job)))))))
-               :name "tuatara work on text in another language")
+                    (lambda ()
+                      ;; counted until its results are handed over and the editor woken
+                      (tuatara.runtime:counting-pending-work
+                        (let ((*helper* helper)
+                              (*parsing-buffer* buffer)
+                              (results :none))
+                          ;; handed over however the work ends, a lack of memory too: each text then failed
+                          (unwind-protect
+                               (setf results (handler-case (injected-results job rope items helper)
+                                               (error (failure)
+                                                 (tuatara.runtime:debug-report
+                                                  :job "work on text in another language in ~a failed: ~a"
+                                                  (tuatara.buffer:buffer-name buffer)
+                                                  (tuatara.runtime:failure-words failure))
+                                                 :none)))
+                            (when (eq results :none)
+                              (setf results (mapcar #'failed-result items)))
+                            (let ((current (sb-thread:with-mutex ((injections-kept-lock kept))
+                                             (setf (injected-parse-results job) results
+                                                   (injected-parse-finished job) t)
+                                             (sb-thread:condition-broadcast (injections-kept-done kept))
+                                             (eq (injections-kept-job kept) job))))
+                              (if current
+                                  (when (injected-parse-host job)
+                                    (tuatara.runtime:ignoring-errors-reported
+                                        ("waking the editor after working on text in ~a"
+                                         (tuatara.buffer:buffer-name buffer))
+                                      (tuatara.runtime:host-wake (injected-parse-host job))))
+                                  ;; given up on meanwhile: nobody takes the trees in
+                                  (free-job-trees job)))))))
+                    :name "tuatara work on text in another language")
                 ;; no thread to be had: nothing started, said in the debug log
                 (error (failure)
                   (setf (injections-kept-job kept) nil)
@@ -1298,19 +1297,19 @@ text or stretch and change of the text."
 
 (defun layers-highlights (resolve layers rope start end depth)
   "The colours of each of LAYERS, (NAME RANGES), the text of ROPE in RANGES
-read as the language NAME, as LANGUAGE-HIGHLIGHTS gives them: a list of
-them, in the order of LAYERS. Those of one depth are parsed and their rules'
-matches found in one request, and the children of the nodes holding text in
-yet other languages in them asked for in one more. The colours of a text
-worked out before for the same octets (KEPT-LAYER) are given again, the text
-not parsed; those of a text are kept only when it, and every text in yet
-other languages in it, was parsed or is not to be (its grammar off), and its
-matches were all found. On the editor's thread (*LATER-INJECTED*), a text
-whose tree is not kept, at any depth, is parsed in the background, waited
-for a moment (START-LATER), and one whose matches are
-not all found in the time given coloured there, each left without its
-colours meanwhile, a part longer than a stretch piece by piece
-\(MAP-STRETCH-PIECES). As a second value, true when none of LAYERS is left so."
+read as the language NAME, as LANGUAGE-HIGHLIGHTS gives them: a list of them,
+in the order of LAYERS. Those of one depth are parsed and their rules' matches
+found in one request, and the children of the nodes holding text in yet other
+languages in them asked for in one more. The colours of a text worked out
+before for the same octets (KEPT-LAYER) are given again, the text not parsed;
+those of a text are kept only when it, and every text in yet other languages in
+it, was parsed or is not to be (its grammar off), and its matches were all
+found. On the editor's thread (*LATER-INJECTED*), a text whose tree is not
+kept, at any depth, is parsed in the background, waited for a moment
+\(START-LATER), and one whose matches are not all found in the time given
+coloured there, each left without its colours meanwhile, a part longer than a
+stretch piece by piece (MAP-STRETCH-PIECES). As a second value, true when none
+of LAYERS is left so."
   (let* ((helper (current-helper))
          (where (or *parsing-buffer* helper))
          (later (and *injected-trees* *later-injected*))
@@ -1731,7 +1730,7 @@ COLOURS), or NIL when there is none."
 (defmacro keep-lately (key make place &key (most '*colours-kept*) (store nil store-p))
   "The value kept under KEY, compared with EQUAL, in PLACE, a list of (KEY .
 VALUE); else the value the form MAKE gives, kept there first with the MOST - 1
-(*COLOURS-KEPT* when not given) kept latest before it, under STORE when given
+\(*COLOURS-KEPT* when not given) kept latest before it, under STORE when given
 \(a copy of a KEY made on the stack), else KEY. MAKE may change PLACE; what is
 kept is put in front of what PLACE holds when it is done."
   (let ((k (gensym "KEY")) (hit (gensym "HIT")) (value (gensym "VALUE")))

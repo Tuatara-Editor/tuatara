@@ -5,9 +5,9 @@
 ;;;; one but btrfs, XFS, bcachefs and ZFS), a new file renamed over the old
 ;;;; costs a copy of every octet: a 10 GB file written whole for one line. A
 ;;;; large file the buffer reads where it is (mapped) holds most of the new
-;;;; text already where it belongs, so with *EXT4-SAVE-IN-PLACE*, where the changes,
-;;;; with the journal below, come to less than two thirds of the file, it is
-;;;; saved in place:
+;;;; text already where it belongs, so with *EXT4-SAVE-IN-PLACE*, where the
+;;;; changes, with the journal below, come to less than two thirds of the file,
+;;;; it is saved in place:
 ;;;;
 ;;;;   1. The octets the save overwrites or cuts off, in whole pages, are
 ;;;;      copied into a file with no name beside the file, after a header
@@ -58,14 +58,13 @@ itself, where that is quicker than writing it whole.
 - nil: every save is written as a new file put in the old one's place
   (the standard).
 
-It applies on ext4 and the other file systems that cannot share blocks
-between files (all but btrfs, XFS, bcachefs and ZFS, where a new file costs
-no more than the change anyway), to a file of over 64 MB on a local drive
-whose edit keeps the length of the text or lies in about the last third of
-the file. A 10 GB file with one line changed is then
-saved in a few hundredths of a second, where writing it whole takes about a
-minute. An edit nearer the start moves all that follows it, so it is saved as
-a new file either way.
+It applies on ext4 and the other file systems that cannot share blocks between
+files (all but btrfs, XFS, bcachefs and ZFS, where a new file costs no more
+than the change anyway), to a file of over 64 MB on a local drive whose edit
+keeps the length of the text or lies in about the last third of the file.
+A 10 GB file with one line changed is then saved in a few hundredths of a
+second, where writing it whole takes about a minute. An edit nearer the start
+moves all that follows it, so it is saved as a new file either way.
 
 What such a save will overwrite is first copied into .NAME.tuatara-journal
 beside the file and put on the disk. The journal goes once the changes are
@@ -212,10 +211,6 @@ in order and apart."
               (setf (cdar ranges) (max end (cdar ranges)))
               (push (cons start end) ranges)))))
     (nreverse ranges)))
-
-(defun ranges-octets (ranges)
-  "The octets the stretches RANGES (START . END) cover."
-  (loop for (start . end) in ranges sum (- end start)))
 
 ;;; The journal
 
@@ -568,7 +563,8 @@ octets."
     (let* ((changes (rope-changes rope (in-place-test mappings existing)))
            (size (tuatara.text:rope-octet-length rope))
            (ranges (journal-ranges changes (stamp-size existing) size)))
-      (when (and (< (+ (ranges-octets changes) (ranges-octets ranges)) (* *in-place-most* (max 1 size)))
+      (when (and (< (+ (tuatara.text:ranges-octets changes) (tuatara.text:ranges-octets ranges))
+                    (* *in-place-most* (max 1 size)))
                  (< (+ 4096 (length (journal-header existing 0 0 size ranges 0 "ZZZZZZZZZZZZZ")))
                     +journal-header-most+))
         (list :changes changes :ranges ranges)))))
@@ -620,8 +616,8 @@ was before it is signalled."
   (let* ((directory (parent-path target))
          (changes (getf plan :changes)) (ranges (getf plan :ranges))
          (size (tuatara.text:rope-octet-length rope))
-         (journalled (ranges-octets ranges))
-         (changed (ranges-octets changes))
+         (journalled (tuatara.text:ranges-octets ranges))
+         (changed (tuatara.text:ranges-octets changes))
          (file (open-for-reading target t :accept '(:regular) :operation "save"))
          (journal nil) (data 0) (named nil) (writing nil) (out nil) (leases '()) (heartbeat nil)
          ;; the save's note in the state directory, kept while its journal may be beside the file

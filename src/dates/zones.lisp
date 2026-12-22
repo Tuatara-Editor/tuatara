@@ -23,7 +23,7 @@ day is followed by the local time of the change, seconds into the day."
   (standard-offset 0 :type integer :documentation "How many seconds a ZONE-RULE's standard
 time is ahead of UTC.")
   (daylight-name nil :documentation "The name of a ZONE-RULE's summer time
-(CEST, NZDT), or NIL when it has none.")
+\(CEST, NZDT), or NIL when it has none.")
   (daylight-offset nil :documentation "How many seconds a ZONE-RULE's summer
 time is ahead of UTC, or NIL when it has none.")
   (to-daylight nil :documentation "When a ZONE-RULE's summer time begins: (DAY
@@ -39,7 +39,7 @@ the universal times its offset changed at, in order, the offset in force
 after each, the offset before the first, and the yearly rule after the
 last (a ZONE-RULE, or NIL)."
   (name nil :documentation "A time zone's name as the zoneinfo names it
-(Pacific/Auckland), or NIL.")
+\(Pacific/Auckland), or NIL.")
   (changes #() :type simple-vector :documentation "The universal times a time zone's offset changed
 at, in order.")
   (offsets #() :type simple-vector :documentation "The offset of a time zone in force after each of its
@@ -108,11 +108,8 @@ after the last."
            (rule-offset rule time))
           (t
            ;; the last change at or before TIME
-           (let ((low 0) (high (1- count)))
-             (loop while (< low high)
-                   do (let ((middle (ceiling (+ low high) 2)))
-                        (if (<= (svref changes middle) time) (setf low middle) (setf high (1- middle)))))
-             (svref (time-zone-offsets zone) low))))))
+           (svref (time-zone-offsets zone)
+                  (1- (tuatara.runtime:bisect (i 0 count) (<= (svref changes i) time))))))))
 
 (defun zone-local-time (zone time)
   "The universal TIME as ZONE's clock shows it, counted as a universal time is."

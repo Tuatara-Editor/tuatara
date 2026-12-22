@@ -71,7 +71,7 @@ are passed over (STATE-LINE-FIELDS)."
       (destructuring-bind (key commit tag accepted &optional previous previous-tag signer &rest later) fields
         (declare (ignore later))
         (flet ((tag (text) (let ((tag (unescape-path text))) (and (plusp (length tag)) tag)))
-               (commit-p (text) (cl-ppcre:scan "^(?:[0-9a-f]{7,64}|-)$" text)))
+               (commit-p (text) (cl-ppcre:scan "\\A(?:[0-9a-f]{7,64}|-)\\z" text)))
           (let ((previous (and previous (plusp (length previous)) previous))
                 (signer (and signer (plusp (length signer)) signer)))
             (and (plusp (length key)) (commit-p commit) (or (null previous) (commit-p previous))
@@ -82,7 +82,8 @@ are passed over (STATE-LINE-FIELDS)."
 (define-state-list *fetched-packages* "packages" 'parse-package-line 'package-line '*packages-kept*
                    :header (format nil "# The packages fetched, the latest first: the package, its source and the~%~
                        # version asked for; the commit fetched; its tag; whether it was let load;~%~
-                       # the commit taken before it and its tag, kept to fall back on.~%")
+                       # the commit taken before it and its tag, kept to fall back on; and the~%~
+                       # fingerprint of the key that signed it, or unsigned.~%")
                    :path-of #'first :fields 7 :trust t :line-key (field-line-key 4 0))
 
 (defun fetched-package (key)
@@ -155,15 +156,17 @@ GPG key's 40 to 64 digits in capitals, and \"unsigned\" and the key:... form
 of a key your keyring lacks count too."
   (if stored
       (and (or (string= text "unsigned")
-               (cl-ppcre:scan "^(?:SHA256:[A-Za-z0-9+/=]+|[0-9A-F]{40,64}|key:(?:[0-9A-F]{40}|[0-9A-F]{64}))$" text))
+               (cl-ppcre:scan "\\A(?:SHA256:[A-Za-z0-9+/=]+|[0-9A-F]{40,64}|key:(?:[0-9A-F]{40}|[0-9A-F]{64}))\\z"
+                              text))
            t)
-      (and (cl-ppcre:scan "^(?:SHA256:[A-Za-z0-9+/]{43}=?|[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$" (remove #\Space text))
+      (and (cl-ppcre:scan "\\A(?:SHA256:[A-Za-z0-9+/]{43}=?|[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})\\z"
+                          (remove #\Space text))
            t)))
 
 (defun package-name-p (name)
   "True when NAME is a package's name: small letters, digits and -, not
 beginning with a -."
-  (and (stringp name) (cl-ppcre:scan "^[a-z0-9][a-z0-9-]*$" name) t))
+  (and (stringp name) (cl-ppcre:scan "\\A[a-z0-9][a-z0-9-]*\\z" name) t))
 
 (defun signer-fingerprint (text)
   "The key's fingerprint TEXT writes, as it is compared: spaces taken out, and
@@ -227,8 +230,10 @@ a repository the package is fetched from, not a directory of your disk."
   "Signal an error unless WHERE, a package's source, is an address or a directory
 named whole (/ or ~/ first). One named from the directory Tuatara starts in would
 be another directory at each start. One git is not given (GIT-ADDRESS-P: one that
-starts with -, would be read as an option, and others) is refused. A line of the lists of packages that starts with @ is of a kind
-a later release adds."
+starts with - would be read as an option, and others) is refused, as is one with
+a password in it, or a name but for ssh, whose name is the account (ssh://git@...).
+A line of the lists of packages that starts with @ is of a kind a later release
+adds."
   (unless (and (stringp where) (plusp (length where)))
     (refuse "A package's source is an address or a directory: ~s" where))
   (unless (git-address-p where)
@@ -237,8 +242,9 @@ a later release adds."
     (refuse "A package's source cannot start with @: ~s" where))
   (when (char= (char where 0) #\.)
     (refuse "A package's directory is named whole, from / or ~~/: ~s" where))
-  (when (cl-ppcre:scan "^[a-z][a-z0-9+.-]*://[^/@]*@" where)
-    (refuse "A package's address cannot hold a name or a password (@): ~s" where))
+  (cl-ppcre:register-groups-bind (scheme account) ("(?i)\\A([a-z][a-z0-9+.-]*)://([^/@]*)@" where)
+    (unless (and (member scheme '("ssh" "git+ssh" "ssh+git") :test #'string-equal) (not (find #\: account)))
+      (refuse "A package's address cannot hold a password, nor a name but for ssh (@): ~s" where)))
   (when (cl-ppcre:scan "(?i)^ftps?://" where)
     (refuse "A package is fetched over https://, ssh or from a directory of your disk, not over ftp: ~s" where)))
 
@@ -377,19 +383,24 @@ or, for :commands, :modes, :init and :config, by any number of them.")
 
 (defun load-package-options (options)
   "OPTIONS, what load-package was given after the name, as a property list of
-each keyword and the list of what followed it; an error naming one it does
-not take, or a second value after one that takes one: another load-package
-there is said to be inside this one, a parenthesis left open before it."
+each keyword and the list of what followed it, all of it for :commands, :modes,
+:init and :config given more than once. An error names one it does not take,
+and one that takes one value with none after it, with a second, or given
+twice: another load-package there is said to be inside this one, a
+parenthesis left open before it."
   (let ((parsed '()) (key nil) (items '()))
     (flet ((close-key ()
-             (when key
-               (when (and (rest items) (not (member key '(:commands :modes :init :config))))
+             (when (and key (not (member key '(:commands :modes :init :config))))
+               (unless items (refuse "load-package's ~(~s~) has no value after it" key))
+               (when (getf parsed key) (refuse "load-package's ~(~s~) is given twice" key))
+               (when (rest items)
                  (let ((extra (first (last items 2))))
                    (if (and (consp extra) (symbolp (first extra)) (string-equal (first extra) "LOAD-PACKAGE"))
                        (refuse "load-package ~s is inside this one, after ~(~s~): a parenthesis is left open before it"
                                (second extra) key)
-                       (refuse "load-package's ~(~s~) takes one value, not also ~s" key extra))))
-               (setf (getf parsed key) (reverse items)))))
+                       (refuse "load-package's ~(~s~) takes one value, not also ~s" key extra)))))
+             (when key
+               (setf (getf parsed key) (append (getf parsed key) (reverse items))))))
       (dolist (item options)
         (if (and (keywordp item)
                  (or (member item *load-package-keywords*) (null key) (not (member key '(:init :config)))))
@@ -407,7 +418,7 @@ there is said to be inside this one, a parenthesis left open before it."
 (defmacro tuatara-user:load-package (name &rest options)
   "Load the package NAME (a string: \"example\"), or set up a part of
 Tuatara, the settings and keys of it together. What follows the name, each
-keyword with its value, or for the last four with any number of them:
+keyword once with its value, or the last four with any number of them:
 
 :source  where it comes from: a source's name (package-source), a git
          repository's address or a directory of your disk. Without it, NAME is
@@ -461,8 +472,8 @@ refused, naming them, and what of it loaded is taken out
 later or nothing is."
   (let ((parsed (load-package-options options)))
     (flet ((one (key) (first (getf parsed key))))
-      `(declare-package ,name :left-out ,(cond ((getf parsed :disabled) `(and ,(one :disabled) :disabled))
-                                               ((getf parsed :if) `(and (not ,(one :if)) :if)))
+      `(declare-package ,name :left-out (or ,@(when (getf parsed :disabled) `((and ,(one :disabled) :disabled)))
+                                            ,@(when (getf parsed :if) `((and (not ,(one :if)) :if))))
                         :source ,(one :source) :version ,(one :version) :file ,(one :file)
                         :directory ,(one :directory) :signers ,(one :signers) :plain ,(one :plain)
                         :defer ,(one :defer) :after ,(one :after)
@@ -747,11 +758,11 @@ once. Returns the file loaded, or NIL when it is loaded later or nothing is."
            (note-package-source-terms (package-where source) signers)
            (setf *package-plain-allowed* (alist-without name *package-plain-allowed*))
            (when plain (push (cons name (package-where source)) *package-plain-allowed*))
-           (when (and version (not (and (stringp version) (cl-ppcre:scan "^[^\\s~^:?*\\[\\\\]+$" version))))
+           (when (and version (not (and (stringp version) (cl-ppcre:scan "\\A[^\\s~^:?*\\[\\\\]+\\z" version))))
              (refuse "A package's :version is a tag, a branch or a commit: ~s" version))
-           (when (and file (not (and (stringp file) (cl-ppcre:scan "^[A-Za-z0-9._-]+\\.lisp$" file))))
+           (when (and file (not (and (stringp file) (cl-ppcre:scan "\\A[A-Za-z0-9._-]+\\.lisp\\z" file))))
              (refuse "A package's :file is a .lisp file of its directory: ~s" file))
-           (when (and directory (not (and (stringp directory) (cl-ppcre:scan "^[A-Za-z0-9_][A-Za-z0-9._-]*$"
+           (when (and directory (not (and (stringp directory) (cl-ppcre:scan "\\A[A-Za-z0-9_][A-Za-z0-9._-]*\\z"
                                                                              directory))))
              (refuse "A package's :directory is the name of a directory in its repository or source directory: ~s"
                      directory))

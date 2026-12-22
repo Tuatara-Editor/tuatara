@@ -135,6 +135,7 @@ Ith on."))
   (starts (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0)
           :documentation "The screen column where each column begins, worked out from the widths.")
   (stamp 0 :type fixnum :documentation "How many times a width has grown.")
+  (starts-stamp -1 :type fixnum :documentation "STAMP as STARTS was worked out.")
   (parts (make-array 256 :element-type 'fixnum :adjustable t :fill-pointer 0)
          :documentation "The pieces of the fields last read, +CSV-COLUMN-PART-SIZE+ fixnums each.")
   (header-version nil :documentation "The text version whose header was last measured, or NIL.")
@@ -268,16 +269,20 @@ grows, O(1) after."
         (setf (svref blanks pad) (make-array size :element-type 'character :displaced-to run)))))
 
 (defun csv-column-starts (state)
-  "STATE's starts, where each column begins on the screen, worked out again
-from its widths: the first at 0, each next one +CSV-COLUMN-GAP+ past the end
-of the one before."
+  "STATE's starts, where each column begins on the screen: the first at 0,
+each next one +CSV-COLUMN-GAP+ past the end of the one before. They are worked
+out again from its widths only when one has changed or a column was added.
+Complexity: O(the columns) then, else O(1)."
   (let ((widths (csv-column-state-widths state))
-        (starts (csv-column-state-starts state)))
-    (setf (fill-pointer starts) 0)
-    (loop with column of-type fixnum = 0
-          for width across widths
-          do (vector-push-extend column starts)
-             (incf column (+ width +csv-column-gap+)))
+        (starts (csv-column-state-starts state))
+        (stamp (csv-column-state-stamp state)))
+    (unless (and (= stamp (csv-column-state-starts-stamp state)) (= (fill-pointer starts) (fill-pointer widths)))
+      (setf (fill-pointer starts) 0
+            (csv-column-state-starts-stamp state) stamp)
+      (loop with column of-type fixnum = 0
+            for width across widths
+            do (vector-push-extend column starts)
+               (incf column (+ width +csv-column-gap+))))
     starts))
 
 (defun csv-column-entries (state buffer limit)

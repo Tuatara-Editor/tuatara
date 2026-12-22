@@ -291,3 +291,17 @@ the selection, and the last row of the screen."
                                                         keymap (tuatara.frontend:parse-key-sequence keys))))))
       (is equal "calendar-beginning-of-week" (bound "C-c a"))
       (is equal "calendar-jump-back" (bound "C-c l")))))
+
+(defvar *test-meta-minus* nil "The count TEST-META-MINUS was given.")
+
+(tuatara.command:define-command test-meta-minus ()
+  "Keep the count given, for the tests."
+  (setf *test-meta-minus* (tuatara.command:prefix-argument)))
+
+(define-test (prefix-keys meta-minus-after-a-count-runs-its-command)
+  ;; a minus with Meta is a key of its own after C-u, as a digit with Meta is
+  (setf *test-meta-minus* nil)
+  (run-keys (list (lambda () (tuatara-user:bind-key "M--" 'test-meta-minus))
+                  "C-u M--"
+                  (lambda () (tuatara-user:unbind-key "M--"))))
+  (is eql 4 *test-meta-minus*))

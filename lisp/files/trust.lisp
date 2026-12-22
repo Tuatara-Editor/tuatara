@@ -13,14 +13,13 @@
 ;;;; macro), git runs the programs a repository names for itself (hooks,
 ;;;; filters), and a build (M-x compile) runs its own code. That happens by
 ;;;; itself for a project that is trusted (UNTRUSTED-PATH-P), and for an
-;;;; untrusted one you trusted when asked, kept between sessions. One
-;;;; question, the same words whatever asks, says all a yes allows, and
-;;;; offers a third answer,
-;;;; look only: git reads the project, nothing of it runs, and it is not
+;;;; untrusted one you trusted when asked, kept between sessions. One question,
+;;;; the same words whatever asks, says all a yes allows, and offers a third
+;;;; answer, look only: git reads the project, nothing of it runs, and it is not
 ;;;; asked again. A project that is, or holds, an evidence directory is looked
-;;;; at only, never asked of. A project is known by where it really is,
-;;;; every link followed, so that a link from a trusted directory to another
-;;;; lends it no trust.
+;;;; at only, never asked of. A project is known by where it really is, every
+;;;; link followed, so that a link from a trusted directory to another lends it
+;;;; no trust.
 
 (in-package #:tuatara.defaults)
 
@@ -181,10 +180,10 @@ marks changes no time of a file."
                        (or (tuatara.io:path-within-p (tuatara.io:slash-ended place) entry)
                            (and real (tuatara.io:path-within-p (tuatara.io:slash-ended real) entry))))
                      kept))))
-      (if (and kept (kept-p (if (string= path "") "/" path)))
+      (if (and kept (kept-p (tuatara.io:without-end-slash path)))
           (values path :kept)
           (loop for place = path then (string-right-trim "/" (tuatara.io:parent-path place))
-                for named = (if (string= place "") "/" place)
+                for named = (tuatara.io:without-end-slash place)
                 when (ignoring-errors-reported ("reading the marks of ~a" named)
                        (tuatara.io:path-xattr-p named *origin-mark* :follow t))
                   return (values named :marked)
@@ -201,10 +200,11 @@ copied, piece by piece, into a directory of your own. DIRECTORY itself when it
 holds more than *ORIGIN-MARKED-ENTRIES-LOOKED-AT* entries: a flat directory
 that large is not looked through on the editor's thread, and is not trusted.
 Complexity: O(the entries asked, at most that many)."
-  (let ((entries (ignoring-errors-reported ("listing ~a" directory) (tuatara.io:directory-entries directory))))
-    (if (> (length entries) *origin-marked-entries-looked-at*)
+  ;; the names alone, one more than are looked at telling that there are more
+  (let ((names (tuatara.io:directory-names directory :limit (1+ *origin-marked-entries-looked-at*))))
+    (if (> (length names) *origin-marked-entries-looked-at*)
         directory
-        (loop for (name) in entries
+        (loop for name in (sort names #'string<)
               for path = (tuatara.io:path-join directory name)
               when (ignoring-errors-reported ("reading the marks of ~a" path)
                      (tuatara.io:path-xattr-p path *origin-mark*))
@@ -229,8 +229,9 @@ machine's), so that it, all it holds and every copy of it Tuatara makes stay
 untrusted (UNTRUSTED-PATH-P) wherever they are moved. PATH is remembered in
 *FROM-OUTSIDE* in place of the mark, every one kept, where the file system
 keeps no extended attributes, where PATH is a link, and where PATH is evidence
-or may be another name of it (EVIDENCE-VISIT-REASON, EVIDENCE-INODE-P), or
-EVIDENCE is true (PATH is the evidence file ORIGIN itself, moved): evidence is
+\(EVIDENCE-VISIT-REASON) or EVIDENCE is true (PATH is the evidence file ORIGIN
+itself, moved). While evidence directories are set that is so for every file
+with more than one name too, whatever is known of its other names: evidence is
 never written on, its times left as they are. Nothing is done for PATH on
 another machine or not there."
   (unless (or (remote-name-p path) (null (tuatara.io:path-kind path :follow nil)))
@@ -238,7 +239,7 @@ another machine or not there."
            (stamp (tuatara.io:path-stamp path :follow nil)))
       (unless (and (not evidence)
                    (not (evidence-visit-reason path))
-                   (not (and stamp (evidence-inode-p stamp)))
+                   (not (and stamp (several-names-p stamp) (evidence-rules)))
                    (ignoring-errors-reported ("marking ~a as come from outside" path)
                      (tuatara.io:set-path-xattr path *origin-mark*
                                                 (if (remote-name-p origin) origin (path-uri origin)))))
@@ -257,23 +258,47 @@ leaves that directory as it was."
             (tuatara.io:real-path-so-far path)))
       path))
 
+(defun call-keeping-untrusted (from to function)
+  "Call FUNCTION, which makes TO from FROM, as KEEPING-UNTRUSTED runs its body."
+  (let* ((origin (and (source-untrusted-p from) from))
+         (here (and origin (not (remote-name-p origin))))
+         (evidence (and here (evidence-visit-reason origin) (tuatara.io:path-stamp origin :follow nil)))
+         (before (and origin (not (remote-name-p to)) (tuatara.io:path-stamp to :follow nil :failure nil)))
+         (done nil))
+    (unwind-protect (multiple-value-prog1 (funcall function) (setf done t))
+      (when origin
+        (let ((after (and (not (remote-name-p to)) (tuatara.io:path-stamp to :follow nil :failure nil))))
+          ;; what was at TO before and is still there was not made from FROM
+          (when (or done (null before) (null after) (not (tuatara.io:same-stamped-file-p before after)))
+            (mark-from-outside to origin
+                               :evidence (and evidence after (tuatara.io:same-stamped-file-p evidence after)))))))))
+
 (defmacro keeping-untrusted ((from to) &body body)
   "Run BODY, which makes TO, a file or directory, from FROM, by a copy, a move
 or another way; when FROM was untrusted before it ran (SOURCE-UNTRUSTED-P), TO
-is marked as come from outside (MARK-FROM-OUTSIDE) once BODY is over, whether
-it ended or failed, when TO is there. When FROM was evidence and TO is the
-same file (a hard link, a move within one drive), nothing is written on it:
-it is remembered instead. BODY's values."
-  (let ((origin (gensym "ORIGIN")) (made (gensym "MADE")) (evidence (gensym "EVIDENCE")))
-    `(let* ((,origin (and (source-untrusted-p ,from) ,from))
-            (,made ,to)
-            (,evidence (and ,origin (not (remote-name-p ,origin)) (evidence-visit-reason ,origin)
-                            (tuatara.io:path-stamp ,origin :follow nil))))
-       (unwind-protect (progn ,@body)
-         (when ,origin
-           (mark-from-outside ,made ,origin
-                              :evidence (and ,evidence (tuatara.io:same-stamped-file-p
-                                                        ,evidence (tuatara.io:path-stamp ,made :follow nil)))))))))
+is marked as come from outside (MARK-FROM-OUTSIDE) once BODY is over, whether it
+ended or failed, when TO is there; when it failed, only when what is at TO is
+not what was there before. When FROM was evidence and TO is the same file (a
+hard link, a move within one drive), nothing is written on it: it is remembered
+instead. BODY's values."
+  `(call-keeping-untrusted ,from ,to (lambda () ,@body)))
+
+(defun from-outside-renamed (pairs)
+  "Keep what is remembered as come from outside (*FROM-OUTSIDE*) untrusted where
+PAIRS, each (FROM . TO) of native names, renamed it or a directory it is in. The
+place it had stays remembered too."
+  (let ((kept (state-list-entries *from-outside*)))
+    (when kept
+      (let* ((moved (moved-path-function (loop for (from . to) in pairs
+                                               unless (remote-name-p to)
+                                                 collect (cons (place-kept-from-outside (string-right-trim "/" from))
+                                                               (place-kept-from-outside (string-right-trim "/" to))))))
+             (now (remove nil (mapcar moved kept))))
+        (when now
+          (state-list-put *from-outside* now)
+          (sb-ext:atomic-incf (car *marks-made*)))))))
+
+(pushnew 'from-outside-renamed *files-renamed-functions*)
 
 (defparameter *in-evidence-words* "it is in the evidence directory "
   "How the reason a file in an evidence directory opens safely begins
@@ -404,17 +429,19 @@ ending in /; NIL when it is not there."
                 (tuatara.io:real-path (tuatara.io:native (tuatara.io:expand-path path))))))
     (and real (tuatara.io:slash-ended real))))
 
-(defun project-trusted-p (root)
+(defun project-trusted-p (root &key anew)
   "True when the project at ROOT may run its own programs. That holds when it,
 where it really is, is trusted (UNTRUSTED-PATH-P: in no evidence directory and
-none of *UNTRUSTED-DIRECTORIES*, and neither it nor a directory holding it
-nor a thing at its top marked as come from outside), or was trusted when asked (kept by where it
-really was then). It never holds for one that is, is in or holds an evidence directory
-\(DIRECTORY-HOLDS-EVIDENCE-P), whose programs could write there, nor for one
-within a directory answered look only (PROJECT-LOOK-ONLY-P). The answer that runs
-less wins. While the project is still being looked through for evidence
-directories it is not trusted, with :PENDING as a second value: the answer
-is to be asked again."
+none of *UNTRUSTED-DIRECTORIES*, and neither it nor a directory holding it nor a
+thing at its top marked as come from outside), or was trusted when asked (kept
+by where it really was then). It never holds for one that is, is in or holds an
+evidence directory (DIRECTORY-HOLDS-EVIDENCE-P), whose programs could write
+there, nor for one within a directory answered look only (PROJECT-LOOK-ONLY-P).
+The answer that runs less wins. With ANEW, as when one of its programs is about
+to start, whether it holds an evidence directory is asked as the tree stands now
+\(DIRECTORY-HOLDS-EVIDENCE-P). While the project is still being looked through
+for evidence directories it is not trusted, with :PENDING as a second value: the
+answer is to be asked again."
   (let ((real (real-directory root)))
     (and real
          (or (member real (state-list-entries *trusted*) :test #'equal)
@@ -422,7 +449,7 @@ is to be asked again."
          (not (real-directory-look-only-p real))
          ;; asked only of a project trusted, and told from the setting, not by reading the project
          (not (evidence-path-p real))
-         (multiple-value-bind (holds looking) (directory-holds-evidence-p real)
+         (multiple-value-bind (holds looking) (directory-holds-evidence-p real :anew anew)
            (if looking (values nil :pending) (not holds))))))
 
 (defun trusted-project-key (file)
@@ -486,15 +513,16 @@ answered look only."
              (state-list-entries *look-only*))
        t))
 
-(defun project-evidence-words (root)
+(defun project-evidence-words (root &key anew)
   "Why the project at ROOT can never be trusted, a phrase, or NIL: it is in
 an evidence directory (EVIDENCE-PATH-P), or is or holds one
-\(DIRECTORY-HOLDS-EVIDENCE-P), whose programs could write there. :PENDING as
-a second value while it is still being looked through for one."
+\(DIRECTORY-HOLDS-EVIDENCE-P, asked as the tree stands now with ANEW), whose
+programs could write there. :PENDING as a second value while it is still being
+looked through for one."
   (multiple-value-bind (in entry) (evidence-path-p root)
     (if in
         (evidence-words in entry)
-        (multiple-value-bind (words looking) (directory-holds-evidence-p root)
+        (multiple-value-bind (words looking) (directory-holds-evidence-p root :anew anew)
           (values words (and looking :pending))))))
 
 (defun project-look-only-reason (root)
@@ -530,7 +558,7 @@ directories (UNTRUSTED-PATH-P) stays trusted."
     (state-list-drop *look-only* (list real))
     (run-hook *trust-changed-functions* root)))
 
-(defun ask-project-trust (root &key again)
+(defun ask-project-trust (root &key again anew)
   "Whether the project at ROOT may run its own programs: :TRUSTED,
 :LOOK-ONLY, or NIL when not, and as a second value why it can never be
 trusted when it is evidence (PROJECT-EVIDENCE-WORDS). It is either trusted
@@ -543,9 +571,10 @@ it to be asked again, and with AGAIN forgets what was answered
 whatever asks it, and only a key pressed once it is shown answers it. A
 project that is, is in or holds an evidence directory, or is within a
 directory answered look only, is looked at only, never asked of (asked again
-with AGAIN, it stays so)."
+with AGAIN, it stays so). With ANEW, whether it holds an evidence directory is
+asked as the tree stands now."
   (let ((real (real-directory root))
-        (evidence (project-evidence-words root)))
+        (evidence (project-evidence-words root :anew anew)))
     (cond (evidence (values :look-only evidence))
           ((and (not again) (project-trusted-p root)) :trusted)
           ((and (not again) (project-look-only-p root)) :look-only)
@@ -563,10 +592,11 @@ with AGAIN, it stays so)."
                   nil))))))
 
 (defun trusted-when-asked-p (root)
-  "True when the project at ROOT may run its own programs: trusted already,
-or asked now and trusted (ASK-PROJECT-TRUST); why not is said when it is
+  "True when the project at ROOT may run its own programs, about to start one:
+trusted already, or asked now and trusted (ASK-PROJECT-TRUST), its tree asked
+as it stands now for evidence directories; why not is said when it is
 evidence."
-  (multiple-value-bind (answer evidence) (ask-project-trust root)
+  (multiple-value-bind (answer evidence) (ask-project-trust root :anew t)
     (when evidence
       (message "~a is not trusted: ~a" (abbreviated-path root) evidence))
     (eq answer :trusted)))

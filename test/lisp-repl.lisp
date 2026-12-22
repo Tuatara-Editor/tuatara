@@ -203,3 +203,13 @@ M-p and M-n bring back inputs; C-c C-b chooses the working buffer; Modal editing
     (in-lisp-repl (format nil "~{~a RET ~}" (loop for i from 1 to 5 collect (key-string (format nil "(+ ~d 0)" i)))))
     (is equal '("(+ 5 0)" "(+ 4 0)" "(+ 3 0)")
         (tuatara.buffer:buffer-local (tuatara.buffer:find-buffer "*Lisp REPL*") 'tuatara.defaults::lisp-repl-history))))
+
+(define-test (lisp-repl tokens-past-nested-comments)
+  ;; the names of Lisp text, none from a comment, nested ones and one with a number in its mark passed over whole
+  (flet ((names (text)
+           (let ((names '()))
+             (tuatara.defaults::map-lisp-tokens (lambda (start end) (push (subseq text start end) names)) text)
+             (nreverse names))))
+    (is equal '("a" "b") (names "a #| x #| y |# z |# b"))
+    (is equal '("a" "b") (names "a #1| x |# b"))
+    (is equal '("a") (names "a #| never ended"))))

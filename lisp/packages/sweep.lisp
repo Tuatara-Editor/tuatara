@@ -66,10 +66,10 @@ within DIRECTORY, deleted. Who signed their source is not forgotten."
                              (:constructor make-package-sweep (phase directories &optional packages)) (:copier nil))
   "Package sources no longer named, or the directories of PACKAGES, the names of
 packages deleted (\\[package-delete]), being looked for (PHASE :look), or one of
-them being deleted (:delete). DIRECTORIES holds entries, each (DIRECTORY WORDS OCTETS
-NAME), NAME the package's for PACKAGES, what was found, or the one being deleted
-followed by those still to go. FREED is the octets freed so far, and DELETED is
-how many directories."
+them being deleted (:delete). DIRECTORIES holds entries, each (DIRECTORY WORDS
+OCTETS NAME), NAME the package's for PACKAGES, what was found, or the one being
+deleted followed by those still to go. FREED is the octets freed so far, DELETED
+how many directories, and KEPT the names of those of PACKAGES left as they are."
   (phase nil
          :documentation "The step PACKAGE-SWEEP is at, :LOOK while it looks for package sources and :DELETE while it
 deletes one.")
@@ -80,7 +80,10 @@ the one being deleted followed by those still to go.")
             :documentation "The names of the deleted packages whose directories PACKAGE-SWEEP looks for, or NIL for
 sources no longer named.")
   (freed 0 :documentation "How many octets PACKAGE-SWEEP has freed so far.")
-  (deleted 0 :documentation "How many directories PACKAGE-SWEEP has deleted."))
+  (deleted 0 :documentation "How many directories PACKAGE-SWEEP has deleted.")
+  (kept '()
+        :documentation "The names of the packages PACKAGE-SWEEP was to delete and left, loaded again or being
+fetched by then."))
 
 (tuatara.runtime:define-job-words package-sweep
     :doing (if (package-sweep-packages job) "Deleting packages" "Removing package sources no longer named")
@@ -186,25 +189,36 @@ removed still, not loaded, and nothing of it is being fetched or loaded
         (and (package-removed-p name) (not (package-loaded-p name)) (not (package-busy-p name)))
         (still-unused-p directory))))
 
-(defun sweep-next (directories freed deleted &optional packages)
+(defun packages-deleted-words (packages freed kept)
+  "What deleting PACKAGES did, as words: those deleted, the octets FREED, and
+KEPT, the names of those left as they are, loaded again or being fetched by
+the time their turn came."
+  (let ((deleted (remove-if (lambda (name) (member name kept :test #'string=)) packages)))
+    (format nil "~@[~{~a~^, ~} deleted, ~]~:[~2*~;~a freed; removed, so not loaded at the next start ~
+                 (\\[package-load] loads ~:[it~;them~])~]~:[~;; ~]~@[~{~a~^, ~} kept: loaded again or being ~
+                 fetched meanwhile~]"
+            deleted deleted (tuatara.text:octets-words freed) (rest deleted) (and deleted kept) kept)))
+
+(defun sweep-next (directories freed deleted &optional packages kept)
   "Delete the first of DIRECTORIES (each (DIRECTORY WORDS OCTETS NAME)) still to be
 deleted (STILL-TO-DELETE-P), decided now on the editor's thread, in the
 background, then the rest the same way; once none is left, say how many were
 deleted and the octets FREED. DELETED counts those deleted so far; PACKAGES
-names the packages deleted (\\[package-delete]), NIL for sources no longer
-named, the preview beside the package manager then showing its entry anew."
-  (let ((rest (member-if #'still-to-delete-p directories)))
+names the packages deleted (\\[package-delete]), KEPT those of them passed over
+so far, NIL for sources no longer named, the preview beside the package manager
+then showing its entry anew."
+  (let* ((rest (member-if #'still-to-delete-p directories))
+         (kept (append kept (remove nil (mapcar #'fourth (ldiff directories rest))))))
     (if (null rest)
         (if packages
             (progn
               (entry-preview-again t)
-              (message "~{~a~^, ~} deleted, ~a freed; removed, so not loaded at the next start (\\[package-load] ~
-                        loads ~:[it~;them~])"
-                       packages (tuatara.text:octets-words freed) (rest packages)))
+              (message "~a" (substitute-command-keys (packages-deleted-words packages freed kept))))
             (message "Package sources no longer named deleted: ~d, ~a freed" deleted (tuatara.text:octets-words freed)))
         (let ((job (make-package-sweep :delete rest packages)))
           (setf (package-sweep-freed job) freed
-                (package-sweep-deleted job) deleted)
+                (package-sweep-deleted job) deleted
+                (package-sweep-kept job) kept)
           (start-sweep-job job (lambda (job) (delete-unused-directory job (first (package-sweep-directories job)))))
           ;; once it has started: a sweep that could not start keeps no load waiting
           (setf *sweeping-directory* (tuatara.io:native (first (first rest))))))))
@@ -222,7 +236,8 @@ directory or the directory packages are compiled into, as looked at again now."
                (or (tuatara.io:really-within-p directory (tuatara.io:native (packages-directory)))
                    (tuatara.io:really-within-p directory (packages-compiled-directory))))
       (let ((compiled (compiled-directory-of directory)))
-        (when (and (tuatara.io:path-within-p directory (tuatara.io:native (packages-directory))) (native-path-exists-p compiled))
+        (when (and (tuatara.io:path-within-p directory (tuatara.io:native (packages-directory)))
+                   (native-path-exists-p compiled))
           (delete-package-directory compiled)))
       (delete-package-directory directory)
       (forget-packages-within directory)
@@ -242,7 +257,7 @@ directory or the directory packages are compiled into, as looked at again now."
           (:done (if (eq (package-sweep-phase job) :delete)
                      (sweep-next (rest (package-sweep-directories job)) (package-sweep-freed job)
                                  (package-sweep-deleted job)
-                                 (package-sweep-packages job))
+                                 (package-sweep-packages job) (package-sweep-kept job))
                      (if (package-sweep-packages job)
                          (packages-delete-ask (package-sweep-packages job) (package-sweep-directories job))
                          (packages-sweep-ask (package-sweep-directories job)))))

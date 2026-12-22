@@ -68,7 +68,7 @@ comes as the repeat KIND of REPEAT-KINDS does.")
   "The unit of the custom repeat of ARGUMENTS, day, week, month or year, as
 its every= says it (every=2 weeks), or week."
   (let ((every (repeat-argument arguments "every")))
-    (or (and every (cl-ppcre:register-groups-bind (unit) ("^\\d{1,3} (day|week|month|year)s?$" every) unit))
+    (or (and every (cl-ppcre:register-groups-bind (unit) ("^\\d+ (day|week|month|year)s?$" every) unit))
         "week")))
 
 (defun repeat-custom-p (arguments)
@@ -86,7 +86,7 @@ none; a custom one goes as its unit's (*REPEAT-UNITS*)."
   "Every how many days, weeks, months or years the repeat of ARGUMENTS comes,
 1 when not given; a custom one's every= says its unit after it (2 weeks)."
   (let ((every (repeat-argument arguments "every")))
-    (or (and every (cl-ppcre:scan "^\\d{1,3}( (day|week|month|year)s?)?$" every)
+    (or (and every (cl-ppcre:scan "^\\d+( (day|week|month|year)s?)?$" every)
              (max 1 (parse-integer every :junk-allowed t)))
         1)))
 
@@ -101,7 +101,7 @@ order, 0 for Sunday; NIL for none."
 0 for Sunday: those switched on, else START's."
   (or (repeat-weekdays-on arguments) (list (weekday start))))
 
-(defun repeat-months (start every)
+(defun org-rule-months (start every)
   "The months a repeat from the day number START every EVERY months comes in,
 as a rule takes them: T for every month, a list, or NIL when EVERY does not
 divide twelve."
@@ -154,13 +154,13 @@ or NIL when it cannot be written; and the words saying why not."
                      ((= every 1) (rule :weekdays days))
                      (t (rule :any (mapcar #'cyclic days)))))))
           ((string= kind "monthly-day")
-           (let ((months (repeat-months start every)))
+           (let ((months (org-rule-months start every)))
              (cond ((null end) (repeater every #\m))
                    (months (rule :date t months (nth-value 2 (day-date start))))
                    (t (values nil (format nil "Every ~d months cannot be given an end: only every 1, 2, 3, 4, 6 or ~
                                                     12 months can" every))))))
           ((member kind '("monthly-nth" "monthly-last") :test #'string=)
-           (let ((months (repeat-months start every)))
+           (let ((months (org-rule-months start every)))
              (if months
                  (rule :float months (weekday start) (if (string= kind "monthly-last") -1 (repeat-nth start)) nil)
                  (values nil (format nil "Every ~d months on a weekday cannot be written: only every 1, 2, 3, 4, 6 ~
@@ -172,12 +172,12 @@ or NIL when it cannot be written; and the words saying why not."
                    ((= every 1) (rule :anniversary m d nil))
                    (t (rule :date (loop for y from year to (day-date end) by every collect y) m d))))))))))
 
-(defun repeat-open-end (start)
+(defun org-rule-open-end (start)
   "The last day a date by rule of no end of its own that begins on the day
 number START is written to take: 1 January a hundred years on."
   (day-number (+ 100 (day-date start)) 1 1))
 
-(defun repeat-rule-text (form time &optional from to)
+(defun org-rule-timestamp (form time &optional from to)
   "The timestamp by rule of FORM, an ORG-RULE or the text of its form
 \(diary-float t 1 1), TIME after it (10:00, or NIL), taken from the day number
 FROM to the day TO when they are given: <%%(and (diary-block 11 2 2026 12 21
@@ -198,10 +198,11 @@ ORG-RULE-FROM-DATA knows."
                 (org-rule-end-hour rule) end-hour (org-rule-end-minute rule) end-minute))
         (org-rule-text rule)))))
 
-(defun repeat-days (value from count)
+(defun repeat-days (value from count &optional to)
   "The first COUNT days, at or after the day number FROM, that VALUE (an
 ORG-TS, an ORG-RULE or the text of a timestamp by rule) comes on, as day
-numbers."
+numbers. A rule's are looked for *ORG-RULE-REACH* days past the one before, or
+with TO, a day number, as far as that day."
   (if (org-ts-p value)
       (let ((day (org-ts-day-number value)))
         (if (org-repeating-ts-p value)
@@ -212,7 +213,10 @@ numbers."
             (and (>= day from) (list day))))
       (let ((rule (if (stringp value) (org-read-rule value) value)))
         (loop with day = from repeat count
-              for next = (and rule (org-rule-next rule day))
+              for next = (and rule
+                              (loop for at = day then (+ at *org-rule-reach* 1)
+                                    thereis (org-rule-next rule at)
+                                    until (or (null to) (> (+ at *org-rule-reach*) to))))
               while next collect next do (setf day (1+ next))))))
 
 (defun repeat-ends (arguments)
@@ -243,18 +247,22 @@ when it is a rule, so that it comes no sooner."
                        ((org-ts-p form) form)
                        ;; a rule of no start of its own begins no sooner than the menu's
                        ((or end (and (> start (org-today)) (not (eq (org-rule-kind form) :any))))
-                        (repeat-rule-text form time start (or end (repeat-open-end start))))
-                       (t (repeat-rule-text form time))))))
+                        (org-rule-timestamp form time start (or end (org-rule-open-end start))))
+                       (t (org-rule-timestamp form time))))))
         (cond ((and end-day (< end-day start))
                (values nil "It ends before it starts"))
               (count
-               ;; after so many times: the last of them is its end
-               (let* ((open (written nil))
-                      (days (and open (repeat-days open start count))))
-                 (cond ((null open) (written nil))
-                       ((< (length days) count) (values nil (format nil "It does not come ~d times" count)))
-                       ((string= (repeat-kind arguments) "none") open)
-                       (t (written (car (last days)))))))
+               ;; after so many times: the last of them is its end. They are counted on the rule that is
+               ;; written: one for the 31st passes over a month without it, which a repeater does not
+               (let ((open-end (org-rule-open-end start)))
+                 (multiple-value-bind (open why) (written open-end)
+                   (let ((days (and open (repeat-days open start count open-end))))
+                     (cond ((null open) (values nil why))
+                           ((< (length days) count)
+                            (values nil (format nil "It does not come ~d times~:[ in a hundred years~;~]" count
+                                                (org-ts-p open))))
+                           ((org-ts-p open) open)
+                           (t (written (car (last days)))))))))
               ((and end-day (not (string= (repeat-kind arguments) "none"))) (written end-day))
               (t (written nil)))))))
 
@@ -356,7 +364,7 @@ INITIAL offered; for a custom repeat, the unit after it (2 weeks), asked
 next."
   (let* ((number (and initial (cl-ppcre:scan-to-strings "^\\d+" initial)))
          (typed (read-string prompt :initial (or number "2") :select-initial t :trim t)))
-    (cond ((not (cl-ppcre:scan "^\\d{1,3}$" typed)) "")
+    (cond ((not (cl-ppcre:scan "^\\d+$" typed)) "")
           ((repeat-custom-p (menu-arguments))
            (let ((unit (completing-read (format nil "Every ~a " typed) (mapcar #'first *repeat-units*)
                                         :require-match t :keep-order t)))
@@ -441,23 +449,16 @@ day, so that the prompt opens the repeat menu from them.")
 leave it for the menu of a repeat (REPEAT-MENU), started from what was
 typed, or the calendar's day; at the time question, from its day and the
 time typed."
-  (let ((day *org-date-time-day*))
-    (cond ((null *org-date-repeat-asked*)
-           (message "Only at the date question of a schedule, deadline or timestamp"))
-          (day
-           (setf (first *org-date-repeat-asked*) t
-                 (second *org-date-repeat-asked*)
-                 (format nil "~a ~a" (format-day "%F" day) (editor-minibuffer-text *editor*))
-                 (third *org-date-repeat-asked*) day
-                 *org-date-left* t)
-           (finish-minibuffer))
-          (t
-           (setf (first *org-date-repeat-asked*) t
-                 (second *org-date-repeat-asked*) (editor-minibuffer-text *editor*)
-                 (third *org-date-repeat-asked*) (and (org-date-calendar-live)
-                                                      (calendar-date-at *org-date-calendar*))
-                 *org-date-left* t)
-           (finish-minibuffer)))))
+  (if (null *org-date-repeat-asked*)
+      (message "Only at the date question of a schedule, deadline or timestamp")
+      (let ((day *org-date-time-day*)
+            (typed (editor-minibuffer-text *editor*)))
+        (setf (first *org-date-repeat-asked*) t
+              (second *org-date-repeat-asked*) (if day (format nil "~a ~a" (format-day "%F" day) typed) typed)
+              (third *org-date-repeat-asked*) (or day (and (org-date-calendar-live)
+                                                           (calendar-date-at *org-date-calendar*)))
+              *org-date-left* t)
+        (finish-minibuffer))))
 
 (sb-ext:defglobal **org-repeat-date-prompt-keymap**
     (let ((keymap (make-keymap :name "org-repeat-date-prompt" :parent **org-date-prompt-keymap**)))

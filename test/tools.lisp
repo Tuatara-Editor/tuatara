@@ -247,13 +247,64 @@ or is not installed here; what it says as a second value."
 
 (define-test (tools appimage-runtime-pinned)
   ;; the runtime put at the front of every AppImage: a fixed release for the machine's processor, checked by its
-  ;; SHA-256, one for each processor a release is built on
-  (let ((text (uiop:read-file-string (tools-script "appimage.sh"))))
-    (true (cl-ppcre:scan "(?m)^runtime_url=\"https://github\\.com/AppImage/type2-runtime/releases/download/[0-9]{8}/runtime-\\$processor\"$" text))
-    (is = 2 (length (cl-ppcre:all-matches-as-strings "(?m)^ +runtime_sha256=[0-9a-f]{64} ;;$" text)))
-    (true (search "runtime=\"$tools_dir/runtime-$processor\"" text))
-    (true (search "fetch \"$runtime_url\" \"$runtime\" \"$runtime_sha256\"" text))
-    (true (search "--runtime-file \"$runtime\"" text))))
+  ;; SHA-256, one for each processor a release is built on, and the source archive of it and of each library linked
+  ;; into it pinned the same way
+  (let ((runtime (tools-text "appimage-runtime.sh"))
+        (appimage (tools-text "appimage.sh")))
+    (true (cl-ppcre:scan "(?m)^runtime_release=[0-9]{8}$" runtime))
+    (is = 2 (length (cl-ppcre:all-matches-as-strings "(?m)^runtime_sha256_(x86_64|aarch64)=[0-9a-f]{64}$" runtime)))
+    (dolist (part '("type2-runtime" "libfuse" "squashfuse" "zstd" "zlib" "musl" "mimalloc"))
+      (true (cl-ppcre:scan (format nil "(?m)^~a [^ ]+ [^ ]+ [0-9a-f]{64} https://[^ ]+$" part) runtime) part))
+    (true (search ". tools/appimage-runtime.sh" appimage))
+    (true (search "runtime=\"$(appimage_runtime \"$tools_dir\" \"$processor\")\"" appimage))
+    (true (search "--runtime-file \"$runtime\"" appimage))
+    (false (search "runtime_url" appimage))
+    ;; a processor of no runtime is refused before its name is used to look up a sum, so that it is never run
+    (is string= (format nil "no AppImage runtime is pinned for x[$(echo ran >&2)]~%refused 1~%")
+        (bash-output ". \"$1\"; appimage_runtime_address 'x[$(echo ran >&2)]' 2>&1; echo \"refused $?\""
+                     (tools-script "appimage-runtime.sh")))
+    ;; the libraries of Alpine named as they were on the runtime's day, with the faults mended since
+    (true (cl-ppcre:scan "(?m)^runtime_aports_commit=[0-9a-f]{40}$" runtime))
+    (true (search "aports/-/tree/$runtime_aports_commit" runtime))
+    (false (search "tree/3.21-stable" runtime))
+    (dolist (fault '("CVE-2026-6042" "CVE-2026-40200" "CVE-2026-107891"))
+      (true (search fault runtime) fault))))
+
+(define-test (tools appimage-runtime-licences-and-sources-carried)
+  ;; the licences of the runtime and of what is linked into it go inside the AppImage before it is packed, and
+  ;; their source archives beside the libraries' sources before those are packed; each archive is taken only as
+  ;; pinned, and a licence that is not in its archive stops the build
+  (let ((appimage (tools-text "appimage.sh")))
+    (true (< (search "appimage_runtime_licences \"$tools_dir\" \"$appdir/tuatara/licenses/appimage-runtime\""
+                     appimage)
+             (search "\"$appimagetool\" --appimage-extract-and-run" appimage)))
+    (true (< (search "appimage_runtime_sources \"$tools_dir\" \"$sources_dir/appimage-runtime\"" appimage)
+             (search "tuatara-library-sources | zstd" appimage)))
+    (true (search "appimage_runtime_parts" appimage)))
+  (with-test-directory (directory)
+    (let ((said (bash-output "cd \"$1\" && mkdir -p made/one-1 made/two-2 cache
+echo 'Permission is hereby granted' > made/one-1/LICENSE
+echo 'GNU LESSER GENERAL PUBLIC LICENSE' > made/two-2/COPYING
+tar -C made -czf one-1.tar.gz one-1 && tar -C made -czf two-2.tar.gz two-2
+checked_download() {
+  echo \"$3  $PWD/${1##*/}\" | sha256sum -c --status || { echo \"refused $1\"; return 1; }
+  cp \"${1##*/}\" \"$2\"
+}
+. \"$2\"
+runtime_parts=\"one one-1 LICENSE $(sha256sum < one-1.tar.gz | cut -c1-64) https://example.org/one-1.tar.gz
+two two-2 COPYING $(sha256sum < two-2.tar.gz | cut -c1-64) https://example.org/two-2.tar.gz\"
+appimage_runtime_licences cache licences && appimage_runtime_sources cache sources && echo carried
+ls licences sources
+appimage_runtime_parts
+runtime_parts=\"one one-1 NOTICE $(sha256sum < one-1.tar.gz | cut -c1-64) https://example.org/one-1.tar.gz\"
+appimage_runtime_licences cache licences 2>/dev/null || echo 'no NOTICE'
+runtime_parts=\"one one-1 LICENSE 0000000000000000000000000000000000000000000000000000000000000000 https://example.org/one-1.tar.gz\"
+appimage_runtime_sources cache sources || echo 'not pinned'"
+                             (uiop:native-namestring directory) (tools-script "appimage-runtime.sh"))))
+      (dolist (expected (list "carried" "README" "one-LICENSE" "two-COPYING" "one-1.tar.gz" "two-2.tar.gz"
+                              (format nil "two	https://example.org/two-2.tar.gz	")
+                              "no NOTICE" "refused https://example.org/one-1.tar.gz" "not pinned"))
+        (true (search expected said) "~a in ~a" expected said)))))
 
 (define-test (tools grammars-compiled-one-way)
   ;; tools/grammars.sh and tools/fuzz-grammars.sh compile a grammar alike, the
@@ -308,6 +359,78 @@ generate_parser \"$1\" \"$cli\" 2>&1; echo \"went on\"" (tools-script "grammar-b
           (false (search "single element" said))
           (is string= (format nil "/* new */~%") (uiop:read-file-string parser)))))))
 
+(define-test (tools grammar-names-not-in-the-manifest-refused)
+  ;; a grammar named that the manifest does not hold, a name mistyped, stops the source check and the fuzzer
+  ;; before anything is asked about or built, saying which
+  (with-test-directory (directory)
+    (let ((tools (merge-pathnames "tools/" directory)))
+      (ensure-directories-exist tools)
+      (dolist (script '("check-grammar-sources.sh" "fuzz-grammars.sh" "grammar-build.sh" "fetch.sh" "inside.sh"))
+        (uiop:copy-file (tools-script script) (merge-pathnames script tools)))
+      (write-test-file directory "syntax/grammars.tsv"
+                       (format nil "python~ahttps://example.invalid/python~a0123~aMIT~%" #\Tab #\Tab #\Tab))
+      (dolist (script '("check-grammar-sources.sh" "fuzz-grammars.sh"))
+        (multiple-value-bind (out error status)
+            (uiop:run-program (list "env" "TUATARA_CONTAINER=tuatara-none-such" "bash"
+                                    (uiop:native-namestring (merge-pathnames script tools)) "pyhton")
+                              :output :string :error-output :string :ignore-error-status t)
+          (is = 2 status "~a: ~a~a" script out error)
+          (true (search "no grammar called pyhton" error) "~a: ~a" script error))))))
+
+(define-test (tools grammar-difference-holds-every-grammar-js)
+  ;; the difference read before a pin moves holds the .js files of a grammar in a directory of its repository and
+  ;; what they require, not only the grammar.js at the top; a binding's is left out
+  (with-test-directory (directory)
+    (let ((said (bash-output "set -e; cd \"$1\"; git init -q
+for f in grammar.js typescript/grammar.js common/define.js bindings/node/index.js; do
+  mkdir -p \"$(dirname \"$f\")\"; echo one > \"$f\"; done
+git add -A; git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m one
+for f in grammar.js typescript/grammar.js common/define.js bindings/node/index.js; do echo two > \"$f\"; done
+git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -a -m two
+https_git() { git \"$@\"; }
+files=. old=HEAD~1 commit=HEAD
+eval \"$(sed -n '/https_git -C \"$files\" diff \"$old\" \"$commit\" --/,/[^\\\\]$/p' \"$2\" |
+        sed 's/ diff \"$old\"/ diff --name-only \"$old\"/')\""
+                             (uiop:native-namestring directory) (tools-script "check-grammar-sources.sh"))))
+      (is equal '("common/define.js" "grammar.js" "typescript/grammar.js")
+          (uiop:split-string (string-trim '(#\Newline) said) :separator '(#\Newline))))))
+
+(define-test (tools code-health-report-where-asked)
+  ;; tools/code-health.sh REPORT-FILE writes the report at that name as given from where it is run, not in the
+  ;; repository it changes to; the sections are stand-ins
+  (with-test-directory (directory)
+    (let ((root (merge-pathnames "repository/" directory)) (elsewhere (merge-pathnames "elsewhere/" directory)))
+      (ensure-directories-exist elsewhere)
+      (ensure-directories-exist (merge-pathnames "tools/" root))
+      (uiop:copy-file (tools-script "code-health.sh") (merge-pathnames "tools/code-health.sh" root))
+      (write-test-file root "tools/inside.sh"
+                       "in_tree() { for s in 3-dead 4-sizes 6-index 9-kept; do echo \"0 none\" > \"$work/$s\"; done; }")
+      (dolist (stub '("possible-copies.sh" "line-check.py" "package-reaches.py" "long-prompts.py"))
+        (write-test-file root (format nil "tools/~a" stub) (format nil "#!/bin/sh~%echo \"0 none\"~%"))
+        (sb-posix:chmod (uiop:native-namestring (merge-pathnames (format nil "tools/~a" stub) root)) #o755))
+      (bash-output "cd \"$1\" && git init -q
+git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m one
+cd \"$2\" && bash \"$1/tools/code-health.sh\" report.txt"
+                   (uiop:native-namestring root) (uiop:native-namestring elsewhere))
+      (true (probe-file (merge-pathnames "report.txt" elsewhere)))
+      (false (probe-file (merge-pathnames "report.txt" root))))))
+
+(define-test (tools released-packages-from-the-newest-published-release)
+  ;; tools/distro-packages.sh --released takes the newest release that is not a draft, whose files can be fetched;
+  ;; when GitHub does not answer, or answers nonsense, no release and nothing more said, so that its own sentence is
+  (flet ((tag (json)
+           (multiple-value-bind (out error status)
+               (uiop:run-program (list "env" (format nil "JSON=~a" json) "bash" "-c" "set -euo pipefail
+github_api() { [ -n \"$JSON\" ] && printf '%s' \"$JSON\" || return 1; }
+eval \"$(sed -n '/^  tag=\"\\$({ github_api/,/|| true)\"$/p' \"$1\")\"
+echo \"tag=$tag\"" "_" (tools-script "distro-packages.sh"))
+                                 :output :string :error-output :string :ignore-error-status t)
+             (list status (string-trim '(#\Newline) out) error))))
+    (is equal '(0 "tag=0.90.72" "")
+        (tag "[{\"tag_name\":\"0.90.73\",\"draft\":true},{\"tag_name\":\"0.90.72\",\"draft\":false}]"))
+    (is equal '(0 "tag=" "") (tag ""))
+    (is equal '(0 "tag=" "") (tag "not json"))))
+
 (define-test (tools program-built-again-after-data)
   ;; build/tuatara is made again when a source of it is newer, data/'s starter init
   ;; file and LaTeX templates among them, by one test the scripts share
@@ -359,7 +482,9 @@ generate_parser \"$1\" \"$cli\" 2>&1; echo \"went on\"" (tools-script "grammar-b
         (put "lisp/terminal/library.pin" (format nil "repository	x~%commit	y~%zig	99.0.0~%version	1~%"))
         (put "lisp/terminal/layout.c" "int main(void) { return 0; }")
         (put "lisp/terminal/shim.c" "")
-        (put "build/terminal/libghostty-vt.so" "")
+        (dolist (made '("libghostty-vt.so" "libtuatara-terminal.so" "layout.sexp" "LICENSE-ghostty"
+                        "licenses/licenses.tsv"))
+          (put (format nil "build/terminal/~a" made) ""))
         (put "build/terminal/.built-from" (format nil "~a~%" (run "--stamp")))
         (is = 0 (nth-value 1 (run)))
         (put "tools/terminal-library.sh"
@@ -582,8 +707,8 @@ syntax/grammars.tsv: its exit status, and its output and error output."
     (dolist (script '("grammars.sh" "grammars-inside.sh" "grammar-build.sh" "fetch.sh" "inside.sh" "licence-names.sh"))
       (uiop:copy-file (tools-script script) (merge-pathnames script tools)))
     ;; what the script reads to tell whether it has anything to do
-    (dolist (file '("syntax/grammar-inputs.sha256" "syntax/syntax.c" "syntax/helper.c" "syntax/safe-ctype.h"
-                    "syntax/counted-memory.h" "syntax/patches/other.patch" "syntax/licenses/other.txt"))
+    (dolist (file '("syntax/grammar-inputs.sha256" "syntax/syntax.c" "syntax/helper.c" "syntax/syntax.h"
+                    "syntax/safe-ctype.h" "syntax/counted-memory.h" "syntax/patches/other.patch" "syntax/licenses/other.txt"))
       (write-test-file directory file ""))
     (write-test-file directory "syntax/grammars.tsv" manifest)
     (multiple-value-bind (out error status)
@@ -603,8 +728,8 @@ syntax/grammars.tsv: its exit status, and its output and error output."
         (uiop:copy-file (tools-script script) (merge-pathnames script tools)))
       ;; the build itself only leaves a mark that it was asked for
       (write-test-file tools "grammars-inside.sh" (format nil "touch \"$2/build-asked\"~%"))
-      (dolist (file '("syntax/grammar-inputs.sha256" "syntax/syntax.c" "syntax/helper.c" "syntax/safe-ctype.h"
-                      "syntax/counted-memory.h"))
+      (dolist (file '("syntax/grammar-inputs.sha256" "syntax/syntax.c" "syntax/helper.c" "syntax/syntax.h"
+                      "syntax/safe-ctype.h" "syntax/counted-memory.h"))
         (write-test-file directory file ""))
       (write-test-file directory "syntax/grammars.tsv"
                        (format nil "g	https://example.invalid/g	0123abcd	MIT~%~
@@ -1327,10 +1452,10 @@ grep -q 'int parser' src/parser.c && echo parser-back" repo cli)
              (declare (ignore out))
              (values status error))))
     (multiple-value-bind (status error) (record)
-      (is = 1 status)
+      (is = 2 status)
       (true (search "--all" error)))
     (multiple-value-bind (status error) (record "rust" "no-such-grammar")
-      (is = 1 status)
+      (is = 2 status)
       (true (search "no grammar called no-such-grammar" error)))))
 
 (define-test (tools fuzzed-grammars-shut-in)
@@ -2151,7 +2276,7 @@ echo \"$zig_url\"" (string-right-trim "/" (uiop:native-namestring directory)) (t
   ;; the SFTP reader is cut at the deadline, and the second connection of the helper fuzzer goes on after the
   ;; first one it loses
   (true (search "(run-rounds" (tools-text "fuzz-sftp.lisp")))
-  (true (search "(sb-ext:with-timeout deadline (funcall read octets how round))" (tools-text "fuzz-common.lisp")))
+  (true (search "(checked label (lambda () (funcall read octets how round)) deadline)" (tools-text "fuzz-common.lisp")))
   (let ((helper (tools-text "fuzz-helper.py")))
     (false (search "except (Ended, ConnectionError, socket.timeout, OSError):
             return" helper))
@@ -2159,6 +2284,16 @@ echo \"$zig_url\"" (string-right-trim "/" (uiop:native-namestring directory)) (t
     (true (search "other = connect()" helper))
     (true (search "'interfering'" helper)))
   (true (search "(defpackage #:tuatara.bidi-conformance" (tools-text "bidi-conformance.lisp"))))
+
+(define-test (tools helper-fuzzer-speaks-the-helpers-protocol)
+  ;; the helper fuzzer expects the protocol the editor and the helper speak, and reads a part's octets with the
+  ;; top bit of the dropped matches taken off
+  (let ((helper (tools-text "fuzz-helper.py")))
+    (true (search (format nil "PROTOCOL, TOO_LARGE, TOO_MANY, PARTIAL = ~d, 2, 3, 4" tuatara.syntax::+helper-protocol+)
+                  helper))
+    (true (search (format nil "#define PROTOCOL ~d" tuatara.syntax::+helper-protocol+)
+                  (uiop:read-file-string (asdf:system-relative-pathname :tuatara "syntax/helper.c"))))
+    (true (search "size &= ~PARTIAL_LENGTH" helper))))
 
 (defparameter *fuzzer-test-rounds* '(("pdf" . 12) ("remote" . 120) ("sftp" . 200))
   "Each Lisp fuzzer of tools/ and how many rounds the tests run of it: enough
@@ -2400,6 +2535,102 @@ print(*[p.name for p in repositories.package_roots()])"
                              (tools-script "benchmark")))
                :output :string)))
     (is equal '("19" "95" "285") (uiop:split-string (string-trim '(#\Newline) said) :separator " "))))
+
+(define-test (tools benchmark-asks-only-for-the-editors-named)
+  ;; the benchmark's harness looks for the programs of the editors asked for, and those alone, before its first run
+  (with-test-directory (directory)
+    (let ((python (string-trim '(#\Newline) (uiop:run-program "command -v python3" :output :string)))
+          (programs (uiop:native-namestring (merge-pathnames "programs/" directory))))
+      (write-test-file directory "programs/nvim" (format nil "#!/bin/sh~%"))
+      (sb-posix:chmod (concatenate 'string programs "nvim") #o755)
+      (flet ((run (editors)
+               (multiple-value-bind (out error status)
+                   (uiop:run-program (list "env" (format nil "PATH=~a" programs) python "-I"
+                                           (tools-script "benchmark/harness.py")
+                                           "--data" (uiop:native-namestring (merge-pathnames "none/" directory))
+                                           "--scratch" "scratch" "--out" "out.jsonl" "--editors" editors)
+                                     :output :string :error-output :string :ignore-error-status t)
+                 (declare (ignore out))
+                 (list status error))))
+        (destructuring-bind (status error) (run "neovim,helix")
+          (is = 1 status)
+          (true (search "hx is not installed" error) "~a" error)
+          (false (search "nvim" error) "~a" error))
+        ;; Neovim there: on to the files, which are not there
+        (destructuring-bind (status error) (run "neovim")
+          (is = 1 status)
+          (false (search "not installed" error) "~a" error)
+          (true (search "manifest.json" error) "~a" error))))))
+
+(define-test (tools benchmark-film-refused-keeps-the-last-recordings)
+  ;; tools/benchmark/run.sh --replace --film without ffmpeg is refused before the last run's recordings are taken
+  ;; away
+  (with-test-directory (directory)
+    (let ((programs (merge-pathnames "programs/" directory))
+          (work (merge-pathnames "work/" directory)))
+      (ensure-directories-exist programs)
+      (dolist (program '("dirname" "realpath" "python3" "bash"))
+        (let ((found (string-trim '(#\Newline)
+                                  (uiop:run-program (format nil "command -v ~a" program) :output :string))))
+          (sb-posix:symlink found (uiop:native-namestring (merge-pathnames program programs)))))
+      (dolist (stub '("taskset" "systemd-run" "tuatara"))
+        (write-test-file programs stub (format nil "#!/bin/sh~%"))
+        (sb-posix:chmod (uiop:native-namestring (merge-pathnames stub programs)) #o755))
+      (write-test-file work "replace-casts/tuatara.cast" "kept")
+      (multiple-value-bind (out error status)
+          (uiop:run-program (list "env" "-i" (format nil "PATH=~a" (uiop:native-namestring programs))
+                                  (format nil "HOME=~a" (uiop:native-namestring directory))
+                                  (format nil "BENCH_WORK=~a" (uiop:native-namestring work))
+                                  (format nil "BENCH_TUATARA=~atuatara" (uiop:native-namestring programs))
+                                  "bash" (tools-script "benchmark/run.sh") "--replace" "--film")
+                            :output :string :error-output :string :ignore-error-status t)
+        (declare (ignore out))
+        (is = 1 status)
+        (true (search "ffmpeg is not installed" error) "~a" error)
+        (true (probe-file (merge-pathnames "replace-casts/tuatara.cast" work)))))))
+
+(define-test (tools benchmark-screen-gives-no-cell-to-what-takes-none)
+  ;; the benchmark's screen gives no cell to a variation selector, a joiner or a combining mark; each stays with the
+  ;; character before it
+  (let ((said (uiop:run-program
+               (list "python3" "-I" "-c"
+                     (format nil "import sys; sys.path.insert(0, ~s)~%from screen import Screen~%~
+                                  for text in ('a\\ufe0fb', 'e\\u0301x', 'a\\u200db'):~%    ~
+                                  s = Screen(2, 10); s.feed(text.encode()); print(s.column, ascii(s.text().strip()))"
+                             (tools-script "benchmark")))
+               :output :string)))
+    (is equal '("2 'a\\ufe0fb'" "2 'e\\u0301x'" "2 'a\\u200db'")
+        (uiop:split-string (string-trim '(#\Newline) said) :separator '(#\Newline)))))
+
+(define-test (tools helper-fuzzer-keeps-the-requests-that-ended-it)
+  ;; the syntax helper's fuzzer, its helper ending a moment after it closed the connection, at the first requests
+  ;; or later, keeps the last requests in LOG.last and says so, with no traceback of its own; the first requests
+  ;; cut short are said to be; the stand-in speaks the protocol the helper speaks
+  (with-test-directory (directory)
+    (dolist (answered '(0 14))
+      (let ((helper (merge-pathnames "helper" directory)) (log (merge-pathnames "log" directory)))
+        (write-test-file directory "helper" (format nil "#!/usr/bin/python3 -I
+import array, os, socket, struct, time
+s = socket.socket(fileno=0); s.sendall(struct.pack('<4I', 4, 0, 24, ~d))
+m, a, f, _ = s.recvmsg(12, 200); c = socket.socket(fileno=array.array('i', a[0][2])[0])
+for i in range(~d):
+    n, num, op = struct.unpack('<3I', c.recv(12, socket.MSG_WAITALL))
+    if n: c.recv(n, socket.MSG_WAITALL)
+    c.sendall(struct.pack('<3I', 0, num, 1))
+c.shutdown(2); c.close(); s.shutdown(2); s.close(); time.sleep(.3); os._exit(1)
+" tuatara.syntax::+helper-protocol+ answered))
+        (sb-posix:chmod (uiop:native-namestring helper) #o755)
+        (uiop:delete-file-if-exists (merge-pathnames "log.last" directory))
+        (multiple-value-bind (out error status)
+            (uiop:run-program (list "python3" "-I" (tools-script "fuzz-helper.py") (uiop:native-namestring helper)
+                                    "none" "50" "1" (uiop:native-namestring log))
+                              :output :string :error-output :string :ignore-error-status t)
+          (is = 1 status)
+          (true (search "ENDED" out) "~a ~a" out error)
+          ;; the first requests, ten of them, cut short: said so
+          (is eq (< answered 10) (and (search "during the first requests" out) t) "~a" out)
+          (false (search "Traceback" error) "~a" error)
+          (true (probe-file (merge-pathnames "log.last" directory))))))))
 
 (define-test (tools build-image-takes-only-settings)
   ;; tools/build-image.sh takes NAME=VALUE words alone: any other word is refused at once, before anything is built,
@@ -2920,7 +3151,7 @@ printf abc > \"$out\"
                                      :separator '(#\Newline)))))
     (dolist (script '("grammars-inside.sh" "release.sh"))
       (true (search "licence-names.sh" (tools-text script)) script)
-      (true (search " --files " (tools-text script)) script)
+      (true (search " --copy " (tools-text script)) script)
       (false (search "-iregex" (tools-text script)) script))
     (true (search "--files" (uiop:read-file-string (asdf:system-relative-pathname :tuatara
                                                                                   "tools/languages/licenses.py"))))))
@@ -2998,7 +3229,10 @@ printf abc > \"$out\"
       (true (search "(spoil-octets" text) fuzzer)
       (true (search "(run-rounds" text) fuzzer)
       (false (search "(defun pick" text) fuzzer)
-      (false (search "(random 256 *random*)" text) fuzzer))))
+      (false (search "(random 256 *random*)" text) fuzzer)
+      ;; a reader held to the deadline and the heap cap, and said by name, one way for every fuzzer
+      (false (search "(define-condition fuzz-failure" text) fuzzer)))
+  (false (search "with-timeout" (tools-text "fuzz-pdf.lisp"))))
 
 (define-test (tools manual-scripts-take-the-package-from-where-they-start)
   ;; a package's directory is read from the directory the script is started in, and reaches Lisp through the
@@ -3078,3 +3312,360 @@ printf abc > \"$out\"
       (is = 2 status "~a" line)
       (true (search "Usage: tools/" error) "~a: ~a" line error)
       (false (search "unbound variable" error) "~a: ~a" line error))))
+
+(define-test (tools release-compiler-mended-and-pinned)
+  ;; the SBCL releases are built with holds the mends of its heap corruption faults (2.6.11 the last of them), and
+  ;; its address, the directory it is built in and what the weekly check compares are all the one version
+  (let* ((setup (tools-text "ci-setup.sh"))
+         (version (aref (nth-value 1 (cl-ppcre:scan-to-strings "(?m)^sbcl_version=([0-9.]+)$" setup)) 0)))
+    (true (uiop:version<= "2.6.11" version) version)
+    (is = 1 (length (cl-ppcre:all-matches-as-strings (cl-ppcre:quote-meta-chars version)
+                                                     (cl-ppcre:regex-replace-all "(?m)^ *#.*$" setup ""))))
+    (is string= (format nil "https://downloads.sourceforge.net/project/sbcl/sbcl/~a/sbcl-~:*~a-source.tar.bz2~%~:*~a~%"
+                        version)
+        (bash-output "eval \"$(grep -E '^sbcl_(version|url)=' \"$1\")\"; echo \"$sbcl_url\"
+root=\"${1%/tools/*}\"; eval \"$(grep '^sbcl_ci_pinned=' \"$2\")\"; echo \"$sbcl_ci_pinned\""
+                     (tools-script "ci-setup.sh") (tools-script "check-updates.sh")))))
+
+(define-test (tools csvdt-of-the-toolbox-checked-for-updates)
+  ;; the csvdt the development container installs is pinned once, and the weekly check reads that pin and compares
+  ;; it with the newest release, so a release the package moves to is not missed there
+  (let ((setup (tools-text "toolbox-setup.sh")))
+    (is = 1 (length (cl-ppcre:all-matches-as-strings "(?m)^csvdt_version=" setup)))
+    (is string= (format nil "~a~%" (aref (nth-value 1 (cl-ppcre:scan-to-strings "(?m)^csvdt_version=(\\S+)$" setup)) 0))
+        (bash-output "root=\"${1%/tools/*}\"; eval \"$(grep '^csvdt_pinned=' \"$1\")\"; echo \"$csvdt_pinned\""
+                     (tools-script "check-updates.sh")))
+    (true (search "version_line \"csvdt (toolbox)\" \"$csvdt_pinned\" \"$csvdt_newest\"" (tools-text "check-updates.sh")))))
+
+(define-test (tools lisp-archives-stop-without-their-list)
+  ;; a list that is missing, empty or of comments alone lets no library through: neither check nor fetch passes,
+  ;; and no check is recorded as passed
+  (with-test-directory (directory)
+    (multiple-value-bind (script quicklisp) (archive-check-tree directory)
+      (write-test-file directory "ql/dists/quicklisp/releases.txt" (format nil "# made up~%"))
+      (let ((list (merge-pathnames "tools/lisp-archives.sha256" directory)))
+        (flet ((refused-p (command)
+                 (multiple-value-bind (out error code)
+                     (uiop:run-program (list "bash" script command quicklisp)
+                                       :output :string :error-output :string :ignore-error-status t)
+                   (declare (ignore out))
+                   (and (= code 1) (search "names no archive" error)))))
+          (dolist (text (list nil "" (format nil "# comments alone~%~%")))
+            (if text
+                (write-test-file directory "tools/lisp-archives.sha256" text)
+                (delete-file list))
+            (true (refused-p "check") "check with ~s" text)
+            (true (refused-p "fetch") "fetch with ~s" text)
+            (false (probe-file (format nil "~a/dists/quicklisp/.checked" quicklisp)))))))))
+
+(define-test (tools lisp-library-of-another-version-found-by-its-project)
+  ;; a library installed as another version than the list's is refused however its archive is named: by the project
+  ;; the index gives, and without one by the name less its version
+  (with-test-directory (directory)
+    (flet ((checked (index)
+             (bash-output
+              "cd \"$1\" && rm -rf tools ql && mkdir -p tools ql/dists/quicklisp/archives
+mkdir -p ql/dists/quicklisp/installed/releases && cp \"$2\" \"$3\" tools/
+for name in one-v1.2 release-two-3.0rc1; do
+  echo x > ql/dists/quicklisp/archives/$name.tgz
+  (cd ql/dists/quicklisp/archives && sha256sum $name.tgz) >> tools/lisp-archives.sha256
+done
+for name in one two; do
+  echo \"dists/quicklisp/software/$name-0.9/\" > ql/dists/quicklisp/installed/releases/$name.txt
+done
+[ -z \"$4\" ] || printf '%s\\n' \"one http://x/one-v1.2.tgz 1\" \"two http://x/release-two-3.0rc1.tgz 1\" \\
+  > ql/dists/quicklisp/releases.txt
+bash tools/lisp-archives.sh check \"$PWD/ql\" 2>&1; echo \"status $?\""
+              (uiop:native-namestring directory) (tools-script "lisp-archives.sh") (tools-script "fetch.sh") index)))
+      (let ((said (checked "index")))
+        (true (search "has installed one as" said) "~a" said)
+        (true (search "has installed two as" said) "~a" said)
+        (true (search "status 1" said)))
+      (let ((said (checked "")))
+        (true (search "has installed one as" said) "~a" said)
+        (true (search "status 1" said))))))
+
+(define-test (tools quicklisp-named-is-the-one-used)
+  ;; a QUICKLISP_SETUP that names no file stops the scripts and Lisp alike, rather than another Quicklisp of the
+  ;; machine being used without a word
+  (with-test-directory (directory)
+    (let* ((home (uiop:native-namestring directory))
+           (environment (list "env" (format nil "HOME=~a" home) (format nil "QUICKLISP_SETUP=~agone/setup.lisp" home))))
+      (write-test-file directory "quicklisp/setup.lisp" "(print :another-quicklisp)")
+      (flet ((run (&rest command)
+               (multiple-value-bind (out error code)
+                   (uiop:run-program (append environment command) :output :string :error-output :string
+                                                                  :ignore-error-status t)
+                 (values (format nil "~a~a" out error) code))))
+        (multiple-value-bind (said code) (run "bash" "-c" (format nil ". '~a'; quicklisp_setup" (tools-script "fetch.sh")))
+          (is = 1 code)
+          (true (search "gone/setup.lisp, which is not there" said) "~a" said))
+        (when (string-equal "sbcl" (pathname-name sb-ext:*runtime-pathname*))
+          (multiple-value-bind (said code)
+              (run (namestring sb-ext:*runtime-pathname*) "--non-interactive" "--no-userinit" "--no-sysinit"
+                   "--load" (tools-script "quicklisp.lisp"))
+            (isnt = 0 code)
+            (true (search "gone/setup.lisp, which is not there" said) "~a" said)
+            (false (search "ANOTHER-QUICKLISP" said))))))))
+
+(define-test (tools grammar-built-again-for-what-generates-it)
+  ;; a grammar's library is built again when the directory of its repository it is in moves, and, for one whose
+  ;; patch changes its grammar.js, when the tree-sitter program or a grammar its grammar.js requires moves; nothing
+  ;; to hash is no hash, and a patch to the grammar.js of a grammar in a directory of its repository is refused
+  (with-test-directory (directory)
+    (dolist (file '("grammar-build.sh" "fetch.sh"))
+      (write-test-file directory (format nil "tools/~a" file) (tools-text file)))
+    (write-test-file directory "syntax/safe-ctype.h" "")
+    (write-test-file directory "syntax/counted-memory.h" "")
+    (write-test-file directory "syntax/patches/g.patch"
+                     (format nil "diff --git a/grammar.js b/grammar.js~%--- a/grammar.js~%+++ b/grammar.js~%"))
+    (write-test-file directory "syntax/patches/plain.patch"
+                     (format nil "diff --git a/src/scanner.c b/src/scanner.c~%"))
+    (write-test-file directory "build/tools/tree-sitter.sha256" (format nil "aaaa~%"))
+    (flet ((manifest (required-commit)
+             (write-test-file directory "syntax/grammars.tsv"
+                              (format nil "g	https://example.org/g	c1	MIT~%~
+                                           g/node_modules/r	https://example.org/r	~a	MIT~%~
+                                           plain	https://example.org/p	c2	MIT~%" required-commit)))
+           (run (script)
+             (uiop:run-program (list "bash" "-c" (format nil ". tools/grammar-build.sh~%~a" script))
+                               :directory directory :output :string :error-output :output :ignore-error-status t))
+           (stamp (name subpath)
+             (uiop:run-program (list "bash" "-c" ". tools/grammar-build.sh
+grammar_stamp \"$PWD\" \"$1\" c1 \"$2\" \"$PWD/build/tools/tree-sitter\"" "_" name subpath)
+                               :directory directory :output :string)))
+      (manifest "r1")
+      (let ((first (stamp "g" "")) (plain (stamp "plain" "")))
+        (isnt string= first (stamp "g" "sub") "the directory in the repository")
+        (manifest "r2")
+        (isnt string= first (stamp "g" "") "a grammar its grammar.js requires")
+        (manifest "r1")
+        (is string= first (stamp "g" ""))
+        (write-test-file directory "build/tools/tree-sitter.sha256" (format nil "bbbb~%"))
+        (isnt string= first (stamp "g" "") "the tree-sitter program")
+        (is string= plain (stamp "plain" "") "a patch to its scanner alone"))
+      (is string= (format nil "status 1~%")
+          (run "grammar_inputs_hash \"$PWD\" \"$PWD/nosuch\"; echo \"status $?\""))
+      (let ((said (run "prepare_grammar \"$PWD\" g sub \"$PWD/build/tools/tree-sitter\"; echo \"status $?\"")))
+        (true (search "is in sub of its repository" said) "~a" said)
+        (true (search "status 1" said) "~a" said)))))
+
+(define-test (tools licence-names-a-notice-is-no-text)
+  ;; a file that only says a work is under the Mozilla Public License, CC0 or the Artistic License names it and
+  ;; holds no text of it, so the grammar must carry the text beside it
+  (with-test-directory (directory)
+    (loop for (name words) in '(("MPL-2.0" "This file is licensed under the Mozilla Public License, version 2.0.")
+                                ("CC0-1.0" "Released under CC0 1.0 Universal.")
+                                ("Artistic-2.0" "You may use this under The Artistic License 2.0."))
+          do (let ((file (uiop:native-namestring (write-test-file directory name words))))
+               (is string= (format nil "~a~%" name) (nth-value 1 (licence-names-of file)))
+               (is string= (format nil "~a~%" name) (nth-value 1 (licence-names-of "--untexted" file)))))))
+
+(define-test (tools possible-copies-reads-any-file-name)
+  ;; the definitions a change adds are read from a file whose name has a space or a letter past ASCII, tracked or
+  ;; not, as from any other
+  (with-test-directory (directory)
+    (write-test-file directory "r/lisp/kö.lisp" (format nil "(in-package #:one)~%"))
+    (let ((r (uiop:native-namestring (merge-pathnames "r/" directory))))
+      (uiop:run-program (list "bash" "-c" "cd \"$1\" && git init -q && git add . &&
+                                           git -c user.name=t -c user.email=t@example.invalid commit -q -m x"
+                              "_" r))
+      (write-test-file directory "r/lisp/kö.lisp"
+                       (format nil "(in-package #:one)~%(defun tracked-two (x)~%  \"Do it.\"~%  x)~%"))
+      (write-test-file directory "r/lisp/a b.lisp"
+                       (format nil "(in-package #:one)~%(defun spaced-one (y)~%  \"Do it.\"~%  y)~%"))
+      (let ((out (uiop:run-program
+                  (list "python3" "-I" "-c" "import importlib.util, sys
+spec = importlib.util.spec_from_file_location('copies', sys.argv[1])
+copies = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(copies)
+for path, name, _ in copies.added_definitions('HEAD', None):
+    print(path, name)" (tools-script "possible-copies.py"))
+                  :directory r :output :string :error-output :output :ignore-error-status t)))
+        (true (search "lisp/a b.lisp spaced-one" out) "~a" out)
+        (true (search "lisp/kö.lisp tracked-two" out) "~a" out)))))
+
+(define-test (tools release-checks-each-name-once-and-each-library-file)
+  ;; a name of this machine given twice (a host name and its full one alike) is looked for and said once; the
+  ;; terminal library is up to date only with every file a release takes from it there; a fuzzing run is refused
+  ;; a count, seed or deadline that is no whole number
+  (with-test-directory (directory)
+    (let ((file (uiop:native-namestring (write-test-file directory "page" "served from kiwi-box"))))
+      (let ((said (bash-output (format nil "export HOME=/home/annt USER=annt
+hostname() { echo kiwi-box; }
+. '~a'
+names_this_machine \"$1\" 2>&1" (tools-script "inside.sh"))
+                               file)))
+        (is = 1 (cl-ppcre:count-matches "names kiwi-box" said) "~a" said)
+        (true (search "on 1 lines" said) "~a" said))))
+  (with-test-directory (directory)
+    (let ((root (string-right-trim "/" (uiop:native-namestring directory))))
+      (write-test-file directory "tools/terminal-library.sh" (tools-text "terminal-library.sh"))
+      (write-test-file directory "tools/fetch.sh" (tools-text "fetch.sh"))
+      (write-test-file directory "lisp/terminal/library.pin" (format nil "repository	x~%commit	y~%zig	99.0.0~%"))
+      (write-test-file directory "lisp/terminal/layout.c" "")
+      (write-test-file directory "lisp/terminal/shim.c" "")
+      (dolist (made '("libghostty-vt.so" "libtuatara-terminal.so" "layout.sexp" "LICENSE-ghostty"
+                      "licenses/licenses.tsv"))
+        (write-test-file directory (format nil "build/terminal/~a" made) ""))
+      (flet ((status (&rest arguments)
+               (nth-value 2 (uiop:run-program (list* "env" "PATH=/nonexistent:/usr/bin:/bin" "bash"
+                                                      (format nil "~a/tools/terminal-library.sh" root) arguments)
+                                                :output :string :error-output :string :ignore-error-status t))))
+        (write-test-file directory "build/terminal/.built-from"
+                         (uiop:run-program (list "bash" (format nil "~a/tools/terminal-library.sh" root) "--stamp")
+                                           :output :string))
+        (is = 0 (status))
+        (delete-file (merge-pathnames "build/terminal/libtuatara-terminal.so" directory))
+        (isnt = 0 (status)))))
+  (dolist (arguments '(("--seed" "abc") ("-n" "20k") ("--deadline" "x")))
+    (multiple-value-bind (out error code)
+        (uiop:run-program (list* "bash" (tools-script "fuzz-lisp.sh") "pdf" arguments)
+                          :output :string :error-output :string :ignore-error-status t)
+      (declare (ignore out))
+      (is = 2 code "~a" arguments)
+      (true (search "takes a whole number" error) "~a" error))))
+
+(define-test (tools licence-files-copied-one-way)
+  ;; the licence files of a grammar or a Lisp library are copied by one function, from the first of the directories
+  ;; given that has any, which says what it copied; none in any copies nothing
+  (with-test-directory (directory)
+    (write-test-file directory "repo/LICENSE" "top")
+    (write-test-file directory "repo/sub/COPYING" "sub")
+    (write-test-file directory "repo/sub/LICENSES/MIT.txt" "mit")
+    (write-test-file directory "repo/empty/README" "none")
+    (let ((repo (uiop:native-namestring (merge-pathnames "repo/" directory)))
+          (kept (uiop:native-namestring (merge-pathnames "kept" directory))))
+      (flet ((copy (&rest places)
+               (multiple-value-bind (out error code)
+                   (uiop:run-program (list* "bash" (tools-script "licence-names.sh") "--copy" kept
+                                            (mapcar (lambda (place) (concatenate 'string repo place)) places))
+                                     :output :string :error-output :string :ignore-error-status t)
+                 (declare (ignore error))
+                 (values code out))))
+        (multiple-value-bind (code out) (copy "sub" ".")
+          (is = 0 code)
+          (is string= (format nil "~asub/COPYING~%~asub/LICENSES/MIT.txt~%" repo repo) out))
+        (is string= "mit" (uiop:read-file-string (merge-pathnames "kept/MIT.txt" directory)))
+        (false (probe-file (merge-pathnames "kept/LICENSE" directory)))
+        (uiop:delete-directory-tree (merge-pathnames "kept/" directory) :validate t)
+        (is = 0 (copy "empty" "."))
+        (is string= "top" (uiop:read-file-string (merge-pathnames "kept/LICENSE" directory)))
+        (uiop:delete-directory-tree (merge-pathnames "kept/" directory) :validate t)
+        (is = 1 (copy "empty"))
+        (false (probe-file (merge-pathnames "kept/" directory)))))))
+
+(define-test (tools packaging-made-one-way)
+  ;; Tuatara's packages and those of a package's own program are made by the functions of tools/packaging.sh: each
+  ;; script gives the text of a spec, a control file or a PKGBUILD, and the frame around it is added there, the same
+  ;; for all; a package whose check fails stops the run
+  (with-test-directory (directory)
+    (let* ((root (uiop:native-namestring directory))
+           (log (bash-output "set -u
+. \"$1\"
+own_environment_p() { true; }
+log=\"$2/log\"
+podman() {
+  echo \"podman $*\" >> \"$log\"
+  case \"$1\" in
+    container) return 1 ;;
+    exec) if [ \"$2\" = -i ]; then { echo '--- stdin'; cat; echo '--- end'; } >> \"$log\"; fi
+          case \"$*\" in *'sh -c failing'*) return 1 ;; esac ;;
+  esac
+}
+packager='Kea <kea@example.org>'
+out=\"$2\"; stage=\"$2/stage\"; mkdir -p \"$stage\"; systems=()
+packaging_machine kea.sh
+echo \"systems ${systems[*]}\" >> \"$log\"
+rpm_file=kea.rpm; deb_file=kea.deb; arch_file=kea.pkg.tar.zst
+package_rpm kea <<<'Name: kea'
+package_deb kea 'A note on the licences.' <<<'Package: kea'
+package_arch kea <<<'pkgname=kea'
+check_package kea fedora fedora-image 'install it' passing >> \"$log\"
+(check_package kea ubuntu ubuntu-image 'install it' failing) 2>> \"$log\"
+echo \"stopped $?\" >> \"$log\"
+cat \"$log\""
+                              (tools-script "packaging.sh") root)))
+      (flet ((has (text) (true (search text log) "~a~%in~%~a" text log)))
+        (has (format nil "systems fedora ubuntu~:[~; arch~]"
+                     (string= "x86_64" (uiop:run-program '("uname" "-m") :output '(:string :stripped t)))))
+        (has (format nil "podman cp ~a/stage/. kea-package-fedora:/tmp/package/root" root))
+        (has (format nil "--- stdin~%%global debug_package %{nil}~%%global __os_install_post %{nil}~%~
+                          %global _build_id_links none~%Name: kea~%--- end~%"))
+        (has "rpmbuild -bb --quiet --define _topdir /tmp/package/rpm /tmp/package/kea.spec")
+        (has "\"$1/usr/share/licenses/$2/LICENSE\"; echo; cat; } > \"$1/usr/share/doc/$2/copyright\" _ /tmp/package/root kea")
+        (has (format nil "--- stdin~%A note on the licences.~%--- end~%"))
+        (has (format nil "--- stdin~%Package: kea~%--- end~%"))
+        (has "dpkg-deb --root-owner-group -Zzstd --build /tmp/package/root /tmp/package/kea.deb")
+        (has (format nil "--- stdin~%pkgname=kea~%options=('!strip' '!debug')~%~%package() {~%  ~
+                          cp -a \"$startdir/root/.\" \"$pkgdir/\"~%}~%--- end~%"))
+        (has "--env PACKAGER=Kea <kea@example.org> kea-package-arch makepkg --nodeps --noconfirm")
+        (has (format nil "podman run -d --name kea-check-fedora --arch ~a "
+                     (if (string= "x86_64" (uiop:run-program '("uname" "-m") :output '(:string :stripped t)))
+                         "amd64" "arm64")))
+        (has "sh -c cat > \"/tmp/package/$1.spec\" _ kea")
+        (has "sh -c cat > \"$1/DEBIAN/control\" _ /tmp/package/root")
+        (has "fedora: kea.rpm installs and runs")
+        (has "ubuntu: kea.deb failed its check")
+        (has "stopped 1")))))
+
+(define-test (tools packaging-stops-at-a-failed-step)
+  ;; a package whose container cannot be made or brought up to date is not made, podman asked nothing more about
+  ;; it, and the run stops, whether the script that sources tools/packaging.sh stops on errors or not
+  (with-test-directory (directory)
+    (let ((log (bash-output ". \"$1\"
+own_environment_p() { true; }
+log=\"$2/log\"
+podman() {
+  echo \"podman $*\" >> \"$log\"
+  case \"$1 $2\" in
+    'container exists') return 1 ;;
+    'exec kea-package-ubuntu') case \"$*\" in *apt-get*) return 1 ;; esac ;;
+  esac
+}
+packager='Kea <kea@example.org>'
+out=\"$2\"; stage=\"$2/stage\"; mkdir -p \"$stage\"; systems=(ubuntu fedora)
+rpm_file=kea.rpm; deb_file=kea.deb
+ubuntu() { package_deb kea 'A note.' <<<'Package: kea'; }
+fedora() { package_rpm kea <<<'Name: kea'; }
+(packaging_run '') 2>> \"$log\"
+echo \"stopped $?\" >> \"$log\"
+cat \"$log\""
+                           (tools-script "packaging.sh") (uiop:native-namestring directory))))
+      (true (search "kea-package-ubuntu could not be brought up to date" log) "~a" log)
+      (true (search "ubuntu: no package was made" log) "~a" log)
+      (true (search "stopped 1" log) "~a" log)
+      (false (search "dpkg-deb" log) "~a" log)
+      (false (search "/tmp/package/root" log) "~a" log)
+      (false (search "kea-package-fedora" log) "~a" log))))
+
+(define-test (tools sbcl-source-held-to-its-signature)
+  ;; a new SBCL is taken only with a good signature by the pinned key over the sums that name its unpacked source;
+  ;; another key, or a source the sums do not name, is refused (a key of its own made for the test, in a keyring of
+  ;; its own, its agent stopped after)
+  (with-test-directory (directory)
+    (let ((said (bash-output "set -u
+. \"$1\"
+cd \"$2\" && mkdir -m 700 keys && export GNUPGHOME=\"$2/keys\"
+gpg --batch -q --passphrase '' --quick-gen-key 'Kea <kea@example.org>' ed25519 sign never 2>/dev/null
+fingerprint=$(gpg --batch --with-colons --list-keys | awk -F: '$1 == \"fpr\" { print $10; exit }')
+gpg --batch -q --export --armor > key.asc
+mkdir sbcl-9.9.9 && echo made-up > sbcl-9.9.9/README && tar -cf sbcl-9.9.9-source.tar sbcl-9.9.9
+printf 'The sums:\\n\\n%s  sbcl-9.9.9-source.tar\\n' \"$(sha256sum < sbcl-9.9.9-source.tar | cut -d' ' -f1)\" > sums
+gpg --batch -q --sign --armor -o good.asc sums
+printf 'The sums:\\n\\n%s  sbcl-9.9.9-source.tar\\n' \"$(printf other | sha256sum | cut -d' ' -f1)\" > sums
+gpg --batch -q --sign --armor -o other.asc sums
+bzip2 -k sbcl-9.9.9-source.tar
+gpgconf --kill all
+unset GNUPGHOME
+for case in \"good.asc $fingerprint\" \"good.asc $sbcl_signer\" \"other.asc $fingerprint\"; do
+  set -- $case
+  sbcl_signature_check sbcl-9.9.9-source.tar.bz2 \"$1\" key.asc \"$2\" 9.9.9 >/dev/null 2>&1
+  status=$?
+  if [ \"$2\" = \"$sbcl_signer\" ]; then key=pinned; else key=own; fi
+  echo \"$1 $key $status\"
+done"
+                             (tools-script "sbcl-signature.sh") (uiop:native-namestring directory))))
+      (is string= (format nil "good.asc own 0~%good.asc pinned 1~%other.asc own 1~%") said)
+      (true (search "sbcl_signer=D6839CA0A67F74D9DFB70922EBD595A9100D63CD" (tools-text "sbcl-signature.sh")))
+      (true (search "tools/sbcl-signature.sh" (tools-text "ci-setup.sh"))))))

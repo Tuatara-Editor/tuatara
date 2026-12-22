@@ -186,12 +186,15 @@ theme's (THEME-TERMINAL-COLOUR), else the terminal's own."
 
 (defun ansi-pieces (text)
   "TEXT, a terminal's text with its escape sequences, as pieces (TEXT FACES),
-FACES a list, or plain strings:
-SGR colours, bold, faint, italic, underline and reverse video as faces, every other sequence (a
-cursor's move, a shell's marks), those the C1 controls begin among them, and
-every other control character but line feeds and tabs left out."
+FACES a list, or plain strings: SGR colours, bold, faint, italic, underline
+and reverse video as faces, every other sequence (a cursor's move, a shell's
+marks), those the C1 controls begin among them, and every other control
+character but line feeds and tabs left out. A second value lists the links
+programs wrote (OSC 8), each (START END ADDRESS), START and END counted in
+characters of the pieces' texts joined, in order."
   (let ((pieces '()) (fg 0) (bg 0) (bold nil) (faint nil) (italic nil) (underline nil) (inverse nil)
-        (out (make-string-output-stream)) (i 0) (n (length text)))
+        (out (make-string-output-stream)) (i 0) (n (length text))
+        (written 0) (links '()) (link-start 0) (link nil))
     (flet ((rgb (value) (rgb-code (ldb (byte 8 16) value) (ldb (byte 8 8) value) (ldb (byte 8 0) value)))
            (flush ()
              (let ((s (get-output-stream-string out)))
@@ -201,7 +204,11 @@ every other control character but line feeds and tabs left out."
                                                                        (if italic (look-bit :italic) 0)
                                                                        (if underline (look-bit :underline) 0)
                                                                        (if inverse (look-bit :inverse) 0))))))
-                   (push (if faces (list s faces) s) pieces))))))
+                   (push (if faces (list s faces) s) pieces)))))
+           (end-link ()
+             (when (and link (< link-start written))
+               (push (list link-start written link) links))
+             (setf link nil)))
       (loop while (< i n)
             do (let ((c (char text i)))
                  (cond
@@ -223,12 +230,28 @@ every other control character but line feeds and tabs left out."
                              (:foreground-rgb (setf fg (rgb value)))
                              (:background-rgb (setf bg (rgb value)))))
                          text from end))
+                      ;; a link: ESC ] 8 ; parameters ; address, ended by the same with no address
+                      (let ((after (+ i (if (char= c #\Escape) 2 1))))
+                        (when (and (< (1+ after) n)
+                                   (if (char= c #\Escape) (char= (char text (1+ i)) #\]) (= (char-code c) #x9D))
+                                   (char= (char text after) #\8) (char= (char text (1+ after)) #\;))
+                          (let* ((ending (cond ((member (char-code (char text (1- stop))) '(7 #x9C)) (1- stop))
+                                               ((and (< (+ after 2) (1- stop)) (char= (char text (1- stop)) #\\)
+                                                     (char= (char text (- stop 2)) #\Escape))
+                                                (- stop 2))
+                                               (t stop)))
+                                 (separator (position #\; text :start (+ after 2) :end ending)))
+                            (end-link)
+                            (when (and separator (< (1+ separator) ending))
+                              (setf link (subseq text (1+ separator) ending)
+                                    link-start written)))))
                       (setf i stop)))
                    ((char= c #\Return) (incf i))
                    ((or (and (< (char-code c) 32) (not (member c '(#\Newline #\Tab)))) (char= c #\Rubout)) (incf i))
-                   (t (write-char c out) (incf i)))))
-      (flush))
-    (nreverse pieces)))
+                   (t (write-char c out) (incf written) (incf i)))))
+      (flush)
+      (end-link))
+    (values (nreverse pieces) (nreverse links))))
 
 (defvar *key-specs-kept* '()
   "The lists of keys looked at lately, each (KEYS . SPECS): KEYS as a setting
@@ -273,6 +296,7 @@ forgetting a search asked for while its history was being read
 history read in SUPPORT state and typed into in INSERT state, as a modal layer
 has them."
   (setf (tuatara.buffer:buffer-local buffer 'terminal-history-view) on
+        (tuatara.buffer:buffer-local buffer 'terminal-history-links) #()
         (buffer-mode-name buffer) (if on "Terminal history" "Terminal"))
   ;; typing again: a search asked for before the history was in is asked no more
   (unless on (setf (tuatara.buffer:buffer-local buffer 'terminal-search-wanted) nil))
@@ -367,19 +391,32 @@ colon or quotation mark left out, and a closing bracket it does not open."
         (push (list start end) found)))
     (nreverse found)))
 
-(defun terminal-link-at (buffer emulator column row &key history)
-  "The address of the link on the cell at COLUMN, ROW of BUFFER's terminal: its
-screen as it shows, or with HISTORY the history view's lines. A link a
-program wrote (OSC 8) first, else a web or file address written there; NIL."
-  (or (emulator-link emulator column row :history history)
-      (let ((text (if history
-                      (tuatara.buffer:buffer-line-text buffer (tuatara.buffer:buffer-goto-line buffer row))
-                      (let ((rows (tuatara.buffer:buffer-local buffer 'terminal-rows)))
-                        (and rows (< row (length rows)) (aref rows row))))))
-        (when text
-          (let ((at (tuatara.display:chars-in-columns text column)))
-            (loop for (start end) in (text-urls text)
-                  when (and (<= start at) (< at end)) return (subseq text start end)))))))
+(defun text-url-at (text column)
+  "The web or file address written in TEXT, a line, over its column COLUMN
+\(counted from 0), or NIL."
+  (let ((at (tuatara.display:chars-in-columns text column)))
+    (loop for (start end) in (text-urls text)
+          when (and (<= start at) (< at end)) return (subseq text start end))))
+
+(defun terminal-link-at (buffer emulator column row)
+  "The address of the link on the cell at COLUMN, ROW of BUFFER's terminal
+screen as it shows: a link a program wrote (OSC 8) first, else a web or file
+address written there; NIL."
+  (or (emulator-link emulator column row)
+      (let ((rows (tuatara.buffer:buffer-local buffer 'terminal-rows)))
+        (and rows (< row (length rows)) (text-url-at (aref rows row) column)))))
+
+(defun terminal-history-link-at (buffer position)
+  "The address of the link at POSITION of BUFFER, a terminal in its history
+view: a link a program wrote (OSC 8) there as the history was read, else a
+web or file address written there; NIL. O(log n) in the links."
+  (let* ((links (tuatara.buffer:buffer-local buffer 'terminal-history-links #()))
+         (at (tuatara.runtime:bisect (i 0 (length links)) (<= (second (aref links i)) position))))
+    (if (and (< at (length links)) (<= (first (aref links at)) position))
+        (third (aref links at))
+        (let ((line (tuatara.buffer:buffer-line-start buffer position)))
+          (text-url-at (tuatara.buffer:buffer-line-text buffer line)
+                       (tuatara.display:buffer-screen-column buffer position))))))
 
 (defun open-terminal-link (address)
   "Open ADDRESS, a link in a terminal: a file of this computer (file://) in
@@ -424,9 +461,10 @@ underlined."
                  (progn
                    (when (and mouse (not typing)) (mouse-set-point))
                    (let ((point (point)))
-                     (terminal-link-at buffer emulator (tuatara.display:buffer-screen-column buffer point)
-                                       (tuatara.buffer:buffer-line-number buffer point)
-                                       :history (not typing))))))))
+                     (if typing
+                         (terminal-link-at buffer emulator (tuatara.display:buffer-screen-column buffer point)
+                                           (tuatara.buffer:buffer-line-number buffer point))
+                         (terminal-history-link-at buffer point))))))))
       (if address
           (open-terminal-link address)
           (message "No link here")))))
@@ -465,7 +503,7 @@ ROW-LOOKS (EMULATOR-FRAME's): a list (KEEP OCTETS SPANS), OCTETS the row in
 UTF-8, the spaces at its end left out but for its first KEEP characters, SPANS
 each (START END FACES) in those octets, its addresses as links and its looks
 as faces. Linear in the row's length, however many looks it has."
-  (let* ((last (position #\Space row :from-end t :test-not #'char=))
+  (let* ((last (position-if-not (lambda (char) (char= char #\Space)) row :from-end t))
          (end (min (length row) (max keep (if last (1+ last) 0))))
          (spans '()) (at 0) (offset 0))
     (flet ((octets (to)
@@ -670,8 +708,14 @@ once it is there, the editor answering keys meanwhile."
         (tuatara.runtime:start-background-result
          (lambda ()
            (multiple-value-bind (text scrollback cursor-row) (emulator-text emulator :styled t)
-             (multiple-value-bind (plain spans) (pieces-text (ansi-pieces text))
-               (list :text plain :spans spans :line (+ scrollback (or cursor-row 0))))))
+             (multiple-value-bind (pieces links) (ansi-pieces text)
+               (multiple-value-bind (plain spans) (pieces-text pieces)
+                 (list :text plain :spans spans :line (+ scrollback (or cursor-row 0))
+                       :links (let ((octet-at (tuatara.text:make-octet-counter plain)))
+                                (map 'simple-vector (lambda (link)
+                                                      (destructuring-bind (start end address) link
+                                                        (list (funcall octet-at start) (funcall octet-at end) address)))
+                                     links)))))))
          "tuatara terminal history" (editor-job-waker))))
 
 (defun install-terminal-history (buffer)
@@ -687,6 +731,7 @@ is on."
           (progn
             (setf (tuatara.buffer:buffer-local buffer 'terminal-screen-shown) nil)
             (set-made-text buffer (getf history :text) :spans (getf history :spans) :key nil)
+            (setf (tuatara.buffer:buffer-local buffer 'terminal-history-links) (getf history :links))
             (let ((lines (tuatara.buffer:buffer-line-count buffer)))
               (setf (tuatara.buffer:buffer-point buffer)
                     (tuatara.buffer:buffer-goto-line buffer (min (getf history :line) (max 0 (1- lines))))))
@@ -843,17 +888,17 @@ PLACE, in a new window there (SHOW-TERMINAL). It opens in the current buffer's
 directory. It opens in your home directory instead when that buffer was opened
 safely or its directory is in one of *UNTRUSTED-DIRECTORIES* or
 *EVIDENCE-DIRECTORIES*, and when its directory is on another machine; the
-echo area says so. It runs your shell
-\(or *TERMINAL-PROGRAM*) on a screen as large as the window, which follows the
-window's size. Everything typed there goes to the program, Escape
-and C-c too, but for the keys *TERMINAL-EDITOR-KEYS* keep: C-x and its
-windows and buffers, M-x, and C-g or C-\\, which stop typing there,
-the screen standing still as text to move through, select and copy (i or a
-types into it again). \\[terminal-send-key] sends the next key to the program
-whatever it is. Each \\[terminal] opens another; killing the buffer ends its
-program, and the program ending (exit) kills the buffer; a terminal that
-cannot be shown or started leaves no buffer behind. The sixteen basic
-colours a program picks are the theme's (*TERMINAL-PALETTE-ROLES*)."
+echo area says so. It runs your shell (or *TERMINAL-PROGRAM*) on a screen as
+large as the window, which follows the window's size. Everything typed there
+goes to the program, Escape and C-c too, but for the keys
+*TERMINAL-EDITOR-KEYS* keep: C-x and its windows and buffers, M-x, and C-g or
+C-\\, which stop typing there, the screen standing still as text to move
+through, select and copy (i or a types into it again).
+\\[terminal-send-key] sends the next key to the program whatever it is. Each
+\\[terminal] opens another; killing the buffer ends its program, and the
+program ending (exit) kills the buffer; a terminal that cannot be shown or
+started leaves no buffer behind. The sixteen basic colours a program picks
+are the theme's (*TERMINAL-PALETTE-ROLES*)."
   (unless (terminal-library-p)
     (refuse "The terminal library is not there (tools/terminal-library.sh builds it)"))
   (let* ((editor *editor*)
@@ -909,7 +954,7 @@ program and screen as they were."
          (window (and buffer (buffer-window buffer editor))))
     (cond ((null buffer) (terminal))
           ((eq window (editor-window editor)) (leave-window window))
-          (window (select-window window) (set-modal-state :insert buffer))
+          (window (select-window window) (set-terminal-history-view buffer nil))
           (t (show-terminal buffer)))))
 
 (define-command terminal-stop-typing ()

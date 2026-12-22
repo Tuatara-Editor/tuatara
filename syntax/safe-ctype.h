@@ -1,7 +1,7 @@
 /* syntax/safe-ctype.h --- The character classes of <ctype.h>, for any code point.
    Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 
-   Included before each grammar's own code by tools/grammars.sh. Scanners
+   Included before each grammar's own code by tools/grammar-build.sh. Scanners
    give <ctype.h>'s functions the character ahead, which may be any code
    point, while those take only an unsigned char or EOF: glibc answers from a
    table, and a code point past its end reads memory that is not the table,

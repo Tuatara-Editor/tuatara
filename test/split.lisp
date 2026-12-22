@@ -10,9 +10,13 @@
   "The text after KEYS are typed on TEXT."
   (session-text (nth-value 1 (run-keys keys :text text :width 60 :height 10))))
 
+(defun split-run (keys text)
+  "The frontend after KEYS are typed on TEXT."
+  (run-keys keys :text text :width 60 :height 10))
+
 (defun split-echo (keys text)
   "The echo row after KEYS are typed on TEXT."
-  (tuatara.frontend.fake:fake-screen-line (run-keys keys :text text :width 60 :height 10) 9))
+  (tuatara.frontend.fake:fake-screen-line (split-run keys text) 9))
 
 (define-modal-test (split split-verbs)
   ;; i types before every match, a after, c empties them first, d deletes them
@@ -409,8 +413,8 @@ AFTER. Returns the fake frontend, the editor and DURING's values as a list."
   ;; empty matches: ^ holds the start of every line
   (is string= (format nil "#a~%#b~%#c") (split-text "% s ^ RET i # C-g" (format nil "a~%b~%c")))
   ;; matches that touch, none, or nothing to split on
-  (true (search "Matches touch on line 1 (aa): matches that touch cannot each hold a cursor"
-                (split-echo "s a RET" "aaa")))
+  (true (message-says (split-run "s a RET" "aaa")
+                      "Matches touch on line 1 (aa): matches that touch cannot each hold a cursor"))
   (true (search "Matches touch on line 2 (xyxy)" (split-echo "% s x y RET" (format nil "ab~%xyxy"))))
   (true (search "Nothing matched" (split-echo "s z RET" "aaa")))
   ;; a key the cursors have none of their own for runs at every cursor, the cursors staying: moving to another
@@ -1293,6 +1297,16 @@ end its lines with a carriage return and a newline."
       (let ((f (run-keys (list "l C-u 3 t" named) :text text :width 150 :height 10)))
         (true (tuatara.frontend.fake:fake-frame-showing f "Cursors past the limit move only alike"))))))
 
+(define-test (split neighbours-sharing-a-delimiter-unwrapped)
+  ;; one delimiter between two stretches closes the first and opens the second: it is taken off once
+  (let ((b (tuatara.buffer:make-buffer "*shared delimiter*" :text "|a|b|")))
+    (unwind-protect
+         (multiple-value-bind (positions off) (tuatara.defaults::wrap-spans b '((1 2) (3 4)) #\| #\|)
+           (true off)
+           (is string= "ab" (tuatara.buffer:buffer-string b))
+           (is equalp #(0 1 1 2) positions))
+      (tuatara.buffer:kill-buffer b))))
+
 (define-test (split past-limit-lookup-makes-nothing)
   ;; asking whether a command named is answered as by its key, as every key asks, makes no garbage
   (dolist (command '(forward-char upcase-word cursors-undo))
@@ -1552,11 +1566,11 @@ three, and how many cursors stand."
   ;; at another place does: the later place is not typed at as if the two were still apart
   (let ((text (format nil "z~%ab~%ab~%ab")))
     (is string= (format nil "z~%ab~%abXab") (split-text "j j j T m w i DEL X C-g" text))
-    (true (search "Split ended: an edit beside a place could not be made at every place"
-                  (split-echo "j j j T m w i DEL" text)))
+    (true (message-says (split-run "j j j T m w i DEL" text)
+                          "Split ended: an edit beside a place could not be made at every place"))
     ;; the place typed at the earlier one, as before
-    (true (search "Split ended: an edit beside a place could not be made at every place"
-                  (split-echo "j j t m w i DEL" text)))))
+    (true (message-says (split-run "j j t m w i DEL" text)
+                          "Split ended: an edit beside a place could not be made at every place"))))
 
 (define-modal-test (split cursors-kept-to-the-part-shown)
   ;; in a narrowed buffer t and T find no line outside the part shown

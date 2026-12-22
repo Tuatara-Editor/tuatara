@@ -9,7 +9,7 @@
 batches, versions and anchors.")
   (:export #:escape-sequence-end #:sgr-parameters #:sgr-changes #:c1-control-p #:xml-entity #:xml-tag-end
    #:xml-text-value #:xml-name #:xml-attribute #:xml-children #:xml-child #:xml-root #:xml-local-name #:xml-unprefixed
-   #:xml-local-children #:xml-find-all #:xml-all-text
+   #:xml-local-children #:xml-find-all #:xml-outermost #:xml-all-text
    #:xml-first-text #:xml-parse #:*xml-deepest* #:*xml-most-elements* #:xml-escape
    #:xml-elements #:xml-element #:xml-top-elements #:xml-element-inner #:xml-element-inside #:xml-replace-elements
    #:xml-value #:xml-standard-names
@@ -19,8 +19,10 @@ batches, versions and anchors.")
    #:+near-octets+
    #:command-words #:shell-quoted #:software-version-numbers #:software-version-at-least-p #:search-count #:spaces
    #:octets-words #:free-numbered-name
-   #:utf-16-text #:octets-text #:make-octet-counter #:fold-content-line #:content-text-escaped #:content-parameter-text
-   #:parse-decimal #:ascii-digit-p #:whole-number #:split-words #:number-formatter #:merge-ranges #:ranges-meet-p
+   #:utf-16-text #:utf-16-octets #:octets-text #:make-octet-counter #:fold-content-line #:content-text-escaped
+   #:content-parameter-text
+   #:parse-decimal #:ascii-digit-p #:whole-number #:split-words #:number-formatter
+   #:merge-ranges #:ranges-octets #:ranges-meet-p
    #:*blank-characters* #:blank-char-p #:apostrophe-p #:string-at-p #:unescape-with #:lowercase-hex-p #:+fnv-offset+
    #:+fnv-prime+ #:octets-hash #:rope-hash
    #:string-hash #:nul-fields
@@ -58,7 +60,7 @@ batches, versions and anchors.")
    #:rope-line-start #:rope-line-end #:rope-line-pieces #:map-rope-line-pieces
    #:blank-line-octet-p #:*blank-line-octets* #:space-or-tab-char-p
    #:space-or-tab-octet-p #:blank-text-p #:joined-text #:edit-distance
-   #:name-near-p #:indentation-end
+   #:name-near-p #:names-near #:utf-8-mark-length #:indentation-end
    #:rope-pieces #:rope-slice #:splice-rope
    ;; edits
    #:edit #:edit-p #:make-edit #:edit-start #:edit-end #:edit-insert #:edit-insert-start #:edit-insert-end

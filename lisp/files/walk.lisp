@@ -77,7 +77,7 @@ BELOW-HOME, never the home directory (by any of its names), one above it or /."
                          (if (glob-pattern-p marker)
                              (progn
                                (when (eq names :unread)
-                                 (setf names (mapcar #'first (tuatara.io:directory-entries dir))))
+                                 (setf names (tuatara.io:directory-names dir)))
                                (some (lambda (name) (glob-match marker name)) names))
                              (tuatara.io:path-stamp (concatenate 'string dir marker) :follow nil :failure nil)))
                        markers))
@@ -92,11 +92,11 @@ none is left out; such a search is slower.
   :values (integer 1 *))
 
 (defun files-under (root &key (limit *indexed-files-most*) gitignore each past cancel directories hidden left-out)
-  "The regular files in the directory ROOT and its subdirectories, as a list
-of (PATH . RELATIVE), RELATIVE the path from ROOT, by name within each
-directory. Symbolic links, to files or to directories, are left out, never
-followed, and so are named pipes, sockets and devices: a file found is one
-of the tree's own. Hidden files and directories (names starting with a dot) and backups are left
+  "The regular files in the directory ROOT and its subdirectories, as a list of
+\(PATH . RELATIVE), RELATIVE the path from ROOT, by name within each directory.
+Symbolic links, to files or to directories, are left out, never followed, and so
+are named pipes, sockets and devices: a file found is one of the tree's own.
+Hidden files and directories (names starting with a dot) and backups are left
 out, and with GITIGNORE what git leaves out, that is the .gitignore files there
 and, in a repository, those above ROOT, the repository's .git/info/exclude and
 your excludes file (OUTER-GITIGNORE-RULES). At most LIMIT of them,
@@ -109,8 +109,8 @@ starting with a dot are walked too, each directory then read from the disk. With
 EACH, a function, it is called with the path and the relative path of each as it
 is found, and none are listed; CANCEL, a cons, stops the walk when its car turns
 true. Each directory is listed as DIRECTORY-LISTING lists it: from the index of
-a directory kept read, else from the disk. LEFT-OUT, a function, is called
-once the walk has gone through, with a row for each directory walked that left
+a directory kept read, else from the disk. LEFT-OUT, a function, is called once
+the walk has gone through, with a row for each directory walked that left
 entries out (LEFT-OUT-ROW)."
   (let ((found '()) (count 0) (more nil) (rules-of (make-hash-table :test 'equal)) (root (directory-name root))
         (rows (and left-out (make-hash-table :test 'equal))))
@@ -144,15 +144,15 @@ entries out (LEFT-OUT-ROW)."
                                   (inside (concatenate 'string relative name))
                                   (rules (gethash directory rules-of)))
                               (if (and rules (gitignored-p rules name path (eq kind :directory)))
-                                (when rows (incf (cdr (passed directory))))
-                                (if (eq kind :directory)
-                                    (let ((path (concatenate 'string path "/"))
-                                          (inside (concatenate 'string inside "/")))
-                                      (when gitignore (setf (gethash path rules-of) rules))
-                                      (when directories (give path inside))
-                                      t)
-                                    (progn (unless (eq directories t) (give path inside))
-                                           nil)))))))
+                                  (when rows (incf (cdr (passed directory))))
+                                  (if (eq kind :directory)
+                                      (let ((path (concatenate 'string path "/"))
+                                            (inside (concatenate 'string inside "/")))
+                                        (when gitignore (setf (gethash path rules-of) rules))
+                                        (when directories (give path inside))
+                                        t)
+                                      (progn (unless (eq directories t) (give path inside))
+                                             nil)))))))
                       :list #'listing :cancel cancel))
     (when rows
       (maphash (lambda (relative passed)

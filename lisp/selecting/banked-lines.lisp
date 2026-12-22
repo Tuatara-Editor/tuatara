@@ -279,9 +279,11 @@ and nothing changes."
 
 (defun copy-banked ()
   "\\<normal>\\[copy-selection-or-char] on banked lines: copy them, with the lines of any
-selection, as one kill, and take them out of the bank."
+selection, as one kill, and take them out of the bank. The text's last line is
+given its line end when it has none, as in a line selection."
   (call-on-banked-lines "Copied" (lambda (b spans)
                                    (kill-text (span-texts b spans) :append nil)
+                                   (end-copied-lines b (cdr (first (last spans))))
                                    (spend-banks b spans))))
 
 (defun delete-banked ()

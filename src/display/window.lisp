@@ -912,9 +912,10 @@ where rows are used again."
 (defun window-point-position (window)
   "Two values: row and column of point in WINDOW's last layout, or NIL when
 point is not visible; point inside text shown as something else (a CSV's
-field cut short) on where that begins (REPLACED-START). In the hex view, the hex point's: on its hex digits, the
-second when the first was typed (:HEX-NIBBLE), or on its character in the text
-beside them when typing goes there (:HEX-COLUMN :TEXT)."
+field cut short) on where that begins (REPLACED-START). In the hex view, the
+hex point's: on its hex digits, the second when the first was typed
+\(:HEX-NIBBLE), or on its character in the text beside them when typing goes
+there (:HEX-COLUMN :TEXT)."
   (let ((buffer (window-buffer window)))
     (if (hex-view-p buffer)
         (let ((p (hex-point buffer)))
@@ -1177,13 +1178,15 @@ octets, or has nothing more of the line that way."
     (unless (or (window-wraps-p window) (hex-view-p buffer))
       (let* ((rope (tuatara.buffer:buffer-text buffer))
              (point (replaced-start buffer (window-point window)))
+             (crlf (tuatara.buffer:buffer-crlf-p buffer))
              (line-start (tuatara.text:rope-line-start rope point))
-             (line-end (tuatara.text:rope-line-end rope point))
+             ;; where the line's text ends: before its carriage return too
+             (line-end (tuatara.text:rope-line-text-end rope line-start (tuatara.text:rope-line-end rope point) crlf))
              (hscroll (window-hscroll window))
              (target (max 0 (+ hscroll (* direction (max 1 (1- (line-room window line-start)))))))
              (position (shown-skip-columns buffer line-start line-start 0 target line-end
                                            :tab-width (tab-width-of buffer)
-                                           :crlf (tuatara.buffer:buffer-crlf-p buffer)
+                                           :crlf crlf
                                            :invisible (invisible-characters-of buffer))))
         (when (and (/= target hscroll) (or (minusp direction) (< position line-end)))
           (setf (window-hscroll window) target
@@ -1221,7 +1224,7 @@ of laying out a window's height of rows twice."
             (let ((rows (window-layout-rows window start height)))
               (when (and (plusp (length rows))
                          (row-last-p (aref rows (1- (length rows))))
-                         (< (loop for row across rows sum (row-scale row)) height))
+                         (< (rows-height rows) height))
                 (setf (window-start window)
                       (rows-back window (tuatara.buffer:buffer-end buffer)
                                  (- height (window-line-scale window (tuatara.text:rope-line-start

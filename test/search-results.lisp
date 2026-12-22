@@ -545,8 +545,8 @@ shown, by an ordinary change of the buffer."
   (let ((asked 0)
         (job (tuatara.defaults::make-write-back-job nil '())))
     (sb-int:encapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking
-                        (lambda (f directory)
-                          (declare (ignore f directory))
+                        (lambda (f directory &rest keys)
+                          (declare (ignore f directory keys))
                           (if (< (incf asked) 3) (values "still being read" :looking) nil)))
     (unwind-protect
          (progn
@@ -561,8 +561,8 @@ shown, by an ordinary change of the buffer."
   (let ((asked 0)
         (job (tuatara.defaults::make-write-back-job nil '())))
     (sb-int:encapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking
-                        (lambda (f directory)
-                          (declare (ignore f directory))
+                        (lambda (f directory &rest keys)
+                          (declare (ignore f directory keys))
                           (if (< (incf asked) 3) (values nil :looking) nil)))
     (unwind-protect
          (progn
@@ -571,8 +571,8 @@ shown, by an ordinary change of the buffer."
            (is = 3 asked))
       (sb-int:unencapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking))
     (sb-int:encapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking
-                        (lambda (f directory)
-                          (declare (ignore f directory))
+                        (lambda (f directory &rest keys)
+                          (declare (ignore f directory keys))
                           (values nil :looking)))
     (unwind-protect
          (let ((tuatara.defaults::*evidence-look-wait-seconds* 0.2))
@@ -711,3 +711,68 @@ shown, by an ordinary change of the buffer."
         (sb-int:unencapsulate 'tuatara.defaults::corpus-lines 'held)
         (sb-int:unencapsulate 'tuatara.defaults::lines-on-disk-many 'kind))
       (is eq t (car on-disk)))))
+
+(define-test (search-results text-like-a-binary-mark-searched)
+  ;; a search through files reads a text holding the letters of a binary kind's mark, and counts a file
+  ;; of such a kind among those not searched
+  (with-test-directory (dir)
+    (let ((texts '(("a.csv" . "0707011234;needle") ("b.txt" . "MMORPG needle") ("c.txt" . "IIRO needle")
+                   ("d.txt" . "the ftyp box, needle") ("e.txt" . "GIF89a needle") ("f.txt" . "RIFF to WAVE needle")))
+          (cancel (list nil)))
+      (loop for (name . text) in texts do (put-file (merge-pathnames name dir) (format nil "~a~%" text)))
+      (put-file (merge-pathnames "z.bin" dir) (format nil "GIF89a needle~c~%" (code-char 0)))
+      (multiple-value-bind (found unread)
+          (tuatara.defaults::lines-on-disk-many
+           (loop for name in (append (mapcar #'car texts) '("z.bin"))
+                 collect (list name (tuatara.io:native (merge-pathnames name dir))))
+           (tuatara.io:native dir) "needle" :cancel cancel)
+        (is = (length texts) (length found))
+        (is = 1 unread)))))
+
+(define-test (search-results index-answers-for-what-it-holds)
+  ;; a search started in a directory an index left out, hidden or ignored, reads that directory itself
+  (with-test-directory (dir)
+    (flet ((file (name text)
+             (let ((path (merge-pathnames name dir))) (ensure-directories-exist path) (put-file path text))))
+      (file ".gitignore" (format nil "out/~%"))
+      (file "a.txt" (format nil "kiwi a~%"))
+      (file "out/b.txt" (format nil "kiwi b~%"))
+      (file ".hid/c.txt" (format nil "kiwi c~%"))
+      (file "in/d.txt" (format nil "kiwi d~%")))
+    (let ((index (tuatara.defaults::make-directory-index
+                  (tuatara.defaults::directory-name (tuatara.io:native dir)))))
+      (tuatara.defaults::take-index-result
+       index (tuatara.defaults::read-directory-index index :all (* 1024 1024) (* 1024 1024)))
+      (let ((tuatara.defaults::*directory-indexes* (list index)) (found '()))
+        (loop for (name . indexed) in '(("" . t) ("in/" . t) ("out/" . nil) (".hid/" . nil))
+              for under = (tuatara.io:native (merge-pathnames name dir))
+              do (is eq indexed (nth-value 1 (tuatara.defaults::indexed-files under)) "~s" name))
+        (run-keys (list (lambda ()
+                          (dolist (name '("" "in/" "out/" ".hid/"))
+                            (let ((search (tuatara.defaults::make-files-search
+                                           (tuatara.io:native (merge-pathnames name dir)))))
+                              (unwind-protect
+                                   (progn (tuatara.defaults::files-search-lines search "kiwi")
+                                          (loop repeat 500
+                                                while (nth-value 1 (tuatara.defaults::files-search-take search))
+                                                do (sleep 0.01))
+                                          (push (length (tuatara.defaults::files-search-lines search "kiwi")) found))
+                                (tuatara.defaults::files-search-stop search)))))))
+        (is equal '(2 1 1 1) (reverse found))))))
+
+(define-test (search-results every-reason-said)
+  ;; each reason lines were not written is in *Messages*; more than it has room for are counted
+  (loop for (reasons kept said more named) in '((30 1000 30 nil "first") (30 20 10 "and 20 more not written" "second"))
+        do (let ((tuatara-user:*messages-kept* kept) (text ""))
+             (run-keys (list (lambda ()
+                               (let ((job (tuatara.defaults::make-write-back-job (tuatara.command:current-buffer) '())))
+                                 (setf (tuatara.runtime:job-status job) :done)
+                                 (dotimes (i reasons)
+                                   (push (format nil "~a reason ~d." named i)
+                                         (tuatara.defaults::write-back-job-refused job)))
+                                 (tuatara.runtime:job-take-in job)
+                                 (setf text (tuatara.buffer:buffer-string (tuatara.command::messages-buffer))))))
+                       :text "x")
+             (is = said (loop for i below reasons count (search (format nil "~a reason ~d." named i) text)))
+             (is eq (and more t) (and (search "more not written" text) t))
+             (when more (true (search more text))))))

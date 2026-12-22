@@ -30,86 +30,125 @@ where a crop box begins.")
 (defvar *pdf-sync-read* '()
   "The SyncTeX files read, the last used first, each (PATH STAMP PDF-STAMP
 SYNCTEX): its path and stamp, the stamp of the PDF beside the LaTeX file, and
-what was read (READ-SYNCTEX), or why it could not be, in
-words, until either file changes.")
+what was read (READ-SYNCTEX), or why it could not be, in words, until either
+file changes.")
 
 (defvar *pdf-sync-reading* '()
-  "The SyncTeX files being read in the background, each (PATH JOB . THEN):
-the job reading it, and THEN, the function last asked for what it says
-\(PDF-SYNC-DATA). An entry whose job ended other than done (stopped, failed,
-its view killed) no longer counts.")
+  "The SyncTeX files being read in the background, each (PATH JOB . THEN): the
+job reading it, and THEN, the function last asked for what it says
+\(PDF-SYNC-DATA). An entry whose job ended other than done (stopped, failed, its
+view killed) no longer counts.")
 
-(define-record (org-pdf-source (:constructor make-org-pdf-source (source tex pdf text map origins enhanced
-                                                                 &optional rope))
-                               (:copier nil))
-  "What leads from an Org file to the LaTeX and the PDF an export made of it
-in this session, and back (NOTE-PDF-EXPORT)."
-  (source nil :documentation "The Org file an ORG-PDF-SOURCE's PDF was exported from.")
-  (tex nil :documentation "The LaTeX file the export of an ORG-PDF-SOURCE wrote.")
-  (pdf nil :documentation "The PDF made of an ORG-PDF-SOURCE.")
-  (text nil :documentation "The Org text the export of an ORG-PDF-SOURCE wrote as LaTeX.")
-  (map nil :documentation "Where the LaTeX of each element of an ORG-PDF-SOURCE's text begins (ORG-LATEX-PARTS).")
+(define-record (pdf-source (:constructor make-pdf-source (kind source tex pdf &optional text map origins enhanced
+                                                         rope lines))
+                           (:copier nil))
+  "What leads from an Org or LaTeX file to the PDF an export made of it in
+this session, and back (NOTE-PDF-EXPORT)."
+  (kind nil :documentation "What a PDF-SOURCE's PDF was made of: :ORG, an Org file, or :LATEX, a LaTeX file.")
+  (source nil
+          :documentation "The file a PDF-SOURCE's PDF was exported from, as its buffer visits it: for a file on
+another machine, the copy here.")
+  (tex nil
+       :documentation "The LaTeX file the PDF of a PDF-SOURCE was made from: the one an Org file's export wrote,
+or for a LaTeX file, the one the program read (a copy, for a file on another machine).")
+  (pdf nil :documentation "The PDF made of a PDF-SOURCE.")
+  (text nil :documentation "The Org text the export of a PDF-SOURCE wrote as LaTeX; NIL for a LaTeX file.")
+  (map nil :documentation "Where the LaTeX of each element of a PDF-SOURCE's text begins (ORG-LATEX-PARTS).")
   (origins nil
-           :documentation "For a part exported alone, the line of the Org file each line of an ORG-PDF-SOURCE's
+           :documentation "For a part exported alone, the line of the Org file each line of a PDF-SOURCE's
 text comes from, a vector; NIL for the whole file.")
-  (enhanced nil :documentation "True when the PDF of an ORG-PDF-SOURCE was made by the enhanced export.")
+  (enhanced nil :documentation "True when the PDF of a PDF-SOURCE was made by the enhanced export.")
   (rope nil
-        :documentation "The text of the Org file's buffer an ORG-PDF-SOURCE's export was asked for, a rope, or
+        :documentation "The text of the Org file's buffer a PDF-SOURCE's export was asked for, a rope, or
 NIL.")
+  (lines nil
+         :documentation "For a part exported alone, the lines of the Org file when a PDF-SOURCE's export was
+asked for, a vector; NIL for the whole file.")
+  (pdf-stamp nil
+             :documentation "The stamp of the PDF of a PDF-SOURCE when it was made (TUATARA.IO:PATH-STAMP), or NIL
+when not known.")
   (line-starts nil
-               :documentation "Where each line of an ORG-PDF-SOURCE's text begins (TEXT-LINE-STARTS), once
+               :documentation "Where each line of a PDF-SOURCE's text begins (TEXT-LINE-STARTS), once
 asked."))
 
-(defvar *org-pdf-exports* '()
-  "The last exports of PDFs made from Org files in this session, the latest
-first, one for each PDF and at most *PDF-SYNC-KEPT*, each an ORG-PDF-SOURCE.
-Dropped when the PDF is made another way or the Org file's buffer is killed.")
+(defvar *pdf-exports* '()
+  "The last exports of PDFs made from Org and LaTeX files in this session, the
+latest first, one for each PDF and at most *PDF-SYNC-KEPT*, each a
+PDF-SOURCE. Dropped when the file's buffer is killed.")
 
-(defun org-pdf-export (pdf)
-  "The ORG-PDF-SOURCE kept for the PDF at PDF (*ORG-PDF-EXPORTS*), or NIL."
-  (find pdf *org-pdf-exports* :key #'org-pdf-source-pdf :test #'equal))
+(defun pdf-source-current-p (kept)
+  "True when the PDF of KEPT, a PDF-SOURCE, is still the one its export made:
+there, and unchanged since (its PDF-STAMP), or of a stamp not known. A PDF
+made again or changed by another program, or removed, is not."
+  (let ((stamp (pdf-source-pdf-stamp kept)))
+    (or (null stamp)
+        (let ((now (tuatara.io:path-stamp (pdf-source-pdf kept) :failure nil)))
+          (and now (tuatara.io:same-content-p stamp now))))))
 
-(defun org-pdf-source-starts (kept)
-  "Where each line of the LaTeX of KEPT, an ORG-PDF-SOURCE, begins
-\(TEXT-LINE-STARTS), found the first time and kept."
-  (or (org-pdf-source-line-starts kept)
-      (setf (org-pdf-source-line-starts kept) (text-line-starts (org-pdf-source-text kept)))))
+(defun kept-pdf-export (pdf)
+  "The PDF-SOURCE kept for the PDF at PDF (*PDF-EXPORTS*), or NIL, as for one
+no longer current (PDF-SOURCE-CURRENT-P)."
+  (let ((kept (find pdf *pdf-exports* :key #'pdf-source-pdf :test #'equal)))
+    (and kept (pdf-source-current-p kept) kept)))
 
-(defun org-pdf-source-line (kept line)
-  "The line of the Org file of KEPT, an ORG-PDF-SOURCE, that LINE of its LaTeX
-came from (ORG-SOURCE-LINE)."
-  (org-source-line (org-pdf-source-map kept) (org-pdf-source-origins kept) (org-pdf-source-starts kept) line))
+(defun pdf-source-starts (kept)
+  "Where each line of the Org text KEPT, a PDF-SOURCE, wrote as LaTeX
+begins (TEXT-LINE-STARTS), found the first time and kept."
+  (or (pdf-source-line-starts kept)
+      (setf (pdf-source-line-starts kept) (text-line-starts (pdf-source-text kept)))))
 
-(defun org-pdf-source-of (job)
-  "What leads from the Org file JOB, an export that made a PDF of it, to the
-LaTeX and the PDF, and back, as an ORG-PDF-SOURCE."
-  (make-org-pdf-source (pdf-export-source job) (pdf-export-tex job) (pdf-export-pdf job) (pdf-export-text job)
-                       (pdf-export-map job) (pdf-export-origins job) (pdf-export-enhanced job)
-                       (let ((rope (pdf-export-rope job))) (and (tuatara.text:rope-p rope) rope))))
+(defun pdf-source-line (kept line)
+  "The line of the file of KEPT, a PDF-SOURCE, that LINE of its LaTeX came
+from: of an Org file, by its export's map (ORG-SOURCE-LINE); of a LaTeX file,
+LINE itself."
+  (if (eq (pdf-source-kind kept) :latex)
+      line
+      (org-source-line (pdf-source-map kept) (pdf-source-origins kept) (pdf-source-starts kept) line)))
+
+(defun pdf-source-of (job)
+  "What leads from the file JOB, an export that made a PDF of it, to the LaTeX
+and the PDF, and back, as a PDF-SOURCE. For a file on another machine, its
+SOURCE is the copy here its buffer visits, not the place the export was made
+\(EXPORT-PLACE)."
+  (let* ((source (or (pdf-export-copy job) (pdf-export-source job)))
+         (kept (if (eq (pdf-export-kind job) :org)
+                   (make-pdf-source :org source (pdf-export-tex job) (pdf-export-pdf job)
+                                    (pdf-export-text job) (pdf-export-map job) (pdf-export-origins job)
+                                    (pdf-export-enhanced job)
+                                    (let ((rope (pdf-export-rope job))) (and (tuatara.text:rope-p rope) rope))
+                                    (and (pdf-export-origins job) (pdf-export-lines job)))
+                   (make-pdf-source :latex source (pdf-export-source job) (pdf-export-pdf job)))))
+    (setf (pdf-source-pdf-stamp kept) (tuatara.io:path-stamp (pdf-export-pdf job) :failure nil))
+    kept))
 
 (defun note-pdf-export (job)
-  "Keep what an Org file's export JOB that made a PDF needs for its lines to
-be shown in the PDF and back, as an ORG-PDF-SOURCE; forget it for a PDF made
-another way."
+  "Keep what an export JOB that made a PDF needs for the lines of its file to
+be shown in the PDF and back, as a PDF-SOURCE, in place of what was kept for
+that PDF."
   (let ((pdf (pdf-export-pdf job)))
     (when (and (eq (pdf-export-status job) :done) pdf)
-      (let ((others (remove pdf *org-pdf-exports* :key #'org-pdf-source-pdf :test #'equal)))
-        (setf *org-pdf-exports*
-              (if (eq (pdf-export-kind job) :org)
-                  (cons (org-pdf-source-of job)
-                        (subseq others 0 (min (length others) (1- *pdf-sync-kept*))))
-                  others))))))
+      (let ((others (remove pdf *pdf-exports* :key #'pdf-source-pdf :test #'equal)))
+        (setf *pdf-exports* (cons (pdf-source-of job)
+                                  (subseq others 0 (min (length others) (1- *pdf-sync-kept*)))))))))
+
+(defun kept-export-of (file kind)
+  "The PDF-SOURCE kept for the last export of FILE, as its buffer visits it, of
+KIND, :ORG or :LATEX (*PDF-EXPORTS*), or NIL, as for one whose PDF is no
+longer the one made (PDF-SOURCE-CURRENT-P)."
+  (let ((kept (find-if (lambda (kept) (and (eq (pdf-source-kind kept) kind) (equal (pdf-source-source kept) file)))
+                       *pdf-exports*)))
+    (and kept (pdf-source-current-p kept) kept)))
 
 (defmethod tuatara.runtime:job-take-in :after ((job pdf-export))
-  "Keep an Org file's export that made a PDF, for its lines to be shown in the PDF and back (NOTE-PDF-EXPORT)."
+  "Keep an export that made a PDF, for its file's lines to be shown in the PDF and back (NOTE-PDF-EXPORT)."
   (note-pdf-export job))
 
-(defun forget-org-pdf-exports (buffer)
-  "Forget the exports of the Org file BUFFER visits, when it is killed."
+(defun forget-pdf-exports (buffer)
+  "Forget the exports of the file BUFFER visits, when it is killed."
   (let ((file (tuatara.buffer:buffer-file buffer)))
     (when file
       (let ((path (tuatara.io:native (tuatara.io:expand-path file))))
-        (setf *org-pdf-exports* (remove path *org-pdf-exports* :key #'org-pdf-source-source :test #'equal))))))
+        (setf *pdf-exports* (remove path *pdf-exports* :key #'pdf-source-source :test #'equal))))))
 
 (defun ropes-same-p (a b)
   "True when the ropes A and B hold the same octets, read a window of each at a
@@ -131,14 +170,14 @@ background.")
 
 (defun org-export-current-p (kept buffer)
   "True when BUFFER's text is still what KEPT, an Org file's export, was
-made of: the whole text, or for a part exported alone each of its lines
-where it came from. The text as it was when the export was asked for is
+made of: the whole text, or for a part exported alone each line of the file
+its lines came from (its title among them, made from the headline). The text as it was when the export was asked for is
 compared as it is kept, nothing copied, and at once while it is unchanged;
 a note changed since of more than *EXPORT-COMPARED-MOST* octets is taken as
 changed, not read through."
-  (let ((text (org-pdf-source-text kept))
-        (origins (org-pdf-source-origins kept))
-        (asked (org-pdf-source-rope kept))
+  (let ((text (pdf-source-text kept))
+        (origins (pdf-source-origins kept))
+        (asked (pdf-source-rope kept))
         (now (tuatara.buffer:buffer-text buffer)))
     (or (eq asked now)
         (if (null origins)
@@ -146,16 +185,18 @@ changed, not read through."
                  (if asked
                      (ropes-same-p asked now)
                      (string= text (tuatara.text:rope-string now))))
-            (let ((lines (uiop:split-string text :separator '(#\Newline)))
+            (let ((lines (pdf-source-lines kept))
                   (count (1+ (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-size buffer)))))
-              (and (= (length lines) (length origins))
-                   (loop for line in lines
+              (and lines
+                   (loop with previous = nil
                          for origin across origins
-                         always (and (<= 1 origin count)
-                                     (let ((start (tuatara.buffer:buffer-goto-line buffer (1- origin))))
-                                       (string= line (tuatara.buffer:buffer-string
-                                                      buffer :start start
-                                                      :end (tuatara.buffer:buffer-line-end buffer start))))))))))))
+                         always (or (eql origin (shiftf previous origin))
+                                    (and (<= 1 origin (min count (length lines)))
+                                         (let ((start (tuatara.buffer:buffer-goto-line buffer (1- origin))))
+                                           (string= (aref lines (1- origin))
+                                                    (tuatara.buffer:buffer-string
+                                                     buffer :start start
+                                                     :end (tuatara.buffer:buffer-line-end buffer start)))))))))))))
 
 (defun pdf-sync-take-in (synctex stamp pdf pdf-stamp result then)
   "Take in RESULT, what reading the SyncTeX file SYNCTEX beside PDF gave (a
@@ -245,26 +286,27 @@ sandbox shows it."
 
 (defun exported-source-line (kept shown line)
   "The file and line to show for LINE of SHOWN, a file SOURCE-TO-SHOW gave
-(its real path), as two values: when SHOWN is the LaTeX file KEPT, an Org
-file's export (or NIL), wrote, the Org file and the line there that made
-it; else SHOWN and LINE."
-  (if (and kept shown (equal (tuatara.io:real-path-or-parent (synctex-path (org-pdf-source-tex kept))) shown))
-      (values (org-pdf-source-source kept) (org-pdf-source-line kept line))
+(its real path), as two values: when SHOWN is the LaTeX file of KEPT, an
+export (or NIL), the file exported and the line there that made it (of an
+Org file, the line of the note; of a LaTeX file on another machine, the copy
+its buffer visits); else SHOWN and LINE."
+  (if (and kept shown (equal (tuatara.io:real-path-or-parent (synctex-path (pdf-source-tex kept))) shown))
+      (values (pdf-source-source kept) (pdf-source-line kept line))
       (values shown line)))
 
 (defun org-latex-line (kept line)
-  "The line of the LaTeX an Org file's export, KEPT (ORG-PDF-SOURCE), wrote
+  "The line of the LaTeX an Org file's export, KEPT (PDF-SOURCE), wrote
 for LINE (from 1) of the Org file: by its map of where each element's LaTeX
 begins, counted on within the element (the way back from ORG-SOURCE-LINE)."
-  (let* ((text (org-pdf-source-text kept))
-         (origins (org-pdf-source-origins kept))
+  (let* ((text (pdf-source-text kept))
+         (origins (pdf-source-origins kept))
          (at (if origins
                  (let ((index (or (position line origins) (position-if (lambda (l) (> l line)) origins))))
                    (if index (1+ index) (length origins)))
                  line))
-         (position (let ((starts (org-pdf-source-starts kept)))
+         (position (let ((starts (pdf-source-starts kept)))
                      (if (<= 1 at (length starts)) (aref starts (1- at)) (length text))))
-         (map (org-pdf-source-map kept))
+         (map (pdf-source-map kept))
          (entry (or (let ((inner nil))
                       (loop for e across map
                             when (and (<= (second e) position) (< position (third e))
@@ -282,10 +324,10 @@ begins, counted on within the element (the way back from ORG-SOURCE-LINE)."
 
 (defun show-line-in-pdf-at (asked tex line pdf remake)
   "Show LINE of TEX in the PDF beside it, PDF, for ASKED, the words naming the
-line asked for (notes.org line 6): the PDF's view shown beside when it is
-not, turned to the line's page and the line marked
-\(PDF-VIEW-SHOW-PLACE). REMAKE is the command
-that makes the PDF again, named when there is no PDF or no SyncTeX file."
+line asked for (notes.org line 6): the PDF's view shown beside when it is not,
+turned to the line's page and the line marked (PDF-VIEW-SHOW-PLACE). REMAKE is
+the command that makes the PDF again, named when there is no PDF or no SyncTeX
+file."
   (let ((synctex (and (tuatara.io:path-stamp pdf) (latex-synctex-file tex)))
         (pdf-name (tuatara.io:native-file-name pdf)))
     (cond ((not (tuatara.io:path-stamp pdf))
@@ -312,13 +354,13 @@ that makes the PDF again, named when there is no PDF or no SyncTeX file."
                                                asked page marked))))))))))))))
 
 (define-command show-line-in-pdf (:cursors :once)
-  "Show the line point is on in the PDF made of this LaTeX file: the PDF's
-view shown beside when it is not, turned to the page the line is on, the
-place scrolled into sight and marked for a moment. The PDF is made by
-\\[latex-export-pdf-buffer] (or \\[latex-export-pdf]),
-which leaves where each line went beside its working files; when there is no
-such PDF, or the file has changed since, the file is saved and the PDF made
-again first, in the background, the line shown once it is. In an Org file,
+  "Show the line point is on in the PDF made of this LaTeX file: the PDF's view
+shown beside when it is not, turned to the page the line is on, the place
+scrolled into sight and marked for a moment. The PDF is made by
+\\[latex-export-pdf-buffer] (or \\[latex-export-pdf]), which leaves where each
+line went beside its working files; when there is no such PDF, or the file has
+changed since, the file is saved and the PDF made again first, in the
+background, the line shown once it is. In an Org file,
 \\[execute-extended-command] show-line-in-pdf does the same for the PDF
 \\[org-export-latex-pdf-buffer] made of it in this session, exported again
 alike when the note has changed; a part exported alone (a subtree, the lines
@@ -331,37 +373,43 @@ are not shown, the PDF's text is turned to the page."
          (line (1+ (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)))))
     (case (and file (export-kind buffer))
       (:latex
-       (let* ((pdf (replaced-type file "pdf"))
-              (pdf-stamp (tuatara.io:path-stamp pdf))
+       ;; a file on another machine is exported in a directory of its own: the last export kept is used
+       (let* ((kept (and (buffer-remote-name buffer) (kept-export-of file :latex)))
+              (tex (if kept (pdf-source-tex kept) file))
+              (pdf (if kept (pdf-source-pdf kept) (replaced-type file "pdf")))
+              (pdf-stamp (and (or kept (null (buffer-remote-name buffer))) (tuatara.io:path-stamp pdf)))
               (stamp (tuatara.io:path-stamp file))
               (asked (format nil "~a line ~d" (tuatara.io:native-file-name file)
                              (user-count-number (1- line) :line))))
          (flet ((show (&optional job)
-                  (declare (ignore job))
-                  (show-line-in-pdf-at asked file line pdf 'latex-export-pdf-buffer)))
+                  ;; the export just made, in its own place
+                  (if job
+                      (show-line-in-pdf-at asked (pdf-export-source job) line (pdf-export-pdf job)
+                                           'latex-export-pdf-buffer)
+                      (show-line-in-pdf-at asked tex line pdf 'latex-export-pdf-buffer))))
            (if (or (null pdf-stamp) (tuatara.buffer:buffer-modified-p buffer)
                    (and stamp (> (tuatara.io:stamp-mtime stamp) (tuatara.io:stamp-mtime pdf-stamp))))
                (start-latex-export :view :after #'show)
                (show)))))
       (:org
-       (let ((kept (find file *org-pdf-exports* :key #'org-pdf-source-source :test #'equal)))
+       (let ((kept (kept-export-of file :org)))
          (cond ((null kept)
                 (message "~a was not made into a PDF in this session: ~a makes it"
                          (tuatara.io:native-file-name file) (command-key-words 'org-export-latex-pdf-buffer)))
                (t (flet ((show (&optional job)
                            ;; the export just made, when it was made again
-                           (let ((kept (if job (org-pdf-source-of job) kept)))
+                           (let ((kept (if job (pdf-source-of job) kept)))
                              (show-line-in-pdf-at (format nil "~a line ~d" (tuatara.io:native-file-name file)
                                                           (user-count-number (1- line) :line))
-                                                  (org-pdf-source-tex kept) (org-latex-line kept line)
-                                                  (org-pdf-source-pdf kept) 'org-export-latex-pdf-buffer))))
+                                                  (pdf-source-tex kept) (org-latex-line kept line)
+                                                  (pdf-source-pdf kept) 'org-export-latex-pdf-buffer))))
                     (cond ((org-export-current-p kept buffer) (show))
                           ;; a part exported alone cannot be told again from what is selected now
-                          ((org-pdf-source-origins kept)
+                          ((pdf-source-origins kept)
                            (message "The part of ~a made into ~a has changed: export it again"
                                     (tuatara.io:native-file-name file)
-                                    (tuatara.io:native-file-name (org-pdf-source-pdf kept))))
-                          (t (start-latex-export :view :enhanced (org-pdf-source-enhanced kept)
+                                    (tuatara.io:native-file-name (pdf-source-pdf kept))))
+                          (t (start-latex-export :view :enhanced (pdf-source-enhanced kept)
                                                  :after #'show))))))))
       (t (message "Not a LaTeX or Org file")))))
 
@@ -382,8 +430,8 @@ file beside the PDF, or the Org file it was exported from in this session."
            (multiple-value-bind (file line) (and read (synctex-line read page fx fy))
              (cond ((null read) (message "The SyncTeX file of ~a could not be read: ~a" pdf-name why))
                    ((null file) (message "~a does not say what made page ~d" pdf-name page))
-                   (t (let* ((kept (org-pdf-export pdf))
-                             (shown (source-to-show file synctex tex (and kept (org-pdf-source-source kept)))))
+                   (t (let* ((kept (kept-pdf-export pdf))
+                             (shown (source-to-show file synctex tex (and kept (pdf-source-source kept)))))
                         (multiple-value-bind (source at) (exported-source-line kept shown line)
                           (if source
                               (progn (show-file-line source at :other t)
@@ -433,4 +481,4 @@ forget an Org file's exports when its buffer is killed."
   (commands-for-mode 'latex-mode "LaTeX and Org files" 'show-line-in-pdf)
   (commands-for-mode 'org-mode "LaTeX and Org files" 'show-line-in-pdf)
   (commands-for-mode 'pdf-view-mode "a PDF's view" 'pdf-view-show-source 'pdf-view-show-source-at-click)
-  (pushnew 'forget-org-pdf-exports tuatara.buffer:*kill-buffer-functions*))
+  (pushnew 'forget-pdf-exports tuatara.buffer:*kill-buffer-functions*))

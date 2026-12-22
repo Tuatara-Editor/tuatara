@@ -2,7 +2,8 @@
 # tools/manual-html.sh --- The manual as web pages, by Tuatara's own Org export.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Refresh the generated tables (tools/manual-tables.sh) and write
-# build/manual/: a page for each chapter, index.html and the stylesheet.
+# build/manual/: a page for each chapter, index.html, all.html with every
+# chapter on one page, the stylesheet, manual.js and the icon.
 # Given a package's repository (../tuatara-packages/tuatara-palimpsest), make
 # that package's manual from its doc/manual/ into its build/manual/ instead.
 # The work is done in tools/manual-html.lisp, in the toolbox.

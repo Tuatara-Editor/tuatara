@@ -42,7 +42,8 @@ are told from your other files.
 
 (define-setting *journal-interval* :daily
   "How long a journal entry lasts. An entry is opened while it lasts; after, a
-new one is made.
+new one is made. With plain names (*JOURNAL-FILE-NAME*) the pattern alone says
+how long: \"%G-W%V.org\" makes one entry a week.
 - :daily: a day, as standard.
 - :weekly: the ISO week, from Monday.
 - :monthly: a month.
@@ -155,7 +156,9 @@ changed (*JOURNAL-ENTRIES-KEPT*)."
   (concatenate 'string (journal-directory) (format-day *journal-file-name* day 12)))
 
 (defun journal-entries-of (day)
-  "The paths of the journal's entries for the day DAY, as *JOURNAL-INTERVAL* reckons them."
+  "The paths of the journal's entries for the day DAY, as *JOURNAL-INTERVAL*
+reckons them, or with plain names the one whose name DAY gives
+\(*JOURNAL-FILE-NAME*)."
   (if *journal-file-name*
       (let ((path (journal-plain-path day)))
         (and (tuatara.io:path-stamp path :failure nil) (list path)))
@@ -220,11 +223,12 @@ names, a day has one entry only)."
     (cond ((null paths) (journal-make-entry day))
           ((null (rest paths)) (visit-path (first paths)))
           (t (let* ((root (journal-directory))
-                    (relative (mapcar (lambda (path)
-                                        (if (uiop:string-prefix-p root path) (subseq path (length root)) path)) paths))
-                    (chosen (completing-read "Journal entry: " relative :require-match t)))
-               (when (member chosen relative :test #'string=)
-                 (visit-path (concatenate 'string root chosen))))))))
+                    (chosen (completing-read "Journal entry: "
+                                             (mapcar (lambda (path)
+                                                       (make-candidate (subseq path (length root)) :value path))
+                                                     paths)
+                                             :require-match t)))
+               (visit-path chosen))))))
 
 (defparameter *journal-carried-settings*
   '(*journal-directory* *formatted-file-directory* *journal-keyword* *journal-file-name* *journal-interval*)
@@ -254,15 +258,17 @@ asked for (JOURNAL-OPEN-ENTRY, with NEW)."
     (if day (journal-open-entry day :new new) (message "That is no date"))))
 
 (define-command journal-new-or-existing-entry (:cursors :once)
-  "Open today's journal entry, or make it when there is none: in *journal-directory*, named and
-titled as *journal-file-name* and *journal-title-format* say, saved at
-once; with several for today, the one chosen. *journal-interval* makes it a
-week's, a month's or a year's entry instead. With \\[universal-argument], for a date asked for."
+  "Open today's journal entry, or make it when there is none: in
+*journal-directory*, named and titled as *journal-file-name* and
+*journal-title-format* say, saved at once; with several for today, the one
+chosen. *journal-interval* makes it a week's, a month's or a year's entry
+instead. With \\[universal-argument], for a date asked for."
   (journal-open-entry-asked))
 
 (define-command journal-new-entry (:cursors :once)
-  "Make a new journal entry for today, whatever entries there are; with \\[universal-argument], for a date asked for.
-With plain names (*journal-file-name*) a day has one entry, which is opened."
+  "Make a new journal entry for today, whatever entries there are; with
+\\[universal-argument], for a date asked for. With plain names
+\(*journal-file-name*) a day has one entry, which is opened."
   (journal-open-entry-asked :new t))
 
 (define-command calendar-journal-entry (:cursors :once)

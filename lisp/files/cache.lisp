@@ -600,7 +600,8 @@ session began. Returns the seconds until it is next wanted."
     ("opened/" . "Copies opened in other programs") ("git/" . "Commits shown from git")
     ("git-shadow/" . "Working copies of repositories looked at only")
     ("sandbox-copies/" . "Copies for programs shut in") ("latex-texmf-var/" . "TeX's own fonts and formats")
-    ("bare-state/" . "State of sessions started bare") ("mail-pages/" . "Pages of mail drawn"))
+    ("bare-state/" . "State of sessions started bare") ("mail-pages/" . "Pages of mail drawn")
+    ("export/" . "Files being exported") ("appimages/" . "AppImages unpacked"))
   "What the list of the cache calls the directories of the cache directory that
 no kind of entry names (DEFINE-CACHE-KIND), by name ending in /; another is
 called by its name.")

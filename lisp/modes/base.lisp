@@ -9,7 +9,7 @@
 
 (define-major-mode prog-mode fundamental-mode
   "Programming languages: the parent of the modes for code, where filling
-(\\[fill-paragraph]) fills comments, not the code around them."
+\(\\[fill-paragraph]) fills comments, not the code around them."
   :lighter "Prog")
 
 (define-major-mode lisp-family-mode prog-mode

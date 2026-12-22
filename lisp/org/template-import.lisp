@@ -29,10 +29,14 @@
 
 (define-record (template-import (:constructor make-template-import ()) (:copier nil))
   "What an import has found: FIELDS, each (KEY KIND EXAMPLE LABEL FORMAT
-CHOICES) in the order met; NOTES, what to say of it."
+CHOICES) in the order met; KEYS, the keys given to what its labels say; NOTES,
+what to say of it."
   (fields '()
           :documentation "The fields TEMPLATE-IMPORT found, each (KEY KIND EXAMPLE LABEL FORMAT CHOICES), in the order
 met.")
+  (keys (make-hash-table :test 'equal)
+        :documentation "The key TEMPLATE-IMPORT gave each label, by the list of the label's words, and for
+each key given the last number put after it.")
   (notes '() :documentation "What TEMPLATE-IMPORT says of its import."))
 
 (defvar *template-import* nil
@@ -75,23 +79,54 @@ and the lines that begin and end a block or set what follows them,
                              (string-equal key written :start2 2 :end2 (or (position #\: written) (length written))))))
                     *org-keyword-settings*))))
 
+(defun template-label-words (text)
+  "The words of TEXT, a field's tag, title, label or placeholder, in lower case,
+those that ask (enter, insert, type, your) left out at its beginning."
+  (loop for rest on (cl-ppcre:all-matches-as-strings "[^\\W_]+" (string-downcase text))
+        while (and (rest rest)
+                   (member (first rest)
+                           '("enter" "insert" "type" "add" "select" "choose" "your" "the" "click" "or" "tap" "here" "to")
+                           :test #'string=))
+        finally (return rest)))
+
+(defun template-plain-letters (word)
+  "WORD, in lower case, with the letters a to z and digits alone: an accent is
+taken off its letter (å is a, é is e), a letter of two is written as both (æ is
+ae), and one of another alphabet is left out."
+  (with-output-to-string (out)
+    (loop for char across (sb-unicode:normalize-string word :nfd)
+          for plain = (cdr (assoc char '((#\æ . "ae") (#\œ . "oe") (#\ß . "ss") (#\ø . "o") (#\đ . "d") (#\ð . "d")
+                                         (#\þ . "th") (#\ł . "l") (#\ı . "i"))))
+          do (cond (plain (write-string plain out))
+                   ((and (< (char-code char) 128) (alphanumericp char)) (write-char char out))))))
+
 (defun template-field-key (text)
   "TEXT, a field's tag, title, label or placeholder, as the name of a place
-and a keyword in lower case, words joined by _, the words that ask (enter,
-insert, type, your) left out: \"[Enter surveyor name]\" is surveyor_name."
-  (let* ((words (cl-ppcre:all-matches-as-strings "[A-Za-z0-9]+" (string-downcase text)))
-         (words (loop for rest on words
-                      while (and (rest rest)
-                                 (member (first rest)
-                                         '("enter" "insert" "type" "add" "select" "choose" "your" "the" "click" "or"
-                                           "tap" "here" "to")
-                                         :test #'string=))
-                      finally (return rest)))
-         (key (format nil "~{~a~^_~}" (subseq words 0 (min 4 (length words))))))
-    (cond ((zerop (length key)) "field")
-          ((digit-char-p (char key 0)) (concatenate 'string "field_" key))
-          ((template-import-reserved-key-p key) (concatenate 'string key "_field"))
-          (t key))))
+and a keyword in lower case, its first four words joined by _, the words that
+ask (enter, insert, type, your) left out: \"[Enter surveyor name]\" is
+surveyor_name. While an import is under way (*TEMPLATE-IMPORT*) labels of
+other words never share a key: the second to come to one has _2 after it, the
+next _3."
+  (let* ((words (template-label-words text))
+         (letters (remove "" (mapcar #'template-plain-letters words) :test #'string=))
+         (key (format nil "~{~a~^_~}" (subseq letters 0 (min 4 (length letters)))))
+         (key (cond ((zerop (length key)) "field")
+                    ((digit-char-p (char key 0)) (concatenate 'string "field_" key))
+                    ((template-import-reserved-key-p key) (concatenate 'string key "_field"))
+                    (t key))))
+    (if (null *template-import*)
+        key
+        (let ((keys (template-import-keys *template-import*)))
+          (or (gethash words keys)
+              (let ((given (if (gethash key keys)
+                               (loop for n from (1+ (gethash key keys))
+                                     for numbered = (format nil "~a_~d" key n)
+                                     unless (gethash numbered keys)
+                                       do (setf (gethash key keys) n)
+                                          (return numbered))
+                               key)))
+                (setf (gethash given keys) 1
+                      (gethash words keys) given)))))))
 
 (defun template-field (key kind &key example label format choices)
   "Note the field KEY of KIND (:TEXT, :DATE, :LIST, :CHECKBOX) with what the

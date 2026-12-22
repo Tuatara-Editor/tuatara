@@ -329,7 +329,9 @@ newlines and some multibyte characters."
   (is equal '("abc" t) (multiple-value-list (tuatara.syntax::required-literal (cl-ppcre:parse-string "a(?:bc)+d"))))
   (is equal "word" (tuatara.syntax::required-literal (cl-ppcre:parse-string "\\bword\\b")))
   (false (tuatara.syntax::required-literal (cl-ppcre:parse-string "x|y")))
-  (false (tuatara.syntax::required-literal (cl-ppcre:parse-string "(?i)abc")))
+  ;; a pattern setting its own flags is given no literal by its compiler: its matches are all found
+  (is equal '("ABC" "abc") (cl-ppcre:all-matches-as-strings (tuatara.syntax:compile-regex "(?i)abc" :case-fold nil)
+                                                            "ABC abc"))
   (false (tuatara.syntax::required-literal (cl-ppcre:parse-string "[xyz]{9}")))
   ;; which patterns keep every match (and what they look at) within a line
   (flet ((crosses (pattern) (tuatara.syntax::crosses-lines-p (cl-ppcre:parse-string pattern))))

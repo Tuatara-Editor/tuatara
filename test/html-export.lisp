@@ -441,6 +441,34 @@ Text.
   (is string= "naming a case (=[[:upper:]]=, =\\p{Lu}=) heeds"
       (funcall (find-symbol "PLAIN-BACKSLASHES" "TUATARA.MANUAL-TABLES") "naming a case ([[:upper:]], \\p{Lu}) heeds")))
 
+(define-test (html-export table-cells-keep-names-and-values-as-written)
+  ;; a setting a docstring names keeps its stars, in lower case as it is typed, not made bold; a default holding =
+  ;; is code to its end; a block's lines that begin with | are no table to split, and a table without a rule
+  ;; under its first row is split without a heading taken from it
+  (unless (find-package "TUATARA.MANUAL-TABLES")
+    (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
+  (flet ((tool (name) (find-symbol name "TUATARA.MANUAL-TABLES")))
+    (is string= "Pairs as =*auto-close-delimiters*= says; a*b stays."
+        (funcall (tool "SENTENCE") "Pairs as *AUTO-CLOSE-DELIMITERS* says; a*b stays."))
+    (is string= "~(#\\< #\\=)~" (funcall (tool "CODE") "(#\\< #\\=)"))
+    (is string= "=x=" (funcall (tool "CODE") "x"))
+    (is string= "a=~b" (funcall (tool "CODE") "a=~b"))
+    (let ((row (funcall (tool "CELLS") :setting '("*s*" "(#\\=)" "" ""))))
+      (is string= "~(#\\=)~" (second row)))
+    (with-test-directory (directory)
+      (let ((path (merge-pathnames "checks.sexp" directory)))
+        (funcall (tool "WRITE-CHECKS") path '(("One" "first") ("Two" "second")))
+        (is = 3 (length (uiop:read-file-lines path)))
+        (is equal '(("One" "first") ("Two" "second"))
+            (with-open-file (in path) (let ((*read-eval* nil)) (read in)))))))
+  (let ((symbol (manual-tool "*longest-table*")))
+    (progv (list symbol) '(3)
+      (let ((example (format nil "#+begin_example~%~{| ~d |~%~}#+end_example" (loop for n below 8 collect n))))
+        (is string= example (funcall (manual-tool "long-tables-split") example)))
+      (let ((split (funcall (manual-tool "long-tables-split")
+                            (format nil "~{| ~d |~^~%~}" (loop for n below 8 collect n)))))
+        (is = 16 (cl-ppcre:count-matches "\\|" split) "each row once: ~a" split)))))
+
 (define-test (html-export check-lines-give-the-help-of-checks)
   ;; a "#+check: NAME" line is left out of the chapter, and the paragraph after it is the help of that check, as
   ;; plain words, in the order of the chapter; a lone ~ (a home directory) is no mark, a line that starts a
@@ -910,3 +938,32 @@ space, colon or bracket, without its #+ or its colons."
     (false (search "a<b" body) "~a" body)
     (true (search "<a href=\"#sec:intro\">there</a>" body) "~a" body)
     (true (search "<a href=\"#Sec_2\">two</a>" body) "~a" body)))
+
+(define-test (html-export heading-links-to-a-later-heading)
+  ;; a title may link to a heading further down, or to itself; the link shows the title it leads to
+  (let ((body (getf (html-parts-of (format nil "#+options: toc:nil~%* See [[*Later *on*]] first~%text~%* Later *on*~%x~%"))
+                    :body)))
+    (true (search "See <a href=\"#later-on\">Later <strong>on</strong></a> first</h2>" body) "~a" body))
+  (let ((body (getf (html-parts-of (format nil "#+options: toc:nil~%* Round [[#r]]~%:PROPERTIES:~%:CUSTOM_ID: r~%:END:~%"))
+                    :body)))
+    (true (search "<a href=\"#r\">" body) "a title that links to itself ends: ~a" body)))
+
+(define-test (html-export contents-hold-no-links-places-or-notes-of-a-title)
+  ;; a title's links, targets and footnotes stand at the heading alone, its emphasis in the contents too
+  (let* ((body (getf (html-parts-of (format nil "* Head *b* <<tt>> [[https://example.org/a][site]] a[fn:1]~%x [[tt]]~%~%[fn:1] note~%"))
+                     :body))
+         (end (search "</nav>" body))
+         (contents (subseq body 0 end))
+         (rest (subseq body end)))
+    (is = 1 (cl-ppcre:count-matches "<a " contents) "~a" contents)
+    (true (search "<strong>b</strong>" contents))
+    (true (search "site" contents))
+    (false (search "id=\"tt\"" contents))
+    (false (search "<sup>" contents))
+    (is = 1 (cl-ppcre:count-matches "id=\"tt\"" rest))
+    (true (search "<a href=\"https://example.org/a\">site</a>" rest))
+    (true (search "<a href=\"#fn-1\">1</a>" rest))))
+
+(define-test (html-export no-number-below-an-unnumbered-heading)
+  (let ((parts (html-parts-of (format nil "* A~%:PROPERTIES:~%:UNNUMBERED: t~%:END:~%** child~%*** grandchild~%* B~%** c~%"))))
+    (is equal '(nil nil nil "1" "1.1") (mapcar #'second (getf parts :headings)))))

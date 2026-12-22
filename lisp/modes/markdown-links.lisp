@@ -7,22 +7,68 @@
 
 (in-package #:tuatara.defaults)
 
-(defparameter *markdown-link-re*
-  (cl-ppcre:create-scanner "(!)?\\[([^\\]^][^\\]]*|)\\]\\(([^)]*?)(?:\\s+(\"[^\"]*\"))?\\)")
-  "A Markdown link, [label](target \"title\"), or a picture's, ![label](target):
-the label the second group, the target the third.")
+(defparameter *markdown-link-title-re*
+  (cl-ppcre:create-scanner
+   "\\s+(?:\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"|'[^'\\\\]*(?:\\\\.[^'\\\\]*)*'|\\([^()]*\\))\\s*\\)")
+  "The title a Markdown link may have after its target, in double or single
+quotes or in parentheses, and the parenthesis that ends the link.")
+
+(defun markdown-closing (text start end open close)
+  "Where in TEXT, from START below END, the character CLOSE stands that ends
+what an OPEN before START began, the pairs of them between passed over and one
+after a backslash a plain character; NIL when it is not ended there."
+  (loop with depth = 0
+        for i = start then (1+ i)
+        while (< i end)
+        do (let ((c (char text i)))
+             (cond ((char= c #\\) (incf i))
+                   ((char= c open) (incf depth))
+                   ((char/= c close))
+                   ((zerop depth) (return i))
+                   (t (decf depth))))))
+
+(defun markdown-link-target (text start end)
+  "The target of the Markdown link of TEXT whose parenthesis is opened just
+before START, read no further than END, and where the link ends; NIL when it
+does not end there. The target is written between < and >, or as it is, its
+parentheses in pairs or after a backslash; a title after it is no part of it."
+  (let* ((from (or (position #\Space text :start start :end end :test #'char/=) end))
+         (bracketed (and (< from end) (char= (char text from) #\<)
+                         (markdown-closing text (1+ from) end #\< #\>)))
+         (close (markdown-closing text (if bracketed (1+ bracketed) from) end #\( #\))))
+    (multiple-value-bind (title title-end)
+        (cl-ppcre:scan *markdown-link-title-re* text :start (if bracketed (1+ bracketed) from) :end end)
+      (let ((to (if (and title (or (null close) (< title close))) title close)))
+        (when to
+          (values (if bracketed
+                      (subseq text (1+ from) bracketed)
+                      (cl-ppcre:regex-replace-all "\\\\([()])" (string-right-trim " " (subseq text from to)) "\\1"))
+                  (if (eql to title) title-end (1+ close))))))))
 
 (defun markdown-link-at (text position)
-  "The Markdown link of TEXT holding the character POSITION, as two values: its
-label and its target; NIL when there is none there. Only the line is looked
-at, at most *TOC-LONGEST-LINE* characters of it."
+  "The Markdown link of TEXT holding the character POSITION, [label](target
+\"title\") or a picture's, ![label](target), as two values: its label and its
+target, each as it reads, without what the form needs (\\=\\[ is [, <a b> is
+a b); NIL when there is none there. Brackets in the label stand in pairs or
+after a backslash. Only the line is looked at, at most *TOC-LONGEST-LINE*
+characters of it."
   (let* ((start (string-line-start text position))
          (end (min (string-line-end text position) (+ start *toc-longest-line*))))
-    (cl-ppcre:do-scans (s e starts ends *markdown-link-re* text nil :start start :end end)
-      (when (and (<= s position) (< position e))
-        (return-from markdown-link-at
-          (values (subseq text (aref starts 1) (aref ends 1)) (subseq text (aref starts 2) (aref ends 2))))))
-    nil))
+    (loop with from = start
+          for open = (position #\[ text :start from :end end)
+          while (and open (<= (max start (1- open)) position))
+          do (let ((close (and (not (and (< (1+ open) end) (char= (char text (1+ open)) #\^)))  ; a footnote
+                               (markdown-closing text (1+ open) end #\[ #\]))))
+               (setf from (1+ open))
+               (when (and close (< (1+ close) end) (char= (char text (1+ close)) #\())
+                 (multiple-value-bind (target link-end) (markdown-link-target text (+ close 2) end)
+                   (when target
+                     (when (and (< position link-end)
+                                (or (<= open position) (and (= position (1- open)) (char= (char text position) #\!))))
+                       (return (values (cl-ppcre:regex-replace-all "\\\\([\\[\\]\\\\])" (subseq text (1+ open) close)
+                                                                   "\\1")
+                                       target)))
+                     (setf from link-end))))))))
 
 (defun markdown-heading-named (text label)
   "The character of the Markdown TEXT where the first heading whose title is
@@ -38,15 +84,6 @@ aside; NIL when none is, and for an empty LABEL."
                      (when (string-equal label title) (return start))))
                  (setf start (1+ end)))))))
 
-(defun markdown-destination-target (destination)
-  "Where a Markdown link whose destination is written DESTINATION leads:
-DESTINATION without the <...> one with spaces is written in, as
-MARKDOWN-LINK-DESTINATION writes it."
-  (let ((end (1- (length destination))))
-    (if (and (plusp end) (char= (char destination 0) #\<) (char= (char destination end) #\>))
-        (subseq destination 1 end)
-        destination)))
-
 (defun markdown-follow-link (buffer)
   "Follow the Markdown link point is on in BUFFER: to the heading of this file
 #an-anchor (a table of contents's) leads to, else one titled as its label; to
@@ -60,7 +97,6 @@ on a link."
                       (length (tuatara.buffer:buffer-string buffer :start start :end point)))))
     (multiple-value-bind (label target) (and column (markdown-link-at line column))
       (when target
-        (setf target (markdown-destination-target target))
         (cond ((uiop:string-prefix-p "#" target)
                (let* ((parse (org-text-now buffer))
                       (text (org-parse-text parse))

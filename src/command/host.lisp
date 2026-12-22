@@ -31,17 +31,20 @@ says why. For :TIMEOUT, it was stopped after SECONDS, the seconds
 SECONDS-SETTING (a setting's symbol) holds unless given, the setting named
 when they are its; for :CANCELLED, you stopped it. For :TOO-MUCH, it
 printed more than it may; for :FILE-LIMIT, it wrote a file larger than it
-may. For any other OUTCOME it failed, and the first line of SAID is given.
+may. For any other OUTCOME it failed, and the first line of SAID that is not
+blank is given.
 NIL for :DONE."
   (case outcome
     (:done nil)
     (:unavailable (format nil "~a runs only shut in the sandbox, and there is none here: ~a" label said))
-    (:timeout (format nil "~a was stopped after ~d seconds~@[ (~(~a~))~]"
+    (:timeout (format nil "~a was stopped after ~d second~:p~@[ (~(~a~))~]"
                       label seconds (and (eql seconds (symbol-value seconds-setting)) seconds-setting)))
     (:cancelled (format nil "~a was stopped" label))
     (:too-much (format nil "~a printed more than it may" label))
     (:file-limit (format nil "~a was stopped: it wrote a file larger than it may" label))
-    (t (let ((line (string-trim " " (or (first (uiop:split-string (or said "") :separator '(#\Newline))) ""))))
+    (t (let* ((blanks '(#\Space #\Tab #\Newline #\Return))
+              (said (string-left-trim blanks (or said "")))
+              (line (string-right-trim blanks (subseq said 0 (position #\Newline said)))))
          (format nil "~a failed~@[: ~a~]" label
                  (and (plusp (length line))
                       (escape-controls (subseq line 0 (min 300 (length line))))))))))

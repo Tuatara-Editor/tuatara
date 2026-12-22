@@ -69,24 +69,25 @@ with, a size in octets and a sum in hex."
   "Say what the package being loaded needs of the system, for \\[check-health]
 to list as found or missing, in a section of its own. Each of NEEDS is
 \(PROGRAMS WHAT &key REQUIRED INSTALL SETTING OLDEST NEWEST FETCH RELEASES):
-PROGRAMS the name
-of a program, or a list of names of which any one will do; WHAT what the
-package does with it; REQUIRED true when the package does not work without
-it, else it is only suggested; INSTALL what to do when it is not found
-\(\"install ImageMagick\").
+PROGRAMS the name of a program, or a list of names of which any one will do;
+WHAT what the package does with it; REQUIRED true when the package does not
+work without it, else it is only suggested; INSTALL what to do when it is not
+found (\"install ImageMagick\").
 SETTING is the symbol of the package's setting that names the program, by name
 or by path, defined before this is called; PACKAGE-PROGRAM then gives its
 path. OLDEST is the oldest version of it the package works with, a string
 \(\"1.2.0\"), an older one refused; NEWEST the newest there was as the package
 was released: one older is said to be behind, once the package has been
 updated and by \\[check-health]. The version is read from what the program
-prints for --version: the number after its name, else the first in it. One that says none is let pass.
+prints for --version: the number after its name, else the first in it. One
+that says none is let pass.
 FETCH is where the program of version NEWEST can be had, for a program that is
 one file: a list of (PROCESSOR ADDRESS SIZE SHA-256), PROCESSOR as uname -m
 names it (\"x86_64\", \"aarch64\"), ADDRESS the file's, over https, SIZE its
-octets and SHA-256 its sum, 64 small hex digits. A program that is nowhere on the PATH is
-then offered by PACKAGE-PROGRAM and \\[package-fetch-program], and fetched
-once you say yes, when the package itself was fetched from a repository.
+octets and SHA-256 its sum, 64 small hex digits. A program that is nowhere on
+the PATH is then offered by PACKAGE-PROGRAM and \\[package-fetch-program], and
+fetched once you say yes, when the package itself was fetched from a
+repository.
 RELEASES is the https address of the git repository the program is released
 from, its versions tags such as \"1.4.3\" or \"v1.4.3\": \\[package-update] looks
 there for a version newer than the one here, and only says so.
@@ -312,13 +313,13 @@ package declared with it (DECLARE-PACKAGE-NEEDS, :SETTING). The command is
 refused, saying what to do, when there is no such program, when the setting
 holds a relative path or names no program (USER-PROGRAM-PATH), and when the
 program is older than the :OLDEST the package declared. One that is nowhere but
-can be fetched (:FETCH), or was and is too old now, is asked about once the command
-has ended (OFFER-PROGRAM), by one key; called where no command runs, as from a
-timer, by an answer typed. With QUIETLY, for what no one asked for, such as work
-done ahead as a file opens, nothing is refused or asked: NIL says that there is
-no program to run. With an :OLDEST, on a job's thread, its version is asked when it is not known, which may take some
-seconds the first time; elsewhere it never waits, and a version not known is
-let pass."
+can be fetched (:FETCH), or was and is too old now, is asked about once the
+command has ended (OFFER-PROGRAM), by one key; called where no command runs,
+as from a timer, by an answer typed. With QUIETLY, for what no one asked for,
+such as work done ahead as a file opens, nothing is refused or asked: NIL says
+that there is no program to run. With an :OLDEST, on a job's thread, its
+version is asked when it is not known, which may take some seconds the first
+time; elsewhere it never waits, and a version not known is let pass."
   (if quietly
       (handler-case (package-program-or-refusal setting #'identity)
         (refusal () nil))
@@ -542,12 +543,18 @@ nothing of VERSION is left when that does not end well."
 (defun download-program (job fd)
   "Write the file JOB, a PROGRAM-FETCH, fetches to file descriptor (FD), summed as
 it comes; refused unless it is of the size and the sum the package gives, no
-more than that size ever written."
+more than that size ever written. What curl says is read as it comes, on a
+thread of its own, so that neither waits on the other."
   (destructuring-bind (address size sum) (rest (program-fetch-file job))
     (tuatara.io:call-with-program
      (curl-command address size)
      (lambda (process)
        (let* ((from (sb-sys:fd-stream-fd (sb-ext:process-output process)))
+              (listener (tuatara.runtime:make-guarded-thread
+                         (lambda ()
+                           (ignoring-errors-reported ("reading what curl says")
+                             (tuatara.io:read-stream-octets (sb-ext:process-error process) :limit 4096 :drain t)))
+                         :name "tuatara curl messages"))
               (came 0)
               (got (sum-source (lambda (buffer)
                                  (if (null buffer)
@@ -561,7 +568,7 @@ more than that size ever written."
                                :cancel (tuatara.runtime:job-cancel job) :done (program-fetch-done job))))
          (tuatara.runtime:job-check-stop)
          (tuatara.io:wait-for-program process)
-         (let ((said (tuatara.io:read-stream-octets (sb-ext:process-error process) :limit 4096)))
+         (let ((said (sb-thread:join-thread listener :default nil)))
            (unless (eql 0 (sb-ext:process-exit-code process))
              (refuse "~a" (or (and said (plusp (length said))
                                    (tuatara.runtime:one-line (tuatara.text:lenient-string said)))

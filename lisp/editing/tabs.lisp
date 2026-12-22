@@ -209,15 +209,17 @@ CSV), it goes on to the next tab stop.
 (define-command indent-region ()
   "Indent each line the selection touches as its major mode indents it; the
 lines inside a comment or a string begun on a line before keep their blanks,
-which are text. Without a selection it says so and does nothing."
+which are text. Many lines are indented in the background, the change made
+once they are worked out, when the text is still as it was. Without a
+selection it says so and does nothing."
   (let ((b (current-buffer)))
     (multiple-value-bind (start end) (selected-region-or-say b 'indent-region)
       (when start
-        (let ((changed (indent-lines b start end)))
+        (let ((changed (indent-lines b start end :later t)))
           (setf (tuatara.buffer:buffer-mark-active-p b) nil)
           (case changed
             (:none (message "No indentation rules for ~a" (or (buffer-mode-name b) "this buffer")))
-            (:too-large)
+            ((:too-large :later))
             (t (message "Indented ~d line~:p" (or changed 0)))))))))
 
 (define-command indent-for-tab-command ()
@@ -239,7 +241,7 @@ anywhere. After a snippet's key, the snippet (\\[snippet-insert])."
          (line (tuatara.buffer:buffer-line-start b p)))
     (cond ((tuatara.buffer:buffer-mark-active-p b)
            (multiple-value-bind (start end) (tuatara.buffer:buffer-region b)
-             (when (eq (indent-lines b start end) :none) (tab-to-tab-stop))))
+             (when (eq (indent-lines b start end :later t) :none) (tab-to-tab-stop))))
           (t
            (let ((in-blanks (<= p (+ line (line-indentation b line)))))
              (if (and (null *tab-key-action*) (not in-blanks))

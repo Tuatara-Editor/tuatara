@@ -409,6 +409,13 @@ the number of its type in the grammar, its SYMBOL."
 
 ;;; Parsing
 
+(defun parse-code-why (code)
+  "Why the helper gave up a parse, from the CODE it answered with: :SLOW when
+it took too long, :MEMORY when it took too much memory, :FAILED when the
+grammar's own code gave the parser what it cannot have, :SHORT when the memory
+of the program parsing ran short; NIL when it was stopped."
+  (case code (2 :slow) (3 :memory) (4 :failed) ((6 7) :short)))
+
 (defun parse-rope (parser rope &key old cancel limit budget)
   "Parse ROPE with PARSER and return the new tree, or NIL when the parse was
 cancelled, ran out of time or memory, the grammar went wrong, the text could
@@ -469,7 +476,7 @@ NIL for no limit."
                                    (give-up-tree number)
                                    nil)
                                   ((/= number 0) (%make-tree helper number))
-                                  (t (values nil (case code (2 :slow) (3 :memory) (4 :failed) ((6 7) :short))
+                                  (t (values nil (parse-code-why code)
                                              (= code 7))))))))))))
         (if result (values-list result) (values nil (helper-gone-why helper) t))))))
 
@@ -593,12 +600,14 @@ letter and its members as written inside a set of a regular expression.")
 (defun lua-pattern-regex (pattern)
   "The regular expression matching what the Lua pattern PATTERN matches, as
 #lua-match? reads it: its classes (%a, %d and the rest, %A for the
-characters not in %a), %x quoting the character x, - a repeat taking as
-little as it can, ^ and $ anchors only at its ends, and its sets. NIL for a
-pattern using %b, %f or a capture matched again (%1 to %9), or a class
-turned round inside a set, which no regular expression here stands for, or
-one not ended."
-  (let ((n (length pattern)) (i 0))
+characters not in %a), %x quoting the character x, . any character, a line
+end too, - a repeat taking as little as it can, ^ and $ anchors only at its
+ends, $ the very end, and its sets. A repeat (* + - ?) with no single
+character or class before it is that character. NIL for a pattern using %b,
+%f or a capture matched again (%1 to %9), or a class turned round inside a
+set, which no regular expression here stands for, or one not ended."
+  ;; REPEATABLE: true just after a single character or class, which a repeat may follow
+  (let ((n (length pattern)) (i 0) (repeatable nil))
     (flet ((quoted (c out)
              (unless (alphanumericp c) (write-char #\\ out))
              (write-char c out))
@@ -606,34 +615,44 @@ one not ended."
       (with-output-to-string (out)
         (loop while (< i n)
               do (let ((c (char pattern i)))
-                   (cond ((char= c #\%)
-                          (let ((d (and (< (1+ i) n) (char pattern (1+ i)))))
-                            (cond ((or (null d) (find d "bf") (digit-char-p d)) (return-from lua-pattern-regex nil))
-                                  ((class d) (format out (if (upper-case-p d) "[^~a]" "[~a]") (class d)))
-                                  (t (quoted d out)))
-                            (incf i 2)))
-                         ((char= c #\[)
-                          (write-char #\[ out)
-                          (incf i)
-                          (when (and (< i n) (char= (char pattern i) #\^)) (write-char #\^ out) (incf i))
-                          (loop for first = t then nil
-                                do (when (>= i n) (return-from lua-pattern-regex nil))
-                                   (let ((d (char pattern i)))
-                                     (cond ((and (char= d #\]) (not first)) (write-char #\] out) (incf i) (return))
-                                           ((char= d #\%)
-                                            (let ((e (and (< (1+ i) n) (char pattern (1+ i)))))
-                                              (cond ((null e) (return-from lua-pattern-regex nil))
-                                                    ((and (class e) (upper-case-p e))
-                                                     (return-from lua-pattern-regex nil))
-                                                    ((class e) (write-string (class e) out))
-                                                    (t (write-char #\\ out) (write-char e out)))
-                                              (incf i 2)))
-                                           ((find d "\\[]^") (write-char #\\ out) (write-char d out) (incf i))
-                                           (t (write-char d out) (incf i))))))
-                         ((char= c #\-) (write-string "*?" out) (incf i))
-                         ((or (and (char= c #\^) (= i 0)) (and (char= c #\$) (= i (1- n))) (find c ".*+?()"))
-                          (write-char c out) (incf i))
-                         (t (quoted c out) (incf i)))))))))
+                   (setf repeatable
+                         (cond ((char= c #\%)
+                                (let ((d (and (< (1+ i) n) (char pattern (1+ i)))))
+                                  (cond ((or (null d) (find d "bf") (digit-char-p d))
+                                         (return-from lua-pattern-regex nil))
+                                        ((class d) (format out (if (upper-case-p d) "[^~a]" "[~a]") (class d)))
+                                        (t (quoted d out)))
+                                  (incf i 2)
+                                  t))
+                               ((char= c #\[)
+                                (write-char #\[ out)
+                                (incf i)
+                                (when (and (< i n) (char= (char pattern i) #\^)) (write-char #\^ out) (incf i))
+                                (loop for first = t then nil
+                                      do (when (>= i n) (return-from lua-pattern-regex nil))
+                                         (let ((d (char pattern i)))
+                                           (cond ((and (char= d #\]) (not first))
+                                                  (write-char #\] out) (incf i) (return))
+                                                 ((char= d #\%)
+                                                  (let ((e (and (< (1+ i) n) (char pattern (1+ i)))))
+                                                    (cond ((null e) (return-from lua-pattern-regex nil))
+                                                          ((and (class e) (upper-case-p e))
+                                                           (return-from lua-pattern-regex nil))
+                                                          ((class e) (write-string (class e) out))
+                                                          (t (write-char #\\ out) (write-char e out)))
+                                                    (incf i 2)))
+                                                 ((find d "\\[]^") (write-char #\\ out) (write-char d out) (incf i))
+                                                 (t (write-char d out) (incf i)))))
+                                t)
+                               ((and repeatable (find c "*+-?"))
+                                (write-string (if (char= c #\-) "*?" (string c)) out)
+                                (incf i)
+                                nil)
+                               ((and (char= c #\^) (= i 0)) (write-char c out) (incf i) nil)
+                               ((and (char= c #\$) (= i (1- n))) (write-string "\\z" out) (incf i) nil)
+                               ((find c "()") (write-char c out) (incf i) nil)
+                               ((char= c #\.) (write-string "[\\s\\S]" out) (incf i) t)
+                               (t (quoted c out) (incf i) t)))))))))
 
 (defvar *local-references* nil
   "While a language's colouring rules run: the names in the text coloured that
@@ -1219,6 +1238,18 @@ looked at for a part than four times those taken for it (MOST-MATCHES)."
   "The octets a reply gives for the matches of a part in place of them when
 there are too many (MOST-MATCHES).")
 
+(defun matches-octets (length)
+  "How many octets the matches of a part take in a reply that gives LENGTH
+before them: none for +TOO-MANY-MATCHES+ and for a part not asked about,
+else LENGTH without its top bit, which says they are not all there are
+\(PARTIAL-MATCHES-P)."
+  (if (>= length +too-many-matches+) 0 (ldb (byte 31 0) length)))
+
+(defun partial-matches-p (length)
+  "True when LENGTH, given before the matches of a part in a reply, says they
+are not all there are: more were under way at once than the helper follows."
+  (and (< length +too-many-matches+) (logbitp 31 length)))
+
 (sb-ext:defglobal **too-many-matches-said** (make-hash-table :test 'equal :synchronized t)
   "The names of the grammars whose queries had too many matches for a part,
 said in the debug log.")
@@ -1239,9 +1270,10 @@ that is true when the matches of a part were given up within it
 
 (define-condition matches-given-up (tuatara.runtime:refusal)
   ((request :initarg :request :initform nil :reader matches-given-up-request
-            :documentation "What was asked when it was given up only for the short time of a thread that
-must not wait, (QUERY TREE ROPE START END) as MAP-QUERY-MATCHES takes them, to be asked again with the
-full time (MATCHES-FOUND); else NIL."))
+            :documentation "What was asked when it was given up only for the
+short time of a thread that must not wait, (QUERY TREE ROPE START END) as
+MAP-QUERY-MATCHES takes them, to be asked again with the full time
+\(MATCHES-FOUND); else NIL."))
   (:documentation "The matches of a query for a part of a text not all found:
 too many of them, or not found in the time given (MAP-QUERY-MATCHES), or no
 answer at all. What was asked is refused, nothing done."))
@@ -1252,18 +1284,28 @@ of a thread that must not wait, (QUERY TREE ROPE START END) as
 MAP-QUERY-MATCHES takes them, to be asked again with the full time
 \(MATCHES-FOUND); else NIL.")
 
-(defun give-up-matches (query tree rope start end partial quick)
+(defun give-up-matches (query tree rope start end partial quick &optional nested)
   "Note that the matches of QUERY in TREE, of ROPE, for the part from START
 below END were not all found (TOO-MANY-MATCHES). Unless PARTIAL, refuse what
 asked for them (MATCHES-GIVEN-UP): a caller never acts on matches given up.
 With QUICK, they were given the short time only, and may be asked again with
-the full one."
+the full one. NESTED says they were more at once than the helper follows,
+not too slow to find."
   (too-many-matches query start end)
   (unless partial
-    (error 'matches-given-up
-           :format-control "The code here takes too long to read: nothing was done"
-           :format-arguments '()
-           :request (and quick (list query tree rope start end)))))
+    (let ((request (and quick (list query tree rope start end))))
+      (if nested
+          (code-nested-too-deep request)
+          (error 'matches-given-up :format-control "The code here takes too long to read: nothing was done"
+                                   :format-arguments '() :request request)))))
+
+(defun code-nested-too-deep (&optional request)
+  "Refuse what asked for the code here (MATCHES-GIVEN-UP), in words saying it
+is nested deeper than is read: nothing is done. REQUEST is what was asked,
+when it may be asked again with the full time (MATCHES-GIVEN-UP-REQUEST),
+else NIL."
+  (error 'matches-given-up :format-control "The code here is nested too deep to read: nothing was done"
+                           :format-arguments '() :request request))
 
 (defvar *matches-at-hand* '()
   "Matches found already, each as FOUND-MATCHES-ENTRY makes it:
@@ -1430,21 +1472,22 @@ at and their octets, as three values; NIL when they were not asked for."
 
 (defun map-query-matches (function query tree rope start end &key partial)
   "Call FUNCTION with (PATTERN CAPTURES COUNT) for each match of QUERY in TREE
-(the tree of ROPE) with a capture touching octets START below END (they share
-an octet or, when either holds none, one lies within the other or at its
-edge) that passes its predicates; PATTERN is the pattern's number, and CAPTURES a fixnum vector
-holding COUNT captures as four numbers each: the capture's number, the octets
-its node starts and ends at, and the node's symbol. CAPTURES is reused for the
-next match and gone once MAP-QUERY-MATCHES returns, so it must not be kept.
-Matches with more than +MOST-CAPTURES+ captures are cut short. When there
-are more matches than are taken (MOST-MATCHES), or they are not found in
-time (*QUICK-MATCHES-TIME* on a thread that must not wait, as the editor's
-own: *QUICK-MATCHES*), or the helper holding TREE ends or does not answer,
-none is given and a MATCHES-GIVEN-UP refusal is signalled, so that nothing
-is done without them; with PARTIAL, for colours, the part is left without
-matches instead. The matches asked for ahead
-\(CALL-WITH-PREFETCHED-MATCHES) are taken from those,
-and those found already from *MATCHES-AT-HAND*."
+\(the tree of ROPE) with a capture touching octets START below END (they share
+an octet or, when either holds none, one lies within the other or at its edge)
+that passes its predicates; PATTERN is the pattern's number, and CAPTURES a
+fixnum vector holding COUNT captures as four numbers each: the capture's
+number, the octets its node starts and ends at, and the node's symbol. CAPTURES
+is reused for the next match and gone once MAP-QUERY-MATCHES returns, so it
+must not be kept. Matches with more than +MOST-CAPTURES+ captures are cut
+short. When there are more matches than are taken (MOST-MATCHES), or they are
+not found in time (*QUICK-MATCHES-TIME* on a thread that must not wait, as the
+editor's own: *QUICK-MATCHES*), or the helper holding TREE ends or does not
+answer, none is given and a MATCHES-GIVEN-UP refusal is signalled, so that
+nothing is done without them; with PARTIAL, for colours, the part is left
+without matches instead. When more were under way at once than the helper
+follows, some dropped, a refusal is signalled the same way; with PARTIAL those
+found are given. The matches asked for ahead (CALL-WITH-PREFETCHED-MATCHES) are
+taken from those, and those found already from *MATCHES-AT-HAND*."
   (declare (type function function))
   (let ((helper (tree-helper tree))
         (start (max 0 start)) (end (max 0 end))
@@ -1462,7 +1505,9 @@ and those found already from *MATCHES-AT-HAND*."
           (case size
             (#xffffffff)
             (#.+too-many-matches+ (give-up-matches query tree rope start end partial nil))
-            (t (decode-matches function query rope helper (call-in call) at size start end)
+            (t (when (and (partial-matches-p size) (not partial))
+                 (give-up-matches query tree rope start end nil nil t))
+               (decode-matches function query rope helper (call-in call) at (matches-octets size) start end)
                (setf found t)))
           (when (ensure-query helper query)
             (with-call (call helper +op-matches+)
@@ -1473,10 +1518,14 @@ and those found already from *MATCHES-AT-HAND*."
                 (call-u32 call start) (call-u32 call end) (call-u32 call (most-matches start end))
                 (multiple-value-bind (ms floor) (matches-limits seconds quick)
                   (call-u32 call ms) (call-u32 call floor))
-                (case (call-send call :most (matches-reply-most start end) :seconds seconds :late :slow)
-                  (0 (decode-matches function query rope helper (call-in call) 0 (call-in-size call) start end)
+                (let ((status (call-send call :most (matches-reply-most start end) :seconds seconds :late :slow)))
+                  (case status
+                    ((0 #.+status-partial+)
+                     (when (and (eql status +status-partial+) (not partial))
+                       (give-up-matches query tree rope start end nil nil t))
+                     (decode-matches function query rope helper (call-in call) 0 (call-in-size call) start end)
                      (setf found t))
-                  (#.+status-too-many+ (give-up-matches query tree rope start end partial quick)))))))
+                    (#.+status-too-many+ (give-up-matches query tree rope start end partial quick))))))))
       ;; no answer at all: the helper ended, answered late, or could not hold the query
       (unless (or found partial)
         (error 'matches-given-up
@@ -1493,13 +1542,13 @@ cannot hold them."
     (loop for spec in specs
           for i from 0 by 6
           for length = (and (<= (+ at 4) size) (sb-sys:sap-ref-32 (call-in call) at))
-          unless (and length (or (>= length +too-many-matches+) (<= (+ at 4 length) size)))
+          unless (and length (<= (+ at 4 (matches-octets length)) size))
             return nil
           do (let ((rest (if tree (cdr spec) (cddr spec))))
                (setf (svref entries i) (first spec) (svref entries (+ i 1)) (or tree (second spec))
                      (svref entries (+ i 2)) (max 0 (first rest)) (svref entries (+ i 3)) (max 0 (second rest))
                      (svref entries (+ i 4)) (+ at 4) (svref entries (+ i 5)) length))
-             (incf at (+ 4 (if (>= length +too-many-matches+) 0 length)))
+             (incf at (+ 4 (matches-octets length)))
           finally (return entries))))
 
 (defun usable-specs (helper specs query-of)
@@ -1626,17 +1675,17 @@ NIL when the reply cannot be right, which ends HELPER."
                          (incf at 8)
                          (loop for (query start end) in queries
                                do (let ((length (if (<= (+ at 4) size) (sb-sys:sap-ref-32 sap at) (malformed))))
-                                    (unless (or (>= length +too-many-matches+) (<= (+ at 4 length) size))
+                                    (unless (<= (+ at 4 (matches-octets length)) size)
                                       (malformed))
                                     (setf (svref entries e) query (svref entries (+ e 1)) tree
                                           (svref entries (+ e 2)) (max 0 start) (svref entries (+ e 3)) (max 0 end)
                                           (svref entries (+ e 4)) (+ at 4) (svref entries (+ e 5)) length)
                                     (incf e 6)
-                                    (incf at (+ 4 (if (>= length +too-many-matches+) 0 length)))))
+                                    (incf at (+ 4 (matches-octets length)))))
                          (list tree (and (null tree) (not given)
                                          (if (parse-input-over input)
                                              :slow
-                                             (case code (2 :slow) (3 :memory) (4 :failed) ((6 7) :short))))))))
+                                             (parse-code-why code)))))))
        entries))))
 
 (defun parse-texts (rope parses function &key (helper (current-helper)))
@@ -1654,8 +1703,7 @@ FUNCTION's values. Each is (NIL :CRASHED) when HELPER ended first."
              (multiple-value-bind (seconds high ms) (write-text-parses call rope parses asked)
                (setf input (make-parse-input rope high 0
                                              (loop for parse in parses
-                                                   sum (loop for (start . end) in (text-parse-ranges parse)
-                                                             sum (- end start)))))
+                                                   sum (tuatara.text:ranges-octets (text-parse-ranges parse)))))
                ;; and the matches the time they are given, once for all
                (let ((status (while-parsing (helper)
                                (call-send call :input input

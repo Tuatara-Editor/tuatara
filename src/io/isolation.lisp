@@ -115,7 +115,8 @@ Returns the snapshot, or NIL."
 PATH as it was at STAMP, is what MAPPING reads while STATUS is :HELD. When
 a program is about to write the file, the keeper copies it into PLACE, a
 directory (COPIED-BY :CLONE or :SNAPSHOT), moves MAPPING onto the copy and
-lets the writer go: :MOVING, then :MOVED. :LOST when the copy could not be
+lets the writer go: :MOVING, then :MOVED. :SAVING while it stands aside for
+the editor to write the file. :LOST when the copy could not be
 made, or not in time; :RELEASED when given up. BUFFER is the buffer it
 serves: NIL once that buffer is killed with its text kept elsewhere,
 MAPPING being then a weak pointer to the mapping (LEASE-TARGET), and the
@@ -130,7 +131,8 @@ is gone (LEASE-TARGET).")
   (place nil
          :documentation "The directory LEASE's copy of the file is put in when a program is about to write the file, or
 NIL before.")
-  (status :held :documentation "What state LEASE is in: :HELD, :MOVING, :MOVED, :LOST or :RELEASED.")
+  (status :held :documentation "What state LEASE is in: :HELD, :MOVING, :MOVED, :SAVING, :LOST or
+:RELEASED.")
   (copied-by nil :documentation "How LEASE's copy was made, :CLONE or :SNAPSHOT, or NIL before it is."))
 
 (defun lease-target (lease)

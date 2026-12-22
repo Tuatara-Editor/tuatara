@@ -46,7 +46,7 @@ feed, a form feed or a carriage return."
 
 (defun lisp-name-part-p (char)
   "True when CHAR can be part of a Lisp name as it is written
-(LISP-SYMBOL-OCTET-P), and is not a bar: the name of |a b| is a b."
+\(LISP-SYMBOL-OCTET-P), and is not a bar: the name of |a b| is a b."
   (let ((code (char-code char)))
     (or (> code 255) (and (lisp-symbol-octet-p code) (/= code 124)))))
 
@@ -71,7 +71,7 @@ there is none within reach."
 (defun expression-before (buffer position)
   "Two values: the start and end of the Lisp expression that ends last at or
 before POSITION in BUFFER, a quote before it included; NIL when there is none.
-Strings, comments and #\( are told apart. Read from the top-level form around
+Strings, comments and #( are told apart. Read from the top-level form around
 POSITION, no more than *LISP-INDENT-REACH* octets back: when that form starts
 further back, NIL and :FAR."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
@@ -149,16 +149,8 @@ bit vectors (#*101). Linear in TEXT's length."
                                   ((and (not escaped) (ends-token-p c)) (return))
                                   (t (incf j)))))
                  (min j n)))
-             (comment-end (from)
-               ;; past the block comment whose #| ends before FROM, nested ones within it
-               (let ((j from) (depth 1))
-                 (loop while (and (< j n) (plusp depth))
-                       do (cond ((and (< (1+ j) n) (char= (char text j) #\|) (char= (char text (1+ j)) #\#))
-                                 (decf depth) (incf j 2))
-                                ((and (< (1+ j) n) (char= (char text j) #\#) (char= (char text (1+ j)) #\|))
-                                 (incf depth) (incf j 2))
-                                (t (incf j))))
-                 j)))
+             (code (j)
+               (if (< j n) (char-code (char text j)) 0)))
       (loop while (< i n)
             do (let ((c (char text i)))
                  (cond ((or (blank-char-p c) (find c "'()`")) (incf i))
@@ -172,7 +164,10 @@ bit vectors (#*101). Linear in TEXT's length."
                        ((char= c #\#)
                         (let ((j (or (position-if-not #'digit-char-p text :start (1+ i)) n)))
                           (setf i (cond ((>= j n) n)
-                                        ((char= (char text j) #\|) (comment-end (1+ j)))
+                                        ((char= (char text j) #\|) (nested-comment-end
+                                                                       ;; a number may stand in the mark, #1|
+                                                                       (lambda (k) (if (= k (1- j)) 35 (code k)))
+                                                                       (1- j) n))
                                         ((char= (char text j) #\\) (token-end (min n (+ j 2))))
                                         ((find (char text j) ":*") (token-end (1+ j)))
                                         (t (1+ j))))))
@@ -306,7 +301,7 @@ inside the forms evaluated, never as the thread ends.")
 
 (defvar *evaluated-definitions* (make-hash-table :test 'eq :synchronized t)
   "For each name a definition of was evaluated from a buffer
-(\\<lisp-mode>\\[eval-top-level-form], \\[eval-last-expression], eval-buffer), the
+\(\\<lisp-mode>\\[eval-top-level-form], \\[eval-last-expression], eval-buffer), the
 buffers it was evaluated from.")
 
 (defvar *evaluating-buffer* nil
@@ -315,7 +310,7 @@ typed at \\[eval-expression].")
 
 (defun definition-form-name (form)
   "The name FORM defines when it is a definition, (def... name ...) or
-(define-... name ...): the symbol, (setf name)'s too, or a quoted one
+\(define-... name ...): the symbol, (setf name)'s too, or a quoted one
 \(define-recorded-keys 'name ...); else NIL."
   (when (and (consp form) (symbolp (first form)) (consp (rest form)))
     (let ((head (symbol-name (first form)))
@@ -371,7 +366,7 @@ forms there were."
           (with-input-from-string (in text)
             (loop for form = (handler-case (read in nil eof)
                                (end-of-file ()
-                                 (refuse "The text ends inside a form: a bracket or a string is not closed.")))
+                                 (refuse "The text ends inside a form: a bracket or a string is not closed")))
                   until (eq form eof)
                   do (evaluate form)))))
     (values values count)))
@@ -699,7 +694,7 @@ it is."
 
 (define-command eval-region (:cursors :once)
   "Evaluate the Lisp forms in the selection one after another, as a file's are
-(IN-PACKAGE carries on to the next), and show the last one's value. Without a
+\(IN-PACKAGE carries on to the next), and show the last one's value. Without a
 selection nothing is evaluated, nor with one of more than 32 MB."
   (let ((b (current-buffer)))
     (multiple-value-bind (start end) (selected-region-or-say b 'eval-region)

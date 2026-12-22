@@ -384,7 +384,7 @@ held any does not."
                (conflict-stop-watching buffer)))
         (conflict-follow-keymap buffer)
         (when (and go (plusp count) (eql go (tuatara.buffer:buffer-point buffer)))
-          (setf (tuatara.buffer:buffer-point buffer) (conflict-start-at buffer (svref (conflict-list buffer) 0))))
+          (goto-shown buffer (conflict-start-at buffer (svref (conflict-list buffer) 0))))
         (when (and tell (or (plusp count) (eq tell t)))
           (if (plusp count)
               (message "~:d conflict~:p in ~a: \\<*conflict-keymap*>\\[conflict-next] goes to the next, ~
@@ -479,7 +479,7 @@ the one before (-1), and say which of how many it is."
                 (conflict-index-at buffer (point) :after t)
                 (1- (conflict-index-at buffer (point))))))
     (if (< -1 i (length conflicts))
-        (progn (goto (conflict-start-at buffer (svref conflicts i)))
+        (progn (goto-shown buffer (conflict-start-at buffer (svref conflicts i)))
                (message "Conflict ~:d of ~:d" (1+ i) (length conflicts)))
         (message "No conflict ~:[before~;after~] this one" (plusp direction)))))
 
@@ -536,7 +536,7 @@ to stage the file, point where the conflict was."
                       (left (length conflicts))
                       (i (conflict-index-at buffer start)))
                  (cond ((zerop left) (goto start) (message "~a" (conflict-done-words buffer)))
-                       (t (goto (conflict-start-at buffer (svref conflicts (if (< i left) i 0))))
+                       (t (goto-shown buffer (conflict-start-at buffer (svref conflicts (if (< i left) i 0))))
                           (message "Kept ~a; ~:d conflict~:p left" what left))))))))))
 
 (define-command conflict-keep-first-side ()

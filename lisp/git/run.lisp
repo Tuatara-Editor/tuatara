@@ -258,8 +258,10 @@ be left out (RUN-GIT-PROGRAM). Nothing is looked at while no place is refused."
                                            (format nil "have git ~a write" (first words)))))
         (check-git-arguments here arguments (format nil "have git ~a write" (first words)))
         (when top
-          (let ((holding (directory-holds-evidence-p top)))
-            (when (and holding (git-writes-work-tree-p arguments))
+          ;; asked of the tree as it stands now: git writes there, or runs the repository's hooks
+          (let* ((writes (git-writes-work-tree-p arguments))
+                 (holding (directory-holds-evidence-p top :anew t)))
+            (when (and holding writes)
               (error 'tuatara.io:writing-refused :operation doing :path top :reason holding))
             holding))))))
 
@@ -361,7 +363,7 @@ ended after *GIT-READING-SECONDS* when SECONDS gives no time, and a command that
 would do more is refused, GIT-REFUSED signalled; the disk failing while its
 shadow is made gives NIL, any other error reaching the caller. Once git has
 run too long there, git is not run there again this session
-\\(NOTE-GIT-TIMED-OUT) until \\[git] asks for it."
+\(NOTE-GIT-TIMED-OUT) until \\[git] asks for it."
   (let* ((git (tuatara.io:find-program "git"))
          (top (ignoring-errors-reported ("finding the repository of ~a" directory) (repository-top directory))))
     (cond ((not (and git top)) (values nil nil))
@@ -550,29 +552,33 @@ when OK, printed too much when TOO-LARGE and said SAID on its error output
 
 (defun run-git-process (command environment &key cancel line errors input seconds limit timed-out)
   "Run git, COMMAND as GIT-PROGRAM-WORDS makes it, as a process of its own
-with ENVIRONMENT, for RUN-GIT-PROGRAM, whose keys these are. Ended past
-SECONDS, while it prints or after, it is ended with every program it
-started, which could hold its output open."
-  (let ((limit (or limit *program-output-limit*)))
+with ENVIRONMENT, for RUN-GIT-PROGRAM, whose keys these are. Not done with
+past SECONDS, while it prints or after, it is ended with every program it
+started, which could hold its output open though git itself has ended; what one
+that left git's process group holds open is read no longer."
+  (let ((limit (or limit *program-output-limit*))
+        ;; past the time the rest is ended at, for what that did not reach
+        (longest (and seconds (+ seconds 1))))
     (tuatara.io:call-with-program
      command
      (lambda (process)
-       (let ((stream (sb-ext:process-output process))
-             (listener (and errors
-                            (tuatara.runtime:make-guarded-thread
-                             (lambda ()
-                               (ignoring-errors-reported ("reading what git says")
-                                 (tuatara.io:read-stream-octets (sb-ext:process-error process)
-                                                                :limit *git-said-limit* :drain t)))
-                             :name "tuatara git messages")))
-             (octets nil) (stopped nil) (cancelled nil) (too-large nil)
-             (timer (and seconds
-                         (sb-ext:make-timer (lambda ()
-                                              (when (sb-ext:process-alive-p process)
-                                                (when timed-out (setf (car timed-out) t))
-                                                (ignoring-errors-reported ("ending git")
-                                                  (sb-ext:process-kill process 9 :process-group))))
-                                            :thread t))))
+       (let* ((stream (sb-ext:process-output process))
+              (listener (and errors
+                             (tuatara.runtime:make-guarded-thread
+                              (lambda ()
+                                (ignoring-errors-reported ("reading what git says")
+                                  (tuatara.io:read-stream-octets (sb-ext:process-error process)
+                                                                 :limit *git-said-limit* :drain t :seconds longest)))
+                              :name "tuatara git messages")))
+              (octets nil) (stopped nil) (cancelled nil) (too-large nil) (over nil) (late nil)
+              (timer (and seconds
+                          (sb-ext:make-timer (lambda ()
+                                               ;; git's group keeps its number while a program of it is left
+                                               (unless over
+                                                 (setf late t)
+                                                 (ignoring-errors-reported ("ending git")
+                                                   (sb-ext:process-kill process 9 :process-group))))
+                                             :thread t))))
          (when timer (sb-ext:schedule-timer timer seconds))
          (unwind-protect
               (progn
@@ -591,7 +597,7 @@ started, which could hold its output open."
                                                   (sb-ext:string-to-octets text :external-format :latin-1)))
                                    (setf stopped t) (return)))))
                     (setf (values octets too-large cancelled)
-                          (tuatara.io:read-stream-octets stream :limit limit :cancel cancel)))
+                          (tuatara.io:read-stream-octets stream :limit limit :cancel cancel :seconds longest)))
                 ;; read to its end: git is done, and how it ended is known once it is waited for, the timer
                 ;; still set for one that shut its output and went on
                 (unless (or stopped cancelled too-large)
@@ -599,13 +605,15 @@ started, which could hold its output open."
                   (tuatara.io:wait-for-program process)
                   (when (and cancel (car cancel) (not (eql 0 (sb-ext:process-exit-code process))))
                     (setf cancelled t))))
-           (when timer (sb-ext:unschedule-timer timer)))
+           (setf over t)
+           (when timer (sb-ext:unschedule-timer timer))
+           (when (and late timed-out) (setf (car timed-out) t)))
          (when (and listener (or stopped cancelled too-large) (sb-ext:process-alive-p process))
            (ignoring-errors-reported ("ending git") (sb-ext:process-kill process 15 :process-group)))
          (let ((said (and listener
                           (let ((octets (sb-thread:join-thread listener :default nil)))
                             (if octets (tuatara.text:lenient-string octets) ""))))
-               (ok (and (not too-large) (not cancelled)
+               (ok (and (not too-large) (not cancelled) (not late)
                         (or stopped (and (not (sb-ext:process-alive-p process))
                                          (eql 0 (sb-ext:process-exit-code process)))))))
            (git-run-result octets ok too-large said :line line :cancelled cancelled))))

@@ -179,26 +179,31 @@ so before asking."
 (defun hex-search (backward)
   "Ask for octets in hex and, in the background, move the hex view's cursor to
 the next place after it that holds them, or with BACKWARD the last before it;
-\\[keyboard-quit] stops the search."
+\\[keyboard-quit] stops the search. Outside the hex view it is turned on
+first as \\[hex-mode] turns it on (for a PDF shown as its pages, the PDF's
+own octets); where that refuses, nothing is asked."
+  (unless (hex-view-here-p)
+    (hex-mode))
   (let* ((b (current-buffer))
-         (typed (read-string (format nil "Search ~:[forward~;backward~] for octets (hex): " backward)))
-         (octets (parse-octets typed)))
-    (if (null octets)
-        (message "Not octets in hex, such as de ad be ef")
-        (let ((rope (tuatara.buffer:buffer-text b)) (p (tuatara.display:hex-point b)))
-          (start-viewer-search
-           b (format nil "the octets ~a" (string-trim " " typed))
-           (lambda (stop)
-             (if backward
-                 (tuatara.syntax:search-backward rope octets :start p :stop stop)
-                 (tuatara.syntax:search-forward rope octets :start (min (1+ p) (tuatara.text:rope-octet-length rope))
-                                                            :stop stop)))
-           (lambda (&optional hit end)
-             (cond ((eq end :stopped) (message "Search stopped"))
-                   (hit (setf (tuatara.display:hex-view-p b) t
-                              (tuatara.display:hex-point b) hit)
-                        (message "Found at 0x~(~x~) (~:d)" hit hit))
-                   (t (message "Not found")))))))))
+         (typed (and (hex-view-here-p)
+                     (read-string (format nil "Search ~:[forward~;backward~] for octets (hex): " backward))))
+         (octets (and typed (parse-octets typed))))
+    (cond ((null typed))
+          ((null octets) (message "Not octets in hex, such as de ad be ef"))
+          (t (let ((rope (tuatara.buffer:buffer-text b)) (p (tuatara.display:hex-point b)))
+               (start-viewer-search
+                b (format nil "the octets ~a" (string-trim " " typed))
+                (lambda (stop)
+                  (if backward
+                      (tuatara.syntax:search-backward rope octets :start p :stop stop)
+                      (tuatara.syntax:search-forward rope octets
+                                                     :start (min (1+ p) (tuatara.text:rope-octet-length rope))
+                                                     :stop stop)))
+                (lambda (&optional hit end)
+                  (cond ((eq end :stopped) (message "Search stopped"))
+                        (hit (setf (tuatara.display:hex-point b) hit)
+                             (message "Found at 0x~(~x~) (~:d)" hit hit))
+                        (t (message "Not found"))))))))))
 
 (define-command hex-search-forward ()
   "Find the next place after the cursor that holds the octets asked for in hex

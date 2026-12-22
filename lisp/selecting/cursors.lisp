@@ -1230,8 +1230,8 @@ say so after what the command itself said."
 
 (defun call-at-cursor-finding (function refusals)
   "Call FUNCTION, which runs a command at one cursor. Two values: what it
-returns, and whether the command found nothing there: T when it said so
-\(NOTE-NOTHING-FOUND), or with REFUSALS true, the REFUSAL it was refused
+returns, and whether the command found nothing there, which is T when it said
+so (NOTE-NOTHING-FOUND), or with REFUSALS true, the REFUSAL it was refused
 with. Without REFUSALS a refusal is not caught."
   (let ((*nothing-found* (list nil)))
     (if refusals

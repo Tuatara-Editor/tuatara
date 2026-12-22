@@ -13,8 +13,8 @@
 (in-package #:tuatara.defaults)
 
 (defparameter *org-done-note-scanner*
-  (cl-ppcre:create-scanner (format nil "- State \"DONE\"[^[\\n]*(\\[~a\\])" (org-timestamp-body)))
-  "A note of an entry's state becoming DONE, the time it was noted a group.")
+  (cl-ppcre:create-scanner (format nil "- State \"([^\"\\n]*)\"[^[\\n]*(\\[~a\\])" (org-timestamp-body)))
+  "A note of an entry's state changed: the keyword it became and the time it was noted, each a group.")
 
 (defparameter *org-agenda-stamp-scanner*
   (let ((stamp (org-timestamp-body)))
@@ -196,7 +196,8 @@ after the stars, its PROPERTIES (an alist), its plain active STAMPS (texts).
 Then its RANGES of days ((FROM TO) texts) and its LOGS \((:CLOSED TIMESTAMP NIL
 NIL), \(:CLOCK FROM DURATION STOPPED OPEN), STOPPED the time of day a clock
 stopped and OPEN true while it has no end, and \(:DONE-NOTE TIMESTAMP NIL NIL
-TICKED), TICKED (DONE . TOTAL) of its checkboxes or NIL). It holds also the
+TICKED KEYWORD), TICKED (DONE . TOTAL) of its checkboxes or NIL, KEYWORD the
+done one noted). It holds also the
 FACTS of its dates the agenda works with, read once (ORG-ENTRY-FACTS). Its KIND
 is :HEADLINE, or :CHECKBOX for a list item with a checkbox kept as a task (an
 open box TODO, a ticked one DONE); SKIP, the stretches of its text that are its
@@ -253,17 +254,25 @@ agenda keeps them (ORG-AGENDA-FILES-KEPT), never opened for it."
         (dolist (tag (agenda-entry-tags entry)) (pushnew tag tags :test #'string=))))
     (nreverse tags)))
 
-(defparameter *org-priority-cookie-scanner* (cl-ppcre:create-scanner "\\[#([A-Z])\\]")
-  "A priority cookie in a heading, [#A], its letter a group.")
+(defparameter *org-priority-cookie-scanner* (cl-ppcre:create-scanner "^[ \\t]*(\\[#([A-Z])\\])")
+  "A priority cookie, [#A], where a heading's stands: at the start of its text,
+its keyword off; the cookie a group and its letter another. One further on is
+words of the title.")
 
-(defun org-heading-priority-letter (heading)
-  "The letter of HEADING's priority cookie ([#A]), as a string; \"B\" when it has none."
-  (multiple-value-bind (match groups) (cl-ppcre:scan-to-strings *org-priority-cookie-scanner* heading)
-    (if match (aref groups 0) "B")))
+(defun org-priority-value (code)
+  "The priority Org gives a headline whose cookie holds the character of CODE,
+as ORG-PROPERTY's :PRIORITY has it: 1000 for each step above C. B for NIL, no
+cookie, and for one that holds no letter from A to Z."
+  (* 1000 (- (char-code #\C) (if (and code (char<= #\A (code-char code) #\Z)) code (char-code #\B)))))
 
-(defun org-heading-priority (heading)
-  "The priority Org gives HEADING's text: 1000 for each step above C, B with no cookie."
-  (* 1000 (- (char-code #\C) (char-code (char (org-heading-priority-letter heading) 0)))))
+(defun org-checkbox-priority (title)
+  "The priority of the checkbox item whose TITLE may begin with a cookie ([#A]), as ORG-PRIORITY-VALUE gives it."
+  (let ((starts (nth-value 2 (cl-ppcre:scan *org-priority-cookie-scanner* title))))
+    (org-priority-value (and starts (char-code (char title (aref starts 1)))))))
+
+(defun agenda-entry-priority-letter (entry)
+  "The letter of the priority of ENTRY, an agenda entry, as a string: B for one with no cookie."
+  (string (code-char (- (char-code #\C) (/ (agenda-entry-priority entry) 1000)))))
 
 (defun org-file-keyword (text name)
   "The value of TEXT's first #+NAME: line, NAME in any case, blanks about it
@@ -322,7 +331,8 @@ category as two more values."
                             (make-org-agenda-entry
                              :file path :text text :position begin :end end :level (org-property headline :level)
                              :todo (org-property headline :todo-keyword) :todo-type (org-property headline :todo-type)
-                             :priority (org-heading-priority heading) :title (or (org-property headline :raw-value) "")
+                             :priority (org-priority-value (org-property headline :priority))
+                             :title (or (org-property headline :raw-value) "")
                              :tags tags :local-tags own :category category :heading heading
                              :scheduled (cdr (assoc "SCHEDULED" planning :test #'string=))
                              :deadline (cdr (assoc "DEADLINE" planning :test #'string=))
@@ -351,15 +361,18 @@ category as two more values."
   "The headlines of the agenda file at PATH, its TEXT, as ORG-AGENDA-ENTRY
 objects in order, with the list items with a checkbox kept as tasks, those
 the agenda leaves out left out (ORG-WALK-ENTRIES); the parse of TEXT as a
-second value."
+second value, and its TODO keywords (ORG-TODO-KEYWORDS-OF) as a third."
   (let* ((tree (org-parse text))
+         (keywords (org-todo-keywords-of text))
+         ;; a time cancelled is none done
+         (done (set-difference (cdr keywords) *org-cancel-keywords* :test #'string=))
          (*org-text* text)
          (entries '()))
     (multiple-value-bind (walked file-tags file-category)
         (org-walk-entries (lambda (entry headline)
                             (let ((items (org-agenda-checkbox-items headline)))
                               (setf (agenda-entry-skip entry) (mapcar #'cdr items))
-                              (push (agenda-entry-read-text entry) entries)
+                              (push (agenda-entry-read-text entry done) entries)
                               (dolist (item items)
                                 (push (org-agenda-checkbox-entry path text (car item) (cdr item)
                                                                  (1+ (agenda-entry-level entry))
@@ -380,7 +393,7 @@ second value."
           (incf line (count #\Newline text :start at :end (agenda-entry-position entry)))
           (setf at (agenda-entry-position entry)
                 (agenda-entry-line entry) line)))
-      (values entries tree))))
+      (values entries tree keywords))))
 
 (defun org-agenda-checkbox-items (node)
   "The list items with a checkbox in NODE's own text (a headline's section, or
@@ -411,7 +424,7 @@ when its last note of a state says DONE."
          (entry (agenda-entry-read-text
                  (make-org-agenda-entry :file path :text text :position (car own) :end (cdr own) :level level
                                         :todo keyword :todo-type (if done 'done 'todo)
-                                        :priority (org-heading-priority title) :title title
+                                        :priority (org-checkbox-priority title) :title title
                                         :tags tags :local-tags '() :category category
                                         :heading (format nil "~a ~a" keyword title)
                                         :properties '() :kind :checkbox))))
@@ -419,8 +432,8 @@ when its last note of a state says DONE."
     (when done
       (let ((groups (nth-value 1 (cl-ppcre:scan-to-strings *org-done-note-scanner*
                                                             text :start (car own) :end (cdr own)))))
-        (when groups
-          (push (list :closed (aref groups 0) nil nil) (agenda-entry-logs entry)))))
+        (when (and groups (string= (aref groups 0) "DONE"))
+          (push (list :closed (aref groups 1) nil nil) (agenda-entry-logs entry)))))
     entry))
 
 (defvar *org-agenda-file-cache* (make-hash-table :test 'equal :synchronized t)
@@ -522,12 +535,21 @@ a larger one is left out, and said to be.")
 (defun org-open-text (buffer)
   "BUFFER's text for a thread of its own to read while BUFFER goes on being
 edited: its rope, which never changes; for a file mapped from disk, whose
-mapping may go with its buffer, a copy when BUFFER has changes not saved. NIL
-when its file is to be read from disk instead: a file mapped from disk with no
-changes, or BUFFER holding more than *ORG-FILE-READ-LIMIT* octets (refused as
-too large there)."
+mapping may go with its buffer, a copy when BUFFER has changes not saved, made
+once while its text stays the same and something uses it. NIL when its file is
+to be read from disk instead: a file mapped from disk with no changes, or
+BUFFER holding more than *ORG-FILE-READ-LIMIT* octets (refused as too large
+there)."
   (cond ((org-read-from-disk-p buffer) nil)
-        ((tuatara.buffer:buffer-mapping buffer) (tuatara.buffer:buffer-string buffer))
+        ((tuatara.buffer:buffer-mapping buffer)
+         ;; held weakly: what the agenda keeps of the file holds the copy, so it lives as long as that does
+         (let ((kept (tuatara.buffer:buffer-local buffer 'org-mapped-text))
+               (version (tuatara.text:version-number (tuatara.buffer:buffer-version buffer))))
+           (or (and kept (eql (car kept) version) (sb-ext:weak-pointer-value (cdr kept)))
+               (let ((text (tuatara.buffer:buffer-string buffer)))
+                 (setf (tuatara.buffer:buffer-local buffer 'org-mapped-text)
+                       (cons version (sb-ext:make-weak-pointer text)))
+                 text))))
         (t (tuatara.buffer:buffer-text buffer))))
 
 (defun org-read-from-disk-p (buffer)
@@ -591,7 +613,9 @@ when it changed: (KEY ENTRIES KEYWORDS HEADINGS), KEY what tells whether it
 changed, ENTRIES as ORG-AGENDA-FILE-ENTRIES gives them, KEYWORDS its TODO
 keywords as ORG-TODO-KEYWORDS-OF gives them, HEADINGS all its headings, those
 the agenda leaves out too, each (LEVEL TITLES POSITION), TITLES from the top
-heading down; NIL when it cannot be read. An error reading its text names
+heading down; NIL when it cannot be read. A file on disk too large to read
+\(*ORG-FILE-READ-LIMIT*) is kept as one with no entries, so that it is said
+once and not tried again until it changes. An error reading its text names
 the file. In a job in the background asked to stop, it ends the job instead
 \(TUATARA.RUNTIME:JOB-CHECK-STOP)."
   (tuatara.runtime:job-check-stop)
@@ -601,16 +625,19 @@ the file. In a job in the background asked to stop, it ends the job instead
         (if (and kept (equal (first kept) key))
             kept
             (let ((text (org-agenda-source-text path source)))
-              (when text
-                (handler-bind ((error (lambda (condition)
-                                        (refuse "~a could not be read: ~a" (file-namestring path)
-                                                (tuatara.runtime:failure-words condition)))))
-                  (multiple-value-bind (entries tree) (org-agenda-file-entries path text)
-                    (setf (gethash path *org-agenda-file-cache*)
-                          (list key entries (org-todo-keywords-of text)
-                                (loop for headline in (org-headlines tree)
-                                      collect (list (org-property headline :level) (org-headline-path headline)
-                                                    (org-node-begin headline))))))))))))))
+              (cond (text
+                     (handler-bind ((error (lambda (condition)
+                                             (refuse "~a could not be read: ~a" (file-namestring path)
+                                                     (tuatara.runtime:failure-words condition)))))
+                       (multiple-value-bind (entries tree keywords) (org-agenda-file-entries path text)
+                         (setf (gethash path *org-agenda-file-cache*)
+                               (list key entries keywords
+                                     (loop for headline in (org-headlines tree)
+                                           collect (list (org-property headline :level) (org-headline-path headline)
+                                                         (org-node-begin headline))))))))
+                    ((and (eq source :disk) (> (org-agenda-source-size key) *org-file-read-limit*))
+                     (setf (gethash path *org-agenda-file-cache*)
+                           (list key '() *org-standard-todo-keywords* '()))))))))))
 
 (defun org-agenda-entries (path)
   "The entries of the agenda file at PATH (native), as ORG-AGENDA-FILE-READ
@@ -724,21 +751,24 @@ plain file's own). Both NIL when FILE names no path."
         (declare (ignore kind))
         (if directory
             (let ((name (directory-name directory))) (values name name))
-            (values nil (nth-value 0 (tuatara.io:path-directory-and-name path))))))))
+            (values nil (tuatara.io:path-directory-and-name path)))))))
 
 (defvar *org-agenda-paths-kept* nil
   "The agenda files last worked out (ORG-AGENDA-FILE-PATHS): (FILES STAMPS
 PATHS), FILES the setting they came from and STAMPS the times of the directories
-listed for it, so that a directory is listed again only when it changed.")
+listed for it, so that a directory is listed again only when it changed.
+Written on the editor's thread alone.")
 
 (defun org-agenda-file-paths (&optional (files nil files-given))
   "FILES, the agenda files in force when not given, as native paths, the home
 directory written ~ taken as it is: a directory as the .org files in it, a
 pattern (* ?) as the files it matches, each in order of name, every file once;
 one that names no path passed over. The directories of the files in force are
-listed again only when one of them changed (*ORG-AGENDA-PATHS-KEPT*). While an agenda is worked
-out from a snapshot of them (*ORG-AGENDA-SNAPSHOT*), the files in force are
-the snapshot's, looked at once when it was taken."
+listed again only when one of them changed (*ORG-AGENDA-PATHS-KEPT*), and what
+the agenda keeps of files no longer among them is then let go of
+\(ORG-AGENDA-FORGET-FILES); away from the editor's thread neither is done.
+While an agenda is worked out from a snapshot of them (*ORG-AGENDA-SNAPSHOT*),
+the files in force are the snapshot's, looked at once when it was taken."
   (if (and (not files-given) *org-agenda-snapshot* (not *org-agenda-snapshot-of-others*))
       (mapcar #'first *org-agenda-snapshot*)
       (let* ((files (if files-given files (org-agenda-files-in-force)))
@@ -751,7 +781,7 @@ the snapshot's, looked at once when it was taken."
             (third kept)
             (let ((paths (org-agenda-file-paths-listed files)))
               ;; only the agenda files in force are kept: another list, asked for in passing, leaves them be
-              (when (equal files (org-agenda-files-in-force))
+              (when (and (not (away-from-editor-p)) (equal files (org-agenda-files-in-force)))
                 (setf *org-agenda-paths-kept* (list (copy-list files) stamps paths))
                 (org-agenda-forget-files paths))
               paths)))))
@@ -895,11 +925,12 @@ line, the days to its deadline (ORG-AGENDA-DEADLINE-ITEM)."
       (make-org-agenda-item :day day :type type :extra extra :time of-day :entry entry :title title :urgency urgency
                             :end (or end range-end) :deadline-days deadline-days))))
 
-(defun agenda-entry-read-text (entry)
+(defun agenda-entry-read-text (entry &optional (done-keywords '("DONE")))
   "Fill ENTRY's STAMPS, RANGES and LOGS from its own text, not its planning
-line, a comment line's left out; ENTRY. A clock is read from its CLOCK: on
-\(ORG-READ-CLOCK-LINE), how long it ran and when it stopped kept when its line
-says both. Complexity: O(the length of its text and its checkbox items)."
+line, a comment line's left out; ENTRY. A note of a state changed is logged as
+done when the state is one of DONE-KEYWORDS, its file's. A clock is read from
+its CLOCK: on (ORG-READ-CLOCK-LINE), how long it ran and when it stopped kept
+when its line says both. Complexity: O(the length of its text and its checkbox items)."
   (let* ((text (agenda-entry-text entry))
          (end (agenda-entry-end entry))
          ;; the checkbox items' own stretches, in the order of the text, passed as the lines go
@@ -917,20 +948,21 @@ says both. Complexity: O(the length of its text and its checkbox items)."
                  (cl-ppcre:scan *org-closed-or-clock-scanner* text :start line-start :end line-end)
                (declare (ignore match-end))
                (cond ((null match)
-                      ;; a note of DONE, as a repeating task leaves each time it is done (a
+                      ;; a note of its being done, as a repeating task leaves each time (a
                       ;; checkbox's is its closing, read with the item)
                       (unless (eq (agenda-entry-kind entry) :checkbox)
                         (let ((groups (nth-value 1 (cl-ppcre:scan-to-strings *org-done-note-scanner* text
                                                                               :start line-start :end line-end))))
-                          (when groups
+                          (when (and groups (member (aref groups 0) done-keywords :test #'string=))
                             ;; the checkboxes ticked then, said on the line after
                             (let* ((next (min end (1+ line-end)))
                                    (next-end (or (position #\Newline text :start next :end end) end))
                                    (ticked (nth-value 1 (cl-ppcre:scan-to-strings *org-boxes-ticked-scanner* text
                                                                                    :start next :end next-end))))
-                              (push (list :done-note (aref groups 0) nil nil
+                              (push (list :done-note (aref groups 1) nil nil
                                           (and ticked
-                                               (cons (parse-integer (aref ticked 0)) (parse-integer (aref ticked 1)))))
+                                               (cons (parse-integer (aref ticked 0)) (parse-integer (aref ticked 1))))
+                                          (aref groups 0))
                                     logs))))))
                      ((aref starts 0) (push (list :closed (subseq text (aref starts 1) (aref ends 1)) nil nil) logs))
                      (t (multiple-value-bind (from to duration) (org-read-clock-line text match line-end)
@@ -1081,7 +1113,10 @@ LOG true, a done task's closing line stands for its scheduled line
         when facts
           append (destructuring-bind (schedule delay repeats) facts
                    (let* ((text (agenda-entry-scheduled entry))
-                          (repeat (org-agenda-repeat-day schedule repeats current today))
+                          (repeat (if (and (= current today) (org-reminder-entry-p entry)
+                                           (org-scheduled-on-p entry today))
+                                      today    ; a reminder on a day it repeats on: at its time
+                                      (org-agenda-repeat-day schedule repeats current today)))
                           (diff (- current schedule))
                           (delay (or delay 0))
                           (past (< schedule today)))
@@ -1220,17 +1255,17 @@ repeats (+1w), or by rule."
 
 (defun org-agenda-repeats-done (entries current)
   "The lines of the times the repeating tasks of ENTRIES were done on the day
-CURRENT, as their notes of DONE say, shown done. A repeating task done goes on
+CURRENT, as their notes of it say, shown done. A repeating task done goes on
 to its next time, and its day keeps what was done on it, its counts saying the
 checkboxes ticked then when its note says (its own cleared for the next time)."
   (let ((day (format-day "%F" current)))
     (loop for entry in entries
           when (org-entry-repeats-p entry)
-            append (loop for (kind timestamp nil nil ticked) in (agenda-entry-logs entry)
+            append (loop for (kind timestamp nil nil ticked keyword) in (agenda-entry-logs entry)
                          when (and (eq kind :done-note) (org-log-on-day-p timestamp day))
                            collect (org-agenda-item entry current "repeat-done" "Done:      " timestamp 100000
                                                     :search-heading nil
-                                                    :title (format nil "DONE ~a"
+                                                    :title (format nil "~a ~a" keyword
                                                                    (if ticked
                                                                        (org-cookies-saying (agenda-entry-title entry)
                                                                                            (car ticked) (cdr ticked))
@@ -1380,11 +1415,22 @@ TEXT's #+FILETAGS:, FILE-TAGS, each once."
 own or taken from above."
   (and *org-reminder-tag* (member *org-reminder-tag* (org-headline-tags-in-force headline text) :test #'string=) t))
 
+(defun org-scheduled-on-p (entry day)
+  "True when what ENTRY is scheduled for comes on DAY, a day number: its date,
+a day its repeater gives after it, or one its rule takes."
+  (let ((facts (agenda-entry-facts entry)))
+    (or (destructuring-bind (&optional date delay repeats) (getf facts :scheduled)
+          (declare (ignore delay))
+          (and date (or (= day date) (and repeats (> day date) (= day (org-repeat-day repeats day :past))))))
+        (loop for (kind nil rule) in (getf facts :rules)
+                thereis (and (eq kind :scheduled) (org-rule-matches-p rule day))))))
+
 (defun org-agenda-reminder-lines (items)
   "ITEMS with the lines of reminders (ORG-REMINDER-ENTRY-P) put right: a
 reminder has one time and no duration, so a range of times shows its start,
-a range of days is listed on its first day alone, and a scheduled reminder
-left over from an earlier day is not carried forward. The kind of a
+a range of days is listed on its first day alone, and a scheduled reminder is
+listed on the days it comes on (ORG-SCHEDULED-ON-P), one left over from an
+earlier day not carried forward. The kind of a
 reminder's line is told by *ORG-AGENDA-REMINDER-KIND-TEXT*, not by
 Scheduled: or (2/3)."
   (loop for item in items
@@ -1393,7 +1439,7 @@ Scheduled: or (2/3)."
                             (org-reminder-entry-p entry))
         unless (and reminder
                     (or (and (org-item-type-in item "past-scheduled")
-                             (not (eql (org-item-day item) (first (getf (agenda-entry-facts entry) :scheduled)))))
+                             (not (org-scheduled-on-p entry (org-item-day item))))
                         (and (org-item-type-in item "block")
                              (notany (lambda (range) (eql (third range) (org-item-day item)))
                                      (getf (agenda-entry-facts entry) :ranges)))))
@@ -1469,7 +1515,7 @@ KEYWORD, the entries with that TODO keyword instead, done or not."
   (cond ((string-equal name "TODO") (agenda-entry-todo entry))
         ((string-equal name "LEVEL") (princ-to-string (agenda-entry-level entry)))
         ((string-equal name "CATEGORY") (agenda-entry-category entry))
-        ((string-equal name "PRIORITY") (org-heading-priority-letter (agenda-entry-heading entry)))
+        ((string-equal name "PRIORITY") (agenda-entry-priority-letter entry))
         ((string-equal name "ITEM") (agenda-entry-title entry))
         ((string-equal name "SCHEDULED") (agenda-entry-scheduled entry))
         ((string-equal name "DEADLINE") (agenda-entry-deadline entry))

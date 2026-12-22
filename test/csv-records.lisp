@@ -34,13 +34,31 @@ newline outside double quotes, or the end."
     (length text)))
 
 (define-test (csv-records field-values-unquoted)
-  ;; a quoted value without its quotes, a doubled quote inside read as one, blanks about it dropped
+  ;; a quoted value without its quotes, a doubled quote inside read as one
   (flet ((value (text) (tuatara.defaults::csv-field-value text 0 (length text))))
     (is string= "plain" (value "plain"))
-    (is string= "a b" (value " \"a b\" "))
+    (is string= "a b" (value (format nil "\"a b\"~c" #\Return)))
     (is string= "say \"hi\"" (value "\"say \"\"hi\"\"\""))
     (is string= "\"" (value "\"\"\"\""))
     (is string= "" (value "\"\""))))
+
+(define-test (csv-records field-read-as-written-spaces-and-all)
+  ;; spaces about a field are part of it, as RFC 4180 has them, and a quote after a space is a plain character;
+  ;; filters, sorting and the header read the same
+  (flet ((value (text) (tuatara.defaults::csv-field-value text 0 (length text))))
+    (is string= " plain " (value " plain "))
+    (is string= " \"a b\" " (value " \"a b\" ")))
+  (let ((buffer (tuatara.buffer:make-buffer "spaces.csv" :text (format nil "id, name~%1, b~%"))))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::set-major-mode buffer 'tuatara.defaults::csv-mode)
+           (is equal '("id" " name") (tuatara.defaults::csv-header-names buffer))
+           (let ((seen '()))
+             (funcall (tuatara.defaults::record-fields-each
+                       (tuatara.defaults::mode-record-fields (tuatara.modes:buffer-major-mode buffer) buffer))
+                      "1, b" 4 1 (lambda (text start end) (push (subseq text start end) seen)))
+             (is equal '(" b") seen)))
+      (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (csv-records ends-and-starts-agree)
   ;; every record's end and start, read where the text is kept, as a scan of the string has them
@@ -223,6 +241,27 @@ newline outside double quotes, or the end."
       (list-records-after "C-x h M-x s o r t - f i e l d s RET n a m e RET"
                           (format nil "10.0.0.1 b~%10.0.0.2 a~%") :mode "hosts-generic-mode")))
 
+(define-test (csv-records columns-of-one-name)
+  ;; each of two columns with one heading can be chosen
+  (let ((offered '(("amount" 0 "1") ("amount" 1 "2") ("city" 2 "x"))))
+    (dolist (n '(1 2 3))
+      (with-functions-replaced ((tuatara.command:completing-read
+                                 (lambda (prompt candidates &rest keys)
+                                   (declare (ignore prompt keys))
+                                   (tuatara.command:candidate-result (nth n candidates)))))
+        (is eql (1- n) (values (tuatara.defaults::read-offered-field offered nil "Column: ")))))
+    (is eql 0 (tuatara.defaults::answered-field "amount" offered nil))
+    (is eql 1 (tuatara.defaults::answered-field "$2" offered nil))))
+
+(define-test (csv-records environment-values)
+  ;; a comment right after the equals sign leaves no value; an escaped quote ends none
+  (loop for (line value) in '(("KEY=a b # c" "a b") ("KEY= # comment" "") ("KEY=#a" "#a") ("KEY=" "")
+                              ("KEY=\"a\\\"b\" # c" "a\\\"b") ("KEY='a\\' b" "a\\") ("export KEY=\"a b\"" "a b"))
+        do (is string= value
+               (tuatara.defaults::dotenv-each line (length line) 1
+                                              (lambda (text start end) (subseq text start end)))
+               "~a" line)))
+
 (define-test (csv-records stray-quote-in-a-field)
   ;; a quote inside a field, as in 12" for inches, opens no quoted field: the records after it
   ;; stay apart for filters, the column at point, the fields read and the sparse colours
@@ -271,3 +310,30 @@ newline outside double quotes, or the end."
       (true (every #'identity first))
       (true (every #'eq first (mapcar (lambda (set) (first (tuatara.defaults::mode-syntax-highlights mode buffer set)))
                                       sets))))))
+
+(define-test (csv-records separator-after-a-quote-in-a-heading)
+  ;; a quote inside a heading is a plain character: it hides no separator after it
+  (flet ((detected (line)
+           (multiple-value-bind (octet found) (tuatara.defaults::detect-delimiter (tuatara.text:string->rope line))
+             (list (code-char octet) found))))
+    (is equal '(#\; t) (detected "Size 12\";Price;Qty"))
+    (is equal '(#\Tab t) (detected (format nil "a\"b~cc~cd" #\Tab #\Tab)))
+    ;; those in a quoted field hide theirs, its quotes doubled or not
+    (is equal '(#\; t) (detected "x;\"a,b,c\";y"))
+    (is equal '(#\; t) (detected "x;\"a \"\"b,c,d\";y"))
+    (is equal '(#\, nil) (detected "\"a;b\""))))
+
+(define-test (csv-records scanned-a-part-at-a-time)
+  ;; split anywhere, as a wrapped line is into rows, a record's columns are read as they are whole
+  (dolist (line '("12\" pipe,b,c" "\"a \"\"q\"\", b\",c\",\"\",d" "\"x\"\"y\",\"z\""))
+    (let* ((rope (tuatara.text:string->rope line)) (size (tuatara.text:rope-octet-length rope)))
+      (flet ((end-of (values) (subseq values 1)))
+        (loop with whole = (end-of (multiple-value-list (tuatara.defaults::csv-scan rope 0 size 44 0 nil)))
+              for split from 0 to size
+              do (multiple-value-bind (ranges field quoted closed)
+                     (tuatara.defaults::csv-scan rope 0 split 44 0 nil)
+                   (declare (ignore ranges))
+                   (is equal whole
+                       (end-of (multiple-value-list
+                                (tuatara.defaults::csv-scan rope split size 44 field quoted :closed closed)))
+                       "~a split at ~d" line split)))))))

@@ -540,30 +540,37 @@ and zooms kept for the next time."
 
 (define-test (pdf-view embedded-file-replaced-refused)
   ;; a PDF from outside replaced at its path after its embedded files were listed: saving one takes nothing
-  ;; out of the file put in its place
-  (with-test-directory (dir)
-    (with-test-directory (trusted)
-      (let ((file (namestring (merge-pathnames "report.pdf" dir)))
-            (other (namestring (merge-pathnames "other.pdf" dir)))
-            (saved (merge-pathnames "note.txt" trusted))
-            (untrusted tuatara-user:*untrusted-directories*))
-        (alexandria:write-byte-vector-into-file (pdf-octets '("Hello") :attachment '("note.txt" "secret inside")) file)
-        (alexandria:write-byte-vector-into-file (pdf-octets '("Other") :attachment '("note.txt" "put in its place"))
-                                                other)
-        ;; set, not bound: the saving is done on a thread of its own
-        (setf tuatara-user:*untrusted-directories* (list (namestring dir)))
-        (unwind-protect
-             (progn
-               (pdf-forget)
-               (let ((f (pdf-session file "a"
-                                     (list (lambda () (rename-file other file))
-                                           (format nil "C-x o s C-a C-k ~a RET" (rimu-typed (namestring trusted)))
-                                           (after-pdf-views (lambda () nil)) :tick)
-                                     :cell-pixels '(10 20) :width 160)))
-                 (false (probe-file saved))
-                 (true (tuatara.frontend.fake:fake-frame-showing f "another file now"))))
-          (setf tuatara-user:*untrusted-directories* untrusted)
-          (pdf-forget))))))
+  ;; out of the file put in its place, its view killed meanwhile or not
+  (dolist (kill-view '(nil t))
+    (with-test-directory (dir)
+      (with-test-directory (trusted)
+        (let ((file (namestring (merge-pathnames "report.pdf" dir)))
+              (other (namestring (merge-pathnames "other.pdf" dir)))
+              (saved (merge-pathnames "note.txt" trusted))
+              (untrusted tuatara-user:*untrusted-directories*))
+          (alexandria:write-byte-vector-into-file (pdf-octets '("Hello") :attachment '("note.txt" "secret inside"))
+                                                  file)
+          (alexandria:write-byte-vector-into-file (pdf-octets '("Other") :attachment '("note.txt" "put in its place"))
+                                                  other)
+          ;; set, not bound: the saving is done on a thread of its own
+          (setf tuatara-user:*untrusted-directories* (list (namestring dir)))
+          (unwind-protect
+               (progn
+                 (pdf-forget)
+                 (let ((f (pdf-session file "a"
+                                       (list (lambda ()
+                                               (rename-file other file)
+                                               ;; its view gone too: the list still knows the file it was made for
+                                               (when kill-view
+                                                 (tuatara.buffer:kill-buffer
+                                                  (tuatara.buffer:find-buffer "report.pdf"))))
+                                             (format nil "C-x o s C-a C-k ~a RET" (rimu-typed (namestring trusted)))
+                                             (after-pdf-views (lambda () nil)) :tick)
+                                       :cell-pixels '(10 20) :width 160)))
+                   (false (probe-file saved))
+                   (true (message-says f "another file now") "view killed: ~a" kill-view)))
+            (setf tuatara-user:*untrusted-directories* untrusted)
+            (pdf-forget)))))))
 
 (define-test (pdf-view embedded-file-not-taken-out-leaves-no-directory)
   ;; a file that cannot be taken out makes no directory for it: the one offered stays unmade
@@ -920,3 +927,18 @@ and zooms kept for the next time."
              (true (loop repeat 200 thereis (eq :regular (tuatara.io:path-kind saved :follow nil)) do (sleep 0.02)))
              (false (tuatara.io:path-kind gone :follow nil)))
         (pdf-forget)))))
+
+(define-test (pdf-view text-read-again-at-its-page)
+  ;; the PDF's text read again (revert-buffer) keeps point on the page it was on
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "report.pdf" dir)))
+      (alexandria:write-byte-vector-into-file (pdf-octets '("First page" "Second page" "Third page")) file)
+      (pdf-forget)
+      (multiple-value-bind (f editor)
+          (pdf-session file nil (list "M->" (format nil "M-x ~a RET" (rimu-typed "revert-buffer"))
+                                      (after-pdf-views (lambda () nil)) :tick))
+        (declare (ignore f))
+        (let ((buffer (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
+              (tuatara.command:*editor* editor))
+          (is = 3 (tuatara.defaults::pdf-view-page-now buffer))))
+      (pdf-forget))))

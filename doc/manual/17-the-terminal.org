@@ -156,7 +156,8 @@ Each key is written as you would write it for =bind-key= in chapter 20:
 
 Programs that fill the screen, such as =less=, =htop= and =nvim=, work as they
 do in any terminal. The mouse works too, when the program asks for it. Hold
-=Shift= while you click if you would rather the editor take the mouse.
+=Shift= while you click if you would rather the editor take the mouse. The back
+and forward buttons of a mouse do nothing there.
 
 #+table: settings *terminal-editor-keys*
 
@@ -306,7 +307,7 @@ a file of it is open already.
 An address does not end in a full stop, comma, semicolon, colon, quote or
 bracket, which close a sentence and not the address (RFC 3986, appendix C). A
 closing bracket stays when its opening one is inside the address, as in
-=https://en.wikipedia.org/wiki/Kea_(bird)=.
+=https://en.wikipedia.org/wiki/Kea_(bird)= and =http://[2001:db8::1]=.
 
 The history view works the same: put the cursor on a link and press =C-c C-o=.
 

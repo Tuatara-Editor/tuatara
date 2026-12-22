@@ -66,10 +66,15 @@ failed, wipe the octets it gave and say why. Then call its AFTER."
 for the job, as decrypting FILE), and THEN on the editor's thread with the values
 it returns, in the background, a job of BUFFER's (QUIET and AFTER as GPG-JOB
 has them), or at once with the terminal lent to gpg-agent's pinentry when
-ASKER is :TERMINAL (GPG-ASKER)."
+ASKER is :TERMINAL (GPG-ASKER), AFTER then called with NIL when the terminal
+could not be lent or the work failed."
   (if (eq asker :terminal)
-      (progn (multiple-value-call then (with-gpg-terminal words (lambda () (funcall work nil))))
-             (when after (funcall after t)))
+      (let ((done nil))
+        (unwind-protect
+             (let ((results (multiple-value-list (with-gpg-terminal words (lambda () (funcall work nil))))))
+               (setf done t)
+               (apply then results))
+          (when after (funcall after done))))
       (tuatara.runtime:start-job-thread
        (make-gpg-job buffer words then quiet after)
        (lambda (job)
@@ -101,14 +106,15 @@ it was. GPG-RUN's four values, the first how many octets gpg wrote."
     (values-list results)))
 
 (defun run-gpg-work (words arguments then &key input-path input passphrase second-path (asker (gpg-asker))
-                                               (buffer (current-buffer)) quiet after output-to)
+                                               (buffer (current-buffer)) quiet after output-to read-whole)
   "Run gpg with ARGUMENTS on WORDS's behalf (words for the job, decrypting
 FILE), its input the file at INPUT-PATH or the octets INPUT, a detached
 signature at SECOND-PATH given as its second input; THEN called with what it
 gave (its output, status lines, whether it ended well and what it said). With
 OUTPUT-TO, a list of a path, a function and PRIVATE as GPG-RUN-TO-FILE takes its
 first three arguments, what gpg writes goes into that file, and the output given
-THEN is how many octets it wrote. In the background, or at once with the
+THEN is how many octets it wrote. READ-WHOLE is called as GPG-RUN calls it, on
+the thread of the work, before THEN. In the background, or at once with the
 terminal lent to gpg-agent's pinentry when ASKER (GPG-ASKER) says it asks there
 \(GPG-IN-BACKGROUND, BUFFER, QUIET and AFTER as it takes them). INPUT, a copy
 made for gpg, and PASSPHRASE, for the minibuffer's loopback, are wiped once gpg
@@ -125,10 +131,12 @@ had for it."
                                   (apply #'gpg-run-to-file
                                          (append output-to (list arguments :input-path input-path
                                                                            :passphrase passphrase :cancel cancel
-                                                                           :second-path second-path :asker asker)))
+                                                                           :second-path second-path :asker asker
+                                                                           :read-whole read-whole)))
                                   (gpg-run arguments :input input :input-path (and (null input) input-path)
                                                      :passphrase passphrase :cancel cancel
-                                                     :second-path second-path :asker asker))
+                                                     :second-path second-path :asker asker
+                                                     :read-whole read-whole))
                            (wipe)))
                        then :asker asker :buffer buffer :quiet quiet
                             :after (lambda (done)
@@ -144,7 +152,7 @@ Stopping one stops the rest; leaving START without starting the work, as
 \\[keyboard-quit] at a question it asks does, stops them too, the files left
 said. FINALLY, when given, a function of no arguments, is called once, when
 none is left or the rest was stopped."
-  (let ((buffer (current-buffer)) (ended nil))
+  (let ((buffer (current-buffer)) (ended nil) (said nil))
     (labels ((end ()
                (unless ended
                  (setf ended t)
@@ -158,7 +166,8 @@ none is left or the rest was stopped."
                             (funcall start (first left)
                                      (lambda (done) (if done (from (rest left)) (end))))
                             (setf started t))
-                       (unless (or started ended)
+                       (unless (or started said)
+                         (setf said t)
                          (message "Not done: ~{~a~^, ~}" (mapcar #'tuatara.io:native-file-name left))
                          (end)))))))
       (from paths))))
@@ -186,6 +195,17 @@ when gpg-agent's pinentry asks."
   (when (gpg-minibuffer-p)
     (let ((typed (gpg-read-passphrase (format nil "Passphrase of your key for ~a (RET: gpg-agent has it): " what))))
       (if (zerop (length typed)) nil typed))))
+
+(defun gpg-message-passphrase (octets what)
+  "With the minibuffer asking for passphrases (GPG-MINIBUFFER-P), the
+passphrase to decrypt an encrypted message with, OCTETS its first octets or
+all of it, WHAT naming it, asked for: its own when a passphrase opens it
+\(OPENPGP-PASSPHRASE-OPENS-P), else your key's (GPG-OWN-PASSPHRASE). NIL when
+gpg-agent's pinentry asks."
+  (when (gpg-minibuffer-p)
+    (if (openpgp-passphrase-opens-p octets)
+        (gpg-passphrase-for what)
+        (gpg-own-passphrase what))))
 
 (defun write-gpg-output (path octets)
   "Write OCTETS, what gpg gave (keys exported), as the file at PATH, never
@@ -227,9 +247,10 @@ beside TARGET, never whole in memory; when gpg ends well, and has said
 STATUS when given (else given back anything), that file takes TARGET's
 place, for you alone when PRIVATE, and is shown in the lists of its
 directory, marked as come from outside when PATH was; say SAID (words) and
-call THEN, a function of no arguments, when given. Else TARGET is left as
-it was, and the file is said not to be VERBed, and why."
-  (let ((name (tuatara.io:native-file-name path)))
+call THEN, when given, with the stamp of the file at PATH when gpg was given
+all of it, unchanged meanwhile, else with NIL. Else TARGET is left as it was,
+and the file is said not to be VERBed, and why."
+  (let ((name (tuatara.io:native-file-name path)) (read nil))
     (flet ((keep-p (statuses ok count) (and ok (if status (gpg-status-p statuses status) (plusp count)))))
       (run-gpg-work (format nil "~aing ~a" verb name) arguments
                     (lambda (count statuses ok words)
@@ -237,16 +258,17 @@ it was, and the file is said not to be VERBed, and why."
                           (progn (keeping-untrusted (path target))
                                  (paths-changed (list target))
                                  (message "~a" said)
-                                 (when then (funcall then)))
+                                 (when then (funcall then read)))
                           (message "~a was not ~aed: ~a" name verb (gpg-failure-words statuses words))))
                     :input-path path :passphrase passphrase :after after
+                    :read-whole (lambda (stamp) (setf read stamp))
                     :output-to (list target #'keep-p private)))))
 
 (defun encrypt-file-to (path encryption &key then after (passphrase nil passphrase-p))
   "Encrypt the file at PATH as ENCRYPTION says (:KEYS, :SYMMETRIC, and the keys'
 :KEY-WORDS to name them by, as READ-ENCRYPTION chooses) into PATH.gpg, written
-over when it exists; THEN, a function of no arguments, called once it is
-written, AFTER as RUN-GPG-WORK takes it. PASSPHRASE, for the minibuffer's
+over when it exists; THEN called once it is written, as GPG-FILE-TO calls it,
+AFTER as RUN-GPG-WORK takes it. PASSPHRASE, for the minibuffer's
 loopback, is asked for when not given, and wiped once gpg has it."
   (let ((target (concatenate 'string path ".gpg")))
     (gpg-file-to path target "encrypt" (gpg-encrypt-arguments encryption)
@@ -262,10 +284,9 @@ loopback, is asked for when not given, and wiped once gpg has it."
 about them to show beside its questions (NIL for none), as three values. In a
 list of a directory: the files marked, or the one on the line, the details
 telling where they are when that is elsewhere, and how many the search filters
-hide (RIMU-QUESTION);
-an error saying why when there is none to VERB. Elsewhere, or with
-\\[universal-argument]: the file shown or asked for with PROMPT
-\(SHOWN-FILE-ARGUMENT)."
+hide (RIMU-QUESTION); an error saying why when there is none to VERB.
+Elsewhere, or with \\[universal-argument]: the file shown or asked for with
+PROMPT (SHOWN-FILE-ARGUMENT)."
   (let ((buffer (current-buffer)))
     (if (and (not (prefix nil)) (typep (buffer-major-mode buffer) 'rimu-mode))
         (let ((paths (or (rimu-chosen-paths buffer :files-only t)
@@ -277,6 +298,23 @@ an error saying why when there is none to VERB. Elsewhere, or with
             (values paths words details)))
         (let ((path (shown-file-argument prompt)))
           (values (list path) (tuatara.io:native-file-name path))))))
+
+(defun gpg-encryption-answers (what encryption wipe-question)
+  "With the minibuffer asking for passphrases (GPG-MINIBUFFER-P), the
+passphrase to encrypt WHAT with as ENCRYPTION says (GPG-PASSPHRASE-FOR); what
+WIPE-QUESTION, a function asking whether to wipe the original, then answers;
+and when it is to be wiped, the passphrase asked for again, as typed then, to
+check it opens what is made: three values, a passphrase NIL when it is not
+asked. Leaving a later question, as \\[keyboard-quit] does, wipes the first
+passphrase."
+  (let ((passphrase (gpg-passphrase-for what :encrypting encryption)) (done nil))
+    (unwind-protect
+         (let* ((wipe (funcall wipe-question))
+                (check (and wipe (getf encryption :symmetric) (gpg-minibuffer-p)
+                            (gpg-read-passphrase "The passphrase again, to check it opens what is made: "))))
+           (setf done t)
+           (values passphrase wipe check))
+      (unless done (wipe-string passphrase)))))
 
 (define-command gpg-encrypt-file (:cursors :once)
   "Encrypt the file shown (in a list of a directory, the files marked, or the
@@ -291,11 +329,11 @@ only after it, asked again, opens what was made."
      (lambda (encryption)
        (let ((paths (gpg-free-targets paths (lambda (path) (concatenate 'string path ".gpg")))))
          (when paths
-           (let* ((symmetric (getf encryption :symmetric))
-                  (passphrase (gpg-passphrase-for what :encrypting encryption))
-                  (wipe (wipe-original-question "the originals once encrypted" encryption (wipe-caveat paths)))
-                  (check (and wipe symmetric (gpg-minibuffer-p)
-                              (gpg-read-passphrase "The passphrase again, to check it opens what is made: "))))
+           (multiple-value-bind (passphrase wipe check)
+               (gpg-encryption-answers what encryption
+                                       (lambda ()
+                                         (wipe-original-question "the originals once encrypted" encryption
+                                                                 (wipe-caveat paths))))
              (gpg-files-in-turn
               paths
               (lambda (path after)
@@ -303,8 +341,9 @@ only after it, asked again, opens what was made."
                 (encrypt-file-to path encryption
                                  :passphrase (and passphrase (copy-seq passphrase))
                                  :after after
-                                 :then (and wipe (lambda ()
+                                 :then (and wipe (lambda (read)
                                                    (wipe-original path (concatenate 'string path ".gpg") encryption
+                                                                  read
                                                                   :passphrase (and check (copy-seq check)))))))
               (lambda ()
                 (wipe-string passphrase)
@@ -312,13 +351,15 @@ only after it, asked again, opens what was made."
      :details details)))
 
 (defun decrypt-file-to (path target &key then after)
-  "Decrypt the file at PATH into the file TARGET, for you alone; THEN, a
-function of no arguments, called once it is written, AFTER as RUN-GPG-WORK
-takes it."
+  "Decrypt the file at PATH into the file TARGET, for you alone; THEN called
+once it is written, as GPG-FILE-TO calls it, AFTER as RUN-GPG-WORK takes it."
   (gpg-file-to path target "decrypt" (list "--decrypt" "--output" "-")
                (format nil "Decrypted as ~a, for you alone" (abbreviated-path target))
                :status "DECRYPTION_OKAY" :private t :then then :after after
-               :passphrase (gpg-passphrase-for (tuatara.io:native-file-name path) :path path)))
+               ;; the file read for it only when it is asked here
+               :passphrase (and (gpg-minibuffer-p)
+                                (gpg-message-passphrase (tuatara.io:file-head path)
+                                                        (tuatara.io:native-file-name path)))))
 
 (defun gpgconf-path ()
   "gpgconf, GnuPG's program that runs its parts: the one beside gpg
@@ -450,25 +491,66 @@ signature\" only for a single good signature on which gpg ended well."
   "Check the signature of the file shown (in a list of a directory, the files
 marked, or the one on the line; with \\[universal-argument], or where there is
 none, one asked for): a detached signature (FILE.sig, FILE.asc) against its
-file, else the signature within the file; say, in turn, who signed it, when,
-and how far that key is trusted. Neither file's access time changes."
-  (gpg-files-in-turn (gpg-files-argument "Verify file: " "verify")
-                     (lambda (path after) (verify-file-at path :after after))))
+file, else the signature within the file; say who signed it, when, and how far
+that key is trusted. Of several, say how many have a good signature and which
+have not, and list what was found of each in a window of its own, unless all
+are good by keys trusted fully. Neither file's access time changes."
+  (let ((paths (gpg-files-argument "Verify file: " "verify")) (found '()))
+    (if (rest paths)
+        (gpg-files-in-turn paths
+                           (lambda (path after)
+                             (verify-file-at path :after after
+                                                  :then (lambda (words state) (push (list path words state) found))))
+                           (lambda () (say-verified paths (reverse found))))
+        (gpg-files-in-turn paths (lambda (path after) (verify-file-at path :after after))))))
+
+(defun signature-state (statuses ok)
+  "What gpg's STATUSES of a verification come to, OK true when gpg ended well:
+:TRUSTED for good signatures alone, each by a key trusted fully or yours; :GOOD
+for good ones alone; else NIL."
+  (let ((signatures (gpg-signatures statuses)))
+    (cond ((not (and ok signatures (every (lambda (signature) (eq (getf signature :status) :good)) signatures))) nil)
+          ((every (lambda (signature) (member (getf signature :trust) '(:ultimate :fully))) signatures) :trusted)
+          (t :good))))
+
+(defun say-verified (paths found)
+  "Say what checking the signatures of the files at PATHS found: FOUND holds
+\(PATH WORDS STATE) for each one checked, STATE as SIGNATURE-STATE gives it. One
+message says how many are good and names those that are not; the words of each
+are listed in a help buffer unless all are :TRUSTED."
+  (flet ((name (path) (tuatara.io:native-file-name path)))
+    (let ((bad (loop for (path nil state) in found unless state collect (name path)))
+          (unchecked (loop for path in paths
+                           unless (find path found :key #'first :test #'string=)
+                             collect (name path))))
+      (unless (or (null found)
+                  (and (null unchecked) (every (lambda (entry) (eq (third entry) :trusted)) found)))
+        (show-help (escape-key-marks (format nil "Signatures checked~%~%~:{~a~%~}~@[Not checked: ~{~a~^, ~}~%~]"
+                                             (mapcar (lambda (entry) (list (second entry))) found) unchecked))))
+      (message "~d of ~d files ~:[have~;has~] a good signature~@[; not good: ~{~a~^, ~}~]~@[; not checked: ~{~a~^, ~}~]"
+               (- (length found) (length bad)) (length paths) (= 1 (- (length found) (length bad))) bad unchecked))))
+
+(defun signature-file-head (path)
+  "The first 200 octets of the file at PATH, for telling what signature it
+holds; none when it is no regular file or cannot be read."
+  (or (tuatara.io:file-head path 200) (make-array 0 :element-type '(unsigned-byte 8))))
 
 (defun clear-signed-file-p (path)
   "True when the file at PATH is clear-signed text, its signature its own
 \(-----BEGIN PGP SIGNED MESSAGE-----)."
-  (search "-----BEGIN PGP SIGNED MESSAGE-----" (tuatara.text:lenient-string (or (tuatara.io:file-head path 200) #()))))
+  (search "-----BEGIN PGP SIGNED MESSAGE-----" (tuatara.text:lenient-string (signature-file-head path))))
 
 (defun detached-signature-file-p (path)
   "True when the file at PATH begins as a detached OpenPGP signature does:
 armoured (-----BEGIN PGP SIGNATURE-----), or a signature packet."
-  (let ((head (or (tuatara.io:file-head path 200) #())))
+  (let ((head (signature-file-head path)))
     (or (search "-----BEGIN PGP SIGNATURE-----" (tuatara.text:lenient-string head))
         (eql 2 (tuatara.io:openpgp-packet-header head 0)))))
 
-(defun verify-file-at (path &key after)
-  "Check the signature of the file at PATH, as \\[gpg-verify-file] does. A
+(defun verify-file-at (path &key after then)
+  "Check the signature of the file at PATH, as \\[gpg-verify-file] does, and say
+what was found, or with THEN, call it instead with the words and what they come
+to (SIGNATURE-STATE). AFTER is as RUN-GPG-WORK takes it. A
 detached signature (.sig, .asc) is checked against the file it is beside,
 and a file with one beside it against that. Else the signature the file
 holds itself is checked, as for clear-signed text, a signed file, or a .asc
@@ -478,8 +560,10 @@ beside a file that is no detached signature."
                   (if data (list "--verify" "--" :second-input "-") (list "--verify" "--" "-"))
                   (lambda (output statuses ok said)
                     (declare (ignore output))
-                    (message "~a~@[ (by ~a)~]: ~a" (tuatara.io:native-file-name path)
-                             (and beside (tuatara.io:native-file-name beside)) (signature-words statuses said ok)))
+                    (let ((words (format nil "~a~@[ (by ~a)~]: ~a" (tuatara.io:native-file-name path)
+                                         (and beside (tuatara.io:native-file-name beside))
+                                         (signature-words statuses said ok))))
+                      (if then (funcall then words (signature-state statuses ok)) (message "~a" words))))
                   :input-path (or data signature) :second-path (and data signature) :after after)))
 
 (defun signature-to-verify (path)
@@ -627,17 +711,7 @@ and a save asks before writing the decrypted text to the file unencrypted."
                                       (message "Not decrypted: ~a" (gpg-failure-words statuses said)))
                                (fill output 0)))
                            :input cipher
-                           :passphrase (block-passphrase cipher))))))))
-
-(defun block-passphrase (cipher)
-  "With the minibuffer asking for passphrases (GPG-MINIBUFFER-P), the
-passphrase for CIPHER, the octets of an armoured encrypted block, asked for:
-its own when a passphrase opens it (OPENPGP-PASSPHRASE-OPENS-P),
-else your key's (GPG-OWN-PASSPHRASE). NIL when gpg-agent's pinentry asks."
-  (when (gpg-minibuffer-p)
-    (if (openpgp-passphrase-opens-p cipher)
-        (gpg-passphrase-for "the block")
-        (gpg-own-passphrase "the block"))))
+                           :passphrase (gpg-message-passphrase cipher "the block"))))))))
 
 (define-command gpg-sign-region ()
   "Clear-sign the text selected in place (-----BEGIN PGP SIGNED MESSAGE-----), with your key."

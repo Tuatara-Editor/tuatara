@@ -112,6 +112,16 @@
                      (dotimes (i 4) (tuatara.runtime:stoppable (sleep 0.01)))
                      :finished)))
 
+(define-test (pool stopped-work-lets-go-of-results)
+  ;; what the tasks finished before the work was stopped is let go of, as when one errs
+  (let ((cancel (list nil)) (discarded '()))
+    (tuatara.runtime:stoppable-work (cancel)
+      (tuatara.runtime:run-tasks (vector (lambda () 1) (lambda () 2)
+                                         (lambda () (sleep 0.2) (tuatara.runtime:stop-work cancel)
+                                           (tuatara.runtime:stoppable (loop (sleep 0.01)))))
+                                 :parallelism 3 :discard (lambda (result) (push result discarded))))
+    (is equal '(1 2) (sort discarded #'<))))
+
 (defun thread-wakings (thread)
   "How many times THREAD has given up the processor of its own accord (waiting or
 asleep), as Linux counts it."

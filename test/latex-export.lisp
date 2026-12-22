@@ -617,6 +617,33 @@ is not offered by M-x either; NIL when it runs there."
                f "survey.org hides text with {{{redact(...)}}}, which only the enhanced export does: M-x org-export-latex-pdf-enhanced-buffer"))
         (false (probe-file (merge-pathnames "survey.tex" dir)))))))
 
+(define-test (latex-export part-looked-through-alone)
+  ;; a subtree exported alone is refused only for what it hides itself, and asked about only for what it shows
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "survey.org" dir))
+          (tuatara-user:*latex-engines* (list (stand-in-latex dir "xelatex"))))
+      (alexandria:write-string-into-file
+       (format nil "* One~%Plain words.~%* Two~%Subject {{{redact(Bo Raglan)}}}.~%") file)
+      (let ((f (export-session file (list "C-u" (export-command "org-export-latex-pdf")) :width 200)))
+        (false (tuatara.frontend.fake:fake-frame-showing f "which only the enhanced export does"))
+        (true (probe-file (merge-pathnames "survey.pdf" dir))))
+      ;; the name it hides shown in the second subtree, not in the first: the first made without a question
+      (alexandria:write-string-into-file
+       (format nil "* One~%Plain words.~%* Two~%Subject {{{redact(Bo Raglan)}}}, then Bo Raglan.~%") file
+       :if-exists :supersede)
+      (delete-file (merge-pathnames "survey.pdf" dir))
+      (export-session file (list "C-u" (export-command "org-export-latex-pdf-enhanced")) :width 200)
+      (false (tuatara.buffer:find-buffer "*Redactions*"))
+      (true (probe-file (merge-pathnames "survey.pdf" dir))))))
+
+(define-test (latex-export error-in-a-file-of-the-same-name)
+  ;; an error in sub/note.tex is not put in note.tex: a name from the root is compared whole
+  (let ((job (tuatara.export::make-pdf-export nil "/d/note.tex" :latex nil nil nil nil)))
+    (setf (tuatara.export::pdf-export-tex job) "/d/note.tex")
+    (is equal '("/d/note.tex" 4) (multiple-value-list (tuatara.export::error-place job '(:file "/d/note.tex" :line 4))))
+    (is equal '("/d/note.tex" 4) (multiple-value-list (tuatara.export::error-place job '(:file "./note.tex" :line 4))))
+    (false (tuatara.export::error-place job '(:file "/d/sub/note.tex" :line 4)))))
+
 (define-test (latex-export cover-title-and-copy)
   ;; the report's cover and facts take #+front_title:, the contents #+title:
   (let ((latex (org-latex-of
@@ -792,7 +819,9 @@ is not offered by M-x either; NIL when it runs there."
       ;; an error in a part alone is told at the line of the file it is on
       (let ((tuatara-user:*latex-engines* (list (stand-in-latex dir "xelatex-broken" :fail t))))
         (let ((f (export-session file (list "M-> C-u" (export-command "org-export-latex-pdf")) :width 220)))
-          (true (tuatara.frontend.fake:fake-frame-showing f "notes.org:10: Undefined control sequence."))))
+          (true (tuatara.frontend.fake:fake-frame-showing f "notes.org:10: Undefined control sequence."))
+          ;; with the line of the file it is on, as written
+          (true (tuatara.frontend.fake:fake-frame-showing f "| Some \\nonsense"))))
       ;; a selection alone: the lines it is on, under the document's keywords
       (export-session file (list "g g j j C-SPC j j" (export-command "org-export-latex")))
       (let ((latex (alexandria:read-file-into-string (merge-pathnames "notes.tex" dir))))
@@ -1991,7 +2020,7 @@ body's w:sectPr, the page Word then takes its own."
         ;; opened safely, as a file from outside is, then opened as usual: exported only shut in all the same
         (let ((f (export-session file (list "M-x e n d - s a f e - v i s i t RET" (export-command "org-export-latex-pdf"))
                                  :width 200)))
-          (true (tuatara.frontend.fake:fake-frame-showing f "notes.org came from outside: it is exported only shut in"))
+          (true (message-says f "notes.org came from outside: it is exported only shut in"))
           (false (tuatara.frontend.fake:fake-frame-showing f "Run LaTeX without the sandbox?")))
         (false (probe-file (merge-pathnames "notes.pdf" dir)))
         (false (probe-file (merge-pathnames "notes.tex" dir)))))))
@@ -2014,7 +2043,7 @@ body's w:sectPr, the page Word then takes its own."
                                            file)
         (pdf-forget)
         (let ((f (export-session file (list (export-command "org-export-latex-pdf") "y RET") :width 200)))
-          (true (tuatara.frontend.fake:fake-frame-showing f "setup.org came from outside: it is exported only shut in")))
+          (true (message-says f "setup.org came from outside: it is exported only shut in")))
         (false (probe-file (merge-pathnames "notes.pdf" dir)))))))
 
 (define-test (latex-export held-by-landlock-without-sandbox)
@@ -2537,8 +2566,12 @@ Shut in.
     (is equal '("Otago, John")
         (mapcar (lambda (a) (cl-ppcre:regex-replace-all "\\\\," a ","))
                 (tuatara.defaults::org-macro-arguments written))))
-  (is string= "Otago\\, John" (tuatara.export::macro-argument-text "Otago\\, John" "name"))
-  (is string= "Otago, John" (tuatara.export::macro-argument-text "Otago, John" "R")))
+  (is string= "Otago, John" (tuatara.export::macro-argument-text "Otago, John" "R"))
+  ;; and what is wrapped comes back as it was, a backslash before a comma too, from either kind
+  (dolist (text '("Otago, John" "12\\,50" "a\\\\,b" "," "\\"))
+    (dolist (name '("name" "R" "protect"))
+      (is string= text (tuatara.export::org-macro-commas (tuatara.export::macro-argument-text text name))
+          "~a in ~a" text name))))
 
 (define-test (latex-export picture-names-read-in-linear-time)
   ;; a line of \includegraphics{ left open, from a note not trusted, is read in time that grows with it alone
@@ -2657,7 +2690,7 @@ Shut in.
       (with-open-file (out (merge-pathnames "big/word/document.xml" dir) :direction :output)
         (write-string (make-string 5000 :initial-element #\x) out))
       (let ((tuatara.defaults::*org-file-read-limit* 1000)
-            (tuatara.defaults::*docx-largest-unpacked* 1000))
+            (tuatara.defaults::*office-largest-unpacked* 1000))
         (fail (tuatara.defaults::latex-template-for "./big.tex" directory) 'tuatara.io:file-system-error)
         (fail (tuatara.defaults::docx-read-directory (concatenate 'string directory "big/"))
               'tuatara.io:file-system-error))
@@ -2935,8 +2968,13 @@ Shut in.
                         (declare (ignore function job problem))
                         (values "/tmp/note.org" 3)))
   (unwind-protect
-       (let ((tuatara.runtime:*secret-at-hand* t))
-         (is string= "note.org:3" (tuatara.export::error-words nil '(:message "Undefined kiwi words"))))
+       (progn
+         (let ((tuatara.runtime:*secret-at-hand* t))
+           (is string= "note.org:3" (tuatara.export::error-words nil '(:message "Undefined kiwi words"))))
+         ;; lines counted from 0 when so set, as the list of errors counts them
+         (let ((tuatara-user:*line-number-start* 0))
+           (is string= "note.org:2: Undefined kiwi words"
+               (tuatara.export::error-words nil '(:message "Undefined kiwi words")))))
     (sb-int:unencapsulate 'tuatara.export::error-place 'test-place)))
 
 (define-test (latex-export hyphenation-asked-shut-in)
@@ -3333,6 +3371,70 @@ and it runs (biber and bibtex asked their version: a biber built for other libra
                 (export-session tex (export-command "latex-export-pdf") :width 250)
                 (false (probe-file log)))))))))
 
+(define-test (latex-export error-place-of-a-long-name)
+  ;; TeX breaks its log at max_print_line columns, 79 unless told otherwise: the error of a file with a long name
+  ;; keeps its line when the program is given a width no line reaches
+  (with-test-directory (dir)
+    (let* ((name "20261124T212524--a-long-note-name-that-the-log-would-break-in-two__project_tuatara.tex")
+           (tex (namestring (merge-pathnames name dir)))
+           (tuatara-user:*latex-engines*
+             (list (stand-in-latex dir "xelatex-folding"
+                                   :also "line=\"$tex:4: Undefined control sequence.\"
+if [ \"${max_print_line:-79}\" -lt ${#line} ]; then
+  printf '%s\\n%s\\n' \"$(printf %s \"$line\" | cut -c1-79)\" \"$(printf %s \"$line\" | cut -c80-)\" > \"$out/$stem.log\"
+else printf '%s\\n' \"$line\" > \"$out/$stem.log\"; fi
+exit 1"))))
+      (alexandria:write-string-into-file
+       (format nil "\\documentclass{article}~%\\begin{document}~%Birds.~%\\nonsense~%\\end{document}~%") tex)
+      (export-session tex (export-command "latex-export-pdf") :width 400)
+      (let ((errors (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*LaTeX errors*"))))
+        (true (search (format nil "~a:4: Undefined control sequence." name) errors) "~a" errors)))))
+
+(define-test (latex-export included-file-in-a-subdirectory)
+  ;; \include of a file in a subdirectory writes its .aux in that subdirectory of the working files, made for it
+  ;; there; one outside them is not made
+  (with-test-directory (dir)
+    (let ((tex (namestring (merge-pathnames "thesis.tex" dir)))
+          (tuatara-user:*latex-engines*
+            (list (stand-in-latex dir "xelatex-including"
+                                  :also "for part in $(sed -n 's/.*include{\\([^}]*\\)}.*/\\1/p' \"$tex\"); do
+  if [ ! -d \"$(dirname \"$out/$part\")\" ]; then
+    printf '%s:3: I can'\"'\"'t write on file `%s.aux'\"'\"'.\\n' \"$tex\" \"$part\" > \"$out/$stem.log\"; exit 1
+  fi
+  : > \"$out/$part.aux\"
+done"))))
+      (alexandria:write-string-into-file
+       (format nil "\\documentclass{article}~%\\begin{document}~%\\include{chapters/one}~%~
+                    \\include{chapters/deep/two}~%\\end{document}~%")
+       tex)
+      (let ((f (export-session tex (export-command "latex-export-pdf") :width 250))
+            (build (tuatara.export::latex-build-directory tex "xelatex-including")))
+        (false (tuatara.buffer:find-buffer "*LaTeX errors*"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "thesis.pdf (xelatex-including)"))
+        (true (probe-file (concatenate 'string build "chapters/deep/two.aux"))))
+      (alexandria:write-string-into-file
+       (format nil "\\documentclass{article}~%\\begin{document}~%\\include{../outside/one}~%\\end{document}~%")
+       tex :if-exists :supersede)
+      (export-session tex (export-command "latex-export-pdf") :width 250)
+      (true (tuatara.buffer:find-buffer "*LaTeX errors*"))
+      (false (probe-file (merge-pathnames "outside/" (tuatara.export::latex-build-place tex)))))))
+
+(define-test (latex-export bibtex-reads-included-aux-in-a-subdirectory)
+  ;; the citations of a file \include takes in from a subdirectory reach bibtex; those of a place outside do not
+  (with-test-directory (dir)
+    (let ((directory (namestring dir)))
+      (ensure-directories-exist (merge-pathnames "chapters/" dir))
+      (alexandria:write-string-into-file
+       ;; the second leads back to this directory by its parent: refused all the same
+       (format nil "\\relax~%\\@input{chapters/one.aux}~%\\@input{../~a/two.aux}~%\\bibdata{refs}~%"
+               (car (last (pathname-directory dir))))
+       (merge-pathnames "thesis.aux" dir))
+      (alexandria:write-string-into-file (format nil "\\citation{kiwi}~%") (merge-pathnames "chapters/one.aux" dir))
+      (alexandria:write-string-into-file (format nil "\\citation{weka}~%") (merge-pathnames "two.aux" dir))
+      (let ((lines (tuatara.export::bibtex-lines directory (concatenate 'string directory "thesis.aux"))))
+        (true (search "\\citation{kiwi}" lines) "~a" lines)
+        (false (search "weka" lines))))))
+
 (define-test (latex-export private-characters-exported)
   ;; a note's own private-use characters, those Nerd Fonts draw, never read as the export's marks
   (let* ((text (format nil "* Head~%Glyphs ~c and ~c5~c here.~%" (code-char #xE000) (code-char #xE000) (code-char #xE001)))
@@ -3728,3 +3830,151 @@ and it runs (biber and bibtex asked their version: a biber built for other libra
       (false (getf (tuatara.defaults::org-latex-parts (format nil "#+options: f:nil~%~a" text)
                                                       :file file :enhanced t)
                    :pictures)))))
+(define-test (latex-export hidden-text-with-commas-found)
+  ;; a comma written \, in a hidden text is a comma, in the check as in what the export hides and prints
+  (flet ((found (text) (mapcar #'second (tuatara.export::redaction-findings text :org))))
+    (is equal '("12,50") (found (format nil "Paid {{{R(12\\,50)}}} then.~%It was 12,50 kr.~%")))
+    (is equal '("12,50") (found (format nil "Paid {{{R(12,50)}}} then.~%It was 12,50 kr.~%"))))
+  ;; printed as it is written, no blank put after a comma, the box as wide as it
+  (let ((note (format nil "Paid {{{R(12,50)}}} or {{{R(1\\,000)}}}.~%")))
+    (true (search "Paid 12,50 or 1,000." (org-latex-of (format nil "#+options: redact:nil~%~a" note) :enhanced t)))
+    (true (search "redactedbox{nnnnn}" (org-latex-of note :enhanced t)))))
+
+(define-test (latex-export names-without-a-caption-are-places)
+  ;; a link to an element with a name leads to a label the document has, its caption left out or not printed
+  (let ((note (format nil "See [[blk]], [[tab]], [[say]] and [[cap]].~%~%#+name: blk~%#+begin_src sh~%ls~%#+end_src~%~%~
+                           #+name: tab~%| a |~%~%#+name: say~%#+caption: Said~%#+begin_quote~%Hm~%#+end_quote~%~%~
+                           #+name: cap~%#+caption: Two~%| b |~%")))
+    (dolist (enhanced '(nil t))
+      (let ((latex (org-latex-of note :enhanced enhanced)) (labels '()) (links '()))
+        (cl-ppcre:do-register-groups (name) ("\\\\label\\{(org\\d+)\\}" latex) (push name labels))
+        (cl-ppcre:do-register-groups (name) ("\\\\(?:ref|autoref)\\{(org\\d+)\\}" latex) (push name links))
+        (cl-ppcre:do-register-groups (name) ("\\\\hyperref\\[(org\\d+)\\]" latex) (push name links))
+        (is = 4 (length labels))
+        (is equal (sort (copy-list labels) #'string<) (sort links #'string<) "~a" latex)
+        (is = 3 (cl-ppcre:count-matches "\\\\phantomsection\\\\label\\{org" latex))))))
+
+(define-test (latex-export words-of-a-note-are-no-latex)
+  ;; a block's name that LaTeX could not have and a size of type that is more than commands' names write no LaTeX
+  (multiple-value-bind (latex output notes)
+      (org-latex-of (format nil "#+begin_~a~%Words~%#+end_~:*~a~%" "x}\\input{/etc/hostname}\\begin{x"))
+    (declare (ignore output))
+    (false (search "/etc/hostname" latex))
+    (true (search (format nil "~%Words~%") latex))
+    (true (find-if (lambda (note) (search "is no name of a LaTeX environment" note)) notes)))
+  (true (search "\\begin{theorem*}" (org-latex-of (format nil "#+begin_theorem*~%Words~%#+end_theorem*~%"))))
+  (flet ((font (value) (multiple-value-list
+                        (org-latex-of (format nil ":EXPORT:~%font: ~a~%:END:~%Words~%" value) :enhanced t))))
+    (destructuring-bind (latex output notes) (font "\\input{/etc/hostname}")
+      (declare (ignore output))
+      (false (search "/etc/hostname" latex))
+      (true (search "font: " (first notes))))
+    (true (search (format nil "{\\small~%") (first (font "\\small"))))))
+
+(define-test (latex-export setting-refused-has-no-effect)
+  ;; a value a setting does not take is said and has no effect: the picture is not set beside the text
+  (multiple-value-bind (latex output notes)
+      (org-latex-of (format nil ":EXPORT:~%beside: below~%:END:~%[[file:/x/x.png]]~%~%Words~%") :enhanced t)
+    (declare (ignore output))
+    (false (search "minipage" latex))
+    (true (find-if (lambda (note) (search "below is none of" note)) notes))))
+
+(define-test (latex-export redactions-after-a-crlf)
+  ;; a call whose brace stands after a line end of CR LF hides its text as after a bare newline
+  (dolist (line-end (list (string #\Newline) (coerce '(#\Return #\Newline) 'string)))
+    (is equal '("Otago")
+        (mapcar #'second (tuatara.export::redaction-findings (format nil "\\R~a{Otago} met Otago." line-end) :latex)))))
+
+(define-test (latex-export redaction-places-of-a-long-line)
+  ;; a place in a long line is listed with the text around it, not with the whole of the line, and a short line whole
+  (let* ((blank (make-string 5000 :initial-element #\.))
+         (text (format nil "first~%  ~aOtago~a~%a short Otago line" blank blank))
+         (cut (tuatara.export::redaction-line-around text (search "Otago" text) 5)))
+    (true (< (length cut) 300))
+    (true (search "Otago" cut))
+    (is char= #\… (char cut 0))
+    (is char= #\… (char cut (1- (length cut))))
+    (is string= "a short Otago line"
+        (tuatara.export::redaction-line-around text (search "Otago" text :from-end t) 5))))
+
+(define-test (latex-export nothing-hidden-said-of-latex)
+  ;; a LaTeX file that hides nothing: the commands looked for are named, not Org's options
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "plain.tex" dir)))
+      (alexandria:write-string-into-file (format nil "Nothing here.~%") file)
+      (let ((f (export-session file (list (export-command "export-check-redactions") #'take-in-redactions-looks)
+                               :width 200)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Nothing in plain.tex is hidden (looked for: \\"))
+        (false (tuatara.frontend.fake:fake-frame-showing f "redact:nil"))))))
+
+(define-test (latex-export copy-put-keeps-its-place)
+  ;; a file put over another keeps that one's permissions; a copy failing part way leaves the old file and
+  ;; nothing beside it; a link where the made file was is never followed
+  (with-test-directory (dir)
+    (let ((made (namestring (merge-pathnames "made.pdf" dir)))
+          (target (namestring (merge-pathnames "case.pdf" dir))))
+      (alexandria:write-string-into-file "%PDF-1.7 new" made)
+      (alexandria:write-string-into-file "%PDF-1.7 old" target)
+      (sb-posix:chmod made #o644)
+      (sb-posix:chmod target #o600)
+      (tuatara.export::put-copy made target)
+      (is string= "%PDF-1.7 new" (alexandria:read-file-into-string target))
+      (is = #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat target))))
+      (alexandria:write-string-into-file "%PDF-1.7 old" target :if-exists :supersede)
+      (sb-int:encapsulate 'tuatara.io:copy-fd-contents 'failing
+                          (lambda (old &rest r) (declare (ignore old r)) (error "No room left on the disk")))
+      (unwind-protect (fail (tuatara.export::put-copy made target))
+        (sb-int:unencapsulate 'tuatara.io:copy-fd-contents 'failing))
+      (is string= "%PDF-1.7 old" (alexandria:read-file-into-string target))
+      (is equal '("case.pdf" "made.pdf")
+          (sort (mapcar #'file-namestring (uiop:directory-files dir)) #'string<))
+      (let ((link (namestring (merge-pathnames "link.pdf" dir))))
+        (sb-posix:symlink target link)
+        (fail (tuatara.export::put-copy link (namestring (merge-pathnames "other.pdf" dir))))
+        (false (probe-file (merge-pathnames "other.pdf" dir)))))))
+
+(define-test (latex-export log-names-run-latex-a-few-times)
+  ;; a document whose log names a new directory on every run is run again only a few times; the directories its
+  ;; own \include lines name are made before the first run, so that many of them need no run again
+  (with-test-directory (dir)
+    (let ((tex (namestring (merge-pathnames "noisy.tex" dir)))
+          (tuatara-user:*latex-engines*
+            (list (stand-in-latex dir "xelatex-noisy"
+                                  :also "echo run >> \"$out/runs.txt\"; n=$(wc -l < \"$out/runs.txt\")
+printf '%s:3: I can'\"'\"'t write on file `d%s/x.aux'\"'\"'.\\n' \"$tex\" \"$n\" > \"$out/$stem.log\"; exit 1"))))
+      (alexandria:write-string-into-file
+       (format nil "\\documentclass{article}~%\\begin{document}~%x~%\\end{document}~%") tex)
+      (export-session tex (export-command "latex-export-pdf") :width 250)
+      (true (tuatara.buffer:find-buffer "*LaTeX errors*"))
+      ;; the first run and at most four more
+      (is <= 5
+          (length (uiop:read-file-lines (concatenate 'string (tuatara.export::latex-build-directory tex "xelatex-noisy")
+                                                     "runs.txt"))))))
+  (with-test-directory (dir)
+    (let ((tex (namestring (merge-pathnames "thesis.tex" dir)))
+          (tuatara-user:*latex-engines*
+            (list (stand-in-latex dir "xelatex-chapters"
+                                  :also "echo run >> \"$out/runs.txt\"
+for part in $(sed -n 's/.*include{\\([^}]*\\)}.*/\\1/p' \"$tex\"); do
+  if [ ! -d \"$(dirname \"$out/$part\")\" ]; then
+    printf '%s:3: I can'\"'\"'t write on file `%s.aux'\"'\"'.\\n' \"$tex\" \"$part\" > \"$out/$stem.log\"; exit 1
+  fi
+done"))))
+      (alexandria:write-string-into-file
+       (format nil "\\documentclass{article}~%\\begin{document}~%~{\\include{~a/one}~%~}\\end{document}~%"
+               '("a" "b" "c" "d" "e" "f"))
+       tex)
+      (let ((f (export-session tex (export-command "latex-export-pdf") :width 250)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "thesis.pdf (xelatex-chapters)")))
+      (is = 1 (length (uiop:read-file-lines (concatenate 'string (tuatara.export::latex-build-directory
+                                                                   tex "xelatex-chapters")
+                                                                  "runs.txt")))))))
+
+(define-test (latex-export included-names-held-to-the-most)
+  ;; the names a LaTeX file takes in by \include are held to the most, and how many more is told
+  (with-test-directory (dir)
+    (let ((tex (namestring (merge-pathnames "many.tex" dir)))
+          (tuatara.export::*latex-included-most* 2))
+      (alexandria:write-string-into-file
+       (format nil "\\include{a/one}~%\\include{b/two}~%\\include{a/one}~%\\include{c/three}~%") tex)
+      (is equal '(("a/one" "b/two") 1) (multiple-value-list (tuatara.export::included-names tex))))))

@@ -278,59 +278,68 @@ your init file:
                      (after (next-line-start b (min end last))))
                 (goto (min after end)))))))))
 
-(defun end-of-line-comment-at (buffer line-start line-end marker)
-  "Where the comment of BUFFER's line from LINE-START to LINE-END that MARKER
-begins starts, or NIL: MARKER at the line's start or after white space, and
-not inside a string as the syntax tree says when one is ready."
-  (let ((line (tuatara.buffer:buffer-string buffer :start line-start :end line-end))
-        (syntax (ready-syntax buffer)))
+(defun end-of-line-comment-at (buffer line line-start marker)
+  "Where the comment that MARKER begins on LINE, the text of BUFFER's line
+starting at LINE-START, starts, as two values, the octet of BUFFER and the
+character of LINE, or NIL: MARKER at the line's start or after white space,
+and not inside a string as the syntax tree says when one is ready."
+  (let ((syntax (ready-syntax buffer)))
     (loop for i = (search marker line) then (search marker line :start2 (1+ i))
           while i
           do (when (or (zerop i) (space-or-tab-char-p (char line (1- i))))
                (let ((at (+ line-start (tuatara.text:string-octet-length line :end i))))
                  (unless (and syntax (eq :string (tuatara.syntax:text-kind-around syntax at)))
-                   (return at)))))))
+                   (return (values at i))))))))
+
+(defun begin-line-comment (buffer line line-start line-end opener closer)
+  "Begin a comment with OPENER at the end of LINE, the text of BUFFER's line
+from LINE-START to LINE-END, point in it: on a blank line right there, after
+code at *COMMENT-COLUMN*, or a space on when the code goes past it. CLOSER, when
+the language has one, goes after point."
+  (check-writable buffer)
+  (let* ((blank (blank-text-p line))
+         (at (if blank
+                 line-end
+                 (+ line-start (tuatara.text:string-octet-length (string-right-trim '(#\Space #\Tab) line)))))
+         (column (tuatara.display:buffer-screen-column buffer at))
+         (gap (cond (blank "")
+                    ((< column *comment-column*) (indentation-text buffer *comment-column* :from column))
+                    (t " ")))
+         (text (format nil "~a~a " gap opener)))
+    (tuatara.buffer:buffer-replace buffer at line-end (format nil "~a~@[ ~a~]" text closer))
+    (goto (+ at (tuatara.text:string-octet-length text)))))
 
 (define-command comment-dwim ()
   "Comment what suits where point is (\\`M-;'): with a region, its lines, or
 uncomment them when they all are, a region ending at a line's start leaving
 that line out (\\[toggle-comment-lines-ret] takes it in); on a line with a
 comment, go into it; on a blank line, begin a comment; after code, begin one
-at the line's end, at *COMMENT-COLUMN*."
+at the line's end, at *COMMENT-COLUMN*. Refused on a line of more than
+*TEXT-SCAN-LIMIT* octets."
   (let* ((b (current-buffer))
          (mode (buffer-major-mode b))
          (region (selected-region b)))
     (if region
         (comment-region-lines b (first region) (second region))
         (multiple-value-bind (marker insert opener closer) (mode-comment-style mode)
-          (let* ((p (point))
+          (let* ((start-marker (or marker opener))
+                 (p (point))
                  (line-start (tuatara.buffer:buffer-line-start b p))
-                 (line-end (tuatara.buffer:buffer-line-end b p))
-                 (line (tuatara.buffer:buffer-string b :start line-start :end line-end))
-                 (start-marker (or marker opener))
-                 (at (and start-marker (end-of-line-comment-at b line-start line-end start-marker))))
+                 (line-end (tuatara.buffer:buffer-line-end b p)))
             (cond
               ((null start-marker) (message "No comment syntax is defined"))
-              (at
-               ;; into the comment there, after its marker and a space
-               (let* ((rest (tuatara.buffer:buffer-string b :start at :end line-end))
-                      (markers (or (position-if-not (lambda (c) (find c start-marker)) rest) (length rest)))
-                      (skip (length (string-right-trim " " (subseq rest 0 markers)))))
-                 (goto (min line-end
-                            (+ at skip (if (and (< (+ at skip) line-end) (eql (char rest skip) #\Space)) 1 0))))))
+              ((> (- line-end line-start) *text-scan-limit*)
+               (refuse "The line is longer than ~a: no comment is looked for or made on it" (scan-limit-words)))
               (t
-               (check-writable b)
-               (let* ((blank (blank-text-p line))
-                      (begin (if blank (or insert opener) (or marker opener)))
-                      (code-end (+ line-start (tuatara.text:string-octet-length
-                                               (string-right-trim '(#\Space #\Tab) line))))
-                      (column (tuatara.display:buffer-screen-column b code-end))
-                      (gap (cond (blank "")
-                                 ((< column *comment-column*)
-                                  (indentation-text b *comment-column* :from column))
-                                 (t " ")))
-                      (at (if blank (+ line-start (tuatara.text:string-octet-length line)) code-end))
-                      (text (format nil "~a~a " gap begin))
-                      (after (if closer (format nil " ~a" closer) "")))
-                 (tuatara.buffer:buffer-replace b at line-end (concatenate 'string text after))
-                 (goto (+ at (tuatara.text:string-octet-length text)))))))))))
+               (let ((line (tuatara.buffer:buffer-string b :start line-start :end line-end)))
+                 (multiple-value-bind (at index) (end-of-line-comment-at b line line-start start-marker)
+                   (if at
+                       ;; into the comment there, after its marker and a space
+                       (let* ((after (or (position-if-not (lambda (c) (find c start-marker)) line :start index)
+                                         (length line)))
+                              (text (if (and (< after (length line)) (char= (char line after) #\Space))
+                                        (1+ after)
+                                        after)))
+                         (goto (+ at (tuatara.text:string-octet-length line :start index :end text))))
+                       (begin-line-comment b line line-start line-end
+                                           (if (blank-text-p line) (or insert opener) start-marker) closer)))))))))))

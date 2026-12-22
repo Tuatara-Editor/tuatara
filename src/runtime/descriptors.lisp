@@ -32,14 +32,16 @@ NIL is left alone. Returns NIL."
   nil)
 
 (defmacro with-fd-closed-on-error ((fd &optional control &rest arguments) &body body)
-  "Run BODY and return what it returns; when an error leaves BODY, the file
-descriptor FD, a form evaluated after BODY has begun, is closed first
-\(CLOSE-FD-QUIETLY with CONTROL and ARGUMENTS), and the error goes on to
-whatever handles it. For a descriptor that BODY hands on when it succeeds."
-  `(handler-bind ((error (lambda (condition)
-                           (declare (ignore condition))
-                           (close-fd-quietly ,fd ,@(when control `(,control ,@arguments))))))
-     ,@body))
+  "Run BODY and return what it returns; when BODY is left in any other way (an
+error, a job's stop, a throw), the file descriptor FD, a form evaluated after
+BODY has begun, is closed on the way out \(CLOSE-FD-QUIETLY with CONTROL and
+ARGUMENTS), and whatever left BODY goes on. For a descriptor that BODY hands
+on when it returns."
+  (let ((done (gensym "DONE")))
+    `(let ((,done nil))
+       (unwind-protect (multiple-value-prog1 (progn ,@body) (setf ,done t))
+         (unless ,done
+           (close-fd-quietly ,fd ,@(when control `(,control ,@arguments))))))))
 
 (defun fd-for-program (fd)
   "File descriptor (FD) FD to be handed to a program started (PRESERVE-FDS of

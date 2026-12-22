@@ -21,8 +21,9 @@
 #     branch rewritten since (WATCH);
 #   - for each pin that differs from the one committed (git HEAD's manifest),
 #     how far it moved, and the difference in what is compiled (src/, the
-#     scanner and its headers, and grammar.js, which a patched grammar is
-#     generated from), written to build/grammar-check/NAME.diff to be read by
+#     scanner and its headers, and grammar.js with the other .js files it may
+#     require, in any directory, which a patched grammar is generated from;
+#     bindings/ left out), written to build/grammar-check/NAME.diff to be read by
 #     hand before the bump goes in: tools/grammars.sh compiles a grammar only
 #     when what it compiles hashes as syntax/grammar-inputs.sha256 records.
 # Nothing in the repository is changed, and nothing fetched is run: only the
@@ -32,11 +33,13 @@
 # $GITHUB_TOKEN; without either, a repository on GitHub STOPS it, not asked
 # about. A history that cannot be fetched STOPS it too.
 # Usage: tools/check-grammar-sources.sh [NAME...]   (every repository when no NAME)
-# Exit status: 0 nothing stops a bump, 1 something does (listed under STOP).
+# Exit status: 0 nothing stops a bump, 1 something does (listed under STOP), 2 a
+# NAME the manifest does not hold.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$root/build/grammar-check"
 . "$root/tools/grammar-build.sh"
+grammars_listed_or_stop tools/check-grammar-sources.sh "$@"
 mkdir -p "$work"
 stale_days=730
 now=$(date +%s)
@@ -353,7 +356,8 @@ while IFS=$'\t' read -r name url commit; do
         https_git -C "$files" diff --stat "$old" "$commit"
         echo
         # the scanner and headers in full; the generated parser's size only
-        https_git -C "$files" diff "$old" "$commit" -- grammar.js '*.h' '*scanner.c' '*scanner.cc' '*.c' ':!*parser.c'
+        https_git -C "$files" diff "$old" "$commit" -- '*.js' ':(exclude,glob)**/bindings/**' '*.h' '*scanner.c' \
+          '*scanner.cc' '*.c' ':!*parser.c'
       } | shown > "$out"
       diffs+=("$name: $out")
     else

@@ -129,7 +129,8 @@ lines are looked at where they are read."
            (unless (spacing-number value)
              (format nil "spacing: ~a is none of single, double or a number (1.15); left out" value)))
           ((string= name "font")
-           (unless (or (assoc value *org-font-sizes* :test #'string-equal) (char= (char value 0) #\\))
+           ;; LaTeX's own commands by name, and nothing else of LaTeX
+           (unless (or (assoc value *org-font-sizes* :test #'string-equal) (cl-ppcre:scan "^(\\\\[A-Za-z]+ *)+$" value))
              (format nil "font: ~a is none of ~{~a~^, ~}; left out" value (mapcar #'car *org-font-sizes*))))
           ((string= name "columns")
            (let ((most (export-most-columns)))
@@ -162,8 +163,8 @@ drawer NODE, naming its line."
 (defun org-export-drawer-settings (drawer)
   "The settings the :EXPORT: DRAWER holds, ((NAME . VALUE) ...) in order, names
 in lower case; a line that is no NAME: VALUE, or names no setting, said
-\(ORG-EXPORT-NOTE-AT) and left out. A value of auto is left out too; a value
-the setting does not take is said (EXPORT-SETTING-FAULT), and has no effect."
+\(ORG-EXPORT-NOTE-AT) and left out. So is a value the setting does not take
+\(EXPORT-SETTING-FAULT); one of auto is left out and not said."
   (let ((begin (org-node-contents-begin drawer)) (end (org-node-contents-end drawer)) (found '()))
     (when (and begin end)
       (dolist (line (uiop:split-string (subseq *org-export-text* begin end) :separator '(#\Newline)))
@@ -179,8 +180,9 @@ the setting does not take is said (EXPORT-SETTING-FAULT), and has no effect."
                            ;; nothing given, or auto: the standard
                            ((or (string= value "") (string-equal value "auto")))
                            (t (let ((fault (export-setting-fault name value)))
-                                (when fault (org-export-note-at drawer "~a" fault)))
-                              (push (cons name value) found)))))))))
+                                (if fault
+                                    (org-export-note-at drawer "~a" fault)
+                                    (push (cons name value) found)))))))))))
     (nreverse found)))
 
 (defun org-export-gather-settings (tree)

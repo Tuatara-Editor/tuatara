@@ -132,12 +132,11 @@ from the end."
 (defun exif-read (octets start &key pages)
   "The tags of the TIFF structure (EXIF) in OCTETS from START, as a list of
 \(PART TAG VALUE) in order, TAG its number, PART one of :IMAGE, :EXIF, :GPS and
-:THUMBNAIL; with PAGES, for a TIFF file whose directories after the first
-are its further pages, those are left out, not read as a thumbnail's; each
-offset checked, each part read once, at most
-*METADATA-MOST-FIELDS* tags. Values are read as their type says: text,
-numbers, fractions as written (1/125), dates as written; text and octets
-to their first 4 KB."
+:THUMBNAIL; with PAGES, for a TIFF file whose directories after the first are
+its further pages, those are left out, not read as a thumbnail's; each offset
+checked, each part read once, at most *METADATA-MOST-FIELDS* tags. Values are
+read as their type says: text, numbers, fractions as written (1/125), dates as
+written; text and octets to their first 4 KB."
   (let* ((big (cond ((tuatara.text:octets-at-p octets "MM" start) t)
                     ((tuatara.text:octets-at-p octets "II" start) nil)
                     (t (return-from exif-read '()))))
@@ -1238,8 +1237,8 @@ looked for in TAIL as well, each part on its own."
   (append (metadata-part
            (case kind
              (:jpeg (jpeg-metadata octets))
-             ;; a camera's raw of TIFF's shape keeps its tags as a TIFF does
-             ;; a TIFF's further directories are its pages, listed under Pictures inside; a raw's, a thumbnail
+             ;; a camera's raw of TIFF's shape keeps its tags as a TIFF does; a TIFF's further directories
+             ;; are its pages, listed under Pictures inside, and a raw's are its thumbnail
              ((:tiff :raw) (and (tuatara.io:tiff-octets-p octets)
                                 (list (exif-section octets 0 "its own tags" :pages (eq kind :tiff)))))
              (:png (png-metadata octets))

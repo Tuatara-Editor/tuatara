@@ -574,3 +574,14 @@ reports not yet shown."
            (true (find "typing ? in a test failed: a simple-error" texts :test #'search) "~s" texts)
            (false (find "kiwi" texts :test #'search) "~s" texts)))
     (drain-debug-reports)))
+
+(define-test (debug-reports log-on-no-plain-file-goes-without)
+  ;; a debug log that is no plain file (a named pipe somebody reads) is not opened, and debugging goes on
+  (with-test-directory (dir)
+    (let ((pipe (namestring (merge-pathnames "log" dir))))
+      (sb-posix:mkfifo pipe #o600)
+      (let ((reader (sb-posix:open pipe (logior sb-posix:o-rdonly sb-posix:o-nonblock))))
+        (unwind-protect
+             (let ((tuatara.runtime:*debug-log-path* pipe) (tuatara.runtime::*debug-log-begun* t))
+               (is eq nil (handler-case (tuatara.runtime::open-debug-log) (error (e) (princ-to-string e)))))
+          (sb-posix:close reader))))))

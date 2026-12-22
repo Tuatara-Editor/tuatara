@@ -5,7 +5,8 @@
 ;;;; each from or to the branch's upstream, from or to a remote asked
 ;;;; for, every remote, tags. Git never asks for a password on the terminal
 ;;;; (the editor's) and never runs a program an address names (it goes only
-;;;; over https, ssh, git and to directories here); the keys and
+;;;; over https, ssh, git and to directories here, these last never for a
+;;;; submodule, whose address the repository names); the keys and
 ;;;; credentials it needs come from your agent and helpers. What ssh asks, a
 ;;;; server's key it has not seen or a key's passphrase, is put to you in the
 ;;;; minibuffer as for a server's files (remote/asking.lisp): ssh itself adds
@@ -20,6 +21,32 @@
 (defparameter *git-protocols* "https:ssh:git:file"
   "The protocols git may reach a server by, as GIT_ALLOW_PROTOCOL lists them:
 https, ssh, git and directories on this computer.")
+
+(defparameter *git-submodule-protocols* "https:ssh:git"
+  "The protocols git may reach the addresses a repository's .gitmodules names
+by, as GIT_ALLOW_PROTOCOL lists them: no directory on this computer, for
+whoever wrote that file chose the address, not you.")
+
+(defun git-into-submodules-p (top arguments)
+  "On a job's thread: true when git running ARGUMENTS for the repository at
+TOP may clone what .gitmodules names: git submodule, but for submodule add,
+whose address is given it; any command told to take the submodules too; a pull
+or a fetch where the settings say every command does (submodule.recurse)."
+  (let* ((words (git-command-words arguments))
+         (command (first words))
+         (options (subseq words 0 (position "--" words :test #'string=))))
+    (or (and (equal command "submodule")
+             (not (equal "add" (find-if-not (lambda (word) (uiop:string-prefix-p "-" word)) (rest words)))))
+        (some (lambda (word)
+                (or (string= word "--recursive")
+                    (and (uiop:string-prefix-p "--recurse-submodules" word)
+                         (string/= word "--recurse-submodules=no"))))
+              options)
+        (and (member command '("pull" "fetch") :test #'equal)
+             ;; with the settings given before the command, as it would have them
+             (equal (format nil "true~%")
+                    (git-job-try nil top (append (ldiff arguments words)
+                                                 (list "config" "--type=bool" "--get" "submodule.recurse"))))))))
 
 (defun git-network-environment (settings &optional (protocols *git-protocols*))
   "What git is given to fetch or push, with SETTINGS, each (KEY VALUE), of its
@@ -60,37 +87,70 @@ With no ssh installed, git is given a command that fails at once."
                   collect (format nil "GIT_CONFIG_KEY_~d=~a" i key)
                   collect (format nil "GIT_CONFIG_VALUE_~d=~a" i value)))))
 
-(defun call-with-git-environment (environment arguments function)
+(defun call-with-git-environment (environment top arguments function)
   "On a job's thread, call FUNCTION with ENVIRONMENT, the NAME=VALUE strings
-given to git running ARGUMENTS. ENVIRONMENT :NETWORK, for git reaching a
-server, gives it GIT-NETWORK-VARIABLES', what ssh asks put to you in the
-minibuffer meanwhile when someone can answer (CALL-ANSWERING-SSH)."
-  (if (eq environment :network)
+given to git running ARGUMENTS for the repository at TOP. :NETWORK first in it,
+for git reaching a server, adds GIT-NETWORK-VARIABLES', no directory here among
+the places it may reach when it takes their addresses from .gitmodules
+\(GIT-INTO-SUBMODULES-P), and what ssh asks is put to you in the minibuffer
+meanwhile when someone can answer (CALL-ANSWERING-SSH)."
+  (if (eq (first environment) :network)
       (call-answering-ssh (format nil "the server of git ~a" (or (first (git-command-words arguments)) ""))
-                          (lambda (ssh asking) (funcall function (git-network-variables ssh asking '()))))
+                          (lambda (ssh asking)
+                            (funcall function
+                                     (append (git-network-variables ssh asking '()
+                                                                    (if (git-into-submodules-p top arguments)
+                                                                        *git-submodule-protocols*
+                                                                        *git-protocols*))
+                                             (rest environment)))))
       (funcall function environment)))
 
 (defparameter *git-network-commands* '("fetch" "pull" "push" "clone" "ls-remote" "fetch-pack" "send-pack"
-                                       "submodule" "subtree" "svn")
+                                       "submodule" "subtree" "svn" "maintenance")
   "The git commands that may reach a server (GIT-REACHES-SERVER-P).")
 
 (defun git-reaches-server-p (words)
   "True when git run with WORDS may reach a server: its command (after any
-options before it) is one of *GIT-NETWORK-COMMANDS*, or is remote update,
-show, prune or set-head. A git alias is not told from the command it is for."
-  (let* ((rest (git-command-words words))
-         (command (first rest)))
-    (and command
-         (or (member command *git-network-commands* :test #'string=)
-             (and (string= command "remote")
-                  (member (second rest) '("update" "show" "prune" "set-head") :test #'equal)))
-         t)))
+options before it) is one of *GIT-NETWORK-COMMANDS*, is remote update, show,
+prune or set-head, remote add fetching at once (-f), or archive asked of a
+remote. A git alias is not told from the command it is for."
+  (destructuring-bind (&optional command &rest rest) (git-command-words words)
+    (flet ((option-p (word) (uiop:string-prefix-p "-" word)))
+      (cond ((null command) nil)
+            ((member command *git-network-commands* :test #'string=) t)
+            ((string= command "archive") (some (lambda (word) (uiop:string-prefix-p "--remote" word)) rest))
+            ((string= command "remote")
+             (let ((action (find-if-not #'option-p rest)))
+               (or (and (member action '("update" "show" "prune" "set-head") :test #'equal) t)
+                   (and (equal action "add")
+                        ;; -f alone, among other letters (-ft), or written out
+                        (some (lambda (word)
+                                (or (string= word "--fetch")
+                                    (and (option-p word) (not (uiop:string-prefix-p "--" word)) (find #\f word) t)))
+                              rest)))))))))
+
+(defun git-no-editor-environment (words)
+  "The environment (NAME=VALUE strings) in which git run with WORDS opens no
+editor, there being no terminal for one: what would have opened it fails,
+saying which menus write a message and change commits. Nothing for a command
+whose own -c options name an editor."
+  (unless (some (lambda (word)
+                  (or (uiop:string-prefix-p "core.editor=" word) (uiop:string-prefix-p "sequence.editor=" word)))
+                (ldiff words (git-command-words words)))
+    (let ((editor (git-sequence-editor
+                   (format nil "echo ~a >&2; exit 1"
+                           (tuatara.text:shell-quoted
+                            (substitute-command-keys
+                             (concatenate 'string "error: no editor opens for a command typed here: "
+                                          "\\<git-status-mode>\\[git-commit-menu] c writes a commit's message, "
+                                          "\\[git-rebase-menu] i rebases as a list says")))))))
+      (list (format nil "GIT_EDITOR=~a" editor) (format nil "GIT_SEQUENCE_EDITOR=~a" editor)))))
 
 (defun git-over-network (doing top arguments done)
   "Run git with ARGUMENTS for the repository at TOP over the network, as a job
 doing DOING, saying DONE once it has (GIT-RUN), and that it works in the
 background meanwhile; what ssh asks is put to you (CALL-WITH-GIT-ENVIRONMENT)."
-  (git-run doing top arguments done :environment :network)
+  (git-run doing top arguments done :environment '(:network))
   (say-in-background doing))
 
 (defun git-ask-remote (prompt top then)
@@ -314,9 +374,10 @@ filters, programs)."
 (define-command git-run-command (:cursors :once)
   "Run git with the words asked for (log --oneline -5, say; quotes group
 words as in a shell) in the repository at hand, no shell between, and show
-what it printed; for what the menus have no action for. While evidence
-directories are named, only git's own commands, with no setting given on the
-line (GIT-COMMAND-REFUSAL)."
+what it printed; for what the menus have no action for. One that would open
+an editor fails, saying which menus to use. While evidence directories are
+named, only git's own commands, with no setting given on the line
+\(GIT-COMMAND-REFUSAL)."
   (with-git-repository (top)
     (multiple-value-bind (words ok) (tuatara.text:command-words (read-string "Run git: "))
       (flet ((run (&optional (own nil own-given))
@@ -325,7 +386,8 @@ line (GIT-COMMAND-REFUSAL)."
                      (message "Nothing run: ~a" refusal)
                      (git-show-output (format nil "Running git ~a" (first words)) top words "*git output*"
                                       :mode 'special-mode :empty (format nil "git ~a printed nothing" (first words))
-                                      :environment (and (git-reaches-server-p words) :network)
+                                      :environment (append (and (git-reaches-server-p words) (list :network))
+                                                           (git-no-editor-environment words))
                                       :after (lambda () (git-refresh-repository top)))))))
         (cond ((not ok) (message "A quote is left open: nothing run"))
               ((null words) (message "Nothing to run"))

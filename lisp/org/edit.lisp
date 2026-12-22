@@ -583,12 +583,16 @@ not done: noted as such \(ORG-OCCURRENCE-NOTE), whatever *ORG-LOG-REPEAT* says."
                                     (org-repeat-log-lines headline text old done now counts cancelling-time)
                                     *org-log-into-drawer*))
          (entry-line-end (or (position #\Newline entry) (length entry)))
-         (headline-text (multiple-value-bind (keyword-at old-end) (org-keyword-span text headline old)
-                          (concatenate 'string (subseq entry 0 (- keyword-at begin)) first-todo " "
-                                       (subseq entry (- old-end begin) entry-line-end))))
+         (passed-over (if cancelling-time (cons cancelling-time cancelled) cancelled))
+         ;; a date in the title repeats as one under it does
+         (headline-text (org-repeat-timestamps
+                         (multiple-value-bind (keyword-at old-end) (org-keyword-span text headline old)
+                           (concatenate 'string (subseq entry 0 (- keyword-at begin)) first-todo " "
+                                        (subseq entry (- old-end begin) entry-line-end)))
+                         now passed-over))
          (body (if (< entry-line-end (length entry)) (subseq entry (1+ entry-line-end)) ""))
-         (moved (org-repeat-timestamps body now (if cancelling-time (cons cancelling-time cancelled) cancelled)))
-         (rule (org-rule-timestamp-in body 0 (length body)))
+         (moved (org-repeat-timestamps body now passed-over))
+         (rule (org-rule-timestamp-in entry 0 (length entry)))
          (done-for (and rule (org-rule-done-text rule (org-headline-property headline "LAST_REPEAT") now cancelled)))
          (subtree (subseq text end subtree-end)))
     (multiple-value-bind (lines boxes-cleared) (org-boxes-cleared (text-lines moved))
@@ -656,9 +660,9 @@ next date instead, unless REPEAT is NIL."
          (now-done (and new (member new done-keywords :test #'string=)))
          (now (org-now)))
     (when (and repeat now-done (not was-done)
-               (or (org-repeating-timestamp-in-p text line-end (org-entry-end headline text))
+               (or (org-repeating-timestamp-in-p text begin (org-entry-end headline text))
                    ;; a task by rule with no day after this one is done for good
-                   (let ((rule (org-rule-timestamp-in text line-end (org-entry-end headline text))))
+                   (let ((rule (org-rule-timestamp-in text begin (org-entry-end headline text))))
                      (and rule (org-rule-goes-on-p rule (org-headline-property headline "LAST_REPEAT") now
                                                    (org-entry-notes headline text))))))
       (return-from org-put-todo (org-repeat-entry parse headline position old new now)))
@@ -835,7 +839,7 @@ time NOW, an occurrence, or NIL. Of a TASK, the time it is done for when
 marked done: by rule, the day ORG-RULE-DONE-DAY gives; else the earliest of
 its timestamps that repeat. Of an entry that is no task, the first of its
 times from today on."
-  (let* ((start (string-line-end text (org-node-begin headline)))
+  (let* ((start (org-node-begin headline))
          (end (org-entry-end headline text))
          (cancelled (org-entry-notes headline text))
          (today (org-today now))
@@ -925,9 +929,7 @@ does not repeat."
   (with-org-structure (parse buffer tree text position)
     (let ((headline (org-current-headline tree position)))
       (if (not (and headline
-                    (org-repeats-in-p text
-                                      (string-line-end text (org-node-begin headline))
-                                      (org-entry-end headline text))))
+                    (org-repeats-in-p text (org-node-begin headline) (org-entry-end headline text))))
           :series
           (if (equal "t" (read-key-choice (format nil "~a:" verb)
                                           (list (cons "t" (format nil "this time~@[ (~a)~]"
@@ -1010,8 +1012,11 @@ ended, not moved on."
 
 (defun org-tags-from-text (text)
   "The tags TEXT names, each once and in order, as written :work:urgent: or
-work urgent or work, urgent."
-  (remove-duplicates (remove "" (cl-ppcre:split "[:,\\s]+" text) :test #'string=) :test #'string= :from-end t))
+work urgent or work, urgent. A character no tag of Org's can hold (letters,
+digits, _ @ # and % are all it reads) is written _: my-tag is my_tag."
+  (remove-duplicates (remove "" (cl-ppcre:split "[:,\\s]+" (cl-ppcre:regex-replace-all "[^\\w@#%:,\\s]" text "_"))
+                             :test #'string=)
+                     :test #'string= :from-end t))
 
 (defun read-org-tags (buffer &optional old)
   "Ask for tags, OLD, a list, written to begin with, offering the tags used in
@@ -1036,7 +1041,7 @@ the last colon, those already written left out; work urgent and
 
 (defun org-headline-without-tags (line)
   "LINE, a headline's, without the tags at its end and the blanks after its text."
-  (string-right-trim *org-blanks* (cl-ppcre:regex-replace *org-tags-end-scanner* line "")))
+  (string-right-trim *org-blanks* (subseq line 0 (org-tags-at-end line 0 (length line)))))
 
 (defun org-headline-with-tags (line tags)
   "The headline LINE with its tags TAGS (a list), put at *ORG-TAGS-COLUMN*,
@@ -1072,9 +1077,10 @@ POSITION (a character of PARSE) kept in its place, and say what was done."
 (define-command org-set-tags-command ()
   "Set the tags of the headline point is under
 (\\`C-c C-q'): asked for with its tags offered, work urgent or :work:urgent:,
-nothing for none; they go at the end of its line, where *ORG-TAGS-COLUMN*
-says, by default one space after its text. With \\[universal-argument], the
-tags of every headline of the buffer put there instead (\\[org-align-all-tags])."
+nothing for none. A character Org reads in no tag becomes _, my-tag my_tag.
+They go at the end of its line, where *ORG-TAGS-COLUMN* says, by default one
+space after its text. With \\[universal-argument], the tags of every headline
+of the buffer put there instead (\\[org-align-all-tags])."
   (when (prefix-argument)
     (return-from org-set-tags-command (org-align-all-tags)))
   (with-org-structure (parse buffer tree text position)
@@ -1136,8 +1142,7 @@ by default one space after its text. With
 
 (define-command org-align-all-tags (:cursors :once)
   "Put the tags of every headline of the buffer where *ORG-TAGS-COLUMN* says:
-by default one space after each one's text, in
-one step to undo."
+by default one space after each one's text, in one step to undo."
   (with-org-structure (parse buffer tree text position)
     (let ((count (org-align-tags-in parse (org-headlines tree) position)))
       (message (if (zerop count) "Tags in place already" (format nil "Tags put in place on ~d headline~:p" count))))))
@@ -1193,10 +1198,11 @@ last line."
 after the one point is in and its sub-items, of the same kind (its bullet, the
 next number, a checkbox [ ] when it has one, counted at once by the cookies
 above). Else a headline of the level point is under after its subtree, with TODO
-a task."
+true a task, its keyword the document's first (#+TODO:, else TODO)."
   (with-org-structure (parse buffer tree text position)
     (let ((item (and (not todo) (org-current-item tree text position)))
-          (headline (org-current-headline tree position)))
+          (headline (org-current-headline tree position))
+          (todo (and todo (first (car (org-parse-todo-keywords parse))))))
       (cond
         ((and item (not (and headline (= (org-node-begin headline) (string-line-start text position)))))
          (let* ((end (org-last-content-end text (org-node-begin item) (org-node-end item)))
@@ -1220,11 +1226,11 @@ a task."
          (let* ((level (org-property headline :level))
                 (content-end (org-last-content-end text (org-node-begin headline) (org-node-end headline)))
                 (blank (< (1+ content-end) (org-node-end headline)))
-                (new (format nil "~%~:[~;~%~]~a ~:[~;TODO ~]" blank (make-string level :initial-element #\*) todo)))
+                (new (format nil "~%~:[~;~%~]~a ~@[~a ~]" blank (make-string level :initial-element #\*) todo)))
            (org-replace-chars parse content-end content-end new :point (+ content-end (length new)))))
         (t
          (let* ((line-end (string-line-end text position))
-                (new (format nil "~%* ~:[~;TODO ~]" todo)))
+                (new (format nil "~%* ~@[~a ~]" todo)))
            (org-replace-chars parse line-end line-end new :point (+ line-end (length new)))))))))
 
 (defun org-renumber-edit (text item number)
@@ -1243,7 +1249,8 @@ or on a headline, a headline of the section's level after its subtree."
   (org-insert-heading nil))
 
 (define-command org-insert-todo-heading ()
-  "A new TODO headline of this level after this subtree."
+  "A new task's headline of this level after this subtree, its keyword the
+document's first (TODO, or the first of its #+TODO: line)."
   (org-insert-heading t))
 
 (defun install-org-editing ()

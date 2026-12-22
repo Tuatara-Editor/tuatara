@@ -115,8 +115,10 @@ word put in it)."
 
 (defun popup-refresh (popup)
   "Match POPUP's candidates against the word it completes when the word has
-changed. False when the list should close: the word gone, or nothing matching
-it and no \\<popup>\\[popup-insert-separator] typed."
+changed, those of a list that is only a part asked for again
+\(POPUP-TAKE-MORE). False when the list should close: the word gone, or
+nothing matching it, no \\<popup>\\[popup-insert-separator] typed and no more
+asked for."
   (multiple-value-bind (start end word) (popup-region popup)
     (declare (ignore start end))
     (cond ((null word) nil)
@@ -132,7 +134,33 @@ it and no \\<popup>\\[popup-insert-separator] typed."
                    (popup-scroll popup) 0
                    (popup-input-seen popup) word
                    (popup-shown popup) nil)
-             (or (plusp (length (popup-candidates popup))) (popup-separator popup)))))))
+             (when (and seen (popup-again popup))
+               (setf (popup-asking popup) t)
+               (funcall (popup-again popup)
+                        (lambda (candidates again) (popup-take-more popup word candidates again))))
+             (or (plusp (length (popup-candidates popup))) (popup-separator popup) (popup-asking popup)))))))
+
+(defun popup-take-more (popup word candidates again)
+  "Take CANDIDATES, what there is for WORD, in place of those POPUP was made
+with, AGAIN asking for more of them as the word changes, or NIL when they are
+all: the list matched anew, the candidate chosen still chosen when it is among
+them. With no CANDIDATES the list stays with those it has; it closes when none
+of them matches. An answer for a word no longer there is let go."
+  (when (and (eq popup (editor-popup *editor*)) (equal word (popup-input-seen popup)))
+    (let ((chosen (and (plusp (length (popup-candidates popup)))
+                       (if (popup-auto popup) (not (minusp (popup-index popup))) (plusp (popup-index popup)))
+                       (candidate-string (aref (popup-candidates popup) (popup-index popup))))))
+      (setf (popup-asking popup) nil)
+      (when candidates
+        (setf (popup-table popup) candidates
+              (popup-again popup) again
+              ;; none seen: every one of them is matched, and nothing asked
+              (popup-input-seen popup) nil))
+      (cond ((not (if candidates (popup-refresh popup) (plusp (length (popup-candidates popup)))))
+             (close-popup *editor*))
+            (chosen
+             (let ((at (position chosen (popup-candidates popup) :key #'candidate-string :test #'string=)))
+               (when at (popup-choose popup at))))))))
 
 (defun popup-follow (editor)
   "Keep EDITOR's completion list with the word it completes: its candidates
@@ -142,7 +170,8 @@ nothing matches it."
     (when (and popup (not (popup-refresh popup)))
       (close-popup editor))))
 
-(defun complete-in-text (target start end table &key annotate document (constituent #'graphic-char-p) keep-order auto)
+(defun complete-in-text (target start end table &key annotate document (constituent #'graphic-char-p) keep-order auto
+                                                again)
   "Complete the word from START to END in TARGET, a buffer whose START and END
 are octet offsets, or :MINIBUFFER, where they are character indices of its
 text, from TABLE, a list of CANDIDATE, matched against the word as the
@@ -151,15 +180,22 @@ more do they are listed beside the cursor (see POPUP). When none does the
 echo area says so. With AUTO, the list opens by itself as the word is typed.
 It is listed with none chosen whenever anything matches, a sole candidate too,
 unless that is the word itself, and nothing is said otherwise. ANNOTATE,
-DOCUMENT, CONSTITUENT and KEEP-ORDER are as POPUP has them."
+DOCUMENT, CONSTITUENT and KEEP-ORDER are as POPUP has them.
+
+AGAIN is given when TABLE is only a part of what there is, as a program that
+offers its best hundred gives it. It is called each time the word changes,
+with a function to call, then or later, with the candidates for the word as it
+is now and AGAIN for them, NIL when they are all; meanwhile the list is
+narrowed among those it has. A sole match of such a list does not go in by
+itself."
   (let* ((editor *editor*)
          (popup (if (eq target :minibuffer)
                     (%make-popup target start (subseq (editor-minibuffer-text editor) end)
-                                 table annotate document constituent keep-order auto)
+                                 table annotate document constituent keep-order auto again)
                     (let ((version (tuatara.buffer:buffer-version target)))
                       (%make-popup target (tuatara.text:make-anchor version start)
                                    (tuatara.text:make-anchor version end :bias :after)
-                                   table annotate document constituent keep-order auto)))))
+                                   table annotate document constituent keep-order auto again)))))
     (close-popup editor)
     (if (not (popup-refresh popup))
         (unless auto (message "No match"))
@@ -167,7 +203,7 @@ DOCUMENT, CONSTITUENT and KEEP-ORDER are as POPUP has them."
                (only (and (= 1 (length candidates)) (aref candidates 0))))
           (cond ((and only (string= (candidate-string only) (popup-input-seen popup)))
                  (unless auto (message "Sole completion")))
-                ((and only (not auto)) (popup-put popup only))
+                ((and only (not auto) (not again)) (popup-put popup only))
                 (t (setf (editor-popup editor) popup)))))))
 
 (defun complete-in-minibuffer (finder &rest keys &key annotate document constituent keep-order)
@@ -348,7 +384,7 @@ describes them."
                     (cons top (+ top size))))))
     (values
      (if (zerop count)
-         (list (let ((text (fit-panel-columns "No match" nil (- width 2))))
+         (list (let ((text (fit-panel-columns (if (popup-asking popup) "Looking" "No match") nil (- width 2))))
                  (list (box-row-text text width)
                        (list (list 0 width '(:popup-annotation :popup))))))
          (loop for i in shown
@@ -553,7 +589,7 @@ the minibuffer's row in the panel under them."
   "The boxes to lay over the screen for EDITOR's completion list, each (ROW
 COLUMN ROWS), ROWS being (STRING SPANS) from screen ROW and COLUMN down: the
 list under the word it completes, or over it where there is no room under it
-(in the minibuffer always over it), and the documentation beside the list.
+\(in the minibuffer always over it), and the documentation beside the list.
 TREE-ROWS rows hold the windows and MINIBUFFER-ROW is the minibuffer's row in
 the panel under them."
   (let ((popup (editor-popup editor)) (width (editor-width editor)))

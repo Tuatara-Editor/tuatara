@@ -139,6 +139,7 @@
   ;; (bind-key "i &" 'insert-digraph :map :leader)
   ;; (bind-key "i ." 'digraph-input-mode :map :leader)
   ;; (bind-key "i -" 'deactivate-input-method :map :leader)
+
   ;; An input method of your own on a key: define a command that calls
   ;; (turn-on-input-method "swedish-postfix" "swedish") and bind it here.
 
@@ -538,6 +539,7 @@
   ;; hiding the lines left out; here also a mode of your own. Not set: logs,
   ;; JSON Lines, todo.txt, hosts, passwd, requirements, .gitignore and .env.
   ;; (setf *line-record-modes* (cons 'ini-mode *line-record-modes*))
+
   ;; While a pattern is typed (C-s, C-x / s), a text too large to go through
   ;; at each key has its matches counted and filtered once typing pauses for
   ;; 3/10 s, the lines in the window shown at once; a smaller one at each key.
@@ -550,10 +552,12 @@
   ;; nzphone: 021 123 4567, (09) 123 4567, +64 21 123 4567, 0064 9 123 4567,
   ;; +64 (0)21 123 4567, 0800 123 456. Not set: Tuatara's only.
   ;; (define-named-pattern "nzlocal" "an NZ number after its 0 or +64"
-  ;;   "(?:[34679][ -]?[0-9]{3}[ -]?[0-9]{4}|2[0-9][ -]?[0-9]{3,4}[ -]?[0-9]{3,4}|(?:800|508)[ -]?[0-9]{3}[ -]?[0-9]{3})")
+  ;;   (concatenate 'string "(?:[34679][ -]?[0-9]{3}[ -]?[0-9]{4}|2[0-9][ -]?[0-9]{3,4}[ -]?[0-9]{3,4}"
+  ;;                "|(?:800|508)[ -]?[0-9]{3}[ -]?[0-9]{3})"))
   ;; (define-named-pattern "nzphone"
   ;;   "a New Zealand phone number, national or international"
-  ;;   "(?<![0-9+])(?:(?:\\+|00)64[ -]?(?:\\(0\\)[ -]?)?[[:nzlocal:]]|0[[:nzlocal:]]|\\(0[34679]\\)[ -]?[0-9]{3}[ -]?[0-9]{4})(?![0-9])")
+  ;;   (concatenate 'string "(?<![0-9+])(?:(?:\\+|00)64[ -]?(?:\\(0\\)[ -]?)?[[:nzlocal:]]|0[[:nzlocal:]]"
+  ;;                "|\\(0[34679]\\)[ -]?[0-9]{3}[ -]?[0-9]{4})(?![0-9])"))
 
   ;;; Showing: line numbers, the line and column of point, wrapping, spelling
 
@@ -1012,7 +1016,7 @@
   ;; (setf *calendar-week-start-day* 0)
 
   ;; A year around point. Not set: 3, the month at point and those beside it;
-  ;; nil: as many as fit side by side.
+  ;; 120 at most; nil: as many as fit side by side.
   ;; (setf *calendar-months* 12)
 
   ;; Months side by side, the rest in rows below. Not set: nil: as many as fit.
@@ -1388,8 +1392,8 @@
   ;; input; (LANGUAGE) for none.
   ;; (setf *language-formatters* '((python "ruff" "format" "-")))
 
-  ;; These languages formatted before each save. Not set: t: every one with a
-  ;; formatter; none.
+  ;; These languages formatted before each save; t: every one with a
+  ;; formatter. Not set: nil: none.
   ;; (setf *format-on-save* '(rust python))
 
   ;; Formatters run as any program, in trusted projects only. Not set: t: shut
@@ -1550,7 +1554,8 @@
 (load-package "tuatara"
   :config
 
-  ;;; Viewing what is not text: the sandbox, pictures, PDFs, office documents
+  ;;; Where Tuatara keeps what files leave behind
+
   ;; Where Tuatara keeps what files you open leave behind, as on an encrypted
   ;; drive when the system's is not: its cache (compiled packages, previews,
   ;; pages drawn, the logs), what it remembers between sessions (recent files,
@@ -1568,6 +1573,8 @@
   ;; you last used it, never while in use; M-x cache-manager shows it, and C-c p
   ;; there pins an entry, kept until you delete it. Not set: "1d".
   ;; (setf *cache-keep* "3d")
+
+  ;;; Viewing what is not text: the sandbox, pictures, PDFs, office documents
 
   ;; The program decoding a file runs shut in by bubblewrap (bwrap), with no
   ;; network and no file but the one; M-x check-health says whether it works.
@@ -1611,8 +1618,9 @@
   ;; PDF pages dark, as the theme. Not set: nil; d in a PDF.
   ;; (setf *pdf-view-dark-pages* t)
 
-  ;; Word, Excel and PowerPoint read as text, LibreOffice never run. Not set: t:
-  ;; pages drawn by LibreOffice in the sandbox, T for text.
+  ;; Word, Excel, PowerPoint and OpenDocument files read as text, LibreOffice
+  ;; never run. Not set: t: pages drawn by LibreOffice in the sandbox, T for
+  ;; text.
   ;; (setf *office-view-pages* nil)
 
   ;; A note read from an office file (Word, Excel, PowerPoint, OpenDocument)
@@ -1729,6 +1737,7 @@
   ;; Seconds a server has to answer each request for its files, and ssh to
   ;; connect, before the work in hand fails. Not set: 30.
   ;; (setf *remote-seconds* 60)
+
   ;; The most a file on another machine may hold to be shown in the preview
   ;; of its list, which P turns on. Not set: 20 MB.
   ;; (setf *remote-preview-size-limit* (* 50 1000 1000))

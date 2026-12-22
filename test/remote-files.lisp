@@ -243,6 +243,35 @@ with a failure and nothing after it, the other writes sent on unanswered.")
                                          (mapcar #'file-namestring (uiop:directory-files dir)))
                 "no new file left beside"))))))
 
+(define-test (remote-files new-file-taken-away-when-its-answer-is-lost)
+  ;; the server made the new file beside the one there, but its answer was lost: the new file is taken away all
+  ;; the same, the file there left as it was
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (target (concatenate 'string there "kept.txt"))
+               (local (concatenate 'string there "local")))
+          (put-file target "as it was")
+          (put-file local "new text")
+          (sb-int:encapsulate 'tuatara.defaults::sftp-handle 'answer-lost
+                              (lambda (function link kind fields path operation)
+                                (let ((handle (funcall function link kind fields path operation)))
+                                  (if (and (eq kind :open) (search "/.kept.txt." path))
+                                      (tuatara.frontend:malformed "the answer lost")
+                                      handle))))
+          (let ((fd (sb-posix:open local sb-posix:o-rdonly)))
+            (unwind-protect
+                 (true (remote-failure (lambda () (tuatara.defaults::remote-upload "box" target fd 8
+                                                                                   :expected (constantly nil)))))
+              (sb-int:unencapsulate 'tuatara.defaults::sftp-handle 'answer-lost)
+              (sb-posix:close fd)))
+          (is string= "as it was" (file-text target))
+          (is equal '() (remove-if-not (lambda (name) (uiop:string-prefix-p ".kept.txt." name))
+                                       (mapcar #'file-namestring (uiop:directory-files dir)))
+              "no new file left beside")
+          (tuatara.defaults::close-remote-links)))))
+
 ;;; Visiting, saving and reading again
 
 (defun remote-session (&rest steps)
@@ -1161,6 +1190,37 @@ box as a visit there makes it."
               (sb-posix:close fd)))
           (tuatara.defaults::close-remote-links)))))
 
+(define-test (remote-files download-stopped-as-it-begins)
+  ;; asked to stop just as the first pieces would be asked for: stopped at once, not waiting for an answer never
+  ;; asked, the connection taken for lost
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let ((path (concatenate 'string (namestring dir) "big.txt"))
+              (copy (merge-pathnames "copy" dir))
+              (looks nil))
+          (alexandria:write-string-into-file (make-string 100000 :initial-element #\x) path)
+          ;; once the file is open, the first look says go on, every later one stop
+          (sb-int:encapsulate 'tuatara.defaults::sftp-arrival-opened 'counted
+                              (lambda (function &rest arguments)
+                                (multiple-value-prog1 (apply function arguments) (setf looks 0))))
+          (sb-int:encapsulate 'tuatara.defaults::remote-cancelled-p 'counted
+                              (lambda (function)
+                                (or (funcall function) (and looks (> (incf looks) 1)))))
+          (let ((fd (sb-posix:open (namestring copy) (logior sb-posix:o-creat sb-posix:o-rdwr) #o600))
+                (tuatara-user:*remote-seconds* 4)
+                (start (get-internal-real-time)))
+            (unwind-protect
+                 (let ((ended (handler-case (progn (tuatara.defaults::remote-download "box" path fd) :read)
+                                (tuatara.runtime:job-stopped () :stopped)
+                                (error (condition) (princ-to-string condition)))))
+                   (true (member ended '(:read :stopped)) "~a" ended)
+                   (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second))))
+              (sb-int:unencapsulate 'tuatara.defaults::remote-cancelled-p 'counted)
+              (sb-int:unencapsulate 'tuatara.defaults::sftp-arrival-opened 'counted)
+              (sb-posix:close fd)))
+          (tuatara.defaults::close-remote-links)))))
+
 (define-test (remote-files preview-only-when-asked)
   ;; a list there starts with no preview; P shows the entry's start, its copy gone afterwards; a file larger than
   ;; the most is not fetched, and says so
@@ -1900,6 +1960,112 @@ box as a visit there makes it."
           (tuatara.defaults::remote-candidates (format nil "/ssh:box:~ab/" (namestring dir)))
           (is = 1 (hash-table-count kept))))))
 
+(define-test (remote-files candidates-kept-from-when-read)
+  ;; candidates of a directory slow to read are kept from when they were read, not from when the reading began
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (ensure-directories-exist (merge-pathnames "a/" dir))
+        (let ((kept tuatara.defaults::**remote-candidates-kept**)
+              (name (format nil "/ssh:box:~aa/" (namestring dir))))
+          (clrhash kept)
+          (sb-int:encapsulate 'tuatara.defaults::read-remote-candidates 'slow
+                              (lambda (function directory) (sleep 0.3) (funcall function directory)))
+          (unwind-protect
+               (let ((before (get-internal-real-time)))
+                 (tuatara.defaults::remote-candidates name)
+                 (true (>= (- (car (gethash name kept)) before) (* 0.3 internal-time-units-per-second))))
+            (sb-int:unencapsulate 'tuatara.defaults::read-remote-candidates 'slow))))))
+
+(define-test (remote-files found-links-asked-together)
+  ;; the links among files given on another machine are asked about in one go, each still told apart
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let ((there (namestring dir)) (entries nil))
+          (put-file (merge-pathnames "a.txt" dir) "a")
+          (sb-posix:symlink "a.txt" (concatenate 'string there "one"))
+          (sb-posix:symlink "gone" (concatenate 'string there "two"))
+          (sb-posix:symlink "a.txt" (concatenate 'string there "three"))
+          (is = 1 (calls-of 'tuatara.defaults::remote-link-details
+                            (lambda ()
+                              (setf entries (tuatara.defaults::remote-found-entries
+                                             (concatenate 'string "/ssh:box:" there)
+                                             '("one" "a.txt" "two" "three"))))))
+          (is equal '("a.txt" nil "gone" "a.txt") (mapcar #'tuatara.io:listed-target entries))
+          (is equal '(:regular nil nil :regular)
+              (mapcar (lambda (entry)
+                        (let ((stamp (tuatara.io:listed-target-stamp entry)))
+                          (and stamp (tuatara.io:stamp-kind stamp))))
+                      entries))
+          (tuatara.defaults::close-remote-links)))))
+
+(define-test (remote-files found-links-kept-when-asking-together-fails)
+  ;; asking about the links together failing, each is asked about alone, those before one that fails keeping their
+  ;; targets; at that failure the rest are not asked about, the connection likely down, and it is said
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let ((there (namestring dir)))
+          (put-file (merge-pathnames "a.txt" dir) "a")
+          (sb-posix:symlink "a.txt" (concatenate 'string there "one"))
+          (sb-posix:symlink "a.txt" (concatenate 'string there "two"))
+          (sb-posix:symlink "a.txt" (concatenate 'string there "three"))
+          (let ((asked 0))
+            (sb-int:encapsulate 'tuatara.defaults::remote-link-details 'failing
+                                (lambda (function host directory names)
+                                  (incf asked)
+                                  (if (or (rest names) (search "two" (first names)))
+                                      (error 'tuatara.io:file-system-error :operation "examine" :path (first names)
+                                                                           :reason "broken")
+                                      (funcall function host directory names))))
+            (unwind-protect
+                 (with-messages-said (said)
+                   (is equal '("a.txt" "" "")
+                       (mapcar #'tuatara.io:listed-target
+                               (tuatara.defaults::remote-found-entries (concatenate 'string "/ssh:box:" there)
+                                                                       '("one" "two" "three"))))
+                   (is = 3 asked "together, then one and two alone")
+                   (true (search "could not be read" (said))))
+              (sb-int:unencapsulate 'tuatara.defaults::remote-link-details 'failing)))
+          (tuatara.defaults::close-remote-links)))))
+
+(define-test (remote-files answer-of-another-kind-breaks-the-connection)
+  ;; a server answering a request for attributes with names: the connection is taken for broken and closed, and the
+  ;; file is one it told nothing of
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (put-file (merge-pathnames "a.txt" dir) "a")
+        (sb-int:encapsulate 'tuatara.defaults::sftp-answer 'other-kind
+                            (lambda (function &rest arguments)
+                              (multiple-value-bind (kind said id) (apply function arguments)
+                                (values (if (eq kind :attrs) :name kind) said id))))
+        (unwind-protect
+             (is equal '(:unknown)
+                 (tuatara.defaults::remote-attributes-each
+                  (list (concatenate 'string "/ssh:box:" (namestring dir) "a.txt")) :failures t))
+          (sb-int:unencapsulate 'tuatara.defaults::sftp-answer 'other-kind))
+        (tuatara.defaults::close-remote-links))))
+
+(define-test (remote-files request-of-another-kind-refused-before-any-is-sent)
+  ;; a lot holding a request whose answer does not stand apart is refused in words, before its first request is
+  ;; sent
+  (let ((sent 0))
+    (sb-int:encapsulate 'tuatara.defaults::sftp-put-packet 'counted
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (incf sent)
+                          sent))
+    (unwind-protect
+         (let ((refusal (handler-case (tuatara.defaults::sftp-ask-each
+                                       nil '((:stat ("/a")) (:read ("handle" 0 10))) "/x" "read")
+                          (tuatara.runtime:refusal (refusal) refusal))))
+           (true (typep refusal 'tuatara.runtime:refusal))
+           (true (search "read is not a request" (princ-to-string refusal)))
+           (is = 0 sent))
+      (sb-int:unencapsulate 'tuatara.defaults::sftp-put-packet 'counted))))
+
 (define-test (remote-files handle-let-go-once)
   ;; a handle is closed on the server once, even when a stop is signalled and goes unhandled
   (if (null (sftp-server-program))
@@ -2216,6 +2382,28 @@ through SSH_ASKPASS, writes the answer in said, and goes no further without one.
         (sb-int:unencapsulate 'tuatara.defaults::ask-ssh-person 'noted)
         (tuatara.defaults::close-ssh-asking asking)))))
 
+(define-test (remote-files ssh-question-after-a-refused-one-answered)
+  ;; a question read with one that was refused is still answered, not left until the pipe is written again
+  (with-test-directory (dir)
+    (let ((asking (tuatara.defaults::open-ssh-asking "/bin/false" (namestring dir) "box" :jump nil))
+          (sent '()))
+      (sb-int:encapsulate 'tuatara.defaults::ask-ssh-person 'noted
+                          (lambda (function asking text)
+                            (declare (ignore function asking))
+                            (and (string= text "Second?") (copy-seq "an answer"))))
+      (sb-int:encapsulate 'tuatara.defaults::send-ssh-answer 'noted
+                          (lambda (function asking number reply)
+                            (declare (ignore function asking))
+                            (push (list number (code-char (aref reply 0))) sent)))
+      (unwind-protect
+           (progn
+             (write-questions dir (list "12" 0 "First?" 0 "13" 0 "Second?" 0))
+             (false (tuatara.defaults::answer-ssh-question asking) "one was refused")
+             (is equal '(("12" #\n) ("13" #\y)) (reverse sent)))
+        (sb-int:unencapsulate 'tuatara.defaults::send-ssh-answer 'noted)
+        (sb-int:unencapsulate 'tuatara.defaults::ask-ssh-person 'noted)
+        (tuatara.defaults::close-ssh-asking asking)))))
+
 (define-test (remote-files ssh-question-script-ends-with-the-editor)
   ;; a question script waiting for its answer ends by itself once the editor that was to answer is gone
   (with-test-directory (dir)
@@ -2342,7 +2530,7 @@ through SSH_ASKPASS, writes the answer in said, and goes no further without one.
   (is eq :server (tuatara.defaults::ssh-question-kind "(me@box) continue connecting (yes/no)? "))
   (is eq :server (tuatara.defaults::ssh-question-kind "Accept updated hostkeys? (yes/no): "))
   (let ((prompt (tuatara.defaults::ssh-question-prompt "box" nil "Enter passphrase for key '/h/id': " "")))
-    (true (search "Your key's passphrase, stays here" prompt)))
+    (true (search "Passphrase of your key (stays here)" prompt)))
   (multiple-value-bind (prompt kind fingerprint details)
       (tuatara.defaults::ssh-question-prompt "box" "gate" "(me@box) Code: " "Use your token."
                                              :warnings '("Not quantum safe."))
@@ -2443,6 +2631,12 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])? "))
   (let ((awaited (tuatara.defaults::make-awaited-answer)) (secret (copy-seq "late")))
     (tuatara.defaults::ask-for-awaited awaited (lambda () (tuatara.defaults::abandon-awaited awaited) secret))
     (false (find #\l secret) "wiped")
+    (false (tuatara.defaults::awaited-answer-answer awaited)))
+  ;; answered as the job stopped, before the answer was taken
+  (let ((awaited (tuatara.defaults::make-awaited-answer)) (secret (copy-seq "hunter2")))
+    (tuatara.defaults::ask-for-awaited awaited (lambda () secret))
+    (tuatara.defaults::abandon-awaited awaited)
+    (false (find #\h secret) "wiped")
     (false (tuatara.defaults::awaited-answer-answer awaited))))
 
 (define-test (remote-files ssh-pipes-taken-away)

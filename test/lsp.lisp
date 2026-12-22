@@ -2863,7 +2863,7 @@ which offers CAPABILITY and never answers: the buffer and the server."
       (let ((tuatara.lsp::*format-in-sandbox* t)
             (input (tuatara.text:string-octets (format nil "a  b~%"))))
         (multiple-value-bind (output said)
-            (tuatara.lsp::formatter-output "/usr/bin/cat" '("cat") input "/tmp/" (list nil))
+            (tuatara.lsp::formatter-output "/usr/bin/cat" '() input "/tmp/" (list nil))
           (is equalp (coerce input 'list) (coerce output 'list) "~a" said)))))
 
 (define-test (lsp server-cannot-pass-for-the-reader)
@@ -3468,7 +3468,7 @@ which offers CAPABILITY and never answers: the buffer and the server."
   (let ((tuatara.lsp::*format-in-sandbox* nil)
         (input (concatenate '(vector (unsigned-byte 8)) (tuatara.text:string-octets "a ") #(255 254 10))))
     (multiple-value-bind (output said)
-        (tuatara.lsp::formatter-output "/usr/bin/cat" '("cat") input "/tmp/" (list nil))
+        (tuatara.lsp::formatter-output "/usr/bin/cat" '() input "/tmp/" (list nil))
       (is equalp (coerce input 'list) (coerce output 'list) "~a" said))))
 
 (define-test (lsp formatter-outside-the-sandbox-held-to-trust)
@@ -3794,3 +3794,221 @@ which offers CAPABILITY and never answers: the buffer and the server."
              (true (tuatara.frontend.fake:fake-frame-showing f "No new name given"))
              (false (member "textDocument/rename" (told log) :test #'string=)))
         (tuatara.lsp::lsp-stop-all)))))
+
+(define-test (lsp failing-work-leaves-the-rest)
+  ;; what waits for work in the background failing is noted, and the rest is handed on
+  (let* ((handed '())
+         (tuatara.lsp::*lsp-background*
+           (list (cons (list '(1)) (lambda (made) (declare (ignore made)) (error "it broke")))
+                 (cons (list '(2)) (lambda (made) (push made handed))))))
+    (tuatara.lsp::lsp-take-in-background)
+    (is equal '(2) handed)
+    (is equal '() tuatara.lsp::*lsp-background*)))
+
+(define-test (lsp said-kept-none)
+  ;; with none of a server's lines kept, reading them goes on
+  (is equal '(() 0) (multiple-value-list (tuatara.lsp::push-capped "a" '() 0 0)))
+  (is equal '(("b" "a") 2) (multiple-value-list (tuatara.lsp::push-capped "b" '("a") 1 1)))
+  (is equal '(("c") 1) (multiple-value-list (tuatara.lsp::push-capped "c" '("b" "a") 2 1))))
+
+(define-test (lsp requests-numbered-one-way)
+  ;; every request to a server has a number of its own, the question to end too
+  (let ((server (server-taking-changes :utf-8)) (tuatara.lsp::*lsp-servers* '()))
+    (tuatara.lsp::lsp-request server "one" nil #'list)
+    (tuatara.lsp::lsp-promise server "two" nil)
+    (tuatara.lsp::lsp-send-request server "three")
+    (is equal '(("one" 1) ("two" 2) ("three" 3))
+        (let* ((sent (messages-written server)) (first (tuatara.text:json-get (first sent) "id")))
+          (mapcar (lambda (m) (list (tuatara.text:json-get m "method") (- (tuatara.text:json-get m "id") first -1)))
+                  sent)))))
+
+(define-test (lsp state-sign-makes-nothing)
+  ;; asked in each frame for each window, how servers serve a buffer makes no garbage
+  (let* ((buffer (tuatara.buffer:make-buffer "state.py"))
+         (doc (tuatara.lsp::make-lsp-doc buffer nil "file:///tmp/state.py")))
+    (setf (tuatara.lsp::lsp-doc-servers doc) (list (stand-in-server "tui" :starting) (stand-in-server "kea" :ready))
+          (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-docs) (list doc))
+    (is eq :ready (tuatara.lsp::lsp-buffer-state buffer))
+    (flet ((made (function)
+             (let ((before (bytes-consed)))
+               (dotimes (i 10000) (funcall function buffer))
+               (- (bytes-consed) before))))
+      (tuatara.lsp::lsp-buffer-state buffer)
+      (let ((docs (made #'tuatara.lsp::buffer-docs)) (state (made #'tuatara.lsp::lsp-buffer-state)))
+        (true (< state (+ docs 50000)) "~:d octets made, ~:d by reading the documents" state docs)))
+    (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-docs) nil)
+    (tuatara.buffer:kill-buffer buffer)))
+
+(define-test (lsp code-fences-of-any-language-taken-out)
+  (dolist (language '("" "python" "c++" "c#" "objective-c" "rust,ignore"))
+    (is equal (format nil "int f();~%~%Text")
+        (tuatara.lsp::markup-text (tuatara.text:json-object
+                                   "kind" "markdown"
+                                   "value" (format nil "```~a~%int f();~%```~%~%Text" language)))
+        "~a" language)))
+
+(define-test (lsp fixes-asked-for-with-the-whole-diagnostic)
+  ;; a server is sent back what it found as it sent it, code and data with it, where the text now has it, and
+  ;; nothing another server found
+  (let ((tuatara.lsp::*lsp-doc-spec-functions* '()))
+    (multiple-value-bind (buffer doc server) (one-doc-session (format nil "import os~%"))
+      (unwind-protect
+           (let* ((other (stand-in-server "tui" :ready))
+                  (item (tuatara.text:json-read
+                         "{\"range\": {\"start\": {\"line\": 0, \"character\": 7},
+                                       \"end\": {\"line\": 0, \"character\": 9}},
+                           \"severity\": 2, \"message\": \"unused\", \"code\": \"F401\", \"source\": \"Ruff\",
+                           \"data\": {\"fix\": [1, 2]}}")))
+             (dolist (by (list server other))
+               (tuatara.lsp::keep-diagnostics buffer (cons doc by)
+                                              (tuatara.lsp::diagnostic-entries doc by (vector item))))
+             (tuatara.buffer:buffer-insert buffer 0 (format nil "x = 1~%"))
+             (tuatara.lsp::lsp-send-text buffer)
+             (let ((sent (tuatara.text:json-get (tuatara.lsp::code-action-params
+                                                 doc server 13 13 (tuatara.lsp::buffer-diagnostics buffer))
+                                                "context" "diagnostics")))
+               (is = 1 (length sent))
+               (is equal "F401" (tuatara.text:json-get sent 0 "code"))
+               (is equal "Ruff" (tuatara.text:json-get sent 0 "source"))
+               (is eql 2 (tuatara.text:json-get sent 0 "data" "fix" 1))
+               (is eql 1 (tuatara.text:json-get sent 0 "range" "start" "line"))
+               (is eql 0 (tuatara.text:json-get item "range" "start" "line"))))
+        (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-docs) nil)
+        (tuatara.buffer:kill-buffer buffer))))
+  (true (tuatara.text:json-true-p (tuatara.text:json-get (tuatara.lsp::lsp-capabilities)
+                                                         "textDocument" "publishDiagnostics" "dataSupport"))))
+
+(define-test (lsp list-of-all-found-capped)
+  ;; the list of what servers found holds the worst of all the open files too, in their order, and says so
+  (let ((buffer (tuatara.buffer:make-buffer "many.py" :text (format nil "~{~a~%~}" (loop for i below 40 collect i))))
+        (list (tuatara.buffer:make-buffer "list"))
+        (tuatara.lsp::*lsp-most-diagnostics* 10)
+        (tuatara.lsp::*lsp-file-diagnostics* (make-hash-table :test 'equal)))
+    (let ((tuatara.buffer:*buffers* (list buffer)))
+      (tuatara.lsp::keep-diagnostics buffer (cons :doc :server)
+                                     (loop for i below 40
+                                           collect (tuatara.lsp::make-diagnostic i (1+ i) (if (< i 35) 2 1) "m" "kea")))
+      (tuatara.lsp::diagnostics-show list))
+    (let ((text (tuatara.buffer:buffer-string list)))
+      (true (search "servers: 40, the worst 10 shown" text) "~a" text)
+      (is = 11 (count #\Newline text))
+      (is = 5 (cl-ppcre:count-matches "error" text)))
+    (mapc #'tuatara.buffer:kill-buffer (list buffer list))))
+
+(define-test (lsp partial-completions-asked-for-again)
+  ;; a server that says its completions are a part of what it has is asked again as more is typed, the list kept
+  ;; open meanwhile though none it holds fits
+  (with-test-directory (dir)
+    (ensure-directories-exist (merge-pathnames ".git/" dir))
+    (let ((file (namestring (merge-pathnames "p.py" dir)))
+          (tuatara.defaults::*modal-editing* nil)
+          (tuatara-user:*language-servers* (stand-in-server-setting (merge-pathnames "told.log" dir)))
+          (tuatara-user:*untrusted-directories* '())
+          (tuatara-user:*typing-pause* 0.05))
+      (alexandria:write-string-into-file (format nil "# a part only~%bad~%") file)
+      (labels ((buffer () (tuatara.buffer:find-buffer "p.py"))
+               (listed () (let ((popup (tuatara.command::editor-popup tuatara.command:*editor*)))
+                            (and popup (map 'list #'tuatara.command:candidate-string
+                                            (tuatara.command::popup-candidates popup))))))
+        (unwind-protect
+             (progn
+               (auto-save-session
+                (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
+                      (list :until (lambda () (and (buffer) (tuatara.lsp::buffer-diagnostics (buffer)))))
+                      "M-> n a M-x c o m p l e t i o n - a t - p o i n t RET"
+                      (list :until (lambda () (equal '("name_1" "name_2" "name_3") (sort (listed) #'string<))))
+                      "m e _ 4" (list :until (lambda () (equal '("name_4") (listed)))) "TAB"
+                      (list :until (lambda () (search "name_4" (tuatara.buffer:buffer-string (buffer)))))))
+               (true t))
+          (tuatara.lsp::lsp-stop-all))))))
+
+(define-test (lsp languages-chosen-by-symbol-or-string)
+  ;; a language chosen in a setting may be named by a symbol or a string
+  (flet ((on-p (setting language)
+           (let ((tuatara-user:*lsp-languages* setting)) (and (tuatara.lsp::lsp-language-on-p language) t))))
+    (dolist (rust '(rust "rust" "Rust"))
+      (true (on-p (list rust) 'rust))
+      (false (on-p (list rust) 'python))
+      (false (on-p (list :not rust) 'rust))
+      (true (on-p (list :not rust) 'python))))
+  (let ((tuatara-user:*language-formatters* '(("python" "black" "-"))))
+    (is equal '("black" "-") (tuatara.lsp::language-formatter-command 'python))))
+
+(define-test (lsp rust-formatted-in-its-edition)
+  ;; rustfmt is told the edition the nearest Cargo.toml names, its workspace's where it leaves it to that, and
+  ;; 2021 where none says
+  (with-test-directory (dir)
+    (flet ((edition (&optional (at ""))
+             (second (tuatara.lsp::formatter-arguments (tuatara.lsp::language-formatter-command 'rust)
+                                                       (namestring (merge-pathnames at dir)))))
+           (cargo (at text)
+             (put-file (ensure-directories-exist (merge-pathnames (concatenate 'string at "Cargo.toml") dir)) text)))
+      (is equal "2021" (edition))
+      (cargo "" (format nil "[package]~%name = \"kea\"~%edition = \"2024\" # the newest~%[dependencies]~%edition = \"1\"~%"))
+      (is equal "2024" (edition))
+      (cargo "" (format nil "[workspace]~%members = [\"tui\"]~%[workspace.package]~c~%edition = '2018'~c~%"
+                        #\Return #\Return))
+      (cargo "tui/" (format nil "[package]~%name = \"tui\"~%edition.workspace = true~%"))
+      (is equal "2018" (edition "tui/"))
+      (cargo "tui/" (format nil "[package]~%edition = { workspace = true }~%"))
+      (is equal "2018" (edition "tui/"))
+      (cargo "tui/" (format nil "[package]~%edition = \"2024; rm\"~%"))
+      (is equal "2018" (edition "tui/")))))
+
+(define-test (lsp formatter-outside-the-sandbox-stopped)
+  ;; a formatter run outside the sandbox ends with the job it runs in
+  (with-test-directory (dir)
+    (let* ((formatter (stand-in-formatter dir :script "sleep 20"))
+           (buffer (tuatara.buffer:make-buffer "slow.py"))
+           (job (tuatara.lsp::make-format-job buffer (tuatara.buffer:buffer-version buffer) formatter nil))
+           (done nil) (start (get-internal-real-time)))
+      (unwind-protect
+           (progn
+             (tuatara.runtime:start-job-thread
+              job (lambda (job)
+                    (let ((tuatara-user:*format-in-sandbox* nil))
+                      (tuatara.lsp::formatter-output formatter '() (tuatara.text:string-octets "x") (namestring dir)
+                                                     (tuatara.runtime:job-cancel job)))
+                    (setf done t)))
+             (sleep 0.5)
+             (tuatara.runtime:job-stop job)
+             (loop until (or done (> (tuatara.runtime:seconds-since start) 10)) do (sleep 0.05))
+             (true (< (tuatara.runtime:seconds-since start) 5)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (lsp lenses-found-where-the-text-has-them)
+  ;; with a line put in above and the server not yet answering anew, a code lens is run from its own line
+  (multiple-value-bind (f editor) (run-keys "")
+    (declare (ignore f))
+    (let ((tuatara.command:*editor* editor) (tuatara.lsp::*lsp-doc-spec-functions* '()) (ran '()))
+      (multiple-value-bind (buffer doc server) (one-doc-session (format nil "def a~%def b~%"))
+        (unwind-protect
+             (flet ((lens (line title)
+                      (tuatara.text:json-object
+                       "range" (tuatara.text:json-object
+                                "start" (tuatara.text:json-object "line" line "character" 0)
+                                "end" (tuatara.text:json-object "line" line "character" 3))
+                       "command" (tuatara.text:json-object "title" title "command" title)))
+                    (run (at)
+                      (setf ran '())
+                      (let ((tuatara.command:*current-buffer* buffer))
+                        (setf (tuatara.buffer:buffer-point buffer) at)
+                        (sb-int:encapsulate 'tuatara.lsp::lsp-do-action 'noted
+                                            (lambda (f server action)
+                                              (declare (ignore f server))
+                                              (push (tuatara.text:json-get action "title") ran)))
+                        (unwind-protect (tuatara.lsp::lsp-code-lens)
+                          (sb-int:unencapsulate 'tuatara.lsp::lsp-do-action 'noted)))
+                      ran))
+               (tuatara.lsp::show-lenses buffer doc server (list (lens 0 "run a") (lens 1 "run b")))
+               (is equal '("run a") (run 0))
+               (tuatara.buffer:buffer-insert buffer 0 (format nil "new~%"))
+               (tuatara.lsp::lsp-send-text buffer)
+               (is equal '() (run 0))
+               (is equal '("run a") (run 4))
+               (is equal '("run b") (run 10))
+               ;; what one with no title says is not asked against the newer text
+               (is = 0 (nth-value 1 (counting-calls (tuatara.lsp::resolve-lenses :stub nil)
+                                      (tuatara.lsp::resolve-shown-lenses buffer (cons 0 3))))))
+          (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-docs) nil)
+          (tuatara.buffer:kill-buffer buffer))))))

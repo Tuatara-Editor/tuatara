@@ -60,12 +60,19 @@ as they were read, sharing their memory, rather than copied.")
   "The compiles that have ended whose output is still being put in, a part
 at each tick, before the line saying how they ended.")
 
-(defparameter *compile-line-read* 512
+;; as long as make's line going into a directory of the longest path the system takes (PATH_MAX, 4096)
+(defparameter *compile-line-read* 4352
   "How many octets at the start of a line of a compile's output are read for
 the kind of line it is and the place it names: a longer line's rest is shown
 but not read for one.")
 
 ;;; Lines that name a place
+
+(defparameter *make-stop-pattern* "(?=.*Stop\\.$).*\\*\\*\\* "
+  "The pattern of make's line saying it stopped, \"*** ... Stop.\" anywhere in
+the line, as the :ERROR scanner of *COMPILE-LINE-SCANNERS* has it: one look to
+the end for Stop. first, so that the time it takes grows with the line's
+length, not with its square.")
 
 (defparameter *compile-line-scanners*
   (flet ((scanner (&rest parts) (cl-ppcre:create-scanner (apply #'concatenate 'string parts))))
@@ -80,26 +87,36 @@ but not read for one.")
      ;; Rust's panics, a test's failing among them: thread 'name' panicked at file:line:col
      ;; (before Rust 1.73, the message in quotes and a comma before the place)
      (list :panic (scanner "^thread '[^']*' panicked at (?:'.*', )?([^\\s:'][^\\s:]*):(\\d{1,9}):(\\d{1,9})"))
+     ;; Node's stack: at name (file:line:col), or at file:line:col; its own files (node:) name none
+     ;; (a Windows drive's path names none)
+     (list :stack (scanner "^\\s+at (?:[^()]*? \\()?(?!node:|(?:file://)?/?[A-Za-z]:[\\\\/])(?:file://)?"
+                           "([^()<\\s][^()]*?):(\\d{1,9}):(\\d{1,9})\\)?\\s*$"))
      ;; TypeScript's tsc, C# and MSVC: file(line,col): error
      (list :parenthesised (scanner "^((?=[^\\s(]*[./])[^\\s(\"'][^\\s(]*)\\((\\d{1,9})(?:,(\\d{1,9}))?\\)"
                                    "\\s*:\\s*(fatal error|error|warning)\\b"))
      ;; what is wrong, without a place: rustc's error[E0308]:, SBCL's ; caught WARNING:, make's ***
      (list :error (scanner "^(?:(?:fatal )?error(?:\\[[^\\]]*\\])?:|; caught ERROR:"
                            "|(?:g?make|ninja)(?:\\[\\d+\\])?: \\*\\*\\*"
-                           "|FAILED:|Traceback \\(most recent call last\\):|[A-Za-z_][\\w.]*(?:Error|Exception): "
-                           "|.*\\*\\*\\* .*Stop\\.$)"))
+                           "|FAILED:|Traceback \\(most recent call last\\):|(?:[A-Za-z_][\\w.]*)?(?:Error|Exception): "
+                           "|" *make-stop-pattern* ")"))
      (list :warning (scanner "^(?:warning(?:\\[[^\\]]*\\])?:|; caught WARNING:)"))
      (list :note (scanner "^(?:note:|help:|; caught STYLE-WARNING:)"))
      ;; grep -n and the rest, file:line: or file:line:col:, of a file that is there
-     (list :plain (scanner "^([^\\s:\"'(][^\\s:]*):(\\d{1,9}):(?:(\\d{1,9}):)?"))))
+     (list :plain (scanner "^([^\\s:\"'(][^\\s:]*):(\\d{1,9}):(?:(\\d{1,9}):)?"))
+     ;; Node's file:line alone over the line that failed, of a file that is there (OUTPUT-SCAN-BARE)
+     (list :bare (scanner "^(?:file://)?([^\\s:\"'(][^\\s:]*):(\\d{1,9})\\s*$"))))
   "The patterns lines of a compile's output are matched against, in order, each
 \(WHAT SCANNER). The :KINDED one is for file:line:col: and error, warning or
 note. The :ARROW one is for rustc's --> file:line:col; :TRACEBACK for Python's
 File \"x\", line n; :PANIC for Rust's thread 'x' panicked at file:line:col (a
-test failing). The :PARENTHESISED one is for file(line,col): error or warning
-\(tsc, C#, MSVC), the file's name holding a . or /; :ERROR, :WARNING and :NOTE
-for a line saying one, naming no place. The :PLAIN one is for file:line:
-\(grep -n). Lines and columns have nine digits at most.")
+test failing); :STACK for Node's at name (file:line:col) and at
+file:line:col. The :PARENTHESISED one is for file(line,col): error or
+warning (tsc, C#, MSVC), the file's name holding a . or /; :ERROR, :WARNING
+and :NOTE for a line saying one, naming no place. The :PLAIN one is for
+file:line: (grep -n); :BARE for file:line alone on a line, as Node writes it
+over the line that failed and a caret line, but grep -c its counts. A file://
+before a file's name is left out, its %XX read. Lines and columns have nine
+digits at most.")
 
 (defparameter *make-directory-scanner*
   (cl-ppcre:create-scanner "^g?make(?:\\[\\d+\\])?: (Entering|Leaving) directory [`'‘](.+)['’]$")
@@ -149,6 +166,7 @@ with a letter, a . / or ~, or have a . or / in its name."
       (:arrow (starts "-->" first))
       (:traceback (starts "File \"" first))
       (:panic (starts "thread '" first))
+      (:stack (and (starts "at " first) (find #\: line :start first :end end)))
       ;; file(line,col): error, file(line):error, or MSVC's file(line) : error; a . or / in the
       ;; file's name, so that words such as worker(42): error: are none
       (:parenthesised
@@ -170,10 +188,10 @@ with a letter, a . / or ~, or have a . or / in its name."
                   (ends "Stop." end)))
       (:warning (or (starts "warning") (starts "; caught WARNING")))
       (:note (or (starts "note:") (starts "help:") (starts "; caught STYLE-WARNING")))
-      (:plain (and (numbered)
-                   (or (alpha-char-p (schar line first)) (find (schar line first) "./~")
-                       (loop for i of-type fixnum from first below colon
-                             thereis (or (char= #\. (schar line i)) (char= #\/ (schar line i))))))))))
+      ((:plain :bare) (and (or (numbered) (and (eq what :bare) (starts "file:///" first)))
+                           (or (alpha-char-p (schar line first)) (find (schar line first) "./~")
+                               (loop for i of-type fixnum from first below colon
+                                     thereis (or (char= #\. (schar line i)) (char= #\/ (schar line i))))))))))
 
 (defun make-directory-line (line end)
   "When LINE, below END, is make's saying it goes into a directory or comes
@@ -196,7 +214,9 @@ error when there was none. Only LINE's characters below END are looked at.
 A file:line: of no kind (grep -n's) names a place only when EXISTS, a
 function of the file's name as written, says it is there, so that a time
 \(12:30:45:), a date or an address and port is none; with no EXISTS, none
-is. Python's File \"<string>\" and the like name no file."
+is. Python's File \"<string>\" and the like name no file. A fifth value is
+true for a file:line alone on the line, a place only where a caret line
+follows the line after it, as Node writes (OUTPUT-SCAN-BARE)."
   (multiple-value-bind (first token-end second colon) (output-line-words line end)
     (loop for (what scanner) in *compile-line-scanners*
           do (multiple-value-bind (start match-end starts ends)
@@ -204,7 +224,13 @@ is. Python's File \"<string>\" and the like name no file."
                       (cl-ppcre:scan scanner line :end end))
                (declare (ignore match-end))
                (when start
-                 (flet ((group (i) (and (aref starts i) (subseq line (aref starts i) (aref ends i))))
+                 (flet ((group (i)
+                          ;; a file:// address's %XX read
+                          (let* ((from (aref starts i))
+                                 (text (and from (subseq line from (aref ends i)))))
+                            (if (and text (zerop i) (>= from 7) (string= "file://" line :start2 (- from 7) :end2 from))
+                                (tuatara.io:percent-decoded text)
+                                text)))
                         (number (i) (and (aref starts i)
                                          (parse-integer line :start (aref starts i) :end (aref ends i)))))
                    (case what
@@ -216,12 +242,15 @@ is. Python's File \"<string>\" and the like name no file."
                      (:arrow (return (values (or kind-before :error) (group 0) (number 1) (number 2))))
                      (:traceback (return (values :error (group 0) (number 1) nil)))
                      (:panic (return (values :error (group 0) (number 1) (number 2))))
+                     (:stack (return (values (or kind-before :error) (group 0) (number 1) (number 2))))
                      (:parenthesised (return (values (if (search "error" (group 3)) :error :warning)
                                                      (group 0) (number 1) (number 2))))
                      ((:error :warning :note) (return what))
-                     (:plain (let ((file (group 0)))
-                               (when (and exists (funcall exists file))
-                                 (return (values nil file (number 1) (number 2)))))))))))))
+                     ((:plain :bare) (let ((file (group 0)))
+                                       (when (and exists (funcall exists file))
+                                         (return (if (eq what :bare)
+                                                     (values nil file (number 1) nil t)
+                                                     (values nil file (number 1) (number 2))))))))))))))
 
 (defun place-code (length kind place)
   "A line of note of a compile's output packed in a fixnum: its LENGTH in
@@ -529,7 +558,8 @@ kind of the last line saying what is wrong without a place. TEXT is the string
 a line is matched in (LINE-TEXT). DIRECTORY-NUMBERS are the directories make went into,
 the innermost first, as indexes into RUN's (0, where the command ran, when
 none). THERE is whether each file name looked for is a file, by directory and
-name."
+name. BARE is a file:line alone on a line, waiting for the caret line after
+the next that makes it a place."
   (run nil :documentation "The COMPILE-RUN whose output OUTPUT-SCAN reads.")
   (offset nil :documentation "The octet of the buffer the next octet read goes to.")
   (line-start 0 :documentation "The octet of the buffer where the line being read began.")
@@ -543,7 +573,9 @@ name."
                      :documentation "The directories make went into, innermost first, as indexes into the directories
 of RUN (0 when none).")
   (there (make-hash-table :test 'equal)
-         :documentation "Whether each file name looked for is a file, by directory and name."))
+         :documentation "Whether each file name looked for is a file, by directory and name.")
+  (bare nil :documentation "A file:line alone on a line that a caret line after the next makes a place, as
+\(START LENGTH DIRECTORY-NUMBER LINES-SINCE); NIL when there is none."))
 
 (defun line-text (scan octets start end)
   "OCTETS from START below END as text to match, as two values, the string
@@ -575,13 +607,33 @@ forgotten when that many are, so that the names in use are kept again."
           found)
         known)))
 
+(defun caret-line-p (octets start end)
+  "True when OCTETS from START below END are blanks, one or more ^ and blanks:
+the line Node writes under the line that failed."
+  (let* ((blank (lambda (octet) (or (= octet 32) (= octet 9))))
+         (caret (position-if-not blank octets :start start :end end)))
+    (and caret (= 94 (aref octets caret))
+         (let ((after (or (position 94 octets :start caret :end end :test #'/=) end)))
+           (null (position-if-not blank octets :start after :end end))))))
+
 (defun note-line-octets (scan octets start end length)
   "Find what the line of a compile's output in OCTETS from START below END
 names (OUTPUT-LINE-PLACE), the line LENGTH octets long in all, beginning where
 SCAN's LINE-START says, and keep it when it is a line of note; a line of
 make's going into a directory or out of it changes the directory file names
-are taken from."
-  (let ((end (if (and (> end start) (= 13 (aref octets (1- end)))) (1- end) end)))
+are taken from. A file:line alone on a line is kept only when the line after
+the next is a caret line, as Node writes it, and nothing between was kept
+\(OUTPUT-SCAN-BARE)."
+  (let ((end (if (and (> end start) (= 13 (aref octets (1- end)))) (1- end) end))
+        (bare (output-scan-bare scan)))
+    (when bare
+      (if (zerop (fourth bare))
+          (setf (fourth bare) 1)
+          (progn (setf (output-scan-bare scan) nil)
+                 (when (caret-line-p octets start end)
+                   (destructuring-bind (at length directory-number lines) bare
+                     (declare (ignore lines))
+                     (note-output-line (output-scan-run scan) at length nil t directory-number))))))
     (when (and (> end start) (or (find 58 octets :start start :end end) (find 34 octets :start start :end end)))
       (multiple-value-bind (text count) (line-text scan octets start (min end (+ start *compile-line-read*)))
         (multiple-value-bind (motion directory) (make-directory-line text count)
@@ -589,13 +641,19 @@ are taken from."
             (:entering (push (run-directory-number (output-scan-run scan) directory)
                              (output-scan-directory-numbers scan)))
             (:leaving (pop (output-scan-directory-numbers scan)))
-            (t (multiple-value-bind (kind file)
+            (t (multiple-value-bind (kind file line column alone)
                    (output-line-place text :kind-before (output-scan-kind-before scan) :end count
                                       :exists (lambda (file) (scan-file-there-p scan file)))
+                 (declare (ignore line column))
                  (when (and kind (null file)) (setf (output-scan-kind-before scan) kind))
-                 (when (or kind file)
-                   (note-output-line (output-scan-run scan) (output-scan-line-start scan) length kind file
-                                     (or (first (output-scan-directory-numbers scan)) 0)))))))))))
+                 (cond (alone
+                        (setf (output-scan-bare scan) (list (output-scan-line-start scan) length
+                                                            (or (first (output-scan-directory-numbers scan)) 0) 0)))
+                       ((or kind file)
+                        ;; kept in order: a bare place before it is none
+                        (setf (output-scan-bare scan) nil)
+                        (note-output-line (output-scan-run scan) (output-scan-line-start scan) length kind file
+                                          (or (first (output-scan-directory-numbers scan)) 0))))))))))))
 
 (defun scan-output (scan octets)
   "Find the lines of note in OCTETS, the next piece of a compile's output, as SCAN has got."
@@ -821,15 +879,6 @@ rope; none for (:BACK N), octets to take away."
         ((tuatara.text:rope-p piece) (tuatara.text:rope-octet-length piece))
         (t (length piece))))
 
-(defun pieces-octets (pieces)
-  "PIECES, octet vectors or ropes, one after another in one octet vector."
-  (let ((all (make-array (reduce #'+ pieces :key #'piece-size) :element-type '(unsigned-byte 8))) (at 0))
-    (dolist (piece pieces all)
-      (if (tuatara.text:rope-p piece)
-          (tuatara.text:rope-copy-into piece 0 (tuatara.text:rope-octet-length piece) all at)
-          (replace all piece :start1 at))
-      (incf at (piece-size piece)))))
-
 (defun pieces-ropes (pieces)
   "PIECES, octet vectors and ropes in order, as ropes in the same order: the
 ropes as they are, each run of small octet vectors between them joined into
@@ -874,7 +923,7 @@ the tree changes (TUATARA.BUFFER:BUFFER-INSERT)."
                          (tuatara.buffer:buffer-insert buffer end (if (and (null (rest run))
                                                                            (not (tuatara.text:rope-p (first run))))
                                                                       (first run)
-                                                                      (pieces-octets run))))))))
+                                                                      (tuatara.text:join-octets run))))))))
     (setf (tuatara.buffer:buffer-undo-stack buffer) '() (tuatara.buffer:buffer-redo-stack buffer) '())
     (tuatara.buffer:buffer-mark-saved buffer)
     (let ((end (tuatara.buffer:buffer-size buffer)))

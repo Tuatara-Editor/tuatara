@@ -4,13 +4,14 @@
 (defpackage #:tuatara.modes
   (:use #:cl #:alexandria)
   (:import-from #:tuatara.runtime #:define-record #:refuse)
-  (:import-from #:tuatara.text #:name-near-p)
+  (:import-from #:tuatara.text #:names-near)
   (:documentation "Major modes: a class tree rooted at FUNDAMENTAL-MODE, each mode with a keymap that
 inherits its parent's, a modal class for modal editing, hooks, and the rules that choose a
 mode for a file by name, extension or #! line. Behaviour that differs by mode is a
 generic function specialised on the mode class.")
   (:export #:fundamental-mode #:define-major-mode #:register-major-mode #:forget-major-mode
-           #:mode-info #:find-mode #:mode-keymap #:mode-lighter #:mode-names #:mode-named #:mode-file-rules
+           #:mode-info #:find-mode #:mode-keymap #:mode-lighter #:mode-names #:mode-names-near #:mode-named
+           #:mode-file-rules
            #:set-major-mode #:find-or-make-buffer #:buffer-major-mode #:set-auto-mode #:mode-for-file
            #:mode-for-octets #:mode-for-size #:mode-largest-file #:add-mode-hook
            #:mode-modal-class #:mode-enter #:mode-exit #:mode-syntax-highlights #:mode-marks-point-p #:mode-wraps-p

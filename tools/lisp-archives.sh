@@ -65,9 +65,9 @@ quicklisp_dir() {  # the directory given, else where Quicklisp is installed
   dirname "$setup"
 }
 
-entries() {  # the list's lines: hash, then archive name
-  [ -s "$list" ] || fail "tools/lisp-archives.sha256 is missing"
-  grep -v '^#' "$list"
+read_list() {  # set entries to the list's lines (hash, then archive name); stop when it names no archive
+  entries="$(grep -v '^#' "$list" 2>/dev/null | grep '[^[:space:]]')" ||
+    fail "tools/lisp-archives.sha256 is missing or names no archive: nothing is checked or fetched"
 }
 
 download() {  # download $1 to $2, kept only when its SHA-256 is $3
@@ -82,9 +82,21 @@ https_url() {  # the address of the archive named $2 (as its address ends) in th
   echo "$url"
 }
 
+project_of() {  # the project of the archive $2: as the index of Quicklisp $1 names it, else its name less the version
+  local index="$1/dists/quicklisp/releases.txt" project=""
+  if [ -f "$index" ]; then
+    project="$(awk -v f="$2" '{ n = split($2, part, "/") } part[n] == f { print $1; exit }' "$index")"
+  fi
+  if [ -z "$project" ]; then
+    project="$(sed -E 's/\.tgz$//; s/-v?[0-9][0-9.]*(-[a-z]+)?$//' <<<"$2")"
+  fi
+  echo "$project"
+}
+
 check() {
   local archives="$1/dists/quicklisp/archives" software="$1/dists/quicklisp/software"
   local installed="$1/dists/quicklisp/installed/releases" sha256 archive stem project record bad=0
+  read_list
   # the archives are always hashed; unpacking and comparing every library is skipped when nothing in the set (the
   # list, the archives, the records and the unpacked libraries, by name, size and time) changed since the last
   # check that passed
@@ -104,7 +116,7 @@ check() {
       continue
     fi
     # what Quicklisp loads is the unpacked library its record of installed releases names, not the archive
-    stem="${archive%.tgz}"; project="$(echo "$stem" | sed 's/-[0-9]\{8\}-git$//')"
+    stem="${archive%.tgz}"; project="$(project_of "$1" "$archive")"
     record=""
     if [ -f "$installed/$project.txt" ]; then record="$(cat "$installed/$project.txt")"; fi
     if [ -n "$record" ] && [ "$record" != "dists/quicklisp/software/$stem/" ]; then
@@ -120,7 +132,7 @@ check() {
         bad=1
       fi
     fi
-  done < <(entries)
+  done <<<"$entries"
   [ "$bad" = 0 ] || exit 1
   echo "$now" > "$stamp" 2>/dev/null || true
 }
@@ -150,6 +162,7 @@ index() {  # the set's index files in Quicklisp $1; downloads in $2, else there
 fetch() {  # the listed archives in Quicklisp $1; downloads in $2, else there
   local archives="$1/dists/quicklisp/archives" sha256 archive url
   [ -s "$1/dists/quicklisp/releases.txt" ] || fail "$1 has no Quicklisp index: tools/lisp-archives.sh index makes one"
+  read_list
   mkdir -p "$archives"
   while read -r sha256 archive; do
     url="$(https_url "$1/dists/quicklisp/releases.txt" "$archive")"
@@ -159,7 +172,7 @@ fetch() {  # the listed archives in Quicklisp $1; downloads in $2, else there
     else
       download "$url" "$archives/$archive" "$sha256"
     fi
-  done < <(entries)
+  done <<<"$entries"
 }
 
 lock() {

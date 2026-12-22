@@ -176,7 +176,8 @@ calling thread, at most PARALLELISM at a time, and return a simple-vector of
 their results in order; no more than WORKER-COUNT threads run them, the
 calling thread among them. An error in a task is signalled here once all tasks
 have finished, DISCARD, when given, called first with each result of the
-others, so that what they hold (an open file) is let go. With one task, or
+others, so that what they hold (an open file) is let go; so too when the work
+is stopped part way. With one task, or
 PARALLELISM 1, runs on the calling thread. The tasks are part of the work
 the calling thread does (STOPPABLE-WORK): a stoppable call of theirs is cut
 short when it is stopped, on every thread, the tasks not yet begun are passed
@@ -195,11 +196,16 @@ passed over too, is run as *TASK-WRAPPERS* make it."
       (work-on batch)
       ;; pieces taken by workers may still be running
       (sb-thread:wait-on-semaphore (batch-done batch)))
-    (let ((e (find-if #'identity (batch-errors batch))))
-      (when e
-        (when discard
-          (loop for result across (batch-results batch)
-                when result do (ignoring-errors-reported ("letting go of what a task made") (funcall discard result))))
-        (error e)))
-    (when (car cut) (check-stopped))
+    (flet ((let-go ()
+             (when discard
+               (loop for result across (batch-results batch)
+                     when result
+                       do (ignoring-errors-reported ("letting go of what a task made") (funcall discard result))))))
+      (let ((e (find-if #'identity (batch-errors batch))))
+        (when e
+          (let-go)
+          (error e)))
+      (when (car cut)
+        (let-go)
+        (check-stopped)))
     (batch-results batch)))

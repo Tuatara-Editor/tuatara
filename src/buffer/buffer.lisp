@@ -25,7 +25,7 @@ shown starts and ends at, (START . END); NIL while all of it is.")
             :documentation "The tuatara.text:mapping of the visited file while it is memory-mapped, or NIL.")
    (lent :initform nil :accessor buffer-lent-p
          :documentation "True once text of the buffer is kept elsewhere sharing its octets
-(BUFFER-SLICE), so that its file must stay readable after the buffer is
+\(BUFFER-SLICE), so that its file must stay readable after the buffer is
 killed.")
    (saved-number :initform 0 :accessor buffer-saved-number
                  :documentation "The content number last saved or loaded; the buffer is modified
@@ -157,7 +157,7 @@ past the limit."
   "Create and return a buffer called NAME holding TEXT (a string, an octet vector or
 a rope), visiting FILE if given. NAME must not be in use."
   (when (find-buffer name)
-    (refuse "A buffer named ~s already exists." name))
+    (refuse "A buffer named ~s already exists" name))
   (let* ((rope (tuatara.text:make-rope text))
          (version (tuatara.text:make-version rope))
          (buffer (make-instance 'buffer :name name :version version :file file)))
@@ -304,10 +304,10 @@ mark, ordered, or NIL when no mark is set."
   "Signal an error unless BYTE is a character boundary inside BUFFER."
   (let ((rope (buffer-text buffer)))
     (unless (and (typep byte 'fixnum) (<= 0 byte (tuatara.text:rope-octet-length rope)))
-      (refuse "Position ~a is outside buffer ~s (0..~a)." byte (buffer-name buffer)
+      (refuse "Position ~a is outside buffer ~s (0..~a)" byte (buffer-name buffer)
               (tuatara.text:rope-octet-length rope)))
     (unless (tuatara.text:char-boundary-p rope byte)
-      (refuse "Position ~a in buffer ~s is inside a character." byte (buffer-name buffer)))))
+      (refuse "Position ~a in buffer ~s is inside a character" byte (buffer-name buffer)))))
 
 ;;; Narrowing
 
@@ -722,7 +722,7 @@ no SPANS."
     (map nil (lambda (span)
                (check-position buffer (car span)) (check-position buffer (cdr span))
                (unless (<= before (car span) (cdr span))
-                 (refuse "The spans of a splice must be in order and apart: ~a." span))
+                 (refuse "The spans of a splice must be in order and apart: ~a" span))
                (setf before (cdr span)))
          spans))
   (check-hex-view-size buffer (- (if rope (tuatara.text:rope-octet-length rope) 0)
@@ -1241,7 +1241,7 @@ the background counting, or count them now (HOST-WAIT-FOR-INDEX)."
   (unless (buffer-indexed-p buffer)
     (host-wait-for-index tuatara.runtime:*host* buffer)
     (unless (buffer-indexed-p buffer)
-      (refuse "The lines of ~a are not counted yet." (buffer-name buffer)))))
+      (refuse "The lines of ~a are not counted yet" (buffer-name buffer)))))
 
 (defvar *line-scan-limit* (* 64 1024 1024)
   "Octets from its start that a text whose lines are still being counted is
@@ -1355,6 +1355,54 @@ O(TO - FROM)."
                    ((tuatara.text:octets-char-start-p octets i from to) (incf columns))))
     (values lines columns)))
 
+(defun character-starts-p (rope byte)
+  "True when octet BYTE of ROPE starts a character, or is its end: told from
+the octet alone unless it may go on one. Complexity: O(log n)."
+  (or (= byte (tuatara.text:rope-octet-length rope))
+      (not (tuatara.text:continuation-byte-p (tuatara.text:rope-octet rope byte)))
+      (tuatara.text:char-boundary-p rope byte)))
+
+(defun whole-character-edit (before after start end new-start new-end back ahead)
+  "How far an edit of BEFORE from START below END, which put in what stands in
+AFTER from NEW-START below NEW-END, is to be widened for both its ends to lie
+between characters in both texts, as two values: octets more before it and
+after it. Other than 0 and 0 only where octets that are no whole UTF-8 stand
+beside it and join with what it put in, or part. It is widened at most BACK
+octets back and AHEAD on, as far as the edit before it and the next or the
+ends of the text, where both texts stand alike; NIL when that is not far
+enough, as where two edits reach into one character. Complexity: O(log n)."
+  (declare (type fixnum start end new-start new-end back ahead))
+  (let ((less (loop for k of-type fixnum from 0 to back
+                    when (and (character-starts-p before (- start k)) (character-starts-p after (- new-start k)))
+                      return k))
+        (more (loop for k of-type fixnum from 0 to ahead
+                    when (and (character-starts-p before (+ end k)) (character-starts-p after (+ new-end k)))
+                      return k)))
+    (if (and less more) (values less more) nil)))
+
+(defun edit-between-characters-p (before batch k start end next)
+  "True when edit K of BATCH, from START below END of BEFORE, is told without
+looking further: the octet after it, NEXT (NIL at the end of the text), and
+the first it took away and the first it put in, each begin a character or
+are no octet at all. Reads at most one octet of BEFORE, none for an
+insertion. Complexity: O(1), or O(log n) for a deletion whose octets the
+batch does not keep."
+  (flet ((starts-p (octet) (or (null octet) (not (tuatara.text:continuation-byte-p octet)))))
+    (and (starts-p next)
+         (multiple-value-bind (octets from) (tuatara.text:batch-edit-insert batch k)
+           (starts-p (and octets (aref octets from))))
+         (or (= start end)
+             (multiple-value-bind (octets from) (tuatara.text:batch-edit-deleted batch k)
+               (starts-p (if octets (aref octets from) (tuatara.text:rope-octet before start))))))))
+
+(defun lines-columns-between (rope from to)
+  "How many line ends ROPE holds from FROM below TO, and how many characters
+follow the last of them (all of them when there is none), as two values,
+from its counts. Complexity: O(log n)."
+  (multiple-value-bind (from-line from-column) (rope-line-column rope from)
+    (multiple-value-bind (to-line to-column) (rope-line-column rope to)
+      (values (- to-line from-line) (if (> to-line from-line) to-column (- to-column from-column))))))
+
 (defun batch-line-edits (before after batch)
   "The edits of BATCH, which made the rope AFTER from BEFORE, by lines and
 columns (FOLLOW-EDITS), as a vector of six fixnums for each edit in the order
@@ -1362,7 +1410,9 @@ of their places; :ALL for a change of the whole text, or when the line counts
 of either text are not known. Line ends are the text's own: a newline, or a
 carriage return no newline follows. An edit just after a carriage return is
 told as taking it away and putting it back first, since what follows it
-decides whether it ends its line. What an edit put in is counted from its
+decides whether it ends its line; one beside octets that make a character
+with what it put in, or no longer do, as taking in that character, two such
+in one character being told as :ALL. What an edit put in is counted from its
 octets when they are few (*INSERTED-OCTETS-READ*), else from AFTER.
 Complexity: O(edits log n), and O(k) in the octets put in, k at most
 *INSERTED-OCTETS-READ* an edit."
@@ -1371,45 +1421,58 @@ Complexity: O(edits log n), and O(k) in the octets put in, k at most
       :all
       (let* ((count (tuatara.text:batch-edit-count batch))
              (edits (make-array (* 6 count) :element-type 'fixnum))
-             (after-size (tuatara.text:rope-octet-length after)))
+             (before-size (tuatara.text:rope-octet-length before))
+             (after-size (tuatara.text:rope-octet-length after))
+             ;; the end in BEFORE of the edit before this one, as told
+             (told 0))
+        (declare (type fixnum told))
         (dotimes (k count edits)
           (let* ((start (tuatara.text:batch-edit-start batch k))
                  (end (tuatara.text:batch-edit-end batch k))
                  (size (tuatara.text:batch-edit-insert-length batch k))
-                 (new-start (+ start (tuatara.text:batch-growth-before batch k)))
-                 ;; a carriage return just before, outside the edit before this one, is taken in
-                 (return-before (and (plusp start)
-                                     (or (zerop k) (< (tuatara.text:batch-edit-end batch (1- k)) start))
-                                     (= 13 (tuatara.text:rope-octet before (1- start)))))
-                 (at (* 6 k)))
-            (multiple-value-bind (first-line first-column)
-                (rope-line-column before (if return-before (1- start) start))
-              (multiple-value-bind (last-line last-column)
-                  (if (and (= start end) (not return-before))
-                      (values first-line first-column)
-                      (rope-line-column before end))
-                (multiple-value-bind (lines columns)
-                    (multiple-value-bind (octets from to) (tuatara.text:batch-edit-insert batch k)
-                      (let ((next (and (< (+ new-start size) after-size)
-                                       (tuatara.text:rope-octet after (+ new-start size)))))
-                        (cond ((zerop size)
-                               ;; the carriage return taken in alone: a line end, or a character before a newline
-                               (cond ((not return-before) (values 0 0))
-                                     ((tuatara.text:line-end-octet-p 13 next) (values 1 0))
-                                     (t (values 0 1))))
-                              ((and octets (<= size *inserted-octets-read*))
-                               (inserted-lines-columns octets from to next return-before))
-                              (t (let ((from (if return-before (1- new-start) new-start)))
-                                   (multiple-value-bind (start-line start-column) (rope-line-column after from)
-                                     (multiple-value-bind (end-line end-column)
-                                         (rope-line-column after (+ new-start size))
-                                       (values (- end-line start-line)
-                                               (if (> end-line start-line)
-                                                   end-column
-                                                   (- end-column start-column))))))))))
-                  (setf (aref edits at) first-line (aref edits (+ at 1)) first-column
-                        (aref edits (+ at 2)) last-line (aref edits (+ at 3)) last-column
-                        (aref edits (+ at 4)) lines (aref edits (+ at 5)) columns)))))))))
+                 (new-start (+ start (tuatara.text:batch-growth-before batch k))))
+            (declare (type fixnum start end size new-start))
+            (multiple-value-bind (less more)
+                (if (edit-between-characters-p before batch k start end
+                                               (and (< (+ new-start size) after-size)
+                                                    (tuatara.text:rope-octet after (+ new-start size))))
+                    (values 0 0)
+                    (whole-character-edit before after start end new-start (+ new-start size) (- start told)
+                                          (- (if (< (1+ k) count)
+                                                 (tuatara.text:batch-edit-start batch (1+ k))
+                                                 before-size)
+                                             end)))
+              ;; one character that two edits both reach into: the whole text
+              (unless less (return :all))
+              (let* ((widened (or (plusp less) (plusp more)))
+                     (start (- start less)) (end (+ end more))
+                     (new-start (- new-start less)) (new-end (+ new-start less size more))
+                     ;; a carriage return just before, outside the edit before this one, is taken in
+                     (return-before (and (plusp start)
+                                         (or (zerop k) (< told start))
+                                         (= 13 (tuatara.text:rope-octet before (1- start)))))
+                     (next (and (< new-end after-size) (tuatara.text:rope-octet after new-end)))
+                     (at (* 6 k)))
+                (setf told end)
+                (multiple-value-bind (first-line first-column)
+                    (rope-line-column before (if return-before (1- start) start))
+                  (multiple-value-bind (last-line last-column)
+                      (if (and (= start end) (not return-before))
+                          (values first-line first-column)
+                          (rope-line-column before end))
+                    (multiple-value-bind (lines columns)
+                        (multiple-value-bind (octets from to) (tuatara.text:batch-edit-insert batch k)
+                          (cond ((= new-start new-end)
+                                 ;; the carriage return taken in alone: a line end, or a character before a newline
+                                 (cond ((not return-before) (values 0 0))
+                                       ((tuatara.text:line-end-octet-p 13 next) (values 1 0))
+                                       (t (values 0 1))))
+                                ((and octets (not widened) (<= size *inserted-octets-read*))
+                                 (inserted-lines-columns octets from to next return-before))
+                                (t (lines-columns-between after (if return-before (1- new-start) new-start) new-end))))
+                      (setf (aref edits at) first-line (aref edits (+ at 1)) first-column
+                            (aref edits (+ at 2)) last-line (aref edits (+ at 3)) last-column
+                            (aref edits (+ at 4)) lines (aref edits (+ at 5)) columns)))))))))))
 
 (defun follow-edits (buffer function)
   "Have FUNCTION called on the editor's thread after each change of BUFFER's
@@ -1427,13 +1490,18 @@ counted. Edits taken last first leave the places of those before them as
 they were. The changes come in the order they were made, each measured
 against the text just before it, each once, even when a function called on
 a change, FUNCTION too, changes BUFFER again: that change is told after the
-ones made before it. Returns what
+ones made before it. When the lines and columns of a change cannot be worked
+out, it is told as :ALL and the error said after. When FUNCTION fails, the
+change after is told as :ALL, as those after the failure were not told.
+Returns what
 STOP-FOLLOWING-EDITS takes. Complexity: O(edits log n) a change, and what an
 edit puts in read up to *INSERTED-OCTETS-READ* octets (BATCH-LINE-EDITS);
 one vector and a few conses made a change."
   (let* ((version (buffer-version buffer))
          (before (buffer-text buffer))
          (telling nil)
+         ;; true when telling ended by an error before every change was told: the next is told as :ALL
+         (owed nil)
          (follower (lambda (buffer batch)
                      (declare (ignore batch))
                      ;; every change since the last one told, from the text then: a change made inside a change
@@ -1441,26 +1509,33 @@ one vector and a few conses made a change."
                      ;; the others, by the loop
                      (unless telling
                        (setf telling t)
-                       (unwind-protect
-                            (loop
-                              (let ((now (buffer-version buffer)) (after (buffer-text buffer)) (old before))
-                                (when (eq now version) (return))
-                                (let ((batches (tuatara.text:version-batches version now)))
-                                  (setf version now before after)
-                                  (if (or (eq batches :whole)
-                                          (and (rest batches) (some #'tuatara.text:batch-swap batches)))
-                                      (funcall function buffer :all)
-                                      ;; the text before each batch, from the last back, the first's kept
-                                      (let ((ropes (list after)))
-                                        (loop for batch in (reverse (rest batches))
-                                              do (push (tuatara.text:batch-rope-before batch (first ropes)) ropes))
-                                        (push old ropes)
-                                        (loop for batch in batches
-                                              for (from to) on ropes
-                                              do (let ((edits (batch-line-edits from to batch)))
-                                                   (when (or (eq edits :all) (plusp (length edits)))
-                                                     (funcall function buffer edits)))))))))
-                         (setf telling nil))))))
+                       (let ((done nil) (failure nil))
+                         (unwind-protect
+                              (progn
+                                (loop
+                                  (let ((now (buffer-version buffer)) (after (buffer-text buffer)) (old before))
+                                    (when (eq now version) (return))
+                                    (let ((batches (tuatara.text:version-batches version now)))
+                                      (setf version now before after)
+                                      (if (or owed (eq batches :whole)
+                                              (and (rest batches) (some #'tuatara.text:batch-swap batches)))
+                                          (progn (setf owed nil) (funcall function buffer :all))
+                                          ;; the text before each batch, from the last back, the first's kept
+                                          (let ((ropes (list after)))
+                                            (loop for batch in (reverse (rest batches))
+                                                  do (push (tuatara.text:batch-rope-before batch (first ropes)) ropes))
+                                            (push old ropes)
+                                            (loop for batch in batches
+                                                  for (from to) on ropes
+                                                  do (let ((edits (handler-case (batch-line-edits from to batch)
+                                                                    ;; told as the whole text, the error said after
+                                                                    (error (condition) (setf failure condition) :all))))
+                                                       (when (or (eq edits :all) (plusp (length edits)))
+                                                         (funcall function buffer edits)))))))))
+                                (setf done t))
+                           (setf telling nil)
+                           (unless done (setf owed t)))
+                         (when failure (error failure)))))))
     (push follower (buffer-change-functions buffer))
     follower))
 

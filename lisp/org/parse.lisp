@@ -366,18 +366,20 @@ once (*ORG-PARSE-AT-ONCE*); a large one whose parse is behind its text
 waited for while it is parsed in the background, asked for again when no
 worker is left to parse it, the editor reading keys meanwhile (\\`C-g' gives
 the command up)."
-  (let ((state (org-buffer-state buffer))
-        (version (tuatara.buffer:buffer-version buffer)))
+  (let ((state (org-buffer-state buffer)))
     (if (or (<= (tuatara.buffer:buffer-size buffer) *org-parse-at-once*)
             (org-parse-current-p buffer)
             (null *editor*))
         (let ((*org-parse-at-once* most-positive-fixnum))
           (org-buffer-parse buffer))
-        (progn
-          ;; asked for: the worker parses it, the parse before taken meanwhile
-          (org-buffer-parse buffer)
-          (org-wait-for-parse state version (lambda () (org-buffer-parse buffer)))
-          (org-buffer-parse buffer)))))
+        ;; waited for again when the text changed meanwhile, by a job taken in, say
+        (loop
+          (let ((version (tuatara.buffer:buffer-version buffer)))
+            ;; asked for: the worker parses it, the parse before taken meanwhile
+            (org-buffer-parse buffer)
+            (org-wait-for-parse state version (lambda () (org-buffer-parse buffer)))
+            (when (eq version (tuatara.buffer:buffer-version buffer))
+              (return (org-buffer-parse buffer))))))))
 
 ;;; A parse and the buffer it is of
 

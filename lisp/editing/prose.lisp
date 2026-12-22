@@ -16,15 +16,16 @@ document that are not prose: code, tables, link targets, maths.")
 (defparameter *laid-out-node-scanner* (cl-ppcre:create-scanner *laid-out-node-names*)
   "*LAID-OUT-NODE-NAMES* made ready to match, once.")
 
-(defun half-typed-p (line-text)
+(defun half-typed-p (line-text &key org)
   "True when LINE-TEXT, a line up to a position, leaves something open that is
 not prose: an Org link with no ]] yet, a Markdown link's target with no ) yet,
-an odd number of backquotes (a code span), or an Org ~code~ or =verbatim=
-begun after a blank or at the line's start and not closed yet."
+an odd number of backquotes (a code span), or with ORG, for a line of Org, a
+~code~ or =verbatim= begun after a blank or at the line's start and not closed
+yet."
   (or (cl-ppcre:scan "\\[\\[[^\\]]*$" line-text)
       (cl-ppcre:scan "\\]\\([^)]*$" line-text)
       (oddp (count #\` line-text))
-      (cl-ppcre:scan "(?:^|[ \\t])(?:~[^ \\t~][^~]*|=[^ \\t=][^=]*)$" line-text)))
+      (and org (cl-ppcre:scan "(?:^|[ \\t])(?:~[^ \\t~][^~]*|=[^ \\t=][^=]*)$" line-text))))
 
 (defun line-before (buffer position)
   "The text of BUFFER's line up to POSITION, at most its last 4 KB: a link or

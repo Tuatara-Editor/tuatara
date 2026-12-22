@@ -266,9 +266,10 @@ find."
 chapter, index.html, all.html with every chapter on one page, the stylesheet,
 and the script with the text of every section for the contents filter, nothing
 loaded from elsewhere. What the directory held before is deleted first, so
-that it holds these pages alone, as they are published. With PACKAGE, the directory of a package's repository,
-write that package's manual from its doc/manual/ to its build/manual/, in the
-same look, titled with its name and the Tuatara it needs."
+that it holds these pages alone, as they are published. With PACKAGE, the
+directory of a package's repository, write that package's manual from its
+doc/manual/ to its build/manual/, in the same look, titled with its name and
+the Tuatara it needs."
   (tuatara.fence:fence-person-data nil)
   (let* ((base (or package tree))
          (name (and package (tuatara.manual-tables:package-manual-name package)))
@@ -352,8 +353,9 @@ every command and every setting are many tables.")
 
 (defun table-chunks (rows)
   "ROWS, the lines of one table, as tables of no more than *LONGEST-TABLE* rows
-each, every one under the heading the first has, separated by a blank line."
-  (let* ((head (subseq rows 0 (min 2 (length rows))))
+each, every one under the heading the first has (its first row and the rule
+under it, when its second row is a rule), separated by a blank line."
+  (let* ((head (subseq rows 0 (if (and (rest rows) (uiop:string-prefix-p "|-" (second rows))) 2 0)))
          (body (nthcdr (length head) rows)))
     (format nil "~{~{~a~^~%~}~^~%~%~}"
             (loop while body
@@ -361,8 +363,10 @@ each, every one under the heading the first has, separated by a blank line."
                   do (setf body (nthcdr (min *longest-table* (length body)) body))))))
 
 (defun long-tables-split (text)
-  "TEXT with each table of more rows than *LONGEST-TABLE* split up (TABLE-CHUNKS)."
-  (let ((out '()) (table '()))
+  "TEXT with each table of more rows than *LONGEST-TABLE* split up (TABLE-CHUNKS);
+lines of a block (#+begin_example, #+begin_src) are no table, whatever they
+begin with."
+  (let ((out '()) (table '()) (block nil))
     (flet ((flush ()
              (when table
                (let ((rows (reverse table)))
@@ -372,7 +376,10 @@ each, every one under the heading the first has, separated by a blank line."
                        out))
                (setf table '()))))
       (dolist (line (uiop:split-string text :separator '(#\Newline)))
-        (if (uiop:string-prefix-p "|" line)
+        (let ((trimmed (string-left-trim " " line)))
+          (cond ((uiop:string-prefix-p "#+begin_" (string-downcase trimmed)) (setf block t))
+                ((uiop:string-prefix-p "#+end_" (string-downcase trimmed)) (setf block nil))))
+        (if (and (not block) (uiop:string-prefix-p "|" line))
             (push line table)
             (progn (flush) (push line out))))
       (flush))

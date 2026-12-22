@@ -73,15 +73,15 @@ drawn again; read the directory again or call RIMU-UPDATE for that."
   (note-marks-changed buffer)
   (clrhash (rimu-marks buffer)))
 
-(defun rimu-mark-key (directory entry)
-  "The key of the mark of ENTRY of DIRECTORY in a list's marks (RIMU-MARKS):
-its full native name."
-  (rimu-path directory entry))
-
 (defun rimu-path-mark-key (path)
-  "The key of the mark of the entry at PATH, a full name, in a list's marks:
-the key RIMU-MARK-KEY gives it."
+  "The key of the mark of the entry at PATH, a full name, in a list's marks
+\(RIMU-MARKS): its full native name."
   (tuatara.io:native path))
+
+(defun rimu-mark-key (directory entry)
+  "The key of the mark of ENTRY of DIRECTORY in a list's marks, as for its
+path (RIMU-PATH-MARK-KEY)."
+  (rimu-path-mark-key (rimu-path directory entry)))
 
 (defun rimu-show-mark (buffer line mark)
   "Show MARK (or none, NIL) in the first column of LINE of the rimu list BUFFER."
@@ -473,7 +473,8 @@ away for a copy, a move or an archive, what is extracted so far kept."
   "Do VERB to PAIR, (FROM . TO), stopping between files when CANCEL's car
 turns true; an archive locked is extracted with PASSWORD (ARCHIVE-LOCKED
 signalled without one). Returns what was left alone, as words (the names
-in an archive extracted that were there already). An error when not all of
+in an archive extracted that were there already, and its links leading out
+of the directory or to evidence, which are not made). An error when not all of
 it was done: a named pipe, a socket or a device left out of a copy is said; a
 copy stopped or failed half-way is taken away, so that no file is left with
 part of what it should hold. A file or directory on another machine is worked
@@ -505,9 +506,15 @@ untrusted wherever it is."
                      (if skipped (refuse "~a; left out: ~{~a~^, ~}" e (reverse skipped)) (error e)))))
           (:symlink (tuatara.io:make-symbolic-link (string-right-trim "/" from) to))
           (:hardlink (keeping-untrusted (from to) (tuatara.io:make-hard-link (string-right-trim "/" from) to)))
-          (:extract (return-from rimu-work
-                      (mapcar (lambda (name) (format nil "~a (in ~a)" name (tuatara.io:native-file-name from)))
-                              (nth-value 1 (extract-archive from to :cancel cancel :password password)))))
+          (:extract (multiple-value-bind (directory left out)
+                        (extract-archive from to :cancel cancel :password password)
+                      (declare (ignore directory))
+                      (let ((archive (tuatara.io:native-file-name from)))
+                        (return-from rimu-work
+                          (append (mapcar (lambda (name) (format nil "~a (in ~a)" name archive)) left)
+                                  (mapcar (lambda (name) (format nil "~a (in ~a, a link leading out or to evidence: not made)"
+                                                                 name archive))
+                                          out))))))
           (:trash (tuatara.io:trash-path from))
           (:delete (unless (tuatara.io:delete-tree from :cancel cancel)
                      (refuse "stopped; part of it left")))
@@ -588,8 +595,8 @@ looked at first on the job's thread: that is said when it is taken in."
                        (cond
                          ((rimu-operation-refused operation))
                          ((eq verb :archive)
-                           (rimu-archive-work operation pairs replace
-                                              (cdr (assoc (cdr (first pairs)) passwords :test #'string=))))
+                          (rimu-archive-work operation pairs replace
+                                             (cdr (assoc (cdr (first pairs)) passwords :test #'string=))))
                          (t (dolist (pair pairs)
                               (when (car (rimu-operation-cancel operation)) (return))
                               (handling-errors-reported ("~(~a~) ~a" verb (car pair))
@@ -635,9 +642,10 @@ directory above it."
 (defun rimu-refresh-lists (paths &key below)
   "Read again, in the background, the rimu lists showing a directory any of
 PATHS is in, or is, the lists of files found under a directory any of PATHS
-is in, and those of files given that any of PATHS is, or holds. The sizes kept of PATHS and the directories above them are
-forgotten (RIMU-FORGET-SIZES); with BELOW, for PATHS that are trees written,
-moved or taken away, those of the directories under them too."
+is in, and those of files given that any of PATHS is, or holds. The sizes
+kept of PATHS and the directories above them are forgotten
+\(RIMU-FORGET-SIZES); with BELOW, for PATHS that are trees written, moved or
+taken away, those of the directories under them too."
   (rimu-forget-sizes paths :below below)
   (let ((directories (make-hash-table :test 'equal))
         (touched (make-hash-table :test 'equal)))
@@ -1060,8 +1068,9 @@ is said and extracts nothing. Zip, 7z and rar archives are extracted by
 which opens only zip ones locked. The files extracted are yours, their modes
 as your umask has them and yours to change, move and delete, none setuid,
 none written outside that directory whatever names and links an archive
-holds, no named pipe or device made, and those of a name there already left
-as they are, said so. Extracting stops before the drive has less than
+holds, no named pipe or device made, no link made that leads out of that
+directory or to evidence, and those of a name there already left as they are, each said
+so. Extracting stops before the drive has less than
 *archive-free-reserve* free, or room for too few more files. tar, 7-Zip or
 bsdtar does it in the background, shut in the sandbox."
   (let* ((buffer (current-buffer))
@@ -1450,9 +1459,9 @@ the list: all or, when a line does not do, none, and why is said."
               (check-not-saving (mapcar (lambda (change) (tuatara.io:path-join directory (car change)))
                                         changes))
             (error (e) (nothing-renamed "~a" e)))
-          ;; what looks at the disk and renames, in the background
           ;; back in the list while they are renamed, the names kept should nothing be renamed
           (when (live-buffer-p list) (show-buffer list))
+          ;; what looks at the disk and renames, in the background
           (tuatara.runtime:start-job-thread
            (make-rimu-names-job (if (live-buffer-p list) list buffer) buffer directory names finals changes)
            (lambda (job)

@@ -590,6 +590,41 @@ ended have: the frames shown, the one with no screen left out."
                (true (pipe-ended-p in) "the daemon's copy of the descriptor is closed")))
         (sb-int:unencapsulate 'tuatara.defaults::live-client-count 'failing)))))
 
+(define-test (daemon clients-taken-after-a-failure-that-passes)
+  ;; no connection for want of descriptors, then no thread to greet one on: the clients after it are still taken
+  (with-test-directory (dir)
+    (with-test-daemon (name thread daemon)
+      (flet ((connected (function)
+               (let ((fd (tuatara.io:connect-to (tuatara.defaults::daemon-path name "socket"))))
+                 (unwind-protect (funcall function fd)
+                   (sb-posix:close fd)))))
+        (let ((left 2))
+          (sb-int:encapsulate 'tuatara.io:accept-on 'failing
+                              (lambda (function fd)
+                                (if (minusp (decf left)) (funcall function fd) (values nil sb-posix:emfile))))
+          (unwind-protect
+               (progn (connected (lambda (fd) (declare (ignore fd)) (wait-until (lambda () (< left 2)) 10)))
+                      (wait-until (lambda () (minusp left)) 2))
+            (sb-int:unencapsulate 'tuatara.io:accept-on 'failing)))
+        (when (true (sb-thread:thread-alive-p (tuatara.defaults::daemon-thread daemon)) "still taking connections")
+          (true (wait-until (lambda () (zerop (tuatara.defaults::daemon-greeting daemon))) 10))
+          (sb-int:encapsulate 'tuatara.runtime:make-guarded-thread 'failing
+                              (lambda (function &rest arguments)
+                                (if (equal (getf (rest arguments) :name) "tuatara daemon greeting")
+                                    (error "Could not create new OS thread.")
+                                    (apply function arguments))))
+          (unwind-protect
+               (true (connected (lambda (fd)
+                                  (wait-until (lambda () (plusp (tuatara.io:poll-fd fd tuatara.io:+pollin+ 0))) 5)))
+                     "told that it is refused")
+            (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'failing))
+          (is = 0 (tuatara.defaults::daemon-greeting daemon))
+          (when (true (sb-thread:thread-alive-p (tuatara.defaults::daemon-thread daemon)))
+            (multiple-value-bind (local runner) (attach-test-client name :directory dir)
+              (true (shows local "scratch"))
+              (type-keys local "C-x C-c")
+              (is equal '(0 nil) (client-ends runner)))))))))
+
 (define-test (daemon waits-for-a-client-to-ask)
   ;; with no client, what asks waits for one, its frame then; work that asks nothing runs meanwhile
   (with-test-daemon (name)
@@ -749,6 +784,16 @@ ended have: the frames shown, the one with no screen left out."
       (sb-int:unencapsulate 'tuatara.frontend:ask-editor-status 'failing)
       (sb-posix:close listening)
       (tuatara.io:remove-file path))))
+
+(define-test (daemon standing-when-its-socket-cannot-be-reached)
+  ;; a daemon's socket that may not be opened is said to be so, with the system's words, not to be slow to answer
+  (let ((name (format nil "barred-~36r" (random (expt 36 6)))))
+    (sb-int:encapsulate 'tuatara.io:connect-to 'barred
+                        (lambda (function path) (declare (ignore function path)) (values nil sb-posix:eacces)))
+    (unwind-protect
+         (let ((standing (tuatara.program::daemon-standing name)))
+           (is equal (format nil "out of reach: ~a" (sb-int:strerror sb-posix:eacces)) standing))
+      (sb-int:unencapsulate 'tuatara.io:connect-to 'barred))))
 
 (defclass listed-host (tuatara.runtime:host)
   ((variables :initarg :variables :reader listed-host-variables
@@ -1526,7 +1571,7 @@ returns true when it would have been. The function is left out again after."
                (with-test-daemon (daemon-name thread daemon name)
                  (false (in-daemon (lambda () (tuatara.defaults::buffer-visiting evidence))) "not opened at the start")
                  (true (in-daemon (lambda () (tuatara.defaults::buffer-visiting notes))) "a plain file opened again")
-                 (true (search "1 file opened safely (evidence) waits closed"
+                 (true (search "1 file or directory opened safely (evidence) waits closed"
                                (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
                  (multiple-value-bind (local runner) (attach-test-client daemon-name :directory dir)
                    (true (shows local "evidence text") "opened as the group is taken up")
@@ -1538,6 +1583,39 @@ returns true when it would have been. The function is left out again after."
                    (client-ends runner))))
           (setf tuatara.defaults::*keep-session* was)
           (forget-buffers)
+          (ignore-errors (delete-file (daemon-session-path name))))))))
+
+(define-test (daemon evidence-directory-waits-for-take-up)
+  ;; a directory listed safely waits closed as a file opened safely does, not read as the daemon starts again
+  (with-test-directory (dir)
+    (let* ((evidence (concatenate 'string (tuatara.io:native dir) "seized/"))
+           (name (format nil "seized~d" (incf *test-daemons*)))
+           (was tuatara.defaults::*keep-session*))
+      (ensure-directories-exist evidence)
+      (put-file (concatenate 'string evidence "takahe.txt") "text")
+      (setf tuatara.defaults::*keep-session* t)
+      (flet ((listed ()
+               (find-if (lambda (buffer) (equal evidence (tuatara.defaults::rimu-list-directory buffer)))
+                        (remove-if-not #'tuatara.defaults::rimu-list-p tuatara.buffer:*buffers*))))
+        (unwind-protect
+             (progn
+               (with-test-daemon (daemon-name thread daemon name)
+                 (multiple-value-bind (local runner)
+                     (attach-test-client daemon-name :directory dir :files (list evidence) :safe t)
+                   (true (shows local "takahe.txt"))
+                   (type-keys local "C-x C-c")
+                   (client-ends runner)))
+               (true (search "safe-directory" (file-text (daemon-session-path name))))
+               (when (listed) (tuatara.buffer:kill-buffer (listed)))
+               (with-test-daemon (daemon-name thread daemon name)
+                 (false (in-daemon #'listed) "not listed at the start")
+                 (multiple-value-bind (local runner) (attach-test-client daemon-name :directory dir)
+                   (true (shows local "takahe.txt") "listed as the group is taken up")
+                   (true (in-daemon (lambda () (tuatara.io:safe-visit-p (listed)))) "and safely")
+                   (type-keys local "C-x C-c")
+                   (client-ends runner))))
+          (setf tuatara.defaults::*keep-session* was)
+          (when (listed) (tuatara.buffer:kill-buffer (listed)))
           (ignore-errors (delete-file (daemon-session-path name))))))))
 
 (define-test (daemon window-client-takes-up-its-windows)

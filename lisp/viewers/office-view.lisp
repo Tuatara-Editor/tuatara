@@ -11,8 +11,8 @@
 ;;;; (pdf-view-mode, its keys all). T there switches a Word document, an
 ;;;; Excel workbook, a PowerPoint presentation or an OpenDocument one to it
 ;;;; read as text by Tuatara itself (lisp/org/docx-read.lisp,
-;;;; office-read.lisp, odf-read.lisp), an Org note, read only, and T there
-;;;; back to its pages; those of before 2007 to the text of their PDF.
+;;;; office-read.lisp, odf-read.lisp, what they share in office-package.lisp),
+;;;; an Org note, read only, and T there back to its pages; those of before 2007 to the text of their PDF.
 ;;;; Without LibreOffice, or with *OFFICE-VIEW-PAGES* NIL, or where pictures
 ;;;; are not shown, those Tuatara reads are read as text at once, the others
 ;;;; opened as any file. None runs its macros, fetches what it links
@@ -32,8 +32,9 @@ The pages are drawn by LibreOffice shut in by the sandbox, when it is
 installed; \\<pdf-view-mode>\\[pdf-view-toggle-text] switches to it read as
 text.
 - t: shown as pages.
-- nil: the first three are shown read as text always, by Tuatara itself, and
-  the others open as any file, LibreOffice never run."
+- nil: those Tuatara reads itself (Word, Excel and PowerPoint documents and
+  the OpenDocument kinds) are shown read as text always, and the older kinds
+  open as any file, LibreOffice never run."
   :values boolean)
 
 (defparameter *office-page-program* "soffice"
@@ -330,8 +331,8 @@ show."
                nil)))))
 
 (defun install-office-view ()
-  "Have Office documents visited shown as their pages or read as text, and bind \\`T' in their text, until
-it is saved as a file of its own."
+  "Have Office documents visited shown as their pages or read as text, and bind
+\\`T' in their text, until it is saved as a file of its own."
   (define-key *office-reading-keymap* "T" 'office-view-pages)
   (pushnew 'office-reading-saved *after-save-functions*)
   (pushnew 'office-view-visit *file-views*)

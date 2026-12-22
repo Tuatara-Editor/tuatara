@@ -333,18 +333,34 @@ buffer was opened safely."
                               (lambda (path) (org-show-id path id safe))))
           t))))
 
-(defun org-follow-denote (identifier &optional safe)
-  "Visit the note whose identifier, the start of its name, is IDENTIFIER
-\(20260102T090000), among your notes, looked for in the background
-\(ORG-SEARCH-NOTES), with SAFE safely. An IDENTIFIER that is not a whole one,
-empty or cut short, matches no note."
-  (if (and (= (length identifier) 15) (identifier-at-start-p identifier))
-      (org-search-notes (format nil "denote:~a" identifier)
-                        (lambda (path)
-                          (let ((name (tuatara.io:native-file-name path)))
-                            (and (identifier-at-start-p name) (string= identifier name :end2 15))))
-                        (lambda (path) (show-buffer (visit-path path :safe safe))))
-      (message "No match for denote:~a" identifier))
+(defun org-split-link-place (link)
+  "The file or note LINK names and the place in it, what follows its ::, or NIL for none, as two values."
+  (let ((at (search "::" link)))
+    (values (subseq link 0 at) (and at (< (+ at 2) (length link)) (subseq link (+ at 2))))))
+
+(defun org-visit-linked (path place raw safe)
+  "Visit the file at PATH, with SAFE safely, and go to PLACE in it, as its mode
+finds one (MODE-LINK-SEARCH), when it is not NIL; said when it is not there, of
+the link RAW."
+  (let ((buffer (visit-path path :safe safe)))
+    (show-buffer buffer)
+    (unless (or (null place) (mode-link-search (buffer-major-mode buffer) buffer place))
+      (message "No match for ~a" raw))))
+
+(defun org-follow-denote (path &optional safe)
+  "Follow a denote: link to PATH, the identifier of a note, the start of its
+name (20260102T090000), and the place in it after :: when there is one
+\(20260102T090000::#turning). The note is looked for among yours in the
+background (ORG-SEARCH-NOTES) and visited, with SAFE safely. An identifier that
+is not a whole one, empty or cut short, matches no note."
+  (multiple-value-bind (identifier place) (org-split-link-place path)
+    (if (and (= (length identifier) 15) (identifier-at-start-p identifier))
+        (org-search-notes (format nil "denote:~a" identifier)
+                          (lambda (path)
+                            (let ((name (tuatara.io:native-file-name path)))
+                              (and (identifier-at-start-p name) (string= identifier name :end2 15))))
+                          (lambda (found) (org-visit-linked found place (format nil "denote:~a" path) safe)))
+        (message "No match for denote:~a" path)))
   t)
 
 (defparameter *formatted-files-link-type* "formatted-match"
@@ -374,31 +390,23 @@ parse (ORG-WHOLE-PARSE)."
       (setf type "denote" path (subseq path 7)))
     (when (and (string= type "fuzzy") (uiop:string-prefix-p (format nil "~a:" *formatted-files-link-type*) path))
       (setf type *formatted-files-link-type* path (subseq path (1+ (length *formatted-files-link-type*)))))
-    (flet ((not-found () (message "No match for ~a" raw)))
-      (cond
-        ((member type '("fuzzy" "custom-id") :test #'string=)
-         (unless (org-search-target (org-whole-parse parse)
-                                    (if (string= type "custom-id") (concatenate 'string "#" path) path))
-           (not-found)))
-        ((string= type "file")
-         (let* ((search (let ((at (search "::" raw))) (and at (subseq raw (+ at 2)))))
-                (directory (buffer-directory buffer))
-                (file (tuatara.io:native (tuatara.io:expand-path path :directory directory))))
-           (when (remote-link-agreed-p file)
-             (let ((other (visit-path file :safe (tuatara.io:safe-visit-p buffer))))
-               (show-buffer other)
-               (when (and search (plusp (length search))
-                          (not (mode-link-search (buffer-major-mode other) other search)))
-                 (not-found))))))
-        ((string= type "id") (org-follow-id (org-whole-parse parse) path))
-        ((and (string= type "denote") (uiop:string-prefix-p "query-filenames:" path))
-         (follow-denote-files-link (subseq path (length "query-filenames:"))))
-        ((string= type *formatted-files-link-type*) (follow-formatted-files-link path))
-        ((and (string= type "denote") (uiop:string-prefix-p "query-contents:" path))
-         (message "Links searching file contents are not followed yet: ~a" raw))
-        ((string= type "denote") (org-follow-denote path (tuatara.io:safe-visit-p buffer)))
-        ((org-link-address type path) (open-address (org-link-address type path)))
-        (t (message "Links of type ~a are not followed yet: ~a" type raw))))))
+    (cond ((member type '("fuzzy" "custom-id") :test #'string=)
+           (unless (org-search-target (org-whole-parse parse)
+                                      (if (string= type "custom-id") (concatenate 'string "#" path) path))
+             (message "No match for ~a" raw)))
+          ((string= type "file")
+           (let ((file (tuatara.io:native (tuatara.io:expand-path path :directory (buffer-directory buffer)))))
+             (when (remote-link-agreed-p file)
+               (org-visit-linked file (nth-value 1 (org-split-link-place raw)) raw (tuatara.io:safe-visit-p buffer)))))
+          ((string= type "id") (org-follow-id (org-whole-parse parse) path))
+          ((and (string= type "denote") (uiop:string-prefix-p "query-filenames:" path))
+           (follow-denote-files-link (subseq path (length "query-filenames:"))))
+          ((string= type *formatted-files-link-type*) (follow-formatted-files-link path))
+          ((and (string= type "denote") (uiop:string-prefix-p "query-contents:" path))
+           (message "Links searching file contents are not followed yet: ~a" raw))
+          ((string= type "denote") (org-follow-denote path (tuatara.io:safe-visit-p buffer)))
+          ((org-link-address type path) (open-address (org-link-address type path)))
+          (t (message "Links of type ~a are not followed yet: ~a" type raw)))))
 
 (defmethod mode-link-search (mode buffer search)
   "Go to the first place SEARCH is written in BUFFER, from its top, as it is

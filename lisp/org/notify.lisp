@@ -104,38 +104,60 @@ log."
         (and (integerp *org-notify-before*) (max 0 *org-notify-before*))
         0)))
 
+(defun org-notify-entry-p (entry)
+  "True when ENTRY, an agenda entry, is one to tell of: tagged *ORG-NOTIFY-TAG* and not done."
+  (and *org-notify-tag* (member *org-notify-tag* (agenda-entry-tags entry) :test #'string=)
+       (not (org-done-p entry))))
+
+(defparameter *org-notify-furthest* (* 366 24 60)
+  "The most minutes ahead an entry is looked for to be told before its time
+\(ORG-NOTIFY-ITEMS). A NOTIFY_BEFORE property asking for more, in a file from
+anywhere, has no more days worked out for it than these.")
+
+(defun org-notify-items (paths now)
+  "The agenda lines notifications are told from at the universal time NOW: those
+of the entries to tell of (ORG-NOTIFY-ENTRY-P) in the agenda files PATHS, today's
+and those of the days to come the longest notice of an entry reaches
+\(ORG-NOTIFY-MINUTES-BEFORE, *ORG-NOTIFY-FURTHEST* at most), so that one for
+soon after midnight is told before it."
+  (let* ((today (org-today now))
+         (entries (loop for path in paths collect (remove-if-not #'org-notify-entry-p (org-agenda-entries path))))
+         (notice 0))
+    (dolist (of-file entries)
+      (dolist (entry of-file)
+        (setf notice (max notice (min *org-notify-furthest* (org-notify-minutes-before entry))))))
+    (loop for day from today to (max today (org-today (+ now (* 60 notice))))
+          append (org-agenda-day day :files paths :today today :log nil :entries-by-file entries))))
+
 (defun org-notify-due (items now)
-  "The notifications due at the universal time NOW of ITEMS, today's agenda
-lines, each (KEY TITLE WORDS) (KEY as **ORG-NOTIFY-SENT** keeps them). They are
-those for a line of an entry tagged *ORG-NOTIFY-TAG*, not done, scheduled, a
-deadline today, a timestamp or a range of days, or a repeating task past due,
-with a time of day, from ORG-NOTIFY-MINUTES-BEFORE minutes before it until it
-comes, and for five minutes from when it comes. With none, from
-*ORG-NOTIFY-DAY-TIME* on that day. Those told already are left out. As a
-second value, the universal time the next of the others is due, the start of
-tomorrow at the latest."
+  "The notifications due at the universal time NOW of ITEMS, the agenda lines
+of today and of days to come (ORG-NOTIFY-ITEMS), each (KEY TITLE WORDS) (KEY as
+**ORG-NOTIFY-SENT** keeps them). They are those for a line of an entry to tell
+of (ORG-NOTIFY-ENTRY-P), scheduled, a deadline on its day, a timestamp or a
+range of days, or a repeating task past due, with a time of day, from
+ORG-NOTIFY-MINUTES-BEFORE minutes before it until it comes, and for five
+minutes from when it comes. With none, from *ORG-NOTIFY-DAY-TIME* on that day.
+Those told already are left out. As a second value, the universal time the next
+of the others is due, the start of tomorrow at the latest."
   (let* ((today (org-today now))
          (next (day-universal-time (1+ today)))
          (due '()))
     (flet ((later (time) (when (< now time next) (setf next time))))
       (dolist (item items)
-        (let ((entry (org-item-entry item)))
-          (when (and *org-notify-tag*
-                     (eql (org-item-day item) today)
+        (let ((entry (org-item-entry item)) (day (org-item-day item)))
+          (when (and day (<= today day) (org-notify-entry-p entry)
                      (or (org-item-type-in item "scheduled" "deadline" "timestamp" "block")
                          ;; a repeating task left undone is due again at its time each day
                          (and (org-item-type-in item "past-scheduled")
                               (let ((facts (agenda-entry-facts entry)))
                                 (or (third (getf facts :scheduled))
-                                    (find :scheduled (getf facts :rules) :key #'first)))))
-                     (member *org-notify-tag* (agenda-entry-tags entry) :test #'string=)
-                     (not (org-done-p entry)))
+                                    (find :scheduled (getf facts :rules) :key #'first))))))
             (let ((title (org-item-title item))
                   (kind (cond ((org-item-type-in item "deadline") "Deadline")
                               ((org-item-type-in item "scheduled" "past-scheduled") "Scheduled")
                               (t nil))))
               (flet ((add (which words)
-                       (let ((key (list (agenda-entry-file entry) title today which (org-item-time item))))
+                       (let ((key (list (agenda-entry-file entry) title day which (org-item-time item))))
                          (unless (gethash key **org-notify-sent**)
                            (push (list key title (format nil "~a~@[ · ~a~]~@[ · ~a~]" words kind
                                                          (agenda-entry-category entry)))
@@ -146,30 +168,33 @@ tomorrow at the latest."
                                      (org-time-of-day (or (agenda-entry-scheduled entry) ""))))))
                   (if time
                       (multiple-value-bind (hour minute) (org-time-hour-minute time)
-                        (let ((event (day-universal-time today hour minute))
+                        (let ((event (day-universal-time day hour minute))
                               (before (* 60 (org-notify-minutes-before entry)))
                               (clock (time-range-text hour minute)))
                           (cond ((and (plusp before) (<= (- event before) now) (< now event))
-                                 (add :before (format nil "~a, in ~d min" clock (ceiling (- event now) 60))))
+                                 (add :before (format nil "~a, in ~:[~d min~;~*~a~]" clock
+                                                      (>= (- event now) 86400) (ceiling (- event now) 60)
+                                                      (duration-words (- event now)))))
                                 ((and (<= event now) (< now (+ event 300)))
                                  (add :at (format nil "~a, now" clock))))
                           (when (plusp before) (later (- event before)))
                           (later event)))
                       (multiple-value-bind (hour minute end-hour) (read-time-range (or *org-notify-day-time* ""))
-                        (when (and hour (null end-hour))
+                        (when (and hour (null end-hour) (= day today))
                           (let ((at (day-universal-time today hour minute)))
                             (if (<= at now) (add :day "Today") (later at)))))))))))))
     (values (nreverse due) next)))
 
 (defun org-notify-work (snapshot now)
-  "On a thread of its own: today's agenda from SNAPSHOT (ORG-AGENDA-SNAPSHOT)
-at the universal time NOW, and each notification due (ORG-NOTIFY-DUE) told
-\(NOTIFY) and kept as told. Returns when the next is due, a universal time."
+  "On a thread of its own: the agenda from SNAPSHOT (ORG-AGENDA-SNAPSHOT) at
+the universal time NOW (ORG-NOTIFY-ITEMS), and each notification due
+\(ORG-NOTIFY-DUE) told (NOTIFY) and kept as told. Returns when the next is due,
+a universal time."
   (multiple-value-bind (due next)
       (let ((*org-agenda-snapshot* snapshot)
             (*org-now* now))
         (with-org-agenda-memos
-          (org-notify-due (org-agenda-day (org-today now) :files (mapcar #'first snapshot) :log nil) now)))
+          (org-notify-due (org-notify-items (mapcar #'first snapshot) now) now)))
     ;; those of days gone are no longer needed
     (let ((today (org-today now)))
       (maphash (lambda (key value)

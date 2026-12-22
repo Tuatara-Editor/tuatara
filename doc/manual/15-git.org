@@ -142,7 +142,7 @@ them.
 | none     | ~RET~, ~l~    | Opens the file at the change, or shows the commit or stash on the line. |
 | none     | ~s~           | Stages the file, the hunk or the selected lines.                |
 | none     | ~u~           | Unstages them.                                                  |
-| none     | ~x~           | Reverses a change, after asking. It cannot be undone.           |
+| none     | ~x~           | Reverses a change, or moves a new file to the trash, after asking. |
 | none     | ~c~           | Opens the commit menu.                                          |
 | none     | ~L~, ~d~      | Open the log menu and the diff menu.                            |
 | none     | ~b~, ~t~, ~z~ | Open the branch, tag and stash menus.                           |
@@ -241,8 +241,9 @@ back to how the last commit has it. On a hunk it removes that hunk's change,
 and with lines selected, those lines. Tuatara asks first and says that it
 cannot be undone, because git never had a copy of the text you are discarding.
 
-A file that is not tracked is treated more gently. ~x~ moves it to the trash,
-and you can put it back from there (chapter 10).
+A new file is treated more gently, whether git does not track it yet, has been
+told of it, or has it staged. ~x~ moves it to the trash, and you can put it back
+from there (chapter 10).
 
 *** From the file itself
 
@@ -252,15 +253,16 @@ on a changed line, ~M-x git-stage-hunk~ stages the change at the cursor and
 ~M-x git-unstage-file~ do the whole file. The same actions are in the file
 menu, described under Blame and the file menu below.
 
-A file in a repository also shows its changes in the gutter, the narrow strip
-at the left of the window. There is a mark beside each line added since the
-last commit, another beside each changed line, and one where lines were
-deleted. The marks are worked out in the background when the file is first
-shown and after each save. ~M-x vc-gutter-mode~ turns them off everywhere, or
-on again. ~M-x vc-gutter-refresh~ works them out anew, which you may want
-after a commit made in a terminal. A file opened safely never gets marks, as
-git would read its repository: the command says so there. =(setf
-*vc-gutter-enabled* nil)= in the init file starts with the marks off.
+A file in a repository also shows its changes in the gutter, the narrow strip at
+the left of the window. There is a mark beside each line added since the last
+commit, another beside each changed line, and one where lines were deleted. The
+marks are worked out in the background when the file is first shown and after
+each save. A file opened by a symbolic link is compared with what git has of the
+file the link leads to. ~M-x vc-gutter-mode~ turns them off everywhere, or on
+again. ~M-x vc-gutter-refresh~ works them out anew, which you may want after a
+commit made in a terminal. A file opened safely never gets marks, as git would
+read its repository: the command says so there. =(setf *vc-gutter-enabled* nil)=
+in the init file starts with the marks off.
 
 #+table: commands git-stage-hunk git-unstage-hunk git-stage-file git-unstage-file vc-gutter-mode vc-gutter-refresh
 
@@ -376,7 +378,9 @@ The log menu lists other things too.
 | none  | ~L r~     | The reflog: where the branch has been, step by step. (Full menu.) |
 
 A revision is any way of naming a commit: a branch name, a tag, a hash, or
-=HEAD=, which is git's word for the commit you are on now.
+=HEAD=, which is git's word for the commit you are on now. A revision may hold
+spaces, as in =HEAD@{2 days ago}= or =:/fixed the door=. In the log of another
+branch, ~L o~ offers the commit on the line.
 
 The switches and options shape the list. ~- g~ draws the graph of branches
 beside the commits, which helps after a merge. ~= a~ keeps one author's
@@ -1014,7 +1018,10 @@ menu.
 A submodule is another repository kept in a directory of yours at one exact
 commit, such as a theme that your website uses and someone else maintains.
 ~o~ opens its menu: ~o a~ adds one, and ~o u~ checks them all out after you
-have cloned a repository that has some.
+have cloned a repository that has some. Checking them out reads the addresses
+that the repository gives, over https or ssh only. A repository may not have a
+directory of your own computer copied that way, but you can name one yourself
+to ~o a~.
 
 A subtree also brings another repository into a directory, but copies its files
 into your own history, so that people who clone yours need nothing extra. ~O~
@@ -1035,7 +1042,9 @@ menu: ~> s~ chooses the directories and ~> d~ brings everything back.
 For anything the menus do not have, ~!~ in the status asks for the words you
 would type after =git= in a terminal, such as =log --oneline -5=, runs git
 with them in the repository and shows what it printed. No shell is involved,
-so the words go to git exactly as you type them.
+so the words go to git exactly as you type them. A command that would open an
+editor for a message stops at once and says so. Give the message with =-m=, or
+commit from the menu.
 
 #+table: commands git-run-command
 

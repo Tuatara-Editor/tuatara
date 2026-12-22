@@ -4,8 +4,9 @@
 ;;;; test/api/reuse-index.txt has one line for each exported function, macro,
 ;;;; generic function and variable of the Tuatara packages, and for each
 ;;;; documented internal function of TUATARA.DEFAULTS: the name, the kind, the
-;;;; first sentence of the docstring and the file. Look there before writing a
-;;;; function, to reuse one that exists. tools/reuse-index.sh writes it again;
+;;;; first sentence of the docstring and the file, for the code of the image
+;;;; (tests and tools are left out). Look there before writing a function, to
+;;;; reuse one that exists. tools/reuse-index.sh writes it again;
 ;;;; a commit that stages Lisp files runs it (tools/git-hooks/pre-commit).
 
 (in-package #:tuatara.tests)
@@ -62,7 +63,8 @@ the commands made while the editor runs (TUATARA.COMMAND:INSTALL-COMMAND), such 
              (dolist (role (and (not (get symbol 'tuatara.command::made-while-running)) (symbol-roles symbol)))
                (destructuring-bind (kind type doc) role
                  (let ((file (definition-file symbol type)))
-                   (when (and (or (string= suffix "") doc) (not (uiop:string-prefix-p "test/" file)))
+                   (when (and (or (string= suffix "") doc)
+                              (notany (lambda (tree) (uiop:string-prefix-p tree file)) '("test/" "tools/")))
                      (push (list (string-downcase (package-name package))
                                  (format nil "~a~a" (string-downcase (symbol-name symbol)) suffix)
                                  kind (index-sentence doc) file)
@@ -112,6 +114,12 @@ the commands made while the editor runs (TUATARA.COMMAND:INSTALL-COMMAND), such 
   (load (asdf:system-relative-pathname :tuatara "test/compile-gate.lisp"))
   (false (find-if (lambda (line) (search "  test/" line)) (reuse-index-lines))
          "The reuse index lists a definition from a test file."))
+
+(define-test (definitions reuse-index-leaves-out-tools)
+  ;; a test of the tools group loads tools/bidi-conformance.lisp, which the image never holds
+  (load (asdf:system-relative-pathname :tuatara "tools/bidi-conformance.lisp"))
+  (false (find-if (lambda (line) (search "  tools/" line)) (reuse-index-lines))
+         "The reuse index lists a definition from a tool, which the image does not hold."))
 
 (defun reuse-index-report (&optional (stream *standard-output*))
   "Print to STREAM whether test/api/reuse-index.txt is what the loaded code defines, and if not the lines added and

@@ -129,7 +129,7 @@ return the fake frontend."
       (is eq :off (gethash "awk" (tuatara.defaults::grammar-answers :again t)) "the n pressed after")))
   (with-grammar-answers-forgotten ("awk")
     (let ((f (typed-ahead-session (list "y") '() (format nil "BEGIN { print 1 }~%") "awk")))
-      (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "asked again when Tuatara starts again"))
+      (true (message-says f "asked again when Tuatara starts again"))
       (false (gethash "awk" (tuatara.defaults::grammar-answers :again t)) "nothing kept")
       (true (member "awk" tuatara.defaults::*grammars-not-now* :test #'string=) "not now"))))
 
@@ -139,7 +139,7 @@ return the fake frontend."
   (with-grammar-answers-forgotten ("awk")
     (with-file-session ((f editor) "x C-g" (format nil "BEGIN { print 1 }~%") "awk")
       (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "Answer y or n. Turn on the AWK grammar?"))
-      (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "asked again when Tuatara starts again")))
+      (true (message-says f "asked again when Tuatara starts again")))
     (false (gethash "awk" (tuatara.defaults::grammar-answers :again t)))
     (true (member "awk" tuatara.defaults::*grammars-not-now* :test #'string=))))
 

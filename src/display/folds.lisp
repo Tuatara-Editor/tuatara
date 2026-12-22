@@ -204,16 +204,16 @@ an empty first line shown, when LEADING is false. O(log n)."
       (values (line-start-after rope start) (line-start-after rope end) nil)))
 
 (defun hidden-edit-p (a z start end rope leading &optional octets (from 0) (to (length octets)))
-  "True when an edit to be made to ROPE, taking away the octets from A below
-Z and putting in the octets of OCTETS from FROM below TO (none when OCTETS is
-NIL), would change a line hidden by the stretch from START to END
-\(HIDE-RANGES, HIDDEN-LINES, with LEADING as it takes it): an insertion inside its lines, or at the line
-end of the last of them unless what goes in begins a line of its own; a
-deletion or replacement reaching into them or taking the line end after
+  "True when an edit to be made to ROPE, taking away the octets from A below Z
+and putting in the octets of OCTETS from FROM below TO (none when OCTETS is
+NIL), would change a line hidden by the stretch from START to END (HIDE-RANGES,
+HIDDEN-LINES, with LEADING as it takes it): an insertion inside its lines, or
+at the line end of the last of them unless what goes in begins a line of its
+own; a deletion or replacement reaching into them or taking the line end after
 them. The line end it starts at may go with whole lines shown before it,
 deleted from a line's start or put in place by whole lines, as when a line
-shown is killed whole or the lines shown are sorted. Nothing goes in before
-the lines hidden at the start of the text."
+shown is killed whole or the lines shown are sorted. Nothing goes in before the
+lines hidden at the start of the text."
   (let ((first (and octets (< from to) (aref octets from)))
         (last (and octets (< from to) (aref octets (1- to))))
         (size (tuatara.text:rope-octet-length rope)))
@@ -339,7 +339,7 @@ shown, and so runs from 0 to the start of the first line shown."
 
 (defun hidden-touched-p (buffer)
   "True when a change reached into what search filters hide of BUFFER
-(HIDE-RANGES) since they were last set, or replaced its whole text."
+\(HIDE-RANGES) since they were last set, or replaced its whole text."
   (let ((hidden (tuatara.buffer:buffer-local buffer :hidden-ranges)))
     (and hidden (progn (hidden-bounds buffer) (hidden-ranges-touched hidden)))))
 
@@ -529,13 +529,10 @@ hidden at the start of the text."
     (when fold
       (setf (tuatara.buffer:buffer-point buffer)
             (if (and previous (<= previous (car fold)))
-                (let* ((rope (tuatara.buffer:buffer-text buffer))
-                       (size (tuatara.text:rope-octet-length rope))
-                       (end (cdr fold)))
-                  (cond ((and (< end size) (= end (tuatara.text:rope-line-end rope end))) (1+ end))
-                        ((tuatara.text:rope-crlf-p rope end)
-                         (+ end 2))
-                        (t end)))
+                (let ((rope (tuatara.buffer:buffer-text buffer)) (end (cdr fold)))
+                  (if (or (= end (tuatara.text:rope-line-end rope end)) (tuatara.text:rope-crlf-p rope end))
+                      (line-start-after rope end)
+                      end))
                 (car fold))))))
 
 ;;; Finding folds by halving, and the lines a window shows
@@ -673,29 +670,35 @@ in the folds."
                                            (hidden-index bounds (lambda (s e) (declare (ignore s)) (> e start))))))
               (and stretch (< (car stretch) end) stretch)))))))
 
+(defun filters-hide-line-p (now line)
+  "True when search filters hide the line starting at octet LINE
+\(HIDDEN-LINES), the first line among them, as NOW, which FOLDS-NOW gives,
+has it; a fold does not count. O(log n) in the stretches hidden."
+  (let ((bounds (fold-set-bounds now)))
+    (and bounds
+         (loop for k from (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= (+ e 2) line)))
+                 below (ash (length bounds) -1)
+               do (multiple-value-bind (from to)
+                      (hidden-lines (fold-set-rope now) (aref bounds (* 2 k)) (aref bounds (1+ (* 2 k)))
+                                    (fold-set-leading now))
+                    (cond ((> from line) (return nil))
+                          ((< line to) (return t))))))))
+
 (defun folds-hide-line-p (now line)
   "True when NOW, as FOLDS-NOW gives it, hides the line starting at octet
 LINE: a fold hides the line end before it, so that a window shows the line
 with the one before it, passing over it, or search filters hide the line
-\(HIDDEN-LINES), the first line among them. O(log n) in the folds and the
-stretches hidden."
-  (let ((folds (fold-set-folds now)) (bounds (fold-set-bounds now)))
+\(FILTERS-HIDE-LINE-P). O(log n) in the folds and the stretches hidden."
+  (let ((folds (fold-set-folds now)))
     (or (and (plusp line)
              (let ((i (fold-index folds (lambda (fold) (>= (cdr fold) line)))))
                (and (< i (length folds)) (< (car (svref folds i)) line))))
-        (and bounds
-             (loop for k from (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= (+ e 2) line)))
-                     below (ash (length bounds) -1)
-                   do (multiple-value-bind (from to)
-                          (hidden-lines (fold-set-rope now) (aref bounds (* 2 k)) (aref bounds (1+ (* 2 k)))
-                                        (fold-set-leading now))
-                        (cond ((> from line) (return nil))
-                              ((< line to) (return t)))))))))
+        (filters-hide-line-p now line))))
 
 (defun hold-folds (buffer spans)
   "Have BUFFER's folds keep hidden what is written at the edges of those of
 SPANS (a sequence, each (START . END) or (START END)) that a fold hides any of
-(FOLDS-HIDING): a fold starting where such a stretch starts stays before text
+\(FOLDS-HIDING): a fold starting where such a stretch starts stays before text
 put in there, and one ending where it ends takes text put in there in. Returns
 the folds' ends so changed, for RELEASE-FOLDS to put back once the writing is
 done; NIL when BUFFER has no folds. O(f + s) in the folds and the stretches."

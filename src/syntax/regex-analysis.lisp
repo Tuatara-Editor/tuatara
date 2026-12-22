@@ -93,23 +93,22 @@ always safe."
 
 (defun required-literal (tree)
   "Two values: the text every match of the cl-ppcre parse TREE contains, or
-NIL when there is none, the pattern sets its own flags or the text holds raw
-bytes' characters; and true when every match starts with that text. A prefix
-of three octets or more, or as long as the longest text, is preferred."
-  (labels ((has-flags (x) (or (eq x :flags) (and (consp x) (or (has-flags (car x)) (has-flags (cdr x))))))
-           (octets (text) (tuatara.text:string-octet-length text)))
-    (unless (has-flags tree)
-      (multiple-value-bind (whole runs prefix) (literal-runs tree)
-        (declare (ignore whole))
-        (let ((best nil) (best-length 0))
-          (dolist (run runs)
-            (when (> (octets run) best-length) (setf best run best-length (octets run))))
-          (multiple-value-bind (text prefix-p)
-              (if (and prefix (plusp (length prefix)) (>= (octets prefix) (min 3 best-length)))
-                  (values prefix t)
-                  (values best nil))
-            (when (and text (notany (lambda (c) (tuatara.text:raw-byte-code-p (char-code c))) text))
-              (values text prefix-p))))))))
+NIL when there is none or the text holds raw bytes' characters; and true when
+every match starts with that text. A prefix of three octets or more, or as
+long as the longest text, is preferred. TREE sets no flags of its own, (?i)
+or a group's (?i:a): what a match holds cannot be read from such a pattern."
+  (flet ((octets (text) (tuatara.text:string-octet-length text)))
+    (multiple-value-bind (whole runs prefix) (literal-runs tree)
+      (declare (ignore whole))
+      (let ((best nil) (best-length 0))
+        (dolist (run runs)
+          (when (> (octets run) best-length) (setf best run best-length (octets run))))
+        (multiple-value-bind (text prefix-p)
+            (if (and prefix (plusp (length prefix)) (>= (octets prefix) (min 3 best-length)))
+                (values prefix t)
+                (values best nil))
+          (when (and text (notany (lambda (c) (tuatara.text:raw-byte-code-p (char-code c))) text))
+            (values text prefix-p)))))))
 
 ;;; Shapes: what every match holds when no text does, a run of places each of
 ;;; which is one of a few octets ([0-9A-Fa-f]{8}- in a UUID), found at the speed
@@ -196,15 +195,17 @@ The first is the shape of every match when every match is of one length and
 shape, else :NONE. The second is a list of shapes each of which every match
 holds. The third is the shape every match starts with, perhaps empty. A
 positive lookahead at the start gives the shape the text there starts with.
-Forms not understood contribute nothing, which is always safe."
-  (flet ((zero-width-p (x)
-           (or (member x '(:start-anchor :end-anchor :modeless-start-anchor :modeless-end-anchor
-                           :modeless-end-anchor-no-newline :word-boundary :non-word-boundary :void))
-               (and (consp x) (member (first x) '(:negative-lookahead :positive-lookbehind :negative-lookbehind)))))
-         (fixed (sets) (if sets (values sets (list sets) sets) (values :none '() '()))))
+Forms not understood contribute nothing, which is always safe. TREE sets no
+flags of its own (REQUIRED-LITERAL)."
+  (flet ((fixed (sets) (if sets (values sets (list sets) sets) (values :none '() '()))))
     (cond ((characterp tree) (fixed (char-octet-sets tree case-fold)))
           ((stringp tree) (shape-runs (cons :sequence (coerce tree 'list)) case-fold))
-          ((zero-width-p tree) (values '() '() '()))
+          ((and (consp tree) (eq (first tree) :positive-lookahead))
+           ;; no text of the match, but what the text from here starts with
+           (multiple-value-bind (w r p) (shape-runs (second tree) case-fold)
+             (declare (ignore w r))
+             (values '() (and p (list p)) '() p)))
+          ((zero-width-node-p tree) (values '() '() '()))
           ((atom tree) (values :none '() '()))
           (t (case (first tree)
                (:char-class (let ((set (class-octet-set (rest tree) case-fold)))
@@ -214,11 +215,6 @@ Forms not understood contribute nothing, which is always safe."
                 (if (uiop:string-prefix-p *filter-mark* (second tree))
                     (values :none '() '())
                     (shape-runs (third tree) case-fold)))
-               (:positive-lookahead
-                ;; no text of the match, but what the text from here starts with
-                (multiple-value-bind (w r p) (shape-runs (second tree) case-fold)
-                  (declare (ignore w r))
-                  (values '() (and p (list p)) '() p)))
                (:sequence
                 (let ((whole '()) (runs '()) (current '()) (prefix '()) (prefix-open t) (ahead nil))
                   (dolist (item (rest tree))
@@ -267,7 +263,7 @@ bits of the octets it rules out, eight for one octet allowed."
   "Two values: the shape (SHAPE-RUNS) every match of the parse TREE holds that
 tells most of a text, as a vector of octet sets, or NIL; and true when every
 match starts with it, or the text at a match's start does. A prefix telling
-nearly as much is preferred."
+nearly as much is preferred. TREE sets no flags of its own (REQUIRED-LITERAL)."
   (multiple-value-bind (whole runs prefix) (shape-runs tree case-fold)
     (declare (ignore whole))
     (let ((best (first (sort (copy-list runs) #'> :key #'shape-bits))))
@@ -306,10 +302,8 @@ crossing."
   (labels ((walk (x)
              (cond ((stringp x) (or (find #\Newline x) (find #\Return x)))
                    ((characterp x) (or (char= x #\Newline) (char= x #\Return)))
-                   ((member x '(:start-anchor :end-anchor :modeless-start-anchor :modeless-end-anchor
-                                :modeless-end-anchor-no-newline :word-boundary :non-word-boundary :void
-                                :everything :digit-class :word-char-class :non-whitespace-char-class))
-                    nil)
+                   ((and (symbolp x) (zero-width-node-p x)) nil)
+                   ((member x '(:everything :digit-class :word-char-class :non-whitespace-char-class)) nil)
                    ((atom x) t)
                    (t (case (first x)
                         ((:sequence :alternation) (some #'walk (rest x)))
@@ -991,7 +985,7 @@ COMPILE-REGEX. TREE itself when it has none of these."
                          ((member (first node) '(:positive-lookahead :negative-lookahead))
                           (if exact
                               (guard node inside)
-                              ;; its \\z and \\Z made filters all the same
+                              ;; its \z and \Z made filters all the same
                               (list (first node) (walk (second node) nil nil))))
                          ((and (eq (first node) :branch) (consp (second node))
                                (member (first (second node)) '(:positive-lookahead :negative-lookahead)))
@@ -1035,11 +1029,8 @@ looks at past its end can take, counting four for each character and 90
 characters for a filter's mark (*FILTER-MARK*); NIL when nothing bounds it (a
 repetition with no most, a back-reference)."
   (labels ((walk (node)
-             (cond ((characterp node) 4)
+             (cond ((regex-leaf-p node) 4)
                    ((stringp node) (* 4 (length node)))
-                   ((member node '(:everything :digit-class :word-char-class :whitespace-char-class
-                                   :non-digit-class :non-word-char-class :non-whitespace-char-class))
-                    4)
                    ;; anchors, boundaries, flags and :void take no text
                    ((symbolp node) 0)
                    (t (case (first node)
@@ -1062,7 +1053,6 @@ repetition with no most, a back-reference)."
                            (let ((one (walk body))) (and most one (* most one)))))
                         ((:positive-lookahead :negative-lookahead) (walk (second node)))
                         ((:positive-lookbehind :negative-lookbehind :flags) 0)
-                        ((:char-class :inverted-char-class :property :inverted-property) 4)
                         ;; a filter of a known length: those standing for anchors take none
                         (:filter (let ((length (third node))) (and length (* 4 length))))
                         (t nil))))))

@@ -222,7 +222,7 @@
         (true (search "1:00" (session-text editor)))
         (true (tuatara.frontend.fake:fake-frame-showing f "is not run"))))
     ;; steps that would go on for ever stop, and say so; a block Org does not know leaves the block as it is
-    (let ((text (format nil "* A~%:LOGBOOK:~%CLOCK: [2026-10-02 Fri 08:00]--[2026-10-02 Fri 09:00] =>  1:00~%:END:~%#+BEGIN: clocktable :step day :tstart \"<1900-01-01 Mon>\" :tend \"<2030-01-01 Tue>\" :stepskip0 t~%#+END:~%")))
+    (let ((text (format nil "* A~%:LOGBOOK:~%CLOCK: [2026-10-02 Fri 08:00]--[2026-10-02 Fri 09:00] =>  1:00~%:END:~%#+BEGIN: clocktable :step day :tstart \"<1900-01-01 Mon>\" :tend \"<2030-01-01 Tue>\"~%#+END:~%")))
       (multiple-value-bind (f editor) (run-keys "M-x o r g - m o d e RET C-u 4 j C-c C-c"
                                                 :text text
                                                 :width 120
@@ -709,3 +709,41 @@
     (let ((after (org-text-after "C-u 4 j C-c C-c" text)))
       (true (search "*Total time*" after) "~a" after)
       (false (search "old" after) "~a" after))))
+
+(define-test (org backlinks-to-a-heading-alone)
+  ;; a link to intro-2 is none to intro
+  (with-test-directory (dir)
+    (flet ((note (name text)
+             (let ((path (merge-pathnames name dir)))
+               (alexandria:write-string-into-file text path)
+               (cons (tuatara.io:native path) name))))
+      (let ((links (note "20260103T090000--links.org" (format nil "[[denote:20260102T090000::#intro][x]]~%")))
+            (bare (note "20260104T090000--bare.md"
+                        (format nil "---~%title: T~%---~%[x](denote:20260102T090000::#intro)~%")))
+            (other (note "20260105T090000--other.org" (format nil "[[denote:20260102T090000::#intro-2][x]]~%"))))
+        (is equal (list links bare)
+            (tuatara.defaults::formatted-heading-backlinks "20260102T090000" "intro" (list links bare other)))))))
+
+(define-test (org markdown-fences-read-one-way)
+  ;; a fence of one kind inside a block of the other ends nothing, for filling as for the table of contents
+  (let* ((text (format nil "```~%~~~~~~~%code here~%```~%prose here~%"))
+         (buffer (tuatara.buffer:make-buffer "*fences*" :text text)))
+    (unwind-protect
+         (progn
+           (tuatara.modes:set-major-mode buffer 'tuatara.defaults::markdown-mode)
+           (flet ((verbatim (words)
+                    (and (tuatara.defaults::mode-verbatim-line-p (tuatara.defaults::buffer-major-mode buffer) buffer
+                                                                 (search words text))
+                         t)))
+             (is eq t (verbatim "code here"))
+             (is eq nil (verbatim "prose here"))))
+      (tuatara.buffer:kill-buffer buffer)))
+  (flet ((after (&rest lines)
+           (let ((fence nil)) (dolist (line lines fence) (setf fence (tuatara.defaults::markdown-fence-after line fence))))))
+    (is equal "```" (after "```lisp"))
+    (is equal nil (after "```lisp" "```"))
+    (is equal "````" (after "````" "```"))
+    (is equal "```" (after "```" "``` x"))
+    (is equal nil (after "```words``` in a line"))
+    (is equal nil (after "    ```"))
+    (is equal "~~~" (tuatara.defaults::markdown-fence-after "      ~~~" nil :most-spaces nil))))

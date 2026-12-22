@@ -2023,3 +2023,26 @@ colours of texts in other languages: FUNCTION's value and the count."
       (false (then-of 42))
       (false (then-of nil))
       (true (functionp (then-of (lambda () nil)))))))
+
+(define-test (syntax injected-text-cut-at-the-first-lines-start)
+  ;; a text cut near its beginning is cut at the start of its first line, as of any other
+  (let ((one (tuatara.text:make-rope (make-string 20000 :initial-element #\a)))
+        (two (tuatara.text:make-rope (format nil "x~%~a" (make-string 20000 :initial-element #\a)))))
+    (is = 0 (tuatara.syntax::injection-cut one 100))
+    (is = 0 (tuatara.syntax::injection-cut one 4096))
+    (is = 5000 (tuatara.syntax::injection-cut one 5000))
+    (is = 2 (tuatara.syntax::injection-cut two 102))))
+
+(define-test (syntax combined-texts-gathered-in-step-with-them)
+  ;; the matches of a rule that combines its texts are one text, in order, its garbage growing with how many
+  (flet ((gathered (n)
+           (let ((texts (make-array (* 7 n) :element-type 'fixnum)))
+             (dotimes (i n)
+               (setf (aref texts (+ 2 (* 7 i))) (* 40 i) (aref texts (+ 3 (* 7 i))) (+ 20 (* 40 i))))
+             (let ((found (tuatara.syntax::make-injection-texts nil (vector '(:injection.combined nil))
+                                                                (loop repeat n collect (cons "html" 1)) texts n 0)))
+               (measuring (tuatara.syntax::injection-texts-layers found nil nil 0))))))
+    (is equal (list (list "html" (loop for i below 50 collect (cons (* 40 i) (+ 20 (* 40 i)))))) (gathered 50))
+    (gathered 1000)
+    (let ((few (nth-value 2 (gathered 1000))) (many (nth-value 2 (gathered 8000))))
+      (true (< many (* 12 few)) "~:d octets of garbage for 8000 matches, ~:d for 1000" many few))))

@@ -948,3 +948,14 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
       (sb-posix:unlink link)
       (sb-posix:symlink (string-right-trim "/" y) link)
       (true (tuatara.defaults::untrusted-directory-of (put-file (concatenate 'string y "in-y.txt") "y"))))))
+
+(define-test (external copy-names-with-plain-endings-only)
+  ;; an ending with a letter other than A to Z is left out of a copy's name, which is then known again in what the
+  ;; program says
+  (let ((name (tuatara.defaults::copy-file-name "master" 1 "/x/photo.ñ")) (names (make-hash-table :test 'equal)))
+    (is string= "master-1" name)
+    (setf (gethash (concatenate 'string "/tmp/files/" name) names) "/x/photo.ñ")
+    (is string= "cannot read /x/photo.ñ: bad"
+        (tuatara.defaults::copies-original-names (format nil "cannot read /tmp/files/~a: bad" name) names))
+    ;; digits of other scripts too
+    (is string= "master-1" (tuatara.defaults::copy-file-name "master" 1 (format nil "/x/a.~c" (code-char #x663))))))

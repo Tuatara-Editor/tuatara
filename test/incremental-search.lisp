@@ -28,7 +28,7 @@
   ;; RET on a search that found nothing says so, and how to go on from the start
   (multiple-value-bind (f editor) (run-keys "g e C-s h e RET" :text "hello")
     (is = 5 (session-point editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "No match for he after point: C-s in the search goes on from the start")))
+    (true (message-says f "No match for he after point: C-s in the search goes on from the start")))
   ;; a pattern that cannot be searched for says why, and RET waits for it to be mended
   (multiple-value-bind (f editor) (run-keys "C-s ( RET DEL l RET" :text "hello" :width 160)
     (true (tuatara.frontend.fake:fake-frame-showing f
@@ -1632,3 +1632,59 @@ than holding the run."
         (false tuatara.defaults::*split* "~a, C-s leaves no cursors" made)
         (is = (1+ (position #\b text :start (1+ real))) (session-point editor)
             "~a, C-s goes to the match after the real cursor" made)))))
+
+(define-modal-test (incremental-search thorough-after-the-prompt)
+  ;; a thorough search goes on as one after RET has closed its prompt: the next long match is not missed
+  (let* ((filler (with-output-to-string (o) (dotimes (i 3000) (format o "y~%"))))
+         (block (format nil "BEGIN~%~aEND~%" (with-output-to-string (o) (dotimes (i 6000) (format o "x~%")))))
+         (text (concatenate 'string filler block filler block filler block))
+         (whole (+ (length filler) (length block))))
+    (loop for (keys n) in '(("RET" 1) ("RET C-s" 2) ("RET C-s C-s" 3) ("C-s RET C-s" 3))
+          do (is = (1- (* n whole))
+                 (session-point (nth-value 1 (run-keys (format nil "M-x ~a RET ~a ~a"
+                                                               (key-string "regex-search-forward-thorough")
+                                                               (key-string "BEGIN[\\s\\S]*?END") keys)
+                                                       :text text :width 80 :height 10)))
+                 "~a" keys))))
+
+(define-test (incremental-search failed-count-not-tried-again)
+  ;; a count that fails is made once for what it counts, not again each time the editor wakes
+  (let ((made 0) (shown nil))
+    (run-keys (list (lambda ()
+                      (let ((counter (tuatara.defaults::make-pattern-count)))
+                        (flet ((update (key)
+                                 (multiple-value-list
+                                  (tuatara.defaults::pattern-count-update
+                                   counter key 1 (lambda (stop) (declare (ignore stop)) (incf made) (error "boom"))))))
+                          (loop repeat 200 until (null (first (update "a"))) do (sleep 0.01))
+                          (loop repeat 20 do (update "a") (sleep 0.005))
+                          (setf shown (update "a"))
+                          (is = 1 made)
+                          (update "b")))))
+              :text "a")
+    (is equal '(nil "") shown)
+    (is = 2 made))
+  (let ((asked 0))
+    (sb-int:encapsulate 'tuatara.defaults::count-line-matches 'failing
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (incf asked)
+                          (error "boom")))
+    (unwind-protect
+         (let ((f (run-keys (list "C-s a" (lambda ()
+                                            (loop repeat 40
+                                                  do (tuatara.defaults::update-search-count tuatara.defaults::*search*)
+                                                     (sleep 0.01)))
+                                  :tick "C-g")
+                            :text "banana" :width 80)))
+           (is = 1 asked)
+           (false (tuatara.frontend.fake:fake-frame-showing f "NIL")))
+      (sb-int:unencapsulate 'tuatara.defaults::count-line-matches 'failing))))
+
+(define-test (incremental-search long-symbol-said-why)
+  ;; a symbol too long to look at whole is not put into the search, and why is said, not that there is none
+  (let ((tuatara.defaults::*symbol-search-reach* 4))
+    (let ((f (run-keys "C-s M-." :text "abcdefghijklmnop" :width 120)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "The symbol at point runs past"))
+      (false (tuatara.frontend.fake:fake-frame-showing f "No symbol at point"))))
+  (true (tuatara.frontend.fake:fake-frame-showing (run-keys "C-s M-." :text "  " :width 120) "No symbol at point")))

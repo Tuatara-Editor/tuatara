@@ -529,14 +529,17 @@ garbage. Complexity: O(n), but for brackets O(n × 63)."
                     (if (evenp at)
                         (case type (:r (+ at 1)) ((:an :en) (+ at 2)) (t at))
                         (case type ((:l :en :an) (+ at 1)) (t at)))))))))
-    ;; the characters left out: beside the one before them, an end of embedding beside the one after
+    ;; the characters left out: an end of embedding at the level of the one after it that takes part, from the end
+    ;; back so that each is looked at once; then the others beside the one before them, an end of embedding or not
+    (let ((after paragraph-level))
+      (loop for i from (1- n) downto 0
+            do (let ((class (svref classes i)))
+                 (cond ((eq class :pdf) (setf (aref levels i) after))
+                       ((not (removed-class-p class)) (setf after (aref levels i)))))))
     (dotimes (i n)
       (let ((class (svref classes i)))
-        (when (removed-class-p class)
-          (setf (aref levels i)
-                (if (eq class :pdf)
-                    (level-beside classes levels i 1 n paragraph-level)
-                    (if (plusp i) (aref levels (1- i)) paragraph-level))))))
+        (when (and (removed-class-p class) (not (eq class :pdf)))
+          (setf (aref levels i) (if (plusp i) (aref levels (1- i)) paragraph-level)))))
     paragraph-level))
 
 (defun fill-line-levels (classes levels n paragraph-level line)
@@ -776,16 +779,17 @@ layout given CACHE."
 
 (defun free-paragraph (cache octets)
   "A paragraph of CACHE to fill, to take about OCTETS: one of a text no longer
-shown, else a new one while it keeps fewer than +PARAGRAPHS-KEPT+ and those
-OCTETS more keep it within *BIDI-PARAGRAPH-OCTETS*, else the next in turn,
-its arrays used again."
+shown, else a new one while it keeps none, or fewer than +PARAGRAPHS-KEPT+ and
+those OCTETS more keep it within *BIDI-PARAGRAPH-OCTETS*, else the next in
+turn, its arrays used again."
   (let ((paragraphs (bidi-cache-paragraphs cache)))
     (or (loop for paragraph across paragraphs
               unless (eq (bidi-paragraph-rope paragraph) (bidi-cache-rope cache))
                 return paragraph)
-        (if (and (< (length paragraphs) +paragraphs-kept+)
-                 (<= (+ octets (loop for paragraph across paragraphs sum (paragraph-octets paragraph)))
-                     *bidi-paragraph-octets*))
+        (if (or (zerop (length paragraphs))
+                (and (< (length paragraphs) +paragraphs-kept+)
+                     (<= (+ octets (loop for paragraph across paragraphs sum (paragraph-octets paragraph)))
+                         *bidi-paragraph-octets*)))
             (let ((paragraph (make-bidi-paragraph)))
               (vector-push-extend paragraph paragraphs)
               paragraph)

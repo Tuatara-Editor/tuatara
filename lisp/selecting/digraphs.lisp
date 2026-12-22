@@ -37,10 +37,10 @@ a key that goes on with none. \\`C-g' gives up."
              ((eq (tuatara.frontend:key-base key) :enter) (return (values keys whole)))
              ((not plain) (return (values keys nil)))
              (t (let ((next (concatenate 'string keys (string plain))))
-                  (cond ((digraph-prefix-p next) (setf keys next))
-                        ((digraph-char next) (return (values next (digraph-char next))))
-                        (whole (return (values keys whole)))
-                        (t (return (values next nil)))))))))))
+                  (if (digraph-prefix-p next)
+                      (setf keys next)
+                      (let ((made (digraph-char next)))
+                        (return (if (or made (not whole)) (values next made) (values keys whole))))))))))))
 
 (define-command insert-digraph ()
   "Type the character a digraph stands for, the count's times: asks for its
@@ -110,7 +110,7 @@ a wrap know as a pair.~%~%")
        (format out "~%  How to type one~%~a~%" rule)
        (format-with-keys out
                          "  1. Press \\[digraph-input-mode] (or \\[set-input-method] and rfc1345): digraphs are on~%~
-     where you type text, from the next INSERT state in NORMAL state.~%~
+     where you type text; in NORMAL state, from the next INSERT state on.~%~
   2. Type an ampersand and the digraph: &e' gives é, &e shown underlined until the '.~%~
   \\[toggle-input-method] turns them off and on again, \\[deactivate-input-method] off.~%~%~
   For just one character, \\[insert-digraph] asks for the keys and types it, in either state;~%~

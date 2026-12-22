@@ -462,6 +462,19 @@
     (true (tuatara.display:row-continuation-p (aref rows 1)))
     (multiple-value-bind (r c) (tuatara.display:point-row-column rows 9) (is = 1 r) (is = 1 c))))
 
+;; Regression: a word moved on to the next row lost the hints, replacements and folds in it, and kept their runs.
+(define-test (display wrapping-at-words-keeps-hidden)
+  ;; what stands for hidden text in a word that goes on the next row is shown there, its run with it
+  (flet ((lay (text width hidden)
+           (tuatara.display:layout (tuatara.text:string->rope text) 0 width 10 :wrap t :word-wrap t :hidden hidden)))
+    (is equal '("aaaa " "bHIbcccc " "dd") (row-strings (lay "aaaa bbbbcccc dd" 10 '((6 8 "HI" :hint)))))
+    (let ((rows (lay "aaaa bbbbcccc dd" 11 '((7 7 "HI" :hint)))))
+      (is equal '("aaaa " "bbHIbbcccc " "dd") (row-strings rows))
+      (is equal '() (tuatara.display::row-set-in (aref rows 0)))
+      (is equal '((2 . 4)) (tuatara.display::row-set-in (aref rows 1))))
+    (is equal (list "aaaa " (format nil "b~abccccccc " tuatara.display::*fold-ellipsis*) "dd")
+        (row-strings (lay "aaaa bbbbccccccc dd" 14 '((6 . 8)))))))
+
 (defun finishes-within (seconds function)
   "True when FUNCTION returns within SECONDS; otherwise its thread is stopped and NIL returned."
   (let* ((done nil)
@@ -1122,6 +1135,19 @@ HEADER lines, as search filters hide them."
             (is = (tuatara.display:rows-back w (tuatara.display:rows-back w (tuatara.display:rows-back w start 1) 1) 1)
                 (tuatara.display:rows-back w start 3))))))))
 
+;; Regression: in a file with carriage returns and line feeds, paging sideways went on past the line's end for ever.
+(define-test (display paging-sideways-stops-at-line-end)
+  ;; a line of 40 characters in a window of 20 columns is paged sideways twice, whatever its line ends
+  (dolist (crlf '(nil t))
+    (let* ((end (if crlf (coerce '(#\Return #\Newline) 'string) (string #\Newline)))
+           (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*paged*")
+                                               :text (format nil "~a~asecond~a"
+                                                             (make-string 40 :initial-element #\x) end end)))
+           (window (progn (when crlf (setf (tuatara.buffer:buffer-line-ending buffer) :crlf))
+                          (tuatara.display::make-window buffer :width 20 :height 5))))
+      (is equal '(t t nil nil) (loop repeat 4 collect (tuatara.display:window-page-sideways window 1)) "crlf ~a" crlf)
+      (is = 38 (tuatara.display:window-hscroll window) "crlf ~a" crlf))))
+
 (define-test (display sideways-scroll-cuts-a-wide-character)
   ;; a wide character the left edge cuts leaves its column blank: what follows stays in its column
   (let* ((rope (tuatara.text:string->rope (format nil "a~a~%~ab~%" (make-string 20 :initial-element #\漢)
@@ -1695,6 +1721,14 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
   (is equal '("x" "abcdefgh" "y") (tuatara.display:fill-words '("x" "abcdefgh" "y") 4))
   (is equal '("x" "abcd" "efgh" "y") (tuatara.display:fill-words '("x" "abcdefgh" "y") 4 :cut t))
   (is equal '("abcd" "efghij") (tuatara.display:fill-words '("abcdefghij") 12 :start 8 :cut t))
+  ;; Regression: a first line with no room left the word uncut, and a word cut to its last character gave an
+  ;; empty line after it
+  (is equal '("abcde" "fghij" "klmno" "p") (tuatara.display:fill-words '("abcdefghijklmnop") 5 :start 5 :cut t))
+  (is equal '("ab" "cd") (tuatara.display:fill-words '("abcd") 4 :start 6 :indent 2 :cut t))
+  ;; where INDENT leaves no room, a word is not cut: each stands whole on a line
+  (is equal '("abc" "defg") (tuatara.display:fill-words '("abc" "defg") 3 :indent 4 :cut t))
+  (let ((wide (format nil "~{~c~}" (mapcar #'code-char '(#x5B57 #x5B57)))))
+    (is equal (list (subseq wide 0 1) (subseq wide 1)) (tuatara.display:fill-words (list wide) 1 :cut t)))
   ;; wide characters take two columns each, and a cut never falls inside a cluster
   (let ((wide (format nil "~{~c~}" (mapcar #'code-char '(#x4E2D #x6587 #x4E2D #x6587)))))
     (is equal (list (subseq wide 0 2) (subseq wide 2)) (tuatara.display:fill-words (list wide) 4 :cut t))

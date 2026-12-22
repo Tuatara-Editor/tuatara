@@ -31,10 +31,6 @@
 
 (in-package #:tuatara.defaults)
 
-(defparameter *latex-import-picture-limit* (* 64 1024 1024)
-  "The most octets a picture a LaTeX document shows may have to be saved with
-the note template made of it; a larger one is left a mention.")
-
 (defvar *latex-org-source* ""
   "The LaTeX document being read as Org, as written.")
 
@@ -231,19 +227,40 @@ START below END, as two values: its start and its name; NIL when it has none."
 ;;; LaTeX as Org
 
 (defparameter *latex-org-dropped*
-  '("maketitle" "tableofcontents" "listoffigures" "listoftables" "clearpage" "cleardoublepage" "newpage" "pagebreak"
-    "noindent"
-    "centering" "raggedright" "raggedleft" "small" "footnotesize" "scriptsize" "tiny" "large" "Large"
-    "LARGE" "huge" "Huge"
-    "normalsize" "bfseries" "itshape" "ttfamily" "sffamily" "rmfamily" "normalfont" "hline" "toprule"
-    "midrule" "bottomrule"
-    "endhead" "endfirsthead" "endfoot" "endlastfoot" "medskip" "bigskip" "smallskip" "hfill" "vfill" "null"
-    "relax" "protect"
-    "selectlanguage" "pagestyle" "thispagestyle" "label" "vspace" "vspace*" "hspace" "hspace*" "cline" "cmidrule"
-    "addlinespace"
-    "setlength" "addtocounter" "setcounter" "color" "phantomsection" "addcontentsline" "index"
-    "nopagebreak" "linebreak")
-  "Commands whose words an Org note does not keep, with their groups.")
+  '((nil "maketitle" "tableofcontents" "listoffigures" "listoftables" "clearpage" "cleardoublepage" "newpage"
+         "noindent" "centering" "raggedright" "raggedleft" "small" "footnotesize" "scriptsize" "tiny" "large" "Large"
+         "LARGE" "huge" "Huge" "normalsize" "bfseries" "itshape" "ttfamily" "sffamily" "rmfamily" "normalfont"
+         "hline" "endhead" "endfirsthead" "endfoot" "endlastfoot" "medskip" "bigskip" "smallskip" "hfill" "vfill"
+         "null" "relax" "protect" "phantomsection")
+    (0 "toprule" "midrule" "bottomrule" "addlinespace" "pagebreak" "nopagebreak" "linebreak")
+    (1 "selectlanguage" "pagestyle" "thispagestyle" "label" "vspace" "vspace*" "hspace" "hspace*" "cline" "cmidrule"
+       "color" "index")
+    (2 "setlength" "addtocounter" "setcounter")
+    (3 "addcontentsline"))
+  "The commands an Org note does not keep, by how many {..} groups each takes,
+which go with it and an optional [..] before them; NIL for those that take
+neither, where a group that follows is the document's own text.")
+
+(defun latex-org-past-dropped (name after end)
+  "Where the command NAME of the LaTeX document being read, its name ending at
+AFTER, ends with its own groups, below END, when an Org note does not keep it
+\(*LATEX-ORG-DROPPED*); NIL for another command."
+  (let ((row (find-if (lambda (row) (member name (rest row) :test #'string=)) *latex-org-dropped*)))
+    (cond ((null row) nil)
+          ((null (first row)) after)
+          (t (let* ((text *latex-org-text*)
+                    ;; the trimming of a \cmidrule(lr){2-3}
+                    (trim (and (string= name "cmidrule") (< after end) (char= (char text after) #\()
+                               (position #\) text :start after :end end))))
+               (nth-value 1 (latex-arguments text (if trim (1+ trim) after) (first row) end)))))))
+
+(defparameter *latex-org-environment-groups*
+  '((0 "figure" "figure*" "table" "table*" "tcolorbox" "Verbatim" "lstlisting")
+    (1 "minipage" "subfigure" "subtable" "multicols" "multicols*" "column" "spacing" "thebibliography" "minted"
+       "tabular" "longtable" "tabu")
+    (2 "wrapfigure" "wraptable" "adjustwidth" "tabular*" "tabularx" "tabulary" "xltabular"))
+  "The LaTeX environments that take groups of their own after \\begin{NAME}, by
+how many {..} ones; an optional [..] before them goes with them.")
 
 (defparameter *latex-org-markup*
   '(("textbf" "*" "*") ("textit" "/" "/") ("emph" "/" "/") ("textsl" "/" "/") ("underline" "_" "_") ("uline" "_" "_")
@@ -311,12 +328,12 @@ ending tried when it has none); else words saying what it was."
                                                             (tuatara.io:call-with-file path (lambda (fd p size)
                                                                                               (declare (ignore fd p))
                                                                                               size)))
-                                  (1+ *latex-import-picture-limit*))))
+                                  (1+ *note-picture-limit*))))
                        (loop for ending in '("" ".png" ".jpg" ".jpeg" ".pdf" ".svg")
                              for path = (concatenate 'string *latex-org-directory* name ending)
                              when (and (eq :regular (tuatara.io:path-kind path))
                                        (tuatara.io:really-within-p path *latex-org-directory*)
-                                       (<= (size path) *latex-import-picture-limit*))
+                                       (<= (size path) *note-picture-limit*))
                              return path)))))
     (if found
         (let ((file (import-picture-file found
@@ -427,25 +444,39 @@ note's (LATEX-ORG-WORDS), leaving PLAIN empty."
     (when (plusp (length words))
       (write-string (latex-org-words words) out))))
 
+(defun latex-code-language (env arguments)
+  "The programming language the environment ENV of code (lstlisting's
+language=, minted's group) names in its ARGUMENTS (LATEX-ARGUMENTS), in lower
+case as a source block has it; NIL when it names none."
+  (flet ((words (argument) (and argument (subseq *latex-org-source* (car argument) (cdr argument)))))
+    (let ((name (if (string= env "minted")
+                    (words (latex-mandatory arguments))
+                    (cl-ppcre:register-groups-bind (name)
+                        ("\\blanguage\\s*=\\s*\\{?(?:\\[[^\\]]*\\])?\\s*([^\\s,}]+)"
+                         (or (words (cdr (assoc :optional arguments))) ""))
+                      name))))
+      (and name (cl-ppcre:scan "^[A-Za-z][\\w+#-]*$" name) (string-downcase name)))))
+
 (defun latex-org-environment (env start stop close close-end out)
   "Write the environment ENV of the LaTeX document being read to OUT as Org:
-its \\begin at START, its content from STOP below CLOSE, its \\end ending at
+its \\begin at START, its content (its own groups first,
+*LATEX-ORG-ENVIRONMENT-GROUPS*) from STOP below CLOSE, its \\end ending at
 CLOSE-END. Returns CLOSE-END."
-  (let ((text *latex-org-text*))
+  (let ((text *latex-org-text*)
+        (groups (find-if (lambda (row) (member env (rest row) :test #'string=)) *latex-org-environment-groups*))
+        (arguments '()))
+    (when (and groups (not (member env *latex-org-raw-environments* :test #'string=)))
+      (multiple-value-setq (arguments stop) (latex-arguments text stop (first groups) close)))
     (cond
       ((member env *latex-org-raw-environments* :test #'string=)
        (format out "~%~a~%" (org-guarded-lines (subseq *latex-org-source* start close-end))))
-      ((member env '("verbatim" "Verbatim" "lstlisting" "minted" "alltt") :test #'string=)
-       (let ((from (if (string= env "minted") (nth-value 1 (latex-arguments text stop 1 close)) stop)))
-         (format out "~%#+begin_example~%~a~&#+end_example~%"
-                 (org-escape-block (string-trim '(#\Newline) (subseq *latex-org-source* from close))))))
-      ((member env *latex-org-tables* :test #'string=)
-       ;; past the width and the column spec
-       (let ((from (nth-value 1
-                              (latex-arguments text stop (if (member env
-                                                                     '("tabular*" "tabularx" "tabulary" "xltabular")
-                                                                     :test #'string=) 2 1) close))))
-         (latex-org-table from close out)))
+      ((member env *latex-verbatim-environments* :test #'string=)
+       (let ((language (latex-code-language env arguments)))
+         (format out "~%#+begin_~a~%~a~&#+end_~a~%"
+                 (if language (format nil "src ~a" language) "example")
+                 (org-escape-block (string-trim '(#\Newline) (subseq *latex-org-source* stop close)))
+                 (if language "src" "example"))))
+      ((member env *latex-org-tables* :test #'string=) (latex-org-table stop close out))
       ((member env '("itemize" "enumerate" "description") :test #'string=)
        (latex-org-list env stop close out))
       ((member env '("quote" "quotation") :test #'string=)
@@ -575,8 +606,7 @@ its plain words to PLAIN for LATEX-ORG-FLUSH. Returns the position after it."
                 (if close
                     (latex-org-environment env start stop close close-end out)
                     stop)))))
-         ((member name *latex-org-dropped* :test #'string=)
-          (nth-value 1 (latex-arguments text after 2 end)))
+         ((latex-org-past-dropped name after end))
          (t
           ;; another command: its one group's words kept, several groups left out
           (multiple-value-bind (args stop) (latex-arguments text after 3 end)
@@ -677,11 +707,12 @@ of a field named for LABEL (a date when LABEL says so)."
 (defun latex-import-preamble-fields (text end edits)
   "EDITS with the values the preamble of TEXT (below END) defines without
 arguments, \\newcommand{\\refnumber}{REF-0001} or \\def\\owner{...}, made
-places."
+places. What \\renewcommand gives another value is LaTeX's own or a package's
+\(\\arraystretch, \\contentsname) and stays as it is."
   (let ((i 0))
     (loop
      (multiple-value-bind (at name)
-         (latex-find-command text '("newcommand" "renewcommand" "providecommand" "def") i end)
+         (latex-find-command text '("newcommand" "providecommand" "def") i end)
        (unless at (return edits))
        (setf i (1+ at))
        (let* ((p (latex-skip-space text (+ at 1 (length name)) end))
@@ -877,7 +908,7 @@ cannot be read; writes over nothing that exists."
        (list tex note media)
        (append (loop for (source . file) in *latex-org-pictures*
                      collect (cons (tuatara.io:native (tuatara.io:expand-path file))
-                                   (tuatara.io:file-octets source :limit *latex-import-picture-limit*)))
+                                   (tuatara.io:file-octets source :limit *note-picture-limit*)))
                (list (cons tex template)
                      (cons note (template-note-text name (or title name) (template-import-fields *template-import*) body
                                                     :drawers *latex-org-drawers*)))))

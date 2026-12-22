@@ -231,7 +231,7 @@ kept."
           (message "Not in a list")
           (let* ((items (org-children-of list 'item))
                  (indent (org-leading-blanks text (org-node-begin (first items))))
-                 (current (string-trim " " (org-property (first items) :bullet)))
+                 (current (org-item-bullet (first items)))
                  (kind (cond ((cl-ppcre:scan "^[0-9]+\\.$" current) "1.")
                              ((cl-ppcre:scan "^[0-9]+\\)$" current) "1)")
                              (t current)))
@@ -245,7 +245,7 @@ kept."
                    for n from 1
                    for begin = (org-node-begin each)
                    for at = (+ begin (org-leading-blanks text begin))
-                   for old = (string-trim " " (org-property each :bullet))
+                   for old = (org-item-bullet each)
                    collect (list at (+ at (length old))
                                  (if (digit-char-p (char next 0)) (format nil "~d~a" n (subseq next 1)) next)))
              :point position)
@@ -255,11 +255,12 @@ kept."
 
 (defun org-bullet-after (bullet)
   "The bullet of the item after one whose bullet is BULLET, blanks trimmed:
-the next number for a numbered one, its . or ) kept; BULLET itself otherwise."
+the next number for a numbered one, its . or ) kept; BULLET itself otherwise,
+and for a number of more than nine digits."
   (cl-ppcre:regex-replace "^(\\d+)" (string-trim *org-blanks* bullet)
                           (lambda (match number)
-                            (declare (ignore match))
-                            (princ-to-string (1+ (parse-integer number))))
+                            (let ((n (whole-number number :most-digits 9)))
+                              (if n (princ-to-string (1+ n)) match)))
                           :simple-calls t))
 
 (defun org-outermost-list (item)
@@ -277,10 +278,6 @@ the item it is right under, PARENT for those of ITEMS."
   (loop for item in items
         collect (cons item parent)
         append (org-list-entries (org-child-items item) item)))
-
-(defun org-item-bullet (item)
-  "ITEM's bullet, its blanks trimmed: -, +, *, or a number and . or )."
-  (string-trim *org-blanks* (org-property item :bullet)))
 
 (defun org-list-new-parents (entries targets by)
   "Where each item of ENTRIES (ORG-LIST-ENTRIES of a whole list) stands when

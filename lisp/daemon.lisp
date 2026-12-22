@@ -80,7 +80,7 @@ program may run in another namespace than the one it was built in."
   "Why the directory WHAT, as STAMP (not following a link) says it is, is not
 safe for a daemon's socket, in words, or NIL when it is safe. It is safe when
 it is a directory and no link and is UID's. With PRIVATE it must be for UID alone
-(mode 700), else at least not writable by others. With ON-THE-WAY, WHAT is a
+\(mode 700), else at least not writable by others. With ON-THE-WAY, WHAT is a
 directory on the way to that one. It need only be root's or UID's, and writable
 by others only with the sticky bit, as /tmp is, where no one may remove or
 rename what is another's. A sticky one may also be owned by an id the editor's
@@ -167,7 +167,7 @@ daemon (DAEMON-NAME-P) or one too long for a socket."
 (define-record (daemon (:constructor %make-daemon (name lock listener)) (:copier nil))
   "A daemon running in this process. NAME is its name, and its LOCK is held on
 its lock file (a descriptor). LISTENER is the socket it takes connections on
-(a descriptor). QUEUE holds the events of its frames, and THREAD is the thread
+\(a descriptor). QUEUE holds the events of its frames, and THREAD is the thread
 taking connections. GREETING is how many are being greeted. ARRIVED is the
 remote frontends greeted and not yet given a frame, newest first, under MUTEX;
 each is a new client's or (:WINDOW REMOTE WHAT) for a window asked of a
@@ -255,9 +255,9 @@ same paths."
   (cond ((not (eql uid own-uid))
          "This daemon is another user's: it takes clients only of the account that started it")
         ((or (null namespace) (not (equal namespace own-namespace)))
-         (format nil "The daemon runs outside this client's container (another mount namespace), ~
-                      where paths name other files: run tuatara --client where the daemon runs, ~
-                      or a daemon in the container"))))
+         (concatenate 'string "The daemon runs outside this client's container (another mount namespace), "
+                      "where paths name other files: run tuatara --client where the daemon runs, "
+                      "or a daemon in the container"))))
 
 (defun live-client-count (editor)
   "How many clients show EDITOR now."
@@ -294,13 +294,13 @@ when this kernel cannot give the pidfd."
           (close-fd-quietly pidfd "the process of a client")))))
 
 (defun take-connection (daemon editor fd)
-  "Take the new connection FD to DAEMON, whose editor is EDITOR. It is
-refused, saying why, when its peer is another account's or in another mount
-namespace \(PEER-REFUSAL). It is refused too when that namespace cannot be
-read and OpenSSH's server did not start it (PEER-NAMESPACE), or when as many
-are greeted as may be at once \(*MOST-GREETING*). Otherwise it is greeted on a
-thread of its own (GREET), and told when OpenSSH's server carries it, for only
-a client on another machine may then be taken."
+  "Take the new connection FD to DAEMON, whose editor is EDITOR. It is refused,
+saying why, when its peer is another account's or in another mount namespace
+\(PEER-REFUSAL). It is refused too when that namespace cannot be read and
+OpenSSH's server did not start it (PEER-NAMESPACE), or when as many are greeted
+as may be at once (*MOST-GREETING*). Otherwise it is greeted on a thread of its
+own (GREET), and told when OpenSSH's server carries it, for only a client on
+another machine may then be taken."
   (multiple-value-bind (namespace pid by-ssh) (peer-namespace fd)
     (let* ((uid (nth-value 1 (tuatara.io:peer-credentials fd)))
            (own (daemon-namespace daemon))
@@ -314,9 +314,14 @@ a client on another machine may then be taken."
       (if why
           (progn (tuatara.runtime:debug-report :daemon "a connection refused (process ~a, user ~a): ~a" pid uid why)
                  (tuatara.frontend:refuse-connection fd why))
-          (progn (sb-thread:with-mutex ((daemon-mutex daemon)) (incf (daemon-greeting daemon)))
-                 (tuatara.runtime:make-guarded-thread (lambda () (greet daemon editor fd pid elsewhere))
-                                                      :name "tuatara daemon greeting"))))))
+          (let ((greeted nil))
+            (sb-thread:with-mutex ((daemon-mutex daemon)) (incf (daemon-greeting daemon)))
+            (unwind-protect
+                 (setf greeted (tuatara.runtime:make-guarded-thread (lambda () (greet daemon editor fd pid elsewhere))
+                                                                    :name "tuatara daemon greeting"))
+              ;; no thread could be made: no greeting will count itself down
+              (unless greeted
+                (sb-thread:with-mutex ((daemon-mutex daemon)) (decf (daemon-greeting daemon))))))))))
 
 (defun daemon-status (daemon editor)
   "How DAEMON, whose editor is EDITOR, stands, for tuatara --daemons, as
@@ -324,7 +329,7 @@ TUATARA.FRONTEND:PUT-STATUS takes it: its process id, when it started, how
 many clients show it and how many buffers hold changes not saved (UNSAVED-P).
 Read on the thread greeting a connection; it changes nothing."
   (list :pid (sb-posix:getpid) :started (daemon-started daemon) :clients (live-client-count editor)
-        :unsaved (count-if #'unsaved-p tuatara.buffer:*buffers*)))
+        :unsaved (count-if #'leaving-loses-p tuatara.buffer:*buffers*)))
 
 (defun greet (daemon editor fd pid &optional elsewhere)
   "Greet the new connection FD to DAEMON, whose editor is EDITOR, from the
@@ -397,16 +402,43 @@ input it passed closed."
              (tuatara.frontend:shut-and-close fd)))
       (sb-thread:with-mutex ((daemon-mutex daemon)) (decf (daemon-greeting daemon))))))
 
+(defparameter *accept-again-after* 0.2
+  "Seconds a daemon waits before it takes connections again after the system
+gave it none: too many files open, or no memory for one.")
+
+(defun take-connections (daemon editor)
+  "Take DAEMON's connections, whose editor is EDITOR, one after another, until
+its socket is shut (CLOSE-DAEMON), each as TAKE-CONNECTION takes it. What
+passes ends nothing. While the system can give no connection (too many files
+open, no memory), the clients wait and are taken after
+*ACCEPT-AGAIN-AFTER* seconds or more; one that cannot be taken in is refused,
+saying why."
+  (loop with failing = nil
+        for listener = (daemon-listener daemon)
+        while listener
+        do (multiple-value-bind (fd errno) (tuatara.io:accept-on listener)
+             (cond (fd
+                    (setf failing nil)
+                    (tuatara.runtime:handling-errors-reported ("taking a client's connection")
+                        (take-connection daemon editor fd)
+                      (serious-condition (condition)
+                        (tuatara.frontend:refuse-connection
+                         fd (format nil "The daemon could not take this client: ~a"
+                                    (tuatara.runtime:failure-words condition))))))
+                   ;; shut, or no socket any more
+                   ((member errno (list sb-posix:einval sb-posix:ebadf sb-posix:enotsock)) (return))
+                   (t
+                    (unless failing
+                      (tuatara.runtime:debug-report :daemon "no connection could be taken, trying again: ~a"
+                                                    (sb-int:strerror errno)))
+                    (setf failing t)
+                    (sleep *accept-again-after*))))))
+
 (defun start-taking-connections (daemon editor)
-  "Take DAEMON's connections on a thread of its own, until its socket is
-shut (CLOSE-DAEMON), each as TAKE-CONNECTION takes it."
+  "Take DAEMON's connections (TAKE-CONNECTIONS) on a thread of its own."
   (setf (daemon-thread daemon)
-        (tuatara.runtime:make-guarded-thread
-         (lambda ()
-           (loop for fd = (let ((listener (daemon-listener daemon))) (and listener (tuatara.io:accept-on listener)))
-                 while fd
-                 do (take-connection daemon editor fd)))
-         :name "tuatara daemon taking connections")))
+        (tuatara.runtime:make-guarded-thread (lambda () (take-connections daemon editor))
+                                             :name "tuatara daemon taking connections")))
 
 ;;; A client attached
 
@@ -747,10 +779,9 @@ written in its log (STUCK-DAEMON-WORDS) and the process ends, by
                               (here (current-client editor)))
   "Stop EDITOR, a daemon's: every client but HERE, by default the one working
 in the frame, is told the daemon ends, with WORDS, by default that
-\\[daemon-quit] stopped it, and exits 1; HERE exits
-0; then the editor ends, writing what it keeps as an editor does, at once
-wherever this is called from (it is woken), within *LEAVING-SECONDS*
-(GUARD-DAEMON-LEAVING)."
+\\[daemon-quit] stopped it, and exits 1; HERE exits 0; then the editor ends,
+writing what it keeps as an editor does, at once wherever this is called from
+\(it is woken), within *LEAVING-SECONDS* (GUARD-DAEMON-LEAVING)."
   (guard-daemon-leaving *daemon* *leaving-seconds*)
   (dolist (client (editor-clients editor))
     (unless (or (eq client here) (client-ended client) (not (client-remote client)))
@@ -791,7 +822,7 @@ no auto-saved copy would keep (AUTO-SAVE-WANTED-P, as the settings stand):
 a new buffer with no file, an encrypted file's text, a file opened safely,
 or every one when auto-saving is off."
   (remove-if (lambda (buffer) (and (tuatara.buffer:buffer-modified-p buffer) (auto-save-wanted-p buffer)))
-             (remove-if-not #'unsaved-p tuatara.buffer:*buffers*)))
+             (remove-if-not #'leaving-loses-p tuatara.buffer:*buffers*)))
 
 (defun say-in-daemon-log (control &rest arguments)
   "Say what CONTROL and ARGUMENTS make, as FORMAT makes it, in *Messages* and
@@ -833,12 +864,12 @@ stopped instead."
 saved are written as auto-saved copies (AUTO-SAVE-UNSAVED), as the auto-saving
 settings allow and never of an encrypted file's text or a file opened safely,
 so that they are kept even if the process is killed while it waits. Then the
-saves running are waited for, at most *NO-ONE-TO-ASK-SAVE-SECONDS* (those
-still running then said in the log). Then every client but HERE is told WORDS
-and exits 1, HERE exiting 0 \(STOP-DAEMON). Changes no copy would keep
-(UNSAVED-NOT-KEPT) are lost, and this is said in the daemon's log
-(SAY-IN-DAEMON-LOG). With KEEP-CHANGES nothing is stopped while there are such
-changes, and why is returned in words \(LOST-CHANGES-WORDS). NIL once stopped.
+saves running are waited for, at most *NO-ONE-TO-ASK-SAVE-SECONDS* (those still
+running then said in the log). Then every client but HERE is told WORDS and
+exits 1, HERE exiting 0 (STOP-DAEMON). Changes no copy would keep
+\(UNSAVED-NOT-KEPT) are lost, and this is said in the daemon's log
+\(SAY-IN-DAEMON-LOG). With KEEP-CHANGES nothing is stopped while there are such
+changes, and why is returned in words (LOST-CHANGES-WORDS). NIL once stopped.
 However it goes, the process ends in the time the saves are given and
 *LEAVING-SECONDS* (GUARD-DAEMON-LEAVING)."
   (let ((lost (unsaved-not-kept)))
@@ -910,15 +941,15 @@ up."
 ;;; Running a daemon's editor
 
 (defun run-daemon-editor (daemon &key (setup #'install-defaults) ready)
-  "Run DAEMON's editor on this thread until it stops: an editor whose frame
-is on a frontend with no screen while no client shows it, its clients given
-frames as they attach (START-TAKING-CONNECTIONS, TAKE-IN-CLIENTS), ended
-when it is asked to (END-WHEN-ASKED), its session kept in a file of its own
-\(*SESSION-NAME*). SETUP is called with the editor as RUN-EDITOR calls it
-\(the init file read, the packages loaded), and READY, a function of none,
-once the editor runs and takes clients. DAEMON is closed once the editor has
-ended (CLOSE-DAEMON), and told it need no longer be ended by force
-(GUARD-DAEMON-LEAVING). Returns the editor."
+  "Run DAEMON's editor on this thread until it stops: an editor whose frame is
+on a frontend with no screen while no client shows it, its clients given frames
+as they attach (START-TAKING-CONNECTIONS, TAKE-IN-CLIENTS), ended when it is
+asked to (END-WHEN-ASKED), its session kept in a file of its own
+\(*SESSION-NAME*). SETUP is called with the editor as RUN-EDITOR calls it (the
+init file read, the packages loaded), and READY, a function of none, once the
+editor runs and takes clients. DAEMON is closed once the editor has ended
+\(CLOSE-DAEMON), and told it need no longer be ended by force
+\(GUARD-DAEMON-LEAVING). Returns the editor."
   (let ((idle (tuatara.frontend:make-null-frontend (daemon-queue daemon)))
         (*session-name* (format nil "session-daemon-~a" (daemon-name daemon))))
     (setf *daemon* daemon)

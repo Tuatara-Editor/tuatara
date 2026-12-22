@@ -547,11 +547,11 @@ reaching past either whole. O(log runs + the runs there × log n)."
 
 (defun lines-chosen (filter rope ranges ends &optional progress)
   "LINES-MATCHING for FILTER, a filter of records chosen by hand: the lines of
-RANGES its records take, or with its HIDE the others, as three values, the
-runs, how many records they hold and how many records RANGES hold, records
-ending as ENDS says (RECORD-ENDS). PROGRESS, a cons, has the octets of RANGES
-added to its car. O(runs there × log n), and the octets of RANGES when ENDS
-is given."
+RANGES its records take, or with its HIDE the others, as LINES-MATCHING's
+four values: the runs, how many records they hold, how many records RANGES
+hold, and NIL, no match carried on, records ending as ENDS says
+\(RECORD-ENDS). PROGRESS, a cons, has the octets of RANGES added to its car.
+O(runs there × log n), and the octets of RANGES when ENDS is given."
   (let* ((chosen (runs-in-both ranges (if (plusp (length ranges))
                                          (chosen-runs (search-filter-chosen filter) rope
                                                       (aref ranges 0) (aref ranges (1- (length ranges))))

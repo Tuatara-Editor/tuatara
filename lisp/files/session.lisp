@@ -110,12 +110,12 @@ taken up with it by a client that attaches with no files
 \(TAKE-UP-ENDED-GROUP).")
 
 (defvar *evidence-waiting* '()
-  "The files opened safely (evidence) that the session of an editor running
-in the background lists and that were left closed as it started, each
-\(OWNER . ENTRIES): OWNER a client that ended, whose group they wait in, or
-:EVERYONE for those no client had; ENTRIES as the session writes them. They
-are opened, safely, when a client takes the group up (TAKE-UP-ENDED-GROUP),
-and kept in the session until then.")
+  "The files and directories opened safely (evidence) that the session of an
+editor running in the background lists and that were left closed as it started,
+each (OWNER . ENTRIES): OWNER a client that ended, whose group they wait in, or
+:EVERYONE for those no client had; ENTRIES as the session writes them. They are
+opened, safely, when a client takes the group up (TAKE-UP-ENDED-GROUP), and kept
+in the session until then.")
 
 (defun waiting-evidence (owner)
   "The entries of the files opened safely that wait closed in the group of
@@ -137,16 +137,15 @@ window showing a buffer the session keeps."
 
 (defun session-lines (editor &optional (now (get-universal-time)))
   "The lines of the session of EDITOR, as SESSION-PATH keeps them: the buffers
-no frame shows and no client has, then a section for each frame of the
-editor's own (no client's), the one worked in first, then the sections read
-that no frame was opened for (*SESSION-SECTIONS-KEPT*). Then, in an editor
-running in the background, a section for each client that has buffers kept:
-a client line (its number, when it began and ended, NOW for one still running,
-its directory), the buffers
-of its own its frames do not show, and a frame section for each of its
+no frame shows and no client has, then a section for each frame of the editor's
+own (no client's), the one worked in first, then the sections read that no frame
+was opened for (*SESSION-SECTIONS-KEPT*). Then, in an editor running in the
+background, a section for each client that has buffers kept: a client line (its
+number, when it began and ended, NOW for one still running, its directory), the
+buffers of its own its frames do not show, and a frame section for each of its
 frames, or for those it had as it ended (*CLIENT-LAYOUTS*). The files opened
-safely that wait closed (*EVIDENCE-WAITING*) are kept with the buffers of
-their group."
+safely that wait closed (*EVIDENCE-WAITING*) are kept with the buffers of their
+group."
   (let* ((lines (list "tuatara session 1"))
          ;; the buffers, the one used longest ago first (those never shown before them), so that they come
          ;; back in the same order
@@ -584,14 +583,14 @@ behind them instead (SESSION-BUFFERS-BEHIND)."
 ;;; The clients of an editor running in the background
 
 (defun open-ended-groups (editor)
-  "Open again the session of EDITOR, running in the background, kept in a
-file of its own. That means the buffers no client had, and for each client a
-group of its own, as one that ended, with its buffers and those its frames
-showed. Its frames' layouts are kept (*CLIENT-LAYOUTS*) for a client that
-attaches with no files to take up (TAKE-UP-ENDED-GROUP). The files opened
-safely (evidence) are not opened: they wait closed in their group
-\(*EVIDENCE-WAITING*), said by how many in *Messages* and the daemon's log.
-The clients are numbered from 1 again, in the order they began."
+  "Open again the session of EDITOR, running in the background, kept in a file
+of its own. That means the buffers no client had, and for each client a group of
+its own, as one that ended, with its buffers and those its frames showed. Its
+frames' layouts are kept (*CLIENT-LAYOUTS*) for a client that attaches with no
+files to take up (TAKE-UP-ENDED-GROUP). The files and directories opened safely
+\(evidence) are not opened: they wait closed in their group (*EVIDENCE-WAITING*),
+said by how many in *Messages* and the daemon's log. The clients are numbered
+from 1 again, in the order they began."
   (setf *session-opened* t)
   (multiple-value-bind (buffers tree others sections clients wheel client-wheels) (read-session)
     (declare (ignore tree others sections wheel))
@@ -601,7 +600,7 @@ The clients are numbered from 1 again, in the order they began."
                (let ((opened '()) (evidence '()))
                  (dolist (entry (remove-duplicates entries :test (lambda (a b) (and (eq (first a) (first b))
                                                                                    (equal (third a) (third b))))))
-                   (if (eq (first entry) :safe)
+                   (if (member (first entry) '(:safe :safe-directory))
                        (push entry evidence)
                        (let ((buffer (session-open entry)))
                          (if buffer (push buffer opened) (incf missing)))))
@@ -628,8 +627,8 @@ The clients are numbered from 1 again, in the order they began."
       (message "Session opened again: ~d group~:p of clients that ended~[~:;, ~:*~d file~:p no longer there~]"
                groups missing)
       (when (plusp waiting)
-        (say-in-daemon-log "~d file~:p opened safely (evidence) wait~:[~;s~] closed in the groups of the session, ~
-                            opened only as a client takes a group up"
+        (say-in-daemon-log "~d file~:p or director~:@p opened safely (evidence) wait~:[~;s~] closed in the groups ~
+                            of the session, opened only as a client takes a group up"
                            waiting (= waiting 1))))))
 
 (defun keep-client-layout (client)

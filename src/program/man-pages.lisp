@@ -12,10 +12,11 @@
 (in-package #:tuatara.program)
 
 (defun roff-text (text)
-  "TEXT as roff reads it back the same: backslashes and hyphens written so
-that a page shows and copies them, characters outside ASCII by their roff
-names, and no line beginning with a dot or an apostrophe, which would be a
-request."
+  "TEXT as roff reads it back the same: backslashes, hyphens, apostrophes,
+grave accents, tildes and carets written so that a page shows and copies them
+as they are on any system (groff otherwise makes some of them curly quotes and
+accents), characters outside ASCII by their roff names, and no line beginning
+with a dot, which would be a request."
   (with-output-to-string (out)
     (loop for char across text
           for at-start = t then (char= previous #\Newline)
@@ -23,12 +24,15 @@ request."
           do (cond ((char= char #\\) (write-string "\\e" out))
                    ((char= char #\-) (write-string "\\-" out))
                    ((char= char (code-char #x2026)) (write-string "..." out))
-                   ((member char (list (code-char #x2018) (code-char #x2019))) (write-string "\\(aq" out))
+                   ((member char (list #\' (code-char #x2018) (code-char #x2019))) (write-string "\\(aq" out))
+                   ((char= char #\`) (write-string "\\(ga" out))
+                   ((char= char #\~) (write-string "\\(ti" out))
+                   ((char= char #\^) (write-string "\\(ha" out))
                    ((member char (list (code-char #x201C) (code-char #x201D))) (write-string "\"" out))
                    ((char= char (code-char #x2013)) (write-string "\\(en" out))
                    ((char= char (code-char #x2014)) (write-string "\\(em" out))
                    ((> (char-code char) 127) (format out "\\[u~4,'0X]" (char-code char)))
-                   (t (when (and at-start (member char '(#\. #\')))
+                   (t (when (and at-start (char= char #\.))
                         (write-string "\\&" out))
                       (write-char char out))))))
 

@@ -121,13 +121,14 @@ for the connection too (*REMOTE-CANCEL*), and none are given."
         (kept (gethash directory **remote-candidates-kept**)) (now (get-internal-real-time)))
     (if (and kept (< (- now (car kept)) (* *remote-candidates-seconds* internal-time-units-per-second)))
         (cdr kept)
-        (let ((candidates (handler-case (read-remote-candidates directory)
-                            (tuatara.runtime:job-stopped () (return-from remote-candidates '()))))
-              (oldest (- now (* *remote-candidates-seconds* internal-time-units-per-second))))
+        (let* ((candidates (handler-case (read-remote-candidates directory)
+                             (tuatara.runtime:job-stopped () (return-from remote-candidates '()))))
+               (read (get-internal-real-time))
+               (oldest (- read (* *remote-candidates-seconds* internal-time-units-per-second))))
           (sb-ext:with-locked-hash-table (**remote-candidates-kept**)
             (maphash (lambda (key value) (when (<= (car value) oldest) (remhash key **remote-candidates-kept**)))
                      **remote-candidates-kept**)
-            (setf (gethash directory **remote-candidates-kept**) (cons now candidates)))
+            (setf (gethash directory **remote-candidates-kept**) (cons read candidates)))
           candidates))))
 
 (defun read-remote-candidates (directory)
@@ -526,8 +527,7 @@ after it is read, or ended sooner than it said, or room here runs short
                                         (setf (tuatara.text:mapping-holes mapping) (arrival-holes arrival)))
                                       (when (zerop (mod (incf lots) 256))
                                         (remote-check-room (remote-read-job-copy job)
-                                                           (loop for (from . to) in (arrival-holes arrival)
-                                                                 sum (- to from))))
+                                                           (tuatara.text:ranges-octets (arrival-holes arrival))))
                                       (let ((wanted (arrival-wanted arrival)))
                                         (when (and wanted (null (arrival-absent arrival (car wanted) (cdr wanted) nil)))
                                           (setf (arrival-wanted arrival) nil)
@@ -652,7 +652,7 @@ cut to HELD, :ALL or the stretches of the copy that are here."
                         (when (< a b) (push (cons a b) picks))))))
       (add 0 (min size +remote-sample-ends+))
       (add (max 0 (- size +remote-sample-ends+)) size)
-      (let ((total (loop for (from . to) in held sum (- to from))))
+      (let ((total (tuatara.text:ranges-octets held)))
         (when (plusp total)
           (loop with state = (make-random-state t)
                 repeat *remote-sample-blocks*
@@ -680,7 +680,7 @@ work in the background."
                     always (let ((ours (make-array (- end start) :element-type '(unsigned-byte 8))))
                              (and (= (tuatara.io:read-fd-at fd ours start :path copy) (- end start))
                                   (equalp ours theirs))))
-              (loop for (start . end) in stretches sum (- end start)))
+              (tuatara.text:ranges-octets stretches))
       (sb-posix:close fd))))
 
 (defun remote-copy-matches-safely-p (host path copy held)
@@ -1200,7 +1200,7 @@ buffer saying how much of it has come, or NIL."
 (defun arrival-amount-words (arrival)
   "How much of ARRIVAL's file is here, in words: 1.2 GB of 21.3 GB."
   (format nil "~a of ~a"
-          (octets-words (loop for (from . to) in (arrival-arrived arrival) sum (- to from)))
+          (octets-words (tuatara.text:ranges-octets (arrival-arrived arrival)))
           (octets-words (arrival-size arrival))))
 
 (defun remote-arriving-words (buffer)

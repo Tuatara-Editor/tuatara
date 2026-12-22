@@ -32,6 +32,12 @@ each of them and at the end, the editor woken to redraw."
                      do (push (subseq row start end) words)))
     (nreverse words)))
 
+(defun lisp-colouring-ready ()
+  "Wait until Lisp's rules for colouring are compiled, which tell its comments
+and strings from its code; true when they are, the first run of the tests in
+a fresh process too."
+  (tuatara.defaults::rules-at-hand (tuatara.defaults::find-language 'lisp) :wait 60))
+
 (define-test (spellcheck words-found)
   (let ((words (mapcar #'third (tuatara.defaults::spelling-words
                                 "Teh fox's den, http://x.org/wrnog a_b me@x.org x86abc don't I e-mail" 0 :text))))
@@ -59,6 +65,7 @@ each of them and at the end, the editor woken to redraw."
                            :width 70 :height 6)))
           (is equal '("Hedding" "wrod") (spelt-wrong f)))
         ;; code: only comments and strings
+        (true (lisp-colouring-ready))
         (let ((f (run-keys (append (list "M-x l i s p - m o d e RET") (spellcheck-keys))
                            :text (format nil "(defun badnaem () \"A strnig.\") ; a comentt~%") :width 70 :height 6)))
           (is equal '("strnig" "comentt") (spelt-wrong f))))))
@@ -69,6 +76,7 @@ each of them and at the end, the editor woken to redraw."
       (skip "enchant is not installed" (true nil))
       (let ((tuatara.defaults::*spellcheck-languages* '("en_US"))
             (text (format nil "(defun badnaem () \"A strnig.\") ; a comentt~%")))
+        (true (lisp-colouring-ready))
         (flet ((marked (modes &optional (keys "M-x l i s p - m o d e RET"))
                  (let ((tuatara.defaults::*spellcheck-modes* modes))
                    (spelt-wrong (run-keys (list keys #'speller-idle :tick #'speller-idle :tick)
@@ -494,6 +502,58 @@ each of them and at the end, the editor woken to redraw."
                                #\Return #\Return #\Return)
                (tuatara.buffer:buffer-string b)))
       (tuatara.buffer:kill-buffer b))))
+
+(define-test (spellcheck local-words-before-the-end-of-a-comment)
+  ;; a word added to a list in a comment that ends on its line goes before the comment's end
+  (loop for (mode text expected) in '((tuatara.defaults::c-mode "/* LocalWords: foo */" "/* LocalWords: foo Otaki */")
+                                      (tuatara.defaults::c-mode "/* LocalWords: foo*/" "/* LocalWords: foo Otaki */")
+                                      (tuatara.defaults::c-mode "// LocalWords: foo  " "// LocalWords: foo Otaki  ")
+                                      (tuatara.defaults::text-mode "LocalWords: foo" "LocalWords: foo Otaki"))
+        do (let ((b (tuatara.buffer:make-buffer "*list in a comment*" :text (format nil "~a~%" text))))
+             (unwind-protect
+                  (progn (tuatara.modes:set-major-mode b mode)
+                         (tuatara.defaults::add-local-word b "Otaki")
+                         (is string= (format nil "~a~%" expected) (tuatara.buffer:buffer-string b))
+                         (true (gethash "Otaki" (tuatara.defaults::local-words b))))
+               (tuatara.buffer:kill-buffer b)))))
+
+(define-test (spellcheck local-words-cost-little-a-key)
+  ;; each key typed in a small file looks for its word list again, and makes next to nothing doing so
+  (let ((b (tuatara.buffer:make-buffer "*small file*"
+                                       :text (format nil "~a~%LocalWords: Qwzxk~%" (make-string 60000 :initial-element #\a)))))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::local-words b)
+           (true (< (loop repeat 5
+                          minimize (progn (tuatara.buffer:buffer-insert b 10 "b")
+                                          (nth-value 2 (tuatara.bench::measuring (tuatara.defaults::local-words b)))))
+                    8192))
+           (true (gethash "Qwzxk" (tuatara.defaults::local-words b)))
+           (tuatara.buffer:buffer-insert b (- (tuatara.buffer:buffer-size b) 1) " Vrbltz")
+           (true (gethash "Vrbltz" (tuatara.defaults::local-words b))))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (spellcheck search-stopped)
+  ;; C-g while the speller is waited for stops the search at once, and nothing is claimed of the words
+  (let ((waits 0) (tuatara-user:*modal-editing* nil))
+    (with-functions-replaced ((tuatara.defaults::enchant-p (lambda () t))
+                              (tuatara.defaults::spelling-ask (lambda (&rest arguments) (declare (ignore arguments)) nil))
+                              (tuatara.command:wait-until-interruptibly
+                               (lambda (&rest arguments) (declare (ignore arguments)) (incf waits) nil)))
+      (loop for (command from) in '(("n e x t" "M-<") ("p r e v i o u s" "M->") ("c o r r e c t" "M->"))
+            do (setf waits 0)
+               (let ((f (run-keys (format nil "~a M-x s p e l l c h e c k - ~a RET" from command)
+                                  :text (format nil "~{~a~%~}" (loop repeat 300 collect "wrongg wordd heree"))
+                                  :width 80)))
+                 (true (<= waits 1) "~a: ~d waits" command waits)
+                 (false (tuatara.frontend.fake:fake-frame-showing f "No word spelt wrong") "~a" command))))))
+
+(define-test (spellcheck dictionary-error-marks-nothing)
+  ;; a word the dictionary fails on is not said to be wrong
+  (loop for (answer right) in '((0 t) (1 nil) (-1 t))
+        do (with-functions-replaced ((tuatara.defaults::%enchant-check
+                                      (lambda (&rest arguments) (declare (ignore arguments)) answer)))
+             (is eq right (and (tuatara.defaults::enchant-right-p nil "word") t) "~d" answer))))
 
 (define-test (spellcheck locale-languages-made-once)
   ;; the locale's languages are worked out once, not at every frame: the environment is not read again

@@ -800,7 +800,7 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
                     (list (list :until (lambda () (trust-version dir "three" :signer bob :body (format nil "(defun broken (~%")) t))
                           (list :until (lambda () (tuatara.packages::update-packages (list "pkgv")) t))
                           (list :until (lambda () (echo-says "is refused"))))
-                    :width 400)))
+                    :width 1000)))
             (true (tuatara.frontend.fake:fake-frame-showing f "the version before it"))
             (true (tuatara.frontend.fake:fake-frame-showing f "by none of the signers its :signers name")))
           (false (fourth (tuatara.packages::package-state "pkgv" where "latest")))))))

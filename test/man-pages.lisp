@@ -137,10 +137,21 @@ there is none."
 
 (define-test (man-pages roff-text)
   (is string= "a\\e b\\-c" (tuatara.program::roff-text "a\\ b-c"))
-  (is string= (format nil "\\&.x~%\\&'y") (tuatara.program::roff-text (format nil ".x~%'y")))
+  (is string= (format nil "\\&.x~%\\(aqy") (tuatara.program::roff-text (format nil ".x~%'y")))
+  ;; what groff would turn into curly quotes and accents, written as their names: copied, they work
+  (is string= "\\(aqq\\(aq \\(ti/x \\(ha \\(gay\\(ga" (tuatara.program::roff-text "'q' ~/x ^ `y`"))
   (is string= "a..." (tuatara.program::roff-text (format nil "a~c" (code-char #x2026))))
   (true (every (lambda (char) (< (char-code char) 128))
                (tuatara.program::roff-text (format nil "~c~c" (code-char #x2192) (code-char #x00e9))))))
+
+(define-test (man-pages written-characters-by-name)
+  ;; the pages written by hand name the characters groff would make curly or accents, as ROFF-TEXT does for the
+  ;; rest: no apostrophe in their text, no tilde or caret anywhere
+  (dolist (name '("tuatara.1.in" "tuatara-init.5.in"))
+    (dolist (line (uiop:read-file-lines (asdf:system-relative-pathname :tuatara (format nil "data/man/~a" name))))
+      (false (find-if (lambda (char) (member char '(#\~ #\^ #\`))) line) "~a: ~a" name line)
+      (unless (uiop:string-prefix-p "." line)
+        (false (find #\' line) "~a: ~a" name line)))))
 
 (define-test (man-pages shown-by-man)
   ;; groff has nothing to say about the pages, and man, as M-x man runs it, shows what they hold

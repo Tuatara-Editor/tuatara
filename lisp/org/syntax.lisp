@@ -211,11 +211,15 @@ begins with."
         while (space-or-tab-char-p (char text i))
         count t))
 
+(defun org-item-bullet (item)
+  "ITEM's bullet, its blanks trimmed: -, +, *, or a number and . or )."
+  (string-trim *org-blanks* (org-property item :bullet)))
+
 (defun org-item-after-bullet (item text)
   "Where ITEM's bullet ends in TEXT, the text it was parsed of: the character
 after its -, + or number."
   (let ((begin (org-node-begin item)))
-    (+ begin (org-leading-blanks text begin) (length (string-trim *org-blanks* (org-property item :bullet))))))
+    (+ begin (org-leading-blanks text begin) (length (org-item-bullet item)))))
 
 (defun org-blank-columns (string start &optional limit)
   "The columns taken by the spaces and tabs of STRING from START on, a tab to the
@@ -478,12 +482,38 @@ as the parser reads one, a counter before it allowed; the checkbox is a group.")
 (defparameter *org-full-item-re*
   (concatenate 'string
               "[ \\t]*((?:[-+*]|(?:[0-9]+|[A-Za-z])[.)])(?:[ \\t]+|$))(?:\\[@(?:start:)?([0-9]+|[A-Za-z])\\][ \\t]*)?"
-              "(?:(\\[[ X-]\\])(?:[ \\t]+|$))?(?:(.*)[ \\t]+::(?:[ \\t]+|$))?")
-  "A list item's first line, its parts: bullet, counter, checkbox, tag.")
+              "(?:(\\[[ X-]\\])(?:[ \\t]+|$))?")
+  "The start of a list item's first line, its parts: bullet, counter, checkbox.
+Its tag follows (ORG-ITEM-TAG-MARK).")
 
-(defparameter *org-tags-end-scanner* (cl-ppcre:create-scanner "[ \\t]+(:[\\w@#%:]+:)[ \\t]*$")
-  "A headline's tags at the end of its line, :work:urgent:, the blanks before
-them with them; the tags are a group.")
+(defun org-item-tag-mark (text start end &key from-end)
+  "Where the :: that ends a list item's tag begins in TEXT, one with a blank
+before it, not before START, and a blank or END after it: the first one, the last
+with FROM-END; NIL for none. Complexity: O(END - START)."
+  (flet ((mark-p (i)
+           (and (char= (char text i) (char text (1+ i)) #\:)
+                (space-or-tab-char-p (char text (1- i)))
+                (or (= (+ i 2) end) (space-or-tab-char-p (char text (+ i 2)))))))
+    (if from-end
+        (loop for i from (- end 2) above start when (mark-p i) return i)
+        (loop for i from (1+ start) to (- end 2) when (mark-p i) return i))))
+
+(defun org-tags-at-end (text start end)
+  "The tags at the end of the headline of TEXT from START to END, :work:urgent:
+with a blank before them, as three values: where the blanks before them begin,
+where the tags do and where they end; NIL for none. Complexity: O(END - START),
+from the end backwards."
+  (let* ((tags-end (or (position-if-not #'space-or-tab-char-p text :start start :end end :from-end t) -1))
+         (begin (or (position-if-not (lambda (char) (or (alphanumericp char) (find char "_@#%:")))
+                                     text :start start :end (max start (1+ tags-end)) :from-end t)
+                    -1)))
+    ;; BEGIN is the blank right before the tags, TAGS-END their last colon
+    (when (and (>= begin start) (>= (- tags-end begin) 3)
+               (space-or-tab-char-p (char text begin))
+               (char= (char text (1+ begin)) (char text tags-end) #\:))
+      (values (let ((word (position-if-not #'space-or-tab-char-p text :start start :end begin :from-end t)))
+                (if word (1+ word) start))
+              (1+ begin) (1+ tags-end)))))
 
 (defparameter *org-drawer-re* "[ \\t]*:((?:\\w|[-_])+):[ \\t]*$"
   "A drawer's first line, its name.")
@@ -932,10 +962,9 @@ its END past them and its POST-BLANK, the lines from COUNT-FROM to there."
       (setf p (loop while (member (org-char p) *org-blanks*) do (incf p) finally (return p))))
     ;; the tags at the line's end
     (let ((title-end line-end))
-      (multiple-value-bind (start end rs re) (cl-ppcre:scan *org-tags-end-scanner* *org-text* :start p :end line-end)
-        (declare (ignore end))
+      (multiple-value-bind (start tags-start tags-end) (org-tags-at-end *org-text* p line-end)
         (when start
-          (let ((tags (tuatara.text:split-words (subseq *org-text* (aref rs 0) (aref re 0)) ":")))
+          (let ((tags (tuatara.text:split-words (subseq *org-text* tags-start tags-end) ":")))
             (setf (getf properties :tags) tags
                   title-end start)
             (when (member "ARCHIVE" tags :test #'string=) (setf (getf properties :archivedp) t)))))
@@ -1300,9 +1329,12 @@ are never closed."
              (setf top-indent (min top-indent indent))
              (loop while (and open (<= indent (second (first open))))
                    do (let ((item (pop open))) (setf (seventh item) p) (push item closed)))
-             (org-scan (bullet counter checkbox tag) *org-full-item-re* p
-               (push (list p indent bullet counter checkbox (and (find-if (lambda (c) (find c "-+*")) bullet) tag) nil)
-                     open))
+             (org-scan (bullet counter checkbox) *org-full-item-re* p
+               ;; a numbered item has no tag: " :: " is text in it
+               (let ((mark (and (find-if (lambda (c) (find c "-+*")) bullet)
+                                (org-item-tag-mark *org-text* match-end (org-line-end p) :from-end t))))
+                 (push (list p indent bullet counter checkbox (and mark (subseq *org-text* match-end (1- mark))) nil)
+                       open)))
              (setf p (org-next-line p))))
           ((org-blank-line-p p) (setf p (org-next-line p)))
           ((org-looking-at *org-headline-re* p) (finish (org-end-of-content p start)))
@@ -1347,11 +1379,12 @@ are never closed."
       (declare (ignore indent item-end))
       (let* ((contents-begin
                (org-scan () *org-full-item-re* begin
-                         (let ((after (cond (tag (multiple-value-bind (ok e)
-                                                     (org-looking-at "[ \\t]*\\S.*?[ \\t]+::(?:[ \\t]+|$)" begin)
-                                           (declare (ignore ok)) e))
-                                    (t match-end))))
-                   (org-skip-blanks-forward after end))))
+                         (let ((after (if tag
+                                          ;; past the first " :: " of the line
+                                          (+ 2 (org-item-tag-mark *org-text* (+ begin 1 (org-leading-blanks *org-text* begin))
+                                                                  (org-line-end begin)))
+                                          match-end)))
+                           (org-skip-blanks-forward after end))))
              (contents-begin (and (< contents-begin end)
                                   (if (= (org-line-start contents-begin) (org-line-start begin))
                                       contents-begin
@@ -1734,8 +1767,13 @@ and what is between its parentheses as its two groups.")
 split at each comma not after a backslash, each trimmed."
   (mapcar (lambda (a) (string-trim *org-blanks* a)) (cl-ppcre:split "(?<!\\\\)," args :limit most-positive-fixnum)))
 
+(defun org-macro-commas (text)
+  "TEXT, of a macro call, with each comma written \\, to keep an argument whole a comma again."
+  (cl-ppcre:regex-replace-all "\\\\," text ","))
+
 (defun org-macro-parser (p)
-  "The macro call at P: {{{NAME}}} or {{{NAME(ARGUMENTS)}}}."
+  "The macro call at P: {{{NAME}}} or {{{NAME(ARGUMENTS)}}}. Its property :ARGS
+holds its arguments, :INSIDE all that is between its parentheses as written."
   (org-scan (key) "\\{\\{\\{([a-zA-Z][-\\w]*)" p
     (let* ((paren (eql (org-char match-end) #\())
            (close (if paren
@@ -1745,7 +1783,8 @@ split at each comma not after a backslash, each trimmed."
       (when close
         (org-object-finish (make-org-node 'macro :begin p
                                                  :properties (list :key (string-downcase key)
-                                                                   :args (and args (org-macro-arguments args))))
+                                                                   :args (and args (org-macro-arguments args))
+                                                                   :inside args))
                            (+ close (if paren 4 3)))))))
 
 (defun org-target-parser (p)

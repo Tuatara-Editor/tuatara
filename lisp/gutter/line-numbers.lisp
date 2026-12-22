@@ -4,9 +4,9 @@
 (in-package #:tuatara.defaults)
 
 (define-display-toggle line-numbers "Line numbers"
-  "Show absolute line numbers in the gutter of the current buffer, or none:
-each line its own number, from *LINE-NUMBER-START*. In a buffer showing relative ones, absolute
-ones in their place."
+  "Show absolute line numbers in the gutter of the current buffer, or none: each
+line its own number, from *LINE-NUMBER-START*. In a buffer showing relative
+ones, absolute ones in their place."
   :command display-line-numbers-mode :lookup line-numbers-mode
   :global *line-numbers-default*
   :global-doc "Whether the gutter shows line numbers in buffers that have not

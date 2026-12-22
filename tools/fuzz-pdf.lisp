@@ -221,29 +221,6 @@ digits written over, or the end of one of OTHERS put after a part of it."
 
 ;;; Reading
 
-(define-condition fuzz-failure (error)
-  ((words :initarg :words :reader fuzz-failure-words))
-  (:report (lambda (condition stream) (write-string (fuzz-failure-words condition) stream)))
-  (:documentation "A reader failed the fuzzer: an error, a hang, or too much memory."))
-
-(defun checked (label function)
-  "Call FUNCTION, a reader called LABEL, and return what it returns; a
-FUZZ-FAILURE when it signals an error, runs past *DEADLINE* seconds, or
-leaves more than *HEAP-CAP* octets in use."
-  (handler-case
-      (multiple-value-prog1
-          (sb-ext:with-timeout *deadline* (funcall function))
-        (when (> (sb-kernel:dynamic-usage) *heap-cap*)
-          (sb-ext:gc :full t)
-          (when (> (sb-kernel:dynamic-usage) *heap-cap*)
-            (error 'fuzz-failure :words (format nil "~a left ~:d octets in use" label (sb-kernel:dynamic-usage))))))
-    (fuzz-failure (failure) (error failure))
-    (sb-ext:timeout () (error 'fuzz-failure :words (format nil "~a ran past ~d seconds" label *deadline*)))
-    (storage-condition () (error 'fuzz-failure :words (format nil "~a ran out of memory" label)))
-    (error (e)
-      (error 'fuzz-failure
-             :words (format nil "~a: ~a" label (cl-ppcre:regex-replace-all "\\s+" (princ-to-string e) " "))))))
-
 (defun read-every-way (octets)
   "Read OCTETS with every reader of the PDF reader, and show-file-metadata's PDF part."
   (let ((objects '()))
@@ -297,7 +274,8 @@ leaves more than *HEAP-CAP* octets in use."
 (let ((seeds (seeds)))
   (dolist (seed seeds)
     (read-every-way seed))
-  ;; each reader is held to the deadline and the heap cap by CHECKED, and says which failed
+  ;; each reader is held to the deadline and the heap cap by CHECKED, and says which failed, so the round as a
+  ;; whole is given none
   (run-rounds (lambda (round) (declare (ignore round)) (spoilt (nth (pick (length seeds)) seeds) seeds))
               (lambda (file how round) (declare (ignore how round)) (read-every-way file))
               :what "PDFs" :deadline nil))

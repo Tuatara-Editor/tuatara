@@ -456,11 +456,12 @@ so those past that are left as written"
 :TOO-LONG when a macro of your own would put more than LEFT characters of
 its arguments in."
   (let ((key (org-property node :key))
-        (args (mapcar (lambda (a) (cl-ppcre:regex-replace-all "\\\\," a ",")) (org-property node :args))))
+        (args (mapcar #'org-macro-commas (org-property node :args))))
     (flet ((joined (key) (format nil "~{~a~^ ~}" (org-export-keyword-all key))))
       (cond ((and (org-hiding-kind key) (org-export-enhanced *org-export*))
              ;; the whole of what is inside, commas and all
-             (org-export-redaction (org-hiding-kind key) (format nil "~{~a~^, ~}" args)))
+             (org-export-redaction (org-hiding-kind key)
+                                   (string-trim *org-blanks* (org-macro-commas (or (org-property node :inside) "")))))
             ((string= key "title") (joined "TITLE"))
             ((member key '("author" "date" "email") :test #'string=) (or (org-export-keyword (string-upcase key)) ""))
             ((string= key "keyword") (or (org-export-keyword (string-upcase (or (first args) ""))) ""))

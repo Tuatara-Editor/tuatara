@@ -23,14 +23,16 @@
                 #:with-scratch-vectors)
   (:import-from #:tuatara.text #:blank-char-p #:*blank-characters* #:blank-text-p #:ends-with-newline-p
                 #:edit-distance #:ensure-final-newline #:+fnv-offset+ #:indentation-end #:letter-or-mark-p
-                #:name-char-p #:apostrophe-p #:ascii-digit-p #:joined-text #:name-near-p #:number-formatter
+                #:name-char-p #:apostrophe-p #:ascii-digit-p #:joined-text #:name-near-p #:names-near
+                #:number-formatter
                 #:octets-integer #:octets-signed #:octets-text
                 #:octets-words #:parse-decimal #:search-count #:space-or-tab-char-p
                 #:space-or-tab-octet-p #:spaces #:string-at-p
                 #:unescape-with #:string-line-end #:string-line-start #:text-lines
                 #:utf-16-text #:whole-number #:word-char-p #:xml-all-text #:xml-attribute #:xml-child #:xml-children
                 #:*xml-deepest* #:xml-element #:xml-element-inner #:xml-element-inside #:xml-elements #:xml-entity
-                #:xml-escape #:xml-find-all #:xml-first-text #:xml-local-children #:xml-local-name #:*xml-most-elements*
+                #:xml-escape #:xml-find-all #:xml-first-text #:xml-local-children #:xml-local-name #:xml-outermost
+                #:*xml-most-elements*
                 #:xml-name #:xml-parse #:xml-replace-elements #:xml-root #:xml-standard-names #:xml-tag-end
                 #:xml-text-value #:xml-top-elements #:xml-value)
   (:documentation "The defaults compiled into the image: the base editing commands, the

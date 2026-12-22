@@ -105,7 +105,8 @@ a table of its own, which goes when it is killed (SPELLING-FORGET-BUFFER)."
   (broker :pointer) (tag :string))
 
 (tuatara.runtime:define-c-function ("enchant_dict_check" %enchant-check) :int
-  "0 when DICTIONARY takes WORD as spelt right; LENGTH -1 for the whole of WORD."
+  "0 when DICTIONARY takes WORD as spelt right, above 0 when it does not, below
+0 for an error; LENGTH -1 for the whole of WORD."
   (dictionary :pointer) (word :string) (length sb-alien:long))
 
 (tuatara.runtime:define-c-function ("enchant_dict_suggest" %enchant-suggest) :pointer
@@ -138,8 +139,10 @@ time it is wanted; NIL when enchant has none for it."
     (and (not (eq dictionary :missing)) dictionary)))
 
 (defun enchant-right-p (dictionary word)
-  "On the speller thread: true when DICTIONARY takes WORD as spelt right."
-  (zerop (%enchant-check dictionary word -1)))
+  "On the speller thread: true when DICTIONARY takes WORD as spelt right, or
+cannot tell (an error of the dictionary's): only a word it knows to be wrong is
+marked."
+  (<= (%enchant-check dictionary word -1) 0))
 
 (defun enchant-suggestions (dictionary word)
   "On the speller thread: what DICTIONARY suggests for WORD, best first, as strings."

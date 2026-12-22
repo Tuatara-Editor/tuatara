@@ -36,13 +36,15 @@ asked again included (CALL-WITH-QUESTION-DETAILS)."
                 (cond ((zerop (length text)) (return default))
                       ((and n (funcall valid n)) (return n))))))))
 
-(defun read-whole-number (prompt default &key (valid #'plusp) (refusal "Not a whole number above 0.") details)
+(defun read-whole-number (prompt default
+                          &key (valid #'plusp) (refusal "Not a whole number above 0.") details signed)
   "Ask for a whole number in the minibuffer, PROMPT a format string given
 DEFAULT, the number offered: the number typed, or DEFAULT when nothing is.
 Asks again, saying REFUSAL first, while what is typed is no whole number that
-VALID, a function of it, is true for (as standard, more than 0). DETAILS are
-shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS)."
-  (read-number-as (lambda (text) (whole-number text :digits-only t :most-digits 18))
+VALID, a function of it, is true for (as standard, more than 0). With SIGNED, a
+- or + may stand before the digits (-5). DETAILS are shown beside it while it is
+asked (CALL-WITH-QUESTION-DETAILS)."
+  (read-number-as (lambda (text) (whole-number text :digits-only (not signed) :most-digits 18))
                   prompt default valid refusal details))
 
 (defun read-decimal-number (prompt default &key (valid #'plusp) (refusal "Not a number above 0.") details)

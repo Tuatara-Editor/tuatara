@@ -23,6 +23,8 @@
 # Usage: tools/code-health.sh [REPORT-FILE]
 #   Without REPORT-FILE the report goes to standard output.
 set -euo pipefail
+# the report's file as named from where the script was run
+out="${1:+$(realpath -m -- "$1")}"
 cd "$(dirname "$0")/.."
 . tools/inside.sh
 work="$(mktemp -d)"
@@ -68,4 +70,4 @@ report() {
     tail -n +2 "$work/$section"
   done
 }
-if [ -n "${1:-}" ]; then report >"$1"; echo "Wrote $1"; else report; fi
+if [ -n "$out" ]; then report >"$out"; echo "Wrote $out"; else report; fi

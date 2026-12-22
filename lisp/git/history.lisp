@@ -23,34 +23,48 @@ subject, its date beside them, its hash taken."
 (defun git-ask-revision (prompt top then &key commits-only details)
   "Ask with PROMPT for a revision of the repository at TOP, DETAILS shown
 beside the question when given: a branch, a tag, or one of the latest
-commits, offered with its subject (the commit on point's line first, else
-HEAD); anything else git takes may be typed. With COMMITS-ONLY one of the
-latest commits alone, as offered. Then call THEN with it. The candidates
-are made in the background with what they offer."
+commits, offered with its subject (the commit on point's line first, of
+whatever branch it is, else HEAD); anything else git takes may be typed. With
+COMMITS-ONLY a commit alone, one of the latest or the one on point's line.
+Then call THEN with it. The candidates are made in the background with what
+they offer."
   (let ((at (git-commit-at-point)))
     (git-ask "Reading the revisions" top
-             (lambda (job top)
-               (let ((names (and (not commits-only)
-                                 (git-lines job top (list "for-each-ref" "--format=%(refname:short)"
-                                                          "refs/heads" "refs/remotes" "refs/tags"))))
-                     (commits (parse-git-commits (git-job-output job top (git-log-arguments *git-log-length*)))))
-                 (values (append (mapcar #'make-candidate names) (mapcar #'git-commit-candidate commits))
-                         (null commits))))
-             (lambda (candidates no-commits)
-               (if (and commits-only no-commits)
+             (lambda (job top) (git-revision-candidates job top at commits-only))
+             (lambda (candidates default)
+               (if (null candidates)
                    (message "No commit yet")
-                   (let* ((default (or (and at (find at candidates :key #'candidate-result :test #'equal))
-                                       (if commits-only (first candidates) (make-candidate "HEAD"))))
-                          (revision (completing-read prompt (if commits-only
-                                                                candidates
-                                                                (cons (make-candidate "HEAD") candidates))
-                                                     :keep-order t :require-match commits-only
-                                                     :default (candidate-string default) :details details)))
-                     (when (plusp (length revision))
-                       (let ((name (subseq revision 0 (position #\Space revision))))
-                         (if (git-name-p name)
-                             (funcall then name)
-                             (message "Not a name git takes: ~a" name))))))))))
+                   (let ((revision (completing-read-value prompt candidates
+                                                          :keep-order t :require-match commits-only
+                                                          :default (candidate-string default) :details details)))
+                     (cond ((zerop (length revision)))
+                           ((git-revision-p revision) (funcall then revision))
+                           (t (message "Not a name git takes: ~a" (escape-controls revision))))))))))
+
+(defun git-revision-candidates (job top at commits-only)
+  "On JOB's thread: what GIT-ASK-REVISION offers for the repository at TOP, in
+order, and the one offered first, as two values. They are HEAD, when it has a
+commit, the branches and tags, and the latest commits; the commits alone with
+COMMITS-ONLY. AT, the hash of the commit on point's line or NIL, is the first
+offered, read by itself when it is none of the latest, as one of another
+branch's log is. None on a branch with no commit in a repository with no
+other."
+  (flet ((commits (arguments) (mapcar #'git-commit-candidate (parse-git-commits (git-job-try job top arguments))))
+         (at-among (candidates) (and at (find at candidates :key #'candidate-result :test #'equal))))
+    (let* ((latest (commits (git-log-arguments *git-log-length*)))
+           (elsewhere (and at (not (at-among latest))
+                           (commits (append (git-log-arguments 1) (list "--end-of-options" at "--")))))
+           (names (and (not commits-only)
+                       (git-lines job top (list "for-each-ref" "--format=%(refname:short)"
+                                                "refs/heads" "refs/remotes" "refs/tags"))))
+           (candidates (append (and latest (not commits-only) (list (make-candidate "HEAD")))
+                               (mapcar #'make-candidate names) elsewhere latest)))
+      (values candidates (or (first elsewhere) (at-among candidates) (first candidates))))))
+
+(defun git-revision-p (text)
+  "True when TEXT may be given to git as a revision: as GIT-NAME-P, but that
+it may hold spaces, as HEAD@{2 days ago} and :/a subject do."
+  (and (string= text (string-trim " " text)) (git-name-p (remove #\Space text))))
 
 (defun git-sequence-step (what noun step top &key ask details)
   "Go on with, skip or stop (STEP :CONTINUE, :SKIP or :ABORT) what git is in
@@ -92,33 +106,39 @@ saying what it is in their documentation."
 
 ;;; Merging
 
+(defun git-commit-keys ()
+  "The keys that commit what is staged from a status, as bound now."
+  (substitute-command-keys "\\<git-status-mode>\\[git-commit-menu] c"))
+
 (defun git-merge-with (doing done arguments)
   "Merge a branch asked for into the one checked out, git merge given
 ARGUMENTS and the merge menu's switches, DOING said meanwhile and DONE, a
-format given the branch, once done."
+format given the branch and the keys that commit (GIT-COMMIT-KEYS), once done."
   (with-git-repository (top switches)
     (git-ask-branch "Merge: " top
                     (lambda (branch current)
                       (declare (ignore current))
                       (git-run doing top (append (list "merge") arguments switches (list branch))
-                               (format nil done branch) :environment *git-keep-messages*))
+                               (format nil done branch (git-commit-keys)) :environment *git-keep-messages*))
                     :remote t)))
 
 (define-command git-merge (:cursors :once)
   "Merge a branch, asked for, into the one checked out, committing it with
 git's own message; files changed on both sides stop it half way, said so in
-the status (c c commits once they are put right, m a stops it)."
+the status (\\<git-status-mode>\\[git-commit-menu] c commits once they are
+put right, \\[git-merge-menu] a stops it)."
   (git-merge-with "Merging" "Merged ~a" (list "--no-edit")))
 
 (define-command git-merge-no-commit (:cursors :once)
   "Merge a branch, asked for, without committing: the merge is left staged,
-to look at and commit (c c) or stop (m a)."
-  (git-merge-with "Merging" "Merged ~a, not committed: c c commits it" (list "--no-commit" "--no-ff")))
+to look at and commit (\\<git-status-mode>\\[git-commit-menu] c) or stop
+\(\\[git-merge-menu] a)."
+  (git-merge-with "Merging" "Merged ~a, not committed: ~a commits it" (list "--no-commit" "--no-ff")))
 
 (define-command git-merge-squash (:cursors :once)
   "Bring the changes of a branch, asked for, into the files and stage them as
-one change, not a merge: c c commits them."
-  (git-merge-with "Squashing" "~a's changes staged as one: c c commits them" (list "--squash")))
+one change, not a merge: \\<git-status-mode>\\[git-commit-menu] c commits them."
+  (git-merge-with "Squashing" "~a's changes staged as one: ~a commits them" (list "--squash")))
 
 (define-git-sequence-commands "merge" "merge" :skip nil)
 
@@ -227,8 +247,7 @@ menu's switches go with it (--autosquash orders fixups first)."
   (with-git-repository (top switches)
     (git-ask-revision "Rebase the commits after: " top
                       (lambda (base)
-                        (let ((directory (new-private-directory (private-cache-directory "git/")))
-                              (shown nil))
+                        (let ((directory (new-private-directory (private-cache-directory "git/"))))
                           (start-git-job "Reading the commits to rebase"
                                          (lambda (job)
                                            (let* ((copy (concatenate 'string directory "todo-from-git"))
@@ -259,20 +278,14 @@ menu's switches go with it (--autosquash orders fixups first)."
                                                                 (git-failure-words "rebase" said))))
                                                  ((null (git-rebase-todo-lines todo comment))
                                                   (message "No commits after ~a to rebase" base))
-                                                 (t (git-show-rebase-todo top base switches directory todo comment)
-                                                    (setf shown t))))
-                                         :after (lambda () (unless shown (delete-private-directory directory)))
+                                                 (t (git-show-rebase-todo top base switches todo comment))))
+                                         :after (lambda () (delete-private-directory directory))
                                          :quiet t))))))
 
-(defun git-show-rebase-todo (top base switches directory todo comment)
+(defun git-show-rebase-todo (top base switches todo comment)
   "Show git's list TODO of the commits of the repository at TOP after BASE to
-change, the rebase to take SWITCHES and keep its files in DIRECTORY, which goes
-with the list when it is killed or given up (FORGET-PRIVATE-DIRECTORY), and the
-directory of a list it replaces with it. The line put above it to say what the
+change, the rebase to take SWITCHES. The line put above it to say what the
 keys do begins with COMMENT, git's comment (GIT-COMMENT-STRING)."
-  (let ((old (git-buffer-of top 'git-rebase-mode)))
-    (when (and old (buffer-private-directory old))
-      (delete-private-directory (buffer-private-directory old))))
   (git-edit-buffer "*git rebase: ~a*" top 'git-rebase-mode
                    (format nil "~a ~a~%~a"
                            comment
@@ -281,77 +294,102 @@ keys do begins with COMMENT, git's comment (GIT-COMMENT-STRING)."
                                          "lines say, \\[git-rebase-todo-cancel] gives it up."))
                            todo)
                    1
-                   'git-rebase (list base switches directory)
-                   'private-directory directory))
+                   'git-rebase (list base switches)))
+
+(defun git-ask-new-subjects (lines)
+  "Ask the new subject of each commit LINES, a rebase's list, reword, as a
+list of each (HASH SUBJECT) in order, and true as a second value; NIL, said
+so, once one is given none, which git would not commit."
+  (let ((subjects '()))
+    (dolist (line lines (values (nreverse subjects) t))
+      (multiple-value-bind (hash subject) (git-reword-line-p line)
+        (when hash
+          (let ((new (read-string (format nil "New subject of ~a: " hash) :initial subject)))
+            (when (zerop (length (string-trim '(#\Space #\Tab) new)))
+              (message "~a was given no subject: nothing was rebased" hash)
+              (return nil))
+            (push (list hash new) subjects)))))))
+
+(defun git-rebase-by-list (job top lines subjects arguments)
+  "On JOB's thread: rebase the repository at TOP, git rebase given ARGUMENTS,
+as LINES say, SUBJECTS the new ones of its reword lines (GIT-ASK-NEW-SUBJECTS).
+Two values: true when git stopped half way, and what it said when it stopped
+because it could not go on, NIL when it was told to stop there. JOB ends, the
+repository as it was, when git would not begin. The files git is given are in a
+directory of their own, deleted once git is done."
+  (let* (;; where git keeps the list, and the messages beside it, while it rebases
+         (kept (concatenate 'string (git-directory job top) "rebase-merge/"))
+         (messages '())
+         (directory (new-private-directory (private-cache-directory "git/"))))
+    (flet ((under-way-p () (tuatara.io:path-kind kept :follow nil))
+           (reworded (hash)
+             ;; the commit made as it was, then its message replaced, a line beginning with # kept, an
+             ;; empty commit amended as it is
+             (let* ((subject (second (find hash subjects :key #'first :test #'string=)))
+                    (body (git-output-line job top (list "log" "-1" "--format=%b" "--end-of-options" hash)))
+                    (name (format nil "tuatara-message-~d" (1+ (length messages))))
+                    (file (concatenate 'string directory name)))
+               (tuatara.io:write-private-file file (format nil "~a~@[~%~%~a~]~%" subject
+                                                           (and (plusp (length body)) body)))
+               (push file messages)
+               (format nil "pick ~a~%exec git commit --amend --only --allow-empty --cleanup=whitespace -F ~a"
+                       hash (tuatara.text:shell-quoted (concatenate 'string kept name))))))
+      (unwind-protect
+           (let ((todo (concatenate 'string directory "todo")))
+             (when (under-way-p)
+               (throw 'git-failed "a rebase is stopped half way already: go on with it or stop it first"))
+             (tuatara.io:write-private-file
+              todo (format nil "~{~a~%~}" (mapcar (lambda (line)
+                                                    (let ((hash (git-reword-line-p line)))
+                                                      (if hash (reworded hash) line)))
+                                                  lines)))
+             (let ((editor (git-sequence-editor
+                            (format nil "cp ~a \"$1\"~@[ && cp ~{~a~^ ~} \"$(dirname \"$1\")\"~]"
+                                    (tuatara.text:shell-quoted todo)
+                                    (mapcar #'tuatara.text:shell-quoted (reverse messages))))))
+               (multiple-value-bind (text ok said)
+                   (git-job-try job top (append (list "rebase" "-i") arguments)
+                                :errors t
+                                :environment (list* (format nil "GIT_SEQUENCE_EDITOR=~a" editor)
+                                                    (append *git-english* *git-keep-messages*)))
+                 (let ((words (and (not ok) (git-failure-words "rebase" (if (plusp (length said)) said text)))))
+                   (cond ((under-way-p) (values t words))
+                         (ok (values nil nil))
+                         (t (tuatara.runtime:job-check-stop)
+                            (throw 'git-failed words)))))))
+        (delete-private-directory directory)))))
 
 (define-command git-rebase-todo-finish (:cursors :once)
   "Rebase as this list says: each reword line asks the commit's new subject
 first (the rest of its message kept), then git rebases in the background.
 The new messages go with the list into git's own directory of the rebase,
 where they stay until the rebase ends, stopped half way and gone on with
-too; the list's directory is deleted once git is done."
+too. When git would not begin (changes in the files, say), it says why and
+the list stays, to be carried out once that is put right."
   (let* ((buffer (current-buffer))
          (top (git-here))
          (rebase (tuatara.buffer:buffer-local buffer 'git-rebase)))
     (if (null rebase)
         (message "Not a rebase's list")
-        (destructuring-bind (base switches directory) rebase
-          (let* ((lines (uiop:split-string (tuatara.buffer:buffer-string buffer) :separator '(#\Newline)))
-                 (rewords (loop for line in lines
-                                for (hash subject) = (multiple-value-list (git-reword-line-p line))
-                                when hash
-                                  collect (list hash (read-string (format nil "New subject of ~a: " hash)
-                                                                  :initial subject)))))
-            ;; the directory goes when git is done, not with the list
-            (setf (tuatara.buffer:buffer-local buffer 'private-directory) nil)
-            (start-git-job "Rebasing"
-                           (lambda (job)
-                             (let ((todo (concatenate 'string directory "todo"))
-                                   ;; where git keeps the list, and the messages beside it, while it rebases
-                                   (kept (concatenate 'string (git-directory job top) "rebase-merge/"))
-                                   (messages '()))
-                               (tuatara.io:write-private-file
-                                todo
-                                (with-output-to-string (out)
-                                  (dolist (line lines)
-                                    (let ((hash (git-reword-line-p line)))
-                                      (if (null hash)
-                                          (format out "~a~%" line)
-                                          (let* ((subject (second (find hash rewords :key #'first :test #'string=)))
-                                                 (body (git-output-line job top (list "log" "-1" "--format=%b"
-                                                                                      "--end-of-options" hash)))
-                                                 (name (format nil "tuatara-message-~d" (1+ (length messages))))
-                                                 (file (concatenate 'string directory name)))
-                                            (tuatara.io:write-private-file
-                                             file
-                                             (format nil "~a~@[~%~%~a~]~%" subject (and (plusp (length body)) body)))
-                                            (push file messages)
-                                            ;; the commit made as it was, then its message replaced, a line
-                                            ;; beginning with # kept, an empty commit amended as it is
-                                            (format out "pick ~a~%exec git commit --amend --only --allow-empty ~
-                                                         --cleanup=whitespace -F ~a~%"
-                                                    hash (tuatara.text:shell-quoted
-                                                          (concatenate 'string kept name)))))))))
-                               (let ((editor (git-sequence-editor
-                                               (format nil "cp ~a \"$1\"~@[ && cp ~{~a~^ ~} \"$(dirname \"$1\")\"~]"
-                                                       (tuatara.text:shell-quoted todo)
-                                                       (mapcar #'tuatara.text:shell-quoted (reverse messages))))))
-                                 (git-job-output job top (append (list "rebase" "-i") switches (list base))
-                                                 :environment (list* (format nil "GIT_SEQUENCE_EDITOR=~a" editor)
-                                                                     (append *git-english* *git-keep-messages*)))
-                                 ;; stopped half way when git keeps its list still (it says so on its error output)
-                                 (tuatara.io:path-kind kept :follow nil))))
-                           (lambda (stopped)
-                             (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))
-                             (message "~a"
-                                      (if stopped
-                                          (substitute-command-keys
-                                           (concatenate 'string "Stopped at a commit to edit: "
-                                                        "\\<git-status-mode>\\[git-commit-menu] a amends it, "
-                                                        "\\[git-rebase-menu] c goes on"))
-                                          "Rebased as the list said")))
-                           :after (lambda () (delete-private-directory directory))
-                           :refresh top))))))
+        (destructuring-bind (base switches) rebase
+          (let ((lines (uiop:split-string (tuatara.buffer:buffer-string buffer) :separator '(#\Newline))))
+            (multiple-value-bind (subjects ok) (git-ask-new-subjects lines)
+              (when ok
+                (start-git-job "Rebasing"
+                               (lambda (job)
+                                 (git-rebase-by-list job top lines subjects (append switches (list base))))
+                               (lambda (stopped said)
+                                 ;; carried out, or as far as git has got: going on with it needs the list no more
+                                 (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))
+                                 (message "~a"
+                                          (cond (said said)
+                                                (stopped
+                                                 (substitute-command-keys
+                                                  (concatenate 'string "Stopped at a commit to edit: "
+                                                               "\\<git-status-mode>\\[git-commit-menu] a amends it, "
+                                                               "\\[git-rebase-menu] c goes on")))
+                                                (t "Rebased as the list said"))))
+                               :refresh top))))))))
 
 (define-command git-rebase-todo-cancel (:cursors :once)
   "Give up this rebase's list: nothing is rebased."
@@ -363,12 +401,13 @@ too; the list's directory is deleted once git is done."
   "Apply a commit, asked for (the one on point's line first; a branch's name
 for its newest commit, from any branch), as git WHAT (cherry-pick, revert)
 does with ARGUMENTS and the menu's switches, DOING said meanwhile and DONE,
-a format given the commit, once done."
+a format given the commit and the keys that commit (GIT-COMMIT-KEYS), once
+done."
   (with-git-repository (top switches)
     (git-ask-revision (format nil "~@(~a~) commit: " what) top
                       (lambda (revision)
                         (git-run doing top (append (list what) arguments switches (list revision))
-                                 (format nil done revision) :environment *git-keep-messages*)))))
+                                 (format nil done revision (git-commit-keys)) :environment *git-keep-messages*)))))
 
 (define-command git-cherry-pick (:cursors :once)
   "Make a commit, asked for (the one on point's line of a status or a log
@@ -378,7 +417,7 @@ checked out, with its message."
 
 (define-command git-cherry-pick-no-commit (:cursors :once)
   "Bring the changes of a commit, asked for, into the files and stage them, not committed."
-  (git-apply-commit "cherry-pick" "Cherry-picking" "~a's changes staged: c c commits them" (list "--no-commit")))
+  (git-apply-commit "cherry-pick" "Cherry-picking" "~a's changes staged: ~a commits them" (list "--no-commit")))
 
 (define-git-sequence-commands "cherry-pick" "cherry-pick")
 
@@ -405,7 +444,7 @@ status or a log first), with git's message saying so."
 
 (define-command git-revert-no-commit (:cursors :once)
   "Undo the changes of a commit, asked for, in the files and stage that, not committed."
-  (git-apply-commit "revert" "Reverting" "~a undone, staged: c c commits it" (list "--no-commit")))
+  (git-apply-commit "revert" "Reverting" "~a undone, staged: ~a commits it" (list "--no-commit")))
 
 (define-git-sequence-commands "revert" "revert")
 

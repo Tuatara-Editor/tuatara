@@ -426,6 +426,22 @@ that follow: typed ahead, they would find the list as it was."
     (true (probe-file (here dir "a.txt")))
     (true (sb-posix:readlink (namestring (here dir "data/Trash/files/link"))))))
 
+(define-test (rimu-operations trash-restore-question-escaped)
+  ;; where a thing goes back to, as a .trashinfo another program wrote names it: one line, its newline written out
+  (let* ((path (format nil "/tmp/a~%b/c.txt"))
+         (thing (tuatara.defaults::make-trashed "/nowhere/Trash/" "c.txt" nil path "2026-01-01T00:00:00" nil))
+         (asked '()))
+    (sb-int:encapsulate 'tuatara.defaults::y-or-n-p* 'noted
+                        (lambda (function question &rest arguments &key details &allow-other-keys)
+                          (declare (ignore function arguments))
+                          (push (format nil "~a~%~a" question details) asked)
+                          nil))
+    (unwind-protect (tuatara.defaults::trash-restore-question (list thing) '())
+      (sb-int:unencapsulate 'tuatara.defaults::y-or-n-p* 'noted))
+    (is = 1 (length asked))
+    (false (search (format nil "a~%b") (first asked)))
+    (true (search "a^Jb" (first asked)))))
+
 (define-test (rimu-operations trash-info-read-safely)
   ;; a trash on a drive not to be trusted: a .trashinfo that is a named pipe, a link to an endless
   ;; device, or very large, is left out without holding the list up or filling memory; a line end
@@ -541,6 +557,29 @@ that follow: typed ahead, they would find the list as it was."
       (true (probe-file (here dir "20260101T101010--old__den_project.org")))
       (true (search "#+filetags: :den:project:"
                     (alexandria:read-file-into-string (here dir "20260101T101010--old__den_project.org")))))))
+
+(define-test (rimu-operations formatted-rename-takes-the-header-identifier)
+  ;; a file whose name has no identifier and whose header has one is named with it, in Org and Markdown; one
+  ;; another file there has already is not taken, and the new one is written in the header too
+  (with-test-directory (dir)
+    (alexandria:write-string-into-file (format nil "#+title: Old~%#+identifier: 20260101T100000~%~%Body.~%")
+                                       (here dir "hdr.org"))
+    (alexandria:write-string-into-file (format nil "---~%title: \"Old\"~%identifier: \"20250505T050505\"~%---~%")
+                                       (here dir "hdr.md"))
+    (alexandria:write-string-into-file (format nil "#+identifier: 20260101T100000~%") (here dir "twin.org"))
+    (let ((org (tuatara.defaults::rename-file-formatted (tuatara.io:native (here dir "hdr.org")) "Old" '("newkw")))
+          (md (tuatara.defaults::rename-file-formatted (tuatara.io:native (here dir "hdr.md")) "Old" '("newkw")))
+          (twin (multiple-value-list
+                 (tuatara.defaults::rename-file-formatted (tuatara.io:native (here dir "twin.org")) "Twin" '()))))
+      (is string= "20260101T100000--old__newkw.org" (tuatara.io:native-file-name org))
+      (is string= "20250505T050505--old__newkw.md" (tuatara.io:native-file-name md))
+      ;; the twin's header gets the identifier its name is given, said so
+      (let ((given (subseq (tuatara.io:native-file-name (first twin)) 0 15)))
+        (isnt string= "20260101T100000" given)
+        (true (search (format nil "#+identifier: ~a" given) (alexandria:read-file-into-string (first twin))))
+        (true (search "is another file's" (or (third twin) "")) "~a" (third twin))
+        ;; the message names the file once: the words for it do not
+        (false (search "twin" (or (third twin) "")) "~a" (third twin))))))
 
 (define-test (rimu-operations formatted-rename-waits-for-a-save)
   ;; a file whose buffer is being saved keeps its name: what the save writes
@@ -1479,6 +1518,138 @@ installed. Work in the background sees 7-Zip as installed either way."
           (is string= "precious" (alexandria:read-file-into-string (here dir "kept.txt")) "~a" format)
           (is = 1 (sb-posix:stat-nlink (sb-posix:stat (namestring (here dir "kept.txt")))) "~a" format))))))
 
+(define-test (rimu-operations archives-links-kept-within)
+  ;; a link an archive holds that leads out of the directory it is unpacked into, straight or through another
+  ;; of its links, is not made, unpacked whole or not; one leading within is
+  (with-operations-tree (dir)
+    (let ((evidence (namestring (ensure-directories-exist (here dir "evidence/"))))
+          (content (namestring (here dir "a.txt"))))
+      (flet ((make (name lines)
+               (alexandria:write-string-into-file (format nil "#mtree~%~{~a~%~}" lines) (here dir "spec.mtree")
+                                                  :if-exists :supersede)
+               (bsdtar-make (here dir name) "pax" (format nil "@~a" (namestring (here dir "spec.mtree")))))
+             (link (path) (tuatara.io:path-kind (namestring path) :follow nil)))
+        (make "through.tar" (list (format nil "./ln type=link link=~a" (string-right-trim "/" evidence))
+                                  (format nil "./ln/pwned.txt type=file mode=0644 contents=~a" content)))
+        (make "links.tar" (list (format nil "./ln type=link link=~a" (string-right-trim "/" evidence))
+                                "./up type=link link=../.." "./dot type=link link=." "./esc type=link link=dot/.."
+                                "./in type=link link=sub/x" "./sub type=dir mode=0755"
+                                (format nil "./sub/x type=file mode=0644 contents=~a" content)
+                                "./sub/back type=link link=../in"))
+        (let ((out (here dir "failed/")))
+          (ensure-directories-exist out)
+          (alexandria:write-string-into-file "mine" (here out "mine.txt"))
+          (let ((said (extract-failure (here dir "through.tar") out)))
+            (true (search "Not a directory" said) "~a" said)
+            (false (link (here out "ln")) "~a" said)
+            (false (probe-file (here dir "evidence/pwned.txt")))
+            (is string= "mine" (alexandria:read-file-into-string (here out "mine.txt")))))
+        (let ((out (here dir "whole/")))
+          (multiple-value-bind (directory left out-links)
+              (tuatara.defaults::extract-archive (namestring (here dir "links.tar")) (namestring out))
+            (declare (ignore directory))
+            (false left)
+            (is equal '("esc" "ln" "up") (sort (copy-list out-links) #'string<)))
+          (dolist (name '("ln" "up" "esc"))
+            (false (link (here out name)) name))
+          (dolist (name '("dot" "in" "sub/back"))
+            (is eq :symlink (link (here out name)) name))
+          (is string= "alpha" (alexandria:read-file-into-string (here out "sub/back"))))))))
+
+(define-test (rimu-operations archives-links-judged-where-made)
+  ;; a link is judged where it is made, among what the directory holds already: one leading out through a
+  ;; link of the directory's own, one of a loop, a hard link to a link out, and one 7-Zip points into its own
+  ;; unpacking directory are not made, said so
+  (with-operations-tree (dir)
+    (let ((outside (string-right-trim "/" (namestring (ensure-directories-exist (here dir "outside/")))))
+          (content (namestring (here dir "a.txt")))
+          (out (here dir "target/")))
+      (alexandria:write-string-into-file "theirs" (here dir "outside/x"))
+      (flet ((make (name format lines)
+               (alexandria:write-string-into-file (format nil "#mtree~%~{~a~%~}" lines) (here dir "spec.mtree")
+                                                  :if-exists :supersede)
+               (bsdtar-make (here dir name) format (format nil "@~a" (namestring (here dir "spec.mtree")))))
+             (link (path) (tuatara.io:path-kind (namestring path) :follow nil)))
+        ;; the directory's own links: ev and sub lead out
+        (ensure-directories-exist out)
+        (sb-posix:symlink outside (namestring (here out "ev")))
+        (sb-posix:symlink outside (namestring (here out "sub")))
+        (make "through-own.tar" "pax"
+              (list (format nil "./ev type=file mode=0644 contents=~a" content)
+                    "./x type=link link=ev/x" "./y type=link link=ev" "./k type=link link=sub"
+                    "./l type=link link=sub/x" "./a type=link link=b" "./b type=link link=a"
+                    "./fine type=link link=a.txt" (format nil "./a.txt type=file mode=0644 contents=~a" content)))
+        (multiple-value-bind (directory left not-made)
+            (tuatara.defaults::extract-archive (namestring (here dir "through-own.tar")) (namestring out))
+          (declare (ignore directory))
+          (is equal '("ev") left)
+          (is equal '("a" "b" "k" "l" "x" "y") (sort (copy-list not-made) #'string<)))
+        (dolist (name '("x" "y" "k" "l" "a" "b"))
+          (false (link (here out name)) name))
+        (is eq :symlink (link (here out "fine")))
+        (is string= "theirs" (alexandria:read-file-into-string (here dir "outside/x")))
+        ;; a hard link to a link out
+        (let ((pair (namestring (ensure-directories-exist (here dir "pair/")))))
+          (sb-posix:symlink outside (concatenate 'string pair "s"))
+          (sb-posix:link (concatenate 'string pair "s") (concatenate 'string pair "h"))
+          (bsdtar-make (here dir "hard.tar") "pax" "-C" pair "s" "h")
+          (multiple-value-bind (directory left not-made)
+              (tuatara.defaults::extract-archive (namestring (here dir "hard.tar")) (namestring (here dir "hard/")))
+            (declare (ignore directory left))
+            (is equal '("h" "s") (sort (copy-list not-made) #'string<))
+            (false (link (here dir "hard/s")))
+            (false (link (here dir "hard/h")))))
+        ;; 7-Zip writes its own unpacking directory before an absolute link, and fails on a file through it
+        (if (null (tuatara.defaults::seven-zip))
+            (format t "~&7-Zip is not installed: the part of the test for it is skipped~%")
+            (progn
+              (make "through.7z" "7zip" (list (format nil "./ln type=link link=~a" outside)
+                                              (format nil "./ln/pwned.txt type=file mode=0644 contents=~a" content)))
+              (let ((said (extract-failure (here dir "through.7z") (here dir "seven/"))))
+                (false (link (here dir "seven/ln")) "~a" said)
+                (false (probe-file (here dir "outside/pwned.txt")))
+                (when said
+                  (true (search "links not made" said) "~a" said)))))))))
+
+(define-test (rimu-operations archives-unpacking-left-taken-away)
+  ;; what an unpacking by an editor on this machine that has ended left in a directory is taken away at the next
+  ;; unpacking there, its links never followed; one of an editor still running, or of another machine, is left
+  ;; alone; a name of that form in an archive is never unpacked
+  (with-operations-tree (dir)
+    (destructuring-bind (machine boot owner) (uiop:split-string (tuatara.defaults::unpacking-run) :separator ".")
+      (let* ((out (namestring (ensure-directories-exist (here dir "out/"))))
+             (dead (format nil "~a-999999999-1" (tuatara.io::pid-namespace)))
+             (ended (format nil ".unpacking.~a.~a.~a.x.part/" machine boot dead))
+             (earlier-boot (format nil ".unpacking.~a.0123abcd.~a.y.part/" machine owner))
+             (running (format nil ".unpacking.~a.~a.~a.z.part/" machine boot owner))
+             (elsewhere (format nil ".unpacking.othermachine.~a.~a.w.part/" boot dead)))
+        (dolist (name (list ended earlier-boot running elsewhere))
+          (ensure-directories-exist (concatenate 'string out name))
+          (sb-posix:symlink (namestring (here dir "sub")) (concatenate 'string out name "ln")))
+        (alexandria:write-string-into-file
+         (format nil "#mtree~%./~a type=dir mode=0755~%./~aloot type=file mode=0644 contents=~a~%~
+                      ./kept.txt type=file mode=0644 contents=~a~%"
+                 (string-right-trim "/" ended) ended (namestring (here dir "a.txt")) (namestring (here dir "a.txt")))
+         (here dir "spec.mtree"))
+        (bsdtar-make (here dir "named.tar") "pax" (format nil "@~a" (namestring (here dir "spec.mtree"))))
+        (let ((elsewhere-out (namestring (ensure-directories-exist (here dir "other/")))))
+          (ensure-directories-exist (concatenate 'string elsewhere-out ended))
+          (alexandria:write-string-into-file "mine" (concatenate 'string elsewhere-out ended "mine.txt"))
+          (multiple-value-bind (directory left) (tuatara.defaults::extract-archive (namestring (here dir "named.tar"))
+                                                                                 elsewhere-out)
+            (declare (ignore directory))
+            ;; the old one there is taken away, the archive's of that name never unpacked
+            (is equal (list (string-right-trim "/" ended)) left)
+            (false (tuatara.io:path-kind (concatenate 'string elsewhere-out ended) :follow nil))
+            (true (probe-file (concatenate 'string elsewhere-out "kept.txt")))))
+        (tuatara.defaults::write-archive (list (namestring (here dir "a.txt"))) (namestring (here dir "one.tar")))
+        (tuatara.defaults::extract-archive (namestring (here dir "one.tar")) out)
+        (false (tuatara.io:path-kind (concatenate 'string out ended) :follow nil))
+        (false (tuatara.io:path-kind (concatenate 'string out earlier-boot) :follow nil))
+        (true (tuatara.io:path-kind (concatenate 'string out running) :follow nil))
+        (true (tuatara.io:path-kind (concatenate 'string out elsewhere) :follow nil))
+        (is string= "gamma" (alexandria:read-file-into-string (here dir "sub/c.txt")))))))
+
 (defparameter *locked-7z-samples*
   '(("names.7z" "N3q8ryccAAThTxWfgAAAAAAAAAAuAAAAAAAAALGhKW33bMI1NTRGHjjxd1TtPKV/LN4jrQZ6DEKOKYQwKZNKDqulHlC1KcnAmJJoyBdNUEhVzz/IYBw8YZevB4L8WQokcN5+gq8XVNSE5LUJg8Tm1r31qlfaiCBbL25S8MOhGnMg9e0We3Thtbj7kbc/XQPLQDqY/6kmI75oFIoAgwQ16BcGEAEJcAAHCwEAASQG8QcBElMPmdJMi8LmH/ZxSnXanu1QFgxiCgHpC34qAAA=")
     ("files.7z" "N3q8ryccAAR2+v8mEAAAAAAAAABiAAAAAAAAAEAUPyKxDp5OT5xb+vdR2SsFBaE2AQQGAAEJEAAHCwEAAiQG8QcBElMPaQyLHXs7BbgervvOr6/SxSEhAQABAAwKBgAICgEgMDo2AAAFARkBABENAGEALgB0AHgAdAAAABQKAQBoOjOsuWvdARUGAQAggKSBAAA="))
@@ -1755,8 +1926,11 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
     (alexandria:write-string-into-file "secret beside it" (here dir "beside.txt"))
     (with-open-file (out (here dir "fake.iso") :direction :output :if-exists :supersede :external-format :latin-1)
       (format out "#mtree~%./copied type=file mode=0644 contents=~a~%" (namestring (here dir "beside.txt")))
-      ;; the disc's mark inside a comment of the list
-      (loop repeat (- 32768 (file-position out)) do (write-char #\Newline out))
+      ;; nulls, as a disc's first 32 KB hold, so that its mark counts; the mark
+      ;; inside a comment of the list
+      (write-char #\# out)
+      (loop repeat (- 32767 (file-position out)) do (write-char (code-char 0) out))
+      (write-char #\Newline out)
       (write-string "#CD001" out)
       (loop repeat 2048 do (write-char #\Newline out)))
     (is eq :iso (nth-value 1 (tuatara.defaults::file-kind (namestring (here dir "fake.iso")))))

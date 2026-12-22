@@ -295,44 +295,50 @@ the texts given last.")
   "How many threads working out columns (RIMU-COLUMN-IN-BACKGROUND) run;
 changed while *RIMU-READY-LOCK* is held.")
 
-(defun cells-given-the-buffer (cells)
-  "CELLS, a column's function (a function or a function's name), as one taking
-three arguments: one that takes only two, a directory and its entries, is
-called without the list's buffer."
-  (let ((lambda-list (ignore-errors
-                      (sb-introspect:function-lambda-list (if (symbolp cells) (fdefinition cells) cells)))))
-    (if (and (listp lambda-list)
-             (not (member '&rest lambda-list))
-             ;; the arguments it can be given by place, those of &optional too
-             (< (loop for parameter in lambda-list
-                      until (member parameter '(&key &aux))
-                      count (not (eq parameter '&optional)))
-                3))
-        (lambda (directory entries buffer)
-          (declare (ignore buffer))
-          (funcall cells directory entries))
-        cells)))
+(defun check-column-cells (name cells)
+  "Refuse CELLS, the function of the column NAME (a function or a function's
+name), in words, when it cannot be called with three arguments: a directory,
+its entries and the list's buffer. A name not yet defined, or a function whose
+arguments cannot be told, is not looked at."
+  (multiple-value-bind (lambda-list known)
+      (and (or (functionp cells) (fboundp cells))
+           (handler-case (values (sb-introspect:function-lambda-list (if (symbolp cells) (fdefinition cells) cells))
+                                 t)
+             (error () (values nil nil))))
+    (when (and known (listp lambda-list))
+      (let ((required (loop for parameter in lambda-list
+                            until (member parameter lambda-list-keywords)
+                            count t))
+            (by-place (loop for parameter in lambda-list
+                            until (member parameter '(&rest &key &aux))
+                            count (not (eq parameter '&optional))))
+            (rest (member '&rest lambda-list)))
+        (unless (and (<= required 3) (or rest (>= by-place 3)))
+          (refuse "The column ~(~s~)'s function takes ~:[~d argument~:p~;~*more than three arguments~], not three: ~
+a directory, its entries and the list's buffer"
+                  name (> required 3) by-place))))))
 
 (defun rimu-set-column (name cells &key (place :before) (align :left) (shown 'rimu-details-p) documentation
                                         keep-while interim)
   "Make NAME, a keyword, a column rimu shows beside the names of entries, in
 place of the column of that name, or after the others. CELLS is a function of
 a directory (its native name, ending in /), a vector of its entries
-\(TUATARA.IO:LISTED) and the list's buffer (NIL when there is none), or of
-the first two alone. It returns a vector of the texts to show beside them in
-the same order, each a string, a (STRING . FACE), a list of those, or NIL for
-none; or :PENDING when they are found in the background, to be given by
-RIMU-COLUMN-READY. PLACE :BEFORE puts the column before the names, among the
-details, :AFTER after them; ALIGN :LEFT or :RIGHT lines its texts up on that
-side; SHOWN, a function of a list's buffer, is true where the column shows: by
-default where the details do (\\<rimu-mode>\\[rimu-toggle-details]).
-When a list is read again, KEEP-WHILE, a function of its directory, keeps
-the column's texts as they were while it gives the same value (EQUALP, not
-NIL) and the same names are listed; with INTERIM, the texts found before
-show beside the same names until the column is found again. A column whose
-function fails shows nothing, and says why once. Returns NAME."
-  (let ((column (make-rimu-column name (cells-given-the-buffer cells) place align shown documentation keep-while
-                                  interim))
+\(TUATARA.IO:LISTED) and the list's buffer (NIL when there is none): three
+arguments, and a function that cannot take three is refused here. It returns
+a vector of the texts to show beside them in the same order, each a string, a
+\(STRING . FACE), a list of those, or NIL for none; or :PENDING when they are
+found in the background, to be given by RIMU-COLUMN-READY. PLACE :BEFORE puts
+the column before the names, among the details, :AFTER after them; ALIGN :LEFT
+or :RIGHT lines its texts up on that side; SHOWN, a function of a list's
+buffer, is true where the column shows: by default where the details do
+\(\\<rimu-mode>\\[rimu-toggle-details]). When a list is read again,
+KEEP-WHILE, a function of its directory, keeps the column's texts as they were
+while it gives the same value (EQUALP, not NIL) and the same names are listed;
+with INTERIM, the texts found before show beside the same names until the
+column is found again. A column whose function fails shows nothing, and says
+why once. Returns NAME."
+  (check-column-cells name cells)
+  (let ((column (make-rimu-column name cells place align shown documentation keep-while interim))
         (old (find name *rimu-columns* :key #'rimu-column-name)))
     (setf *rimu-columns* (if old (substitute column old *rimu-columns*) (append *rimu-columns* (list column))))
     name))
@@ -1192,8 +1198,8 @@ each time it is laid out."
 
 ;;; Reading in the background
 
-(define-record (rimu-job (:constructor make-rimu-job (generation point-on fresh)) (:copier nil))
-  "The reading and laying out of a rimu list's directory on THREAD. GENERATION
+(define-record (rimu-job (:constructor make-rimu-job (generation directory point-on fresh)) (:copier nil))
+  "The reading and laying out of a rimu list's DIRECTORY on THREAD. GENERATION
 is which of the list's jobs it is, only its last being shown. POINT-ON is the
 octets of the name point goes to, or NIL for the entry point is on when it is
 shown. FRESH is true when the list shows another directory than before.
@@ -1202,6 +1208,7 @@ laid out again, else what it read, once it has. LAYOUT holds the result once
 done, SECONDS how long laying it out took, or REASON holds why it failed. DONE
 is true then."
   (generation nil :documentation "Which of the jobs of the list RIMU-JOB is, only the last being shown.")
+  (directory nil :documentation "The directory the list of RIMU-JOB showed as it began, a native name ending in /.")
   (point-on nil
             :documentation "The octets of the name point goes to when RIMU-JOB is shown, or NIL for the entry point is
 on.")
@@ -1217,6 +1224,26 @@ on.")
   "The rimu lists whose directory is read or laid out in the background, for
 RIMU-TICK to show when that is done.")
 
+(defun rimu-list-job-here (buffer)
+  "The job of the rimu list BUFFER not shown yet (RIMU-LIST-JOB) when it is for
+the directory the list shows now, else NIL."
+  (let ((job (rimu-list-job buffer)))
+    (and job (equal (rimu-job-directory job) (rimu-list-directory buffer)) job)))
+
+(defun rimu-keep-reading (buffer reread point-on fresh)
+  "True when the rimu list BUFFER's job of its directory still reads, or its
+read failed, and is kept: one read at a time. POINT-ON and FRESH are given to
+it, and once it is shown, what it read is laid out again or, with REREAD, the
+directory read again, as it may have changed since that read began; a read
+that failed is kept so that why is said before the list is laid out again."
+  (let ((before (rimu-list-job-here buffer)))
+    (when (and before (null (published (rimu-job-listing before)))
+               (or (not (published (rimu-job-done before))) (rimu-job-reason before)))
+      (when point-on (setf (rimu-job-point-on before) point-on))
+      (when fresh (setf (rimu-job-fresh before) t))
+      (rimu-flag-list buffer (if reread 'rimu-read-again 'rimu-lay-out-again))
+      t)))
+
 (defun rimu-update (buffer &key reread point-on fresh (wait t))
   "Lay the rimu list BUFFER's directory out again from what was read, reading
 it afresh first with REREAD or when nothing was, on a thread of its own; point
@@ -1225,20 +1252,30 @@ is on when the list is shown. FRESH when the list shows another directory than
 before. With WAIT, for what is typed, waits *RIMU-READ-WAIT* seconds for it
 when FRESH or nothing is shown yet; a list already shown keeps what it shows
 meanwhile. After that, and at once otherwise, the list goes on to be shown by
-RIMU-TICK, saying meanwhile, when FRESH, that the directory is being read. In a
-list of files found, reading again looks at those files again
-\(RIMU-FOUND-AGAIN); nothing is done while they are being found."
+RIMU-TICK, saying meanwhile, when FRESH, that the directory is being read. A
+job of the same directory not shown yet is taken over: while it still reads,
+or once its read failed, it goes on (RIMU-KEEP-READING), so that two reads
+never run together; else what it read is laid out, or with REREAD the
+directory read again, its POINT-ON and FRESH holding when none are given. In a list of files found, reading again
+looks at those files again (RIMU-FOUND-AGAIN); nothing is done while they are
+being found."
   (when (and (rimu-found-p buffer) (null (rimu-list-listing buffer)))
     (return-from rimu-update buffer))
+  (when (rimu-keep-reading buffer reread point-on fresh)
+    (return-from rimu-update buffer))
   (let* ((directory (rimu-list-directory buffer))
+         (before (rimu-list-job-here buffer))
+         (owed (and before (published (rimu-job-listing before))))
+         (point-on (or point-on (and before (rimu-job-point-on before))))
+         (fresh (or fresh (and before (rimu-job-fresh before))))
          (old (rimu-list-listing buffer))
-         (listing (and (not reread) old))
+         (listing (and (not reread) (or owed old)))
          (found (rimu-found-p buffer))
          (rewound (rimu-source buffer))
          (view (rimu-view-of buffer))
          (job (make-rimu-job (setf (tuatara.buffer:buffer-local buffer 'rimu-generation)
                                    (1+ (tuatara.buffer:buffer-local buffer 'rimu-generation 0)))
-                             point-on fresh))
+                             directory point-on fresh))
          (editor *editor*))
     ;; the job is the list's before its thread starts, and holds what it lays out as soon as that is known, as a
     ;; column's walk asks whether its entries are wanted
@@ -1352,7 +1389,8 @@ showing it took is noted for the list (RIMU-LAY-OUT-REST)."
                                                           (format nil "Could not list it: ~a"
                                                                   (escape-controls (rimu-job-reason job))))
                               nil :fresh t))
-          (message "Could not list ~a: ~a" (rimu-list-directory buffer) (rimu-job-reason job)))
+          (message "Could not list ~a: ~a~:[~;; the list shows it as last read~]" (rimu-list-directory buffer)
+                   (rimu-job-reason job) (tuatara.buffer:buffer-local buffer 'rimu-listing)))
         (let ((read (rimu-listing-directory (rimu-job-listing job))))
           ;; a source may find where the directory is, from the root, only as it reads it
           (when (and (rimu-source buffer) (string/= read (rimu-list-directory buffer)))
@@ -1460,8 +1498,8 @@ done while there are none."
 only these are looked at as each tick updates the lists flagged.")
 
 (defun rimu-flag-list (list flag)
-  "Set the buffer-local FLAG of LIST, a rimu list (RIMU-DISK-CHANGED or
-RIMU-LAY-OUT-AGAIN), for RIMU-UPDATE-FLAGGED to update it."
+  "Set the buffer-local FLAG of LIST, a rimu list (RIMU-DISK-CHANGED,
+RIMU-READ-AGAIN or RIMU-LAY-OUT-AGAIN), for RIMU-UPDATE-FLAGGED to update it."
   (setf (tuatara.buffer:buffer-local list flag) t)
   (pushnew list *rimu-flagged*))
 
@@ -1489,6 +1527,7 @@ over. Only the lists flagged are looked at (*RIMU-FLAGGED*)."
            (setf (tuatara.buffer:buffer-local list flag) nil)
            (rimu-update list :reread reread :wait nil)))
     (unless (or (tuatara.buffer:buffer-local list 'rimu-disk-changed)
+                (tuatara.buffer:buffer-local list 'rimu-read-again)
                 (tuatara.buffer:buffer-local list 'rimu-lay-out-again))
       (setf *rimu-flagged* (remove list *rimu-flagged*)))))
 
@@ -1522,6 +1561,8 @@ found, the seconds until the preview is due, or NIL."
     ;; after the lists taken in, so that the texts found for what they read show at once
     (when *rimu-ready* (rimu-show-ready))
     (rimu-follow-disk)
+    ;; lists asked to be read again while they were being read
+    (rimu-update-flagged 'rimu-read-again :reread t)
     ;; narrowed lists whose marks changed line by line, so that the whole list shows them too, and lists given
     ;; the texts of a column while they were read or laid out (RIMU-SHOW-READY)
     (rimu-update-flagged 'rimu-lay-out-again)
@@ -1604,15 +1645,16 @@ usual."
 
 (defun rimu-show-directory (path &key point-on other show safe root back)
   "List the directory at PATH with rimu: in the list of it there is, opened
-safely or not as this one is, else in a new one; in the selected window, or with OTHER in another, or as SHOW, a
-function of the list, shows it; point on the entry whose name is the octets
-POINT-ON. With SAFE the list is opened safely: what is opened from it opens
-safely, its preview shows files as they are opened safely, and it shows no
-git column or sizes. With ROOT, a directory at or above PATH, \\<rimu-mode>\\[rimu-up]
-there goes back to BACK, the buffer the list was opened from, instead of the
-directory above. A directory on another machine (/ssh:HOST:/directory/) is
-listed through SFTP (REMOTE-RIMU-LIST), whether it is one found once it is
-read. Returns the list, or NIL (said) when PATH is no directory."
+safely or not as this one is, else in a new one; in the selected window, or
+with OTHER in another, or as SHOW, a function of the list, shows it; point on
+the entry whose name is the octets POINT-ON. With SAFE the list is opened
+safely: what is opened from it opens safely, its preview shows files as they
+are opened safely, and it shows no git column or sizes. With ROOT, a
+directory at or above PATH, \\<rimu-mode>\\[rimu-up] there goes back to BACK,
+the buffer the list was opened from, instead of the directory above. A
+directory on another machine (/ssh:HOST:/directory/) is listed through SFTP
+\(REMOTE-RIMU-LIST), whether it is one found once it is read. Returns the
+list, or NIL (said) when PATH is no directory."
   (let* ((remote (remote-name-p path))
          (directory (if remote (remote-directory-name path) (directory-name path :clean t)))
          (stamp (and (not remote) (tuatara.io:path-stamp directory :failure nil))))
@@ -1753,30 +1795,34 @@ for as \\[rimu] asks."
   "List the directory of the current buffer's file with rimu, point on the
 file, the directory on the other machine for a file there; a buffer with no
 file lists the directory it stands in. In a rimu list, go up to the
-directory holding its own (\\<rimu-mode>\\[rimu-up])."
+directory holding its own (\\<rimu-mode>\\[rimu-up]). From a buffer opened
+safely, the list is opened safely."
   (let* ((buffer (current-buffer))
-         (file (buffer-visited-name buffer)))
+         (file (buffer-visited-name buffer))
+         (safe (tuatara.io:safe-visit-p buffer)))
     (cond ((rimu-list-p buffer) (rimu-up))
-          (file (rimu-show-file file))
-          (t (rimu-show-directory (tuatara.io:native (buffer-directory buffer)))))))
+          (file (rimu-show-file file :safe safe))
+          (t (rimu-show-directory (tuatara.io:native (buffer-directory buffer)) :safe safe)))))
 
-(defun rimu-show-file (path)
+(defun rimu-show-file (path &key safe)
   "List the directory of the file at PATH with rimu, in the selected window,
-point on the file; returns the list."
+point on the file, opened safely with SAFE; returns the list."
   (rimu-show-directory (tuatara.io:parent-path path)
-                       :point-on (tuatara.text:string-octets (tuatara.io:native-file-name path))))
+                       :point-on (tuatara.text:string-octets (tuatara.io:native-file-name path))
+                       :safe safe))
 
 (define-command rimu-up (:cursors :once)
   "List the directory holding this one, in this list, point on the one left;
-in a list of files found, list the directory they were found in. At the top
-of a list opened from somewhere with a top of its own, a package's directory
-opened from the package manager, go back there."
+in a list of files found, list the directory they were found in, opened
+safely when the list is. At the top of a list opened from somewhere with a top
+of its own, a package's directory opened from the package manager, go back
+there."
   (let* ((buffer (current-buffer))
          (directory (rimu-list-directory buffer))
          (parent (and (string/= directory "/") (tuatara.io:parent-path directory)))
          (back (tuatara.buffer:buffer-local buffer 'rimu-back)))
     (cond
-      ((rimu-found-p buffer) (rimu-show-directory directory))
+      ((rimu-found-p buffer) (rimu-show-directory directory :safe (tuatara.io:safe-visit-p buffer)))
       ((and (rimu-source buffer) (string= directory (rimu-source-top (rimu-source buffer))))
        (message "~a is the top of this list" (abbreviated-path directory)))
       ((equal directory (tuatara.buffer:buffer-local buffer 'rimu-root))

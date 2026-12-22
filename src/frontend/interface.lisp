@@ -162,7 +162,7 @@ frames share one source of events; NIL for the frame being worked in."
   (frame nil :read-only t :documentation "The frame EVENT happened in, or NIL for the frame being worked in."))
 
 (setf (documentation 'make-event 'function) "Return an EVENT of KIND with the given KEY, WIDTH,
-HEIGHT, FILES, COLUMN, ROW and TEXT.")
+HEIGHT, FILES, COLUMN, ROW, TEXT and FRAME.")
 
 (defun dropped-name-p (name)
   "True when NAME, the path of a file dropped on a window, may be opened: a
@@ -699,4 +699,4 @@ may be let go of. Only called when FRONTEND-IMAGES-P; the default does nothing."
   "The marks that give the row or column of a cell of a picture, the Nth for N:
 297 of them, so a picture takes at most 297 rows and columns.")
 
-(defconstant +kitty-placeholder+ #x10EEEE "The character of a cell of a picture, in kitty's pictures in text.")
+(defconstant +kitty-placeholder+ #x10EEEE "The code of the character of a cell of a picture, in kitty's pictures in text.")

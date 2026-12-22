@@ -172,6 +172,13 @@
     (is = 3000 (wanted "3000" 128000000))
     (is = 3906 (wanted "lots" 8000000))
     (is = 3906 (wanted "0" 8000000))
+    ;; less than the least heap Tuatara starts in is taken as that, and said to be; more is kept as given
+    (is = 64 (wanted "20" 8000000))
+    (true (nth-value 1 (tuatara.program::wanted-heap-mb :setting "20" :memory 8000000)))
+    (is = 64 (wanted "64" 8000000))
+    (is = 100 (wanted "100" 8000000))
+    (is = 256 (wanted "256" 8000000))
+    (false (nth-value 1 (tuatara.program::wanted-heap-mb :setting "256" :memory 8000000)))
     (false (wanted nil nil)))
   (true (plusp (tuatara.program::memory-kb)))
   ;; a memory limit on the process's control group, or one above it, counts too
@@ -205,6 +212,18 @@
     (false (restart 16384 16384 3906 "1"))
     (false (restart 16384 nil 3906))
     (false (restart 16384 16384 nil))))
+
+(define-test (smoke heap-raised-said-once)
+  ;; TUATARA_HEAP_MB below the least heap Tuatara starts in is said to be raised, once, on the first start; not on
+  ;; the start with the heap fitted, nor for a setting large enough
+  (flet ((said (setting decided)
+           (with-environment-variable ("TUATARA_HEAP_MB" setting)
+             (with-environment-variable ("TUATARA_HEAP_DECIDED" decided)
+               (let ((tuatara.program::*built-heap* nil))
+                 (with-output-to-string (*error-output*) (tuatara.program::fit-editor-heap)))))))
+    (is = 1 (count-matches "TUATARA_HEAP_MB is less than the 64 megabytes" (said "20" nil)))
+    (is string= "" (said "20" "1"))
+    (is string= "" (said "256" nil))))
 
 (define-test (smoke heap-fitted-only-for-an-editor)
   ;; the program is started again for its heap only when it runs an editor here: --version, --help, the generated

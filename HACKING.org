@@ -127,7 +127,10 @@ by =TUATARA_PACKAGER=, a name and address as "Name <address>", or else the
 project's name; =--check= installs each in a new container and runs it: Tuatara
 colours code only where its sandbox runs, and bwrap cannot mount a =/proc= of
 its own under podman's masks over =/proc= or its SELinux label, so the check's
-container is made without those, =/sys= still masked and seccomp kept). The
+container is made without those, =/sys= still masked and seccomp kept). How a
+package is made and checked in its system's container is =tools/packaging.sh=,
+which the packages with a program of their own can use as well: a script gives
+the staged files, the spec, control file or PKGBUILD, and its check. The
 images are pinned by digest in =tools/containers.sh=; each build also brings its
 container's packages up to date (the system's update and upgrade), so the
 libraries bundled are the current ones, and =tools/appimage.sh= records them:
@@ -142,7 +145,13 @@ source package of every bundled library at exactly that version
 file against Ubuntu's signed index, and the script again against its =.dsc=,
 either stopping the build on a file that differs. It is a release file too, so
 that a release carries its libraries' sources itself, whatever Ubuntu's archive
-keeps. The file names carry the machine's processor (=uname -m=, x86_64 or
+keeps. The AppImage runtime (=tools/appimage-runtime.sh=), the program at the
+front of every AppImage, is one static program with libfuse (LGPL),
+squashfuse, zstd, zlib, musl and mimalloc linked in: their licences go inside
+the AppImage (=licenses/appimage-runtime/=), and the source archives of the
+runtime and of each, pinned by SHA-256, go in =appimage-runtime/= of the
+library sources, where its README says how to link the runtime with another
+libfuse. The file names carry the machine's processor (=uname -m=, x86_64 or
 aarch64; amd64 or arm64 in the Debian package's), and there is no Arch package
 on aarch64.
 
@@ -599,7 +608,11 @@ package most often needs:
   tree; =xml-escape= writes text into XML or
   HTML.
 - Octets, text and dates :: the type =octets= and its readers,
-  =string-octets=, =octets-string=, =utf-16-text=; =time-words=,
+  =string-octets=, =octets-string=, =utf-16-text= and its inverse
+  =utf-16-octets=; =octets-put-integer= writes a number into octets,
+  =string-at-p= tells whether a string stands in a text at a position,
+  =map-png-chunks= walks the chunks of a PNG, =version-line= says which
+  Tuatara runs; =time-words=,
   =utc-time-words=, =iso-date-time=, =format-time=; =octets-hex= writes
   octets in hex, =shorten-string= cuts text to a length after a word.
   =content-text-escaped= and =content-parameter-text= write a value of a

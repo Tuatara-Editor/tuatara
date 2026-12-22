@@ -91,14 +91,14 @@ many controls XML is within."
                              :format date :choices choices)
              (format nil "~a<w:sdtContent>~a</w:sdtContent></w:sdt>"
                      (cl-ppcre:regex-replace-all "<w:showingPlcHdr/>" (subseq sdt 0 (car content)) "")
-                     (if (search "<w:p" inner)
-                         ;; a control around paragraphs: one paragraph, the first's look, holding the place
-                         (let* ((paragraph (xml-element inner "w:p"))
-                                (pxml (subseq inner (car paragraph) (cdr paragraph)))
-                                (ppr (xml-element pxml "w:pPr")))
-                           (format nil "<w:p>~@[~a~]~a</w:p>" (and ppr (subseq pxml (car ppr) (cdr ppr)))
-                                   (docx-import-place-run key (docx-import-first-properties pxml))))
-                         (docx-import-place-run key (docx-import-first-properties inner))))))))))
+                     (let ((paragraph (xml-element inner "w:p")))
+                       (if paragraph
+                           ;; a control around paragraphs: one paragraph, the first's look, holding the place
+                           (let* ((pxml (subseq inner (car paragraph) (cdr paragraph)))
+                                  (ppr (xml-element pxml "w:pPr")))
+                             (format nil "<w:p>~@[~a~]~a</w:p>" (and ppr (subseq pxml (car ppr) (cdr ppr)))
+                                     (docx-import-place-run key (docx-import-first-properties pxml))))
+                           (docx-import-place-run key (docx-import-first-properties inner)))))))))))
 
 (defun docx-field-character (xml run)
   "What field character the run of XML at RUN holds: :BEGIN, :SEPARATE or
@@ -431,18 +431,15 @@ value true when it had one."
   (let ((control (find-if (lambda (span) (search "Table of Contents" front :start2 (car span) :end2 (cdr span)))
                           (xml-elements front "w:sdt"))))
     (if control
-        (values (concatenate 'string
-                             (subseq front 0 (car control))
-                             "<w:p><w:r><w:t>{{{contents}}}</w:t></w:r></w:p>"
-                             (subseq front (cdr control))) t)
+        (values (concatenate 'string (subseq front 0 (car control)) (docx-place-paragraph "contents")
+                             (subseq front (cdr control)))
+                t)
         (let ((paragraphs (remove-if-not (lambda (span)
                                            (cl-ppcre:scan "<w:instrText[^>]*>\\s*TOC\\s|<w:pStyle w:val=\"TOC"
                                                           (subseq front (car span) (cdr span))))
                                          (xml-elements front "w:p"))))
           (if paragraphs
-              (values (concatenate 'string
-                                   (subseq front 0 (car (first paragraphs)))
-                                   "<w:p><w:r><w:t>{{{contents}}}</w:t></w:r></w:p>"
+              (values (concatenate 'string (subseq front 0 (car (first paragraphs))) (docx-place-paragraph "contents")
                                    (subseq front (cdr (car (last paragraphs)))))
                       t)
               (values front nil))))))
@@ -461,7 +458,7 @@ the lines of tuatara.txt, its tables' style and its lists' numberings."
                                   (cond ((equal jc "center") "centre")
                                         ((member jc '("right" "end") :test #'equal) "right")
                                         (t "left"))))))
-         (numbering (docx-reading-part (docx-related-part "/numbering" "word/numbering.xml")))
+         (numbering (office-reading-part (office-related-part "/numbering" "word/numbering.xml")))
          (nums (and numbering (xml-find-all numbering "w:num")))
          (seen (make-hash-table :test 'equal))
          (bullets nil) (numbers nil))
@@ -473,7 +470,7 @@ the lines of tuatara.txt, its tables' style and its lists' numberings."
           (let* ((num (and numbering
                            (find id nums :key (lambda (n) (xml-attribute n "w:numId")) :test #'equal)))
                  (abstract (and num (xml-attribute (xml-child num "w:abstractNumId") "w:val")))
-                 (kind (cdr (assoc 0 (gethash id (docx-reading-numbering *docx-reading*))))))
+                 (kind (cdr (assoc 0 (gethash id (docx-reading-numbering *office-reading*))))))
             (when abstract
               (cond ((and (equal kind "bullet") (null bullets)) (setf bullets abstract))
                     ((and kind (not (member kind '("bullet" "none") :test #'string=)) (null numbers))
@@ -679,7 +676,7 @@ sides in twentieths of a point, :MARGINS (TOP RIGHT BOTTOM LEFT)."
 
 (defvar *docx-import-page-key* ""
   "While a Word document is imported, the word no one can guess
-\(TUATARA:RANDOM-NAME) that its page settings' markers hold
+\(TUATARA.IO:RANDOM-NAME) that its page settings' markers hold
 \(DOCX-IMPORT-MARKER), so that no paragraph of the document's own, which reads
 as it is written, is ever taken for one.")
 
@@ -721,8 +718,9 @@ kept and what not, sentences."
                         (landscape (and (getf page :landscape) (not (getf main-page :landscape))))
                         (columns (if (/= (getf page :columns) (getf main-page :columns)) (getf page :columns) 1)))
                    (when (and (getf main-page :landscape) (not (getf page :landscape)))
-                     (push #.(concatenate 'string "a section of upright pages in a document of sideways ones is not "
-                                          "kept: its text is on the template's pages") notes))
+                     (push (format nil "a section of upright pages in a document of sideways ones is not kept: ~
+its text is on the template's pages")
+                           notes))
                    (when (or landscape (> columns 1))
                      (if landscape (incf sideways) (incf in-columns))
                      ;; the margins as they are, or turned with the page
@@ -733,8 +731,8 @@ kept and what not, sentences."
                                                (getf main-page :margins))
                                         (equal (list (second m) (third m) (fourth m) (first m))
                                                (getf main-page :margins)))))
-                       (pushnew #.(concatenate 'string "a later section's own paper size or margins are not kept: "
-                                               "its pages are the template's, turned as they were")
+                       (pushnew (format nil "a later section's own paper size or margins are not kept: ~
+its pages are the template's, turned as they were")
                                 notes :test #'string=))
                      (let ((j i))
                        (loop while (< j end)
@@ -798,7 +796,7 @@ read writes it, its @@ kept from being markup (ORG-ESCAPED-WORDS), with
 keyword for each of FIELDS, then the document's text TEXT-XML as Org, its
 headings' numbers left to the export when NUMBERED, CONTENTS true for a
 table of contents."
-  (let* ((*docx-read-writing* t)
+  (let* ((*office-read-writing* t)
          (tree (xml-parse (format nil "<w:body>~{~a~}</w:body>" text-xml)))
          (body (first (xml-find-all tree "w:body")))
          (text (with-output-to-string (s) (when body (docx-read-block body s))))
@@ -843,14 +841,14 @@ they reach can see it was. Links clicked on are not noted; at most
     (dolist (entry entries)
       (cond ((string-equal entry "word/_rels/settings.xml.rels"))  ; its attached template, left out
             ((cl-ppcre:scan "(?i)\\.rels$" entry)
-             (let ((rels (docx-reading-part entry)))
+             (let ((rels (office-reading-part entry)))
                (dolist (relation (and rels (xml-find-all rels "Relationship")))
                  ;; a link clicked on is not fetched: told by the relation's type alone
                  (when (and (string-equal (xml-attribute relation "TargetMode") "External")
                             (not (cl-ppcre:scan "(?i)/hyperlink$" (or (xml-attribute relation "Type") ""))))
                    (setf (gethash (or (xml-attribute relation "Target") "") targets) t)))))
             ((cl-ppcre:scan "(?i)^word/.*\\.xml$" entry)
-             (dolist (instruction (docx-field-instructions (docx-reading-part entry)))
+             (dolist (instruction (docx-field-instructions (office-reading-part entry)))
                (multiple-value-bind (reach what) (docx-field-reach instruction)
                  (when (eq reach :reaches)
                    (setf (gethash what targets) t)))))))
@@ -867,17 +865,34 @@ matches; the rest as it is."
                                    (unless (cl-ppcre:scan regex (or (xml-value element name attribute) ""))
                                      element))))
 
+(defparameter *docx-import-facts-scanner*
+  (cl-ppcre:create-scanner "(?i)^(?:docProps/(?:app|custom|thumbnail)\\b|customXml/)")
+  "The parts of a Word document that tell of it and who made it, not of its
+look: the company and manager, its own properties and labels, the picture of
+its first page, the data its fields were bound to.")
+
 (defun docx-import-left-out-relations (xml)
-  "XML, relations of a Word document's part, without those to what an import
-leaves out: its comments, macros, embedded objects and controls."
-  (docx-import-without-elements xml "Relationship" "Target"
-                                "(?i)^(?:comments|people|vbaProject\\.bin|embeddings/|activeX/)"))
+  "XML, relations of a Word document or of a part of it, without those to what
+an import leaves out: its comments, macros, embedded objects and controls, and
+its properties (*DOCX-IMPORT-FACTS-SCANNER*), named from the part's directory or
+from the document's root (/word/comments.xml)."
+  (xml-replace-elements
+   xml "Relationship"
+   (lambda (element)
+     (let ((target (cl-ppcre:regex-replace "^(?:/(?:word/)?|\\.\\./)" (or (xml-value element "Relationship" "Target") "")
+                                           "")))
+       (unless (and (not (equal (xml-value element "Relationship" "TargetMode") "External"))
+                    (or (cl-ppcre:scan "(?i)^(?:comments|people|vbaProject\\.bin|embeddings/|activeX/)" target)
+                        (cl-ppcre:scan *docx-import-facts-scanner* target)))
+         element)))))
 
 (defun docx-import-content-types (xml)
   "XML, the [Content_Types].xml of a Word document imported, without the types
 of what the import leaves out, its main part a document's, not one with macros."
   (let* ((xml (docx-import-without-elements xml "Override" "PartName"
                                             "(?i)^/word/(?:comments|people|vbaProject|vbaData|embeddings/|activeX/)"))
+         (xml (docx-import-without-elements xml "Override" "PartName"
+                                            "(?i)^/(?:docProps/(?:app|custom|thumbnail)\\b|customXml/)"))
          (xml (docx-import-without-elements xml "Default" "ContentType"
                                             "(?i)^application/vnd\\.ms-office\\.vbaProject$")))
     (cl-ppcre:regex-replace-all "(?i)application/vnd\\.ms-word\\.(document|template)\\.macroEnabled\\.main\\+xml" xml
@@ -887,14 +902,14 @@ of what the import leaves out, its main part a document's, not one with macros."
   "The parts of the Word half of a template made from the document being
 imported, ENTRIES the names of its parts, as a list of conses of a name and
 contents: DOCUMENT as its word/document.xml, its headers' and footers' fields
-made places, every part
-kept as it is but those the import changes or leaves out (macros, comments,
-footnotes' text, the attached template, tracking, protection, mail merge,
-embedded objects and controls, a part named as the template's design file),
-each left out noted (TEMPLATE-IMPORT-NOTE)."
+made places, every part kept as it is but those the import changes or leaves
+out (macros, comments, footnotes' text, the attached template, tracking,
+protection, mail merge, embedded objects and controls, what it says of itself
+and who made it, a part named as the template's design file), each left out
+noted (TEMPLATE-IMPORT-NOTE)."
   (let ((parts '())
         ;; a header or footer is told by its relation to the text, whatever its name
-        (headers (loop for relation in (docx-part-relations (docx-main-part))
+        (headers (loop for relation in (office-part-relations (office-main-part))
                        when (and (not (getf relation :outside))
                                  (cl-ppcre:scan "(?i)/(header|footer)$" (getf relation :type)))
                          collect (string-downcase (getf relation :target)))))
@@ -911,19 +926,24 @@ each left out noted (TEMPLATE-IMPORT-NOTE)."
            (template-import-note "its comments left out"))
           ((cl-ppcre:scan "^word/(?:embeddings|activex)/" name)
            (template-import-note "its embedded objects and controls left out"))
+          ((cl-ppcre:scan *docx-import-facts-scanner* entry)
+           (template-import-note "its properties, the picture of its first page and the data bound to it left out"))
+          ;; a report writes these facts of its own; the document's author and dates are not the template's
+          ((string-equal entry "docProps/core.xml")
+           (push (cons "docProps/core.xml" (docx-core "" "")) parts))
           ((string-equal name *docx-template-design-file*)
            (template-import-note (format nil "its part ~a left out: the template's design file has that name"
                                          *docx-template-design-file*)))
           ((member name '("word/footnotes.xml" "word/endnotes.xml") :test #'string=)
            ;; the separators kept, the notes of the text left out
-           (let ((xml (docx-reading-text entry))
+           (let ((xml (office-reading-text entry))
                  (element (if (search "footnotes" name) "w:footnote" "w:endnote")))
              (push (cons name (xml-replace-elements xml element
                                                      (lambda (note)
                                                        (and (search "w:type=" note :end2 (position #\> note)) note))))
                    parts)))
           ((string= name "word/settings.xml")
-           (let* ((xml (docx-reading-text entry))
+           (let* ((xml (office-reading-text entry))
                   (xml (xml-replace-elements xml "w:attachedTemplate" (constantly nil)))
                   (xml (xml-replace-elements xml "w:trackRevisions" (constantly nil)))
                   (xml (xml-replace-elements xml "w:documentProtection" (constantly nil)))
@@ -936,19 +956,19 @@ each left out noted (TEMPLATE-IMPORT-NOTE)."
           ((string= name "word/_rels/settings.xml.rels")
            (template-import-note "the link to its attached template left out"))
           ((or (cl-ppcre:scan "^word/(header|footer)\\d*\\.xml$" name) (member name headers :test #'string=))
-           (let ((filled (docx-import-fields-in (docx-reading-text entry))))
+           (let ((filled (docx-import-fields-in (office-reading-text entry))))
              (push (cons name (docx-import-without-active (docx-import-without-changes filled))) parts)))
-          ((cl-ppcre:scan "^word/_rels/.*\\.rels$" name)
-           (push (cons name (docx-import-left-out-relations (docx-reading-text entry)))
+          ((cl-ppcre:scan "^(?:word/)?_rels/.*\\.rels$" name)
+           (push (cons name (docx-import-left-out-relations (office-reading-text entry)))
                  parts))
           ((string-equal entry "[Content_Types].xml")
-           (push (cons entry (docx-import-content-types (docx-reading-text entry))) parts))
+           (push (cons entry (docx-import-content-types (office-reading-text entry))) parts))
           ;; any other part of Word's text (a glossary, a text box's): its active fields made text too
           ((cl-ppcre:scan "^word/.*\\.xml$" name)
-           (let* ((xml (docx-reading-text entry))
+           (let* ((xml (office-reading-text entry))
                   (inert (docx-import-without-active xml)))
-             (push (cons name (if (string= xml inert) (docx-reading-octets-of entry) inert)) parts)))
-          (t (push (cons name (docx-reading-octets-of entry)) parts)))))))
+             (push (cons name (if (string= xml inert) (office-reading-octets-of entry) inert)) parts)))
+          (t (push (cons name (office-reading-octets-of entry)) parts)))))))
 
 (defun docx-import-refuse-active (path parts)
   "Refuse the Word document at PATH, being imported, when one of PARTS, the
@@ -961,7 +981,7 @@ written, so that nothing that runs when a report opens is ever kept."
         when (cl-ppcre:scan "(?i)^word/.*\\.xml$" name)
           do (tuatara.runtime:job-check-stop)
              (let* ((text (if (stringp contents) contents (tuatara.text:lenient-string contents)))
-                    (tree (xml-standard-names (xml-parse text) (docx-reading-namespaces *docx-reading*)))
+                    (tree (xml-standard-names (xml-parse text) (office-reading-namespaces *office-reading*)))
                     (field (find :as-text (docx-field-instructions tree) :key #'docx-field-imported)))
                (when (or field (xml-find-all tree "w:object") (xml-find-all tree "w:control"))
                  (refuse "~a holds ~:[an embedded object or a control~*~;a ~a field~] in ~a that would still run ~
@@ -973,13 +993,57 @@ when a report opens: nothing made"
 have names that differ only in case: they are one part to Word, and which of
 them it reads is not known."
   (let ((seen (make-hash-table :test 'equal)))
-    (dolist (entry (docx-reading-entries *docx-reading*))
+    (dolist (entry (office-reading-entries *office-reading*))
       (let* ((name (getf entry :name))
              (other (gethash (string-downcase name) seen)))
         (when other
           (refuse "~a holds two parts named ~s and ~s, one part to Word: nothing made"
                   (tuatara.io:native-file-name path) other name))
         (setf (gethash (string-downcase name) seen) name)))))
+
+(defun docx-import-check-parts (path)
+  "Take the entries of directories out of the parts of the Word document at
+PATH being imported, and refuse it when a part is named to land outside the
+document (../../init.lisp), two are one part to Word
+\(DOCX-IMPORT-REFUSE-CASE-TWINS), or its text is not where a template's is."
+  ;; a directory's own entry, which zip -r makes, holds nothing to write
+  (setf (office-reading-entries *office-reading*)
+        (remove-if (lambda (e)
+                     (let ((name (getf e :name)))
+                       (and (uiop:string-suffix-p name "/") (safe-part-name-p (string-right-trim "/" name)))))
+                   (office-reading-entries *office-reading*)))
+  (let ((unsafe (find-if-not #'safe-part-name-p (office-reading-entries *office-reading*)
+                             :key (lambda (e) (getf e :name)))))
+    (when unsafe
+      (refuse "~a holds a part named ~s, outside the document: nothing made"
+              (tuatara.io:native-file-name path) (getf unsafe :name))))
+  (docx-import-refuse-case-twins path)
+  (unless (string-equal (office-main-part) "word/document.xml")
+    (refuse "~a keeps its text in ~a, not word/document.xml as a template's is: nothing made"
+            (tuatara.io:native-file-name path) (office-main-part))))
+
+(defun docx-import-title ()
+  "The title of the Word document being imported: its title field's, else the one its properties give, or NIL."
+  (or (third (find "title" (template-import-fields *template-import*) :key #'first :test #'string=))
+      (let* ((core (office-reading-part "docProps/core.xml"))
+             (element (and core (first (xml-find-all core "dc:title"))))
+             (title (and element (xml-all-text element))))
+        (and (plusp (length title)) title))))
+
+(defun docx-import-section-headers (section parts)
+  "The headers and footers of SECTION, the page settings of the text of the
+Word document being imported, for the LaTeX half: an alist of :HEADER, :FOOTER,
+:FIRST-HEADER and :FIRST-FOOTER and the XML each has in PARTS. An even page's
+has no place there."
+  (let ((rels (office-part-relations (office-main-part))) (headers '()))
+    (cl-ppcre:do-register-groups (element type id)
+        ("<w:(header|footer)Reference w:type=\"(\\w+)\" r:id=\"([^\"]+)\"" (or section ""))
+      (let* ((target (office-relation-target rels id))
+             (part (and target (cdr (assoc target parts :test #'string-equal)))))
+        (when (and (stringp part) (member type '("default" "first") :test #'string=))
+          (push (cons (intern (format nil "~:[~;FIRST-~]~:@(~a~)" (string= type "first") element) :keyword) part)
+                headers))))
+    (nreverse headers)))
 
 (defun docx-import (path name &key (directory (concatenate 'string (docx-templates-directory) name "/"))
                                 (tex (concatenate 'string (latex-templates-directory) name ".tex"))
@@ -990,49 +1054,25 @@ NOTE-TEMPLATES-DIRECTORY, unless given), as this file's header says, its
 pictures in the directory NAME-media beside NOTE. Returns the note template's
 path, and as a second value what to say of it, a list of sentences. Signals
 an error when it cannot be read; writes over nothing that exists."
-  (let* ((*docx-reading* (docx-reading-of path))
+  (let* ((*office-reading* (docx-reading-of path))
          (*template-import* (make-template-import))
          (*docx-import-page-key* (tuatara.io:random-name))
          (note (or note (concatenate 'string (note-templates-directory) name ".org")))
          (media (template-import-media note name)))
     (docx-reading-setup)
     (template-import-check-free (list directory tex note media))
-    ;; a directory's own entry, which zip -r makes, holds nothing to write
-    (setf (docx-reading-entries *docx-reading*)
-          (remove-if (lambda (e)
-                       (let ((name (getf e :name)))
-                         (and (uiop:string-suffix-p name "/") (safe-part-name-p (string-right-trim "/" name)))))
-                     (docx-reading-entries *docx-reading*)))
-    ;; a part named to land outside the template's directory (../../init.lisp): nothing made at all
-    (let ((unsafe (find-if-not #'safe-part-name-p
-                               (docx-reading-entries *docx-reading*)
-                               :key (lambda (e) (getf e :name)))))
-      (when unsafe
-        (refuse "~a holds a part named ~s, outside the document: nothing made"
-                (tuatara.io:native-file-name path)
-                (getf unsafe :name))))
-    (docx-import-refuse-case-twins path)
-    (unless (string-equal (docx-main-part) "word/document.xml")
-      (refuse "~a keeps its text in ~a, not word/document.xml as a template's is: nothing made"
-              (tuatara.io:native-file-name path) (docx-main-part)))
-    (let ((document (or (docx-reading-text "word/document.xml")
+    (docx-import-check-parts path)
+    (let ((document (or (office-reading-text "word/document.xml")
                         (refuse "~a holds no Word document" (tuatara.io:native-file-name path)))))
       (multiple-value-bind (front text-xml section before after governing) (docx-import-split document)
         (multiple-value-bind (front contents) (docx-import-contents front)
           (let* ((front (docx-import-fields-in front :front t))
-                 (title (or (let ((f (find "title" (template-import-fields *template-import*) :key #'first
-                                           :test #'string=))) (and f (third f)))
-                            (let ((core (docx-reading-part "docProps/core.xml")))
-                              (and core
-                                   (let ((e (first (xml-find-all core "dc:title"))))
-                                     (and e (plusp (length (xml-all-text e))) (xml-all-text e)))))))
-                 (body-paragraph "<w:p><w:r><w:t>{{{body}}}</w:t></w:r></w:p>")
+                 (title (docx-import-title))
                  (final (cl-ppcre:regex-replace-all "<w:type w:val=\"[^\"]*\"/>" (or section "") ""))
-                 (new-document (concatenate 'string before front body-paragraph final after))
+                 (new-document (concatenate 'string before front (docx-place-paragraph "body") final after))
                  (numbered (some (lambda (x) (cl-ppcre:scan "<w:t[^>]*>\\s*\\d+(\\.\\d+)*\\.?\\s+[A-Za-z]" x))
                                  (remove-if-not (lambda (x) (docx-import-heading-level x)) text-xml)))
-                 (entries (mapcar (lambda (e) (getf e :name)) (docx-reading-entries *docx-reading*)))
-                 (headers '())
+                 (entries (mapcar (lambda (e) (getf e :name)) (office-reading-entries *office-reading*)))
                  (marked-xml text-xml)
                  (parts '()))
             ;; later sections, sideways or in columns: page settings in the note
@@ -1043,18 +1083,8 @@ an error when it cannot be read; writes over nothing that exists."
             (docx-import-refuse-active path parts)
             (docx-import-note-fetched entries)
             (push (cons *docx-template-design-file* (docx-import-design text-xml)) parts)
-            ;; the headers and footers of the text's section, for the LaTeX half
-            (let ((rels (docx-part-relations (docx-main-part))))
-              (cl-ppcre:do-register-groups (element type id)
-                ("<w:(header|footer)Reference w:type=\"(\\w+)\" r:id=\"([^\"]+)\"" (or section ""))
-                (let* ((target (docx-relation-target rels id))
-                       (part (and target (cdr (assoc target parts :test #'string-equal)))))
-                  ;; an even page's header has no place in the LaTeX half: only the default and first page's
-                  (when (and (stringp part) (member type '("default" "first") :test #'string=))
-                    (push (cons (intern (format nil "~:[~;FIRST-~]~:@(~a~)" (string= type "first") element) :keyword)
-                                part) headers)))))
             ;; written once all is made: the Word half, the LaTeX half, the pictures and the note
-            (let* ((latex (docx-import-latex name front (nreverse headers) section
+            (let* ((latex (docx-import-latex name front (docx-import-section-headers section parts) section
                                              (template-import-fields *template-import*) contents))
                    (*docx-read-media* (abbreviated-path media))
                    (*docx-read-pictures* '())
@@ -1066,7 +1096,7 @@ an error when it cannot be read; writes over nothing that exists."
                              collect (cons (concatenate 'string directory part) contents))
                        (list (cons tex latex))
                        (loop for (target . file) in *docx-read-pictures*
-                             for octets = (docx-reading-octets-of target)
+                             for octets = (office-reading-octets-of target)
                              when octets
                              collect (cons (tuatara.io:native (tuatara.io:expand-path file)) octets))
                        (list (cons note text)))))

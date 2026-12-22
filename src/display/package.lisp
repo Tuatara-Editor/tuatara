@@ -24,7 +24,7 @@ fonts, rich cells, windows and frames.")
            #:row-shown-end #:row-truncated-p
            #:row-column-of #:buffer-folds #:fold-region #:unfold-region #:unfold-ranges #:unfold-all #:fold-at
            #:fold-hiding #:range-folded-p #:fold-from #:fold-before #:folds-cut #:folds-hiding #:hold-folds
-           #:release-folds #:folds-now #:folds-hide-line-p
+           #:release-folds #:folds-now #:folds-hide-line-p #:filters-hide-line-p
            #:hide-ranges #:hidden-bounds #:hidden-stretch-at #:hidden-touched-p #:buffer-hides-p #:hidden-edit-p
            #:hidden-leading-p
            #:shown-parts #:unhidden-parts #:hidden-lines
@@ -41,7 +41,7 @@ fonts, rich cells, windows and frames.")
            #:make-face-cache #:face-cache-table
            #:face-doc #:face-fg #:face-bg #:face-bold #:face-italic #:face-underline #:face-reverse #:face-dim
            #:face-extend #:face-font #:face-inherit #:face-underline-colour #:face-height #:*basic-colour-names*
-           #:face-base #:face-name #:reset-face #:register-face
+           #:face-base #:face-name #:register-face
            #:theme #:define-theme #:register-theme #:apply-theme #:find-theme #:theme-names #:*themes* #:*current-theme*
            #:theme-name #:theme-doc #:theme-specs #:theme-settings #:theme-palette #:theme-faces-from #:theme-colourless
            #:theme-role-colour #:face-attribute-in-theme #:theme-source #:role-p

@@ -16,10 +16,14 @@ get_cli() {  # download the tree-sitter program from $1 unless it is there, chec
   fi
 }
 # the tree-sitter program of this machine's processor, as its release names it
-case "$(uname -m)" in x86_64) cli_processor=x64 ;; aarch64) cli_processor=arm64 ;; *) cli_processor="$(uname -m)" ;; esac
+case "$(uname -m)" in
+  x86_64) cli_processor=x64 ;;
+  aarch64) cli_processor=arm64 ;;
+  *) cli_processor="$(uname -m)" ;;
+esac
 # first everything is fetched, the grammars before what they require
-while IFS=$'\t' read -r name url commit license subpath; do
-  echo "  $name ($license) at ${commit:0:12}" >&2
+while IFS=$'\t' read -r name url commit licence subpath; do
+  echo "  $name ($licence) at ${commit:0:12}" >&2
   case "$name" in
     tree-sitter-cli) [ "${url##*-linux-}" != "$cli_processor.gz" ] || get_cli "$url" "${commit#sha256:}" ;;
     *) fetch_commit "$sources/$name" "$url" "$commit" || exit 1 ;;
@@ -31,17 +35,12 @@ done < <(grammar_manifest)
 # nothing compiled without one, with one named and its text not carried, nor
 # with one the manifest names otherwise
 rm -rf "$out/licenses"; unlicensed=""; misnamed=""; untexted=""; needless=""
-while IFS=$'\t' read -r name url commit license subpath; do
+while IFS=$'\t' read -r name url commit licence subpath; do
   [ "$name" = tree-sitter-cli ] && continue
-  dir="$sources/$name"; kept="$out/licenses/$name"; found=""
-  for place in "$dir${subpath:+/$subpath}" "$dir"; do
-    found="$(bash "$root/tools/licence-names.sh" --files "$place")"
-    [ -n "$found" ] && break
-  done
+  dir="$sources/$name"; kept="$out/licenses/$name"
+  found="$(bash "$root/tools/licence-names.sh" --copy "$kept" "$dir${subpath:+/$subpath}" "$dir")" || found=""
   text="$root/syntax/licenses/$name.txt"
   if [ -n "$found" ]; then
-    mkdir -p "$kept"
-    while IFS= read -r file; do cp "$file" "$kept/"; done <<< "$found"
     mapfile -t files <<< "$found"
     if [ -f "$text" ]; then
       if [ -n "$(bash "$root/tools/licence-names.sh" --untexted "${files[@]}")" ]; then
@@ -56,7 +55,7 @@ while IFS=$'\t' read -r name url commit license subpath; do
   fi
   if [ -n "$found" ]; then
     mapfile -t files <<< "$found"
-    if ! said=$(bash "$root/tools/licence-names.sh" --agrees "$license" "${files[@]}" 2>&1); then
+    if ! said=$(bash "$root/tools/licence-names.sh" --agrees "$licence" "${files[@]}" 2>&1); then
       echo "  $name: $said" >&2
       misnamed="$misnamed $name"
     fi
@@ -96,7 +95,7 @@ recorded="$root/syntax/grammar-inputs.sha256"
 if [ -n "$record" ]; then
   # --record: the hashes of those named (all when none), written in the order of the manifest
   set -- $record; shift
-  lines="$(while IFS=$'\t' read -r name url commit license subpath; do
+  lines="$(while IFS=$'\t' read -r name url commit licence subpath; do
     [ "$name" = tree-sitter-cli ] && continue
     wanted=1
     if [ $# -gt 0 ]; then wanted=0; for one in "$@"; do [ "$one" = "$name" ] && wanted=1; done; fi
@@ -117,7 +116,7 @@ if [ -n "$record" ]; then
   echo "Recorded in $recorded: ${*:-every grammar}" >&2
   exit 0
 fi
-while IFS=$'\t' read -r name url commit license subpath; do
+while IFS=$'\t' read -r name url commit licence subpath; do
   dir="$sources/$name"
   # a grammar in a directory of its repository (tree-sitter-typescript/tsx)
   src="$dir/${subpath:+$subpath/}src"
@@ -139,11 +138,7 @@ while IFS=$'\t' read -r name url commit license subpath; do
          -ffile-prefix-map="$root/=" -ffile-prefix-map="$dir/=tree-sitter/"
       rm -f "$out/libtuatara-syntax.so" ;;
     *)
-      patch="$root/syntax/patches/$name.patch"
-      made="$commit ${grammar_cflags[*]}"
-      made="$made $(cat "$root/syntax/safe-ctype.h" "$root/syntax/counted-memory.h" | sha256sum | cut -c1-16)"
-      [ -f "$patch" ] && made="$made $(sha256sum < "$patch" | cut -c1-16)"
-      [ -f "$src/scanner.cc" ] && made="$made c++ ${grammar_cxxflags[*]}"
+      made="$(grammar_stamp "$root" "$name" "$commit" "$subpath" "$cli")"
       if [ ! -f "$out/$name.so" ] || [ "$(cat "$out/$name.commit" 2>/dev/null)" != "$made" ]; then
         prepare_grammar "$root" "$name" "$subpath" "$cli" || exit 1
         compile_grammar "$src" "$out/$name.so"

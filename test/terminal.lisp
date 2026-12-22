@@ -340,6 +340,22 @@ INVERSE."
         (is eq :insert (tuatara.defaults::modal-state buffer))
         (true (< (tuatara.buffer:buffer-line-count buffer) 20))))))
 
+(define-test (terminal toggled-to-from-its-history-view)
+  ;; terminal-toggle from another window selects the terminal in its history view and types into it again
+  (let ((after nil))
+    (terminal-session (list "M-x t e r m i n a l RET" (list :until (buffer-holding "$"))
+                            "C-\\" (list :until (buffer-holding "$"))
+                            (list :do (lambda (buffer) (declare (ignore buffer)) (tuatara.defaults::other-window)))
+                            (list :do (lambda (buffer)
+                                        (declare (ignore buffer))
+                                        (tuatara.terminal-emulator::terminal-toggle)))
+                            (list :do (lambda (buffer)
+                                        (setf after (list (tuatara.terminal-emulator::terminal-typing-p buffer)
+                                                          (tuatara.buffer:buffer-local
+                                                           buffer 'tuatara.terminal-emulator::terminal-history-view))))))
+                      :place :bottom :height 30)
+    (is equal '(t nil) after)))
+
 (define-test (terminal history-view-without-modal-editing)
   ;; with modal editing off, the history view all the same: Emacs's keys move there, nothing
   ;; goes to the shell; RET copies what is selected and types into it again
@@ -920,17 +936,40 @@ web address, then ready, and reading what is typed."
                   tuatara.buffer:*buffers*))
   (is = 0 (hash-table-count tuatara.terminal-emulator::*emulators*)))
 
+(defun history-shown (buffer)
+  "A function for TERMINAL-SESSION's :until: true once BUFFER, a terminal, is
+in its history view and shows the history read."
+  (and (not (tuatara.terminal-emulator::terminal-typing-p buffer))
+       (not (tuatara.buffer:buffer-local buffer 'tuatara.terminal-emulator::terminal-was-typing))
+       (null (tuatara.buffer:buffer-local buffer 'tuatara.terminal-emulator::terminal-history))))
+
 (define-test (terminal link-found-in-the-history)
   (multiple-value-bind (f editor)
       (terminal-session (list "M-x t e r m i n a l RET" (list :until (buffer-holding "ready"))
                               "C-g" (list :until (lambda (buffer) (not (tuatara.terminal-emulator::terminal-typing-p buffer))))
+                              (list :until #'history-shown)
                               (list :do (lambda (buffer)
-                                          (let ((emulator (tuatara.buffer:buffer-local buffer :emulator)))
-                                            (is equal "https://example.org/y"
-                                                (tuatara.terminal-emulator::terminal-link-at buffer emulator 8 1
-                                                                                             :history t))))))
+                                          (is equal "https://example.org/y"
+                                              (tuatara.terminal-emulator::terminal-history-link-at
+                                               buffer (+ (tuatara.buffer:buffer-goto-line buffer 1) 8))))))
                         :program '("sh" "-c" "printf 'a line\\nsee at https://example.org/y\\nready\\n'; exec cat"))
     (declare (ignore f editor))))
+
+(define-test (terminal written-link-found-in-the-history-after-a-resize)
+  ;; a link a program wrote (OSC 8), in the history view: found on its line though the screen was laid out again
+  ;; narrower since, its rows wrapped anew
+  (let ((found :none))
+    (terminal-session
+     (list "M-x t e r m i n a l RET" (list :until (buffer-holding "ready"))
+           "C-g" (list :until #'history-shown)
+           (list :do (lambda (buffer)
+                       (tuatara.terminal-emulator::emulator-resize (tuatara.buffer:buffer-local buffer :emulator) 20 4)
+                       (setf found (tuatara.terminal-emulator::terminal-history-link-at
+                                    buffer (1+ (tuatara.buffer:buffer-goto-line buffer 3)))))))
+     :program (list "sh" "-c" (concatenate 'string "for i in 1 2 3 4; do printf '\\033]8;;http://h/%d\\033\\\\link%d"
+                                           "\\033]8;;\\033\\\\ aaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n' $i $i; done; "
+                                           "echo ready; exec cat")))
+    (is equal "http://h/4" found)))
 
 (defun picture-program (file format)
   "A program, for TERMINAL-SESSION, that sends the picture in FILE, in kitty's

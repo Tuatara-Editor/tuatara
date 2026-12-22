@@ -151,7 +151,7 @@ the region's colour where the theme gives one, else with a line under it."
 set aside for \\[copy-selection-or-char], \\[delete-selection-or-char] or \\[yank-over-selection] to take together."
   :fg :white :bg :blue :extend t)
 (define-face :cursor "The cursor in a window of Tuatara's own when no colour is set for it
-(*CURSOR-COLOUR*): its colour, the text's as standard, and the character's under it."
+\(*CURSOR-COLOUR*): its colour, the text's as standard, and the character's under it."
   :reverse t)
 (define-face :cursor-inactive "Point in a window the typing does not go to: a window not
 selected, or the selected one while the minibuffer or a question in the echo

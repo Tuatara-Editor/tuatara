@@ -188,6 +188,8 @@ changes no text."
                            when (and binding (not (keymap-p binding)) (not (eq binding 'tuatara-normal-tab)))
                              return binding)))
         (when command
+          ;; the command run is the mode's: one that looks at what ran before it (org-cycle) finds itself
+          (setf (editor-this-command *editor*) command)
           (funcall (find-command command)))))))
 
 ;;; Mode line, cursor, keys
@@ -460,13 +462,15 @@ mode's own keys."
         (link-mode-layers)
         map)))
 
-(defmethod host-state-keymaps ((host defaults-host) buffer state-keymap)
+(defmethod host-state-keymaps ((host defaults-host) buffer)
   "The keys bound for BUFFER's major mode, or the nearest it is made from, in
-the state whose keys are STATE-KEYMAP: a list of one keymap, or none."
+the modal state BUFFER is in, NORMAL or INSERT or a support buffer's: a list
+of one keymap, or none."
   (when (plusp (hash-table-count *mode-layers*))
-    (let ((kind (cond ((eq state-keymap *tuatara-normal-keymap*) :normal)
-                      ((eq state-keymap *tuatara-insert-keymap*) :insert)
-                      ((eq state-keymap *tuatara-support-keymap*) :support))))
+    (let ((kind (case (buffer-modal-class buffer)
+                  (:excluded nil)
+                  (:support :support)
+                  (t (modal-state buffer)))))
       (when kind
         (loop for name in (mode-precedence (buffer-major-mode buffer))
               for maps = (getf (gethash name *mode-layer-index*) kind)

@@ -276,7 +276,8 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
                                                (rimu-typed (concatenate 'string plain ".gpg")))
                                        (list :until (lambda () (not (decrypting-p))))
                                        (typed "gpg-decrypt-file")
-                                       (format nil "C-a C-k ~a RET y RET" (rimu-typed back))
+                                       ;; the last RET: no passphrase of the key's given, gpg-agent has it
+                                       (format nil "C-a C-k ~a RET y RET RET" (rimu-typed back))
                                        (settle)))
               (is string= "the findings" (alexandria:read-file-into-string back))
               (is = #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat back))))
@@ -828,11 +829,11 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
                                         ""))))
                    (true (find-if (lambda (text) (search "finding the headings failed: a type-error" text)) texts)
                          "~s" texts)
-                   (true (find-if (lambda (text) (search "drawing a header line failed: a type-error" text)) texts)
+                   (true (find-if (lambda (text) (search "was left out: a type-error" text)) texts)
                          "~s" texts)
                    (false (find-if (lambda (text) (search "kiwi words" text)) texts) "~s" texts)
                    ;; no calls under way after either
-                   (dolist (said '("finding the headings failed" "drawing a header line failed"))
+                   (dolist (said '("finding the headings failed" "was left out: a type-error"))
                      (let* ((text (first texts)) (at (search said text))
                             (next (and at (position #\Newline text :start at))))
                        (false (and next
@@ -1369,7 +1370,7 @@ nothing more."
                               (declare (ignore function more))
                               (setf asked prompt)
                               nil))
-        (unwind-protect (tuatara.defaults::block-passphrase cipher)
+        (unwind-protect (tuatara.defaults::gpg-message-passphrase cipher "the block")
           (sb-int:unencapsulate 'tuatara.defaults::gpg-read-passphrase 'asked))
         (is equal "Passphrase for the block: " asked))))
 
@@ -1590,6 +1591,49 @@ what it said) without running gpg."
                                                                    nil)))
               (untouched "signing")))))))
 
+(define-test (encrypted input-not-read-whole-never-passes)
+  ;; a file whose third read fails, as on a failing disk: gpg takes the end of what it was given for the end of
+  ;; the file, so nothing it made is kept and the original is never handed on to be wiped; the same for a
+  ;; signature, for text decrypted, and for the second input of a verification
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (let* ((tuatara-user:*gpg-passphrase-from* :agent)
+               (key (gpg-test-key))
+               (plain (namestring (put-file (merge-pathnames "large.txt" dir)
+                                            (make-string 1000000 :initial-element #\a))))
+               (signed (first tuatara.defaults::*signature-kinds*))
+               (then '()) (allowed 2))
+          (flet ((encrypt ()
+                   (gpg-file-work-done
+                    (tuatara.defaults::encrypt-file-to plain (list :keys (list key)) :passphrase nil
+                                                       :then (lambda (&rest read) (push read then))))))
+            (sb-int:encapsulate 'tuatara.defaults::file-source 'failing
+                                (lambda (function &rest arguments)
+                                  (let ((source (apply function arguments)) (reads 0))
+                                    (lambda (buffer)
+                                      (if (and buffer (> (incf reads) allowed))
+                                          (error 'tuatara.io:file-system-error :operation "read" :path plain
+                                                                               :errno sb-posix:eio)
+                                          (funcall source buffer))))))
+            (unwind-protect
+                 (progn
+                   (encrypt)
+                   (false (probe-file (concatenate 'string plain ".gpg")))
+                   (is equal '() then)
+                   (gpg-file-work-done (tuatara.defaults::sign-file-as plain signed nil))
+                   (false (probe-file (tuatara.defaults::signature-name plain signed)))
+                   ;; gpg ends at once on a signature that is none: the first read fails already
+                   (setf allowed 0)
+                   (fail (tuatara.defaults::gpg-run (list "--verify" :second-input "-")
+                                                    :input (octets-of "words") :second-path plain :asker :agent)
+                         'tuatara.io:file-system-error))
+              (sb-int:unencapsulate 'tuatara.defaults::file-source 'failing))
+            ;; read whole: kept, and the stamp of what was read handed on
+            (encrypt)
+            (is = 1000000 (length (gpg-test-plain (concatenate 'string plain ".gpg"))))
+            (true (tuatara.io:same-state-p (first (first then)) (tuatara.io:path-stamp plain))))))))
+
 (define-test (encrypted decrypted-again-after-a-failure)
   ;; a file that could not be decrypted for a reason other than its passphrase (gpg-agent gave no answer
   ;; in time) is decrypted again on asking, as one waiting for its passphrase is; one being decrypted is not
@@ -1785,3 +1829,142 @@ what it said) without running gpg."
                    (is string= (format nil "the plain text~%") (file-text target)))
           (is string= "mine" (file-text elsewhere))
           (false (probe-file gone))))))
+
+(define-test (encrypted own-key-that-failed-said-so)
+  ;; gpg names a key of yours it could not use as one it has no key for: why it could not is told, not that none
+  ;; of the keys is yours
+  (flet ((words (&rest statuses) (tuatara.defaults::gpg-failure-words statuses "gpg: it did not work")))
+    (true (search "cancelled" (words "NO_SECKEY 42C0A0291C34DD19" "ERROR pkdecrypt_failed 67108963")))
+    (true (search "not right" (words "ERROR pkdecrypt_failed 67108875" "NO_SECKEY 42C0A0291C34DD19")))
+    (true (search "could not be used: gpg: it did not work" (words "NO_SECKEY 42C0" "ERROR pkdecrypt_failed 67108950")))
+    (is string= "none of the keys it is encrypted to is yours" (words "NO_SECKEY 42C0A0291C34DD19"))
+    (is string= "none of the keys it is encrypted to is yours"
+        (words "NO_SECKEY 42C0A0291C34DD19" "ERROR pkdecrypt_failed 67108881"))))
+
+(define-test (encrypted file-for-your-key-asks-its-passphrase)
+  ;; with the minibuffer asking, a file encrypted to a key of yours asks for that key's passphrase
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (let* ((tuatara-user:*gpg-passphrase-from* :minibuffer)
+               (asked '())
+               (files (list (gpg-test-file (merge-pathnames "a.gpg" dir) "kea" :key (gpg-test-key))
+                            (gpg-test-file (merge-pathnames "b.gpg" dir) "tui" :passphrase "tui pass"))))
+          (sb-int:encapsulate 'tuatara.defaults::gpg-read-passphrase 'asked
+                              (lambda (function prompt &rest more)
+                                (declare (ignore function more))
+                                (push prompt asked)
+                                ""))
+          (sb-int:encapsulate 'tuatara.defaults::gpg-file-to 'asked
+                              (lambda (function &rest more) (declare (ignore function more)) nil))
+          (unwind-protect (dolist (file files) (tuatara.defaults::decrypt-file-to file (concatenate 'string file ".out")))
+            (sb-int:unencapsulate 'tuatara.defaults::gpg-read-passphrase 'asked)
+            (sb-int:unencapsulate 'tuatara.defaults::gpg-file-to 'asked))
+          (is equal '("Passphrase of your key for a.gpg (RET: gpg-agent has it): " "Passphrase for b.gpg: ")
+              (reverse asked))))))
+
+(define-test (encrypted terminal-refusal-said-in-the-buffer)
+  ;; with the terminal lent, gpg refused before it ran: the buffer says why, not that it is being decrypted, and
+  ;; what follows a piece of work is called, the work not done
+  (let ((buffer (tuatara.buffer:make-buffer "notes.txt.gpg")) (after '()))
+    (sb-int:encapsulate 'tuatara.defaults::gpg-asker 'terminal (lambda (function) (declare (ignore function)) :terminal))
+    (sb-int:encapsulate 'tuatara.defaults::with-gpg-terminal 'terminal
+                        (lambda (function words work)
+                          (declare (ignore function words work))
+                          (tuatara.runtime:refuse "gpg is not installed")))
+    (unwind-protect
+         (progn
+           (ignore-errors (tuatara.defaults::start-decrypting buffer "/nowhere/notes.txt.gpg"))
+           (true (search "could not be decrypted: gpg is not installed" (tuatara.buffer:buffer-string buffer)))
+           (fail (tuatara.defaults::gpg-in-background "trying" (constantly nil) (constantly nil)
+                                                      :after (lambda (done) (push done after))))
+           (is equal '(nil) after)
+           (with-messages-said (said)
+             (ignore-errors
+              (tuatara.defaults::gpg-files-in-turn
+               '("/a" "/b") (lambda (path after)
+                              (declare (ignore path))
+                              (tuatara.defaults::gpg-in-background "trying" (constantly nil) (constantly nil)
+                                                                   :after after))))
+             (true (search "Not done: a, b" (said)))))
+      (sb-int:unencapsulate 'tuatara.defaults::gpg-asker 'terminal)
+      (sb-int:unencapsulate 'tuatara.defaults::with-gpg-terminal 'terminal)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (encrypted passphrase-wiped-when-the-second-question-is-left)
+  ;; a passphrase typed, then the question after it left with C-g: nothing of it stays
+  (let ((typed (copy-seq "kea pass")) (questions 0)
+        (tuatara-user:*gpg-passphrase-from* :minibuffer)
+        (tuatara.command::*current-buffer* (tuatara.buffer:make-buffer "*passphrase left*")))
+    (flet ((stub (name function) (sb-int:encapsulate name 'left function)))
+      (stub 'tuatara.defaults::gpg-files-argument
+            (lambda (function &rest more) (declare (ignore function more)) (values (list "/nowhere/kea.txt") "kea.txt" nil)))
+      (stub 'tuatara.defaults::choose-encryption
+            (lambda (function what chosen then &rest more)
+              (declare (ignore function what chosen more))
+              (funcall then (list :symmetric t))))
+      (stub 'tuatara.defaults::gpg-free-targets (lambda (function paths target) (declare (ignore function target)) paths))
+      (stub 'tuatara.defaults::wipe-original-question
+            (lambda (function &rest more) (declare (ignore function more)) t))
+      (stub 'tuatara.defaults::gpg-read-passphrase
+            (lambda (function &rest more)
+              (declare (ignore function more))
+              (if (= 1 (incf questions)) typed (error "left")))))
+    (unwind-protect
+         (progn (fail (tuatara.defaults::gpg-encrypt-file))
+                (is = 2 questions)
+                (true (every (lambda (c) (char= c #\Nul)) typed)))
+      (dolist (name '(tuatara.defaults::gpg-files-argument tuatara.defaults::choose-encryption
+                      tuatara.defaults::gpg-free-targets tuatara.defaults::wipe-original-question
+                      tuatara.defaults::gpg-read-passphrase))
+        (sb-int:unencapsulate name 'left))
+      (tuatara.buffer:kill-buffer tuatara.command::*current-buffer*))))
+
+(define-test (encrypted bad-signature-among-several-said)
+  ;; of several files checked, the last words name the one whose signature is bad, and a list tells of each; none
+  ;; is shown when all are good by keys trusted
+  (let ((shown '()) (bad nil))
+    (flet ((stub (name function) (sb-int:encapsulate name 'several function)))
+      (stub 'tuatara.defaults::gpg-files-argument
+            (lambda (function &rest more) (declare (ignore function more)) (values '("/x/a" "/x/b" "/x/c") "3 files" nil)))
+      (stub 'tuatara.defaults::show-help (lambda (function text &rest more) (declare (ignore function more)) (push text shown)))
+      (stub 'tuatara.defaults::run-gpg-work
+            (lambda (function words arguments then &key after &allow-other-keys)
+              (declare (ignore function arguments))
+              (if (and bad (search "b" words :start2 (length "verifying ")))
+                  (funcall then (octets-of "") '("BADSIG 42C0A0291C34DD19 Kea") nil "")
+                  (funcall then (octets-of "") '("GOODSIG 42C0A0291C34DD19 Kea" "TRUST_ULTIMATE 0 pgp") t ""))
+              (funcall after t))))
+    (unwind-protect
+         (progn
+           (with-messages-said (said)
+             (tuatara.defaults::gpg-verify-file)
+             (true (search "3 of 3 files have a good signature" (said)))
+             (is equal '() shown))
+           (setf bad t)
+           (with-messages-said (said)
+             (tuatara.defaults::gpg-verify-file)
+             (true (search "2 of 3 files have a good signature; not good: b" (said)))
+             (is = 1 (length shown))
+             (true (search "b: BAD signature by Kea" (first shown)))))
+      (dolist (name '(tuatara.defaults::gpg-files-argument tuatara.defaults::show-help tuatara.defaults::run-gpg-work))
+        (sb-int:unencapsulate name 'several)))))
+
+(define-test (encrypted output-wiped-when-its-reading-fails)
+  ;; an error part way through a program's output leaves none of what was read in memory
+  (let ((buffer nil) (pieces '()))
+    (sb-int:encapsulate 'tuatara.io::wipe-octet-pieces 'kept (lambda (function into)
+                                                              (push into pieces) (funcall function into)))
+    (unwind-protect
+         (multiple-value-bind (read write) (sb-posix:pipe)
+           (tuatara.io:write-octets write (octets-of "the plain text") :path "test")
+           (sb-posix:close write)
+           (fail (tuatara.io::read-outputs (list read) '(nil) '(nil) :wipe t
+                                                                     :each (lambda (index octets got)
+                                                                             (declare (ignore index got))
+                                                                             (setf buffer octets)
+                                                                             (error "no room for it"))))
+           (sb-posix:close read))
+      (sb-int:unencapsulate 'tuatara.io::wipe-octet-pieces 'kept))
+    (true (and buffer (every #'zerop buffer)))
+    (is = 1 (length pieces))))

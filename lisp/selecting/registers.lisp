@@ -128,7 +128,8 @@ it into the text."
   (let ((name (read-register-name "Number to register: ")))
     (when name
       (let ((number (or (prefix-argument)
-                        (read-whole-number "Number (~d): " 0 :valid (constantly t) :refusal "Not a whole number."))))
+                        (read-whole-number "Number (~d): " 0 :signed t :valid (constantly t)
+                                                                 :refusal "Not a whole number."))))
         (setf (gethash name *registers*) (make-register :number number))
         (message "Register ~a keeps ~d" name number)))))
 

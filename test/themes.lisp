@@ -765,3 +765,49 @@ was put in force. With HELD, a key waits to be handled while another is queued n
              (true (tuatara:face-attribute ground :extend))))
       (tuatara.display:apply-theme theme))
     (fail (tuatara:colour-face :ground "#2468ac"))))
+
+(defmacro with-test-faces-and-themes ((faces themes) &body body)
+  "Run BODY from the faces as defined (WITH-THEME-RESTORED), the FACES and
+THEMES it defines, lists of their names, taken away after."
+  `(unwind-protect (with-theme-restored ,@body)
+     (dolist (name ',faces) (remhash name tuatara.display::*faces*))
+     (dolist (name ',themes) (remhash name tuatara.display:*themes*))))
+
+(define-test (themes face-defined-after-its-settings)
+  ;; a face set in the init file before the package defining it is loaded keeps what was set, and one defined
+  ;; under a theme without colours has none, at once as after the next change of theme
+  (with-test-faces-and-themes ((:test-late :test-later) (test-no-colours))
+    (tuatara.display:set-user-face :test-late :fg "#ff0000" :bold t)
+    (tuatara.display:define-face :test-late "A face defined late." :fg "#00ff00" :italic t)
+    (flet ((look (name) (mapcar (lambda (attribute) (tuatara.display:face-attribute name attribute))
+                                '(:fg :bold :italic))))
+      (is equal '("#ff0000" t t) (look :test-late))
+      (tuatara.display:define-theme test-no-colours "No colours." :colourless)
+      (tuatara.display:apply-theme 'test-no-colours)
+      (tuatara.display:define-face :test-later "Another." :fg "#00ff00" :bold t)
+      (is equal '(nil t nil) (look :test-later))
+      (is equal '("#ff0000" t t) (look :test-late)))))
+
+(define-test (themes face-in-another-theme-as-it-would-be)
+  ;; what a face would be in a theme not in force is what it is once that theme is: an inherit of the theme in
+  ;; force left out, and your own colours kept in a theme without any
+  (with-test-faces-and-themes ((:test-a :test-b :test-c) (test-inherits test-inherits-not test-no-colours))
+    (tuatara.display:define-face :test-a "a" :fg "#111111")
+    (tuatara.display:define-face :test-b "b" :fg "#222222" :height 1.5)
+    (tuatara.display:define-face :test-c "c" :inherit :test-a)
+    (tuatara.display:define-theme test-inherits "One." (:test-c :inherit :test-b))
+    (tuatara.display:define-theme test-inherits-not "Two." (:test-c :inherit nil))
+    (tuatara.display:define-theme test-no-colours "No colours." :colourless)
+    (tuatara.display:set-user-face :test-a :bg "#ff0000")
+    (let ((themes '(test-inherits test-inherits-not test-no-colours)))
+      (flet ((look (function)
+               (loop for face in '(:test-a :test-b :test-c)
+                     collect (loop for attribute in '(:fg :bg) collect (funcall function face attribute)))))
+        (dolist (in-force themes)
+          (dolist (asked themes)
+            (tuatara.display:apply-theme in-force)
+            (let ((said (look (lambda (face attribute)
+                                (tuatara.display:face-attribute-in-theme face attribute asked)))))
+              (tuatara.display:apply-theme asked)
+              (is equal (look #'tuatara.display:face-attribute) said "~a asked while ~a is in force" asked
+                  in-force))))))))

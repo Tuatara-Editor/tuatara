@@ -6,7 +6,8 @@
 ;;;; visited again, in this session or a later one, opens with point there, a
 ;;;; fold around it opened. The places live in one file of the state
 ;;;; directory (state.lisp), so that sessions side by side share them, as the
-;;;; list of recent files is shared.
+;;;; list of recent files is shared. The place a bookmark or a register keeps is
+;;;; file-places.lisp, the places of a list gone through one by one next-place.lisp.
 
 (in-package #:tuatara.defaults)
 
@@ -85,12 +86,19 @@ around it opened."
                (offset (tuatara.text:rope-char-start rope offset)))
           (goto-shown buffer offset))))))
 
+(defun saved-places-renamed (pairs)
+  "Keep where point was in the files renamed by PAIRS, each (FROM . TO), or in a
+directory renamed, under the names they have now."
+  (state-list-follow *saved-places* (moved-path-function pairs)))
+
 (defun install-places ()
-  "Remember where point is in files, and put it back when they are visited
-again: after each visit, as the last thing done (once a mode has folded the
-file); as a buffer is killed and after it is saved; as the editor stops."
+  "Remember where point is in files, those renamed too, and put it back when
+they are visited again: after each visit, as the last thing done (once a mode
+has folded the file); as a buffer is killed and after it is saved; as the editor
+stops."
   (setf tuatara.buffer:*find-file-functions*
         (append (remove 'restore-place tuatara.buffer:*find-file-functions*) (list 'restore-place)))
   (pushnew 'save-place-of tuatara.buffer:*kill-buffer-functions*)
   (pushnew 'save-place-of *after-save-functions*)
+  (pushnew 'saved-places-renamed *files-renamed-functions*)
   (pushnew 'save-places-at-exit *exit-functions*))

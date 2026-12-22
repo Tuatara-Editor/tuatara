@@ -71,9 +71,9 @@ buffer opened safely keeps showing its text as it is. Then run
         (seconds (tuatara.runtime:seconds-since (tuatara.io:save-job-started job)))
         (then (cdr (assoc job *save-continuations*))))
     (setf *save-continuations* (remove job *save-continuations* :key #'car))
-    (when (and then (eq (tuatara.io:save-job-status job) :done) (live-buffer-p buffer))
+    (when (and then (eq (tuatara.runtime:published (tuatara.io:save-job-status job)) :done) (live-buffer-p buffer))
       (defer-action (lambda () (funcall then buffer))))
-    (ecase (tuatara.io:save-job-status job)
+    (ecase (tuatara.runtime:published (tuatara.io:save-job-status job))
       (:done
        (let ((copy (when (and (member job *saves-as*) (live-buffer-p buffer))
                      (let ((name (tuatara.io:native-file-name (tuatara.buffer:buffer-file buffer))))

@@ -11,6 +11,8 @@
 #     hold (asked of GitHub's API, by gh or without a token);
 #   - the Quicklisp release installed against the newest;
 #   - the SBCL build/tuatara was saved with against the newest release;
+#   - the csvdt release tools/toolbox-setup.sh installs against the newest,
+#     which the csvdt package's own pin follows;
 #   - what tools/appimage.sh uses: appimagetool, the AppImage runtime and the
 #     list of libraries left out;
 #   - the GitHub Actions of .github/workflows/, each pinned to a commit with its
@@ -75,7 +77,7 @@ EOF
     echo "Removed $unit.{service,timer}"
     exit 0 ;;
   "") ;;
-  *) echo "Usage: tools/check-updates.sh [--install | --remove]" >&2; exit 1 ;;
+  *) echo "Usage: tools/check-updates.sh [--install | --remove]" >&2; exit 2 ;;
 esac
 
 report="$root/build/bumpcheck.org"
@@ -236,15 +238,20 @@ sbcl_pinned="$("$root/build/tuatara" --version 2>/dev/null | sed -n 's/.* on SBC
 sbcl_newest="$(https_git ls-remote --tags https://github.com/sbcl/sbcl 2>/dev/null |
   sed -n 's|^[0-9a-f]*\trefs/tags/sbcl-\([0-9.]*\)$|\1|p' | sort -V | tail -1 || true)"
 
-sbcl_ci_pinned="$(sed -n 's|^sbcl_url=.*/sbcl/\([0-9.]*\)/.*|\1|p' "$root/tools/ci-setup.sh")"
+sbcl_ci_pinned="$(sed -n 's/^sbcl_version=//p' "$root/tools/ci-setup.sh")"
+
+csvdt_pinned="$(sed -n 's/^csvdt_version=//p' "$root/tools/toolbox-setup.sh")"
+csvdt_newest="$(https_git ls-remote --tags https://github.com/Tuatara-Editor/tuatara-csvdt 2>/dev/null |
+  newest_tag || true)"
 
 # what tools/appimage.sh builds the AppImage with: appimagetool's release, the
-# runtime's, the commit of the list of libraries left out, and the Ubuntu image, by its digest
+# runtime's (tools/appimage-runtime.sh), the commit of the list of libraries
+# left out, and the Ubuntu image, by its digest
 appimage_field() { sed -n "s|^$1=||p" "$root/tools/appimage.sh"; }
 appimagetool_pinned="$(appimage_field appimagetool_url | sed -n 's|.*/releases/download/\([^/]*\)/.*|\1|p')"
 appimagetool_newest="$(https_git ls-remote --tags https://github.com/AppImage/appimagetool \
   2>/dev/null | newest_tag || true)"
-runtime_pinned="$(appimage_field runtime_url | sed -n 's|.*/releases/download/\([^/]*\)/.*|\1|p')"
+runtime_pinned="$(sed -n 's/^runtime_release=//p' "$root/tools/appimage-runtime.sh")"
 runtime_newest="$(https_git ls-remote --tags https://github.com/AppImage/type2-runtime \
   2>/dev/null | newest_date_tag || true)"
 excludelist_commit="$(appimage_field excludelist_commit)"
@@ -304,6 +311,7 @@ grep -rhoE 'uses: +[^ ]+@[0-9a-f]{40} +# .*' "$root/.github/workflows" | sed 's/
   version_line quicklisp "$ql_pinned" "$ql_newest"
   version_line sbcl "$sbcl_pinned" "$sbcl_newest"
   version_line "sbcl (CI)" "$sbcl_ci_pinned" "$sbcl_newest"
+  version_line "csvdt (toolbox)" "$csvdt_pinned" "$csvdt_newest"
   version_line appimagetool "$appimagetool_pinned" "$appimagetool_newest"
   version_line "AppImage runtime" "$runtime_pinned" "$runtime_newest"
   cat "$work/excludelist"

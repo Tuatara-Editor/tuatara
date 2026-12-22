@@ -9,6 +9,11 @@
 
 (in-package #:tuatara.git)
 
+(defun git-hunk-p (hunk)
+  "True when HUNK, one of the lists of lines GIT-PARSE-DIFF gives, is a hunk,
+not the header between the two parts of a file that changed its type."
+  (uiop:string-prefix-p "@@" (first hunk)))
+
 (defun git-hunk-range (hunk)
   "Where HUNK starts in the text before it and how many lines it has there,
 then the same in the text after it, as four values, read from its @@ line."
@@ -106,11 +111,38 @@ a change of its own. NIL when none of LINES is a change."
         (when (plusp changes)
           (multiple-value-bind (old-start old-count new-start) (git-hunk-range hunk)
             (declare (ignore old-count))
-            (cons (format nil "@@ -~d,~d +~d,~d @@" old-start old new-start new) (nreverse body)))))))
+            ;; a side that had no lines began at 0: one with lines begins at 1
+            (flet ((start (start count) (if (plusp count) (max 1 start) start)))
+              (cons (format nil "@@ -~d,~d +~d,~d @@" (start old-start old) old (start new-start new) new)
+                    (nreverse body))))))))
+
+(defun git-patch-header (header hunks)
+  "HEADER of a file's patch as it is for HUNKS alone. That of a new file or a
+deleted one, when HUNKS leave lines on the side the file is not there (some of
+its lines alone taken), is the header of a change of a file there on both
+sides, which is all git takes such hunks for."
+  (flet ((lines-left-p (count)
+           (some (lambda (hunk) (plusp (nth-value count (git-hunk-range hunk)))) hunks)))
+    (let* ((lines (uiop:split-string header :separator '(#\Newline)))
+           (from (find-if (lambda (line) (uiop:string-prefix-p "--- " line)) lines))
+           (to (find-if (lambda (line) (uiop:string-prefix-p "+++ " line)) lines)))
+      (cond ((or (null from) (null to)) header)
+            ((and (string= from "--- /dev/null") (lines-left-p 1))
+             (format nil "~a~%--- ~a~%~a~%" (first lines) (git-other-side-name (subseq to 4) #\a) to))
+            ((and (string= to "+++ /dev/null") (lines-left-p 3))
+             (format nil "~a~%~a~%+++ ~a~%" (first lines) from (git-other-side-name (subseq from 4) #\b)))
+            (t header)))))
+
+(defun git-other-side-name (name side)
+  "NAME, a file's on one side of a patch (a/x.txt, or quoted \"a/x.txt\"), as it is on SIDE, #\\a or #\\b."
+  (let ((name (copy-seq name)))
+    (setf (char name (if (char= (char name 0) #\") 1 0)) side)
+    name))
 
 (defun git-patch (header hunks)
-  "A patch of one file: HEADER, as GIT-PARSE-DIFF gives it, and HUNKS."
-  (format nil "~a~{~{~a~%~}~}" header hunks))
+  "A patch of one file: HEADER, as GIT-PARSE-DIFF gives it, and HUNKS, some of
+its hunks or of their lines (GIT-PATCH-HEADER)."
+  (format nil "~a~{~{~a~%~}~}" (git-patch-header header hunks) hunks))
 
 (defun git-apply-arguments (how)
   "The arguments of git apply applying a patch on its standard input HOW: to

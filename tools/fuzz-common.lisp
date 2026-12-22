@@ -7,7 +7,8 @@
 (defpackage #:tuatara.fuzz
   (:use #:cl)
   (:export #:*root* #:*kind* #:*kept-type* #:*rounds* #:*seed* #:*deadline* #:*heap-cap* #:*random*
-           #:environment-integer #:failed #:check-reaches #:pick #:random-octets #:spoil-octets #:run-rounds)
+           #:environment-integer #:failed #:fuzz-failure #:checked #:check-reaches #:pick #:random-octets
+           #:spoil-octets #:run-rounds)
   (:documentation "What the fuzzers of tools/ have in common."))
 
 (in-package #:tuatara.fuzz)
@@ -30,9 +31,13 @@
 (tuatara.fence:fence-person-data (sb-ext:posix-getenv "FUZZ_HOME"))
 
 (defun environment-integer (name default)
-  "The whole number the environment variable NAME holds, or DEFAULT."
+  "The whole number the environment variable NAME holds, or DEFAULT when it is not set; an error when it holds
+anything but a whole number."
   (let ((text (sb-ext:posix-getenv name)))
-    (or (and text (parse-integer text :junk-allowed t)) default)))
+    (if (and text (plusp (length text)))
+        (or (ignore-errors (parse-integer text))
+            (error "~a holds ~s, which is no whole number" name text))
+        default)))
 
 (defparameter *rounds* (environment-integer "FUZZ_ROUNDS" 1000)
   "How many spoilt inputs are read.")
@@ -90,8 +95,8 @@ written, which would otherwise fail only in the round that reaches it."
   "A copy of OCTETS spoilt from one to MOST times, each time in one way chosen
 at random: an octet changed, cut short, a few random octets put in, a length
 or count of four octets made all ones or zero, a piece repeated, or one of
-OWN, the fuzzer's own ways: functions each given the octets so far and
-returning them spoilt. Empty octets are left as they are."
+OWN, the fuzzer's own ways, each a function given the octets so far that
+returns them spoilt. Empty octets are left as they are."
   (let ((out (copy-seq octets))
         (ways (+ 5 (length own))))
     (dotimes (k (1+ (pick most)) out)
@@ -113,16 +118,42 @@ returning them spoilt. Empty octets are left as they are."
                        (concatenate 'tuatara.text:octets (subseq out 0 end) (subseq out at))))
                   (t (funcall (nth (- way 5) own) out)))))))))
 
+(define-condition fuzz-failure (error)
+  ((words :initarg :words :reader fuzz-failure-words))
+  (:report (lambda (condition stream) (write-string (fuzz-failure-words condition) stream)))
+  (:documentation "What is read failed the fuzzer: an error, a hang, running out of stack or heap, or too much
+memory left in use."))
+
+(defun checked (label function &optional (deadline *deadline*))
+  "Call FUNCTION, a reader called LABEL, and return what it returns; a
+FUZZ-FAILURE that names LABEL when it signals an error, runs out of stack or
+heap, runs past DEADLINE seconds (none when NIL), or leaves more than
+*HEAP-CAP* octets in use once collected. A FUZZ-FAILURE from a reader it
+calls is passed on as it is."
+  (handler-case
+      (multiple-value-prog1
+          (if deadline (sb-ext:with-timeout deadline (funcall function)) (funcall function))
+        (when (> (sb-kernel:dynamic-usage) *heap-cap*)
+          (sb-ext:gc :full t)
+          (when (> (sb-kernel:dynamic-usage) *heap-cap*)
+            (error 'fuzz-failure :words (format nil "~a left ~:d octets in use" label (sb-kernel:dynamic-usage))))))
+    (fuzz-failure (failure) (error failure))
+    (sb-ext:timeout () (error 'fuzz-failure :words (format nil "~a ran past ~d seconds" label deadline)))
+    (storage-condition () (error 'fuzz-failure :words (format nil "~a ran out of stack or heap" label)))
+    (serious-condition (condition)
+      (error 'fuzz-failure
+             :words (format nil "~a: ~a" label (cl-ppcre:regex-replace-all "\\s+" (princ-to-string condition) " "))))))
+
 (defun run-rounds (make read &key (what "inputs") (deadline *deadline*) before every summary)
   "Read *ROUNDS* spoilt inputs and end the run. Each round, BEFORE (when given)
 is called with its number, then MAKE, which returns the input's octets and,
 as a second value, how they are read (a word said with a failure, or NIL),
 then READ with the octets, that word and the round's number. A round whose
-READ signals an error or runs out of stack or heap, or runs past DEADLINE seconds (none when NIL; or a
-function of the round's number giving them, for rounds that need more time
-than the rest), fails the run (FAILED), the octets kept. Every 10,000 rounds
-the heap is collected: more than *HEAP-CAP* octets left in use fail the run;
-then EVERY (when given) is called with the round's number, and the count of
+READ fails as CHECKED says, labelled with that word, with DEADLINE seconds
+(none when NIL; or a function of the round's number giving them, for rounds
+that need more time than the rest), fails the run (FAILED), the octets kept.
+Every 10,000 rounds the heap is collected: more than *HEAP-CAP* octets left in
+use fail the run; then EVERY (when given) is called with the round's number, and the count of
 rounds done is said. At the end one line says how many spoilt WHAT were read,
 with which seed, in what time, the slowest round's, and the words SUMMARY (a
 function) gives, and the run ends with exit 0."
@@ -133,18 +164,13 @@ function) gives, and the run ends with exit 0."
       (multiple-value-bind (octets how) (funcall make round)
         (let ((began (get-internal-real-time))
               (deadline (if (functionp deadline) (funcall deadline round) deadline)))
-          (flet ((fail (control &rest arguments)
-                   (failed round octets "~@[~(~a~): ~]~?" how control arguments))
-                 (taken ()
+          (flet ((taken ()
                    (/ (- (get-internal-real-time) began) internal-time-units-per-second)))
-            (handler-case (if deadline
-                              (sb-ext:with-timeout deadline (funcall read octets how round))
-                              (funcall read octets how round))
-              (sb-ext:timeout () (fail "no end in ~d s" deadline))
-              ;; stack or heap run out (a reader recursing without end) as well as an error
-              (serious-condition (condition) (fail "~a" condition)))
-            (when (and deadline (> (taken) deadline))
-              (fail "~,1f s" (taken)))
+            (let ((label (if how (string-downcase (princ-to-string how)) "read")))
+              (handler-case (checked label (lambda () (funcall read octets how round)) deadline)
+                (fuzz-failure (failure) (failed round octets "~a" failure)))
+              (when (and deadline (> (taken) deadline))
+                (failed round octets "~a took ~,1f s" label (taken))))
             (setf slowest (max slowest (taken))))))
       (when (zerop (mod (1+ round) 10000))
         (sb-ext:gc :full t)

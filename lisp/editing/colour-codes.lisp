@@ -49,13 +49,17 @@ neither."
          (readable (if (>= on-text on-paper) text paper)))
     (and readable (colour-face :fg readable))))
 
+(defun colour-code-string (colour)
+  "COLOUR, a number #RRGGBB reads as, written so: \"#ff8800\"."
+  (format nil "#~(~6,'0x~)" colour))
+
 (defun rechoose-colour-code-text ()
   "Choose again the text of each colour code shown (*COLOUR-CODE-FACES*) from
 the theme now in force, and forget the codes each window was found to show
 \(*COLOUR-CODES-SHOWN*), so that they are painted with it. The colours kept
 stay counted against *COLOUR-CODES-MOST*. Complexity: O(colours kept)."
   (maphash (lambda (colour faces)
-             (setf (cdr faces) (colour-code-text-face (format nil "#~(~6,'0x~)" colour))))
+             (setf (cdr faces) (colour-code-text-face (colour-code-string colour))))
            *colour-code-faces*)
   (clrhash *colour-codes-shown*))
 
@@ -69,7 +73,7 @@ Complexity: O(1), and no garbage once made for COLOUR."
     (when (and (null faces) (>= (hash-table-count *colour-code-faces*) *colour-codes-most*))
       (return-from colour-code-faces nil))
     (unless faces
-      (let ((code (format nil "#~(~6,'0x~)" colour)))
+      (let ((code (colour-code-string colour)))
         (setf faces (cons (colour-face :bg code) (colour-code-text-face code))
               (gethash colour *colour-code-faces*) faces)))
     (values (car faces) (cdr faces))))

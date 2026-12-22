@@ -12,7 +12,7 @@
 
 (defvar *text-spans* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "The coloured parts of texts UNMARK-KEYS made, by text: each a list of
-(START END FACE) in characters.")
+\(START END FACE) in characters.")
 
 (defun text-spans (text)
   "The coloured parts UNMARK-KEYS found in TEXT, each (START END FACE) in
@@ -126,7 +126,7 @@ description (C-x C-f), the first by KEY-DESCRIPTION<; NIL when none has."
   (dolist (map keymaps nil)
     (let ((keys (where-is command (list map))))
       (when keys
-        (return (first (sort (copy-list keys) #'key-description<)))))))
+        (return (first (sort keys #'key-description<)))))))
 
 (defun keymap-summary (keymap)
   "KEYMAP's keys, each on a line with the command it runs, keys marked."

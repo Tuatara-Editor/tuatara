@@ -34,6 +34,13 @@ answers of what is loaded after it."))
   "What is loaded on the core, which the core asks what only that knows
 \(HOST): the command loop's once it is loaded, the defaults' once they are.")
 
+(defgeneric host-waits-briefly-p (host)
+  (:documentation "True on a thread that never waits long for a lock held by
+another, the editor's own: a wait of a tenth of a second at most, then a
+refusal that says so. Without a command loop, none.")
+  (:method ((host host))
+    nil))
+
 (defgeneric host-wake (host)
   (:documentation "Have the editor running look again at what work on other threads has for it
 \(a parse finished, a report made, words checked), called on such a thread;

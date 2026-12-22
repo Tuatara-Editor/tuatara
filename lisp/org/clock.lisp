@@ -381,23 +381,19 @@ saved when that is its buffer's only change, as \\[org-clock-out] does."
                (message "Clock cancelled: ~a" (org-clock-task clock)))))))))
 
 (define-command org-clock-goto (:cursors :once)
-  "Go to the task the clock runs on (\\`C-c C-x J', in the agenda \\`C-c J',
+  "Go to the task the clock runs on, its headline or the list item with a
+checkbox it was started on (\\`C-c C-x J', in the agenda \\`C-c J',
 from any buffer \\`C-x a j'): its file opened again when its buffer was
 killed; with none running, one left open in the agenda files, as after a
 restart, runs again (ORG-CLOCK-RUNNING)."
   (let* ((clock (org-clock-running))
-         (start (and clock (org-clock-live-buffer clock) (org-clock-line-start clock))))
-    (if (null start)
+         (line (and clock (org-clock-live-buffer clock) (org-clock-line-start clock))))
+    (if (null line)
         (unless (and clock (null *org-clock*)) (message "No clock is running"))
         (let ((buffer (org-clock-buffer clock)))
           (show-buffer buffer)
-          ;; the task's headline: the nearest headline above, the clock's line shown
-          (goto-shown buffer (loop with rope = (tuatara.buffer:buffer-text buffer)
-                                   for line = (tuatara.buffer:buffer-line-start buffer start)
-                                     then (tuatara.buffer:buffer-line-start buffer (1- line))
-                                   when (or (zerop line) (org-stars rope line))
-                                     return line)
-                      :open start)))))
+          ;; the task's first line, the clock's own shown with it
+          (goto-shown buffer (or (nth-value 1 (org-clock-task-start clock)) line) :open line)))))
 
 (defun org-update-clock-line (parse position)
   "When the line of the character POSITION of PARSE (an ORG-PARSE) is a

@@ -85,8 +85,9 @@ TEXT is (READ-SNIPPET), OWN true for one of Tuatara's."
     s))
 
 (defvar *snippets-read-by-directory* (make-hash-table :test 'equal)
-  "Your snippets as read from each directory of them: its native name to a
-list (LOOKED FILES SNIPPETS), when its entries were last looked at (internal
+  "Your snippets as read from each directory of them: (DIRECTORY . MODE-NAME),
+one of SNIPPET-DIRECTORIES and the name of its directory for a mode, to a list
+\(LOOKED FILES SNIPPETS), when its entries were last looked at (internal
 real time), the names and stamps of its files then, and the snippets read
 from them.")
 
@@ -101,20 +102,20 @@ native name, each (NAME . STAMP)."
   "Your snippets for the mode called MODE-NAME, as SNIPPETs: those of its
 directory in each of *SNIPPET-DIRECTORIES*, read again only from a directory
 whose files have changed, come or gone since (DIRECTORY-FILES). A directory's
-entries are looked at no more than once a second."
+entries are looked at, and its name worked out, no more than once a second."
   (loop with now = (get-internal-real-time)
         for directory in (snippet-directories)
-        for place = (tuatara.io:native (own-subdirectory directory mode-name))
-        for kept = (gethash place *snippets-read-by-directory*)
+        for key = (cons directory mode-name)
+        for kept = (gethash key *snippets-read-by-directory*)
         append (cond ((and kept (< (- now (first kept)) internal-time-units-per-second))
                       (third kept))
                      (t
-                      (let ((files (snippet-files-stamps place)))
+                      (let ((files (snippet-files-stamps (tuatara.io:native (own-subdirectory directory mode-name)))))
                         (if (and kept (equalp (second kept) files))
                             (progn (setf (first kept) now) (third kept))
                             (let ((snippets (loop for (file . text) in (directory-files (list directory) mode-name)
                                                   when text collect (read-snippet-of mode-name file text nil))))
-                              (setf (gethash place *snippets-read-by-directory*) (list now files snippets))
+                              (setf (gethash key *snippets-read-by-directory*) (list now files snippets))
                               snippets)))))))
 
 (defvar *built-in-snippets-read* nil

@@ -51,7 +51,9 @@ package is called and where it comes from:
 
 =load-package= is the whole interface. The name comes first, in quotes, and
 the rest are keywords, each followed by its value. Only the keywords you need
-are written. Tuatara reads the init file when it starts, fetches the package
+are written, each once; one given twice, or with no value after it, is refused.
+(=:commands=, =:modes=, =:init= and =:config= take several values, and may be
+repeated.) Tuatara reads the init file when it starts, fetches the package
 the first time, and asks you about it (see "The first load" below).
 
 If you use a source for several packages, give it a short name once with
@@ -63,7 +65,9 @@ If you use a source for several packages, give it a short name once with
 #+end_src
 
 An address that begins with =https://= or =ssh=, or a directory on your disk
-(=~/= means your home directory), is accepted. An address that begins with
+(=~/= means your home directory), is accepted. An address may name an account
+for SSH, as =ssh://git@example.org/kit.git= does, but never a password. An
+address that begins with
 =http://= or =git://= is refused, because anyone on the way could read it and
 change what is sent. Section "Sources that are not encrypted" says how to
 allow one on a network you trust.
@@ -89,7 +93,8 @@ allow one on a network you trust.
 | =:disabled FORM=      | Leaves the line out, as if it were not there, when =FORM= |
 |                       | gives true (=t= always).                                  |
 | =:if FORM=            | Leaves the line out when =FORM= gives =nil=. It is how    |
-|                       | one init file serves two machines.                        |
+|                       | one init file serves two machines. With =:disabled= too,  |
+|                       | either one is enough.                                     |
 | =:defer t=            | Loads the package once Tuatara has started, not while     |
 |                       | the init file is read.                                    |
 | =:after "other"=      | Loads it only after the package or group =other= has.     |
@@ -373,6 +378,36 @@ A version signed with a GPG key your keyring lacks is refused, and Tuatara
 remembers the key's fingerprint. Import the key with ~M-x gpg-keys-import~ and
 run ~M-x package-update~. Versions signed by that key, or by the key it
 belongs to, are then taken.
+
+*** The key that signs the Tuatara-Editor packages
+
+The packages of the Tuatara-Editor organisation are signed with one GPG key,
+published with the author's GitHub account at
+=https://github.com/YardQuit.gpg=. Fetch it, look at it, and import it into
+your keyring on the machine Tuatara runs on. The first line below downloads
+the key and saves it as =yardquit.asc= in your home directory, so its path is
+=~/yardquit.asc=; the other two read that file:
+
+#+begin_src sh
+curl -fsS https://github.com/YardQuit.gpg -o ~/yardquit.asc
+gpg --show-keys ~/yardquit.asc
+gpg --import ~/yardquit.asc
+#+end_src
+
+Before the import, the fingerprint =gpg --show-keys= prints must be
+
+#+begin_example
+9938 B239 826B 8623 8AF8 FCD8 174D 492D DF3F 6B9D
+#+end_example
+
+If it is not, stop: the file is not the author's key. Then run
+~M-x package-update~ in Tuatara, and the packages it refused for want of the
+key are taken.
+
+You can import the key from inside Tuatara instead of with the last line:
+run ~M-x gpg-keys-import~ and type the path of the file the first line saved,
+=~/yardquit.asc=, or choose it among the files of your home directory. It does
+the same as =gpg --import=. Look at the fingerprint first all the same.
 
 A version whose signature has expired, or that was made by a key that has
 expired, is refused too, and the refusal says which. A key's owner sets when
@@ -873,7 +908,10 @@ reads from that octet, not from where the descriptor happens to be. Files read w
 given a list of names, files here or on other machines, it gives their names
 here in step with it. A program run on those copies with =run-on-copies= is given
 each as (copy . name), and what it says then names the file where it is.
-=rimu-show-paths= lists such files by their own names.
+=rimu-show-paths= lists such files by their own names. A column of its own
+beside rimu's names is made with =rimu-set-column=, whose function takes three
+arguments, the directory, its entries and the list's buffer; one that cannot
+take three is refused when the column is set.
 
 A sum over several parts of a file, as a PDF's signature covers two, is
 =octets-sha256= or =octets-md5= with =:ranges=, a list of (start . end), so

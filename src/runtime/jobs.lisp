@@ -190,8 +190,9 @@ the per cent, Sorting 42%, or what it does alone when it cannot tell.")
   (:method ((job job)) (job-doing job)))
 
 (defgeneric job-verb (job)
-  (:documentation "What JOB does as a verb, for when it fails: Could not VERB: why.")
-  (:method ((job job)) (string-downcase (job-doing job))))
+  (:documentation "What JOB does as a verb, for when it fails: Could not VERB: why. By
+standard, finish and what it is doing (finish comparing with git).")
+  (:method ((job job)) (format nil "finish ~a" (string-downcase (job-doing job) :end 1))))
 
 (defgeneric job-left-words (job)
   (:documentation "What stopping JOB leaves, for when it has stopped, as Stopped: WORDS.")
@@ -306,7 +307,7 @@ result where it goes, say how it went. Called once, after JOB has left
   "How JOB ended, when it did not end done, in the words every kind says it
 with. For a stop it is Stopped: what that left. For a failure it is Could not
 do it: why. NIL while JOB runs and once it ended done."
-  (case (job-status job)
+  (case (published (job-status job))
     (:stopped (format nil "Stopped: ~a" (job-left-words job)))
     (:failed (format nil "Could not ~a: ~a" (job-verb job) (or (job-error job) "it ended unexpectedly")))))
 
@@ -471,15 +472,16 @@ once."
 (defun start-job-thread (job work &key (name "tuatara job") details)
   "Start JOB: keep it in *JOBS* and run WORK, a function of JOB, on a guarded
 thread called NAME, *JOB* bound to JOB there, its errors reported in the debug
-log; DETAILS, a string or NIL, are reported with its start. WORK sets JOB's
-status as it ends, :DONE or :STOPPED, with what it made; a return leaving it
-:RUNNING ends it :DONE, or :STOPPED when it was asked to stop. Whatever else
-happens, the job never stays :RUNNING: a condition signalled in WORK, a lack
-of memory or stack too, or no thread to be had for it, ends it :FAILED with
-the condition's words, JOB-STOPPED or anything once it was asked to stop ends
-it :STOPPED; and the editor is woken as it ends. WORK is the job's stoppable
-work (STOPPABLE-WORK): JOB-STOP ends it even inside a call that never looks,
-and background work (CALL-AS-LONG-WORK). Returns JOB."
+log; DETAILS, a string or NIL, are reported with its start. WORK keeps what it
+made in JOB and returns; or it sets JOB's status itself after that, :DONE or
+:STOPPED, always by PUBLISH, so that who sees it ended sees what it made. A
+return leaving it :RUNNING ends it :DONE, or :STOPPED when it was asked to
+stop. Whatever else happens, the job never stays :RUNNING: a condition
+signalled in WORK, a lack of memory or stack too, or no thread to be had for
+it, ends it :FAILED with the condition's words, JOB-STOPPED or anything once it
+was asked to stop ends it :STOPPED; and the editor is woken as it ends. WORK is
+the job's stoppable work (STOPPABLE-WORK): JOB-STOP ends it even inside a call
+that never looks, and background work (CALL-AS-LONG-WORK). Returns JOB."
   (host-job-started *host* job)
   (remember-job job)
   (report-job job "started" details)
@@ -518,8 +520,8 @@ and background work (CALL-AS-LONG-WORK). Returns JOB."
       ;; no thread to be had (too many, no memory): the job ends at once, failed
       (serious-condition (condition)
         (setf (job-error job) (let ((*secret-at-hand* (job-secret-p job)))
-                                (failure-words condition :said t))
-              (job-status job) :failed)
+                                (failure-words condition :said t)))
+        (publish (job-status job) :failed)
         (job-wake-editor job))))
   job)
 
@@ -548,7 +550,7 @@ still. Called on the editor's thread."
 
 (defvar *forgotten-jobs* '()
   "Jobs whose work has not yet returned, forgotten (FORGET-JOB) or taken in
-(TAKE-IN-JOBS) meanwhile: the functions waiting for each to end
+\(TAKE-IN-JOBS) meanwhile: the functions waiting for each to end
 \(WHEN-JOB-TAKEN-IN) are called once its work has returned, when the jobs are
 next taken in.")
 

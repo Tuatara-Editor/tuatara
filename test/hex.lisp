@@ -226,7 +226,13 @@
     (multiple-value-bind (p f) (found "M-x h e x - m o d e RET M-x h e x - s e a r c h - f o r w a r d RET 0 0 RET")
       (is = 0 p)
       (true (tuatara.frontend.fake:fake-frame-showing f "Not found")))
-    (true (nth-value 1 (found "M-x h e x - m o d e RET M-x h e x - s e a r c h - f o r w a r d RET 6 RET")))))
+    (true (nth-value 1 (found "M-x h e x - m o d e RET M-x h e x - s e a r c h - f o r w a r d RET 6 RET"))))
+  ;; a narrowed buffer is not shown in hex by a search any more than by hex-mode
+  (multiple-value-bind (f editor)
+      (run-keys "C-SPC C-f C-f M-x n a r r o w - t o - r e g i o n RET M-x h e x - s e a r c h - f o r w a r d RET"
+                :text *hex-sample* :width 120)
+    (true (tuatara.frontend.fake:fake-frame-showing f "is narrowed, and the hex view shows every octet"))
+    (false (tuatara.display:hex-view-p (session-buffer editor)))))
 
 (defparameter *abc-sum* "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
   "The SHA-256 sum of abc (FIPS 180-2's first example).")

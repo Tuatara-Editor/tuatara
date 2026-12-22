@@ -23,7 +23,7 @@ choice is kept under. LOOKUP is its function of a buffer. GLOBAL and MODES are
 the names of its global setting and of its modes list. VALUES are the values
 it takes when on, each (VALUE WORD), WORD words or a function of the buffer,
 or NIL for every buffer, that returns them. WORD is what the mode line shows
-while it is on, or NIL for none. NEVER, NIL or a list (FUNCTION WHERE) as
+while it is on, or NIL for none. NEVER, NIL or a list (FUNCTION WORDS) as
 define-display-toggle's UNLESS, says where it cannot work. SWITCHED, NIL or a
 function, is called with the buffer once it is switched there, or with NIL
 once it is switched for every buffer."
@@ -37,7 +37,7 @@ once it is switched for every buffer."
           :documentation "The values TOGGLE takes when on, each (VALUE WORD), or WORDS or a function of the buffer, or
 NIL for every buffer, that returns them.")
   (word nil :documentation "What the mode line shows while TOGGLE is on, NIL for nothing.")
-  (never nil :documentation "Where TOGGLE cannot work: NIL, or a list (FUNCTION WHERE).")
+  (never nil :documentation "Where TOGGLE cannot work: NIL, or a list (FUNCTION WORDS).")
   (switched nil :documentation "NIL, or the function called with the buffer TOGGLE is switched in, NIL for
 every buffer."))
 
@@ -48,7 +48,7 @@ DISPLAY-TOGGLEs, the last made first.")
 (defun find-display-toggle (name)
   "The display toggle called NAME (a DISPLAY-TOGGLE); an error when there is none."
   (or (find name *display-toggles* :key #'display-toggle-name)
-      (refuse "No display toggle called ~(~a~)." name)))
+      (refuse "No display toggle called ~(~a~)" name)))
 
 (defun switched-by-count (on)
   "Whether a command that switches something on or off leaves it on, ON
@@ -74,7 +74,7 @@ wrap off in every buffer. Every frame shows the change."
          (never (display-toggle-never toggle)))
     (let ((where (and never value (not everywhere) (funcall (first never) (current-buffer)))))
       (when where
-        (refuse "~a does not work ~a." (display-toggle-label toggle) (if (stringp where) where (second never)))))
+        (refuse "~a does not work ~a" (display-toggle-label toggle) (if (stringp where) where (second never)))))
     (if everywhere
         (set-setting (display-toggle-global toggle) value)
         (choose-display (current-buffer) name value))
@@ -157,24 +157,24 @@ mode or the nearest mode that mode is made from (MODE-SETTING); else
 DEFAULT-MODES, a list of (MODE . VALUE) of the same kind, for modes the list
 leaves out; else GLOBAL, the setting for every buffer, DEFAULT unless the init
 file sets it (its docstring GLOBAL-DOC, or one made from WHAT). Never where
-UNLESS, a list (FUNCTION WHERE), says so of the buffer, WHERE saying where in
-words unless FUNCTION returns words of its own; at VALUE (its first value unless given), where WHERE, a list (FUNCTION
-WHERE VALUE), says so of a buffer that made no choice of its own, whatever its
-major mode and GLOBAL say. COMMAND, documented by DOC, switches it for the
-current buffer, and global-COMMAND for every buffer (SWITCH-DISPLAY); each says
-LABEL and what it did. WHAT says in a few words what it does, as \"wrap long
-lines at a word's edge\", and EXAMPLE gives an example of the list of modes, for
-the documentation. VALUES, each (VALUE WORD), are what it is when on, the first
-the one COMMAND switches to; one, T and on, unless given. VALUES-DOC, when there
-are others, lists what each does, a line \"- VALUE: what it does.\" for NIL and
-each, for the documentation of both settings. WORD is said after LABEL once it
-is set: words, or the name of a function of the buffer (NIL when set for every
-buffer) that returns them, where what it does differs from buffer to buffer.
-MODE-LINE is the word the mode line shows while it is on, or NIL for none.
-SWITCHED, a function's name, is called with the buffer switched (NIL: all).
-Defined by a package (its Lisp package uses TUATARA), GLOBAL and *NAME-MODES*
-are settings of the package, as DEFINE-PACKAGE-SETTING makes them, so NAME and
-GLOBAL begin with the package's name."
+UNLESS, a list (FUNCTION WORDS), says so of the buffer, WORDS saying where
+unless FUNCTION returns words of its own. Where WHERE, a list (FUNCTION WORDS
+VALUE), says so of a buffer that made no choice of its own, it takes VALUE (its
+first value unless given), whatever its major mode and GLOBAL say. COMMAND,
+documented by DOC, switches it for the current buffer, and global-COMMAND for
+every buffer (SWITCH-DISPLAY); each says LABEL and what it did. WHAT says in a
+few words what it does, as \"wrap long lines at a word's edge\", and EXAMPLE
+gives an example of the list of modes, for the documentation. VALUES, each
+(VALUE WORD), are what it is when on, the first the one COMMAND switches to;
+one, T and on, as standard. VALUES-DOC, when there are others, lists what each
+does, a line \"- VALUE: what it does.\" for NIL and each, for the documentation
+of both settings. WORD is said after LABEL once it is set: words, or the name
+of a function of the buffer (NIL when set for every buffer) that returns them,
+where what it does differs between buffers. MODE-LINE is the word the mode line
+shows while it is on, or NIL for none. SWITCHED, a function's name, gets the
+buffer switched (NIL: all). In a package (its Lisp package uses TUATARA),
+GLOBAL and *NAME-MODES* are settings of the package, as DEFINE-PACKAGE-SETTING
+makes them, so NAME and GLOBAL begin with the package's name."
   (check-type doc string "a docstring for the command")
   (let* ((package-p (member (find-package '#:tuatara) (package-use-list *package*)))
          (modes (intern (format nil "*~a-MODES*" (symbol-name name))))

@@ -22,10 +22,11 @@
                 #:formula-key #:formula-preamble #:formula-text #:*inline-picture-uses*
                 #:keeping-list-selected #:*latex-blank-line* #:latex-import #:latex-mode #:*latex-org-accents*
                 #:latex-templates-directory
-                #:logos-directories #:map-org-hiding-calls #:mouse-key-cell #:mouse-select-word #:new-empty-buffer
+                #:logos-directories #:map-org-hiding-calls #:mark-stopped #:mouse-key-cell #:mouse-select-word
+                #:new-empty-buffer
                 #:note-templates-directory #:octets-sha256 #:office-file-format #:open-externally-file
                 #:org-buffer-parse #:org-current-headline #:org-docx-document #:org-export-file-name #:org-export-path
-                #:org-headline-property #:org-hidden-kinds #:org-hiding-kind #:org-html-document
+                #:org-headline-property #:org-hidden-kinds #:org-hiding-kind #:org-macro-commas #:org-html-document
                 #:org-insert-export-drawer #:org-latex-parts #:*org-macro-call-re* #:org-macro-definitions
                 #:org-mode #:org-node-begin #:org-node-end #:org-node-post-blank #:org-node-type #:org-parse-char
                 #:org-parse-point #:org-parse-text #:org-parse-tree #:org-property
@@ -35,7 +36,8 @@
                 #:pdf-view-text-p #:pdf-view-visit #:*pdf-views* #:picture-source-image #:picture-source-size
                 #:picture-source-words #:private-cache-directory #:read-native-path #:read-synctex #:region-active-p
                 #:render-pieces #:replaced-type #:save-buffer-with-care #:selection-range #:set-search-filtering
-                #:show-buffer-position #:show-file-line #:shown-file #:special-mode #:*synctex-largest* #:synctex-line
+                #:show-buffer-position #:show-file-line #:shown-file #:special-mode #:stopped-for-p #:*synctex-largest*
+                #:synctex-line
                 #:synctex-octets #:synctex-path #:synctex-place #:take-in-soon #:text-digest-name #:title-slug
                 #:use-places #:visit-entry #:with-org-note-keywords
                 #:buffer-remote-name #:remote-name-p #:new-private-directory #:delete-private-directory

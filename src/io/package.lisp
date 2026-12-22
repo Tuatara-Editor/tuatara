@@ -27,12 +27,16 @@ elsewhere.")
    ;; what the system says about files
    #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:stamp-kind #:make-stamp #:same-content-p #:stamp-dev
    #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime #:fd-holes-p
-   #:now-nanoseconds #:same-stamped-file-p #:same-state-p #:symlink-target #:fd-file-system #:path-file-system
+   #:make-directory-changes #:directory-changes-note #:directory-changes-take
+   #:directory-changes-pending-p #:directory-changes-polled-p #:directory-changes-drop #:directory-changes-close
+   #:directory-changes-count #:directory-changes-sweep #:directory-changes-rounds
+   #:settled-stamp #:unchanged-since-p #:now-nanoseconds #:same-stamped-file-p #:same-state-p #:symlink-target
+   #:fd-file-system #:path-file-system
    #:file-system-class #:mount-type-class #:path-class-from-mounts #:free-octets #:free-inodes #:set-path-mode
    #:umask-bits #:read-only-mount-p #:can-give-owner-p #:writable-p #:nearest-directory #:writing-refused
    #:host-writing-refusal #:writing-refusal #:writing-refused-anywhere-p #:check-writing #:check-tree-writing
-   #:host-tree-writing-refusal #:fd-real-path #:host-say-writing #:tell-writing #:take-read-lease #:lease-breaking-p
-   #:release-lease
+   #:host-tree-writing-refusal #:fd-real-path #:proc-link-path #:host-say-writing #:tell-writing #:take-read-lease
+   #:lease-breaking-p #:release-lease
    ;; copies and scratch files
    #:clone-fd #:copy-fd-range #:copy-fd-contents #:read-fd-octets #:read-fd-into #:octet-pieces #:make-octet-pieces
    #:add-octet-piece #:octet-pieces-size #:joined-octets #:wipe-octet-pieces #:read-fd-at #:read-fd-exactly
@@ -43,12 +47,14 @@ elsewhere.")
    ;; waiting
    #:terminal-window-size #:set-terminal-window-size #:wait-for-fds #:open-named-pipe #:open-named-pipe-to-write
    #:close-named-pipe #:make-wake-pipe #:wake #:drain-wake-pipe #:close-wake-pipe #:poll-fd #:+pollin+ #:+pollpri+
-   #:+pollout+ #:+pollerr+ #:socket-pair #:shut-socket #:listen-at #:accept-on #:connect-to #:peer-credentials
-   #:peer-process #:pidfd-process #:open-pidfd #:mount-namespace #:started-by-ssh-server-p #:+most-socket-path+
+   #:+pollout+ #:+pollerr+ #:socket-pair #:shut-socket #:listen-at #:accept-on #:connect-to #:errno-reason
+   #:peer-credentials #:peer-process #:pidfd-process #:open-pidfd #:mount-namespace #:started-by-ssh-server-p
+   #:+most-socket-path+
    #:send-with-descriptors #:receive-with-descriptors #:+most-descriptors+ #:native #:remove-file #:touch-path
    #:make-symbolic-link #:make-hard-link #:copy-regular-file #:copy-open-file-to #:scratch-name #:percent-encoded
    #:url-path #:path-file-name #:percent-decoded #:percent-decoded-octets #:path-within-p #:real-path #:real-path-so-far
    #:real-path-or-parent #:really-within-p #:path-in-directories-p #:ensure-directories #:native-file-name
+   #:scope-owner #:owner-ended-p
    #:native-file-stem #:native-file-type #:file-octets #:file-text #:home-directory-names #:home-directory #:expand-path
    #:default-directory #:directory-pathname #:directory-entries #:directory-names #:list-directory #:listed
    #:make-listed #:listed-p #:listed-name #:listed-octets #:listed-stamp #:listed-used #:listed-device #:listed-target
@@ -61,7 +67,7 @@ elsewhere.")
    #:total-memory-for #:end-sandboxes #:sandbox-memory-scope-p #:shown-place-p #:place-unshown-why #:place-unshown-words
    #:real-place #:sealed-copy #:sealed-copy-intact-p #:close-sealed-copy #:sandbox-input-refusal #:memory-file
    #:call-with-memory-file #:sealed-file-size #:sandbox-run-on-file #:sandbox-find-program #:system-program
-   #:sandbox-filtered-p #:mark-shut-in #:*sandbox-path* #:*sandbox-file-limit* #:find-program #:program-search-path
+   #:sandbox-filtered-p #:bwrap-version-at-least-p #:mark-shut-in #:*sandbox-path* #:*sandbox-file-limit* #:find-program #:program-search-path
    #:*default-program-path* #:program-missing #:program-output #:program-environment #:*own-variables*
    #:program-variable #:own-directory #:variable-listed-p #:listed-environment #:host-program-environment
    #:start-program #:in-starter #:holding-starter #:call-with-program #:done-with-program #:end-unwanted-program
@@ -72,10 +78,13 @@ elsewhere.")
    #:tree-size #:remove-special-entries #:trash-for #:home-trash #:scratch-directory #:buffer-scratch-directory
    #:kind-words #:size-words #:open-scratch-file #:open-unnamed-file #:name-unnamed-file #:cache-directory
    #:chosen-directory #:directory-in-memory-p #:directories-in-memory-words #:data-home #:config-home #:cache-home
-   #:download-directory #:known-download-directory #:path-xattr-p #:path-xattr-value #:set-path-xattr #:read-line-bounded
-   #:read-stream-octets #:session-log #:move-session-log #:state-directory #:write-private-file #:write-new-file
+   #:download-directory #:known-download-directory #:path-xattr-p #:path-xattr-value #:set-path-xattr
+   #:read-line-bounded
+   #:read-stream-octets #:session-log #:stderr-to-session-log #:move-session-log #:state-directory
+   #:write-private-file #:write-new-file
    #:replace-file #:open-lock-file #:lock-file-held-p #:call-with-state-lock #:sync-directory #:run-program-again
-   #:*saved-program* #:*appimage* #:slash-ended #:slash-ended-p #:directory-name #:setsid-command #:drive-trash-sound-p
+   #:*saved-program* #:*appimage* #:slash-ended #:slash-ended-p #:without-end-slash #:directory-name
+   #:setsid-command #:drive-trash-sound-p
    #:ensure-private-directory #:path-kind #:fd-kind #:fd-size #:clean-path #:dot-entry-name-p #:entry-name-p #:fit-name
    #:remove-file-if-there #:environment-without #:path-directory-and-name #:owner-name #:owner-group-name
    #:user-font-directories

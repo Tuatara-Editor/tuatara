@@ -100,16 +100,18 @@ that takes no mark (a section's heading)."
     (tuatara.buffer:buffer-goto-line list (max 0 (min line (1- (tuatara.buffer:buffer-line-count list)))))))
 
 (defgeneric mark-entries (mode list mark count)
-  (:documentation "Give the entry on the current line of LIST, a buffer in MODE, MARK
-\(:MARKED, :DELETION, or NIL for none) in place of the one it had, and as many
-as COUNT says, each moving down a line, or with a negative COUNT up a line
-first: what \\[list-mark-entry], \\[list-mark-for-deletion] and \\[list-unmark-entry] do in that list.")
+  (:documentation "Give the entry on the current line of LIST, a buffer in
+MODE, MARK (:MARKED, :DELETION, or NIL for none) in place of the one it had,
+and as many as COUNT says, each moving down a line, or with a negative COUNT up
+a line first: what \\[list-mark-entry], \\[list-mark-for-deletion] and
+\\[list-unmark-entry] do in that list.")
   (:method ((mode marked-list-mode) list mark count)
     "A line showing no entry, or one that takes no mark, is passed over; the
 rows of those marked are drawn again (REDRAW-TABLE-ROWS), or in a list that
 is no table the whole list, once (REDRAW-LIST)."
     (let ((changed '()))
-      (loop repeat (abs count)
+      ;; no more lines than the list has, however large the count
+      (loop repeat (min (abs count) (tuatara.buffer:buffer-line-count list))
             do (when (minusp count)
                  (setf (tuatara.buffer:buffer-point list) (list-line-after list (tuatara.buffer:buffer-point list) -1)))
                (let* ((entry (list-entry-at list)) (key (entry-mark-key list entry)))
@@ -218,13 +220,12 @@ sections hide: 0 when none is folded, or while search filters narrow it."
         0)))
 
 (defun act-on-list (list act noun &key deletion)
-  "Call ACT with LIST and the keys of what a command for its marked entries acts
-on: with DELETION, those marked for deletion (D); else those marked (>), or with
-none marked the entry on the current line (LIST-ACTED-ON); how many of them the
-list's search filters hide is *LIST-HIDDEN-COUNT* meanwhile, how many its
-folded sections hide *LIST-FOLDED-COUNT*. With none, say so,
-NOUN naming an entry (\"bookmark\"): no NOUNs marked for deletion, or no NOUN on
-this line."
+  "Call ACT with LIST and the keys of what a command for its marked entries
+acts on: with DELETION, those marked for deletion (D); else those marked (>),
+or with none marked the entry on the current line (LIST-ACTED-ON); how many of
+them the list's search filters hide is *LIST-HIDDEN-COUNT* meanwhile, how many
+its folded sections hide *LIST-FOLDED-COUNT*. With none, say so, NOUN naming an
+entry (\"bookmark\"): no NOUNs marked for deletion, or no NOUN on this line."
   (let* ((keys (if deletion (list-marked list :deletion) (list-acted-on list)))
          (*list-hidden-count* (list-hidden-count list keys))
          (*list-folded-count* (list-folded-count list keys)))
@@ -250,10 +251,10 @@ or NIL when there are none. The question is VERB the NOUN and its name (what
 NAME-OF gives of the key) for one, VERB the N NOUNs for more (PLURAL-NOUN),
 then AFTER when given (\"to:\"). With THE NIL, the name of one alone (VERB
 NAME), and N NOUNs for more; with VERB NIL, the words for the entries alone.
-The details say how
-many of them the list's search filters hide (*LIST-HIDDEN-COUNT*) and how many
-its folded sections hide (*LIST-FOLDED-COUNT*), then WHERE, words saying where
-they are (\"in 2 directories\"), then DETAILS, lines of the caller's own."
+The details say how many of them the list's search filters hide
+\(*LIST-HIDDEN-COUNT*) and how many its folded sections hide
+\(*LIST-FOLDED-COUNT*), then WHERE, words saying where they are (\"in 2
+directories\"), then DETAILS, lines of the caller's own."
   (let* ((count (length keys))
          (hidden (min *list-hidden-count* count))
          (folded (min *list-folded-count* count))
@@ -279,7 +280,7 @@ they are (\"in 2 directories\"), then DETAILS, lines of the caller's own."
 (defmacro ask-list-question ((asker &key (end "?")) question-form &rest arguments)
   "Ask a question about the entries of a list: QUESTION-FORM, a call of
 LIST-QUESTION or RIMU-QUESTION, gives the question and its details, and ASKER
-(Y-OR-N-P*, YES-OR-NO-P*, READ-STRING, READ-NATIVE-PATH) is called with the
+\(Y-OR-N-P*, YES-OR-NO-P*, READ-STRING, READ-NATIVE-PATH) is called with the
 question followed by END (a string, \"?\" when not given; \" \" before a
 prompt to type into), then ARGUMENTS, and the details as :DETAILS. Gives
 what ASKER gives."
@@ -388,8 +389,8 @@ marked (>) or the one on the line, as \\[list-delete-marked] does.")
     (message "Nothing is deleted from this list")))
 
 (defgeneric delete-list-entries (mode list mark)
-  (:documentation "What \\[list-execute] (MARK :DELETION) and \\[list-delete-marked] (MARK :MARKED) do in
-LIST, a buffer in MODE.")
+  (:documentation "What \\[list-execute] (MARK :DELETION) and
+\\[list-delete-marked] (MARK :MARKED) do in LIST, a buffer in MODE.")
   (:method ((mode marked-list-mode) list mark)
     "Those marked for deletion (D), or those marked (>) or with none marked the
 one on the line (ACT-ON-LIST), deleted as the list deletes (DELETE-ENTRIES);
@@ -412,10 +413,10 @@ to the trash."
   (delete-list-entries (buffer-major-mode (current-buffer)) (current-buffer) :marked))
 
 (defgeneric visit-entry (mode list entry other)
-  (:documentation "Open ENTRY of LIST, a buffer in MODE, what its line shows: the buffer,
-the bookmark's place, the file; with OTHER in another window. What
-\\[list-visit] and \\[list-visit-other] do there; in a list in sections, ENTRY is a member of
-a section (ENTRY-MEMBER).")
+  (:documentation "Open ENTRY of LIST, a buffer in MODE, what its line shows:
+the buffer, the bookmark's place, the file; with OTHER in another window. What
+\\[list-visit] and \\[list-visit-other] do there; in a list in sections, ENTRY
+is a member of a section (ENTRY-MEMBER).")
   (:method (mode list entry other)
     "A list whose entries name a file and line (ENTRY-PLACE) opens the file at
 that line in another window, selected, or with OTHER the list kept selected;

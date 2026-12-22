@@ -49,7 +49,7 @@ area says so when you copy it. It stays good after you kill the buffer it came
 from. Text from an encrypted file never goes on the clipboard, and it leaves
 the ring when its buffer is closed. A cut kept off the clipboard is still the
 one ~C-y~ pastes; what another program copied before it goes on the ring under
-it, for ~M-y~.
+it.
 
 A cut that would take part of the text a folded heading hides shows the fold
 instead. Press the same key again to cut.
@@ -85,7 +85,7 @@ cursor, and the region grows as you move away from it.
 | none  | ~C-y~             | =yank=               | Pastes the newest cut at the cursor, or what another program copied to the system clipboard since. The mark is left at the start of the pasted text, so ~C-x C-x~ selects it. |
 | ~D~   | ~C-k~             | =kill-line=          | Cuts from the cursor to the end of the line. At the end of a line, or with only spaces and tabs after the cursor, it cuts the line end too. A number cuts to the start of the line that many lines on, 0 cuts back to the start of the line, and a negative number cuts back that many lines. |
 | none  | ~C-S-<backspace>~ | =kill-whole-line=    | Cuts the whole line and its line end. A number cuts that many lines, a negative number that many lines back, and 0 cuts the line without its line end. |
-| none  | ~M-z~             | =zap-up-to-char=     | Asks for a character, then cuts up to the next one of that kind and leaves it. A number takes the Nth one, and a negative number goes back. |
+| none  | ~M-z~             | =zap-up-to-char=     | Asks for a character, then cuts up to the next one of that kind and leaves it. A number takes the Nth one, and a negative number goes back. In a narrowed buffer only the part shown is looked in. |
 | none  | ~M-x zap-to-char~ | =zap-to-char=        | The same, but the character is cut too. |
 | none  | ~M-x kill-sexp~   | =kill-sexp=          | Cuts the bracketed group, or the word, after the cursor. A number cuts that many. |
 | none  | ~C-M-DEL~         | =backward-kill-sexp= | Cuts the one before the cursor. |
@@ -172,12 +172,12 @@ not sent, and neither is any text from an encrypted file, and with
 
 ** Registers
 
-A register keeps one thing under one character, for as long as Tuatara runs.
-The character is a letter, a digit or a sign. A capital letter and a small
-letter name different registers. A register can hold text, a block of columns,
-a place in a file or a whole number. Keeping something in a register does not
-touch the kill ring, so a register is where to put what you want to paste
-later, however much you cut in between.
+A register keeps one thing under one character, for as long as Tuatara runs. The
+character is a letter, a digit or a sign. A capital letter and a small letter
+name different registers. A register can hold text, a block of columns, a place
+in a file or a whole number, but not recorded keys (chapter 3). Keeping
+something in a register does not touch the kill ring, so a register is where to
+put what you want to paste later, however much you cut in between.
 
 Every register command asks for its character with one key and no ~RET~. ~C-g~
 gives up. Keeping again under the same character replaces what was there.
@@ -202,7 +202,7 @@ gives up. Keeping again under the same character replaces what was there.
 |-------+------------------------+--------------------+----------------------------------------|
 | none  | ~C-x r s~              | =register-copy=    | Keeps the selected text under a character, or the block of columns when a rectangle is selected. |
 | none  | ~C-x r p~              | =register-point=   | Keeps the place of the cursor. It follows the text through edits, and it is found again after the buffer is closed when the buffer had a file. |
-| none  | ~C-x r n~              | =register-number=  | Keeps a whole number: the number you gave first, or one it asks for. |
+| none  | ~C-x r n~              | =register-number=  | Keeps a whole number, =-5= too: the number you gave first, or one it asks for. |
 | none  | ~C-x r +~              | =register-add=     | Adds to a number register: the number you gave first, or 1. A negative number takes away. For a text register it puts the selected text after what is kept. |
 | none  | ~M-x register-prepend~ | =register-prepend= | Puts the selected text before the text a register keeps. |
 | none  | ~C-x r i~              | =register-insert=  | Writes what a register keeps at the cursor. Text goes in as it was, with the mark before it. A block goes in as a block, each row as many times as the number you gave first. A number goes in as digits. |

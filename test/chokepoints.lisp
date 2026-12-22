@@ -157,3 +157,22 @@ the faces are defined."
   (true (colour-literal-p "#a0b1c2d3"))
   (false (colour-literal-p "The colour #abcdef is bright"))
   (is equal '("a ; #abcdef") (text-strings "(foo \"a ; #abcdef\") ; \"#123456\"")))
+
+(defun core-text-matches (pattern &key except)
+  "Where PATTERN, a regular expression, matches in the core's source files and
+EXCEPT, another, does not match what it found: (FILE LINE TEXT) lists."
+  (loop for file in (core-source-files)
+        for text = (uiop:read-file-string file :external-format :utf-8)
+        append (loop for (start end) on (cl-ppcre:all-matches pattern text) by #'cddr
+                     for found = (subseq text start end)
+                     unless (and except (cl-ppcre:scan except found))
+                       collect (list (tree-relative-name file) (file-line-number text start) found))))
+
+(define-test (definitions jobs-said-done-by-publish)
+  ;; a job's status is set where its work runs by PUBLISH alone, so that what the work made is seen whole by who
+  ;; sees the job ended, on processors that show writes out of order too
+  (is equal '() (core-text-matches "\\S+\\s+\\([a-z-]+-status job\\) :(done|stopped)" :except "publish|\\(eq ")))
+
+(define-test (definitions refusals-of-one-sentence-end-without-a-full-stop)
+  ;; a refusal is shown in the echo area as other messages are: one sentence, no full stop after it
+  (is equal '() (core-text-matches "\\(refuse\\s+\"([^\"\\\\]|\\\\.)*\\.\"" :except "\\. [A-Z]")))

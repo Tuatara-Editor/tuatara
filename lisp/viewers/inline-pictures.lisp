@@ -263,7 +263,7 @@ there is none, it is no picture the image view draws, or its header gives no
 size. The file is never looked at here: its size is read in the background,
 in a job of BUFFER's (READ-PICTURE-SIZE-LATER), what was read before given
 meanwhile, NIL at first; not asked for again for a while once
-\\[keyboard-quit] stopped its reading (PICTURE-SIZE-STOPPED-P). It is read
+\\[keyboard-quit] stopped its reading (STOPPED-FOR-P). It is read
 again when its file changes, looked at while it is drawn no more than once
 in *INLINE-PICTURE-LOCAL-WAIT* seconds, or *INLINE-PICTURE-REMOTE-WAIT* on a
 remote file system; one that could not be read gives NIL.
@@ -271,7 +271,7 @@ Complexity: constant, a look in a table."
   (let ((kept (gethash path *inline-picture-sizes*)))
     (unless (or (and kept (< (get-internal-real-time) (first kept)))
                 (gethash path *inline-picture-size-jobs*)
-                (picture-size-stopped-p buffer path))
+                (stopped-for-p buffer :picture-sizes-stopped path))
       (read-picture-size-later path buffer (and kept (second kept))))
     (values-list (cddr kept))))
 
@@ -380,7 +380,7 @@ remote file system (KEEP-PICTURE-SIZE); one found unchanged whose size was
 let go meanwhile is read again at once. Those left unread keep what was known
 of them. When the job was stopped (\\[keyboard-quit], its buffer killed), its
 buffer does not ask for them again until its text changes or
-*INLINE-PICTURE-REMOTE-WAIT* seconds have gone (PICTURE-SIZE-STOPPED-P); any
+*INLINE-PICTURE-REMOTE-WAIT* seconds have gone (STOPPED-FOR-P); any
 other buffer may. When it failed, or belongs to no buffer, the one it was
 reading is tried again after *INLINE-PICTURE-REMOTE-WAIT* seconds. The
 windows show them at the next frame."
@@ -388,7 +388,7 @@ windows show them at the next frame."
          (key (cons buffer (inline-picture-size-job-place job)))
          (stopped (and buffer (eq (tuatara.runtime:job-status job) :stopped) (tuatara.buffer:live-buffer-p buffer)))
          (reading (car (inline-picture-size-job-reading job)))
-         (left (and stopped (make-hash-table :test 'equal))))
+         (left '()))
     (when (eq (gethash key *inline-picture-size-readers*) job)
       (remhash key *inline-picture-size-readers*))
     (flet ((mine-p (path)
@@ -403,28 +403,43 @@ windows show them at the next frame."
                                (if (eq class :remote) *inline-picture-remote-wait* *inline-picture-local-wait*)))))
       (dolist (path (inline-picture-size-job-paths job))
         (when (mine-p path)
-          (cond (left (setf (gethash path left) t))
+          (cond (stopped (push path left))
                 ((equal path reading)
                  (let ((kept (second (gethash path *inline-picture-sizes*))))
                    (keep-picture-size path (if (tuatara.io:stamp-p kept) kept :failed) (constantly nil)
                                       *inline-picture-remote-wait*)))))))
-    (when (and left (plusp (hash-table-count left)))
-      (setf (tuatara.buffer:buffer-local buffer :picture-sizes-stopped)
-            (list* (tuatara.buffer:buffer-version buffer)
-                   (tuatara.runtime:deadline-in *inline-picture-remote-wait*)
-                   left)))))
+    (when left
+      (mark-stopped buffer :picture-sizes-stopped left *inline-picture-remote-wait*))))
 
-(defun picture-size-stopped-p (buffer path)
-  "True when the size of the picture file at PATH is not to be read for BUFFER
-now: a job reading it there was stopped (\\[keyboard-quit]), and BUFFER's
-text has not changed since, nor *INLINE-PICTURE-REMOTE-WAIT* seconds gone."
-  (let ((mark (and buffer (tuatara.buffer:buffer-local buffer :picture-sizes-stopped))))
+(defun mark-stopped (buffer name keys &optional seconds)
+  "Keep, as BUFFER's local value NAME, that the work on each of KEYS (told
+apart by EQUAL) for BUFFER was stopped or failed: it is not begun again for
+BUFFER while BUFFER's text is unchanged (STOPPED-FOR-P), nor, with SECONDS,
+before they are gone. Keys marked before stay marked while their mark holds.
+Nothing is kept for a buffer killed."
+  (when (and keys (tuatara.buffer:live-buffer-p buffer))
+    (let ((table (if (stopped-for-p buffer name nil)
+                     (cddr (tuatara.buffer:buffer-local buffer name))
+                     (make-hash-table :test 'equal))))
+      (dolist (key keys)
+        (setf (gethash key table) t))
+      (setf (tuatara.buffer:buffer-local buffer name)
+            (list* (tuatara.buffer:buffer-version buffer) (and seconds (tuatara.runtime:deadline-in seconds))
+                   table)))))
+
+(defun stopped-for-p (buffer name key)
+  "True when the work on KEY for BUFFER is not to be begun again now: it was
+stopped or failed, as BUFFER's local value NAME keeps (MARK-STOPPED), and
+BUFFER's text has not changed since, nor the seconds given gone. With KEY
+NIL, true while any such mark holds. A mark that no longer holds is let go
+of. Complexity: constant, a look in a table."
+  (let ((mark (and buffer (tuatara.buffer:buffer-local buffer name))))
     (when mark
-      (destructuring-bind (version deadline . paths) mark
+      (destructuring-bind (version deadline . keys) mark
         (if (and (eql version (tuatara.buffer:buffer-version buffer))
-                 (not (tuatara.runtime:deadline-passed-p deadline)))
-            (gethash path paths)
-            (progn (setf (tuatara.buffer:buffer-local buffer :picture-sizes-stopped) nil)
+                 (not (and deadline (tuatara.runtime:deadline-passed-p deadline))))
+            (or (null key) (gethash key keys))
+            (progn (setf (tuatara.buffer:buffer-local buffer name) nil)
                    nil))))))
 
 (defun inline-picture-asked-width (picture own room)
@@ -652,19 +667,26 @@ the file PATH, drawn WIDTH by HEIGHT pixels, to be kept under KEY in
 *INLINE-PICTURE-IMAGES*; RESULT, once done, the picture or NIL."
   (key nil :documentation "The key INLINE-PICTURE-JOB's picture is kept under in *INLINE-PICTURE-IMAGES*.")
   (width nil :documentation "The width in pixels INLINE-PICTURE-JOB draws its picture.")
-  (height nil :documentation "The height in pixels INLINE-PICTURE-JOB draws its picture."))
+  (height nil :documentation "The height in pixels INLINE-PICTURE-JOB draws its picture.")
+  (superseded nil
+              :documentation "True when INLINE-PICTURE-JOB was stopped for the same picture wanted at another
+size."))
 
 (defmethod tuatara.runtime:job-take-in ((job inline-picture-job))
   "Keep the picture drawn, or that none could be, and let go of those shown
 least lately past *INLINE-PICTURE-MEMORY*; the windows show it at the next
 frame. Past *INLINE-PICTURES-FAILED-KEPT* files that failed, those failures
-are forgotten, to be tried again. One stopped (\\[keyboard-quit], its buffer killed, a size no longer
-wanted) is forgotten, to be drawn again when it is next in sight."
+are forgotten, to be tried again. One stopped is forgotten: a size no longer
+wanted, or its buffer killed, to be drawn again when it is next in sight; one
+stopped by \\[keyboard-quit] not drawn again for its buffer until the
+buffer's text changes (STOPPED-FOR-P), or its file or the size wanted does."
   (let ((key (inline-picture-job-key job))
         (image (drawing-job-result job)))
     (case (tuatara.runtime:job-status job)
       (:stopped (when (eq (gethash key *inline-picture-images*) :pending)
-                  (remhash key *inline-picture-images*)))
+                  (remhash key *inline-picture-images*))
+                (unless (inline-picture-job-superseded job)
+                  (mark-stopped (tuatara.runtime:job-buffer job) :drawings-stopped (list key))))
       (t (if (and image (eq (tuatara.runtime:job-status job) :done))
              (setf (gethash key *inline-picture-images*) (cons image (incf *inline-picture-uses*)))
              (progn (when (>= (hash-table-count *inline-pictures-failed*) *inline-pictures-failed-kept*)
@@ -712,20 +734,22 @@ narrower: only the size asked last is drawn."
   (dolist (job (tuatara.runtime:jobs-of buffer :running t))
     (when (and (inline-picture-job-p job) (equal (drawing-job-path job) path)
                (not (equal (inline-picture-job-key job) key)))
+      (setf (inline-picture-job-superseded job) t)
       (tuatara.runtime:job-stop job))))
 
 (defmethod picture-source-image (buffer (path string) width height)
   "The picture of the file at PATH drawn WIDTH by HEIGHT pixels by the image
 view's program, shut in, in a job of BUFFER's; kept by its file's stamp and
 size in *INLINE-PICTURE-IMAGES*. The same picture being drawn at another
-size for BUFFER is stopped."
+size for BUFFER is stopped. One whose drawing for BUFFER was stopped is not
+begun again while it stays so (STOPPED-FOR-P)."
   (let* (;; the stamp kept with its size: the same object while the file is unchanged
          (key (list path (second (gethash path *inline-picture-sizes*)) width height))
          (entry (gethash key *inline-picture-images*)))
     (cond ((consp entry)
            (setf (cdr entry) (incf *inline-picture-uses*))
            (car entry))
-          (entry nil)
+          ((or entry (stopped-for-p buffer :drawings-stopped key)) nil)
           (t
            (setf (gethash key *inline-picture-images*) :pending)
            (stop-other-picture-sizes buffer path key)

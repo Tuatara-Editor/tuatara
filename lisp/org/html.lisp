@@ -24,8 +24,9 @@ colours: each colour is a variable (var(--bg) and the like) ORG-HTML-STYLESHEET 
   "What writing one Org document as HTML knows beyond its reading (*ORG-EXPORT*):
 CHAPTER, the number its first headline has in a larger work, or NIL for a whole
 page. KEYS, true when ~text~ is a key to press (<kbd>) and not code. RECORDS,
-each headline's record (LEVEL NUMBER TITLE ID) by the headline, TITLE its HTML.
-HEADINGS, those records in order. IDS, by each id given so far the next number
+each headline's record (LEVEL NUMBER TITLE ID) by the headline, TITLE the HTML a
+link to it shows. HEADINGS, those records in order. LINKED, true while such a
+title is written: no links, places or footnotes of its own. IDS, by each id given so far the next number
 to try after it as a name. FOOTNOTES, each (NUMBER LABEL TEXT) by order of first
 reference, the last first. FOOTNOTE-ENTRIES, those with a label by the label.
 FOOTNOTE-COUNT, how many there are. ELSEWHERE, true when the page is written
@@ -37,8 +38,10 @@ whole page.")
   (keys nil :documentation "True when ~text~ in an Org HTML export is a key to press (<kbd>) and not code.")
   (records (make-hash-table :test 'eq)
            :documentation "The record (LEVEL NUMBER TITLE ID) of each headline of an Org HTML export, by the headline,
-the TITLE as HTML.")
+the TITLE as the HTML a link to it shows.")
   (headings '() :documentation "The records of the headlines of an Org HTML export, in order.")
+  (linked nil :documentation "True while an Org HTML export writes a heading's title for a link to it: its links,
+places and footnotes are then left out.")
   (ids (make-hash-table :test 'equal)
        :documentation "The next number to try after each id an Org HTML export has given so far, to make a name.")
   (footnotes '()
@@ -131,29 +134,47 @@ words."
     (org-html-objects-between (org-property headline :title) (org-property headline :title-begin)
                               (org-property headline :title-end) s nil)))
 
+(defun org-html-linked-title (headline)
+  "The title of HEADLINE, one the export has a record of, as the HTML a link to
+it shows (its line in the contents too): emphasis kept, its links as their
+words, its places and footnotes left out. Written once; a title that links to
+itself with no description shows its own words as the note has them."
+  (let ((record (gethash headline (org-html-records *org-html*))))
+    (or (third record)
+        (let ((outer (org-html-linked *org-html*)))
+          (setf (third record) (xml-escape (org-property headline :raw-value))
+                (org-html-linked *org-html*) t)
+          (unwind-protect (setf (third record) (org-html-headline-title headline))
+            (setf (org-html-linked *org-html*) outer))))))
+
 (defun org-html-gather-headings (tree)
   "Record each headline of TREE left in the export (ORG-HTML-RECORDS): its level
 from 1, its number as the options give it (from the chapter's number when
-there is one), its title as HTML and its id."
+there is one; none below a headline without one), its title as a link to it
+shows it (ORG-HTML-LINKED-TITLE) and its id."
   (let ((html *org-html*)
         (min-level (org-export-min-level *org-export*))
         (depth (org-export-option "num")))
-    (labels ((walk (node prefix)
+    (labels ((walk (node prefix numbered-above)
                (let ((count 0))
                  (dolist (child (org-node-children node))
                    (when (and (eq (org-node-type child) 'headline) (not (org-export-skipped-p child)))
                      (let* ((level (1+ (- (org-property child :level) min-level)))
-                            (numbered (and (org-export-numbered-p child) (or (not (integerp depth)) (<= level depth))))
+                            (numbered (and numbered-above (org-export-numbered-p child)
+                                           (or (not (integerp depth)) (<= level depth))))
                             (number (and numbered
                                          (progn (incf count)
                                                 (if prefix
                                                     (format nil "~a.~d" prefix count)
                                                     (format nil "~d" (+ (or (org-html-chapter html) 1) count -1))))))
-                            (record (list level number (org-html-headline-title child) (org-html-id child))))
+                            (record (list level number nil (org-html-id child))))
                        (setf (gethash child (org-html-records html)) record)
                        (push record (org-html-headings html))
-                       (walk child number)))))))
-      (walk tree nil))
+                       (walk child number numbered)))))))
+      (walk tree nil t))
+    ;; the titles once every headline has its record: one may link to a headline further down
+    (loop for headline being the hash-keys of (org-html-records html)
+          do (org-html-linked-title headline))
     (setf (org-html-headings html) (nreverse (org-html-headings html)))))
 
 (defun org-html-contents (headings &key (page "") depth)
@@ -426,7 +447,8 @@ export: a heading one level deeper for a whole page's title above it, and
 numbered, but for the top of a chapter, whose number the contents show."
   (let ((record (gethash headline (org-html-records *org-html*))))
     (when record
-      (destructuring-bind (level number title id) record
+      (destructuring-bind (level number linked-title id) record
+        (declare (ignore linked-title))
         (let* ((chapter (org-html-chapter *org-html*))
                (tag (min 6 (if chapter level (1+ level))))
                (todo (org-property headline :todo-keyword))
@@ -439,7 +461,7 @@ numbered, but for the top of a chapter, whose number the contents show."
             (format out "<span class=\"todo\">~a</span> " (xml-escape todo)))
           (when (and priority (org-export-option "pri"))
             (format out "<span class=\"priority\">#~a</span> " (xml-escape (string (code-char priority)))))
-          (write-string title out)
+          (write-string (org-html-headline-title headline) out)
           (format out "~{ <span class=\"tag\">~a</span>~}" (mapcar #'xml-escape tags))
           (format out "</h~d>~%" tag)
           (org-html-elements headline out))))))
@@ -448,8 +470,9 @@ numbered, but for the top of a chapter, whose number the contents show."
 
 (defun org-html-footnote (node out)
   "Write the footnote reference NODE to OUT as its number, a link to its text,
-the text given when first referred to (ORG-HTML-FOOTNOTES)."
-  (when (org-export-option "f")
+the text given when first referred to (ORG-HTML-FOOTNOTES); nothing in the
+title a link shows (ORG-HTML-LINKED-TITLE)."
+  (when (and (org-export-option "f") (not (org-html-linked *org-html*)))
     (let* ((label (org-property node :label))
            (entries (org-html-footnote-entries *org-html*))
            (known (and label (gethash label entries))))
@@ -479,26 +502,26 @@ the text given when first referred to (ORG-HTML-FOOTNOTES)."
   "Write the link NODE to OUT: a picture shown; a web, mail or news address, or
 a local file (a note's .org leading to its .html), as a link; a place in the
 document as a link to it, in its description or else its title; anything
-else as its description or its target, as words (ORG-EXPORT-LINK-KIND)."
+else as its description or its target, as words (ORG-EXPORT-LINK-KIND). In the
+title another link shows (ORG-HTML-LINKED-TITLE), its words alone."
   (let ((path (org-property node :path))
+        (linked (org-html-linked *org-html*))
         (description (and (org-node-contents-begin node) (org-html-objects-text node))))
     (multiple-value-bind (kind value) (org-export-link-kind node #'org-html-image-link-p)
-      (ecase kind
-        (:picture (write-string (org-html-image node (org-export-attributes (org-node-parent node) "html")) out))
-        (:address (format out "<a href=\"~a\">~a</a>" (xml-escape value) (or description (xml-escape value))))
-        (:file
-         (format out "<a href=\"~a\">~a</a>"
-                 (xml-escape (org-export-file-address (if (string-equal (tuatara.io:native-file-type value) "org")
-                                                          (replaced-type value "html")
-                                                          value)))
-                 (or description (xml-escape value))))
-        (:heading
-         (destructuring-bind (level number title id) (gethash value (org-html-records *org-html*))
-           (declare (ignore level number))
-           (format out "<a href=\"#~a\">~a</a>" (xml-escape id) (or description title))))
-        (:target
-         (format out "<a href=\"#~a\">~a</a>" (xml-escape (org-html-id value)) (or description (xml-escape path))))
-        (:plain (write-string (or description (xml-escape value)) out))))))
+      (flet ((link (address words)
+               (if linked
+                   (write-string words out)
+                   (format out "<a href=\"~a\">~a</a>" (xml-escape address) words))))
+        (ecase kind
+          (:picture (write-string (org-html-image node (org-export-attributes (org-node-parent node) "html")) out))
+          (:address (link value (or description (xml-escape value))))
+          (:file (link (org-export-file-address (if (string-equal (tuatara.io:native-file-type value) "org")
+                                                    (replaced-type value "html")
+                                                    value))
+                       (or description (xml-escape value))))
+          (:heading (link (format nil "#~a" (org-html-id value)) (or description (org-html-linked-title value))))
+          (:target (link (format nil "#~a" (org-html-id value)) (or description (xml-escape path))))
+          (:plain (write-string (or description (xml-escape value)) out)))))))
 
 (defun org-html-object (node out)
   "Write the object NODE to OUT."
@@ -525,9 +548,12 @@ else as its description or its target, as words (ORG-EXPORT-LINK-KIND)."
                   (format out "<span class=\"redacted\">~a</span>" (make-string n :initial-element #\█)))))))
       (footnote-reference (org-html-footnote node out))
       (link (org-html-link node out))
-      (target (format out "<span id=\"~a\"></span>" (xml-escape (org-html-id node))))
-      (radio-target (format out "<span id=\"~a\">~a</span>" (xml-escape (org-html-id node))
-                            (org-html-objects-text node)))
+      (target (unless (org-html-linked *org-html*)
+                (format out "<span id=\"~a\"></span>" (xml-escape (org-html-id node)))))
+      (radio-target (let ((words (org-html-objects-text node)))
+                      (if (org-html-linked *org-html*)
+                          (write-string words out)
+                          (format out "<span id=\"~a\">~a</span>" (xml-escape (org-html-id node)) words))))
       (timestamp (when (org-export-option "<")
                    (format out "<span class=\"timestamp\">~a</span>" (xml-escape (org-property node :raw-value)))))
       (statistics-cookie (write-string (xml-escape (org-property node :value)) out))

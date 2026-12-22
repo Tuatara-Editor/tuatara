@@ -159,7 +159,7 @@ backquote's commas too, may be one REFUSED-NAME-WORDS refuses; and it may hold
 only lists, names, numbers, characters, strings, vectors and commas. A name
 written without a package is PACKAGE's when PACKAGE has it, else it is made in
 no package at all, and one written with its package must be there already
-(ABSENT-NAME-WORDS), so reading leaves every package but KEYWORD as it was; the
+\(ABSENT-NAME-WORDS), so reading leaves every package but KEYWORD as it was; the
 names made in no package are the third value. A text too large (TOO-LARGE-WORDS)
 is not read."
   (let ((throw-away (make-package (string (gensym "TUATARA-EXPANSION-")) :use '())))
@@ -188,7 +188,8 @@ is not read."
                                              (note-refusal (refused-name-words x))
                                              x)
                                             ((and (floatp x) (or (sb-ext:float-infinity-p x) (sb-ext:float-nan-p x)))
-                                             (note-refusal "it cannot be read: a number in it is too large for its float")
+                                             (note-refusal
+                                              "it cannot be read: a number in it is too large for its float")
                                              x)
                                             ((or (numberp x) (characterp x) (stringp x) (bit-vector-p x)) x)
                                             ((gethash x seen) x)
@@ -259,7 +260,7 @@ prefix argument put it in after the call."
   "Show what the macro call at point expands to, once (MACROEXPAND-1),
 pretty-printed in *Macro expansion*: the call beginning at point when an
 opening bracket is there, else the one before point. With a prefix argument
-(\\[universal-argument]), put the expansion in after the call instead.
+\(\\[universal-argument]), put the expansion in after the call instead.
 \\<lisp-mode>\\[lisp-macroexpand] in Lisp buffers."
   (macroexpand-at-point nil))
 

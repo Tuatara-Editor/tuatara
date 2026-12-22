@@ -225,6 +225,10 @@ never to the list itself. With buffers marked each of these acts on all of them:
 they are taken off when every one is on the wheel, else put on. A buffer you
 kill leaves the wheel.
 
+A window whose buffer you kill goes back to what it showed before. With nothing
+to go back to, it shows the buffer you used last, one that no window shows
+first.
+
 When Tuatara runs in the background and several programs are attached to it
 (chapter 18), each of them has a wheel of its own. ~C-x B~, ~C-x C~ and the
 list's key act on the wheel of the one you work in, and a buffer you kill leaves
@@ -308,9 +312,10 @@ list at all, set =*remember-recent-files*= to =nil=.
 
 Tuatara also remembers where the cursor was in each file you leave. When you
 open the file again, the cursor is back at that line, even in a later session.
-That is the setting =*remember-places*=, and =*remembered-places-limit*= sets how
-many files it remembers. It is useful for a long document you read a little
-at a time.
+That is the setting =*remember-places*=, and =*remembered-places-limit*= sets
+how many files it remembers. It is useful for a long document you read a little
+at a time. Rename the file or its directory in Tuatara, and the place goes with
+it.
 
 #+begin_try Try it, with a letter and some notes
 1. Press ~C-x C-f~ and open =~/letter.txt=, then use ~j~ to go down a few
@@ -330,10 +335,11 @@ at a time.
 ** Bookmarks
 
 A bookmark is a named place that Tuatara keeps for good. It is like a recent
-file, but you choose it and give it a name. You would use one for the place in
-a long letter where you stopped, or for the section of your notes that you
-open every day. A bookmark remembers the file and the place in it, and it
-finds the place again even when you have added text above it.
+file, but you choose it and give it a name. You would use one for the place in a
+long letter where you stopped, or for the section of your notes that you open
+every day. A bookmark remembers the file and the place in it, and it finds the
+place again even when you have added text above it, or renamed the file or its
+directory in Tuatara.
 
 ~C-x m m~ sets a bookmark where the cursor is. It asks for a name, and
 offers the file's name. It then asks which categories the bookmark is in. A
@@ -482,7 +488,8 @@ a quit without saving, the copy stays. When you open the file again, Tuatara
 tells you it holds changes that are newer than the file. ~M-x recover-file~
 takes them into the buffer, after asking. They arrive as one edit. ~C-x u~ (modal:
 ~u~) takes it back if you change your mind, and ~C-x C-s~ writes it to the file
-if you do not.
+if you do not. A copy made while =*auto-save-size-limit*= was higher is taken
+back too: the question then says how big it is.
 
 You can also see every copy that is waiting with ~M-x auto-saves-manager~. The
 copies newer than their file, the ones worth taking back, come first in a

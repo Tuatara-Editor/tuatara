@@ -1,15 +1,15 @@
 ;;;; lisp/viewers/image-view.lisp --- An image file shown as its picture.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; Visiting an image (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, HEIF, AVIF, told
-;;;; by its octets) shows its picture, drawn by a program shut in by the
-;;;; sandbox (decode.lisp) in the background, as large as the window allows,
-;;;; never larger than it is: a buffer of its own, read only, with nothing to
-;;;; save. hex-mode opens its octets, safely; O opens it in the desktop's
-;;;; program. An SVG image is a text: it is visited as one, its picture in
-;;;; rimu's preview. Where pictures are not shown, the buffer says what the
-;;;; image is. A file keeping more pictures than the one shown (a TIFF's
-;;;; pages, inner-pictures.lisp) shows the others with n and p.
+;;;; Visiting an image (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, HEIF, AVIF, JPEG
+;;;; 2000, JPEG XL, a camera's raw file, told by its octets) shows its picture,
+;;;; drawn by a program shut in by the sandbox (decode.lisp) in the background,
+;;;; as large as the window allows, never larger than it is: a buffer of its
+;;;; own, read only, with nothing to save. hex-mode opens its octets, safely; O
+;;;; opens it in the desktop's program. An SVG image is a text: it is visited as
+;;;; one, its picture in rimu's preview. Where pictures are not shown, the
+;;;; buffer says what the image is. A file keeping more pictures than the one
+;;;; shown (a TIFF's pages, inner-pictures.lisp) shows the others with n and p.
 
 (in-package #:tuatara.defaults)
 
@@ -115,9 +115,7 @@ read with the first, unless they are left until asked for (:UNASKED)."
                          (let ((failure nil))
                            (when (eq pictures :unread)
                              (multiple-value-setq (pictures failure)
-                               (inner-pictures fd (tuatara.io:read-fd-start fd "the picture" (tuatara.io:fd-size fd)
-                                                                            4096)
-                                               kind))
+                               (inner-pictures fd nil kind))
                              (setf (image-draw-job-pictures job) pictures))
                            (multiple-value-bind (image notes)
                                (if (consp pictures)

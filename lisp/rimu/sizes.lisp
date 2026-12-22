@@ -262,9 +262,9 @@ that time too."
                         still)
                       (walk (path)
                         ;; the octets, NIL when the walk was ended as no longer wanted, or :NONE when it failed; and
-                        ;; true when every directory below was read
-                        ;; whole when the walk says so: a directory that could not be read, or on another
-                        ;; machine past the limits of the walk, adds nothing, and such a sum is shown but not kept
+                        ;; true when every directory below was read whole, as the walk says. A directory that
+                        ;; could not be read, or on another machine past the limits of the walk, adds nothing,
+                        ;; and such a sum is shown but not kept
                         (if (remote-name-p path)
                             (handler-case (multiple-value-bind (host there) (remote-name-parts path)
                                             (remote-tree-size host (tuatara.io:slash-ended there) :wanted #'wanted))

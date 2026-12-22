@@ -34,7 +34,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/reference-env.sh"
-work=${BENCH_WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/tuatara-benchmark}
+# absolute: the editors are started in homes of their own, where a relative path names nothing
+work=$(realpath -m -- "${BENCH_WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/tuatara-benchmark}")
 prefix=""
 sizes=()
 options=()
@@ -54,7 +55,6 @@ if [ "${1:-}" = --replace ]; then
   if [ "${1:-}" = --film ]; then
     shift
     film="$work/${prefix}casts"
-    rm -rf "$film"
     options+=(--record "$film")
   fi
 fi
@@ -62,15 +62,25 @@ if [ ! -x "${BENCH_TUATARA:-$root/build/tuatara}" ]; then
   echo "No Tuatara build: run tools/build-image.sh first." >&2
   exit 1
 fi
-for program in emacs nvim hx taskset systemd-run python3; do
+# the editors asked for are looked for by the harness, before its first run; the film's tools here, before the
+# hours of the run and not after
+programs=(taskset systemd-run python3)
+[ -n "$film" ] && programs+=(ffmpeg)
+for program in "${programs[@]}"; do
   command -v "$program" >/dev/null || { echo "$program is not installed." >&2; exit 1; }
 done
+if [ -n "$film" ] && ! python3 -I -c 'import PIL' 2>/dev/null; then
+  echo "Pillow (python3-pillow) is not installed: --film needs it." >&2
+  exit 1
+fi
 # Tuatara opens files in the temporary directories read-only, as come from outside
 case "$work/" in
   /tmp/*|/var/tmp/*|"${TMPDIR:-/tmp}"/*)
     echo "BENCH_WORK must not be in a temporary directory: Tuatara opens files there read-only." >&2; exit 1 ;;
 esac
 mkdir -p "$work"
+# the last run's recordings go only once nothing refuses this one
+[ -n "$film" ] && rm -rf "$film"
 python3 -I "$here/make-data.py" "$data" "${sizes[@]}"
 taskset -c "$reference_spare" python3 -I "$here/harness.py" \
   --data "$data" --scratch "$work/scratch" --out "$work/${prefix}results.jsonl" \

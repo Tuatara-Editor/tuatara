@@ -374,6 +374,29 @@
              (is = 1000000000 (sb-posix:stat-atime (sb-posix:stat other))))
         (forget-file-buffers)))))
 
+(define-test (org link-to-a-place-in-a-note)
+  ;; denote:ID::#custom leads to that place in the note, as file:PATH::#custom does
+  (with-test-directory (dir)
+    (let ((tuatara-user::*formatted-file-directory* (namestring dir)))
+      (alexandria:write-string-into-file
+       (format nil "* First~%* Turning~%:PROPERTIES:~%:CUSTOM_ID: turning~%:END:~%")
+       (merge-pathnames "20260101T101010--compost.org" dir))
+      (flet ((follow (link)
+               (run-keys "M-x o r g - m o d e RET RET" :text (format nil "[[~a]]~%" link) :width 120 :height 12)))
+        (unwind-protect
+             (progn
+               (multiple-value-bind (line name) (org-line-of-point
+                                                  (nth-value 1 (follow "denote:20260101T101010::#turning")))
+                 (is string= "20260101T101010--compost.org" name)
+                 (is string= "* Turning" line))
+               (forget-file-buffers)
+               (is string= "* First" (org-line-of-point (nth-value 1 (follow "denote:20260101T101010"))))
+               (forget-file-buffers)
+               (multiple-value-bind (f editor) (follow "denote:20260101T101010::#none")
+                 (true (tuatara.frontend.fake:fake-frame-showing f "No match for denote:20260101T101010::#none"))
+                 (is string= "20260101T101010--compost.org" (nth-value 1 (org-line-of-point editor)))))
+          (forget-file-buffers))))))
+
 (define-modal-test (org pickers-list-in-background)
   ;; the notes offered for a link, a query, a sequence, and a new file's
   ;; subdirectories and keywords are found away from the editor's thread
@@ -673,6 +696,17 @@
     (is string= "Dots ... and LaTeX" (tuatara.defaults::mode-link-suggested-label latex "Dots ... and LaTeX"))
     (is string= "50% off" (tuatara.defaults::mode-link-suggested-label org "50% off"))))
 
+(define-test (org org-link-label-offered-can-be-one)
+  ;; the label offered for an Org link is one a link can have: a headline's cookies out, its links as they are
+  ;; shown, a ] at its end or before another kept from ending the link
+  (let ((mode (make-instance 'tuatara.defaults::org-mode)) (space (string (code-char #x200B))))
+    (loop for (title label) in `(("Tasks [0/3]" "Tasks") ("See [[https://x.example][the page]]" "See the page")
+                                 ("An [aside]" ,(format nil "An [aside]~a" space))
+                                 ("a[b[1]]" ,(format nil "a[b[1]~a]~a" space space)) ("Plain" "Plain"))
+          for offered = (tuatara.defaults::mode-link-suggested-label mode title)
+          do (is string= label offered)
+             (false (tuatara.defaults::mode-link-label-problem mode offered) "~a offered as ~a" title offered))))
+
 (define-test (org stored-link-to-a-long-line-bounded)
   ;; a link stored on a line of a file not Org holds the start of the line, not all of a long one
   (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*long*")
@@ -684,3 +718,52 @@
              (true (uiop:string-prefix-p "file:" link))
              (true (< (length link) 400) "~:d characters" (length link))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (org markdown-links-read-as-written)
+  ;; a Markdown link's label and target read whole, parentheses and brackets in pairs, escapes and a title aside
+  (flet ((link (text) (multiple-value-list (tuatara.defaults::markdown-link-at text 1))))
+    (is equal '("x" "a (1).md") (link "[x](<a (1).md>)"))
+    (is equal '("w" "https://en.wikipedia.org/wiki/Foo_(bar)") (link "[w](https://en.wikipedia.org/wiki/Foo_(bar))"))
+    (is equal '("a]b" "c.md") (link "[a\\]b](c.md)"))
+    (is equal '("a [b] c" "c.md") (link "[a [b] c](c.md)"))
+    (dolist (title '("'T'" "\"T (1)\"" "(T)" "\"a \\\" b\""))
+      (is equal '("ab" "c.md") (link (format nil "[ab](c.md ~a)" title)))
+      (is equal '("ab" "c d.md") (link (format nil "[ab](<c d.md> ~a)" title))))
+    (is equal '("ab" "My Notes.md") (link "[ab](My Notes.md)"))
+    (is equal '("a" "b)c") (link "[a](b\\)c)"))
+    (is equal '("![p](a.png)" "b.md") (link "[![p](a.png)](b.md)"))
+    (is equal '(nil) (link "[^1](a.md)"))
+    (is equal '(nil) (link "[a](b.md")))
+  ;; the second of two on a line, and none between them
+  (let ((line "[a](b) and ![c](d)"))
+    (is equal "d" (nth-value 1 (tuatara.defaults::markdown-link-at line (position #\! line))))
+    (is equal "d" (nth-value 1 (tuatara.defaults::markdown-link-at line (1- (length line)))))
+    (false (tuatara.defaults::markdown-link-at line 8)))
+  ;; a line of nothing but brackets takes no time to speak of
+  (let ((start (get-internal-real-time)))
+    (false (tuatara.defaults::markdown-link-at (make-string 4000 :initial-element #\[) 3999))
+    (true (< (- (get-internal-real-time) start) internal-time-units-per-second)))
+  ;; what the link commands write is read back: the label, and the file or the address
+  (with-test-directory (dir)
+    (let ((buffer (tuatara.buffer:make-buffer "*links*" :text "" :file (namestring (merge-pathnames "n.md" dir)))))
+      (unwind-protect
+           (progn
+             (tuatara.modes:set-major-mode buffer 'tuatara.defaults::markdown-mode)
+             (dolist (label '("plain" "a [b] c" "a]" "back\\slash\\"))
+               (dolist (name '("a (1).md" "50%20x.md" "c#.md" "a<b>.md" "(.md"))
+                 (destructuring-bind (read target)
+                     (multiple-value-list
+                      (tuatara.defaults::markdown-link-at
+                       (tuatara.defaults::mode-link-text (tuatara.defaults::buffer-major-mode buffer) buffer
+                                                         (format nil "file:~a" name) label)
+                       1))
+                   (is string= label read)
+                   (is string= name (tuatara.io:percent-decoded target))
+                   (false (find #\# target)))))
+             (is equal '("w" "https://x.org/a_(b)#c%20d")
+                 (multiple-value-list
+                  (tuatara.defaults::markdown-link-at
+                   (tuatara.defaults::mode-link-text (tuatara.defaults::buffer-major-mode buffer) buffer
+                                                     "https://x.org/a_(b)#c%20d" "w")
+                   1))))
+        (tuatara.buffer:kill-buffer buffer)))))

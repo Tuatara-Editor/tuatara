@@ -120,6 +120,28 @@ the frontend and the editor."
               (tuatara.buffer:buffer-string (buffer)))
           (true (conflicts-of "a.txt")))))))
 
+(define-test (conflicts outside-the-part-shown)
+  ;; a conflict outside the part of a narrowed buffer shown is gone to, the buffer widened
+  (with-test-directory (dir)
+    (let ((places '()))
+      (flet ((buffer () (tuatara.buffer:find-buffer "a.txt")))
+        (flet ((note () (push (tuatara.buffer:buffer-point (buffer)) places))
+               (narrow () (setf (tuatara.buffer:buffer-point (buffer)) 0)
+                 (tuatara.buffer:narrow-buffer (buffer) 0 (search "middle" *two-conflicts*))))
+          (conflict-session dir *two-conflicts*
+                            (list #'narrow "C-c ^ n" "C-c ^ n" #'note
+                                  #'narrow "C-c ^ n" "C-c ^ u" #'note)))
+        (is equal (list (search "<<<<<<<" *two-conflicts* :from-end t)
+                        (search "<<<<<<<" (format nil "top~%ours one~%middle~%<<<<<<<")))
+            (reverse places))))))
+
+(define-test (conflicts after-a-lone-carriage-return)
+  ;; a carriage return alone ends a line, for the search and for the check of what it found
+  (let ((rope (tuatara.text:string->rope (substitute #\Return #\Newline *two-conflicts*))))
+    (let ((found (tuatara.defaults::conflict-find-all rope)))
+      (is = 2 (length found))
+      (is eql t (tuatara.defaults::conflict-marker-line-p rope (first (second found)) #\<)))))
+
 (define-test (conflicts base-and-both)
   ;; b keeps the base where there is one, and says there is none in a conflict without;
   ;; a keeps both sides, the first then the second

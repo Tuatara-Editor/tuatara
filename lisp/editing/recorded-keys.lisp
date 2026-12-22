@@ -153,7 +153,7 @@ recording begins with it, even when plays insert the counter before that
 recording begins."
   (setf *keys-counter* (or (prefix-argument)
                            (read-whole-number "Counter (~d): " *keys-counter*
-                                              :valid (constantly t) :refusal "Not a whole number."))
+                                              :signed t :valid (constantly t) :refusal "Not a whole number."))
         *keys-counter-set* (and (not (keys-recording-p)) *keys-counter*))
   (message "The counter is ~d" *keys-counter*))
 

@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.72"
+  :version "0.90.73"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -31,9 +31,9 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                                                                (:file "newlines")))
                (:module "io"       :serial t :components
                         ((:file "package") (:file "posix") (:file "directories") (:file "whole-files") (:file "kinds")
-                         (:file "in-place") (:file "isolation") (:file "files") (:file "watch") (:file "save")
-                         (:file "programs") (:file "processes") (:file "scopes") (:file "sandbox") (:file "operations")
-                         (:file "deflate") (:file "zip")))
+                         (:file "in-place") (:file "isolation") (:file "files") (:file "watch") (:file "changes")
+                         (:file "save") (:file "programs") (:file "processes") (:file "scopes") (:file "sandbox")
+                         (:file "operations") (:file "deflate") (:file "zip")))
                (:module "dates"    :serial t :components ((:file "package") (:file "dates") (:file "zones")))
                (:module "syntax"   :serial t :components
                         ((:file "package") (:file "literal-search") (:file "regex-syntax") (:file "named-patterns")
@@ -92,8 +92,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "records") (:file "enchant") (:file "toggles") (:file "spellcheck") (:file "windows")
                          (:file "frames") (:file "own-files") (:file "snippets") (:file "fill") (:file "current-line")
                          (:file "current-column") (:file "colour-codes") (:file "soft-wrap") (:file "centred-text")
-                         (:file "display-fill-column") (:file "csv-column") (:file "recorded-keys") (:file "shown-files")
-                         (:file "conflicts")))
+                         (:file "display-fill-column") (:file "csv-column") (:file "recorded-keys")
+                         (:file "shown-files") (:file "conflicts")))
                (:module "pattern-questions" :pathname "search" :components ((:file "questions")))
                (:module "buffer-commands" :pathname "buffers" :components ((:file "commands")))
                (:module "files"   :serial t :components
@@ -123,7 +123,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "formatted-blocks") (:file "latex-fonts") (:file "latex-pictures") (:file "export-core")
                          (:file "latex") (:file "latex-languages") (:file "export-settings") (:file "keywords")
                          (:file "pictures") (:file "foreign-text")
-                         (:file "docx") (:file "docx-templates") (:file "docx-read") (:file "office-read")
+                         (:file "docx") (:file "docx-templates") (:file "office-package") (:file "docx-read")
+                         (:file "office-read")
                          (:file "odf-read") (:file "template-import") (:file "docx-import") (:file "latex-import")
                          (:file "refile") (:file "capture") (:file "prose")
                          (:static-file "template-org" :pathname "../../data/latex-templates/org.tex")
@@ -154,8 +155,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "lisp-macroexpand")))
                (:module "lsp"     :serial t :components
                         ((:file "tools") (:file "usual-tools") (:file "format") (:file "client") (:file "documents")
-                         (:file "diagnostics") (:file "features") (:file "hints") (:file "semantic") (:file "symbols")
-                         (:file "watching") (:file "folding") (:file "org-blocks") (:file "lsp")))
+                         (:file "servers") (:file "diagnostics") (:file "features") (:file "hints") (:file "semantic")
+                         (:file "symbols") (:file "watching") (:file "folding") (:file "org-blocks") (:file "lsp")))
                (:module "git"     :serial t :components
                         ((:file "hunks") (:file "git") (:file "commits") (:file "stash") (:file "branches")
                          (:file "log") (:file "remote") (:file "history") (:file "references") (:file "files")
@@ -313,8 +314,10 @@ libraries are loaded when a window opens."
                (:file "org-agenda-reading")
                (:file "office-reading-limits")
                (:file "office-holdings")
+               (:file "office-words")
                (:file "org-blocks")
                (:file "org-internals")
+               (:file "org-dates-clocks")
                (:file "org-odd-input")
                (:file "org-review-fixes")
                (:file "org-file-lines")

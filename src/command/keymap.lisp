@@ -53,7 +53,7 @@ one of its parents, which no lookup would come out of."
     (loop for above = parent then (keymap-%parent above)
           while above
           when (eq above keymap)
-            do (refuse "~a would be its own parent." (or (keymap-name keymap) "The keymap")))
+            do (refuse "~a would be its own parent" (or (keymap-name keymap) "The keymap")))
     (unless (eq parent (keymap-%parent keymap))
       (incf *keymaps-generation*)
       (setf (keymap-%parent keymap) parent))
@@ -75,10 +75,23 @@ instead with REPLACE, else that is an error. Called with the keymaps held
   (let ((next (gethash spec (keymap-table keymap))))
     (cond ((keymap-p next) next)
           ((and next (not replace))
-           (refuse "~a is bound to ~(~a~), not a prefix key." (tuatara.frontend:key-description spec) next))
-          (t (incf *keymaps-generation*)
-             (setf (gethash spec (keymap-table keymap))
-                   (make-keymap :name (tuatara.frontend:key-description spec)))))))
+           (refuse "~a is bound to ~(~a~), not a prefix key" (tuatara.frontend:key-description spec) next))
+          (t (bind-spec keymap spec (make-keymap :name (tuatara.frontend:key-description spec)))))))
+
+(defun bind-spec (keymap spec binding)
+  "Bind the key SPEC of KEYMAP to BINDING, a command, a keymap or :UNDEFINED,
+or unbind it with NIL; returns BINDING. The key's label (SET-KEY-LABEL) goes
+with what the key did before: one unbound, or given something else to do,
+loses it. Called with the keymaps held (WITH-KEYMAPS-HELD)."
+  (let ((before (gethash spec (keymap-table keymap)))
+        (labels (gethash keymap *key-labels*)))
+    (incf *keymaps-generation*)
+    (when (and labels (not (eq before binding)) (or before (null binding)))
+      (remhash spec labels))
+    (if binding
+        (setf (gethash spec (keymap-table keymap)) binding)
+        (remhash spec (keymap-table keymap)))
+    binding))
 
 (defun set-key-label (keymap keys label)
   "Give KEYS, a key sequence in KEYMAP, the LABEL (a string) the key hints
@@ -87,7 +100,7 @@ of its keymap. NIL takes the label away. A prefix before the last key is made
 when KEYS has none yet; a key bound to a command is no prefix, which is an
 error."
   (let ((specs (if (stringp keys) (tuatara.frontend:parse-key-sequence keys) keys)))
-    (when (null specs) (refuse "Empty key sequence."))
+    (when (null specs) (refuse "Empty key sequence"))
     (with-keymaps-held
       (loop for (spec . rest) on specs
             do (if rest
@@ -119,19 +132,14 @@ to COMMAND (a command symbol, a keymap, NIL to unbind, or :UNDEFINED to take
 the key away from the keymaps consulted after KEYMAP too, as a major mode takes
 the modal keys away in its buffers) in KEYMAP. Prefix keymaps are created as
 needed to bind; unbinding makes none, and changes nothing where KEYMAP has no
-prefix keymap of its own on the way to the last key."
+prefix keymap of its own on the way to the last key. A key given something else
+to do than it did loses the label it had (SET-KEY-LABEL)."
   (let ((specs (if (stringp keys) (tuatara.frontend:parse-key-sequence keys) keys)))
-    (when (null specs) (refuse "Empty key sequence."))
+    (when (null specs) (refuse "Empty key sequence"))
     (with-keymaps-held
       (incf *keymaps-generation*)
       (loop for (spec . rest) on specs
-            do (cond ((and (null rest) command)
-                      (setf (gethash spec (keymap-table keymap)) command))
-                     ((null rest)
-                      (remhash spec (keymap-table keymap))
-                      ;; an unbound key keeps no label
-                      (let ((labels (gethash keymap *key-labels*)))
-                        (when labels (remhash spec labels))))
+            do (cond ((null rest) (bind-spec keymap spec command))
                      (command (setf keymap (prefix-keymap keymap spec :replace t)))
                      (t (let ((prefix (gethash spec (keymap-table keymap))))
                           (if (keymap-p prefix) (setf keymap prefix) (return)))))))

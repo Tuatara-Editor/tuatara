@@ -45,7 +45,7 @@
 (define-test (docx-view look-rows-held-to-a-list)
   ;; the pages table, like every table of a document's look, shows no more rows than a list does
   (with-test-directory (dir)
-    (let ((tuatara.defaults::*docx-reading*
+    (let ((tuatara.defaults::*office-reading*
             (tuatara.defaults::docx-reading-of (write-docx-report (merge-pathnames "r.docx" dir))))
           (tuatara.defaults::*office-most-listed* 2))
       (let* ((body (tuatara.text:xml-parse (format nil "<w:body>~{~a~}</w:body>"
@@ -163,7 +163,7 @@
                                                            :test #'string=))
                                     (docx-report-parts))))
            (source (write-docx-parts (merge-pathnames "fetch.docx" dir) parts))
-           (tuatara.defaults::*docx-reading* (tuatara.defaults::docx-reading-of source))
+           (tuatara.defaults::*office-reading* (tuatara.defaults::docx-reading-of source))
            (tuatara.defaults::*template-import* (tuatara.defaults::make-template-import)))
       (tuatara.defaults::docx-import-note-fetched (mapcar #'car parts))
       (let ((notes (format nil "~{~a~%~}" (tuatara.defaults::template-import-notes
@@ -216,9 +216,9 @@
   (let* ((xml (format nil "<table:table><table:table-row>~{~a~}</table:table-row></table:table>"
                       (make-list 20000 :initial-element "<table:table-cell table:number-columns-repeated='64'/>")))
          (table (tuatara.text:xml-root (tuatara.text:xml-parse xml)))
-         (tuatara.defaults::*docx-reading* (tuatara.defaults::make-docx-reading nil nil nil)))
+         (tuatara.defaults::*office-reading* (tuatara.defaults::make-docx-reading)))
     (is = tuatara.defaults::*sheet-most-columns* (length (first (tuatara.defaults::odf-table-rows table))))
-    (setf (tuatara.defaults::docx-reading-room tuatara.defaults::*docx-reading*) 1000)
+    (setf (tuatara.defaults::office-reading-room tuatara.defaults::*office-reading*) 1000)
     (let* ((before (bytes-consed))
            (full (handler-case (progn (tuatara.defaults::odf-table-rows table) nil)
                    (tuatara.defaults::office-note-full () t)))
@@ -326,7 +326,7 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
            (parts (cons (cons "word/footer1.xml" footer)
                         (remove "word/footer1.xml" (docx-report-parts) :key #'car :test #'string=)))
            (source (write-docx-parts (merge-pathnames "fields.docx" dir) parts))
-           (tuatara.defaults::*docx-reading* (tuatara.defaults::docx-reading-of source))
+           (tuatara.defaults::*office-reading* (tuatara.defaults::docx-reading-of source))
            (tuatara.defaults::*template-import* (tuatara.defaults::make-template-import)))
       (tuatara.defaults::docx-import-note-fetched (mapcar #'car parts))
       (let ((notes (format nil "~{~a~%~}" (tuatara.defaults::template-import-notes

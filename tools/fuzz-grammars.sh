@@ -54,6 +54,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -n "$hostile" ] && [ -z "$counted" ]; then iterations=300; fi
+grammars_listed_or_stop tools/fuzz-grammars.sh "$@"
 tools/grammars.sh
 mkdir -p build/fuzz/cases build/tools/fuzz-lib
 names=("$@")

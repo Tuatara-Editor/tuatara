@@ -50,19 +50,16 @@ begins as an encrypted file does, namely a line of *ENCRYPTED-TEXT-HEADERS*
 of *ENCRYPTED-SIGNATURES* where it belongs. It is also true when HEAD is the
 first packet of a binary OpenPGP message, its tag and version as gpg writes them
 \(TUATARA.IO:OPENPGP-PACKET-P)."
-  (flet ((octet (i) (and (< i (length head))
-                         (let ((x (elt head i))) (if (characterp x) (char-code x) x)))))
-    (let* ((start (position-if-not (lambda (x)
-                                     (member (if (characterp x) (char-code x) x) tuatara.text:*blank-octets*))
-                                   head))
-           (text (map 'string (lambda (x) (if (characterp x) x (code-char x)))
-                      (subseq head (or start 0) (min (length head) (+ (or start 0) 40))))))
+  (labels ((code (x) (if (characterp x) (char-code x) x))
+           (octet (i) (and (< i (length head)) (code (elt head i))))
+           (text-of (from count)
+             (map 'string (lambda (x) (code-char (code x)))
+                  (subseq head from (min (length head) (+ from count))))))
+    (let* ((start (or (position-if-not (lambda (x) (member (code x) tuatara.text:*blank-octets*)) head) 0))
+           (text (text-of start 40)))
       (or (some (lambda (header) (uiop:string-prefix-p header text)) *encrypted-text-headers*)
           (and (uiop:string-prefix-p "-----BEGIN " text)
-               (search "Proc-Type: 4,ENCRYPTED"
-                       (map 'string
-                            (lambda (x) (if (characterp x) x (code-char x)))
-                            (subseq head 0 (min (length head) 200)))))
+               (search "Proc-Type: 4,ENCRYPTED" (text-of 0 200)))
           (loop for (at . signature) in *encrypted-signatures*
                 thereis (let ((codes (if (stringp signature) (map 'list #'char-code signature) signature)))
                           (loop for code in codes

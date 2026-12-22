@@ -189,11 +189,8 @@ select as FORWARD does from the gap's other side, then walk back the rest."
         (progn (goto (funcall motion b (point) n))
                (setf (tuatara.buffer:buffer-mark-active-p b) t))
         (progn
-          (let ((*selection-reach* :behind)
-                (given (prefix-given)))
-            (set-prefix *editor* nil)
-            (unwind-protect (funcall forward)
-              (set-prefix *editor* (car given) (cdr given))))
+          (let ((*selection-reach* :behind))
+            (call-without-prefix forward))
           (when (> n 1)
             (goto (funcall motion b (point) (1- n))))))
     (say-marked label)))

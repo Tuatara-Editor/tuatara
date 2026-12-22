@@ -394,6 +394,12 @@ buffer. Returns the slice."
 
 ;; a file shown from its own octets and renamed by Tuatara, its contents untouched, is not stale: the change
 ;; time (ctime) the rename moved is noted again
+(define-test (visiting-and-saving changed-on-disk-names-file-as-it-is)
+  ;; a name with [, * and ? is said as the system knows it, without Lisp's escapes
+  (is string= "/x/a[1]*b?.txt changed on disk since it was read or saved"
+      (princ-to-string (make-condition 'tuatara.io::file-changed-on-disk
+                                       :path (sb-ext:parse-native-namestring "/x/a[1]*b?.txt")))))
+
 (define-test (visiting-and-saving renamed-file-not-stale)
   (dolist (lease '(nil t))
     (with-test-directory (dir)
@@ -1809,8 +1815,8 @@ one starts afresh."
         (is string= "untitled" (current-name editor))
         (is string= "hi" (session-text editor))
         ;; leaving would lose it: asked about, as a file's buffer is
-        (true (tuatara.defaults::unsaved-p (tuatara.buffer:find-buffer "untitled")))
-        (false (tuatara.defaults::unsaved-p (tuatara.buffer:find-buffer "*scratch*"))))
+        (true (tuatara.defaults::leaving-loses-p (tuatara.buffer:find-buffer "untitled")))
+        (false (tuatara.defaults::leaving-loses-p (tuatara.buffer:find-buffer "*scratch*"))))
       (multiple-value-bind (f editor) (run-keys "SPC N" :width 120 :height 10)
         (declare (ignore f))
         (is string= "untitled<2>" (current-name editor)))
@@ -3376,3 +3382,67 @@ said of writing meanwhile."
       (ignore-errors (tuatara.io:delete-tree (concatenate 'string link "/")))
       (true (probe-file (concatenate 'string real "file.txt")) "the file the link leads to is still there")
       (true (tuatara.io:path-kind real :follow nil)))))
+
+(define-test (visiting-and-saving copying-what-never-ends-is-stopped)
+  ;; an input that always has more to give (a program writing without end) is never waited for: asking the copy to
+  ;; stop still ends it at the next block
+  (with-open-file (zeros "/dev/zero" :element-type '(unsigned-byte 8))
+    (with-open-file (out "/dev/null" :direction :output :if-exists :append :element-type '(unsigned-byte 8))
+      (let ((from (sb-sys:fd-stream-fd zeros)) (to (sb-sys:fd-stream-fd out)) (most (* 64 1024 1024)))
+        (is equal '(0 nil t) (multiple-value-list (tuatara.io:copy-descriptor from to :limit most :cancel (list t))))
+        (let ((tuatara.runtime::*work-cancel* (list t)))
+          (fail (tuatara.io:copy-descriptor from to :limit most) 'tuatara.runtime:job-stopped))))))
+
+(define-test (visiting-and-saving stale-text-stays-read-only-past-its-safe-visit)
+  ;; a file rewritten in place under its safe visit leaves a text not to be trusted: ending the safe visit does
+  ;; not make it editable, and reading the file again does
+  (with-temp-file (path (to-octets (format nil "hello~%")))
+    (let ((b (tuatara.io:visit-file path :safe t)))
+      (unwind-protect
+           (progn
+             (tuatara.io::note-disk-status b :stale)
+             (tuatara.io:end-safe-visit b)
+             (true (tuatara.buffer:buffer-read-only-p b))
+             (is eq :stale (tuatara.io:file-disk-state b))
+             (tuatara.io:revert-buffer-file b)
+             (false (tuatara.io:file-disk-state b))
+             (false (tuatara.buffer:buffer-read-only-p b)))
+        (tuatara.buffer:kill-buffer b)))))
+
+(define-test (visiting-and-saving buffer-name-kept-when-the-name-stays)
+  ;; a file moved to another directory, or whose directory is renamed, has the name it had: so has its buffer;
+  ;; one given another name is named after it
+  (with-test-directory (dir)
+    (flet ((under (name) (concatenate 'string (tuatara.io:native dir) name)))
+      (ensure-directories-exist (under "a/"))
+      (ensure-directories-exist (under "b/"))
+      (put-file (under "a/hihi.txt") "text")
+      (with-visited (buffer (under "a/hihi.txt"))
+        (tuatara.defaults::rename-path-following (under "a/hihi.txt") (under "b/hihi.txt") :tell nil)
+        (is string= "hihi.txt" (tuatara.buffer:buffer-name buffer))
+        (tuatara.defaults::rename-path-following (under "b") (under "c") :tell nil)
+        (is string= "hihi.txt" (tuatara.buffer:buffer-name buffer))
+        (is string= (under "c/hihi.txt") (tuatara.io:native (tuatara.buffer:buffer-file buffer)))
+        (tuatara.defaults::rename-path-following (under "c/hihi.txt") (under "c/kea.txt") :tell nil)
+        (is string= "kea.txt" (tuatara.buffer:buffer-name buffer))))))
+
+(define-test (visiting-and-saving comparison-shown-again-in-its-buffer)
+  ;; a second pair of files of the same names has a buffer of its own, and has that one again when compared again
+  (with-test-directory (dir)
+    (flet ((under (name) (concatenate 'string (tuatara.io:native dir) name))
+           (compared () (remove-if-not (lambda (buffer) (uiop:string-prefix-p "*Diff: x.txt and y.txt*"
+                                                                              (tuatara.buffer:buffer-name buffer)))
+                                       tuatara.buffer:*buffers*)))
+      (dolist (name '("a/x.txt" "a/y.txt" "b/x.txt" "b/y.txt"))
+        (ensure-directories-exist (under name))
+        (put-file (under name) name))
+      (unwind-protect
+           (let ((tuatara.defaults::*modal-editing* nil))
+             (run-keys (loop for directory in '("a/" "b/" "b/" "a/" "b/")
+                             collect (let ((directory directory))
+                                       (lambda ()
+                                         (tuatara.defaults::show-differences (under (concatenate 'string directory "x.txt"))
+                                                                             (under (concatenate 'string directory "y.txt"))))))
+                       :width 100)
+             (is = 2 (length (compared))))
+        (mapc #'tuatara.buffer:kill-buffer (compared))))))

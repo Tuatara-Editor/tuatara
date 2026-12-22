@@ -106,7 +106,7 @@ the editor is busy, so that C-g can stop work and keys typed meanwhile are kept.
   ;; a key of two words written into a header is never split by the line's end
   (let ((key (tuatara.command:mark-key "C-c q")))
     (is equal (list "; aaaa" (format nil "; ~a" key))
-        (tuatara.defaults::fill-lines (list (format nil "; aaaa ~a" key)) 11 "; #" :marks t))))
+        (tuatara.defaults::fill-lines (list (format nil "; aaaa ~a" key)) 11 ";" :marks t))))
 
 (define-test (scratch question-details-names-as-they-are)
   ;; a file's name in a question's details shows every character it has: marks of keys in it are never read
@@ -538,7 +538,7 @@ then type THEN; return the frontend and the editor."
   ;; a form not closed is said plainly
   (true (showing (fresh-start (format nil "o ~a C-x h M-x e v a l - r e g i o n RET" (key-string "(+ 1 2) (list 3"))
                               :width 160)
-                 "Error: The text ends inside a form: a bracket or a string is not closed."))
+                 "Error: The text ends inside a form: a bracket or a string is not closed"))
   ;; eval-buffer: every form in the buffer, the header's comments skipped
   (let ((f (fresh-start (format nil "o ~a M-x e v a l - b u f f e r RET"
                                 (key-string "(defparameter *eight* 8) (* *eight* 2)"))

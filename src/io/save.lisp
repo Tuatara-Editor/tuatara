@@ -27,7 +27,7 @@
 (define-condition file-changed-on-disk (error)
   ((path :initarg :path :reader file-changed-on-disk-path :documentation "The file."))
   (:report (lambda (c stream)
-             (format stream "~a changed on disk since it was read or saved" (file-changed-on-disk-path c))))
+             (format stream "~a changed on disk since it was read or saved" (native (file-changed-on-disk-path c)))))
   (:documentation "A save found the file changed by someone else since the buffer read or saved it."))
 
 (setf (documentation 'file-changed-on-disk-path 'function) "The file a FILE-CHANGED-ON-DISK concerns.")
@@ -268,15 +268,14 @@ descriptor and path, or NIL when CANCEL's car turned true first."
                                                 (guard t))
   "Overwrite TARGET with ROPE where it is, for a file that must keep its inode
 or its owner; with NOFOLLOW, never through a symbolic link at TARGET. MODE, a
-function of the file's permissions, gives those it gets instead. With GUARD,
-a file no longer the one EXISTING describes is refused just before it is
-opened (CHECK-UNCHANGED). With BACKUP, a
-copy of the old content is made first and MAPPINGS still reading TARGET's octets
-move onto it, so that nothing reads the file while it is rewritten; the copy is
-removed once the new content is on disk, and kept, with its name in the error,
-when the write fails. WHOLE writes the text with one call, as the files of
-pseudo file systems want. CANCEL is heeded until the file itself is
-touched. Returns :DONE, or :STOPPED."
+function of the file's permissions, gives those it gets instead. With GUARD, a
+file no longer the one EXISTING describes is refused just before it is opened
+\(CHECK-UNCHANGED). With BACKUP, a copy of the old content is made first and
+MAPPINGS still reading TARGET's octets move onto it, so that nothing reads the
+file while it is rewritten; the copy is removed once the new content is on
+disk, and kept, with its name in the error, when the write fails. WHOLE writes
+the text with one call, as the files of pseudo file systems want. CANCEL is
+heeded until the file itself is touched. Returns :DONE, or :STOPPED."
   (when existing
     ;; before any backup is made: a file this user cannot write is refused at once
     (handler-case (sb-posix:access (native target) sb-posix:w-ok)
@@ -356,24 +355,24 @@ touched. Returns :DONE, or :STOPPED."
       :done)))
 
 (defun write-text-file (rope path &key (expected :any) mappings cancel progress (follow-links t) mode)
-  "Save ROPE as the file at PATH, renamed over it (WRITE-BY-RENAME) or in place. EXPECTED is the STAMP the
-buffer last read or wrote, NIL for a file that was not there, or :ANY to skip
-the check; a file changed since signals FILE-CHANGED-ON-DISK (one deleted since
-is simply written again), after a save in place of it cut short is put right
-\(RECOVER-BEFORE-SAVING). MAPPINGS are those still reading PATH's octets, moved
-to a copy before any write in place. With FOLLOW-LINKS NIL, PATH itself is
-written: a symbolic link there, found first or put there while the file is
-written, is refused, never followed. MODE, a function of the permissions the
-file would have (a number, as #o644), gives those it gets instead. Returns the
-new stamp, the file written (a symlink's target), and true when only the
-changes were written, in place (WRITE-CHANGES-IN-PLACE), MAPPINGS still
-reading the file where it is unchanged; or :STOPPED when CANCEL stopped it
-with the file untouched. Refused (WRITING-REFUSED) where nothing
-may be written, looked at again on the file opened when it is written in
-place. While some place is refused (WRITING-REFUSED-ANYWHERE-P), a file with
-other names is never written in place, for one of them may be in such a
-place: it is saved as a file of its own, its other names keeping what they
-held, and that is told (TELL-WRITING)."
+  "Save ROPE as the file at PATH, renamed over it (WRITE-BY-RENAME) or in
+place. EXPECTED is the STAMP the buffer last read or wrote, NIL for a file that
+was not there, or :ANY to skip the check; a file changed since signals
+FILE-CHANGED-ON-DISK (one deleted since is simply written again), after a save
+in place of it cut short is put right (RECOVER-BEFORE-SAVING). MAPPINGS are
+those still reading PATH's octets, moved to a copy before any write in place.
+With FOLLOW-LINKS NIL, PATH itself is written: a symbolic link there, found
+first or put there while the file is written, is refused, never followed. MODE,
+a function of the permissions the file would have (a number, as #o644), gives
+those it gets instead. Returns the new stamp, the file written (a symlink's
+target), and true when only the changes were written, in place
+\(WRITE-CHANGES-IN-PLACE), MAPPINGS still reading the file where it is
+unchanged; or :STOPPED when CANCEL stopped it with the file untouched. Refused
+\(WRITING-REFUSED) where nothing may be written, looked at again on the file
+opened when it is written in place. While some place is refused
+\(WRITING-REFUSED-ANYWHERE-P), a file with other names is never written in
+place, for one of them may be in such a place: it is saved as a file of its
+own, its other names keeping what they held, and that is told (TELL-WRITING)."
   (let* ((target (if follow-links (resolve-links path) (expand-path path)))
          (existing (let ((stamp (progn (check-writing target "save")
                                        (path-stamp target :follow follow-links))))
@@ -430,7 +429,7 @@ held, and that is told (TELL-WRITING)."
                               (t (when (and apart (eq r :done))
                                    (tell-writing (format nil "~a had ~d names: saved as a file of its own, the others ~
                                                               keep what they held, as one of them may be evidence"
-                                                         target names)))
+                                                         (native target) names)))
                                  r)))))))
       (if (eq result :stopped)
           :stopped
@@ -460,7 +459,7 @@ file where nothing changed, kept as before."
 (defun check-savable (buffer path)
   "Signal an error unless BUFFER can be saved as PATH: it has a file or PATH,
 and its text is still what was read (not stale)."
-  (unless path (refuse "Buffer ~a has no file to save to." (tuatara.buffer:buffer-name buffer)))
+  (unless path (refuse "Buffer ~a has no file to save to" (tuatara.buffer:buffer-name buffer)))
   (when (eq (file-disk-state buffer) :stale)
     (refuse "Buffer ~a cannot be saved: its file was rewritten on disk while the buffer was shown from it, ~
 so its text is no longer what was read. Revert it to read the file again."
@@ -575,7 +574,7 @@ file on disk is then the editor's own doing."
 
 (defmethod tuatara.runtime:job-take-in ((job save-job))
   "A save done marks its buffer saved as of the text it wrote."
-  (when (eq (save-job-status job) :done)
+  (when (eq (tuatara.runtime:published (save-job-status job)) :done)
     (record-save (save-job-buffer job) (save-job-path job) (save-job-stamp job) (save-job-content job)
                  (or (save-job-written job) (tuatara.text:version-rope (save-job-version job)))
                  (save-job-in-place job))))
@@ -586,13 +585,12 @@ begins: refused when BUFFER cannot be saved there (CHECK-SAVABLE) or is being
 saved already, and with FILE-CHANGED-ON-DISK when the file there is not as the
 buffer last read or saved it, unless FORCE; a file with the journal of a save
 in place cut short beside it is put right first and checked then, as it is
-written (WRITE-TEXT-FILE). Five values: PATH in full, the
-stamp the file is expected to have (SAVE-EXPECTED), BUFFER's version now, the
-transform of its text (HOST-SAVE-TRANSFORM) and the mappings the writing must
-leave whole."
+written (WRITE-TEXT-FILE). Five values: PATH in full, the stamp the file is
+expected to have (SAVE-EXPECTED), BUFFER's version now, the transform of its
+text (HOST-SAVE-TRANSFORM) and the mappings the writing must leave whole."
   (check-savable buffer path)
   (when (save-of buffer)
-    (refuse "Buffer ~a is already being saved." (tuatara.buffer:buffer-name buffer)))
+    (refuse "Buffer ~a is already being saved" (tuatara.buffer:buffer-name buffer)))
   (let* ((path (expand-path path))
          (expected (save-expected buffer path force)))
     (unless (or (eq expected :any) (eq (tuatara.buffer:buffer-local buffer :file-class) :pseudo))
@@ -630,9 +628,10 @@ the buffer stays usable, edits included. Checked first as every save is
                                              :progress (lambda (done total) (declare (ignore total))
                                                          (setf (save-job-done job) done)))
                           (if (eq stamp :stopped)
-                              (setf (save-job-status job) :stopped)
-                              (setf (save-job-stamp job) stamp (save-job-target job) target
-                                    (save-job-in-place job) in-place (save-job-status job) :done))))
+                              (tuatara.runtime:publish (save-job-status job) :stopped)
+                              (progn (setf (save-job-stamp job) stamp (save-job-target job) target
+                                           (save-job-in-place job) in-place)
+                                     (tuatara.runtime:publish (save-job-status job) :done)))))
                    (let-go)))
            :name "tuatara save")
           ;; no thread to write on: the job has failed, and its work never runs

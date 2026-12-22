@@ -467,6 +467,90 @@ Adwaita Mono 11 on ao-dark."
           (is equalp (painted-pixels whole (frame "a !== b") width height)
               (painted-pixels f (frame "a !== b") width height)))))))
 
+;; a row in a face's own font, or of Arabic letters joined, is laid out as one: a letter changed moves the rest
+(define-test (gtk rows-changed-in-part-repaint-runs-laid-out-as-one)
+  (tuatara.display:register-face :test-own-font-sample "A test face with a font of its own." (list :font "Sans 11"))
+  (tuatara.display:register-face :test-bold-sample "A test face in bold." (list :bold t))
+  (with-painting-window (f)
+    (with-painting-window (whole)
+      (flet ((columns (old new spans)
+               (multiple-value-list (tuatara.frontend.gtk::changed-columns (list old nil spans) (list new nil spans))))
+             (frame (text) (tuatara.frontend.gtk:make-frame (vector (list text nil '((0 17 :test-own-font-sample)))))))
+        ;; the whole of the span in its own font, not only the letter changed
+        (is equal '(0 18) (columns "illumination here" "Wllumination here" '((0 17 :test-own-font-sample))))
+        (is equal '(0 2) (columns "illumination here" "Wllumination here" '()))
+        ;; the whole joined run
+        (let ((old (format nil "~{~c~}" (mapcar #'code-char '(#x643 #x62A #x628 #x643 #x62A #x628 #x633 #x634))))
+              (new (format nil "~{~c~}" (mapcar #'code-char '(#x643 #x62A #x628 #x643 #x62A #x628 #x627 #x627)))))
+          (is equal '(0 9) (columns old new '((0 8 :right-to-left)))))
+        ;; painted in part, as when painted whole: the span in its own font; the row's face in its own font, with
+        ;; no spans and with a span of another face over it, combined with the row's
+        (let ((width (+ 12 (* 30 (tuatara.frontend.gtk::cell-width f))))
+              (height (+ 8 (tuatara.frontend.gtk::cell-height f))))
+          (flet ((same-p (make)
+                   (tuatara.frontend.gtk::forget-kept-rows f)
+                   (painted-pixels f (funcall make "illumination here") width height)
+                   (equalp (painted-pixels whole (funcall make "Wllumination here") width height)
+                           (painted-pixels f (funcall make "Wllumination here") width height))))
+            (true (same-p #'frame) "a span in its own font")
+            (true (same-p (lambda (text)
+                            (tuatara.frontend.gtk:make-frame (vector (list text :test-own-font-sample '())))))
+                  "a row in its own font")
+            (true (same-p (lambda (text)
+                            (tuatara.frontend.gtk:make-frame
+                             (vector (list text :test-own-font-sample '((0 17 :test-bold-sample)))))))
+                  "a row in its own font, a bold span over it")))))))
+
+(define-test (gtk rows-changed-in-part-look-at-spans-once)
+  ;; the runs of a row laid out as one are worked out once for the row painted before and the row now, a face's
+  ;; colours asked for once a span
+  (tuatara.display:register-face :test-bold-sample "A test face in bold." (list :bold t))
+  (with-painting-window (f)
+    (true f)
+    (let ((asked 0))
+      (sb-int:encapsulate 'tuatara.frontend.gtk::face-colours 'counted
+                          (lambda (function spec) (incf asked) (funcall function spec)))
+      (unwind-protect
+           (tuatara.frontend.gtk::changed-columns (list "abc def ghi" nil '((0 3 :test-bold-sample) (4 7 :right-to-left)))
+                                                  (list "abc dxf ghi" nil '((0 3 :test-bold-sample) (4 7 :right-to-left))))
+        (sb-int:unencapsulate 'tuatara.frontend.gtk::face-colours 'counted))
+      (true (<= asked 2) "~d asked" asked))))
+
+(define-test (gtk rows-kept-let-go-when-painting-fails)
+  ;; a failure while the rows are painted leaves no rows kept that were painted in part or whose textures are let
+  ;; go of: the next frame is painted whole, as a window that never failed paints it
+  (with-painting-window (f)
+    (with-painting-window (whole)
+      (flet ((frame (text) (tuatara.frontend.gtk:make-frame (vector (list text nil '()) (list "second" nil '())))))
+        (let ((width (+ 12 (* 20 (tuatara.frontend.gtk::cell-width f))))
+              (height (+ 8 (* 2 (tuatara.frontend.gtk::cell-height f)))))
+          (painted-pixels f (frame "first") width height)
+          (sb-int:encapsulate 'tuatara.frontend.gtk::paint-piece 'failing
+                              (lambda (function &rest arguments)
+                                (declare (ignore function arguments))
+                                (error "a stand-in failure")))
+          (unwind-protect
+               (fail (painted-pixels f (frame "other") width height))
+            (sb-int:unencapsulate 'tuatara.frontend.gtk::paint-piece 'failing))
+          (false (tuatara.frontend.gtk::gtk-kept-rows f))
+          (is equalp (painted-pixels whole (frame "other") width height)
+              (painted-pixels f (frame "other") width height)))))))
+
+(define-test (gtk joined-arabic-underlined)
+  ;; a joined Arabic run in an underlined face is underlined as Latin letters are
+  (tuatara.display:register-face :test-underline-sample "A test face underlined." (list :underline t))
+  (let ((arabic (format nil "~{~c~}" (mapcar #'code-char '(#x643 #x62A #x628 #x643 #x62A #x628)))))
+    (flet ((ink (spans)
+             (let ((frame (tuatara.frontend.gtk:make-frame (vector (list arabic nil spans) nil))))
+               (setf (tuatara.frontend.gtk::frame-cursor-row frame) 1)
+               (tuatara.frontend.gtk:call-with-painted-frame
+                (lambda (surface width height cell-width cell-height)
+                  (declare (ignore height cell-width))
+                  (loop for y below cell-height
+                        collect (loop for x below width collect (tuatara.frontend.gtk:pixel-colour surface x y))))
+                frame :columns 10 :rows 2 :font "Adwaita Mono 11"))))
+      (isnt equal (ink '((0 6 (:test-underline-sample :right-to-left)))) (ink '((0 6 :right-to-left)))))))
+
 (define-test (gtk picture-too-wide-for-cairo-left-out)
   ;; a picture whose surface cairo cannot make is left out, and what is painted after it on the frame still is: the
   ;; cursor on the row below. MAKE-IMAGE refuses a side this long, so the picture is made past it, standing for any
@@ -1050,7 +1134,7 @@ windows side by side, \"floated\" for an Org note's two pictures."
 (define-modal-test (gtk font-size)
   ;; C-x C-+ and C-x C-= a step larger, C-x C-- smaller, C-x C-0 back; + = - 0 go on alone
   (flet ((steps (keys &optional (font-steps 0) leader-key)
-           (let ((f (tuatara.frontend.fake:make-fake-frontend :font-steps font-steps)))
+           (let ((f (tuatara.frontend.fake:make-fake-frontend :font-steps font-steps :width 100)))
              (tuatara.frontend.fake:fake-queue-keys f keys)
              (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
                (when scratch (tuatara.buffer:kill-buffer scratch)))
@@ -1111,7 +1195,7 @@ windows side by side, \"floated\" for an Org note's two pictures."
 
 (define-test (gtk choosing-a-font)
   (flet ((chosen (keys &key (fonts '("Adwaita Mono" "Cascadia Code NF")))
-           (let ((f (tuatara.frontend.fake:make-fake-frontend :font-steps (and fonts 0) :fonts fonts)))
+           (let ((f (tuatara.frontend.fake:make-fake-frontend :font-steps (and fonts 0) :fonts fonts :width 100)))
              (tuatara.frontend.fake:fake-queue-keys f keys)
              (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
                (when scratch (tuatara.buffer:kill-buffer scratch)))
@@ -1228,7 +1312,7 @@ windows side by side, \"floated\" for an Org note's two pictures."
 
 (define-test (gtk filling-the-screen)
   (flet ((toggled (keys &optional (window t))
-           (let ((f (tuatara.frontend.fake:make-fake-frontend :font-steps (and window 0))))
+           (let ((f (tuatara.frontend.fake:make-fake-frontend :font-steps (and window 0) :width 100)))
              (tuatara.frontend.fake:fake-queue-keys f keys)
              (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
                (when scratch (tuatara.buffer:kill-buffer scratch)))
@@ -2101,6 +2185,19 @@ windows side by side, \"floated\" for an Org note's two pictures."
              (made (- (bytes-consed) before)))
         (is eq kept again)
         (true (< made 1024) "~d octets made" made)))))
+
+(define-test (gtk row-changed-in-part-without-garbage)
+  ;; a row whose characters alone changed, in a face of its own with spans and no font of its own, finds what is laid
+  ;; out as one in it without making anything
+  (with-painting-window (f)
+    (true f)
+    (let ((spans '((0 4 :line-number) (4 9 :test-bold-sample))))
+      (tuatara.display:register-face :test-bold-sample "A test face in bold." (list :bold t))
+      (tuatara.frontend.gtk::runs-laid-out-as-one spans :mode-line 20)
+      (let ((before (bytes-consed)))
+        (dotimes (i 100) (tuatara.frontend.gtk::runs-laid-out-as-one spans :mode-line 20))
+        (let ((made (- (bytes-consed) before)))
+          (true (< made 1024) "~d octets made by 100 rows" made))))))
 
 (define-test (gtk underline-bar-drawn-as-the-cursors-bar)
   ;; a face underlined :bar, as the other cursors of a split in a bar's shape, is drawn as the cursor's bar: two

@@ -117,24 +117,59 @@ is given for that file, or each of that machine's. Complexity: O(NAMES)."
                                     (told (lambda () (remote-link-attributes answer)))))))))
     (coerce found 'list)))
 
+(defun remote-link-details-each (host paths)
+  "What each of PATHS, links on HOST, holds and where it leads, as
+REMOTE-LINK-DETAILS gives them, asked for one at a time, so that a link that
+cannot be examined costs only its own. At the first failure the rest are not
+asked for, as the connection may be down, and it is said; those links get
+\(NIL)."
+  (let ((down nil))
+    (loop for path in paths
+          collect (if down
+                      '(nil)
+                      (handler-case (first (remote-link-details host "" (list path)))
+                        (tuatara.io:file-system-error (condition)
+                          (setf down t)
+                          (message "Where the links on ~a lead could not be read: ~a" host condition)
+                          '(nil)))))))
+
 (defun remote-found-entries (directory relatives)
   "The entries of a list of files found under DIRECTORY for those at
 RELATIVES, their paths from there, all of them on other machines, in step, as
 RIMU-FOUND-ENTRY gives one of a file here: NIL for one no longer there, and
-one that could not be examined (no stamp) when its server tells nothing of it."
+one that could not be examined (no stamp) when its server tells nothing of it.
+What the links of one machine hold, and where they lead, is asked for
+together, and for each alone when that fails (REMOTE-LINK-DETAILS-EACH).
+Complexity: O(RELATIVES)."
   (flet ((name (relative) (concatenate 'string directory relative)))
-    (loop for relative in relatives
-          for attributes in (remote-attributes-each (mapcar #'name relatives) :failures t)
-          collect (cond ((null attributes) nil)
-                        ((eq :unknown attributes)
-                         (tuatara.io:make-listed relative (tuatara.text:string-octets relative) nil 0 nil nil nil))
-                        ((eq :link (remote-kind attributes))
-                         (multiple-value-bind (host path) (remote-name-parts (name relative))
-                           (destructuring-bind ((target . leads-to))
-                               (handler-case (remote-link-details host "" (list path))
-                                 (tuatara.io:file-system-error () '((nil))))
-                             (remote-listed relative attributes (or target "") leads-to))))
-                        (t (remote-listed relative attributes))))))
+    (let ((attributes (remote-attributes-each (mapcar #'name relatives) :failures t))
+          (links (make-hash-table :test 'equal))
+          (details (make-hash-table :test 'equal)))
+      ;; the links of each machine, then what each holds and where it leads, by its name
+      (loop for relative in relatives
+            for each in attributes
+            when (and (consp each) (eq :link (remote-kind each)))
+              do (multiple-value-bind (host path) (remote-name-parts (name relative))
+                   (push (cons relative path) (gethash host links))))
+      (maphash (lambda (host pairs)
+                 ;; in the order given
+                 (let* ((pairs (reverse pairs))
+                        (paths (mapcar #'cdr pairs)))
+                   (loop for (relative) in pairs
+                         for detail in (handler-case (remote-link-details host "" paths)
+                                         (tuatara.io:file-system-error ()
+                                           (remote-link-details-each host paths)))
+                         do (setf (gethash relative details) detail))))
+               links)
+      (loop for relative in relatives
+            for each in attributes
+            collect (cond ((null each) nil)
+                          ((eq :unknown each)
+                           (tuatara.io:make-listed relative (tuatara.text:string-octets relative) nil 0 nil nil nil))
+                          ((eq :link (remote-kind each))
+                           (destructuring-bind (target . leads-to) (gethash relative details '(nil))
+                             (remote-listed relative each (or target "") leads-to)))
+                          (t (remote-listed relative each)))))))
 
 (defun remote-link-target (answer)
   "Where a link leads, from ANSWER, the server's answer to a request to read
@@ -148,9 +183,9 @@ it (SFTP-ASK-EACH): a name, its control and invisible characters written out
   "The attributes ANSWER, the server's answer to a request for them
 \(SFTP-ASK-EACH), holds; NIL when there is no such file, any other refusal
 signalled."
-  (cond ((and (consp answer) (eq (car answer) :attrs)) (cdr answer))
-        ((typep answer 'sftp-refusal) (if (remote-missing-p answer) nil (error answer)))
-        (t (tuatara.frontend:malformed "an answer of another kind where attributes were asked for"))))
+  (if (typep answer 'sftp-refusal)
+      (if (remote-missing-p answer) nil (error answer))
+      (cdr answer)))
 
 (defun remote-rimu-listing (source directory)
   "DIRECTORY, a directory on another machine as REMOTE-DIRECTORY-NAME writes

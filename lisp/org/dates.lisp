@@ -19,7 +19,7 @@
 
 (defun org-today (&optional (now (org-now)))
   "Today as a day number, at the universal time NOW, any year."
-  (nth-value 0 (time-day now)))
+  (time-day now))
 
 (define-record (org-ts (:conc-name org-ts-))
   "A timestamp read: ACTIVE (<> rather than []), YEAR MONTH DAY, HOUR and

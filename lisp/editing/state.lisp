@@ -506,6 +506,23 @@ sessions wrote meanwhile."
   (when paths
     (note-state-change list (list :drop paths))))
 
+(defun state-list-follow (list moved &key (path #'car) (renamed (lambda (entry path) (cons path (cdr entry)))))
+  "Have the entries of LIST name the files they are about where those went: MOVED
+gives for a path where it is now, or NIL when it did not move, PATH the path of
+an entry, and RENAMED the entry with another path. Those known by their path are
+put first, in their order; others stay where they stand."
+  (let ((before '()) (after '()))
+    (dolist (entry (state-list-entries list))
+      (let ((to (funcall moved (funcall path entry))))
+        (when to
+          (push entry before)
+          (push (funcall renamed entry to) after))))
+    (when after
+      (if (equal (state-entry-key list (first before)) (state-entry-key list (first after)))
+          (state-list-replace list (nreverse after))
+          (progn (state-list-drop list (mapcar (state-list-path-of list) before))
+                 (state-list-put list (nreverse after)))))))
+
 (defun write-state-file (list file changes)
   "Write CHANGES (the oldest first) to FILE, LIST's file, holding its lock:
 the file read again, the changes made to what it has, and written back whole,

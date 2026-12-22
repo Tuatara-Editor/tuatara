@@ -29,17 +29,29 @@ major mode's."
         (loop for mode being the hash-keys of tuatara.modes::*modes*
               collect (tuatara.modes:mode-keymap mode))))
 
+(defun code (words &optional (marks "=~"))
+  "WORDS set as code in Org: between the first of MARKS (= or ~) they do not
+hold, or as they are when they hold both."
+  (let ((mark (find-if-not (lambda (mark) (find mark words)) marks)))
+    (if mark (format nil "~c~a~c" mark words mark) words)))
+
 (defun plain-backslashes (string)
   "STRING with each word naming a backslash command (\\p{Lu}, [\\s\\S]*?) or a
 character class ([[:upper:]]) set as code, an opening bracket before it and
 its last punctuation left outside, so that a docstring saying one is read as
-those characters and not as LaTeX or an Org link; a word holding = stays as
-it is."
+those characters and not as LaTeX or an Org link."
   (cl-ppcre:regex-replace-all "(\\(?)(\\S*?(?:\\\\[A-Za-z]|\\[\\[)\\S*?)([.,;:!?)]*(?:\\s|$))" string
                               (lambda (match open word end)
-                                (if (find #\= word)
-                                    match
-                                    (format nil "~a=~a=~a" open word end)))
+                                (declare (ignore match))
+                                (format nil "~a~a~a" open (code word) end))
+                              :simple-calls t))
+
+(defun named-settings (string)
+  "STRING with each name between stars a docstring writes in capitals
+(*AUTO-CLOSE-DELIMITERS*) set as code in lower case, as it is typed: Org would
+make it bold and drop its stars."
+  (cl-ppcre:regex-replace-all "(?<![\\w*])\\*[A-Z][A-Z0-9-]*\\*(?![\\w*])" string
+                              (lambda (match) (code (string-downcase match)))
                               :simple-calls t))
 
 (defun cell (string)
@@ -52,8 +64,8 @@ it is."
 (defun sentence (doc)
   "The first sentence of DOC, a docstring, with the keys it names written in, plain."
   (let ((words (and doc (tuatara.command:substitute-command-keys doc))))
-    (cell (plain-backslashes (remove-if (lambda (char) (< (char-code char) 32))
-                                        (tuatara.command:first-sentence words))))))
+    (cell (named-settings (plain-backslashes (remove-if (lambda (char) (< (char-code char) 32))
+                                                        (tuatara.command:first-sentence words)))))))
 
 (defun key-cells (keys)
   "KEYS, key sequence strings, as one table cell: the shortest first, each in the
@@ -62,7 +74,7 @@ Org markup for a key, at most *MOST-KEYS* of them; \"none\" for no key."
                                                          (and (= (length a) (length b)) (string< a b)))))))
     (if keys
         (format nil "~{~a~^, ~}"
-                (mapcar (lambda (key) (if (find #\~ key) key (format nil "~~~a~~" key)))
+                (mapcar (lambda (key) (code key "~="))
                         (subseq shortest 0 (min *most-keys* (length shortest)))))
         "none")))
 
@@ -160,15 +172,11 @@ table."
   (dolist (row rows)
     (format stream "|~{ ~a |~}~%" row)))
 
-(defun write-file (path heads rows)
+(defun write-table-file (path heads rows)
   "Write ROWS under HEADS to the file PATH as an Org table."
   (ensure-directories-exist path)
   (with-open-file (out path :direction :output :if-exists :supersede :external-format :utf-8)
     (write-table out heads rows)))
-
-(defun code (words)
-  "WORDS in the Org markup for code."
-  (format nil "=~a=" words))
 
 (defun package-main-file (directory)
   "The main file of the package whose repository is DIRECTORY, and the version of Tuatara it needs. It is the Lisp
@@ -331,16 +339,15 @@ in the order of the chapters."
 
 (defun write-checks (path checks)
   "Write CHECKS, a list of (NAME PARAGRAPH), to PATH as Lisp data a package reads
-with the reader's evaluation off; for none, an old file at PATH is deleted."
+with the reader's evaluation off, one check a line; for none, an old file at
+PATH is deleted."
   (if (null checks)
       (uiop:delete-file-if-exists path)
       (with-open-file (out path :direction :output :if-exists :supersede :external-format :utf-8)
         (with-standard-io-syntax
-          (let ((*print-right-margin* 100))
-            (format out ";;; Made by tools/manual-tables.lisp from the \"#+check:\" lines of the manual; ~
-                         do not edit.~%")
-            (prin1 checks out)
-            (terpri out))))))
+          (format out ";;; Made by tools/manual-tables.lisp from the \"#+check:\" lines of the manual; ~
+                       do not edit.~%(")
+          (format out "~{~s~^~% ~})~%" checks)))))
 
 (defun name-tokens (text)
   "The names TEXT mentions: each run of letters, digits and the characters - * :
@@ -407,7 +414,7 @@ commands, settings and faces."
          (written (remove nil chapters :key #'third)))
     (dolist (kind '("commands" "settings" "faces"))
       (let ((spec (find kind *kinds* :key #'first :test #'string=)))
-        (write-file (merge-pathnames (format nil "~a.org" kind) out) (third spec)
+        (write-table-file (merge-pathnames (format nil "~a.org" kind) out) (third spec)
                     (mapcar (lambda (row) (cells (fourth spec) row))
                             (cdr (assoc kind tables :test #'string=))))))
     (write-checks (merge-pathnames "checks.sexp" out) (expand-chapters dir out written tables))

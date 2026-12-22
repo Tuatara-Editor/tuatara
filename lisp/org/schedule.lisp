@@ -185,8 +185,9 @@ the prompt, with the question's own keys; the marks stay shown with KEEP-MARKS."
 (defvar *org-date-choose-run* nil
   "While Org's date question is answered in the calendar: the letters of its
 keys typed one after another just now, with no other key between them
-\(*QUESTION-LAST-COMMAND*), as (TEXT BEFORE AFTER), TEXT the letters, BEFORE and AFTER the calendar's marked days and day before the first
-and after the last (ORG-DATE-CHOOSE-STATE); NIL otherwise.")
+\(*QUESTION-LAST-COMMAND*), as (TEXT BEFORE AFTER); NIL otherwise. TEXT is the
+letters, BEFORE and AFTER what the calendar held before the first of them and
+after the last (ORG-DATE-CHOOSE-STATE).")
 (pushnew '*org-date-choose-run* *question-variables*)
 
 (defun org-date-choose-state (choice)
@@ -232,11 +233,18 @@ they begin such a word."
                  (setf *org-date-choose-run* (list text (if run (second run) now) (org-date-choose-state choice)))))
               (t (org-date-choose-type choice letter nil)))))))
 
+(defun org-date-calendar-moved (days months)
+  "Move the date question's calendar DAYS days on from its day, or MONTHS months
+when that is not 0, and return the day it then shows."
+  (let* ((from (or (calendar-date-at *org-date-calendar*) (org-today)))
+         (day (if (zerop months) (+ from days) (day-months-on from months))))
+    (calendar-show-day *org-date-calendar* day)
+    day))
+
 (defun org-date-choose-move (days &optional (months 0))
   "Move the calendar of the date question DAYS days and MONTHS months on from its day."
   (when (org-date-calendar-live)
-    (let ((from (or (calendar-date-at *org-date-calendar*) (org-today))))
-      (calendar-show-day *org-date-calendar* (if (zerop months) (+ from days) (day-months-on from months))))
+    (org-date-calendar-moved days months)
     (when *org-date-choosing* (org-date-choice-shown *org-date-choosing*))))
 
 (define-command org-date-choose-mark (:cursors :once)
@@ -276,9 +284,10 @@ calendar's day when none is marked); the time is asked next."
 writes them from the calendar (2026-11-02, 2026-11-09--2026-11-11 14:00-15:00),
 or as timestamps one after another as a note has them (<2026-11-02 Mon 09:00>
 <2026-11-09 Mon>--<2026-11-11 Wed>), as the timestamps it makes, one after
-another. A run is a range <FIRST>--<LAST>, the time written after the last day
-given to every day written without one. TODAY is the day number of today. NIL
-when TEXT is one day alone, or not such."
+another. A run is a range <FIRST>--<LAST>, the earlier day first however it
+was typed, the time written after the last day given to every day written
+without one. TODAY is the day number of today. NIL when TEXT is one day alone,
+or not such."
   ;; timestamps side by side are days apart, as commas part them
   (setf text (cl-ppcre:regex-replace-all "([>\\]])\\s+([<\\[])" text "\\1, \\2"))
   (when (or (find #\, text) (search "--" text))
@@ -293,7 +302,7 @@ when TEXT is one day alone, or not such."
         (format nil "~{~a~^ ~}"
                 (loop for ends in read
                       collect (format nil "~{~a~^--~}"
-                                      (loop for (day . own) in ends
+                                      (loop for (day . own) in (stable-sort (copy-list ends) #'< :key #'first)
                                             collect (org-ts-text
                                                      (apply #'org-date-ts day (if (first own) own time)))))))))))
 
@@ -633,7 +642,7 @@ arguments for it, which are the second value."
                  (form (repeat-form arguments start nil)))
             (cond ((null form) nil)
                   ((org-ts-p form) (values form arguments))
-                  (t (values (repeat-rule-text form (repeat-time arguments)) arguments)))))))))
+                  (t (values (org-rule-timestamp form (repeat-time arguments)) arguments)))))))))
 
 (defun org-repeat-words (value)
   "VALUE, what ORG-WORDS-REPEAT read, as the question shows it: the timestamp
@@ -668,8 +677,7 @@ answered in the calendar (*ORG-DATE-CHOOSING*), the calendar's day alone moves."
      (message "Only while a date is asked for with the calendar"))
     (*org-date-choosing* (org-date-choose-move days months))
     (t
-     (let* ((from (or (calendar-date-at *org-date-calendar*) (org-today)))
-            (day (if (zerop months) (+ from days) (day-months-on from months)))
+     (let* ((day (org-date-calendar-moved days months))
             (text (editor-minibuffer-text *editor*))
             (time (multiple-value-bind (start end) (find-time-range text) (and start (subseq text start end))))
             (words (org-repeat-words-p text))
@@ -679,7 +687,6 @@ answered in the calendar (*ORG-DATE-CHOOSING*), the calendar's day alone moves."
                                       (format-day "%F" day)))
                        (words (format nil "~a from ~a" (string-right-trim " " text) (format-day "%F" day)))
                        (t (format nil "~a~@[ ~a~]" (format-day "%F" day) time)))))
-       (calendar-show-day *org-date-calendar* day)
        (setf (editor-minibuffer-text *editor*) new
              (editor-minibuffer-point *editor*) (length new))))))
 
@@ -822,15 +829,32 @@ on one side; its line too when nothing else is left on it."
   "Say that what was typed at a date prompt is no date, with the kinds it reads."
   (message "That is no date: fri, +3d, 10-15, sep 30 or 2026-12-24 14:00"))
 
-(defun org-planning-tokens-with (tokens keyword text)
-  "The planning line's TOKENS, each (KEYWORD . TIMESTAMP), with KEYWORD's
-timestamp TEXT, put first when it had none, or KEYWORD taken away when TEXT
-is NIL; a CLOSED: goes when a date is given, the task open again."
-  (let ((open (if text (remove "CLOSED" tokens :key #'car :test #'string=) tokens)))
-    (cond ((null text) (remove keyword open :key #'car :test #'string=))
-          ((assoc keyword open :test #'string=)
-           (mapcar (lambda (token) (if (string= (car token) keyword) (cons keyword text) token)) open))
-          (t (cons (cons keyword text) open)))))
+(defun org-planning-line-with (line keyword text)
+  "The planning LINE (the empty string for none yet) with KEYWORD's timestamp
+TEXT in place of its own, put first when it had none, or KEYWORD taken out
+when TEXT is NIL; a CLOSED: goes when a date is given, the task open again.
+What else stands on the line, words and blanks before it, is kept; NIL when
+nothing but blanks is left."
+  (let* ((found nil)
+         (changed (with-output-to-string (out)
+                    (let ((p 0))
+                      (cl-ppcre:do-scans (start end starts ends *org-planning-item-scanner* line)
+                        (let* ((word (subseq line (aref starts 0) (aref ends 0)))
+                               (own (string= word keyword)))
+                          (when (or own (and text (string= word "CLOSED")))
+                            (write-string line out :start p :end start)
+                            (cond ((and own text)
+                                   (format out "~a: ~a" keyword text)
+                                   (setf found t p end))
+                                  (t (setf p (or (position-if-not #'space-or-tab-char-p line :start end)
+                                                 (length line))))))))
+                      (write-string line out :start p))))
+         (at (org-leading-blanks changed 0))
+         (whole (string-right-trim *org-blanks*
+                                   (if (and text (not found))
+                                       (format nil "~a~a: ~a ~a" (subseq changed 0 at) keyword text (subseq changed at))
+                                       changed))))
+    (and (plusp (length whole)) whole)))
 
 (defun org-plan-log-note (keyword old new)
   "The note logged when the planning KEYWORD's timestamp OLD is changed for
@@ -876,9 +900,8 @@ the repeat menu; t at the question moves one time; ~
                                            ((stringp new) new)
                                            (t (org-ts-text (org-ts-keep-from new (or (and old (org-read-ts old))
                                                                                      (third moved-stamp)))))))
-                           (planning (format nil "~{~a~^ ~}"
-                                             (mapcar (lambda (token) (format nil "~a: ~a" (car token) (cdr token)))
-                                                     (org-planning-tokens-with tokens keyword new-text))))
+                           (planning (org-planning-line-with (if planning-p (org-line-at text (1+ line-end)) "")
+                                                             keyword new-text))
                            (note (org-plan-log-note keyword old new))
                            (entry (org-entry-with-log headline text (and note (list note)) *org-log-into-drawer*))
                            (entry-line-end (or (position #\Newline entry) (length entry)))
@@ -890,7 +913,7 @@ the repeat menu; t at the question moves one time; ~
                                                   body)))
                            (new-entry (org-entry-from-lines
                                        (subseq text begin line-end)
-                                       (append (and (plusp (length planning)) (list planning))
+                                       (append (and planning (list planning))
                                                (if planning-p (rest lines) lines))
                                        (ends-with-newline-p entry))))
                       (org-replace-chars parse begin end new-entry
@@ -908,10 +931,10 @@ the repeat menu; t at the question moves one time; ~
                           (message (if deadline-p "Deadline taken away" "Scheduling taken away"))))))))))))
 
 (define-command org-schedule ()
-  "Schedule the task point is under (\\`C-c C-s'): the
-date is asked for (fri, +3d, 10-15, sep 30, 2026-12-24 14:00),
-what it reads shown as it is typed, and SCHEDULED: goes on its planning line,
-a repeater and warning it had kept. With \\[universal-argument], take it away.
+  "Schedule the task point is under (\\`C-c C-s'): the date is asked for (fri,
++3d, 10-15, sep 30, 2026-12-24 14:00), what it reads shown as it is typed, and
+SCHEDULED: goes on its planning line, a repeater and warning it had, and what
+else stands on the line, kept. With \\[universal-argument], take it away.
 An entry whose date repeats asks first: \\`t' moves this time alone to the
 day asked for, its time kept unless another is typed, the rest as it was,
 noted in its log; done there, it is done for the time it was. In the agenda
@@ -953,10 +976,10 @@ is none."
 (defun org-insert-timestamp (active)
   "Ask for a date and put it in at point as a timestamp, ACTIVE <...> or
 inactive [...]; on a timestamp or just after it (ORG-TIMESTAMP-AROUND), put it
-in that one's place, its repeater and warning kept. An active one may be several days chosen in the calendar, put in
-one after another (*ORG-READ-DATE-IN-CALENDAR*), or a date by rule; either
-takes the place of the timestamp at point whole. On a timestamp the question
-starts from it."
+in that one's place, its repeater and warning kept. An active one may be
+several days chosen in the calendar, put in one after another
+\(*ORG-READ-DATE-IN-CALENDAR*), or a date by rule; either takes the place of the
+timestamp at point whole. On a timestamp the question starts from it."
   (org-ask-date
    (if active "Date: " "Inactive date: ")
    (lambda (ts)

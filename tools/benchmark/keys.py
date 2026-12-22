@@ -54,7 +54,9 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 ESC = "\x1b"
-TUATARA = os.environ.get("BENCH_TUATARA", os.path.join(ROOT, "build", "tuatara"))
+TUATARA = os.path.abspath(os.environ.get("BENCH_TUATARA", os.path.join(ROOT, "build", "tuatara")))
+# the longest a key may take, in milliseconds, before it is counted as a freeze
+FREEZE_MS = 1000
 
 
 def ctrl(letter):
@@ -62,44 +64,40 @@ def ctrl(letter):
     return chr(ord(letter.lower()) - ord("a") + 1)
 
 
+# GNU Emacs as it is run here
+EMACS = {
+    "name": "GNU Emacs",
+    "command": ["emacs", "-nw", "--no-site-file"],
+    "version": ["emacs", "--version"],
+    "setup": {".emacs.d/init.el": os.path.join(HERE, "emacs-init.el")},
+    "large_file_setup": "so-long (global-so-long-mode), no question before a large file, no site files; "
+                        "vlf when BENCH_EMACS_VLF names a directory holding it",
+    "start_typing": "",
+    "newline": "\r",
+    "stop_typing": "",
+    "page_down": ctrl("v"),
+    "to_end": ESC + ">",
+    "to_start": ESC + "<",
+    "search": lambda word: ctrl("s") + word + "\r",
+    "replace_all": lambda old, new: ESC + "xreplace-string\r" + old + "\r" + new + "\r",
+    "new_buffer": ctrl("x") + "bhello\r",
+    "back": ctrl("x") + "b\r",
+    "save": ctrl("x") + ctrl("s"),
+    "undo": "\x1f",  # C-_
+    "replace_words": "M-x replace-string, fox, cat; C-x b hello; C-x b RET; C-x C-s; C-_",
+}
+
 EDITORS = {
-    "emacs": {
-        "name": "GNU Emacs",
-        "command": ["emacs", "-nw", "--no-site-file"],
-        "version": ["emacs", "--version"],
-        "setup": {".emacs.d/init.el": os.path.join(HERE, "emacs-init.el")},
-        "large_file_setup": "so-long (global-so-long-mode), no question before a large file, no site files; "
-                            "vlf when BENCH_EMACS_VLF names a directory holding it",
-        "start_typing": "",
-        "newline": "\r",
-        "stop_typing": "",
-        "page_down": ctrl("v"),
-        "to_end": ESC + ">",
-        "to_start": ESC + "<",
-        "search": lambda word: ctrl("s") + word + "\r",
-        "replace_all": lambda old, new: ESC + "xreplace-string\r" + old + "\r" + new + "\r",
-        "new_buffer": ctrl("x") + "bhello\r",
-        "back": ctrl("x") + "b\r",
-        "save": ctrl("x") + ctrl("s"),
-        "undo": "\x1f",  # C-_
-        "replace_words": "M-x replace-string, fox, cat; C-x b hello; C-x b RET; C-x C-s; C-_",
-    },
+    "emacs": EMACS,
     # the same Emacs, run only on the files so-long makes read-only, which it
-    # makes writable (C-x C-q) before typing
+    # makes writable (C-x C-q) before typing; it has no replace run
     "emacs-writable": {
+        **{key: value for key, value in EMACS.items()
+           if key not in ("replace_all", "new_buffer", "back", "save", "undo", "replace_words")},
         "name": "GNU Emacs, made writable",
-        "command": ["emacs", "-nw", "--no-site-file"],
-        "version": ["emacs", "--version"],
-        "setup": {".emacs.d/init.el": os.path.join(HERE, "emacs-init.el")},
         "large_file_setup": "as GNU Emacs, run only where so-long made the buffer read-only; C-x C-q before typing",
         "only_if": r"^-\S*:%%",
         "start_typing": ctrl("x") + ctrl("q"),
-        "newline": "\r",
-        "stop_typing": "",
-        "page_down": ctrl("v"),
-        "to_end": ESC + ">",
-        "to_start": ESC + "<",
-        "search": lambda word: ctrl("s") + word + "\r",
     },
     "neovim": {
         "name": "Neovim",

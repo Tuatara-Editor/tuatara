@@ -400,15 +400,13 @@ Complexity: O(log n + leaves in the range)."
 
 (defun splice-rope (rope start end &rest middles)
   "A rope holding ROPE's text before START, then the text of each of MIDDLES
-(ropes) in turn, then ROPE's text from END. Leaves and spans are shared, not
+\(ropes) in turn, then ROPE's text from END. Leaves and spans are shared, not
 copied, so ropes over files of many gigabytes splice in the time it takes to
 list their spans; only the two leaves the cuts fall in are sliced. START and
 END are character boundaries of ROPE with START <= END."
   (let ((nodes (clean-junctions (list* (rope-pieces rope 0 start)
                                        (append (loop for middle in middles
-                                                     collect (let ((acc '()))
-                                                               (map-leaves (lambda (n) (push n acc)) middle)
-                                                               (nreverse acc)))
+                                                     collect (rope-pieces middle 0 (rope-octet-length middle)))
                                                (list (rope-pieces rope end (rope-octet-length rope))))))))
     (%make-rope (if nodes (build-tree (coerce nodes 'simple-vector)) (make-leaf (make-octets 0))))))
 
@@ -442,22 +440,24 @@ stood in one rope, joined into one list, the empty ones left out. Only where
 one run meets the next is looked at: a pair whose junction there would split
 a character (possible only around raw bytes) or part a carriage return from
 the newline after it is remade as leaves cut where they may be
-\(CHUNK-OCTETS). Neighbours of one rope stay as they were, so that a splice
-reads no more of a large file than its seams."
+\(CHUNK-OCTETS), and the next of that run then meets new text, so it is
+looked at too. Other neighbours of one rope stay as they were, so that a
+splice reads no more of a large file than its seams."
   (let ((out '()))
     (dolist (run runs (nreverse out))
       (let ((seam t))
         (dolist (node run)
           (unless (zerop (node-bytes node))
             (let ((left (first out)))
-              (if (and seam left (not (clean-junction-p left node)))
+              ;; where the pair is remade the seam moves on: the next node may go on the character it ends with
+              (setf seam (and seam left (not (clean-junction-p left node))))
+              (if seam
                   (let* ((a (node-bytes left)) (b (node-bytes node)) (octets (make-octets (+ a b))))
                     (piece-copy left 0 a octets 0)
                     (piece-copy node 0 b octets a)
                     (pop out)
                     (loop for leaf across (chunk-octets octets 0 (+ a b)) do (push leaf out)))
-                  (push node out)))
-            (setf seam nil)))))))
+                  (push node out)))))))))
 
 (defun unindexed-spans (mapping start end)
   "Return a simple-vector of spans of +SPAN-SIZE+ covering MAPPING from START
@@ -483,7 +483,7 @@ Byte-based operations work immediately; character and line operations need
 INDEX-ROPE first. Complexity: O(file size / +SPAN-SIZE+), nothing is read."
   (let ((mapping (map-file path)))
     (if mapping
-        (values (%make-rope (build-tree (unindexed-spans mapping 0 (mapping-length mapping)))) mapping)
+        (values (mapping-rope mapping) mapping)
         (values (make-rope) nil))))
 
 (defun check-indexed (rope)
@@ -1082,7 +1082,7 @@ fewer. Complexity: O(log n + leaf size)."
 to the text, from its index 0, BASE bound to the offset they start at and END
 to how many there are: a few octets around a place, to decode there. SIZE, a
 constant, is the most TO - FROM can be. WINDOW is a scratch vector
-(WITH-SCRATCH-VECTORS), so that nothing is made; BODY must not keep it."
+\(WITH-SCRATCH-VECTORS), so that nothing is made; BODY must not keep it."
   (let ((r (gensym "ROPE")) (to-var (gensym "TO")))
     `(let* ((,r ,rope)
             (,base (max 0 ,from))
@@ -1216,7 +1216,7 @@ uses it to let the kernel copy what comes from files."
 (defun rope-copy-into (rope start end out &optional (out-start 0) shown)
   "Copy ROPE's octets from byte START below END into OUT at OUT-START, which must
 have room; return the number of octets copied. Allocates nothing. Refused
-(NOT-ARRIVED) when any is part of a file not arrived yet, unless SHOWN: a
+\(NOT-ARRIVED) when any is part of a file not arrived yet, unless SHOWN: a
 display, showing that part as such, reads around it."
   (declare (type fixnum start end out-start) (type octets out))
   (let ((pos out-start))
@@ -1340,6 +1340,20 @@ Refused (NOT-ARRIVED) when any is part of a file not arrived yet."
   (let ((out (make-octets (max 0 (- end start)))))
     (rope-copy-into rope start end out)
     out))
+
+(defun join-octets (pieces)
+  "One octet vector of PIECES, a list of octet vectors and ropes (a rope's
+text as its octets), one after another: made once, at its whole length,
+however many pieces there are."
+  (flet ((size (piece) (if (rope-p piece) (rope-octet-length piece) (length (the octets piece)))))
+    (let ((joined (make-octets (loop for piece in pieces sum (size piece))))
+          (at 0))
+      (declare (type fixnum at))
+      (dolist (piece pieces joined)
+        (if (rope-p piece)
+            (rope-copy-into piece 0 (rope-octet-length piece) joined at)
+            (replace joined (the octets piece) :start1 at))
+        (incf at (size piece))))))
 
 (defun rope-string (rope &key (start 0) (end (rope-octet-length rope)))
   "Return ROPE's text from byte START below END as a string, raw bytes as their
@@ -1533,7 +1547,7 @@ an octet that ends a line (LINE-END-OCTET-P). Complexity: O(log n)."
 (defun rope-line-text-ends-p (rope byte crlf)
   "True when the text of a line of ROPE ends at BYTE: at the end of the text,
 or before an octet that ends a line or, with carriage return and line feed
-(CRLF), before a carriage return and a newline (LINE-TEXT-ENDS-P)."
+\(CRLF), before a carriage return and a newline (LINE-TEXT-ENDS-P)."
   (declare (type fixnum byte))
   (or (>= byte (rope-octet-length rope))
       (with-rope-window (window base end) (rope byte (+ byte 2) 2)
@@ -1611,7 +1625,7 @@ with FROM-END (read when the macro is expanded) from the end back: LOW and
 HIGH bound the window, BLOCK holds its octets from index 0. Windows start at
 256 octets and double up to 64 KB, so that a search that ends soon reads
 little and a long one reads in large blocks; BLOCK is a scratch vector
-(WITH-SCRATCH-VECTORS), so that none of it is garbage. BODY must not keep BLOCK, and leaves with RETURN-FROM."
+\(WITH-SCRATCH-VECTORS), so that none of it is garbage. BODY must not keep BLOCK, and leaves with RETURN-FROM."
   (let ((r (gensym "ROPE")) (s (gensym "START")) (e (gensym "END")) (size (gensym "SIZE")))
     `(let ((,r ,rope) (,s ,start) (,e ,end) (,size 256))
        (declare (type fixnum ,s ,e ,size))
@@ -1797,22 +1811,29 @@ scanned)."
             do (return-from rope-find-line-end-backward (+ low i))))
   nil)
 
+(defun rope-octet-in-or-out (rope octets in start end from-end)
+  "The byte offset of the first octet of ROPE from START below END, or with
+FROM-END the last, that is one of OCTETS (a list) when IN is 1, that is none
+of them when IN is 0; NIL when there is none. Complexity: O(log n + distance
+scanned)."
+  (declare (type fixnum start end) (type bit in))
+  (check-byte-offset rope start) (check-byte-offset rope end)
+  (with-scratch-vectors ((given 256 :element-type bit :initial-element 0))
+    (dolist (octet octets) (setf (sbit given octet) 1))
+    (if from-end
+        (do-rope-windows (block low high) (rope start end :from-end t)
+          (loop for i of-type fixnum from (- high low 1) downto 0
+                when (= in (sbit given (aref block i))) do (return-from rope-octet-in-or-out (+ low i))))
+        (do-rope-windows (block low high) (rope start end)
+          (loop for i of-type fixnum from 0 below (- high low)
+                when (= in (sbit given (aref block i))) do (return-from rope-octet-in-or-out (+ low i)))))
+    nil))
+
 (defun rope-find-any-octet (rope octets &key (start 0) (end (rope-octet-length rope)) from-end)
   "The byte offset of the first octet of ROPE from START below END that is one
 of OCTETS (a list), or with FROM-END the last; NIL when there is none.
 Complexity: O(log n + distance scanned)."
-  (declare (type fixnum start end))
-  (check-byte-offset rope start) (check-byte-offset rope end)
-  (with-scratch-vectors ((wanted 256 :element-type bit :initial-element 0))
-    (dolist (octet octets) (setf (sbit wanted octet) 1))
-    (if from-end
-        (do-rope-windows (block low high) (rope start end :from-end t)
-          (loop for i of-type fixnum from (- high low 1) downto 0
-                when (= 1 (sbit wanted (aref block i))) do (return-from rope-find-any-octet (+ low i))))
-        (do-rope-windows (block low high) (rope start end)
-          (loop for i of-type fixnum from 0 below (- high low)
-                when (= 1 (sbit wanted (aref block i))) do (return-from rope-find-any-octet (+ low i)))))
-    nil))
+  (rope-octet-in-or-out rope octets 1 start end from-end))
 
 (defparameter *blank-octets* '(32 9 10 13)
   "The octets of the blanks between words and lines: a space, a tab, a newline
@@ -1828,17 +1849,10 @@ not one of them, or BOUND (the end of ROPE) when there is none before it. With
 BACKWARD, it moves back to just after the last octet before it that is not one
 of them, or BOUND (0). Complexity: O(log n + distance moved)."
   (declare (type fixnum position bound))
-  (check-byte-offset rope position)
-  (with-scratch-vectors ((skipped 256 :element-type bit :initial-element 0))
-    (dolist (octet octets) (setf (sbit skipped octet) 1))
-    (if backward
-        (do-rope-windows (block low high) (rope (min bound position) position :from-end t)
-          (loop for i of-type fixnum from (- high low 1) downto 0
-                when (zerop (sbit skipped (aref block i))) do (return-from rope-skip-octets (+ low i 1))))
-        (do-rope-windows (block low high) (rope position (max bound position))
-          (loop for i of-type fixnum from 0 below (- high low)
-                when (zerop (sbit skipped (aref block i))) do (return-from rope-skip-octets (+ low i)))))
-    bound))
+  (if backward
+      (let ((found (rope-octet-in-or-out rope octets 0 (min bound position) position t)))
+        (if found (1+ found) bound))
+      (or (rope-octet-in-or-out rope octets 0 position (max bound position) nil) bound)))
 
 (defparameter *blank-line-octets* (remove 10 *blank-octets*)
   "The octets a blank line may hold: the blanks (*BLANK-OCTETS*) but the newline.")

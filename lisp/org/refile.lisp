@@ -37,14 +37,13 @@ never above the first)."
 *ORG-TAGS-COLUMN*."
   (let* ((end (or (position #\Newline text) (length text)))
          (line (subseq text 0 end)))
-    (multiple-value-bind (start tags-end tag-starts tag-ends) (cl-ppcre:scan *org-tags-end-scanner* line)
-      (declare (ignore tags-end))
+    (multiple-value-bind (start tags-start tags-end) (org-tags-at-end line 0 end)
       (if (not (and start (let ((stars-end (nth-value 1 (cl-ppcre:scan *org-headline-line-scanner* line))))
                             (and stars-end (>= start stars-end)))))
           text
           (concatenate 'string
                        (org-headline-with-tags (subseq line 0 start)
-                                               (org-tags-from-text (subseq line (aref tag-starts 0) (aref tag-ends 0))))
+                                               (org-tags-from-text (subseq line tags-start tags-end)))
                        (subseq text end))))))
 
 (defun org-top-level (text)

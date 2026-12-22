@@ -161,8 +161,7 @@ stays whole. The keys written in are the text's TEXT-SPANS."
                                                                 (substitute-command-keys text :marks t)))))
     (values (unmark-keys (format nil "~{~{~a~^~%~}~^~%~%~}~%~%"
                                  (mapcar (lambda (paragraph)
-                                           (fill-lines (cl-ppcre:split "\\n" paragraph) *fill-column* "; #"
-                                                       :marks t))
+                                           (fill-lines (cl-ppcre:split "\\n" paragraph) *fill-column* nil :marks t))
                                          paragraphs))))))
 
 (defun put-scratch-text (buffer text header)

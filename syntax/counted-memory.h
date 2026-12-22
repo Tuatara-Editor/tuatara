@@ -3,9 +3,9 @@
 
    Included before each grammar's own code by tools/grammar-build.sh. A
    scanner that takes memory with malloc and its kin takes it through the
-   editor's counted functions (syntax/syntax.c), so that a parse's memory
-   budget sees the scanner's memory too, and a scanner that builds without end
-   is stopped with the parse. They answer as the C library's do, NULL when
+   counted functions of syntax/syntax.c, so that a parse's memory budget
+   sees the scanner's memory too, and a scanner that builds without end is
+   stopped with the parse. They answer as the C library's do, NULL when
    there is no memory, which a scanner looks for; tree-sitter's own memory
    kept back for running out is not theirs to take. In a program without
    those functions (the tree-sitter program that fuzzes grammars) the C

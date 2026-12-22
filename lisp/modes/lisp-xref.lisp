@@ -20,7 +20,7 @@ where \\[xref-go-back] goes back to; the newest *HISTORY-KEPT* of them.")
 
 (defvar *xref-forward* '()
   "The places \\[xref-go-back] went back from, newest first, each
-(BUFFER . ANCHOR): where \\[xref-go-forward] goes.")
+\(BUFFER . ANCHOR): where \\[xref-go-forward] goes.")
 
 (defun xref-here-marker ()
   "The current buffer and an anchor at point, for the history of
@@ -128,7 +128,7 @@ were evaluated from."
 
 (defun qualified-name (symbol)
   "SYMBOL's name with its package's, pkg::name, as Lisp text writes them
-(LISP-NAME-TEXT), so that it is found whatever package reads it; the bare name
+\(LISP-NAME-TEXT), so that it is found whatever package reads it; the bare name
 for a symbol of no package."
   (let ((package (symbol-package symbol)))
     (if package

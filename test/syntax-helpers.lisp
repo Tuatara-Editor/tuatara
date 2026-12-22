@@ -814,7 +814,8 @@ ended, or NIL when no connection to it could be had."
                                                                   (list (list query 0 size)) 2 nil))
                                                       (lambda (trees) (declare (ignore trees)))
                                                       :helper helper)))
-                     (true (< (tuatara.syntax:helper-memory helper) (+ held (* 64 1024))) "~d held, ~d before"
+                     ;; trees are deleted by a thread of the helper's own, just after they are let go
+                     (true (held-falls-to helper (+ held (* 64 1024))) "~d held, ~d before"
                            (tuatara.syntax:helper-memory helper) held)))
               (when helper (tuatara.syntax::stop-helper helper))))))))
 

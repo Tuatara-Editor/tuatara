@@ -404,8 +404,12 @@ the word before or around point past N words (back when N is negative); with
 (define-command transpose-lines ()
   "Interchange this line and the one before it, point after them; with a count
 N, carry the line before point past N lines (back when N is negative); with 0,
-interchange the lines of point and the mark."
-  (transpose-objects (current-buffer) (mover-aux #'line-mover) (prefix)))
+interchange the lines of point and the mark. Refused on the only line there is
+\(of the part shown, in a narrowed buffer)."
+  (let ((b (current-buffer)))
+    (when (>= (next-line-start b (tuatara.buffer:buffer-start b)) (tuatara.buffer:buffer-end b))
+      (refuse "Don't have two things to transpose"))
+    (transpose-objects b (mover-aux #'line-mover) (prefix))))
 
 (defun sexp-symbol-char-p (buffer char)
   "True for a character of a symbol or a word, as balanced expressions take
@@ -492,29 +496,30 @@ key is said to be no character FOR that."
 (defun find-char-occurrence (buffer position char count fold)
   "Where the COUNTth CHAR after POSITION of BUFFER ends, or where the -COUNTth
 before it begins when COUNT is negative, in either case when FOLD; NIL when
-there is none, :FAR when none was found within *TEXT-SCAN-LIMIT* octets."
+there is none (in a narrowed buffer, none in the part shown), :FAR when none
+was found within *TEXT-SCAN-LIMIT* octets."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (chars (if (and fold (both-case-p char)) (list (char-downcase char) (char-upcase char)) (list char)))
          (codes (mapcar (lambda (c) (tuatara.text:string-octets (string c))) chars))
          (firsts (remove-duplicates (mapcar (lambda (o) (aref o 0)) codes)))
-         (size (tuatara.text:rope-octet-length rope))
+         (low (tuatara.buffer:buffer-start buffer)) (high (tuatara.buffer:buffer-end buffer))
          (p position) (left (abs count)))
     (flet ((match-length (q)
              (loop for code in codes
-                   when (and (<= (+ q (length code)) size)
+                   when (and (<= (+ q (length code)) high)
                              (loop for i below (length code)
                                    always (= (tuatara.text:rope-octet rope (+ q i)) (aref code i))))
                      return (length code))))
       (if (plusp count)
-          (let ((limit (min size (+ position *text-scan-limit*))))
+          (let ((limit (min high (+ position *text-scan-limit*))))
             (loop (let ((q (tuatara.text:rope-find-any-octet rope firsts :start p :end limit)))
-                    (unless q (return (and (< limit size) :far)))
+                    (unless q (return (and (< limit high) :far)))
                     (let ((length (match-length q)))
                       (setf p (+ q (or length 1)))
                       (when (and length (zerop (decf left))) (return p))))))
-          (let ((limit (max 0 (- position *text-scan-limit*))))
+          (let ((limit (max low (- position *text-scan-limit*))))
             (loop (let ((q (tuatara.text:rope-find-any-octet rope firsts :start limit :end p :from-end t)))
-                    (unless q (return (and (plusp limit) :far)))
+                    (unless q (return (and (> limit low) :far)))
                     (setf p q)
                     (when (and (match-length q) (zerop (decf left))) (return q)))))))))
 
@@ -593,62 +598,52 @@ the lines search filters hide, not counted."
   :verb "count the words"
   :left-words "nothing counted")
 
-(defun count-text (rope start end &key done cancel (parts (list (cons start end))) double-space
-                                        (abbreviations (multiple-value-list (abbreviations-read-back))))
-  "Four values: the lines, sentences, words and characters of ROPE's octets
-from START below END: lines as count-lines (a last line without a line end
-counts), words as runs of letters and digits, a sentence ending where sentence
-motion ends it (SENTENCE-GAP: at . ? ! … and the closing marks after them
-followed by a blank or a line end, two blanks where sentences are two spaces
-apart, DOUBLE-SPACE), not at the full stop of an abbreviation
+(defun text-counter (double-space abbreviations)
+  "Two functions: one that takes a text a character at a time, in order, and one
+that, once the text has ended, gives its sentences, words and characters as
+three values. Words are runs of letters and digits; a sentence ends where
+sentence motion ends it (SENTENCE-GAP: at . ? ! … and the closing marks after
+them followed by a blank or a line end, two blanks where sentences are two
+spaces apart, DOUBLE-SPACE), not at the full stop of an abbreviation
 \(ABBREVIATION-ENDING-P; ABBREVIATIONS, the list of the two values of
-ABBREVIATIONS-READ-BACK, worked out once on the editor's thread for a count on
-another), at a blank line, or at the end; an octet that is no
-part of a character in UTF-8 counts as one character. PARTS, a list of (FROM .
-TO) in order, gives the stretches of it counted, one after another as one
-text: all of it unless given. DONE, a cons, has its car set to the octets
-counted as the count goes; CANCEL, a cons, stops it (NIL) when its car turns
-true."
-  (let* ((lines 0) (sentences 0) (words 0) (chars 0)
-         (in-word nil) (in-sentence nil) (last-octet nil)
+ABBREVIATIONS-READ-BACK), at a blank line, or at the end."
+  (let* ((sentences 0) (words 0) (chars 0)
+         (in-word nil) (in-sentence nil)
          ;; after a sentence's end: :end (its closing marks may follow), :blank (one blank seen)
          (ending nil)
          ;; since the last line end, only blanks: a blank line ends a sentence
          (line-blank t)
          ;; a carriage return just seen: a line end unless a newline comes next
          (return-before nil)
-         ;; the octets read, three more for those of a character a piece cut, carried to the next
-         (piece (make-array (+ 3 (min *count-piece* (max 1 (- end start)))) :element-type '(unsigned-byte 8)))
-         (carried 0) (counted 0)
-         (left (loop for (from . to) in parts sum (max 0 (- to from))))
          ;; the characters last seen, in a ring, to find an abbreviation's full stop
          (ring (make-string (max 1 (second abbreviations))))
          (char-at (lambda (i)
                     (declare (type fixnum i))
                     (and (>= i 0) (>= i (- chars (length ring))) (schar ring (mod i (length ring)))))))
-    (declare (type fixnum lines sentences words chars carried counted left))
+    (declare (type fixnum sentences words chars))
     (labels ((sentence-over () (when in-sentence (incf sentences)) (setf in-sentence nil ending nil))
              (line-over ()
                (when line-blank (sentence-over))
                (setf line-blank t))
+             (follow-ending (char blank)
+               ;; after a sentence's end, what follows says whether it ends there
+               (case ending
+                 (:end (unless (sentence-closing-char-p char)
+                         (let ((gap (sentence-gap char double-space)))
+                           (case gap
+                             ((t) (sentence-over))
+                             (:blank (setf ending :blank))
+                             (t (setf ending nil))))))
+                 (:blank (if blank (sentence-over) (setf ending nil)))))
              (see (char)
                (when (and return-before (char/= char #\Newline)) (line-over))
                (setf return-before (char= char #\Return))
                (setf (schar ring (mod chars (length ring))) char)
                (incf chars)
-               (let ((word (word-char-p char)))
+               (let ((word (word-char-p char)) (blank (blank-char-p char)))
                  (when (and word (not in-word)) (incf words))
-                 (setf in-word word))
-               (let ((blank (blank-char-p char)))
-                 ;; after a sentence's end, what follows says whether it ends there
-                 (case ending
-                   (:end (unless (sentence-closing-char-p char)
-                           (let ((gap (sentence-gap char double-space)))
-                             (case gap
-                               ((t) (sentence-over))
-                               (:blank (setf ending :blank))
-                               (t (setf ending nil))))))
-                   (:blank (if blank (sentence-over) (setf ending nil))))
+                 (setf in-word word)
+                 (when ending (follow-ending char blank))
                  (cond ((char= char #\Newline) (line-over))
                        (blank)
                        (t
@@ -657,6 +652,28 @@ true."
                                    (not (and (char= char #\.)
                                              (abbreviation-ends-p char-at chars (first abbreviations)))))
                           (setf ending :end)))))))
+      (values #'see
+              ;; the end of the text ends the sentence under way
+              (lambda () (sentence-over) (values sentences words chars))))))
+
+(defun count-text (rope start end &key done cancel (parts (list (cons start end))) double-space
+                                        (abbreviations (multiple-value-list (abbreviations-read-back))))
+  "Four values: the lines, sentences, words and characters of ROPE's octets
+from START below END: lines as count-lines (a last line without a line end
+counts), the rest as TEXT-COUNTER counts them, given DOUBLE-SPACE and
+ABBREVIATIONS (worked out once on the editor's thread for a count on another);
+an octet that is no part of a character in UTF-8 counts as one character.
+PARTS, a list of (FROM . TO) in order, gives the stretches of it counted, one
+after another as one text: all of it unless given. DONE, a cons, has its car set
+to the octets counted as the count goes; CANCEL, a cons, stops it (NIL) when its
+car turns true."
+  (multiple-value-bind (see totals) (text-counter double-space abbreviations)
+    (let ((lines 0) (last-octet nil)
+          ;; the octets read, three more for those of a character a piece cut, carried to the next
+          (piece (make-array (+ 3 (min *count-piece* (max 1 (- end start)))) :element-type '(unsigned-byte 8)))
+          (carried 0) (counted 0)
+          (left (loop for (from . to) in parts sum (max 0 (- to from)))))
+      (declare (type function see totals) (type fixnum lines carried counted left))
       (loop for (from . to) in parts
             do (loop with at = from
                      while (< at to)
@@ -678,19 +695,17 @@ true."
                                                                (- filled (tuatara.text:octets-pending piece 0 filled)))
                                 while (< i stop)
                                 do (if (< (aref piece i) #x80)
-                                       (progn (see (code-char (aref piece i))) (incf i))
+                                       (progn (funcall see (code-char (aref piece i))) (incf i))
                                        (multiple-value-bind (code length) (tuatara.text:octets-decode piece i filled)
-                                         (see (code-char code))
+                                         (funcall see (code-char code))
                                          (incf i length))))
                           (replace piece piece :start2 i :end2 filled)
                           (setf carried (- filled i))
                           (decf left n)
                           (incf at n) (incf counted n)
                           (when done (setf (car done) counted)))))
-      ;; the end of the text ends the sentence under way
-      (sentence-over)
       (when (and (< start end) last-octet (/= last-octet 10)) (incf lines))
-      (values lines sentences words chars))))
+      (multiple-value-call #'values lines (funcall totals)))))
 
 (defun buffer-count-words (buffer start end)
   "How many words BUFFER's text has from octet START below END (the two either
@@ -748,7 +763,7 @@ filters hide left out (TUATARA.DISPLAY:SHOWN-PARTS), in the background when
 it takes time."
   (let* ((rope (tuatara.buffer:buffer-text b))
          (parts (tuatara.display:shown-parts b start end))
-         (job (%make-count-job :buffer b :what what :total (loop for (s . e) in parts sum (- e s))
+         (job (%make-count-job :buffer b :what what :total (tuatara.text:ranges-octets parts)
                                :left-out (if (equal parts (list (cons start end)))
                                              0
                                              (tuatara.display:lines-left-out b start end parts))))
@@ -764,8 +779,9 @@ it takes time."
                            (count-text rope start end :parts parts :done done :cancel cancel
                                                       :double-space double-space :abbreviations abbreviations))))
               (if (first result)
-                  (setf (count-job-result job) result (count-job-status job) :done)
-                  (setf (count-job-status job) :stopped)))))
+                  (progn (setf (count-job-result job) result)
+                         (tuatara.runtime:publish (count-job-status job) :done))
+                  (tuatara.runtime:publish (count-job-status job) :stopped)))))
      :name "tuatara count" :details (format nil "octets ~:d to ~:d" start end))
     (take-in-soon job *count-wait* (format nil "Counting the ~(~a~)" what))))
 

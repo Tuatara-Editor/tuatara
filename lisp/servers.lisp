@@ -190,7 +190,7 @@ named by *SERVER-FIELDS*."
 
 (defun server-entry-with (entry field value)
   "A copy of ENTRY, an entry of the list of trusted servers, with its FIELD
-(one of *SERVER-FIELDS*) VALUE; a tuatara to run there of NIL is left out."
+\(one of *SERVER-FIELDS*) VALUE; a tuatara to run there of NIL is left out."
   (let* ((fields (server-plist entry))
          (changed (loop for (name old) on fields by #'cddr collect (if (eq name field) value old))))
     (if (null (car (last changed)))
@@ -265,17 +265,19 @@ NIL for a machine not on the list, which is given nothing."
 
 (define-major-mode servers-mode marked-list-mode
   "The trusted servers (\\[server-manager]): a line each machine whose daemon a
-client here may be given more than keys and the screen, and what it is
-given. \\<servers-mode>\\[server-trust] trusts another; on the line's
-server, or those marked, \\[server-toggle-agent] turns forwarding the ssh agent on or off,
-\\[server-agent-destinations] names the machines its keys may be used for from there,
-\\[server-toggle-gpg] turns forwarding gpg-agent on or off, \\[server-toggle-clipboard] sharing the
-clipboard, \\[server-toggle-files] sending dropped files to a directory there; each asks before
-it gives anything. \\[server-tuatara-program] names the tuatara to run there.
-\\[server-bring-language-server] and \\[server-remove-language-server] take a language server there
-and away again. \\[list-mark-for-deletion] marks a server to forget, \\[list-execute] forgets those
-marked, \\[list-delete-marked] the marked ones or the one on the line, after asking;
-\\[revert-buffer] lists them again."
+client here may be given more than keys and the screen, and what it is given.
+\\<servers-mode>\\[server-trust] trusts another; on the line's server, or those
+marked, \\[server-toggle-agent] turns forwarding the ssh agent on or off,
+\\[server-agent-destinations] names the machines its keys may be used for from
+there, \\[server-toggle-gpg] turns forwarding gpg-agent on or off,
+\\[server-toggle-clipboard] sharing the clipboard, \\[server-toggle-files]
+sending dropped files to a directory there; each asks before it gives anything.
+\\[server-tuatara-program] names the tuatara to run there.
+\\[server-bring-language-server] and \\[server-remove-language-server] take a
+language server there and away again. \\[list-mark-for-deletion] marks a server
+to forget, \\[list-execute] forgets those marked, \\[list-delete-marked] the
+marked ones or the one on the line, after asking; \\[revert-buffer] lists them
+again."
   :lighter "Servers" :interactive nil)
 
 (defvar *servers-keymap* (mode-keymap 'servers-mode)
@@ -323,14 +325,14 @@ trusted, and the tuatara to run there.")
 (keep-shown-current 'servers-mode (lambda (list) (declare (ignore list)) (state-list-entries *trusted-servers*)))
 
 (define-command server-manager (:cursors :once)
-  "List the trusted servers, the machines whose daemons a client here
-\(tuatara --client=HOST) may give more than the keys typed and the size of
-the screen, each with what it is given: the ssh agent, with the machines its
-keys may be used for from there; gpg-agent; the clipboard; files dropped on
-the window, sent to a directory there. A machine not listed is given nothing.
-There \\<servers-mode>\\[server-trust] trusts another, \\[server-toggle-agent], \\[server-toggle-gpg],
-\\[server-toggle-clipboard] and \\[server-toggle-files] turn each on or off, after asking, and
-\\[list-delete-marked] forgets one."
+  "List the trusted servers, the machines whose daemons a client here (tuatara
+--client=HOST) may give more than the keys typed and the size of the screen,
+each with what it is given: the ssh agent, with the machines its keys may be
+used for from there; gpg-agent; the clipboard; files dropped on the window,
+sent to a directory there. A machine not listed is given nothing. There
+\\<servers-mode>\\[server-trust] trusts another, \\[server-toggle-agent],
+\\[server-toggle-gpg], \\[server-toggle-clipboard] and \\[server-toggle-files]
+turn each on or off, after asking, and \\[list-delete-marked] forgets one."
   (let ((buffer (buffer-in-mode "*Servers*" 'servers-mode)))
     (servers-show buffer)
     (show-buffer buffer)))

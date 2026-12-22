@@ -181,18 +181,26 @@ the types of bindings, the names of the parameters arguments go to."
 
 (defun show-lenses (buffer doc server lenses)
   "Show LENSES, SERVER's code lenses for DOC, at the ends of their lines in
-BUFFER, those of a line joined, those with no title yet left out."
+BUFFER, those of a line joined, those with no title yet left out, DOC's text
+being that they were given for. They are kept as (SERVER VERSION . PLACED):
+the number of that text, and each (START END LENS) from its place to its
+line's end, moved on with the text typed since."
   (let ((rope (tuatara.buffer:buffer-text buffer))
-        (by-line (make-hash-table)))
+        (by-line (make-hash-table))
+        (kept '()))
     (dolist (lens lenses)
-      (let ((line (lens-line doc server lens)))
-        (when (and line (lens-title lens))
-          (push lens (gethash line by-line)))))
+      (let ((at (doc-byte doc server (tuatara.text:json-get lens "range" "start"))))
+        (when at
+          (let ((line (tuatara.text:byte->line rope at)))
+            (push (list at (max at (line-end-byte rope line)) lens) kept)
+            (when (lens-title lens)
+              (push lens (gethash line by-line)))))))
     (let ((items (loop for line being the hash-keys of by-line using (hash-value here)
                        collect (let ((end (line-end-byte rope line)))
                                  (list end end (format nil "  ~{~a~^ | ~}" (mapcar #'lens-title (reverse here)))
                                        :code-lens)))))
-      (setf (tuatara.buffer:buffer-local buffer 'lsp-lenses) (cons server lenses))
+      (setf (tuatara.buffer:buffer-local buffer 'lsp-lenses)
+            (list* server (lsp-doc-version doc) (make-placed (tuatara.buffer:buffer-version buffer) (nreverse kept))))
       (keep-placed buffer 'lsp-hints (cons doc :lenses) (and items (coerce (sort items #'< :key #'car) 'simple-vector)))
       (show-hints-in buffer))))
 
@@ -242,16 +250,17 @@ next shown, *LSP-LENS-RESOLVE-TRIES* times in all."
 (defun resolve-shown-lenses (buffer shown)
   "Have what the code lenses of BUFFER on the lines SHOWN, (FIRST . LAST),
 and *LSP-HINT-MARGIN* lines either side say asked for (RESOLVE-LENSES), when
-their server gives it only when asked and those lines were not asked of
-already."
+their server gives it only when asked, those lines were not asked of already,
+and the text is that the lenses were given for."
   (let ((lenses (tuatara.buffer:buffer-local buffer 'lsp-lenses))
         (asked (tuatara.buffer:buffer-local buffer 'lsp-lens-lines))
         (doc (find-if-not #'lsp-doc-shadow (buffer-docs buffer))))
-    (when (and shown doc lenses (server-resolves-p (car lenses) "codeLensProvider")
+    (when (and shown doc lenses (eql (cadr lenses) (lsp-doc-version doc))
+               (server-resolves-p (car lenses) "codeLensProvider")
                (not (and asked (<= (car asked) (car shown)) (<= (cdr shown) (cdr asked)))))
       (let ((lines (cons (max 0 (- (car shown) *lsp-hint-margin*)) (+ (cdr shown) *lsp-hint-margin*))))
         (setf (tuatara.buffer:buffer-local buffer 'lsp-lens-lines) lines)
-        (resolve-lenses buffer doc (car lenses) (cdr lenses) lines)))))
+        (resolve-lenses buffer doc (car lenses) (mapcar #'third (placed-items-now (cddr lenses) buffer)) lines)))))
 
 (defun lsp-ask-lenses (doc)
   "Ask DOC's server that gives code lenses for those of its whole text, shown
@@ -299,10 +308,10 @@ command."
          (server (car shown))
          (rope (tuatara.buffer:buffer-text buffer))
          (line (tuatara.text:byte->line rope (point)))
-         (doc (find-if-not #'lsp-doc-shadow (buffer-docs buffer)))
-         (here (and doc server
-                    (remove-if-not (lambda (lens) (and (lens-title lens) (eql line (lens-line doc server lens))))
-                                   (cdr shown)))))
+         (here (and shown
+                    (loop for (start nil lens) in (placed-items-now (cddr shown) buffer)
+                          when (and (lens-title lens) (eql line (tuatara.text:byte->line rope start)))
+                            collect lens))))
     (cond ((null shown) (message "No code lenses shown here (~a)" (substitute-command-keys "\\[lsp-code-lenses-mode]")))
           ((null here) (message "No code lens on this line"))
           (t (let ((lens (if (rest here)

@@ -3,13 +3,10 @@
 ;; one grown by more than a tenth.
 (:FUNCTION "frontends/gtk/paint.lisp" "paint-row" 88)
 (:FUNCTION "src/program/main.lisp" "read-options" 147)
-(:FUNCTION "lisp/editing/simple.lisp" "count-text" 94)
 (:FUNCTION "lisp/files/files.lisp" "save-buffer-with-care" 98)
 (:FUNCTION "lisp/gpg/encrypted.lisp" "gpg-run" 102)
-(:FUNCTION "lisp/help/health.lisp" "write-health-report" 144)
 (:FUNCTION "lisp/modes/lisp-indent.lisp" "advance-scan" 121)
 (:FUNCTION "lisp/modes/list-sections.lisp" "sectioned-pieces" 90)
-(:FUNCTION "lisp/org/docx-import.lisp" "docx-import" 87)
 (:FUNCTION "lisp/org/formatted-blocks.lisp" "org-regexp-to-ppcre" 98)
 (:FUNCTION "lisp/org/parts.lisp" "org-assemble" 97)
 (:FUNCTION "lisp/org/parts.lisp" "org-parts-take-edits" 125)

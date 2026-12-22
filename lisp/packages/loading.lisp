@@ -648,9 +648,9 @@ anew: each of its files compiled afresh, its names checked; then, with TESTS
 \(as standard), DIRECTORY's test.lisp, its tests, when there is one. For a
 package repository's tests, or its manual, made against a Tuatara source tree.
 NIL when it loaded; else why Tuatara refused it, a string: it uses a name this
-Tuatara lacks, or defines one of Tuatara's own. It is counted among the packages loaded from their directory
-\(*LOADED-PACKAGE-DIRECTORIES*), so that its functions can be run shut in
-\(SANDBOX-CALL)."
+Tuatara lacks, or defines one of Tuatara's own. It is counted among the
+packages loaded from their directory (*LOADED-PACKAGE-DIRECTORIES*), so that
+its functions can be run shut in (SANDBOX-CALL)."
   (dolist (file (own-entries directory :regular))
     (when (uiop:string-suffix-p file ".lisp")
       (uiop:delete-file-if-exists (native-pathname (package-fasl file)))))

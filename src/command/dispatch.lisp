@@ -3,11 +3,12 @@
 
 (in-package #:tuatara.command)
 
-(defgeneric host-state-keymaps (host buffer state-keymap)
-  (:documentation "The keymaps consulted just before STATE-KEYMAP, the modal state's: the keys
-bound for BUFFER's major mode in that state; on the core's own host, none.")
-  (:method ((host tuatara.runtime:host) buffer state-keymap)
-    (declare (ignore buffer state-keymap))
+(defgeneric host-state-keymaps (host buffer)
+  (:documentation "The keymaps consulted just before the keys of BUFFER's modal state, those of
+a support buffer too: the keys bound for its major mode in that state; on the
+core's own host, none.")
+  (:method ((host tuatara.runtime:host) buffer)
+    (declare (ignore buffer))
     nil))
 
 (defun buffer-owned-keymap (buffer owner)
@@ -54,12 +55,21 @@ quick edit's from a rimu list). After them come the keys bound for its major
 mode in the modal state (HOST-STATE-KEYMAPS) and the modal state map. Then
 come the current buffer's local keymap (its major mode's, in the :KEYMAP local,
 whose parents are the parent modes' keymaps; *ROOT-MODE-KEYMAP* for a buffer
-given no mode), the fallback map, and the global map.
+given no mode), the fallback map, and the global map. A buffer with no modal
+state map of its own, a support buffer (a list, help), has the keys bound for
+its major mode in the modal state just before the fallback map instead, under
+the buffer's own.
 For KEY, when given and a mouse key over a window's text, the buffer is that
 window's rather than the current one, so that a click acts as that buffer's
 keys say at once."
   (let ((maps '()))
-    (flet ((add (map) (when map (push map maps))))
+    (flet ((add (map) (when map (push map maps)))
+           (add-state (map buffer)
+             ;; MAP, the keys of a modal state, after those bound for BUFFER's mode in it
+             (when map
+               (when buffer
+                 (dolist (own (host-state-keymaps tuatara.runtime:*host* buffer)) (push own maps)))
+               (push map maps))))
       (add (popup-keys editor))
       (if (editor-minibuffer-active editor)
           (progn (add *minibuffer-question-keymap*)
@@ -69,12 +79,10 @@ keys say at once."
                  (state (editor-state-keymap editor)))
             (add (editor-transient-map editor))
             (when buffer
-              (loop for (nil . map) in (tuatara.buffer:buffer-local buffer :override-keymaps) do (add map))
-              (when state
-                (dolist (map (host-state-keymaps tuatara.runtime:*host* buffer state)) (add map))))
-            (add state)
+              (loop for (nil . map) in (tuatara.buffer:buffer-local buffer :override-keymaps) do (add map)))
+            (add-state state buffer)
             (when buffer (add (or (tuatara.buffer:buffer-local buffer :keymap) *root-mode-keymap*)))
-            (add (editor-fallback-keymap editor))
+            (add-state (editor-fallback-keymap editor) buffer)
             (add (editor-global-keymap editor)))))
     (nreverse maps)))
 
@@ -519,7 +527,7 @@ repeat itself, which the defaults add.")
 
 (defvar *repeat-after* (make-hash-table :test 'eq)
   "For the keymap of a group of repeat keys made with an AFTER key
-(DEFINE-REPEAT-KEYS), the key spec its commands must have been run from.")
+\(DEFINE-REPEAT-KEYS), the key spec its commands must have been run from.")
 
 (defvar *repeat-key-run* nil
   "True while a command runs from one of the keys of a repeat keymap, so that
@@ -674,9 +682,11 @@ that is another buffer than the one it began in and *Messages*."
 (pushnew 'note-command-elsewhere tuatara.buffer:*before-edit-functions*)
 
 (defun call-command (command)
-  "Run the command named COMMAND as its keys would (HOST-RUN-COMMAND), from
-inside a command that chose it, as \\[execute-extended-command] does."
-  (host-run-command tuatara.runtime:*host* command (find-command command)))
+  "Run the command named COMMAND as its keys would (RUN-COMMAND-BODY), from
+inside a command that chose it, as \\[execute-extended-command] does: when
+the matches of the code it asks for are given up, it is COMMAND that is run
+again once they are found, and COMMAND that a refusal names."
+  (run-command-body command (find-command command) (current-buffer)))
 
 (defun call-with-guard (thunk what stop &key (quit "Quit") said naming trace-wanted shown)
   "Call THUNK, a function of no arguments, for WHAT, a name for messages, so
@@ -751,20 +761,27 @@ for are given up for the editor's short time before it has changed anything
 selection (HOST-COMMAND-STATE) are put back as they were when it began, and
 it is run again from there once the matches are found in the background
 \(HOST-MATCHES-LATER), when that is under way; never while recorded keys
-play. True when it finished, or is to be run again."
+play. Run inside another command, as \\[execute-extended-command] runs the
+one chosen, it marks that one as having done what is not run again: only the
+inner command may be run again, never the one that chose it.
+True when it finished, or is to be run again."
+  ;; the command around this one has done more than its own: it is never run again
+  (when *command-elsewhere* (setf (cdr *command-elsewhere*) t))
   (let* ((host tuatara.runtime:*host*)
          (version (tuatara.buffer:buffer-version buffer))
          (state (host-command-state host buffer))
          (kills (and *editor* (editor-kill-ring *editor*)))
          (*command-running* t)
-         (*command-elsewhere* (list buffer)))
+         ;; this command's own cell, whatever is bound when a handler runs
+         (elsewhere (list buffer))
+         (*command-elsewhere* elsewhere))
     (block run
       (handler-bind ((tuatara.syntax:matches-given-up
                        (lambda (condition)
                          (when (and (tuatara.syntax:matches-given-up-request condition)
                                     (not (keys-playing-p))
                                     (eq version (tuatara.buffer:buffer-version buffer))
-                                    (not (cdr *command-elsewhere*))
+                                    (not (cdr elsewhere))
                                     (eq kills (and *editor* (editor-kill-ring *editor*)))
                                     (host-restore-command-state host buffer state)
                                     (host-matches-later host command condition state))
@@ -864,12 +881,13 @@ a leading minus negates. Given after a count, it multiplies the count by 4."
 
 (defun collect-prefix-key (editor key)
   "While \\[universal-argument] is collecting a numeric argument, absorb KEY if
-it is a digit or a minus sign; return true when absorbed. Any other key ends
-the count, \\[universal-argument] again multiplying it as it runs."
-  (let ((base (tuatara.frontend:key-base key))
+it is a digit or a minus sign, with neither Ctrl nor Meta; return true when
+absorbed. Any other key ends the count, \\[universal-argument] again
+multiplying it as it runs."
+  (let ((base (and (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key))
+                   (tuatara.frontend:key-base key)))
         (arg (editor-prefix-argument editor)))
-    (cond ((and (characterp base) (digit-char-p base)
-                (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key)))
+    (cond ((and (characterp base) (digit-char-p base))
            (let ((digit (digit-char-p base)))
              ;; digits after a C-u that gave 16 begin a number of their own
              (set-prefix editor
@@ -881,7 +899,7 @@ the count, \\[universal-argument] again multiplying it as it runs."
              (setf (editor-collecting-prefix editor) :digits)
              (echo "\\[universal-argument] ~a-" (editor-prefix-argument editor))
              t))
-          ((and (eql base #\-) (not (tuatara.frontend:key-ctrl key)) (eq arg :fresh))
+          ((and (eql base #\-) (eq arg :fresh))
            (set-prefix editor :minus) (echo "\\[universal-argument] --") t)
           (t nil))))
 

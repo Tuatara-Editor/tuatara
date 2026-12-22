@@ -1108,6 +1108,22 @@ data taken: the first frame is the file's picture data, or with HIDDEN,
         (note-has note "- Picture 1 :: the picture itself, which programs showing the animation leave out, 32 × 24")
         (true (cl-ppcre:scan "- Picture 2 :: frame 1 of 1, 16 × 12; at 8, 6 on the picture; shown 0.10 s; replacing what is under it; then left as it is.*differs from the part of the picture shown under it in 100% of it" note) "~a" note)))))
 
+(define-test (image-view apng-frames-after-a-large-chunk)
+  ;; the view finds the frames the note lists when a large chunk (a colour profile of 6000 octets) comes before
+  ;; the animation's: both read the same head
+  (with-test-directory (dir)
+    (let* ((file (namestring (merge-pathnames "profiled.png" dir)))
+           (octets (apng-test-octets dir '(("#336699" "32x24" 0 0 50) ("#993366" "32x24" 0 0 50))))
+           (profile (tuatara.defaults::png-chunk-octets
+                     "iCCP" (make-array 6000 :element-type '(unsigned-byte 8) :initial-element 65))))
+      ;; after the signature and IHDR, the first 33 octets
+      (alexandria:write-byte-vector-into-file
+       (concatenate '(vector (unsigned-byte 8)) (subseq octets 0 33) profile (subseq octets 33))
+       file :if-exists :supersede)
+      (image-forget)
+      (let ((f (image-session file "n" :cell-pixels '(10 20) :width 200 :settle #'identity)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "picture 2 of 2: frame 2 of 2, 32 × 24"))))))
+
 (define-test (image-view apng-many-chunks-joined)
   ;; a picture made of as many chunks as a PNG is read to is joined into one, the stack never filled by them
   (let* ((count 99990)

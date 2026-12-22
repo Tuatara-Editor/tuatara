@@ -247,3 +247,14 @@ package's settings left out."
               (cl-ppcre:do-register-groups (name) ("(?<!\\\\)\\[([a-z][a-z0-9*+-]*)\\]" doc)
                 (when (tuatara.command:find-command name) (pushnew (list s name) bare :test #'equal))))))))
     (false bare "~{~s~^, ~}" bare)))
+
+(define-test (documentation brackets-at-a-line-start-written-once)
+  ;; a bracket that starts a docstring's line has one backslash before it in the source, which the reader takes
+  ;; away: two leave one for help to show
+  (let ((wrong '()))
+    (dolist (package (tuatara-packages))
+      (do-symbols (s package)
+        (when (eq (symbol-package s) package)
+          (dolist (doc (list (and (fboundp s) (documentation s 'function)) (documentation s 'variable)))
+            (when (and doc (cl-ppcre:scan "(?m)^\\\\\\(" doc)) (pushnew s wrong))))))
+    (false wrong "~{~s~^, ~}" wrong)))

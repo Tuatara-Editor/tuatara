@@ -170,14 +170,11 @@ can be chosen. The file of the current buffer is left out, so that
           (when (consp chosen)
             (visit-path (car chosen) :safe (cdr chosen)))))))
 
-(defun recent-file-renamed (from to)
-  "Have the list of recent files name TO, first, where it named FROM, a file
-just renamed, visited safely or not as it was."
-  (let* ((from (tuatara.io:native from))
-         (entries (remove-if-not (lambda (entry) (equal (car entry) from)) (read-recent-files))))
-    (when entries
-      (drop-recent-files (list from))
-      (state-list-put *recent-files* (mapcar (lambda (entry) (cons (tuatara.io:native to) (cdr entry))) entries)))))
+(defun recent-files-renamed (pairs)
+  "Have the list of recent files name the files renamed, or in a directory
+renamed, by PAIRS, each (FROM . TO), where they are now, visited safely or not as
+they were."
+  (state-list-follow *recent-files* (moved-path-function pairs)))
 
 (defun gone-recent-files (entries)
   "The paths of ENTRIES, (PATH . SAFE) of the list of recent files, that name
@@ -245,5 +242,5 @@ those no longer there out of it as the editor starts (START-RECENT-FILES-CLEANUP
 once the init file has had its say)."
   (pushnew 'remember-buffer-file tuatara.buffer:*find-file-functions*)
   (pushnew 'remember-buffer-file *after-save-functions*)
-  (pushnew 'recent-file-renamed *file-renamed-functions*)
+  (pushnew 'recent-files-renamed *files-renamed-functions*)
   (pushnew 'recent-files-tick *tick-functions*))

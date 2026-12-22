@@ -25,16 +25,6 @@
   (declare (type fixnum length))
   (make-array length :element-type '(unsigned-byte 8)))
 
-(defun join-octets (pieces)
-  "One octet vector of PIECES, a list of octet vectors, one after another:
-made once, at its whole length, however many pieces there are."
-  (let ((joined (make-octets (loop for piece in pieces sum (length (the octets piece)))))
-        (at 0))
-    (declare (type fixnum at))
-    (dolist (piece pieces joined)
-      (replace joined (the octets piece) :start1 at)
-      (incf at (length (the octets piece))))))
-
 (defconstant +block-slack+ 256
   "Octets a kept block has past its size, for a needle or a character read on past it.")
 
@@ -534,12 +524,24 @@ octets."
     (octets-string octets :end stop)))
 
 (defun lenient-string (octets &key (start 0) (end (length octets)) (replacement #\?))
-  "OCTETS from START below END read as UTF-8 text, what is not UTF-8 as
-REPLACEMENT, a character or string: a program's output, a part of a file read
-to be shown."
-  (if (and (typep octets 'octets) (characterp replacement))
-      (octets-string octets :start start :end end :replacement replacement)
-      (sb-ext:octets-to-string octets :start start :end end :external-format (list :utf-8 :replacement replacement))))
+  "OCTETS from START below END read as UTF-8 text, each piece of what is not
+UTF-8 as REPLACEMENT, a character or string (a sequence cut short as one, any
+other octet as one each, as OCTETS-STRING has it): a program's output, a part
+of a file read to be shown."
+  (multiple-value-bind (octets start end)
+      (if (typep octets 'octets)
+          (values octets start end)
+          (values (coerce (subseq octets start end) 'octets) 0 (- end start)))
+    (if (characterp replacement)
+        (octets-string octets :start start :end end :replacement replacement)
+        ;; decoded text never holds a raw byte's character where a replacement is asked for: one stands for it
+        (let* ((mark (code-char #xDCFF))
+               (text (octets-string octets :start start :end end :replacement mark)))
+          (if (find mark text)
+              (with-output-to-string (out)
+                (loop for char across text
+                      do (if (char= char mark) (write-string replacement out) (write-char char out))))
+              text)))))
 
 (declaim (inline char-octet-length))
 (defun char-octet-length (char)
@@ -647,3 +649,12 @@ from the hash of the pieces before it."
   (loop for i of-type fixnum from start below end
         do (setf hash (ldb (byte 64 0) (* (logxor hash (aref octets i)) +fnv-prime+))))
   hash)
+
+(declaim (inline utf-8-mark-length))
+(defun utf-8-mark-length (octet-at length)
+  "How many octets the UTF-8 byte-order mark takes that a text of LENGTH octets
+may begin with, EF BB BF: 3 when it does, else 0. OCTET-AT is a function
+giving each octet by its place."
+  (if (and (>= length 3) (= (funcall octet-at 0) #xEF) (= (funcall octet-at 1) #xBB) (= (funcall octet-at 2) #xBF))
+      3
+      0))

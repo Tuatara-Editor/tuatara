@@ -69,11 +69,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from keys import EDITORS  # noqa: E402
+from keys import EDITORS, FREEZE_MS  # noqa: E402
 from screen import Screen  # noqa: E402
 
 PAGE = os.sysconf("SC_PAGE_SIZE")
-FREEZE_MS = 1000
 REPLACE_SENTENCE = "the quick brown fox jumps over the lazy dog"
 
 
@@ -303,9 +302,10 @@ class Session:
         came for the quiet time; SHOWN is the start of that quiet spell, which
         is not counted; SHOWS is a string or a function given the screen's
         text that answers whether it is as asked, a screen that already is
-        counting when NEED_OUTPUT is false. IDLE is the start of the first later spell of the quiet
-        time in which no output came and the editor's processes used no more
-        than one clock tick of processor time: when the work for it was done.
+        counting when NEED_OUTPUT is false. IDLE is the start of the first
+        later spell of the quiet time in which no output came and the editor's
+        processes used no more than one clock tick of processor time: when the
+        work for it was done.
         IDLE is None when that takes over IDLE_LIMIT seconds after SHOWN.
         FIRST is the time of the first output after SINCE. CHANGED is False
         when the editor sat idle for over a second without the screen being
@@ -888,8 +888,18 @@ def main():
     parser.add_argument("--keep-homes", action="store_true")
     parser.add_argument("--record")
     args = parser.parse_args()
+    # the editors are started in homes of their own: the paths given must not depend on where they are
+    for name in ("data", "scratch", "out", "record"):
+        if getattr(args, name):
+            setattr(args, name, os.path.abspath(getattr(args, name)))
     wrap = shlex.split(args.wrap)
     editors = args.editors.split(",")
+    unknown = [e for e in editors if e not in EDITORS]
+    if unknown:
+        sys.exit(f"No editor called {', '.join(unknown)}: the editors are {', '.join(EDITORS)}.")
+    missing = sorted({EDITORS[e]["command"][0] for e in editors if not shutil.which(EDITORS[e]["command"][0])})
+    if missing:
+        sys.exit(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not installed.")
     if args.scenario == "replace":
         # an editor with no way of replacing every match (emacs-writable) has no replace run
         editors = [e for e in editors if "replace_all" in EDITORS[e]]

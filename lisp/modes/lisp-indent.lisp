@@ -67,15 +67,15 @@ each in turn in ELEMENTS, the oldest first."
                          (:copier nil))
   "ROPE's Lisp, read from the start of a top-level form up to octet POSITION.
 STACK is the lists open there, the innermost first. PREFIX is where the marks
-before an expression not yet read begin, or NIL. INSIDE is :STRING when POSITION
-is inside a string that the octet DELIMITER ends and that began at STRING-START,
-:COMMENT when inside block comments nested DEPTH deep, else NIL. CHUNK holds
-ROPE's octets from CHUNK-START, read ahead, up to CHUNK-END. SIZE is where the text ends. With
-no ROPE, CHUNK is the whole text. ON-ELEMENT, when given, is called with the
-start, the end and the depth of each complete expression. With ELEMENTS-KEPT
-NIL, the lists open are no LISP-FRAMEs on STACK but OPEN-COUNT pairs in OPENS,
-keeping none of the expressions inside them, and nothing is made for each
-expression or list."
+before an expression not yet read begin, or NIL. INSIDE is :STRING when
+POSITION is inside a string that the octet DELIMITER ends and that began at
+STRING-START, :COMMENT when inside block comments nested DEPTH deep, else NIL.
+CHUNK holds ROPE's octets from CHUNK-START, read ahead, up to CHUNK-END. SIZE
+is where the text ends. With no ROPE, CHUNK is the whole text. ON-ELEMENT, when
+given, is called with the start, the end and the depth of each complete
+expression. With ELEMENTS-KEPT NIL, the lists open are no LISP-FRAMEs on STACK
+but OPEN-COUNT pairs in OPENS, keeping none of the expressions inside them, and
+nothing is made for each expression or list."
   (rope nil :read-only t :documentation "The text read.")
   (size 0 :type fixnum :read-only t :documentation "Where the text ends.")
   (on-element nil :type (or null function) :read-only t
@@ -487,7 +487,7 @@ SEXP-COLUMN. METHOD is a list saying how each argument in turn is indented:
 an integer, that many columns from the bracket; NIL, by default; &lambda, as a
 lambda list; &body, as a body from there on; &rest, the entry after it for
 every argument left; the name of a function that does it; or
-(&whole N . ENTRIES), an argument that is a list itself, N saying how it is
+\(&whole N . ENTRIES), an argument that is a list itself, N saying how it is
 indented and ENTRIES how its own arguments are."
   (let ((containing (lisp-frame-open (first (lisp-line-frames line))))
         (p path) n tem tail)
@@ -647,7 +647,7 @@ loop, of forms only, one column in."
 
 (defun common-lisp-indent (line normal-indent)
   "The column for LINE by the forms around it, each by its indentation method
-(*LISP-INDENT-METHODS*), from the innermost out to the third; NIL when none of
+\(*LISP-INDENT-METHODS*), from the innermost out to the third; NIL when none of
 them says. The elements of a quoted list or a vector go one column in from its
 bracket. The innermost form, with no method of its own, is indented as defun
 when its name begins with def, and as one argument then a body when it begins

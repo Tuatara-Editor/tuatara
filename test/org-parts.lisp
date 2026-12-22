@@ -651,3 +651,15 @@ headline's title objects too), to tell two parses apart."
                  (tuatara.buffer:kill-buffer buffer)))))
       (let ((each (/ (- (octets-for 400) (octets-for 100)) 300)))
         (true (< each 600) "~,1f octets for each item" each)))))
+
+(define-modal-test (org-internals tab-in-normal-state-goes-through-the-depths)
+  ;; TAB again and again on an empty item goes through the same depths in NORMAL state as in INSERT
+  (flet ((depths (first)
+           (loop for times from 1 to 4
+                 collect (let ((text (session-text
+                                      (nth-value 1 (run-keys (format nil "M-x o r g - m o d e RET M-> ~a ~{~a~^ ~}" first
+                                                                     (loop repeat times collect "TAB"))
+                                                             :text (format nil "- a~%  - b~%    - c~%    - "))))))
+                           (- (length text) (1+ (position #\Newline text :from-end t)) 2)))))
+    (is equal '(6 2 0 4) (depths "i"))
+    (is equal '(6 2 0 4) (depths ""))))

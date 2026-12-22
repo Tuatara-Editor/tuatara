@@ -224,8 +224,8 @@ typed in a buffer (*COMPLETE-PATHS*, *COMPLETE-PATHS-MODES*), and bind
   (concatenate 'string "file://" (tuatara.io:url-path (tuatara.io:native path))))
 
 (defun uri-path (uri &key (hosts '("localhost")))
-  "The native path of the file: address uniform resource identifier (URI), its
-. and .. taken as they lead; NIL for another kind of address, one holding a
+  "The native path of URI, a file: address (a uniform resource identifier, URI),
+its . and .. taken as they lead; NIL for another kind of address, one holding a
 null (NUL), and one not from the root or of a computer other than those
 HOSTS name (in any case); only file:///PATH and file://HOST/PATH are taken."
   (when (and (stringp uri) (> (length uri) 7) (string-equal "file://" uri :end2 7))

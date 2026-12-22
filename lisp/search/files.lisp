@@ -343,57 +343,58 @@ searched, being no text or not readable."
       (let ((fd (open-text-to-search path)))
         (if (null fd)
             (setf unread t)
-          (unwind-protect
-               (let* ((size (let ((stamp (ignoring-errors-reported ("examining ~a" path)
-                                           (tuatara.io:fd-stamp fd path))))
-                              (if stamp (tuatara.io:stamp-size stamp) *search-disk-piece*)))
-                      (ahead (max *search-disk-piece* tuatara.syntax:*regex-longest-match*))
-                      (limit (+ *search-disk-before* *search-disk-longest-line* ahead))
-                      ;; no larger than the file, so that a small one costs little
-                      (buffer (make-array (max 1 (min (+ *search-disk-before* *search-disk-piece* ahead) size))
-                                          :element-type '(unsigned-byte 8)))
-                      (offset 0) (lines-before 0) (carry nil))
-                 (loop
-                   (when (or (car cancel) (>= count most)) (return))
-                   (let* ((back (min offset *search-disk-before*))
-                          (got (or (ignoring-errors-reported ("reading ~a to search" path)
-                                     (tuatara.io:read-fd-at fd buffer (- offset back) :path path))
-                                   0)))
-                     (when (<= got back) (return))
-                     (let* ((whole (or (< got (length buffer)) (>= (+ offset (- got back)) size)))
-                            ;; the piece: from OFFSET, BACK into what was read, up to its last line end
-                            ;; before what is read ahead
-                            (newline (and (not whole)
-                                          (or (tuatara.text:octets-line-end-position-backward
-                                               buffer back (max back (min got (- (length buffer) ahead))) got)
-                                              (tuatara.text:octets-line-end-position-backward buffer back got nil))))
-                            (growing (< (length buffer) limit)))
-                       (if (and (not whole) (null newline) growing)
-                           (setf buffer (grown-octets buffer limit))
-                           (let* ((end (if newline (1+ newline) got))
-                                  (rope (tuatara.text:octets->rope (coerce (subseq buffer 0 got) 'tuatara.text:octets)))
-                                  ;; the lines of what is read before the piece, seen by a lookbehind only
-                                  (seen-before (tuatara.text:byte->line rope back))
-                                  (corpus (make-file-corpus rope (vector relative) (vector 0) root)))
-                             (multiple-value-bind (lines stopped reach)
-                                 (corpus-lines corpus input :regex regex :most (- most count)
-                                                            :stop (lambda () (car cancel))
-                                                            :parallel parallel :start back :end end
-                                                            :carry (and carry (+ back carry)))
-                               (declare (ignore stopped))
-                               (if (and reach (>= reach got) (not whole) growing)
-                                   ;; a match running to the end of what was read: read more and search again
-                                   (setf buffer (grown-octets buffer limit))
-                                   (progn
-                                     (dolist (candidate (line-candidates
-                                                         corpus (lines-moved lines (- lines-before seen-before))
-                                                         inside))
-                                       (push candidate found)
-                                       (incf count))
-                                     (incf lines-before (tuatara.text:octets-line-ends buffer back end got))
-                                     (incf offset (- end back))
-                                     (setf carry (and reach (> reach end) (- reach end))))))))))))
-            (ignoring-errors-reported ("closing ~a" path) (sb-posix:close fd))))))
+            (unwind-protect
+                 (let* ((size (let ((stamp (ignoring-errors-reported ("examining ~a" path)
+                                             (tuatara.io:fd-stamp fd path))))
+                                (if stamp (tuatara.io:stamp-size stamp) *search-disk-piece*)))
+                        (ahead (max *search-disk-piece* tuatara.syntax:*regex-longest-match*))
+                        (limit (+ *search-disk-before* *search-disk-longest-line* ahead))
+                        ;; no larger than the file, so that a small one costs little
+                        (buffer (make-array (max 1 (min (+ *search-disk-before* *search-disk-piece* ahead) size))
+                                            :element-type '(unsigned-byte 8)))
+                        (offset 0) (lines-before 0) (carry nil))
+                   (loop
+                     (when (or (car cancel) (>= count most)) (return))
+                     (let* ((back (min offset *search-disk-before*))
+                            (got (or (ignoring-errors-reported ("reading ~a to search" path)
+                                       (tuatara.io:read-fd-at fd buffer (- offset back) :path path))
+                                     0)))
+                       (when (<= got back) (return))
+                       (let* ((whole (or (< got (length buffer)) (>= (+ offset (- got back)) size)))
+                              ;; the piece: from OFFSET, BACK into what was read, up to its last line end
+                              ;; before what is read ahead
+                              (newline (and (not whole)
+                                            (or (tuatara.text:octets-line-end-position-backward
+                                                 buffer back (max back (min got (- (length buffer) ahead))) got)
+                                                (tuatara.text:octets-line-end-position-backward buffer back got nil))))
+                              (growing (< (length buffer) limit)))
+                         (if (and (not whole) (null newline) growing)
+                             (setf buffer (grown-octets buffer limit))
+                             (let* ((end (if newline (1+ newline) got))
+                                    (rope (tuatara.text:octets->rope
+                                           (coerce (subseq buffer 0 got) 'tuatara.text:octets)))
+                                    ;; the lines of what is read before the piece, seen by a lookbehind only
+                                    (seen-before (tuatara.text:byte->line rope back))
+                                    (corpus (make-file-corpus rope (vector relative) (vector 0) root)))
+                               (multiple-value-bind (lines stopped reach)
+                                   (corpus-lines corpus input :regex regex :most (- most count)
+                                                              :stop (lambda () (car cancel))
+                                                              :parallel parallel :start back :end end
+                                                              :carry (and carry (+ back carry)))
+                                 (declare (ignore stopped))
+                                 (if (and reach (>= reach got) (not whole) growing)
+                                     ;; a match running to the end of what was read: read more and search again
+                                     (setf buffer (grown-octets buffer limit))
+                                     (progn
+                                       (dolist (candidate (line-candidates
+                                                           corpus (lines-moved lines (- lines-before seen-before))
+                                                           inside))
+                                         (push candidate found)
+                                         (incf count))
+                                       (incf lines-before (tuatara.text:octets-line-ends buffer back end got))
+                                       (incf offset (- end back))
+                                       (setf carry (and reach (> reach end) (- reach end))))))))))))
+              (ignoring-errors-reported ("closing ~a" path) (sb-posix:close fd))))))
     (values (nreverse found) unread)))
 
 (defun grown-octets (octets limit)

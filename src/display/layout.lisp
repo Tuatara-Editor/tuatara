@@ -75,8 +75,8 @@ covering its newline that extend; NIL for none.")
   (scale 1 :type rational :documentation "How many rows' height ROW is drawn in, its letters as
 many times as wide: 1, or more for a line drawn large (5/4, 3/2, 2).")
   (set-in '() :type list :documentation "The runs of ROW's characters shown where no text of the
-buffer is, each (FROM . TO) of indices into its string; highlights leave them
-alone.")
+buffer is, each (FROM . TO) of indices into its string, the last added first
+\(ROW-CUT-BACK relies on it); highlights leave them alone.")
   (float-start nil :type (or null fixnum) :documentation "The start of the line above ROW, taking no row of its
 own, beside which something the text goes round begins at ROW; or NIL."))
 
@@ -92,14 +92,10 @@ and columns before it needs more: one taken from SPARES, a vector with a fill
 pointer of rows no longer shown, when it has any, emptied (its room kept)."
   (if (and spares (plusp (fill-pointer spares)))
       (let ((row (vector-pop spares)))
-        (setf (fill-pointer (row-string row)) 0
-              (fill-pointer (row-faces row)) 0
-              (fill-pointer (row-char-bytes row)) 0
-              (fill-pointer (row-bytes row)) 0
-              (row-start row) start
+        (row-cut-back row 0 0)
+        (setf (row-start row) start
               (row-end row) 0
               (row-shown-end row) 0
-              (row-columns row) 0
               (row-continuation-p row) nil
               (row-truncated-p row) nil
               (row-last-p row) nil
@@ -109,10 +105,24 @@ pointer of rows no longer shown, when it has any, emptied (its room kept)."
               (row-pad-to row) 0
               (row-extend row) nil
               (row-scale row) 1
-              (row-set-in row) '()
               (row-float-start row) nil)
         row)
       (%make-row start 0 :room room)))
+
+(defun row-cut-back (row chars columns)
+  "Take ROW back to what it showed in its first CHARS characters and COLUMNS
+columns, the runs set in among the characters after them (ROW-SET-IN)
+dropped. O(runs dropped)."
+  (declare (type fixnum chars columns))
+  (setf (fill-pointer (row-string row)) chars
+        (fill-pointer (row-faces row)) chars
+        (fill-pointer (row-char-bytes row)) chars
+        (fill-pointer (row-bytes row)) columns
+        (row-columns row) columns)
+  ;; the runs are pushed as the row is made: those after CHARS come first
+  (loop while (and (row-set-in row) (>= (car (first (row-set-in row))) chars))
+        do (pop (row-set-in row)))
+  row)
 
 (defun row-add (row text byte columns &optional face)
   "Append TEXT, a string or a single character, to ROW as the display of the
@@ -984,7 +994,8 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                      ;; whether the row ends in a fold's ellipsis put at the right edge
                      (edged nil)
                      ;; with WORD-WRAP, where the row could end: after its last blank
-                     (break-byte -1) (break-chars 0) (break-columns 0)
+                     ;; and what of HIDDEN was still to come there
+                     (break-byte -1) (break-chars 0) (break-columns 0) (break-hidden '())
                      ;; BEFORE as it was before the character read last, for when that one is put back
                      (was 0))
                  (declare (type fixnum skipped break-byte break-chars break-columns was))
@@ -1085,11 +1096,8 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                                             (return))
                                            ((and wrap word-wrap (> break-byte (row-start row)))
                                             ;; the row ends after its last blank; the word goes on the next
-                                            (setf (fill-pointer (row-string row)) break-chars
-                                                  (fill-pointer (row-faces row)) break-chars
-                                                  (fill-pointer (row-char-bytes row)) break-chars
-                                                  (fill-pointer (row-bytes row)) break-columns
-                                                  (row-columns row) break-columns
+                                            (row-cut-back row break-chars break-columns)
+                                            (setf hidden break-hidden
                                                   (reader-position reader) break-byte
                                                   (row-end row) break-byte
                                                   (row-shown-end row) break-byte
@@ -1141,7 +1149,8 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                                        (when (and word-wrap (or (char= char #\Space) (char= char #\Tab)))
                                          (setf break-byte (reader-position reader)
                                                break-chars (length (row-string row))
-                                               break-columns (row-columns row)))))))))))
+                                               break-columns (row-columns row)
+                                               break-hidden hidden))))))))))
                  (setf (row-scale row) line-scale)
                  (if (and leave-out (not continuation) (not wrapped) (not finished) (< (row-end row) total)
                           (notany (lambda (byte) (>= byte 0)) (row-char-bytes row)))

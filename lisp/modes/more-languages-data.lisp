@@ -499,6 +499,7 @@
 (define-major-mode pip-requirements-mode prog-mode
   "Python's requirements files, for pip."
   :lighter "pip-require"
+  :comment "#"
   :file-names ("requirements.txt" "constraints.txt"))
 
 (define-language pip-requirements

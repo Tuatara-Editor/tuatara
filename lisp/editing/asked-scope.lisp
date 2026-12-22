@@ -68,7 +68,6 @@ BLOCK-SCOPE, or NIL."
      (show-asked-scope ,buffer ,scope)
      ,@body))
 
-
 (defun scope-pieces-vector (stretches)
   "STRETCHES, a list of (START . END) in order, as a vector: the one the
 question being asked keeps (*ASKED-SCOPE*) when it was made from them, else

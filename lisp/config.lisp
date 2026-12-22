@@ -49,7 +49,7 @@ characters."
 KEYMAP-REGISTRY."
   (cond ((keymap-p map) map)
         ((cdr (assoc map (keymap-registry))))
-        (t (refuse "Unknown keymap ~s; use a major mode's name or one of ~{~s~^ ~}."
+        (t (refuse "Unknown keymap ~s; use a major mode's name or one of ~{~s~^ ~}"
                    map (mapcar #'car (keymap-registry))))))
 
 (defun mode-keymaps (map mode)
@@ -65,11 +65,11 @@ mode's own keys, as with MAP :global and MODE that mode."
         (t (loop for given in (if (listp mode) mode (list mode))
                  for name = (if (and given (symbolp given))
                                 (mode-named given)
-                                (refuse "No major mode called ~s." given))
+                                (refuse "No major mode called ~s" given))
                  collect (case map
                            (:global (mode-keymap name))
                            ((:normal :insert :support :leader) (mode-layer name map))
-                           (t (refuse "With :mode, :map is :global, :normal, :insert, :support or :leader, not ~s."
+                           (t (refuse "With :mode, :map is :global, :normal, :insert, :support or :leader, not ~s"
                                       map)))))))
 
 (defun tuatara-user:bind-key (keys command &key (map :global) mode label)
@@ -99,7 +99,7 @@ labelled with COMMAND NIL, its binding left as it is: (bind-key \"t\" nil :map
   (let* ((label (or label (and (consp command) (car command))))
          (command (if (consp command) (cdr command) command))
          (symbol (and (or command (null label))
-                      (or (command-symbol command) (refuse "No command named ~(~a~)." command)))))
+                      (or (command-symbol command) (refuse "No command named ~(~a~)" command)))))
     (dolist (keymap (mode-keymaps map mode))
       (cond ((and (null command) label) (set-key-label keymap keys label))
             (t (define-key keymap keys symbol)
@@ -135,7 +135,7 @@ The desktop's light or dark style is not followed after it."
 
 (defmacro tuatara-user:define-theme (name doc &body settings)
   "Define a theme called NAME, said by DOC, that \\[load-theme] lists and
-(load-theme 'NAME) puts in force. The simplest starts from a theme and gives
+\(load-theme 'NAME) puts in force. The simplest starts from a theme and gives
 some of its roles colours of their own: (define-theme my-ao \"Ao on black.\"
 :faces-from ao-dark :palette ((ground \"#000000\"))). :palette gives roles
 their colours (a role may name another role); :faces-from takes another
@@ -176,15 +176,15 @@ text that could not be read on.")
 
 (defun start-bare ()
   "Have the editor start without the init file, so without packages, and with a
-state directory of its own, new and empty, in bare-state/ in the cache directory. This
-session holds the directory (MAKE-OWNED-DIRECTORY), and it is deleted when the editor
-ends, once the last of what is kept has been written (FINISH-STATE-WRITES). What
-the editor keeps between sessions (the files visited lately, the session,
-auto-saved text, bookmarks) is neither read nor written, so that nothing of the
-real state is changed or lost. The directories of earlier bare starts, left behind
-by sessions that ended, are deleted (FORGET-ABANDONED-DIRECTORIES). The
-configuration directory (snippets, templates) is read as always. Call it before the
-editor starts."
+state directory of its own, new and empty, in bare-state/ in the cache
+directory. This session holds the directory (MAKE-OWNED-DIRECTORY), and it is
+deleted when the editor ends, once the last of what is kept has been written
+\(FINISH-STATE-WRITES). What the editor keeps between sessions (the files
+visited lately, the session, auto-saved text, bookmarks) is neither read nor
+written, so that nothing of the real state is changed or lost. The directories
+of earlier bare starts, left behind by sessions that ended, are deleted
+\(FORGET-ABANDONED-DIRECTORIES). The configuration directory (snippets,
+templates) is read as always. Call it before the editor starts."
   (forget-abandoned-directories "bare-state/")
   (multiple-value-bind (directory lock) (make-owned-directory "bare-state/")
     (setf *config-file* (tuatara.io:path-join directory "no-init-file.lisp")
@@ -255,13 +255,13 @@ end, compared by EQUAL."
   "Give each setting the init file changed by its old name that value, and say
 which name to write there instead; when the file set the setting by its new
 name too, add the entries the old name has that the new lacks where either
-holds entries, else keep the new name's value, and say so (a new name given
-the value it already had cannot be told from one left alone, and counts as not
-set); add what it gave a setting taken away
-into its successor, and say so; or say that a setting it changed is gone and
-what decides instead. LENT is what LEND-RENAMED-SETTINGS lent before the file
-was read; the old names are then let go. A value the setting does not take
-is put back, and said (PUT-BACK-MISFIT-SETTINGS)."
+holds entries, else keep the new name's value, and say so (a new name given the
+value it already had cannot be told from one left alone, and counts as not
+set); add what it gave a setting taken away into its successor, and say so; or
+say that a setting it changed is gone and what decides instead. LENT is what
+LEND-RENAMED-SETTINGS lent before the file was read; the old names are then let
+go. A value the setting does not take is put back, and said
+\(PUT-BACK-MISFIT-SETTINGS)."
   (let ((settings (settings-snapshot)))
     (loop for (symbol new value) in lent
           for name = (string-downcase (symbol-name symbol))
@@ -340,6 +340,11 @@ line ends, ; comments and #| |# comments."
                    (t (return i))))
         finally (return i)))
 
+(defun line-said (line)
+  "LINE of a text read, counted from 1, as lines are numbered for you
+\(*LINE-NUMBER-START*)."
+  (user-count-number (1- line) :line))
+
 (defun map-text-forms (text function)
   "Read the forms of TEXT, Lisp, one after another, in the package and with
 the reader as they are, calling FUNCTION with each and the line it begins on,
@@ -352,7 +357,7 @@ from 1. NIL when the whole of TEXT was read; else where reading stopped, as
         (incf line (count #\Newline text :start counted :end start))
         (setf counted start))
       (multiple-value-bind (form next)
-          (handling-errors-reported ("reading the form on line ~d" line)
+          (handling-errors-reported ("reading the form on line ~d" (line-said line))
               (read-from-string text nil text :start at)
             (serious-condition (e) (return (cons line e))))
         (when (eq form text) (return nil))
@@ -376,11 +381,11 @@ defined in FILE (NOTE-INIT-FILE-DEFINITION), where help shows them."
              (when (eq *init-file-outcome* :read)
                (setf *init-file-outcome* (cons :error (princ-to-string e))
                      *init-file-stop* (cons line (tuatara.text:one-line (princ-to-string e)))))
-             (message "Error in ~a, line ~d: ~a" (tuatara.io:native file) (user-count-number (1- line) :line) e)))
+             (message "Error in ~a, line ~d: ~a" (tuatara.io:native file) (line-said line) e)))
       (let* ((path (tuatara.io:native (truename file)))
              (stopped (map-text-forms text (lambda (form line)
                                              (let ((settings (settings-snapshot)))
-                                               (handling-errors-reported ("the init file's line ~d" line)
+                                               (handling-errors-reported ("the init file's line ~d" (line-said line))
                                                    (progn (eval form)
                                                           (note-init-file-definition form path line))
                                                  ;; running out of stack or heap included

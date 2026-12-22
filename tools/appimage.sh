@@ -17,9 +17,13 @@
 #     Tuatara runs (bwrap for the sandbox, ImageMagick, poppler's tools, git,
 #     TeX, LibreOffice); each feature says so when its program is not there.
 #   - appimagetool, the AppImage runtime it puts at the front of the file (what
-#     runs first when the AppImage is started) and the exclude list are fetched
-#     once into build/appimage-tools/, each a pinned version checked against
-#     its SHA-256 before it is used.
+#     runs first when the AppImage is started; tools/appimage-runtime.sh) and
+#     the exclude list are fetched once into build/appimage-tools/, each a
+#     pinned version checked against its SHA-256 before it is used. The runtime
+#     is one static program with libfuse (LGPL), squashfuse, zstd, zlib, musl
+#     and mimalloc linked in: their licences go in the AppImage
+#     (tuatara/licenses/appimage-runtime/), and the source archives of the
+#     runtime and of each with the library sources below.
 #   - The container is made from the Ubuntu image pinned in tools/containers.sh
 #     and brought up to date with apt-get upgrade at every build.
 #   - The package and exact version of every library taken, with the image's
@@ -30,7 +34,8 @@
 #     that a library can be checked against advisories.
 #   - The source package of every library, at exactly the version bundled, is
 #     fetched there too (tools/library-sources.sh, apt checking it against
-#     Ubuntu's signed index and it against its .dsc) and packed, sorted and
+#     Ubuntu's signed index and it against its .dsc), the runtime's beside them
+#     in appimage-runtime/, and packed, sorted and
 #     with fixed times and owners, into
 #     build/release/Tuatara-PROCESSOR.AppImage.library-sources.tar.zst, the
 #     release file the manifest names.
@@ -40,6 +45,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 . tools/containers.sh
 . tools/fetch.sh
+. tools/appimage-runtime.sh
 [ $# -eq 0 ] || { echo "Usage: tools/appimage.sh" >&2; exit 2; }
 processor="$(uname -m)"
 name="Tuatara-$processor.AppImage"
@@ -54,22 +60,18 @@ excludelist_commit=15a64c20dc23a0154622ba25829364323903b6b5
 excludelist_url=https://raw.githubusercontent.com/AppImageCommunity/pkg2appimage/$excludelist_commit/excludelist
 excludelist_sha256=50db0f894f34b169c47a5cbc0c17dbab61e9edebca5bc8269a1e6ac1bf4bdad9
 appimagetool_url="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$processor.AppImage"
-runtime_url="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$processor"
 case "$processor" in
-  x86_64) appimagetool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
-          runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d ;;
-  aarch64) appimagetool_sha256=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
-           runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 ;;
+  x86_64) appimagetool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 ;;
+  aarch64) appimagetool_sha256=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158 ;;
   *) echo "tools/appimage.sh: no AppImage is made for $processor" >&2; exit 1 ;;
 esac
 appimagetool="$tools_dir/appimagetool-$processor.AppImage"
-runtime="$tools_dir/runtime-$processor"
 
 fetch() { checked_download "$@" || exit 1; }
 mkdir -p "$tools_dir"
 fetch "$excludelist_url" "$tools_dir/excludelist" "$excludelist_sha256"
 fetch "$appimagetool_url" "$appimagetool" "$appimagetool_sha256"
-fetch "$runtime_url" "$runtime" "$runtime_sha256"
+runtime="$(appimage_runtime "$tools_dir" "$processor")" || exit 1
 chmod +x "$appimagetool"
 
 tools/release.sh >/dev/null
@@ -108,6 +110,7 @@ podman exec "$container" bash -c '
 podman cp "$container:/tmp/bundle/lib/." "$appdir/lib/"
 podman cp "$container:/tmp/bundle/lib.tsv" "$tools_dir/lib.tsv"
 mkdir -p "$appdir/tuatara/licenses/libraries"
+appimage_runtime_licences "$tools_dir" "$appdir/tuatara/licenses/appimage-runtime" || exit 1
 podman cp "$container:/tmp/bundle/copyright/." "$appdir/tuatara/licenses/libraries/"
 # the source of each library, exactly as bundled, packed beside the release
 podman cp tools/library-sources.sh "$container:/tmp/library-sources.sh"
@@ -115,6 +118,7 @@ podman exec "$container" bash /tmp/library-sources.sh /tmp/library-sources /tmp/
 sources_dir="$root/build/appimage/tuatara-library-sources"
 mkdir -p "$sources_dir"
 podman cp "$container:/tmp/library-sources/." "$sources_dir/"
+appimage_runtime_sources "$tools_dir" "$sources_dir/appimage-runtime" || exit 1
 tar -C "$root/build/appimage" --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner \
     --mode=u+rw,go=rX -cf - tuatara-library-sources | zstd -T0 -q -f -o "$library_sources"
 {
@@ -123,7 +127,8 @@ tar -C "$root/build/appimage" --sort=name --mtime="@$(git log -1 --format=%ct)" 
   echo "# Their sources, at exactly these versions: $(basename "$library_sources"), a file of the release."
   echo "base-image	$base_image"
   echo "appimagetool	$appimagetool_url	$appimagetool_sha256"
-  echo "runtime	$runtime_url	$runtime_sha256"
+  echo "runtime	$(appimage_runtime_address "$processor")"
+  appimage_runtime_parts | sed 's/^/runtime-part	/'
   echo "excludelist	$excludelist_url	$excludelist_sha256"
   echo "# file	package	version	sha256 of the file"
   cat "$tools_dir/lib.tsv"

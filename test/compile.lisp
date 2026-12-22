@@ -122,6 +122,8 @@ force; *compile* killed afterwards."
     (is equal '(nil) (place "  File \"<frozen importlib._bootstrap>\", line 241, in _call"))
     (is equal '(nil) (place "  File \"<string>\", line 1, in <module>"))
     (is equal '(:error) (place "ValueError: invalid literal"))
+    ;; Node's and many tools' own
+    (is equal '(:error) (place "Error: Cannot find module 'x'"))
     ;; grep -n, no kind: a place when the file is there, Makefile too
     (is equal '(nil "notes/todo.org" 42 nil) (place "notes/todo.org:42:* TODO call"))
     (is equal '(nil "x.lisp" 3 14) (place "x.lisp:3:14: something"))
@@ -173,6 +175,53 @@ force; *compile* killed afterwards."
     (is equal '(:error "src/a.ts" 2 1) (place "src/a.ts(2,1):error TS1005: ';' expected."))
     (is equal '(:warning "b.cpp" 4 nil) (place "b.cpp(4) :warning C4101: 'y': unreferenced local variable"))))
 
+(define-test (compiling node-errors-name-places)
+  ;; Node's first line, file:line over the line that failed, and its stack's
+  ;; at name (file:line:col) and at file:line:col; Node's own files name none
+  (flet ((place (line &key before)
+           (multiple-value-list (tuatara.compile::output-line-place
+                                 line :kind-before before
+                                      :exists (lambda (file) (member file '("/p/th.js" "/p/m.mjs") :test #'string=))))))
+    ;; alone on its line: a place only over a caret line (the fifth value)
+    (is equal '(nil "/p/th.js" 2 nil t) (place "/p/th.js:2"))
+    (is equal '(nil "/p/m.mjs" 2 nil t) (place "file:///p/m.mjs:2"))
+    (is equal '(nil) (place "/p/other.js:2"))
+    (is equal '(:error "/p/th.js" 2 9) (place "    at f (/p/th.js:2:9)" :before :error))
+    (is equal '(:error "/p/th.js" 4 1) (place "    at Object.<anonymous> (/p/th.js:4:1)"))
+    (is equal '(:error "/p/my dir/th.js" 3 5) (place "    at /p/my dir/th.js:3:5"))
+    (is equal '(:error "/p/m.mjs" 2 9) (place "    at async f (file:///p/m.mjs:2:9)"))
+    (is equal '(:error "/p/my dir/th.js" 1 1) (place "    at file:///p/my%20dir/th.js:1:1"))
+    (is equal '(nil) (place "    at f (C:\\p\\th.js:2:9)"))
+    (is equal '(nil) (place "    at f (file:///C:/p/th.js:2:9)"))
+    (is equal '(nil) (place "    at Module._compile (node:internal/modules/cjs/loader:1256:14)"))
+    (is equal '(nil) (place "    at node:internal/main/run_main_module:28:49"))
+    (is equal '(nil) (place "    at Array.map (<anonymous>)"))
+    (is equal '(nil) (place "we met at noon: 12:30"))))
+
+(define-test (compiling node-error-reached-by-next-place)
+  ;; M-g n goes through the places of an error Node printed
+  (with-compile-session (dir (format nil "~a~%~a~%exit 1~%"
+                                    "printf '%s/sub/b.txt:2\\n  bad line\\n  ^\\n\\nTypeError: boom\\n' \"$PWD\""
+                                    (concatenate 'string "printf '    at f (%s/sub/b.txt:2:6)\\n"
+                                                 "    at Module._compile (node:internal/modules/cjs/loader:1256:14)\\n'"
+                                                 " \"$PWD\"")))
+    (auto-save-session (compile-steps dir
+                                      (list :until #'compile-ended-p)
+                                      "M-g n" (reached '("b.txt" 1 0))
+                                      "M-g n" (reached '("b.txt" 1 5))
+                                      "M-g n" (said "No more places in *compile*"))
+                       :width 100 :height 30)
+    (is equal '(("b.txt" 1 0) ("b.txt" 1 5) "No more places in *compile*") (reverse *places-reached*))))
+
+(define-test (compiling counts-name-no-places)
+  ;; grep -c's file:count lines, of files that are there, are no places
+  (with-compile-session (dir (format nil "printf 'sub/b.txt:2\\na.c:1\\n'~%exit 0~%"))
+    (auto-save-session (compile-steps dir
+                                      (list :until #'compile-ended-p)
+                                      "M-g n" (said "No more places in *compile*"))
+                       :width 100 :height 30)
+    (is equal '("No more places in *compile*") (reverse *places-reached*))))
+
 (define-test (compiling panic-reached-by-next-place)
   ;; M-g n goes to where a Rust test panicked
   (with-compile-session (dir (format nil "printf 'running 1 test\\n'~%printf \"thread 'tide::tests::rises' panicked at sub/b.txt:2:6:\\n\"~%printf 'assertion failed\\n'~%exit 101~%"))
@@ -221,9 +270,33 @@ force; *compile* killed afterwards."
 (define-test (compiling long-line-kept-as-far-as-read)
   ;; of a line going on into the next piece, only as much is kept as is read for a place
   (let ((scan (tuatara.compile::make-output-scan nil 0))
-        (piece (tuatara.text:string-octets (make-string 3000 :initial-element #\a))))
+        (piece (tuatara.text:string-octets
+                (make-string (* 2 tuatara.compile::*compile-line-read*) :initial-element #\a))))
     (tuatara.compile::scan-output scan piece)
     (is = tuatara.compile::*compile-line-read* (fill-pointer (tuatara.compile::output-scan-line scan)))))
+
+(define-test (compiling stop-lines-found-in-linear-time)
+  ;; make's "*** ... Stop." is looked for with work that grows with the line, not with its square: each character
+  ;; the pattern tries is counted, and a line four times as long full of "*** " and no Stop costs about four times
+  ;; as many tries, not sixteen. It is tried among others, as in the :error scanner, where the engine cannot look
+  ;; for the end first
+  (let* ((tries 0)
+         (count (lambda (position) (incf tries) position))
+         (scanner (cl-ppcre:create-scanner
+                   (labels ((counted (tree)
+                              (cond ((eq tree :everything) `(:sequence (:filter ,count 0) :everything))
+                                    ((consp tree) (mapcar #'counted tree))
+                                    (t tree))))
+                     (counted (cl-ppcre:parse-string
+                               (concatenate 'string "^(?:FAILED:|" tuatara.compile::*make-stop-pattern* ")")))))))
+    (flet ((line (length) (with-output-to-string (s)
+                            (loop while (< (file-position s) length) do (write-string "in *** " s))))
+           (tries (line) (setf tries 0) (cl-ppcre:scan scanner line) tries))
+      (let ((long (line tuatara.compile::*compile-line-read*))
+            (short (line (floor tuatara.compile::*compile-line-read* 4))))
+        (true (cl-ppcre:scan scanner (concatenate 'string long "Stop.")))
+        (false (cl-ppcre:scan scanner long))
+        (true (<= (tries long) (* 5 (tries short))))))))
 
 (define-test (compiling nothing-run-from-another-machine)
   ;; from a buffer standing in a directory on another machine, nothing is asked and nothing runs
@@ -454,6 +527,19 @@ force; *compile* killed afterwards."
                     "M-g n" (reached '("Makefile" 0 0)))
      :width 100 :height 30)
     (is equal '(("b.txt" 1 0) ("Makefile" 0 0)) (reverse *places-reached*))))
+
+(define-test (compiling places-where-make-went-down-a-long-path)
+  ;; make going into a directory whose path is longer than a line is read for a place in all
+  (with-compile-session (dir (format nil "long=\"$(pwd)/$(printf 'd%.0s' $(seq 200))/$(printf 'e%.0s' $(seq 200))~
+                                          /$(printf 'f%.0s' $(seq 200))\"~%mkdir -p \"$long\"~%~
+                                          cp sub/b.txt \"$long/\"~%~
+                                          echo \"make[1]: Entering directory '$long'\"~%echo 'b.txt:2: beta second'~%~
+                                          echo \"make[1]: Leaving directory '$long'\"~%"))
+    (auto-save-session
+     (compile-steps dir (list :until #'compile-ended-p)
+                    "M-g n" (reached '("b.txt" 1 0)))
+     :width 100 :height 30)
+    (is equal '(("b.txt" 1 0)) (reverse *places-reached*))))
 
 (define-test (compiling places-in-the-file-typed-in-keep-insert-state)
   ;; with modal editing, M-g n to a place in the file being typed in leaves it in INSERT

@@ -11,9 +11,14 @@
 ;;;; renames or deletes (TUATARA.IO:HOST-WRITING-REFUSAL), told where the
 ;;;; directory it opened really is. Names are compared without regard to case, as
 ;;;; some drives store them. Each directory's answer is kept until the setting
-;;;; changes or the directory is another one (a drive mounted over it); with no
-;;;; directory named, nothing is looked at. COPY-FROM-EVIDENCE copies files out,
-;;;; each checked by its SHA-256, with a log beside the copies.
+;;;; changes or the directory is another one (a drive mounted over it). What was
+;;;; learnt by looking through directories (the links entries match, which
+;;;; directories hold no evidence, the other names of its files) is never taken
+;;;; to stand by itself, since evidence arrives while the editor runs: each
+;;;; directory looked through is watched (TUATARA.IO:DIRECTORY-CHANGES-NOTE),
+;;;; and one changed since is looked through again. With no directory named,
+;;;; nothing is looked at. COPY-FROM-EVIDENCE copies files out, each checked by
+;;;; its SHA-256, with a log beside the copies.
 
 (in-package #:tuatara.defaults)
 
@@ -55,17 +60,25 @@ scanner. WITHINS is the directory it is held to as written and where it really i
 \(each with no / at its end), or NIL. THEN is the names of the directories below a
 matched one that are the evidence. TARGETS is the real paths of the directories
 that links it matches lead to (ENTRY-LINK-TARGETS), learnt in the background
-and as they are met. LINKS is how they were looked for. Names are kept in
-Unicode's composed form (NFC-NAME)."
+and as they are met, and BEYOND the links in its own tree that lead out of it,
+where it may match below through them. LINKS is how they were looked for, and LOOKED the directories
+looked through for them. Names are kept in Unicode's composed form (NFC-NAME)."
   (given nil :documentation "The entry of *EVIDENCE-DIRECTORIES* as written.")
   (kind nil :documentation "What kind of entry it is: :GLOB, :NAME or :REGEX.")
   (pattern nil :documentation "The globs, the directory's name or the scanner of the entry.")
   (withins nil :documentation "The directory the entry is held to, as written and where it really is, or NIL.")
   (then nil :documentation "The names of the directories below a matched one that are the evidence.")
   (targets '() :documentation "The real paths of the directories that links the entry matches lead to.")
+  (beyond '()
+          :documentation "The links in the entry's own tree that lead out of it, each a BEYOND: what it matches
+through them is evidence where it really is (BEYOND-EVIDENCE).")
   (links nil
          :documentation "How the links the entry matches were looked for: NIL not yet, :WHOLE, :CAPPED (not
-all of its directories), :ANYWHERE (not looked for; it may match anywhere)."))
+all of its directories), :ANYWHERE (not looked for; it may match anywhere).")
+  (looked (make-hash-table :test 'equal)
+          :documentation "The directories looked through for links, by name ending in /: each (STAMP DEPTH
+THROUGH), its stamp as it was read (SETTLED-STAMP), how many directories below it the entry reaches, NIL for
+any, and whether a link led to it. The thread that keeps the rules alone uses it."))
 
 (defun nfc-name (text)
   "TEXT in Unicode's composed form (NFC), so that a name written é and one
@@ -83,8 +96,7 @@ root as written, . and .. taken out, with no / at its end (/ for the root)."
   "PATH, a directory's path (~ for the home directory), as a native name from the
 root where it really is as far as it is there (REAL-PATH-SO-FAR), every
 link followed, its last name too, with no / at its end (/ for the root)."
-  (let ((real (tuatara.io:real-path-so-far (tuatara.io:native (tuatara.io:expand-path path)))))
-    (if (zerop (length real)) "/" real)))
+  (tuatara.io:without-end-slash (tuatara.io:real-path-so-far (tuatara.io:native (tuatara.io:expand-path path)))))
 
 (defun glob-fixed-end (glob)
   "Where the directories at the front of GLOB that hold none of * ? [ \\ end:
@@ -99,11 +111,19 @@ none of them at all."
   "GIVEN, a directory's path with * and ** in it, read as an evidence entry, its
 glob kept as written and with its fixed front where it really is, the whole
 of it followed when it holds no * ? or [ (a link named as the evidence
-directory counts as the directory it leads to); an error saying why it cannot be."
+directory counts as the directory it leads to); an error saying why it cannot be.
+A glob ending in /** is read without it: everything below an evidence directory
+is evidence, and so is the directory itself."
   (when (zerop (length (string-trim " " given)))
     (refuse "an empty path names no directory"))
   (unless (or (char= (char given 0) #\/) (char= (char given 0) #\~))
     (refuse "~s is not a path from the root or from ~~/" given))
+  (let ((bare (tuatara.io:without-end-slash given)))
+    (when (uiop:string-suffix-p bare "/**")
+      (return-from read-glob-entry
+        (let ((entry (read-glob-entry (subseq bare 0 (- (length bare) 2)))))
+          (setf (evidence-entry-given entry) given)
+          entry))))
   ;; a directory on another machine, kept as written, nothing here asked
   (when (remote-name-p given)
     (multiple-value-bind (host path) (remote-name-parts given)
@@ -183,7 +203,13 @@ by its real path (DIRECTORY-EVIDENCE); HOLDING, each directory's answer of
 DIRECTORY-HOLDS-EVIDENCE-P; LINKED, true once the links its entries match have
 been looked for (EVIDENCE-KEEPER); FORGOTTEN, how many times DIRECTORIES and
 HOLDING were emptied (FORGET-KEPT-ANSWERS), so that an answer worked out
-before is not kept after."
+before is not kept after; ASKED and ANSWERED, how many looks for new links were
+asked for and made (TAKE-IN-NEW-LINKS), the next one at LOOK-AFTER for what is
+told only by stamps; CHANGES, what has changed in the directories looked
+through (TUATARA.IO:DIRECTORY-CHANGES-NOTE), and MARKS-SEEN, how many changes
+had been seen as the generation was last asked (EVIDENCE-GENERATION); CANCEL,
+which ends their looks once they leave force; TARGET-KEYS, the directories
+links lead to by device and inode, so that one renamed stays evidence."
   (setting nil :documentation "The value of *EVIDENCE-DIRECTORIES* the rules were read from.")
   (copy nil :documentation "A copy of the value the rules were read from.")
   (entries nil :documentation "The entries read.")
@@ -193,7 +219,22 @@ before is not kept after."
   (holding (make-hash-table :test 'equal :synchronized t)
            :documentation "Each directory's answer of DIRECTORY-HOLDS-EVIDENCE-P so far.")
   (linked nil :documentation "True once the links the entries match have been looked for.")
-  (forgotten 0 :documentation "How many times the answers kept have been dropped."))
+  (forgotten 0 :documentation "How many times the answers kept have been dropped.")
+  (asked 0 :documentation "How many looks for links made since were asked for.")
+  (answered 0 :documentation "Which of the looks asked for was made last.")
+  (changes nil :documentation "What has changed in the directories looked through, or NIL.")
+  (cancel (list nil) :documentation "A cons whose car turns true once the rules are no longer in force.")
+  (target-keys (make-hash-table :test 'equal :synchronized t)
+               :documentation "The entry each directory a link leads to is evidence by, by (DEVICE . INODE).")
+  (marks-seen 0 :documentation "How many changes had been seen as the generation was last asked.")
+  (unread nil :documentation "Why the last look for files of several names in evidence could not go through
+every directory without changing an access time, words naming one, or NIL (LOOK-FOR-EVIDENCE-INODES)."))
+
+(define-record (holding-look (:constructor make-holding-look (asked)) (:copier nil))
+  "That a directory was looked through and holds no evidence directory, the
+directories looked through noted for it in the rules' changes (SEARCH-HOLDING);
+ASKED, when those told by their stamps were last examined."
+  (asked 0 :documentation "When the directories told by their stamps were last seen unchanged, in internal real time."))
 
 (defvar *evidence-rules* nil
   "*EVIDENCE-DIRECTORIES* as last read (EVIDENCE-RULES), or NIL.")
@@ -203,10 +244,19 @@ before is not kept after."
 anew: a buffer's answer (BUFFER-EVIDENCE) stands while it is the same.")
 
 (defun evidence-generation ()
-  "How many times *EVIDENCE-DIRECTORIES* has been read anew so far, for answers
-kept elsewhere to be looked at again when it changes; NIL while it names no
-directory."
-  (and (evidence-rules) (car *evidence-generation*)))
+  "How many times *EVIDENCE-DIRECTORIES* has been read anew so far, or a
+directory looked through for it has changed, for answers kept elsewhere to be
+looked at again when it changes; NIL while it names no directory.
+Complexity: one read of what changed."
+  (let ((rules (evidence-rules)))
+    (when rules
+      (let ((changes (evidence-rules-changes rules)))
+        (when changes
+          (let ((count (tuatara.io:directory-changes-count changes)))
+            (unless (eql count (evidence-rules-marks-seen rules))
+              (setf (evidence-rules-marks-seen rules) count)
+              (next-evidence-generation)))))
+      (car *evidence-generation*))))
 
 (defvar *evidence-lock* (sb-thread:make-mutex :name "tuatara evidence directories")
   "Held while *EVIDENCE-DIRECTORIES* is read anew.")
@@ -214,6 +264,12 @@ directory."
 (defvar *mounts-changed* nil
   "True once the drives mounted are known to have changed and the rules not yet
 read again for it (NOTE-MOUNTS-CHANGED).")
+
+(defvar *evidence-looks-lock* (sb-thread:make-mutex :name "tuatara evidence looks")
+  "Held while looks for new links are asked for and answered (TAKE-IN-NEW-LINKS).")
+
+(defvar *evidence-looked* (sb-thread:make-waitqueue :name "tuatara evidence looked")
+  "Told when a look for new links is over.")
 
 (defvar *evidence-keeper-waits* (list '())
   "A cons whose car holds the cancels of the waits of the threads keeping
@@ -244,7 +300,9 @@ entries match not looked for yet: quick, on whichever thread asks."
               (push (read-evidence-entry given) entries)
             (error (e) (push (cons given (princ-to-string e)) problems))))
         (push (cons value "the setting is no list of entries") problems))
-    (make-evidence-rules value (copy-tree value) (nreverse entries) (nreverse problems))))
+    (let ((rules (make-evidence-rules value (copy-tree value) (nreverse entries) (nreverse problems))))
+      (setf (evidence-rules-changes rules) (tuatara.io:make-directory-changes))
+      rules)))
 
 (defun next-evidence-generation ()
   "Begin a new generation of the rules (EVIDENCE-GENERATION), whichever thread asks."
@@ -253,31 +311,56 @@ entries match not looked for yet: quick, on whichever thread asks."
 (defun publish-evidence-rules (rules)
   "Put RULES in force, then begin a new generation, every answer kept
 elsewhere looked at again, and wake a thread keeping other rules to end. A
-reader that finds the new generation finds RULES in force too."
-  (publish *evidence-rules* rules)
+reader that finds the new generation finds RULES in force too. What the rules
+before watched is let go of: an answer of theirs still asked counts as changed."
+  (let ((before *evidence-rules*))
+    (publish *evidence-rules* rules)
+    (when before (let-rules-go before)))
   (next-evidence-generation)
-  (wake-evidence-keeper))
+  (wake-evidence-keeper)
+  ;; nothing more comes of a look asked for by the rules before
+  (sb-thread:with-mutex (*evidence-looks-lock*)
+    (sb-thread:condition-broadcast *evidence-looked*)))
 
-(defun add-entry-targets (entry targets)
-  "Make the directories TARGETS (real paths) evidence by ENTRY too; true when
-one of them was not before."
+(defun let-rules-go (rules)
+  "End what RULES, no longer in force, watch and look through: their looks stop,
+and an answer of theirs still asked counts as changed."
+  (setf (car (evidence-rules-cancel rules)) t)
+  (when (evidence-rules-changes rules)
+    (tuatara.io:directory-changes-close (evidence-rules-changes rules))))
+
+(defun add-entry-targets (rules entry targets)
+  "Make the directories TARGETS (real paths) evidence by ENTRY of RULES too, by
+their paths and by their devices and inodes, so that one renamed later stays
+evidence (DIRECTORY-EVIDENCE); true when one of them was not before."
   (sb-thread:with-recursive-lock (*evidence-lock*)
+    (dolist (target targets)
+      (let ((stamp (tuatara.io:path-stamp target :failure nil)))
+        (when stamp
+          (setf (gethash (cons (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp))
+                         (evidence-rules-target-keys rules))
+                entry))))
     (let ((new (set-difference targets (evidence-entry-targets entry) :test #'string-equal)))
       (when new
         (publish (evidence-entry-targets entry) (append new (evidence-entry-targets entry)))
         t))))
 
-(defun link-evidence-rules (rules)
+(defun link-evidence-rules (rules &optional (cancel (evidence-rules-cancel rules)))
   "Look for the links the entries of RULES match (ENTRY-LINK-TARGETS), and
 once found put them in force: what was kept of each directory dropped, and,
 when RULES are those in force, a new generation begun (rules not yet in force
-begin theirs as they are put in force)."
+begin theirs as they are put in force). The look stops once the car of CANCEL
+turns true. Who waits for it is told (TAKE-IN-NEW-LINKS)."
   (dolist (entry (evidence-rules-entries rules))
-    (multiple-value-bind (targets how) (entry-link-targets entry)
-      (add-entry-targets entry targets)
+    (multiple-value-bind (targets how) (entry-link-targets entry rules cancel)
+      (add-entry-targets rules entry targets)
       (setf (evidence-entry-links entry) how)))
+  (dolist (entry (evidence-rules-entries rules))
+    (follow-beyond rules entry cancel))
   (forget-kept-answers rules)
-  (setf (evidence-rules-linked rules) t))
+  (setf (evidence-rules-linked rules) t)
+  (sb-thread:with-mutex (*evidence-looks-lock*)
+    (sb-thread:condition-broadcast *evidence-looked*)))
 
 (defun forget-kept-answers (rules)
   "Drop every answer RULES keep, of each directory (DIRECTORY-EVIDENCE) and of
@@ -288,6 +371,10 @@ too."
   (sb-ext:with-locked-hash-table ((evidence-rules-holding rules))
     (incf (evidence-rules-forgotten rules))
     (clrhash (evidence-rules-directories rules))
+    (when (evidence-rules-changes rules)
+      (loop for look being the hash-values of (evidence-rules-holding rules)
+            when (holding-look-p look)
+              do (tuatara.io:directory-changes-drop (evidence-rules-changes rules) look)))
     (clrhash (evidence-rules-holding rules)))
   (when (eq *evidence-rules* rules)
     (next-evidence-generation)))
@@ -301,10 +388,11 @@ from. Returns VALUE."
       (setf (gethash key table) value)))
   value)
 
-(defun wait-for-mounts (fd ready-p)
+(defun wait-for-mounts (fd ready-p &optional seconds)
   "Wait, asleep, until the system says the drives mounted changed, told by the
 file of them open as file descriptor (FD), or NIL when it could not be opened,
-or until the thread is woken (WAKE-EVIDENCE-KEEPER); not at all while
+or until the thread is woken (WAKE-EVIDENCE-KEEPER), or SECONDS (one at most)
+have gone by when given; not at all while
 READY-P, a function of none, is true, which is asked once the wait can be
 woken. A change the system tells of is noted (*MOUNTS-CHANGED*). Nothing is
 read: the system marks the open file (+POLLPRI+, +POLLERR+) when a drive is
@@ -316,33 +404,86 @@ mounted or taken away."
            (tuatara.runtime:stoppable-work (cancel)
              (if fd
                  (when (logtest (logior +pollpri+ +pollerr+)
-                                (tuatara.runtime:stoppable (tuatara.io:poll-fd fd +pollpri+ nil)))
+                                (tuatara.runtime:stoppable
+                                 (tuatara.io:poll-fd fd +pollpri+ (and seconds (round (* 1000 (min seconds 1)))))))
                    (setf *mounts-changed* t))
-                 (tuatara.runtime:stoppable (loop (sleep 3600))))))
+                 (tuatara.runtime:stoppable (sleep (or seconds 3600))))))
       (sb-ext:atomic-update (car *evidence-keeper-waits*) (lambda (waits) (remove cancel waits))))))
+
+(defparameter *evidence-sweep-seconds* 1/100
+  "How long, each second, the thread keeping the evidence rules spends at most
+examining the directories told by their stamps (SWEEP-EVIDENCE-STAMPS).")
+
+(defun sweep-evidence-stamps (rules)
+  "Examine for *EVIDENCE-SWEEP-SECONDS* the directories told by their stamps
+that looks by RULES went through (TUATARA.IO:DIRECTORY-CHANGES-SWEEP), going on
+where the last sweep stopped; when one of those the entries went through
+changed, have the links made since looked for (LOOK-FOR-NEW-LINKS).
+Complexity: at most *EVIDENCE-SWEEP-SECONDS*."
+  (let ((changes (evidence-rules-changes rules)))
+    (when changes
+      (tuatara.io:directory-changes-sweep changes :seconds *evidence-sweep-seconds*)
+      (when (tuatara.io:directory-changes-pending-p changes (link-owners rules))
+        (sb-thread:with-mutex (*evidence-looks-lock*)
+          (when (<= (evidence-rules-asked rules) (evidence-rules-answered rules))
+            (incf (evidence-rules-asked rules))))))))
 
 (defun evidence-keeper (rules)
   "The work of the thread that keeps RULES, those in force: the links their
 entries match looked for, then a wait for the drives mounted to change
 \(WAIT-FOR-MOUNTS); when they do, the rules read again here, links and all,
-and put in force in one step, the old ones serving meanwhile. Ends once
-other rules are in force, or none, or the setting names no directory."
+and put in force in one step, the old ones serving meanwhile. Links made since
+are looked for when asked (TAKE-IN-NEW-LINKS), and, while some directories
+the entries or the links out of their trees (LINK-OWNERS) went through are
+told by their stamps, once a second those are examined in part
+\(SWEEP-EVIDENCE-STAMPS). Ends once other rules are in force, or none, or the
+setting names no directory."
   (unless (evidence-rules-linked rules)
     (link-evidence-rules rules))
   (let ((fd (ignoring-errors-reported ("opening ~a" *mounts-info-file*)
               (tuatara.io:open-for-reading *mounts-info-file* nil :accept '(:regular)))))
     (unwind-protect
          (loop
-           (wait-for-mounts fd (lambda () (or *mounts-changed* (not (eq *evidence-rules* rules)))))
+           (wait-for-mounts fd (lambda () (or *mounts-changed* (not (eq *evidence-rules* rules))
+                                          (> (evidence-rules-asked rules) (evidence-rules-answered rules))))
+                            ;; asleep at rest, unless directories looked through are told by their stamps
+                            (and (evidence-rules-changes rules)
+                                 (some (lambda (owner)
+                                         (tuatara.io:directory-changes-polled-p (evidence-rules-changes rules) owner))
+                                       (link-owners rules))
+                                 1))
            (unless (and *evidence-directories* (eq *evidence-rules* rules)) (return))
+           (sweep-evidence-stamps rules)
            (when (shiftf *mounts-changed* nil)
              (let ((fresh (read-evidence-rules (evidence-rules-setting rules))))
-               (link-evidence-rules fresh)
+               (link-evidence-rules fresh (evidence-rules-cancel rules))
                (sb-thread:with-mutex (*evidence-lock*)
-                 (unless (eq *evidence-rules* rules) (return))
+                 (unless (eq *evidence-rules* rules)
+                   ;; other rules came in force meanwhile: what these watch is let go of
+                   (let-rules-go fresh)
+                   (return))
                  (publish-evidence-rules fresh))
-               (setf rules fresh))))
+               (setf rules fresh)))
+           (look-for-new-links rules))
       (tuatara.runtime:close-fd-quietly fd "~a" *mounts-info-file*))))
+
+(defun look-for-new-links (rules)
+  "Look for the links the entries of RULES match that were made since they were
+last looked for (NEW-LINK-TARGETS), when a look is asked for, and tell who
+waits for it. One found puts the directory it leads to in force too, what was
+kept of each directory dropped (FORGET-KEPT-ANSWERS)."
+  (let ((asked (evidence-rules-asked rules)))
+    (when (> asked (evidence-rules-answered rules))
+      (unwind-protect
+           (ignoring-errors-reported ("looking for links to evidence")
+             (let ((new nil))
+               (dolist (entry (evidence-rules-entries rules))
+                 (when (add-entry-targets rules entry (new-link-targets entry rules)) (setf new t))
+                 (when (take-in-beyond-changes rules entry) (setf new t)))
+               (when new (forget-kept-answers rules))))
+        (sb-thread:with-mutex (*evidence-looks-lock*)
+          (setf (evidence-rules-answered rules) asked)
+          (sb-thread:condition-broadcast *evidence-looked*))))))
 
 (defvar *evidence-keeper* nil
   "The thread keeping the rules in force (EVIDENCE-KEEPER), or NIL.")
@@ -370,7 +511,8 @@ then let go of, and the thread keeping them ends."
     (if (null value)
         (when *evidence-rules*
           (sb-thread:with-mutex (*evidence-lock*)
-            (setf *evidence-rules* nil))
+            (let ((before (shiftf *evidence-rules* nil)))
+              (when before (let-rules-go before))))
           (wake-evidence-keeper)
           nil)
         (let ((rules *evidence-rules*))
@@ -391,6 +533,58 @@ then let go of, and the thread keeping them ends."
                         (publish-evidence-rules fresh)
                         (start-evidence-keeper fresh)
                         fresh)))))))))
+
+(defparameter *links-looking-words* "links to evidence directories are being looked for"
+  "Why nothing is written while a look for links is not over (TAKE-IN-NEW-LINKS).")
+
+(defun link-owners (rules)
+  "What the looks for links by RULES are noted in their changes under: the
+entries, and the links out of their trees (FOLLOW-BEYOND)."
+  (append (evidence-rules-entries rules)
+          (loop for entry in (evidence-rules-entries rules) append (evidence-entry-beyond entry))))
+
+(defparameter *evidence-writing-wait* 600
+  "The most seconds a write away from the editor's thread waits for a look for
+links to evidence (TAKE-IN-NEW-LINKS) before it is refused.")
+
+(defun take-in-new-links (rules &key writing)
+  "Have the links the entries of RULES match that were made since looked for
+before a path is told by them, so that a directory one leads to counts as
+evidence by its own name too. Nothing is done while no directory looked
+through has had a directory or link made or moved in since
+\(TUATARA.IO:DIRECTORY-CHANGES-PENDING-P), nor for entries that may match
+anywhere. Directories told only by their stamps (on a network file system, or
+past TUATARA.IO:*DIRECTORY-CHANGES-MOST*) are examined by the thread keeping
+RULES in the background (SWEEP-EVIDENCE-STAMPS), never here, so that a link
+made in one is told once that has come round to it. The thread keeping RULES
+looks and is waited for: what only reads waits a tenth of a second at most on the editor's thread
+and two seconds on another; WRITING waits for the first look too, a tenth of a
+second on the editor's thread and *EVIDENCE-WRITING-WAIT* seconds on another.
+With WRITING, words saying why nothing is written when the look is not over by
+then (*LINKS-LOOKING-WORDS*), or an entry was not looked through whole
+\(CAPPED-LINKS-WORDS); else NIL.
+Complexity: one read of what changed, when nothing has."
+  (let ((entries (evidence-rules-entries rules)) (changes (evidence-rules-changes rules))
+        (editing (tuatara.command:on-editor-thread-p)) (answered t))
+    (flet ((wait-for (done-p)
+             (tuatara.runtime:wait-on-until *evidence-looked* *evidence-looks-lock*
+                                            (lambda () (or (funcall done-p) (not (eq *evidence-rules* rules))))
+                                            (cond (editing 1/10) (writing *evidence-writing-wait*) (t 2)))))
+      (when (and changes (not *evidence-saving*) (not (eq sb-thread:*current-thread* *evidence-keeper*)))
+        (cond ((not (evidence-rules-linked rules))
+               (when writing
+                 (sb-thread:with-mutex (*evidence-looks-lock*)
+                   (setf answered (wait-for (lambda () (evidence-rules-linked rules)))))))
+              ((and (some (lambda (entry) (plusp (hash-table-count (evidence-entry-looked entry)))) entries)
+                    (tuatara.io:directory-changes-pending-p changes (link-owners rules)))
+               (sb-thread:with-mutex (*evidence-looks-lock*)
+                 ;; on the editor's thread one look is waited for once by what only reads, however long it takes
+                 (unless (and editing (not writing) (> (evidence-rules-asked rules) (evidence-rules-answered rules)))
+                   (let ((asked (incf (evidence-rules-asked rules))))
+                     (wake-evidence-keeper)
+                     (setf answered (wait-for (lambda () (>= (evidence-rules-answered rules) asked))))))))))
+      (and writing
+           (if answered (capped-links-words rules) *links-looking-words*)))))
 
 (defun stop-evidence-keeper ()
   "Let go of the rules in force and wait, a few seconds at most, for the
@@ -476,9 +670,20 @@ the entry matches leads to."
                          (or (null withins)
                              (within-directory-p (format nil "/~{~a~^/~}" (subseq names 0 (1+ case))) withins)))))))))
 
-(defparameter *evidence-link-search-directories* 5000
-  "The most directories looked through for each entry of *EVIDENCE-DIRECTORIES*, when
-it is read, for links it matches (ENTRY-LINK-TARGETS).")
+(defparameter *evidence-link-search-directories* nil
+  "The most directories looked through for each entry of *EVIDENCE-DIRECTORIES*,
+when it is read, for links it matches (ENTRY-LINK-TARGETS), or NIL for no
+limit. While an entry has not been looked through whole, nothing is written
+anywhere (TAKE-IN-NEW-LINKS): a link past the limit may lead anywhere.")
+
+(defun capped-links-words (rules)
+  "Why nothing is written while an entry of RULES has not been looked through
+whole for links (*EVIDENCE-LINK-SEARCH-DIRECTORIES*), or NIL."
+  (let ((entry (find :capped (evidence-rules-entries rules) :key #'evidence-entry-links)))
+    (and entry
+         (format nil "the links ~s matches were not all looked for (*evidence-link-search-directories* ~:d), and one ~
+                      may lead here"
+                 (evidence-entry-given entry) *evidence-link-search-directories*))))
 
 (defun entry-search-root (entry)
   "Where to look for the directories ENTRY matches: its fixed front for a glob
@@ -490,54 +695,307 @@ it is read, for links it matches (ENTRY-LINK-TARGETS).")
                    (t "/"))))
     ((:name :regex) (car (last (evidence-entry-withins entry))))))
 
-(defun entry-link-targets (entry)
-  "The real paths of the directories ENTRY matches by a path that goes through
-a link: a link named as an evidence directory (~/cases/2026-0001/evidence
-leading to a drive's directory), or a directory reached through a link on the
-way (~/cases/2026-0001 leading to a drive's directory that holds evidence/),
-makes the directory as it really is evidence under its own path too. Looked
-for where the entry starts (ENTRY-SEARCH-ROOT), the drives mounted there too,
-within *EVIDENCE-LINK-SEARCH-DIRECTORIES* directories, as deep as a glob
-without ** can match. A link is followed only where what it leads to can still
-hold a match (ENTRY-HOLDING); a directory matched is not entered, so that no
-link in evidence is read. NIL for an entry that may match anywhere. As a
-second value how they were looked for: :WHOLE, :CAPPED (the directories there
-were more) or :ANYWHERE."
-  (let ((root (entry-search-root entry)) (found '()) (how (if (entry-search-root entry) :whole :anywhere))
-        (through-links (make-hash-table :test 'equal)))
-    (when (and root (eq :directory (tuatara.io:path-kind root)))
-      ;; the depth counted on the glob the root is taken from, its front where it really is
-      (let* ((glob (and (eq (evidence-entry-kind entry) :glob) (car (last (evidence-entry-pattern entry)))))
-             (depth (and glob (not (search "**" glob))
-                         (max 0 (- (count #\/ glob) (count #\/ (string-right-trim "/" root)))))))
-        (unless (walk-directory
-                 (tuatara.io:slash-ended root)
-                 (lambda (directory relative listed)
-                   (declare (ignore relative))
-                   (when listed
-                     (destructuring-bind (name kind &optional size own &rest rest) listed
-                       (declare (ignore size rest))
-                       (when (eq kind :directory)
-                         (let ((path (concatenate 'string directory name))
-                               (through (or (eq own :symlink) (gethash directory through-links))))
-                           (cond ((evidence-entry-matches-p entry path)
-                                  (when through
-                                    (let ((real (ignoring-errors-reported ("finding where ~a really is" path)
-                                                  (tuatara.io:real-path path))))
-                                      (when (and real (string/= real path))
-                                        (pushnew (nfc-name real) found :test #'string=))))
-                                  nil)
-                                 ((not through) t)
-                                 ((not (eq :no (entry-holding entry path)))
-                                  (setf (gethash (concatenate 'string path "/") through-links) t)
-                                  t)))))))
-                 :max-depth depth :no-pseudo t :follow-links t :limit *evidence-link-search-directories*)
-          (setf how :capped))))
-    (values found how)))
-
 (defvar *mounts* :unread
   "The drives mounted (MOUNTS-SHOWN) while one directory is looked at: read
 once when first wanted.")
+
+(defun entries-links-unread (directory)
+  "The entries of DIRECTORY, for WALK-DIRECTORY, no link read or followed, so that
+the access time of one in evidence is left as it is."
+  (ignoring-errors-reported ("listing ~a" directory)
+    (tuatara.io:directory-entries directory :stamps t :links nil)))
+
+(defun entries-links-followed (rules directory)
+  "The entries of DIRECTORY, for WALK-DIRECTORY, each link followed but where
+that would read a link in a directory that is evidence by RULES: one such is
+given as a link alone."
+  (let ((within :unknown) (*mounts* :unread))
+    (flet ((real ()
+             (when (eq within :unknown)
+               (setf within (and (not (walked-evidence-match rules (tuatara.io:without-end-slash directory) :follow t))
+                                 (ignoring-errors-reported ("finding where ~a really is" directory)
+                                   (tuatara.io:real-path directory)))))
+             within))
+      (loop for entry in (entries-links-unread directory)
+            for (name kind) = entry
+            collect (let* ((place (and (eq kind :symlink) (real) (tuatara.io:path-join (real) name)))
+                           (stamp (and place
+                                       ;; the link itself may be named as evidence: where it leads is wanted then
+                                       (not (map-path-places place
+                                                             (lambda (reached stamp)
+                                                               (declare (ignore stamp))
+                                                               (and (string/= reached place)
+                                                                    (place-evidence rules reached)))
+                                                             :follow t))
+                                       (tuatara.io:path-stamp place :failure nil))))
+                      (if stamp
+                          (list name (tuatara.io:stamp-kind stamp) (tuatara.io:stamp-size stamp) :symlink stamp)
+                          entry))))))
+
+(define-record (beyond (:constructor make-beyond (target link)) (:copier nil))
+  "A link in the tree an entry starts in that leads out of it (NOTE-BEYOND)."
+  (target nil :documentation "Where the link really leads, a real path with no / at its end.")
+  (link nil :documentation "The link's path as it was met.")
+  (walked nil :documentation "True once TARGET was gone through for links leading further (FOLLOW-BEYOND)."))
+
+(defun note-beyond (rules entry directory link)
+  "Note that LINK, in the tree ENTRY of RULES starts in, leads to DIRECTORY, a
+real path out of it: a place in DIRECTORY is evidence when ENTRY matches its
+path through LINK (BEYOND-EVIDENCE). The links in DIRECTORY are followed in
+turn (FOLLOW-BEYOND)."
+  (sb-thread:with-recursive-lock (*evidence-lock*)
+    (unless (find directory (evidence-entry-beyond entry) :key #'beyond-target :test #'string=)
+      (publish (evidence-entry-beyond entry) (cons (make-beyond directory link) (evidence-entry-beyond entry)))
+      (forget-kept-answers rules))))
+
+(defun follow-beyond (rules entry &optional cancel)
+  "Go through each directory a link leads to out of the tree ENTRY of RULES
+starts in (NOTE-BEYOND) for links leading out of it in turn, so that a chain of
+links is followed to its end: each such link's target is noted too. Each
+directory gone through is noted in RULES' changes (NOTE-LOOKED), so that one
+made there later is followed when asked (LOOK-FOR-NEW-LINKS). / is not gone
+through: every place is in it already. Stops once the car of CANCEL turns
+true. True when something new was noted."
+  (let ((new nil))
+    (loop
+      (let ((next (find-if-not #'beyond-walked (evidence-entry-beyond entry))))
+        (unless next (return new))
+        (setf (beyond-walked next) t)
+        (unless (string= (beyond-target next) "/")
+          (walk-beyond rules entry next (tuatara.io:slash-ended (beyond-link next)) cancel)
+          (setf new t))))))
+
+(defun walk-beyond (rules entry beyond top cancel)
+  "Go through TOP, a path through the link BEYOND, noting in RULES' changes for
+BEYOND each directory gone through and noting each link there that leads out
+of every directory ENTRY has noted (NOTE-BEYOND). Links are not entered, nor
+is a directory ENTRY matches by its path through the link, so that nothing in
+evidence is read and no time of it changes."
+  (tuatara.io:walk-directory
+   top
+   (lambda (directory relative listed)
+     (declare (ignore relative))
+     (if (null listed)
+         (progn (note-looked rules directory beyond) nil)
+         (destructuring-bind (name kind &optional size own stamp) listed
+           (declare (ignore size stamp))
+           (when (eq kind :directory)
+             (if (eq own :symlink)
+                 (let* ((path (concatenate 'string directory name))
+                        (real (ignoring-errors-reported ("finding where ~a really is" path)
+                                (tuatara.io:real-path path))))
+                   (when (and real
+                              (notany (lambda (one) (tuatara.io:path-within-p real (beyond-target one)))
+                                      (evidence-entry-beyond entry)))
+                     (note-beyond rules entry (nfc-name (tuatara.io:without-end-slash real)) path))
+                   nil)
+                 (not (evidence-entry-matches-p entry (concatenate 'string directory name))))))))
+   :list (lambda (directory) (entries-links-followed rules directory))
+   :no-pseudo t :cancel cancel))
+
+(defun take-in-beyond-changes (rules entry)
+  "Go through again what changed in the directories links lead to out of the tree
+ENTRY of RULES starts in (WALK-BEYOND), so that a link made there later is
+followed. True when something new was noted."
+  (let ((changes (evidence-rules-changes rules)) (before (length (evidence-entry-beyond entry))))
+    (when changes
+      (dolist (beyond (evidence-entry-beyond entry))
+        (let ((changed (tuatara.io:directory-changes-take changes beyond :poll nil)))
+          (cond ((eq changed :all) (setf (beyond-walked beyond) nil))
+                (changed (dolist (directory changed)
+                           (when (eq :directory (tuatara.io:path-kind directory))
+                             (walk-beyond rules entry beyond (tuatara.io:slash-ended directory) nil)))))))
+      (follow-beyond rules entry (evidence-rules-cancel rules))
+      (> (length (evidence-entry-beyond entry)) before))))
+
+(defun beyond-evidence (rules real)
+  "The evidence directory the place at REAL (a real path) is, or is in, by its
+path through a link out of the tree an entry of RULES starts in (NOTE-BEYOND),
+as (EVIDENCE-DIRECTORY . ENTRY), or NIL. Where that directory really is is
+learnt too (WRITTEN-EVIDENCE-MATCH). What such a link leads to is not evidence
+by itself.
+Complexity: nothing when no such link was found; else a look at each."
+  (dolist (entry (evidence-rules-entries rules))
+    (dolist (beyond (evidence-entry-beyond entry))
+      (let ((through (beyond-path beyond real)))
+        (when through
+          (let ((match (written-evidence-match rules through (list entry))))
+            (when match (return-from beyond-evidence match))))))))
+
+(defun beyond-path (beyond real)
+  "The path through the link BEYOND to REAL, a real path, or NIL when REAL is
+not where it leads."
+  (let ((top (beyond-target beyond)))
+    (when (tuatara.io:path-within-p real top)
+      (concatenate 'string (tuatara.io:without-end-slash (beyond-link beyond))
+                   (if (string= top "/") real (subseq real (length top)))))))
+
+(defun beyond-places (rules real)
+  "The paths through links out of the trees the entries of RULES start in
+\(NOTE-BEYOND) by which the directory REAL (a real path) may hold an evidence
+directory: its own path through such a link, and the link itself where REAL
+holds where it leads."
+  (loop for entry in (evidence-rules-entries rules)
+        append (loop for beyond in (evidence-entry-beyond entry)
+                     for through = (beyond-path beyond real)
+                     when through collect through
+                     when (and (string/= real (beyond-target beyond))
+                               (tuatara.io:path-within-p (beyond-target beyond) real))
+                       collect (tuatara.io:without-end-slash (beyond-link beyond)))))
+
+(defun links-matched-below (rules entry top depth through &optional cancel)
+  "The real paths of the directories that ENTRY of RULES matches by a path going
+through a link, looked for in the directory TOP, a name ending in /, and DEPTH
+directories below it, NIL for any; THROUGH is true when a link led to TOP. As a
+second value whether all of them were gone through: no more than
+*EVIDENCE-LINK-SEARCH-DIRECTORIES* for each entry when it is set, and none more
+once the car of CANCEL turns true. Each is noted in the entry's
+LOOKED, and in RULES' changes (NOTE-LOOKED), before it is read, and one noted
+there that has not changed since is not gone through again. A directory a link
+leads to is gone through once, by whichever path. Where ENTRY may match at any
+depth, a link out of the tree it starts in is not followed: where it leads is
+noted (NOTE-BEYOND)."
+  (let* ((looked (evidence-entry-looked entry)) (found '())
+         (through-links (make-hash-table :test 'equal))
+         (seen (make-hash-table :test 'equal))
+         (home (let ((root (entry-search-root entry)))
+                 (and root (ignoring-errors-reported ("finding where ~a really is" root)
+                             (real-directory-name root)))))
+         (whole t))
+    (when through (setf (gethash top through-links) t))
+    (setf (gethash top looked) (list nil depth through))
+    (unless (eq :directory (tuatara.io:path-kind top))
+      ;; where it starts may be made later, within the nearest directory there is
+      (note-looked rules (loop for place = (tuatara.io:without-end-slash (tuatara.io:parent-path top))
+                                 then (tuatara.io:without-end-slash (tuatara.io:parent-path place))
+                               until (or (eq :directory (tuatara.io:path-kind place)) (tuatara.io:top-path-p place))
+                               finally (return place))
+                   entry))
+    (when (eq :directory (tuatara.io:path-kind top))
+      (setf whole
+            (walk-directory
+             top
+             (lambda (directory relative listed)
+               (if (null listed)
+                   (progn
+                     (note-looked rules directory entry)
+                     (setf (gethash (compact-name directory) looked)
+                           (list (tuatara.io:settled-stamp directory) (and depth (- depth (count #\/ relative)))
+                                 (gethash directory through-links))))
+                   (destructuring-bind (name kind &optional size own stamp) listed
+                     (declare (ignore size))
+                     (when (eq kind :directory)
+                       (let* ((path (concatenate 'string directory name))
+                              (inner (concatenate 'string path "/"))
+                              (through (or (eq own :symlink) (gethash directory through-links)))
+                              (kept (first (gethash inner looked))))
+                         (cond ((evidence-entry-matches-p entry path)
+                                (when through
+                                  (let ((real (ignoring-errors-reported ("finding where ~a really is" path)
+                                                (tuatara.io:real-path path))))
+                                    (when (and real (string/= real path))
+                                      (pushnew (nfc-name real) found :test #'string=))))
+                                nil)
+                               ((and kept stamp (tuatara.io:same-state-p kept stamp)) nil)
+                               ((not through) t)
+                               ;; a link out of the entry's own tree, where it may match at any depth: noted, not gone
+                               ;; through, so that a link to / is not a walk through every drive
+                               ((and (eq own :symlink) (null depth)
+                                     (let ((real (ignoring-errors-reported ("finding where ~a really is" path)
+                                                   (tuatara.io:real-path path))))
+                                       (or (null real)
+                                           (and home (not (tuatara.io:path-within-p real home))
+                                                (progn (note-beyond rules entry
+                                                                    (nfc-name (tuatara.io:without-end-slash real)) path)
+                                                       t)))))
+                                nil)
+                               ;; each directory a link leads to is gone through once, whatever the path
+                               ((let ((key (let ((at (tuatara.io:path-stamp path :failure nil)))
+                                             (and at (cons (tuatara.io:stamp-dev at) (tuatara.io:stamp-ino at))))))
+                                  (or (null key) (shiftf (gethash key seen) t)))
+                                nil)
+                               ((not (eq :no (entry-holding entry path)))
+                                (setf (gethash inner through-links) t)
+                                t)))))))
+             :list (lambda (directory) (entries-links-followed rules directory))
+             :max-depth depth :no-pseudo t :follow-links t :cancel cancel
+             :limit (and *evidence-link-search-directories*
+                         (max 0 (- (1+ *evidence-link-search-directories*) (hash-table-count looked)))))))
+    (values found whole)))
+
+(defun entry-link-targets (entry &optional (rules (make-evidence-rules nil nil (list entry) nil)) cancel)
+  "The real paths of the directories ENTRY of RULES matches by a path that goes
+through a link: a link named as an evidence directory
+\(~/cases/2026-0001/evidence leading to a drive's directory), or a directory
+reached through a link on the way (~/cases/2026-0001 leading to a drive's
+directory that holds evidence/), makes the directory as it really is evidence
+under its own path too. Looked for where the entry starts (ENTRY-SEARCH-ROOT),
+the drives mounted there too, within *EVIDENCE-LINK-SEARCH-DIRECTORIES*
+directories when it is set, as deep as a glob without ** can match, until the
+car of CANCEL turns true. A link is followed only where what it leads to can
+still hold a match (ENTRY-HOLDING); a directory matched is not entered, so that
+no link in evidence is read. NIL for an entry that may match anywhere. As a
+second value how they were looked for: :WHOLE, :CAPPED (the directories there
+were more, or the look was ended) or :ANYWHERE. The directories gone through are
+kept, for NEW-LINK-TARGETS."
+  (let ((root (entry-search-root entry)))
+    (clrhash (evidence-entry-looked entry))
+    (when (evidence-rules-changes rules)
+      (tuatara.io:directory-changes-drop (evidence-rules-changes rules) entry))
+    (if (or (null root) (remote-name-p root))
+        (values '() (if root :whole :anywhere))
+        ;; the depth counted on the glob the root is taken from, its front where it really is
+        (let ((glob (and (eq (evidence-entry-kind entry) :glob) (car (last (evidence-entry-pattern entry))))))
+          (multiple-value-bind (found whole)
+              (links-matched-below rules entry (tuatara.io:slash-ended root)
+                                   ;; the directories a match is among are entered, not the match
+                                   (and glob (not (search "**" glob))
+                                        (max 0 (- (length (glob-components glob)) (length (glob-components root)) 1)))
+                                   nil cancel)
+            (values found (if whole :whole :capped)))))))
+
+(defun note-looked (rules directory owner &optional (what :places))
+  "Have RULES' changes tell OWNER of what is made or moved into DIRECTORY from now
+on (TUATARA.IO:DIRECTORY-CHANGES-NOTE), WHAT saying which entries count; nothing
+for rules that keep none."
+  (let ((changes (evidence-rules-changes rules)))
+    (when changes (tuatara.io:directory-changes-note changes (compact-name directory) owner :what what))))
+
+(defun new-link-targets (entry rules)
+  "What ENTRY-LINK-TARGETS would find for ENTRY of RULES that it did not then: only
+the directories it went through that changed since are gone through again,
+told by RULES' changes (TUATARA.IO:DIRECTORY-CHANGES-TAKE), or, when they cannot
+tell, by examining each.
+Complexity: what was made since and a reading of each directory changed; when
+the changes cannot tell, one examination for each directory gone through, at
+most *EVIDENCE-LINK-SEARCH-DIRECTORIES*."
+  (let* ((looked (evidence-entry-looked entry)) (found '())
+         (top (let ((root (entry-search-root entry))) (and root (tuatara.io:slash-ended root))))
+         (changed (if (evidence-rules-changes rules)
+                      (tuatara.io:directory-changes-take (evidence-rules-changes rules) entry :poll nil)
+                      :all))
+         (again (if (eq changed :all)
+                    (loop for (directory . kept) in (alexandria:hash-table-alist looked)
+                          unless (tuatara.io:unchanged-since-p directory (first kept)) collect directory)
+                    (loop for directory in changed
+                          for named = (tuatara.io:slash-ended directory)
+                          when (gethash named looked) collect named
+                          ;; the nearest directory there was to where the entry starts
+                          else when (and top (tuatara.io:path-within-p top named)) collect top))))
+    (loop for (directory . kept) in (mapcar (lambda (directory) (cons directory (gethash directory looked)))
+                                            (remove-duplicates again :test #'string=))
+          ;; one gone through meanwhile, below another, has been seen to
+          do (when (and kept (eq kept (gethash directory looked)))
+               (destructuring-bind (stamp depth through) kept
+                 (declare (ignore stamp))
+                 ;; where the entry starts may come later; another directory that is gone is met again from above
+                 (if (or (tuatara.io:path-stamp directory :failure nil) (equal directory top))
+                     (multiple-value-bind (more whole)
+                         (links-matched-below rules entry directory depth through (evidence-rules-cancel rules))
+                       (setf found (union more found :test #'string=))
+                       (unless whole (setf (evidence-entry-links entry) :capped)))
+                     (remhash directory looked)))))
+    found))
 
 (defun directory-aliases (directory)
   "The other paths that lead to the directory DIRECTORY (a real path) through a
@@ -560,15 +1018,14 @@ drive, or a directory of one, mounted in more than one place."
                 when (and (string= device other-device)
                           (not (and (string= root other-root) (string= place other-place)))
                           (tuatara.io:path-within-p inside other-root))
-                  collect (let ((alias (concatenate 'string (string-right-trim "/" other-place)
-                                                    (subseq inside (length (string-right-trim "/" other-root))))))
-                            (if (zerop (length alias)) "/" alias))))))))
+                  collect (tuatara.io:without-end-slash
+                           (concatenate 'string (string-right-trim "/" other-place)
+                                        (subseq inside (length (string-right-trim "/" other-root)))))))))))
 
 (defun directory-above (directory)
   "The directory DIRECTORY (a path with no / at its end) is in, with no / at its
 end: / for one at the root."
-  (let ((above (string-right-trim "/" (tuatara.io:parent-path directory))))
-    (if (zerop (length above)) "/" above)))
+  (tuatara.io:without-end-slash (tuatara.io:parent-path directory)))
 
 (defvar *aliases-followed* nil
   "True while a directory's other names are looked at, so that theirs are not.")
@@ -576,8 +1033,9 @@ end: / for one at the root."
 (defun directory-evidence (rules directory)
   "The evidence directory DIRECTORY (a real path with no / at its end, / for the
 root) is, or is within, by RULES, as (EVIDENCE-DIRECTORY . ENTRY), or NIL: by
-its own path or any directory above it, or by another path it is mounted at
-too. Each directory's answer is kept until RULES change or the directory is
+its own path, or its device and inode as a directory a link leads to, or any
+directory above it, or by another path it is mounted at too. Each directory's
+answer is kept until RULES change or the directory is
 another (a drive mounted over it): one examination of it when kept."
   (let* ((since (evidence-rules-forgotten rules))
          (stamp (tuatara.io:path-stamp directory :failure nil))
@@ -585,8 +1043,10 @@ another (a drive mounted over it): one examination of it when kept."
          (kept (and key (gethash directory (evidence-rules-directories rules)))))
     (if (and kept (equal (cdr kept) key) (not *aliases-followed*))
         (car kept)
-        (let ((found (or (let ((entry (find-if (lambda (entry) (evidence-entry-matches-p entry directory))
-                                               (evidence-rules-entries rules))))
+        (let ((found (or (let ((entry (or (find-if (lambda (entry) (evidence-entry-matches-p entry directory))
+                                                   (evidence-rules-entries rules))
+                                          ;; a directory a link leads to, renamed since
+                                          (and key (gethash key (evidence-rules-target-keys rules))))))
                            (and entry (cons directory entry)))
                          (and (string/= directory "/")
                               (directory-evidence rules (directory-above directory)))
@@ -604,24 +1064,31 @@ another (a drive mounted over it): one examination of it when kept."
 taken out) is, or is in, by ENTRIES (as standard those of RULES) and the
 names on it alone, the disk not asked: the deepest directory of it an entry
 matches, as (EVIDENCE-DIRECTORY . ENTRY), or NIL. A link here named as an
-evidence directory is told so however far it leads."
-  (loop for end = (length written) then (position #\/ written :end end :from-end t)
-        while (and end (plusp end))
-        do (let* ((directory (subseq written 0 end))
-                  (entry (find-if (lambda (entry) (evidence-entry-matches-p entry directory)) entries)))
-             (when entry
-               (unless (remote-name-p directory)
-                 (learn-link-target rules entry directory))
-               (return (cons directory entry))))))
+evidence directory is told so however far it leads; where the topmost one
+matched really is, is learnt (LEARN-LINK-TARGET), never that of one within it."
+  (let ((deepest nil) (topmost nil))
+    (loop for end = (length written) then (position #\/ written :end end :from-end t)
+          while (and end (plusp end))
+          do (let* ((directory (subseq written 0 end))
+                    (entry (find-if (lambda (entry) (evidence-entry-matches-p entry directory)) entries)))
+               (when entry
+                 (setf topmost (cons directory entry))
+                 (unless deepest (setf deepest topmost)))))
+    (when (and topmost (not (remote-name-p written)))
+      (learn-link-target rules (cdr topmost) (car topmost)))
+    deepest))
 
 (defun learn-link-target (rules entry directory)
   "When DIRECTORY, an evidence directory by ENTRY of RULES as written, really
 is elsewhere, a link on its path or itself a link, make the directory as it
 really is evidence by ENTRY too from now on, what is kept of each directory
-dropped and, for the rules in force, a new generation begun."
-  (let ((real (ignoring-errors-reported ("finding where ~a leads" directory) (tuatara.io:real-path directory))))
+dropped and, for the rules in force, a new generation begun. Not looked for when
+the directory holding it is evidence, as a link on the way may lead into some:
+it is evidence already then, and a link there is not read."
+  (let ((real (unless (walked-evidence-match rules (directory-above directory) :follow t)
+                (ignoring-errors-reported ("finding where ~a leads" directory) (tuatara.io:real-path directory)))))
     (when (and real (not (string-equal (nfc-name real) (nfc-name directory)))
-               (add-entry-targets entry (list (nfc-name real))))
+               (add-entry-targets rules entry (list (nfc-name real))))
       (forget-kept-answers rules))))
 
 (defun absolute-native (path)
@@ -634,8 +1101,10 @@ one from the process's own directory, . and .. taken out."
 
 (defun place-evidence (rules real)
   "The evidence directory the place at REAL (a real path, its last name not
-followed) is, or is in, by RULES, as (EVIDENCE-DIRECTORY . ENTRY), or NIL."
-  (or (let ((entry (find-if (lambda (entry) (evidence-entry-matches-p entry real)) (evidence-rules-entries rules))))
+followed) is, or is in, by RULES, as (EVIDENCE-DIRECTORY . ENTRY), or NIL: by
+its path through a link out of an entry's tree too (BEYOND-EVIDENCE)."
+  (or (beyond-evidence rules real)
+      (let ((entry (find-if (lambda (entry) (evidence-entry-matches-p entry real)) (evidence-rules-entries rules))))
         (and entry (cons real entry)))
       (if (eq :directory (tuatara.io:path-kind real :follow nil))
           (directory-evidence rules real)
@@ -665,20 +1134,20 @@ followed too with FOLLOW, as when what it holds is read."
 
 (defun evidence-path-p (path &key follow)
   "True when the file or directory at PATH is evidence (*EVIDENCE-DIRECTORIES*):
-it is an evidence directory, or within one, by where it really is, links on
-the way followed. A link at PATH is judged by its own place, where taking it
-away writes nothing in evidence; with FOLLOW, by what it leads to as well, as
-when what it holds is read. Two values then: the evidence directory (a native
-name ending in /) and the entry of *EVIDENCE-DIRECTORIES* that makes it one,
-as written. NIL at once when the setting names no directory. While an entry
-cannot be read
-\(UNREAD-EVIDENCE-ENTRY), every path an entry read does not match is evidence
-too, except those in Tuatara's own configuration directory; the two values
-are then the root, /, and that entry. A path on another machine
-\(/ssh:HOST:/path) is told here by its name alone, as written, nothing asked
-of the server; the work done there asks it too (REMOTE-EVIDENCE)."
+it is an evidence directory, or within one, by where it really is, links on the
+way followed. A link at PATH is judged by its own place, where taking it away
+writes nothing in evidence; with FOLLOW, by what it leads to as well, as when
+what it holds is read. Two values then: the evidence directory (a native name
+ending in /) and the entry of *EVIDENCE-DIRECTORIES* that makes it one, as
+written. NIL at once when the setting names no directory. While an entry cannot
+be read (UNREAD-EVIDENCE-ENTRY), every path an entry read does not match is
+evidence too, except those in Tuatara's own configuration directory; the two
+values are then the root, /, and that entry. A path on another machine
+\(/ssh:HOST:/path) is told here by its name alone, as written, nothing asked of
+the server; the work done there asks it too (REMOTE-EVIDENCE)."
   (let ((rules (evidence-rules)))
     (when (and rules path)
+      (unless (remote-name-p path) (take-in-new-links rules))
       (let* ((remote (remote-name-p path))
              (written (if remote path (absolute-native (tuatara.io:expand-path path))))
              (match (if remote
@@ -723,13 +1192,16 @@ the process's directory, as the system takes it). It is also told by where the
 thing open as file descriptor (FD), or the directory open as DIRFD with PATH's
 name in it, really is, else by where PATH leads: a link at its end by its own
 place and, with FOLLOW, by what it leads to as well. NIL when it is not. With
-PATH NIL, true when *EVIDENCE-DIRECTORIES* names any directory. The core asks
-this before it writes \(TUATARA.IO:HOST-WRITING-REFUSAL)."
+PATH NIL, true when *EVIDENCE-DIRECTORIES* names any directory. Links made since
+they were last looked for are taken in first; while that is not over, nothing is
+written either (TAKE-IN-NEW-LINKS). The core asks this before it writes
+\(TUATARA.IO:HOST-WRITING-REFUSAL)."
   (let* ((rules (evidence-rules))
          (unread (and rules path (unread-evidence-entry rules path))))
     (cond ((null rules) nil)
           ((null path) t)
           (unread (evidence-words "/" (car unread)))
+          ((take-in-new-links rules :writing t))
           (t (let* ((written (absolute-native path))
                     (real (or (and fd (tuatara.io:fd-real-path fd))
                               (and dirfd (let ((directory (tuatara.io:fd-real-path dirfd)))
@@ -794,13 +1266,15 @@ it alone; the disk is asked only whether a directory it names exactly is there."
                          when (within-directory-p directory (list within)) collect (cons directory nil))
                    :no)))))))
 
-(defun search-holding (rules looks)
+(defun search-holding (rules looks &optional owner)
   "Look through LOOKS, each (ROOT . DEPTH), for a directory an entry of RULES
 is, or is in, an evidence directory of RULES, by its path, the paths it is
 mounted at too and the links learnt (DIRECTORY-EVIDENCE),
 *EVIDENCE-HOLDING-SEARCH-DIRECTORIES* directories at most in all, links not
 followed: the words saying which (EVIDENCE-WORDS), words saying not all
-could be looked through, or NIL."
+could be looked through, or NIL. With OWNER, each directory looked through is
+noted for it in RULES' changes before it is read (NOTE-LOOKED), for the answer
+to stand only while none of them has changed."
   (let ((left *evidence-holding-search-directories*))
     (dolist (look looks nil)
       (destructuring-bind (root . deep) look
@@ -812,13 +1286,14 @@ could be looked through, or NIL."
                                       (cond (found nil)
                                             ((null listed)
                                              (incf entered)
+                                             (when owner (note-looked rules directory owner))
                                              (let ((match (let ((*mounts* :unread))
-                                                            (directory-evidence rules
-                                                                                (string-right-trim "/" directory)))))
+                                                            (directory-evidence
+                                                             rules (tuatara.io:without-end-slash directory)))))
                                                (when match (setf found match)))
                                              t)
                                             (t t)))
-                                    :max-depth deep :limit left)
+                                    :list #'entries-links-unread :max-depth deep :limit left)
               (unless found
                 (return (format nil "~a has more than ~:d directories to look through for evidence directories ~
                                 (*evidence-holding-search-directories*)"
@@ -833,7 +1308,35 @@ links every entry matches have been looked for, all of them."
   (and (evidence-rules-linked rules)
        (every (lambda (entry) (eq (evidence-entry-links entry) :whole)) (evidence-rules-entries rules))))
 
-(defun directory-holds-evidence-p (directory)
+(defparameter *evidence-holding-kept* 5
+  "How many seconds it stands that a directory on a network file system holds no
+evidence directory, for what only reads there, before the directories looked
+through are examined again.")
+
+(defun holding-look-stands-p (look directory anew rules)
+  "True when LOOK, that DIRECTORY holds no evidence directory by RULES, still
+holds: no directory looked through has had a directory or link made or moved in
+since, as RULES' changes tell (TUATARA.IO:DIRECTORY-CHANGES-PENDING-P). Those on
+a network file system, told by their stamps, are examined again no sooner than
+*EVIDENCE-HOLDING-KEPT* seconds after the last time unless ANEW is true; with
+ANEW on the editor's thread, they are not examined there and the look does not
+stand: the directory is looked through again in the background.
+Complexity: one read of what changed; for directories told by their stamps,
+one examination of each."
+  (let ((changes (evidence-rules-changes rules)))
+    (cond ((null changes) nil)
+          ((tuatara.io:directory-changes-pending-p changes (list look)) nil)
+          ((not (tuatara.io:directory-changes-polled-p changes look)) t)
+          (t (let ((recent (< (tuatara.runtime:seconds-since (holding-look-asked look)) *evidence-holding-kept*))
+                   (far (and (tuatara.command:on-editor-thread-p) (eq (path-mount-class directory) :remote))))
+               (cond ((and recent (not anew)) t)
+                     ;; on the editor's thread a drive of another machine is not waited for: looked through anew
+                     (far nil)
+                     ((null (tuatara.io:directory-changes-take changes look))
+                      (setf (holding-look-asked look) (get-internal-real-time))
+                      t)))))))
+
+(defun directory-holds-evidence-p (directory &key anew)
   "Words saying which evidence directory DIRECTORY is, or holds within it, or NIL.
 The answer comes from the entries of *EVIDENCE-DIRECTORIES* and the links found for
 them \(ENTRY-HOLDING), for DIRECTORY by its path, where it really is and the paths
@@ -842,52 +1345,78 @@ it is mounted at too (DIRECTORY-ALIASES). The disk is looked through
 settle it (RULES-SETTLED-P: some links not looked for, or not all), DIRECTORY
 itself is looked through where it really is. This is done within
 *EVIDENCE-HOLDING-SEARCH-DIRECTORIES* directories, and more than that count as holding
-one. Kept for each reading of the setting. On the editor's thread a look that
-would take time is made in the background, DIRECTORY counting as holding one
-meanwhile, said so, with :LOOKING as a second value; a look that fails counts
-as holding one, its words saying why. NIL at once when the setting names no
-directory."
+one. That it holds one is kept for each reading of the setting. That it holds
+none stands only while the directories looked through are unchanged
+\(HOLDING-LOOK-STANDS-P), examined each time with ANEW, as before DIRECTORY is
+deleted, moved or renamed. On the editor's thread a look is made in the
+background and waited for a tenth of a second; one that takes longer goes on,
+DIRECTORY counting as holding one meanwhile, said so, with :LOOKING as a second
+value. A look that fails counts as holding one, its words saying why. NIL at
+once when the setting names no directory."
   (let* ((rules (evidence-rules))
          (unread (and rules (unread-evidence-entry rules (tuatara.io:native (tuatara.io:expand-path directory))))))
     (when unread
       (return-from directory-holds-evidence-p (evidence-words "/" (car unread))))
     (when rules
-      (let* ((directory (string-right-trim "/" (tuatara.io:native (tuatara.io:expand-path directory))))
-             (directory (if (zerop (length directory)) "/" directory))
+      (take-in-new-links rules)
+      (let* ((directory (tuatara.io:without-end-slash (tuatara.io:native (tuatara.io:expand-path directory))))
              (table (evidence-rules-holding rules))
              (since (evidence-rules-forgotten rules))
-             (kept (gethash directory table :unknown)))
-        (flet ((looking ()
-                 (values (format nil "~a is being looked through for evidence directories" (abbreviated-path directory))
-                         :looking)))
-          (if (not (eq kept :unknown))
-              (if (eq kept :looking) (looking) kept)
-              (let* ((real (real-directory-name directory))
-                     (places (remove-duplicates (append (list directory real)
-                                                        (let ((*mounts* :unread)) (directory-aliases real)))
-                                                :test #'string=))
-                     (looks (if (rules-settled-p rules) '() (list (cons real nil))))
-                     (yes nil))
-                (dolist (place places)
-                  (dolist (entry (evidence-rules-entries rules))
-                    (let ((answer (entry-holding entry place)))
-                      (cond ((eq answer :yes) (setf yes (evidence-words place (evidence-entry-given entry))))
-                            ((consp answer) (setf looks (append looks answer)))))))
-                (cond (yes (keep-answer rules table directory yes since))
-                      ((null looks) (keep-answer rules table directory nil since))
-                      ((not (tuatara.command:on-editor-thread-p))
-                       (keep-answer rules table directory (search-holding-or-why rules looks) since))
-                      (t (keep-answer rules table directory :looking since)
-                         (tuatara.runtime:make-guarded-thread
-                          (lambda () (keep-answer rules table directory (search-holding-or-why rules looks) since))
-                          :name "tuatara evidence holding")
-                         (looking))))))))))
+             (kept (gethash directory table)))
+        (labels ((looking ()
+                   (values (format nil "~a is being looked through for evidence directories"
+                                   (abbreviated-path directory))
+                           :looking))
+                 (drop (look)
+                   (when (and (holding-look-p look) (evidence-rules-changes rules))
+                     (tuatara.io:directory-changes-drop (evidence-rules-changes rules) look)))
+                 (look (looks)
+                   (let* ((holding (make-holding-look (get-internal-real-time)))
+                          (words (search-holding-or-why rules looks holding)))
+                     (setf (holding-look-asked holding) (get-internal-real-time))
+                     (keep-answer rules table directory (or words holding) since)
+                     (unless (eq (gethash directory table) holding) (drop holding))
+                     (drop kept)
+                     ;; what was kept elsewhere while it held none is worked out again
+                     (when (and words (holding-look-p kept)) (next-evidence-generation))
+                     words)))
+          (cond ((stringp kept) kept)
+                ((eq kept :looking) (looking))
+                (t (multiple-value-bind (words looks) (holding-told rules directory)
+                     (cond (words (keep-answer rules table directory words since))
+                           ((null looks) nil)
+                           ((and kept (holding-look-stands-p kept directory anew rules)) nil)
+                           ((not (tuatara.command:on-editor-thread-p)) (look looks))
+                           (t (keep-answer rules table directory :looking since)
+                              (let ((words (sb-thread:join-thread
+                                            (tuatara.runtime:make-guarded-thread
+                                             (lambda () (look looks)) :name "tuatara evidence holding")
+                                            :timeout 1/10 :default :looking)))
+                                (if (eq words :looking) (looking) words))))))))))))
 
-(defun search-holding-or-why (rules looks)
-  "What SEARCH-HOLDING says of LOOKS by RULES; when the look fails (a directory
-taken away meanwhile), words saying so, which count as holding an evidence
-directory."
-  (handler-case (search-holding rules looks)
+(defun holding-told (rules directory)
+  "What RULES alone tell of DIRECTORY, a path with no / at its end, holding an
+evidence directory: words saying which, or NIL and, as a second value, the
+directories to look through for one, each (ROOT . DEPTH) as ENTRY-HOLDING
+gives them."
+  (let* ((real (real-directory-name directory))
+         (places (remove-duplicates (append (list directory real)
+                                            (let ((*mounts* :unread)) (directory-aliases real))
+                                            (beyond-places rules real))
+                                    :test #'string=))
+         (looks (if (rules-settled-p rules) '() (list (cons real nil)))))
+    (dolist (place places (values nil looks))
+      (dolist (entry (evidence-rules-entries rules))
+        (let ((answer (entry-holding entry place)))
+          (cond ((eq answer :yes)
+                 (return-from holding-told (evidence-words place (evidence-entry-given entry))))
+                ((consp answer) (setf looks (append looks answer)))))))))
+
+(defun search-holding-or-why (rules looks &optional owner)
+  "What SEARCH-HOLDING says of LOOKS by RULES, for OWNER; when the
+look fails (a directory taken away meanwhile), words saying so, which count as
+holding an evidence directory."
+  (handler-case (search-holding rules looks owner)
     (error (e) (format nil "the directories could not all be looked through for evidence directories: ~a" e))))
 
 (defvar *writing-told* (make-hash-table :test 'equal :synchronized t)
@@ -908,10 +1437,10 @@ the defaults are loaded."
 
 (defmethod tuatara.io:host-tree-writing-refusal ((host defaults-host) directory)
   "Why DIRECTORY is not deleted, moved or renamed as a whole: it is or holds an
-evidence directory (DIRECTORY-HOLDS-EVIDENCE-P), told from the setting without
-opening every directory of the tree; refused too while that is being looked
-through in the background."
-  (values (directory-holds-evidence-p directory)))
+evidence directory (DIRECTORY-HOLDS-EVIDENCE-P), told as it stands now from the
+setting, the tree looked through only where that cannot tell; refused too while
+that is being done in the background."
+  (values (directory-holds-evidence-p directory :anew t)))
 
 (defmethod tuatara.io:host-say-writing ((host defaults-host) words)
   "Say WORDS of a file written, the first time only (SAY-WRITING-ONCE)."
@@ -978,12 +1507,24 @@ Evidence: setting unread for every file while an entry of it cannot be read."
                    " Evidence ")
                :mode-line-evidence))))
 
-(defvar *evidence-inodes* (list nil)
+(define-record (inodes-look (:constructor make-inodes-look (rules since)) (:copier nil))
+  "What is known of the files in evidence directories that have more than one
+name, for RULES as they stood when their answers had been dropped SINCE times."
+  (rules nil :documentation "The rules whose directories are looked through.")
+  (since 0 :documentation "The count of FORGET-KEPT-ANSWERS of the rules when this was made.")
+  (found nil :documentation "What the last look found (LOOK-FOR-EVIDENCE-INODES), or NIL before the first is over.")
+  (started 0 :documentation "When the last look that is over began, in nanoseconds as a stamp has its times.")
+  (running nil :documentation "True while a thread of its own looks.")
+  (look-after 0 :documentation "When a look may begin again at the soonest, in internal real time.")
+  (changed 0 :documentation "How many times the directories looked through were seen to have changed.")
+  (seen (make-hash-table :test 'equal)
+        :documentation "Each file of several names told outside evidence since the last look began, by (DEVICE .
+INODE), with its count of names then.")
+  (covered 0 :documentation "How many of those times the last look that is over began after."))
+
+(defvar *evidence-inodes* (make-inodes-look nil 0)
   "What is known of the files that have more than one name and are in evidence
-directories, for the rules in force: (RULES . STATE), STATE :LOOKING while a
-thread of its own goes through the directories, then (COMPLETE . TABLE), TABLE
-holding (DEVICE . INODE) of each such file found, COMPLETE true when every
-directory of every entry was gone through.")
+directories, for the rules in force.")
 
 (defvar *evidence-inodes-lock* (sb-thread:make-mutex :name "tuatara evidence inodes")
   "Held while *EVIDENCE-INODES* is changed.")
@@ -992,14 +1533,19 @@ directory of every entry was gone through.")
   "The most directories \\[check-health] looks through for each entry of
 *EVIDENCE-DIRECTORIES*, to say whether it matches any.")
 
-(defun look-for-evidence-inodes (rules)
+(defun look-for-evidence-inodes (rules &optional owner)
   "Go through the directories the entries of RULES make evidence and note the
 files with more than one name: a cons of whether every directory was gone
-through and a table of (DEVICE . INODE). At most *EVIDENCE-HEALTH-DIRECTORIES*
+through and a table of (DEVICE . INODE). With OWNER, each directory is noted
+for it in RULES' changes before it is read, every entry made in it counting
+\(NOTE-LOOKED). At most *EVIDENCE-HEALTH-DIRECTORIES*
 directories are gone through in all, and the look ends once other rules are in
-force; either way not every directory counts as gone through."
+force; either way not every directory counts as gone through. A directory that
+reading would change the access time of (another's, on a drive that keeps
+them) is not read at all: not every directory counts as gone through then
+either, and RULES keep why (EVIDENCE-RULES-UNREAD)."
   (let ((table (make-hash-table :test 'equal)) (whole t) (left *evidence-health-directories*)
-        (cancel (list nil)))
+        (cancel (list nil)) (unread nil))
     (dolist (entry (evidence-rules-entries rules))
       (if (null (entry-search-root entry))
           (setf whole nil)
@@ -1008,9 +1554,10 @@ force; either way not every directory counts as gone through."
             (dolist (dir dirs)
               (unless (walk-directory (tuatara.io:slash-ended dir)
                                       (lambda (directory relative there)
-                                        (declare (ignore directory relative))
+                                        (declare (ignore relative))
                                         (if (null there)
                                             (progn (decf left)
+                                                   (when owner (note-looked rules directory owner :any))
                                                    (unless (eq *evidence-rules* rules) (setf (car cancel) t)))
                                             (let ((stamp (fifth there)))
                                               (when (and stamp (not (eq (fourth there) :directory))
@@ -1020,34 +1567,98 @@ force; either way not every directory counts as gone through."
                                                                table)
                                                       t))))
                                         t)
+                                      :list (lambda (directory)
+                                              (multiple-value-bind (entries why)
+                                                  (ignoring-errors-reported ("listing ~a" directory)
+                                                    (tuatara.io:directory-entries directory :stamps t :links nil
+                                                                                            :keep-times t))
+                                                (when why
+                                                  (setf whole nil)
+                                                  (unless unread
+                                                    (setf unread (format nil "~a is not read: ~a"
+                                                                         (abbreviated-path directory) why))))
+                                                entries))
                                       :limit (max 0 left) :cancel cancel)
                 (setf whole nil))))))
+    (setf (evidence-rules-unread rules) unread)
     (cons whole table)))
 
+(defun several-names-p (stamp)
+  "True when the file with STAMP has more than one name (hard links). A directory
+has no other name: its count of names counts the directories in it."
+  (and (> (tuatara.io:stamp-nlink stamp) 1) (not (eq (tuatara.io:stamp-kind stamp) :directory))))
+
+(defun start-inodes-look (known)
+  "Have a thread of its own look for the files of several names in evidence
+directories, and put what it finds in KNOWN, an INODES-LOOK; the next look comes
+no sooner than twenty times the time this one took."
+  (setf (inodes-look-running known) t)
+  (tuatara.runtime:make-guarded-thread
+   (lambda ()
+     (let ((started (tuatara.io:now-nanoseconds)) (start (get-internal-real-time)) (found nil)
+           (changed (sb-thread:with-mutex (*evidence-inodes-lock*) (inodes-look-changed known))))
+       (unwind-protect (setf found (look-for-evidence-inodes (inodes-look-rules known) known))
+         (sb-thread:with-mutex (*evidence-inodes-lock*)
+           (when found
+             (setf (inodes-look-found known) found
+                   (inodes-look-started known) started
+                   (inodes-look-covered known) changed))
+           (let ((end (get-internal-real-time)))
+             (setf (inodes-look-look-after known) (+ end (* 20 (- end start)))
+                   (inodes-look-running known) nil))))))
+   :name "tuatara evidence inodes"))
+
 (defun evidence-inode-p (stamp)
-  "True when the file with STAMP, which has more than one name, may be named
-in an evidence directory too. That is so when it is one of those found there,
-and while they are still looked for or could not all be. The files found are
-those under the directories the entries make evidence (ENTRY-DIRECTORIES-FOUND),
-those links lead to too. They are looked for by a thread of its own whenever
-the rules change, never on the editor's. A directory has no other name: its
-count of names counts the directories in it."
+  "True when the file with STAMP, which has more than one name, may be named in
+an evidence directory too. That is so when it is one of those found there, while
+they are looked for the first time or when not all could be looked through, and
+when an entry was made or moved into a directory looked through since the last
+look began (TUATARA.IO:DIRECTORY-CHANGES-TAKE), so that one linked into evidence
+later is told. It is so too when the file has changed since the last look
+began: a name given to it changes it (its ctime, by the clock of its own file
+system), so that a file of evidence given a name outside it is told. A file
+told outside evidence before, with as many names now, does not count as
+changed for being written (its ctime and modification time alike), but on a
+network file system, where what is made in a directory cannot be told. Those found are the files
+under the directories the entries make evidence (ENTRY-DIRECTORIES-FOUND), those
+links lead to too. They are looked for by a thread of its own, never on the
+editor's, whenever the rules change and again for a file changed since."
   (let ((rules (evidence-rules)))
-    (when (and rules (> (tuatara.io:stamp-nlink stamp) 1) (not (eq (tuatara.io:stamp-kind stamp) :directory)))
-      (let ((answer (sb-thread:with-mutex (*evidence-inodes-lock*)
-                      (unless (eq (car *evidence-inodes*) rules)
-                        (setf *evidence-inodes* (cons rules :looking))
-                        (let ((state *evidence-inodes*))
-                          (tuatara.runtime:make-guarded-thread
-                           (lambda ()
-                             (let ((found (look-for-evidence-inodes rules)))
-                               (sb-thread:with-mutex (*evidence-inodes-lock*)
-                                 (when (eq *evidence-inodes* state) (setf (cdr state) found)))))
-                           :name "tuatara evidence inodes")))
-                      (cdr *evidence-inodes*))))
-        (or (eq answer :looking)
-            (not (car answer))
-            (and (gethash (cons (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp)) (cdr answer)) t))))))
+    (when (and rules (several-names-p stamp))
+      (sb-thread:with-mutex (*evidence-inodes-lock*)
+        (let ((known *evidence-inodes*))
+          (unless (and (eq (inodes-look-rules known) rules)
+                       (= (inodes-look-since known) (evidence-rules-forgotten rules)))
+            (let ((before (inodes-look-rules known)))
+              (when (and before (evidence-rules-changes before))
+                (tuatara.io:directory-changes-drop (evidence-rules-changes before) known)))
+            (setf known (setf *evidence-inodes* (make-inodes-look rules (evidence-rules-forgotten rules)))))
+          (destructuring-bind (&optional whole . table) (inodes-look-found known)
+            (let* ((changes (evidence-rules-changes rules))
+                   (key (cons (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp)))
+                   (names (tuatara.io:stamp-nlink stamp))
+                   (found (and table (gethash key table)))
+                   (since (and whole (not found)
+                               (progn
+                                 (when (and changes (tuatara.io:directory-changes-take changes known :poll nil))
+                                   (incf (inodes-look-changed known)))
+                                 (or (> (inodes-look-changed known) (inodes-look-covered known))
+                                     ;; a tenth of a second for the ticks of the file system's clock
+                                     (and (> (tuatara.io:stamp-ctime stamp) (- (inodes-look-started known) 100000000))
+                                          ;; changed since the look began, by more than a write to a file told
+                                          ;; outside evidence before, with as many names
+                                          (or (null changes) (tuatara.io:directory-changes-polled-p changes known)
+                                              (let ((seen (gethash key (inodes-look-seen known))))
+                                                (or (null seen) (> names seen)
+                                                    (/= (tuatara.io:stamp-ctime stamp)
+                                                        (tuatara.io:stamp-mtime stamp)))))))))))
+              (when (and whole (not found) (not since))
+                (setf (gethash key (inodes-look-seen known)) names))
+              (when (and (or since (null table))
+                         (not (inodes-look-running known))
+                         (>= (get-internal-real-time) (inodes-look-look-after known)))
+                (start-inodes-look known))
+              (and (or found since (not whole)) t))))))))
 
 (defun evidence-elsewhere-p (buffer)
   "True when BUFFER's file, wherever it is named, has another name that is or
@@ -1147,8 +1758,8 @@ it is."
                         (message "Yes: ~a is in the evidence directory ~a (*evidence-directories*: ~s)"
                                  (abbreviated-path path) (abbreviated-path directory) entry))
                        ((and stamp (eq :regular (tuatara.io:stamp-kind stamp)) (evidence-inode-p stamp))
-                        (message "Maybe: ~a has more than one name, and one may be in an evidence directory"
-                                 (abbreviated-path path)))
+                        (message "Maybe: ~a has more than one name, and one may be in an evidence directory~@[ (~a)~]"
+                                 (abbreviated-path path) (evidence-rules-unread (evidence-rules))))
                        (t (message "No: ~a is in no evidence directory" (abbreviated-path path))))))))))
 
 ;;; Copying out
@@ -1344,7 +1955,8 @@ start from."
                                              ((member directory found :test #'string=) nil)
                                              ((and (eq (second listed) :directory) (eq (fourth listed) :directory))
                                               (not (matched-p (concatenate 'string directory (first listed) "/"))))))
-                                     :no-pseudo t :limit *evidence-health-directories*)))
+                                     :list #'entries-links-unread :no-pseudo t
+                                     :limit *evidence-health-directories*)))
           (dolist (target (evidence-entry-targets entry))
             (let ((directory (tuatara.io:slash-ended target)))
               (unless (or (member directory found :test #'string-equal)
@@ -1372,8 +1984,8 @@ or each entry with the directories it matches on disk, and those not read."
                                         (case (evidence-entry-links entry)
                                           ((nil) "the links it matches still being looked for")
                                           (:capped (format nil "links it matches looked for in ~:d directories only ~
-                                                             (*evidence-link-search-directories*); a directory a link ~
-                                                             leads to is evidence once the link is written through"
+                                                             (*evidence-link-search-directories*), so nothing is ~
+                                                             written anywhere"
                                                            *evidence-link-search-directories*))
                                           (:anywhere (format nil "it may match anywhere, so links to it are not looked ~
                                                                for (a directory a link leads to is evidence once ~
@@ -1383,6 +1995,10 @@ or each entry with the directories it matches on disk, and those not read."
                                                                pull and the like are refused there, and its language ~
                                                                servers do not start; give it :within"
                                                              *evidence-holding-search-directories*))))))
+                (and (evidence-rules-unread rules)
+                     (list (format nil "  files of several names cannot all be told apart from evidence, so any ~
+                                        such file opens safely: ~a"
+                                   (evidence-rules-unread rules))))
                 (loop for (given . why) in (evidence-rules-problems rules)
                       collect (format nil "  ~s: cannot be read, every file evidence until it is mended: ~a"
                                       given why))))))

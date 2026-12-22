@@ -60,20 +60,30 @@ three ways where it does not fit (those for writing patches are left out)."
                                            (list "--" path))
                                    (format nil "Applied ~a" (abbreviated-path path)))))))
 
+(defun git-own-path (job top name)
+  "On JOB's thread: where the repository at TOP keeps NAME, a file or
+directory of git's own (index, objects), from the root."
+  (let ((path (git-output-line job top (list "rev-parse" "--git-path" name))))
+    (if (uiop:string-prefix-p "/" path) path (tuatara.io:path-join top path))))
+
 (defun git-changes-patch (job top)
-  "On JOB's thread (with JOB NIL, the thread calling it): every change not
-committed in the repository at TOP, staged or not, files git does not track
-(and does not ignore) as new ones, as a patch, the octets git writes. The
-index is left as it is: the files not tracked are added to a copy of it
-alone, and nothing is written in the repository. A repository inside it
-that git does not track is left out, its files not being the repository's
-own; their names, ending in /, are the second value."
+  "On JOB's thread: every change not committed in the repository at TOP,
+staged or not, files git does not track (and does not ignore) as new ones, as a
+patch, the octets git writes. The index is left as it is: the files not tracked
+are added to a copy of it alone, and nothing is written in the repository, what
+git makes of them going to a directory of objects of its own. A repository
+inside it that git does not track is left out, its files not being the
+repository's own; their names, ending in /, are the second value."
   (let ((directory (new-private-directory (private-cache-directory "git/"))))
     (unwind-protect
-         (let* ((index (git-output-line job top (list "rev-parse" "--git-path" "index")))
-                (index (if (uiop:string-prefix-p "/" index) index (tuatara.io:path-join top index)))
+         (let* ((index (git-own-path job top "index"))
                 (copy (tuatara.io:path-join directory "index"))
-                (environment (list (format nil "GIT_INDEX_FILE=~a" copy)))
+                (objects (tuatara.io:ensure-private-directory (tuatara.io:path-join directory "objects/")))
+                (environment (list (format nil "GIT_INDEX_FILE=~a" copy)
+                                   (format nil "GIT_OBJECT_DIRECTORY=~a" (string-right-trim "/" objects))
+                                   (format nil "GIT_ALTERNATE_OBJECT_DIRECTORIES=~a~@[:~a~]"
+                                           (git-alternate-directory (git-own-path job top "objects"))
+                                           (tuatara.io:program-variable "GIT_ALTERNATE_OBJECT_DIRECTORIES"))))
                 (inner '()))
            (when (tuatara.io:path-kind index :follow nil)
              (tuatara.io:copy-regular-file index copy :cancel (and job (tuatara.runtime:job-cancel job))))
@@ -159,7 +169,8 @@ save the changes not committed as one, or write or check a bundle.
 (define-command git-am (:cursors :once)
   "Take in patch files asked for, as sent by mail (git format-patch writes
 them), each made a commit with its author and message; one that does not
-fit stops it half way (w c goes on, w s skips it, w a stops it)."
+fit stops it half way (\\<git-status-mode>\\[git-am-menu] c goes on,
+\\[git-am-menu] s skips it, \\[git-am-menu] a stops it)."
   (with-git-repository (top switches)
     (git-ask-patch-file "Take in patch: "
                         (lambda (path)

@@ -45,26 +45,7 @@
 #include <unistd.h>
 #include <tree_sitter/api.h>
 
-/* syntax/syntax.c, compiled with this program */
-typedef const char *(*tuatara_reader)(void *payload, uint32_t byte, uint32_t *length);
-TSTree *tuatara_parse(TSParser *parser, const TSTree *old, tuatara_reader read, void *payload,
-                      _Atomic int32_t *cancel, uint32_t limit, uint64_t budget);
-void tuatara_edit(TSTree *tree, uint32_t start, uint32_t old_end, uint32_t new_end,
-                  uint32_t start_row, uint32_t start_column, uint32_t old_end_row, uint32_t old_end_column,
-                  uint32_t new_end_row, uint32_t new_end_column);
-bool tuatara_tree_has_error(const TSTree *tree);
-void tuatara_query(TSQueryCursor *cursor, const TSQuery *query, const TSTree *tree, uint32_t start, uint32_t end,
-                   const TSQueryCursorOptions *options);
-int32_t tuatara_next_match(TSQueryCursor *cursor, uint32_t *pattern, uint32_t *captures, uint32_t max);
-int32_t tuatara_ancestry(const TSTree *tree, uint32_t start, uint32_t end, uint32_t *out, uint32_t max);
-int32_t tuatara_select_node(const TSTree *tree, uint32_t start, uint32_t end, int32_t how, uint32_t *out);
-int32_t tuatara_set_included_ranges(TSParser *parser, const uint32_t *ranges, uint32_t count);
-int32_t tuatara_node_child_ranges(const TSTree *tree, uint32_t start, uint32_t end, uint32_t symbol,
-                                  bool named, uint32_t from, uint32_t to, uint32_t *out, uint32_t max);
-bool tuatara_memory_back(void);
-int64_t tuatara_held(void);
-int64_t tuatara_address_space_left(bool fresh);
-int64_t tuatara_physical_memory(void);
+#include "syntax.h"
 
 /* What is asked. */
 enum {
@@ -74,14 +55,14 @@ enum {
   OP_PARSE,           /* parser, old tree or 0, limit ms, budget (64 bits) -> tree or 0, why */
   OP_CANCEL,          /* parser, on the first connection -> (no reply) */
   OP_COPY = 7,        /* tree -> tree (6 is not used) */
-  OP_TREE_DELETE,     /* tree -> */
+  OP_TREE_DELETE,     /* tree -> (its nodes deleted after the reply) */
   OP_QUERY,           /* query, grammar name, source -> 0, captures, patterns, ... or 1, offset, kind */
   OP_QUERY_DELETE,    /* query -> */
   OP_DISABLE,         /* query, pattern -> */
   OP_MATCHES,         /* query, tree, start, end, most, ms, floor -> matches: pattern, count, count x (capture,
                          start, end, symbol), only those with a capture touching the octets start below end
                          (TOUCHES); more than most, far more left out (SCANNED), or not found in ms
-                         milliseconds: TOO_MANY */
+                         milliseconds: TOO_MANY; some dropped by the cursor: PARTIAL, those found given */
   OP_ANCESTRY,        /* tree, start, end -> count x (start, end, symbol, flags, named children) */
   OP_SELECT,          /* tree, start, end, how -> found, start, end */
   OP_CHILDREN,        /* tree, start, end, symbol, named, from, to -> count or -1, count x (start, end) */
@@ -108,24 +89,38 @@ enum {
 
 /* How a request went, in its reply's third number: TOO_LARGE when the reply
    would pass REPLY_MOST, TOO_MANY when a part has more matches than asked
-   for. */
-enum { DONE = 0, REFUSED = 1, TOO_LARGE = 2, TOO_MANY = 3 };
+   for, PARTIAL when the matches given are not all there are, as more were
+   under way at once than the cursor follows (MATCHES_UNDER_WAY). */
+enum { DONE = 0, REFUSED = 1, TOO_LARGE = 2, TOO_MANY = 3, PARTIAL = 4 };
 
 /* The number of what requests and replies hold, written as this program
    starts (OP_VERSION). It goes up by one with every change to an op's
    request or reply, and the editor's +HELPER-PROTOCOL+
    (src/syntax/helper.lisp) with it: the editor uses no helper that gives
    another. */
-#define PROTOCOL 4
+#define PROTOCOL 5
 
 /* The octets given for a part's matches in place of them when there are
    more than the request allows (TOO_MANY). */
 #define TOO_MANY_LENGTH 0xfffffffeu
 
+/* Set in a part's octets, before its matches, when they are not all there
+   are (PARTIAL); a reply's octets never reach it (REPLY_MOST). */
+#define PARTIAL_LENGTH 0x80000000u
+
+/* The most matches a query cursor follows at once, with a capture made:
+   past it the one begun earliest is dropped, and the matches found are said
+   to be PARTIAL. A nest of code a thousand deep, or a list as long under a
+   pattern of siblings, comes near it. Each node costs time for every match
+   under way: where they pile up, as in a list of 100,000 under such a
+   pattern, the cursor takes seconds, cut short by the request's time. */
+#define MATCHES_UNDER_WAY 1024
+
 /* The most octets a reply may hold, as the editor takes them. */
 #ifndef REPLY_MOST
 #define REPLY_MOST (256u << 20)
 #endif
+_Static_assert(REPLY_MOST < PARTIAL_LENGTH, "a part's octets would reach PARTIAL_LENGTH");
 
 #define TOP_BIT 0x80000000u
 
@@ -226,18 +221,31 @@ typedef struct {
 
 static pthread_mutex_t table_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* Under the table's lock: make TABLE hold at least COUNT places, those added
+   empty. */
+static void table_room(Table *table, uint32_t count) {
+  if (count <= table->count) return;
+  uint32_t grown = count * 2 + 16;
+  void **items = realloc(table->items, sizeof(void *) * grown);
+  if (!items) _exit(3);
+  memset(items + table->count, 0, sizeof(void *) * (grown - table->count));
+  table->items = items;
+  table->count = grown;
+}
+
+/* Under the table's lock: the index of TABLE's first empty place, made when
+   there is none. */
+static uint32_t table_free_place(Table *table) {
+  uint32_t i;
+  for (i = 0; i < table->count && table->items[i]; i++) {}
+  table_room(table, i + 1);
+  return i;
+}
+
 /* Put ITEM in TABLE; its number, from 1. */
 static uint32_t table_put(Table *table, void *item) {
   pthread_mutex_lock(&table_lock);
-  uint32_t i;
-  for (i = 0; i < table->count && table->items[i]; i++) {}
-  if (i == table->count) {
-    void **items = realloc(table->items, sizeof(void *) * (table->count * 2 + 16));
-    if (!items) _exit(3);
-    memset(items + table->count, 0, sizeof(void *) * (table->count + 16));
-    table->items = items;
-    table->count = table->count * 2 + 16;
-  }
+  uint32_t i = table_free_place(table);
   table->items[i] = item;
   pthread_mutex_unlock(&table_lock);
   return i + 1;
@@ -269,8 +277,7 @@ typedef struct {
 } Held;
 
 typedef struct {
-  Held **items;
-  uint32_t count;
+  Table places;
   void (*destroy)(void *item);
 } Shared;
 
@@ -305,16 +312,8 @@ static Held *shared_put_held(Shared *table, void *item, uint32_t *number) {
   held->holds = 1;
   pthread_rwlock_rdlock(&held->lock);
   pthread_mutex_lock(&table_lock);
-  uint32_t i;
-  for (i = 0; i < table->count && table->items[i]; i++) {}
-  if (i == table->count) {
-    Held **items = realloc(table->items, sizeof(Held *) * (table->count * 2 + 16));
-    if (!items) _exit(3);
-    memset(items + table->count, 0, sizeof(Held *) * (table->count + 16));
-    table->items = items;
-    table->count = table->count * 2 + 16;
-  }
-  table->items[i] = held;
+  uint32_t i = table_free_place(&table->places);
+  table->places.items[i] = held;
   pthread_mutex_unlock(&table_lock);
   *number = i + 1;
   return held;
@@ -325,9 +324,9 @@ static Held *shared_put_held(Shared *table, void *item, uint32_t *number) {
 static void shared_take_held(Shared *table, Held *held) {
   void *ended = NULL;
   pthread_mutex_lock(&table_lock);
-  for (uint32_t i = 0; i < table->count; i++)
-    if (table->items[i] == held) {
-      table->items[i] = NULL;
+  for (uint32_t i = 0; i < table->places.count; i++)
+    if (table->places.items[i] == held) {
+      table->places.items[i] = NULL;
       held->taken = true;
       ended = held_ended(held);
       break;
@@ -355,9 +354,9 @@ static uint32_t shared_put(Shared *table, void *item) {
 static void shared_take(Shared *table, uint32_t number) {
   void *ended = NULL;
   pthread_mutex_lock(&table_lock);
-  if (number >= 1 && number <= table->count && table->items[number - 1]) {
-    Held *held = table->items[number - 1];
-    table->items[number - 1] = NULL;
+  if (number >= 1 && number <= table->places.count && table->places.items[number - 1]) {
+    Held *held = table->places.items[number - 1];
+    table->places.items[number - 1] = NULL;
     held->taken = true;
     ended = held_ended(held);
   }
@@ -370,16 +369,9 @@ static void shared_take(Shared *table, uint32_t number) {
 static void shared_set(Shared *table, uint32_t number, void *item) {
   Held *held = held_new(item);
   pthread_mutex_lock(&table_lock);
-  if (number > table->count) {
-    uint32_t count = number * 2 + 16;
-    Held **items = realloc(table->items, sizeof(Held *) * count);
-    if (!items) _exit(3);
-    memset(items + table->count, 0, sizeof(Held *) * (count - table->count));
-    table->items = items;
-    table->count = count;
-  }
-  Held *before = table->items[number - 1];
-  table->items[number - 1] = held;
+  table_room(&table->places, number);
+  Held *before = table->places.items[number - 1];
+  table->places.items[number - 1] = held;
   void *ended = NULL;
   if (before) {
     before->taken = true;
@@ -393,7 +385,7 @@ static void shared_set(Shared *table, uint32_t number, void *item) {
    it, or ALONE to change it, NULL when another holds it so or there is none. */
 static Held *hold(Shared *table, uint32_t number, bool alone) {
   pthread_mutex_lock(&table_lock);
-  Held *held = number >= 1 && number <= table->count ? table->items[number - 1] : NULL;
+  Held *held = number >= 1 && number <= table->places.count ? table->places.items[number - 1] : NULL;
   if (held) held->holds++;
   pthread_mutex_unlock(&table_lock);
   if (!held) return NULL;
@@ -425,7 +417,55 @@ typedef struct {
   const TSLanguage *language;
 } Query;
 
-static void tree_destroy(void *tree) { ts_tree_delete(tree); }
+/* Trees let go of, deleted in turn by a thread of their own (FREEING), so
+   that a request letting go of a large tree is answered at once: deleting
+   one takes a moment for each of its nodes. What they give back is not
+   counted as room in the budget of a parse running meanwhile
+   (tuatara_tree_delete_aside). */
+typedef struct Freed {
+  TSTree *tree;
+  struct Freed *next;
+} Freed;
+
+static pthread_mutex_t freeing_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t freeing_wanted = PTHREAD_COND_INITIALIZER;
+static Freed *freeing_queue;
+
+/* Delete TREE by the thread that deletes trees; here when there is no memory
+   to note it. */
+static void tree_destroy(void *tree) {
+  Freed *freed = malloc(sizeof *freed);
+  if (!freed) {
+    ts_tree_delete(tree);
+    return;
+  }
+  freed->tree = tree;
+  pthread_mutex_lock(&freeing_lock);
+  freed->next = freeing_queue;
+  freeing_queue = freed;
+  pthread_cond_signal(&freeing_wanted);
+  pthread_mutex_unlock(&freeing_lock);
+}
+
+/* What the thread that deletes trees does: wait for trees let go of
+   (TREE_DESTROY) and delete them, for as long as this program runs. */
+static void *freeing(void *unused) {
+  (void)unused;
+  for (;;) {
+    pthread_mutex_lock(&freeing_lock);
+    while (!freeing_queue) pthread_cond_wait(&freeing_wanted, &freeing_lock);
+    Freed *freed = freeing_queue;
+    freeing_queue = NULL;
+    pthread_mutex_unlock(&freeing_lock);
+    while (freed) {
+      Freed *next = freed->next;
+      tuatara_tree_delete_aside(freed->tree);
+      free(freed);
+      freed = next;
+    }
+  }
+  return NULL;
+}
 
 static void query_destroy(void *item) {
   Query *q = item;
@@ -627,19 +667,21 @@ static bool touches(uint32_t from, uint32_t to, uint32_t start, uint32_t end) {
    known). More than MOST of them, more given by the cursor than SCANNED
    (four times MOST, or FLOOR when that is more), those left out counted, or
    not all found by DEADLINE: none put (after SIZED, TOO_MANY_LENGTH in place
-   of their octets), and false; else true. The editor gives a FLOOR of
+   of their octets), and TOO_MANY. Matches the cursor dropped, as more were
+   under way than it follows: those found put (after SIZED, PARTIAL_LENGTH
+   set in their octets), and PARTIAL. Else DONE. The editor gives a FLOOR of
    millions, its time holding what they cost. */
-static bool put_matches(Out *out, Answering *a, Query *q, TSTree *tree, uint32_t start, uint32_t end, uint32_t most,
-                        uint32_t floor, Deadline *deadline, bool sized) {
+static uint32_t put_matches(Out *out, Answering *a, Query *q, TSTree *tree, uint32_t start, uint32_t end, uint32_t most,
+                             uint32_t floor, Deadline *deadline, bool sized) {
   /* nothing more once the reply is too large: it is refused whole */
-  if (out->too_large) return true;
+  if (out->too_large) return DONE;
   uint32_t at = out->size;
   if (sized) out_u32(out, 0);
-  if (out->too_large) return true;
+  if (out->too_large) return DONE;
   /* rules of another language, or a part of the text ending before it starts: no matches */
   if (!q || !tree || ts_tree_language(tree) != q->language || start > end) {
     if (sized) memcpy(out->data + at, &(uint32_t){0xffffffffu}, 4);
-    return true;
+    return DONE;
   }
   uint32_t pattern, kept = 0;
   uint64_t scanned = 0, scanned_most = (uint64_t)most * 4;
@@ -671,16 +713,17 @@ static bool put_matches(Out *out, Answering *a, Query *q, TSTree *tree, uint32_t
     out_put(out, a->numbers, n * 16);
   }
   if (too_many || deadline->over) {
-    if (out->too_large) return true;
+    if (out->too_large) return DONE;
     out->size = sized ? at + 4 : at;
     if (sized) memcpy(out->data + at, &(uint32_t){TOO_MANY_LENGTH}, 4);
-    return false;
+    return TOO_MANY;
   }
+  bool partial = ts_query_cursor_did_exceed_match_limit(a->cursor);
   if (sized && !out->too_large) {
-    uint32_t size = out->size - at - 4;
+    uint32_t size = (out->size - at - 4) | (partial ? PARTIAL_LENGTH : 0);
     memcpy(out->data + at, &size, 4);
   }
-  return true;
+  return partial ? PARTIAL : DONE;
 }
 
 /* Answer on connection C request ID, asking HOW with BODY of SIZE octets
@@ -1013,7 +1056,7 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
     if (!q || !tree) status = REFUSED;
     else {
       Deadline deadline = deadline_in(W(5));
-      if (!put_matches(&out, a, q->item, tree->item, W(2), W(3), W(4), W(6), &deadline, false)) status = TOO_MANY;
+      status = put_matches(&out, a, q->item, tree->item, W(2), W(3), W(4), W(6), &deadline, false);
     }
     let_go(&trees, tree);
     let_go(&queries, q);
@@ -1112,7 +1155,7 @@ static void *serve(void *payload) {
   Answering *a = calloc(1, sizeof *a);
   if (!a) _exit(3);
   a->cursor = ts_query_cursor_new();
-  ts_query_cursor_set_match_limit(a->cursor, 256);
+  ts_query_cursor_set_match_limit(a->cursor, MATCHES_UNDER_WAY);
   uint32_t header[3];
   while (read_message(c, header) && answer(c, a, header[1], header[2], c->body, header[0])) {}
   close(c->fd);
@@ -1178,6 +1221,8 @@ int main(int argc, char **argv) {
   pthread_attr_init(&attributes);
   pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
   pthread_attr_setstacksize(&attributes, (size_t)4 << 20);
+  pthread_t freer;
+  if (pthread_create(&freer, &attributes, freeing, NULL) != 0) _exit(3);
   for (;;) {
     uint32_t header[3];
     int fd;

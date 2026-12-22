@@ -142,6 +142,9 @@ anywhere else it moves on to the next tab stop.
 To lay out more than one line, select them and press ~C-M-\~ (=indent-region=).
 In NORMAL state ~>~ (non-modal: ~C-z >~, =indent-selection-or-line=) does the
 same for the selected lines, or for the current line when nothing is selected.
+More than a thousand lines are worked out in the background, shown as =P= on
+the mode line: the lines change when the work is done, as one step to undo. If
+you change the text meanwhile, nothing is indented and the echo area says so.
 In an Org note these keys, ~TAB~ and a new line indent the code of a source
 block by its language (chapter 14, "Blocks and code").
 ~M-m~ (=back-to-indentation=) moves the cursor to the first character of the
@@ -158,9 +161,12 @@ takes effect when it is done, from where it began, as one step to undo. While a
 keyboard macro plays, such a command is refused instead. If you change the text
 or move the cursor meanwhile, the result is dropped and the echo area says so.
 If even the background cannot read the code, the command says so and changes
-nothing. A new line begun with ~RET~ in such code is made at once, with the
-indentation of the line before it; its own indentation follows from the
-background, and one undo takes back the new line and its indentation together.
+nothing. So does indenting a line with more than about a thousand parts of the
+code around it, such as hundreds of blocks or brackets one inside another: the
+echo area says the code is nested too deep, and no line is changed. A new line
+begun with ~RET~ in such code is made at once, with the indentation of the line
+before it; its own indentation follows from the background, and one undo takes
+back the new line and its indentation together.
 
 The colours of such code are worked out in the background too, so scrolling and
 typing never wait for them. The lines show plain for a moment and are coloured
@@ -172,10 +178,11 @@ A /tab stop/ is a column that a tab character moves to. Tuatara puts them 4
 columns apart. =*tab-width*= changes that. Indentation is made of spaces unless
 you say otherwise, which keeps a file looking the same in every program. Some
 projects, a Makefile or a C project with its own style, use tab characters. For
-those, ~M-x indent-with-tabs-mode~ switches the buffer between tabs and spaces, and
-=*indent-with-tabs*= sets the starting choice. ~M-x insert-tab~ puts in one tab
-character whatever the settings say, and ~C-z TAB~ (=tab-to-tab-stop=) moves on
-to the next tab stop with spaces or a tab as the buffer wants.
+those, ~M-x indent-with-tabs-mode~ switches the buffer between tabs and spaces,
+and =*indent-with-tabs*= sets the starting choice. ~M-x insert-tab~ puts in one
+tab character whatever the settings say, or as many as a number given first, and
+~C-z TAB~ (=tab-to-tab-stop=) moves on to the next tab stop with spaces or a tab
+as the buffer wants.
 
 The init file sets them for one language at a time:
 
@@ -194,7 +201,8 @@ them while =*file-local-variables*= is =t=.
 
 Whole files are laid out by a /formatter/, a program that sets the code out as
 the language's community expects, such as rustfmt for Rust, ruff for Python and
-shfmt for shell scripts. The section on language servers covers it.
+shfmt for shell scripts. Rust is laid out in the edition that =Cargo.toml=
+names. The section on language servers covers formatters.
 
 #+begin_try Try it, with a shell script
 1. Press ~C-x C-f~, type =~/code-practice/count.sh= and press ~RET~. Tuatara
@@ -382,11 +390,12 @@ it most plainly.
 #+end_example
 
 ~C-M-f~ and ~C-M-b~ (=forward-sexp=, =backward-sexp=) move over the next or the
-last balanced expression. ~C-M-n~ and ~C-M-p~ (=forward-list=, =backward-list=)
-do the same for bracketed groups only. ~C-M-d~ goes into the next group,
-just after its opening bracket, and ~C-M-u~ goes back out of the group the
-cursor is in, to its opening bracket. ~M-x up-list~ goes out past the closing
-bracket instead. In NORMAL state ~W~ and ~B~ do the work of ~C-M-f~ and ~C-M-b~.
+last balanced expression, a quote before a group going with it. ~C-M-n~ and
+~C-M-p~ (=forward-list=, =backward-list=) do the same for bracketed groups only.
+~C-M-d~ goes into the next group, just after its opening bracket, and ~C-M-u~
+goes back out of the group the cursor is in, to its opening bracket.
+~M-x up-list~ goes out past the closing bracket instead. In NORMAL state ~W~ and
+~B~ do the work of ~C-M-f~ and ~C-M-b~.
 
 For whole definitions, ~C-M-a~ goes to the start of the one the cursor is in
 (=beginning-of-defun=) and ~C-M-e~ to its end (=end-of-defun=). A count first
@@ -554,8 +563,8 @@ The keys that go through the problems are ~C-c n~ and ~C-c p~, which go to the
 next and the previous one and say what it is, and ~C-c l~, which lists all of
 them in a window across the bottom. In that list ~RET~ opens the file at the
 place, ~o~ does so with the list kept selected, and ~n~ and ~p~ go from one
-problem to the next. Of the files not open, the worst 5,000 problems are
-listed, and the list says when some are left out.
+problem to the next. Of all the problems, those in files not open too, the
+worst 5,000 are listed, and the list says when some are left out.
 
 ~C-c h~ (=lsp-describe-thing-at-point=) shows what the server knows of the thing
 under the cursor, its type and its documentation, in the help window.
@@ -564,7 +573,8 @@ under the cursor, its type and its documentation, in the help window.
 
 ~C-M-i~ or ~M-TAB~ (=completion-at-point=) opens a list beside the cursor of
 the names that fit what you have typed, each with what it is, and the chosen
-one's documentation beside the list. Typing narrows the list. ~C-n~ and ~C-p~
+one's documentation beside the list. Typing narrows the list, and where the
+server gave only a part of its names it is asked for more. ~C-n~ and ~C-p~
 choose, ~TAB~ or ~RET~ puts the chosen name in, and ~C-g~ closes the list. In
 Lisp it offers the names of Lisp, and elsewhere what the server offers. A name
 not yet imported comes with its import line when the server gives one, and one
@@ -811,8 +821,9 @@ asking, ~r~ there runs it again, and ~q~ closes the window. The output kept is
 capped at =*compile-output-limit*= octets.
 
 Lines in the output that name a file and a line are /places/. Tuatara knows the
-form of the errors of GCC and Clang, of rustc and cargo, of Python, and the
-=file:line:= of =grep -n= and =make=. Errors are in the =:compile-error= colour,
+form of the errors of GCC and Clang, of rustc and cargo, of Python, of Node
+and Python's own =Error:= and =TypeError:= lines, and the =file:line:= of
+=grep -n= and =make=. Errors are in the =:compile-error= colour,
 warnings in =:compile-warning= and notes in =:compile-note=. ~M-g n~
 (=next-place=) goes to the next place and ~M-g p~ (=previous-place=) to the one
 before, from any buffer. At the end of the list the echo area says there are no
@@ -874,7 +885,9 @@ Putting this right by hand means deleting marker lines with care, and a marker
 left behind breaks the build. Tuatara looks through each file you open for
 conflicts. It colours the first side, the second side, the base and the marker
 lines, and the mode line says how many there are. The keys under ~C-c ^~ settle
-each one in a single step, and each step goes on to the next conflict.
+each one in a single step, and each step goes on to the next conflict. A
+conflict outside the part shown by narrowing is found too: the buffer is
+widened, and a conflict in a fold opens it.
 
 | Modal | Non-modal | What it does                                           |
 |-------+-----------+--------------------------------------------------------|
@@ -887,7 +900,8 @@ each one in a single step, and each step goes on to the next conflict.
 | none  | ~C-c ^ =~ | Show how the two sides differ, in a buffer of its own. |
 
 Every choice is one step for ~u~ (non-modal: ~C-x u~), so a wrong choice is easy
-to take back.
+to take back. When the buffer is narrowed and the conflict gone to is outside
+the part shown, the whole buffer is shown again.
 
 How the merge began, which branch is which, and how to finish it afterwards, is
 in chapter 15. This chapter only covers the file.

@@ -17,7 +17,7 @@
                     ("word/header1.xml"
                      . ,(format nil "<w:hdr ~a><w:p><w:hyperlink r:id=\"rId1\"><w:r><w:t>head</w:t></w:r></w:hyperlink></w:p></w:hdr>" w))
                     ("word/_rels/header1.xml.rels" . ,(format nil rels (format nil link "https://header.example/"))))))
-         (tuatara.defaults::*docx-reading* (tuatara.defaults::docx-reading-of "h.docx" octets)))
+         (tuatara.defaults::*office-reading* (tuatara.defaults::docx-reading-of "h.docx" octets)))
     (tuatara.defaults::docx-reading-setup)
     (let ((out (with-output-to-string (s) (tuatara.defaults::docx-read-headers s))))
       (true (search "https://header.example/" out) "~a" out)
@@ -127,3 +127,56 @@
   ;; a heading on the last line, no newline after it: the drawer goes on a line of its own below it
   (let ((text (org-text-after "M-x o r g - i n s e r t - e x p o r t - d r a w e r RET" "* Title")))
     (true (search (format nil "* Title~%:EXPORT:~%") text) "~a" text)))
+
+(defun docx-part-of (octets name)
+  "The part NAME of the Word document OCTETS as text, or NIL when it has none."
+  (let* ((octets (coerce octets '(vector (unsigned-byte 8))))
+         (entry (find name (tuatara.io:zip-entries octets) :key (lambda (e) (getf e :name)) :test #'string=)))
+    (and entry (sb-ext:octets-to-string (tuatara.io:zip-entry-octets octets entry) :external-format :utf-8))))
+
+(define-test (latex-export docx-footnote-links-have-relations-of-their-own)
+  ;; a relation belongs to the part that names it: a footnote's link and picture are in the footnotes' relations
+  (with-test-directory (dir)
+    (let* ((picture (picture-to-convert dir))
+           (file (namestring (merge-pathnames "note.org" dir)))
+           (octets (tuatara.defaults::org-docx-document
+                    (format nil "Text[fn:1] [[https://example.org/a][a]].~%~%[fn:1] note [[https://example.org/z][link]] [[file:~a]]~%"
+                            picture)
+                    :file file))
+           (notes (docx-part-of octets "word/footnotes.xml"))
+           (relations (or (docx-part-of octets "word/_rels/footnotes.xml.rels") "")))
+      (let ((ids (cl-ppcre:all-matches-as-strings "rIdTuatara\\d+" notes)))
+        (is = 2 (length ids))
+        (dolist (id ids) (true (search (format nil "Id=\"~a\"" id) relations) "~a" relations)))
+      (true (search "https://example.org/z" relations))
+      (true (search "media/image1.png" relations))
+      (false (search "example.org/z" (docx-part-of octets "word/_rels/document.xml.rels")))
+      (true (search "example.org/a" (docx-part-of octets "word/_rels/document.xml.rels"))))))
+
+(define-test (latex-export docx-titles-as-words-in-contents-and-links)
+  (let ((tuatara.defaults::*org-export* (tuatara.defaults::make-org-latex "" nil nil)))
+    (loop for (title words) in '(("A *bold* [[https://x.example][label]] word[fn:1]" "A bold label word")
+                                 ("Use =a*b*= and \\alpha{} <<here>>" "Use a*b* and α")
+                                 ("See [[*Other]]" "See Other")
+                                 ("Plain [2/3]" "Plain [2/3]"))
+          do (is string= words (tuatara.defaults::docx-plain-title title))))
+  (let ((document (docx-part-of (tuatara.defaults::org-docx-document
+                                 (format nil "#+options: toc:t~%* A *bold* [[https://x.example][label]]~%Text~%"))
+                                "word/document.xml")))
+    (false (search "*bold*" document))
+    (false (search "[[" document))))
+
+(define-test (latex-export docx-large-picture-left-a-mention)
+  ;; a picture past the limit is not read: its name stands in its place, and that is said
+  (with-test-directory (dir)
+    (let ((picture (picture-to-convert dir)) (tuatara.defaults::*note-picture-limit* 10))
+      (multiple-value-bind (octets named notes)
+          (tuatara.defaults::org-docx-document (format nil "[[file:~a]]~%" picture)
+                                               :file (namestring (merge-pathnames "note.org" dir)))
+        (declare (ignore named))
+        (false (docx-part-of octets "word/media/image1.png"))
+        (true (find-if (lambda (note) (search "too large a picture" note)) notes) "~s" notes)))))
+
+(define-test (latex-export docx-style-settings-in-the-order-of-the-schema)
+  ;; a paragraph's spacing comes before its alignment, as strict readers ask
+  (false (cl-ppcre:scan "<w:jc [^>]*/><w:(?:spacing|ind)" (tuatara.defaults::docx-styles '(nil nil nil)))))

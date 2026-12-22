@@ -26,9 +26,10 @@ driven the same way.
 
 ## Running it
 
-You need Emacs, Neovim (`nvim`), Helix (`hx`), Python 3, `taskset`,
-`systemd-run` with a user session, and a build of Tuatara
-(`tools/build-image.sh`). Run it on an idle machine:
+You need Python 3, `taskset`, `systemd-run` with a user session, a build of
+Tuatara (`tools/build-image.sh`), and the editors you compare it with: Emacs,
+Neovim (`nvim`) and Helix (`hx`) unless `--editors` names fewer. They are
+looked for before the first run. Run it on an idle machine:
 
     tools/benchmark/run.sh
 
@@ -125,7 +126,7 @@ the four editors side by side, each from its own start, so that the film
 shows what each would have shown in the same seconds. The first 90 seconds
 play at their true speed, the rest 30 times as fast, as the clock at the top
 says. `film.py` makes it; it needs Pillow and ffmpeg, which the benchmark
-itself does not.
+itself does not, and `--film` looks for them before the run begins.
 
 ## Reading the report
 

@@ -14,7 +14,7 @@
 
 (define-record (side-preview (:constructor make-side-preview (list-window &optional (list-width 40))) (:copier nil))
   "What a list shows of the entry on its current line in a window beside it
-(rimu's preview, the package manager's README). LIST-WINDOW is the window
+\(rimu's preview, the package manager's README). LIST-WINDOW is the window
 showing the list. LIST-WIDTH is the columns the list needs to show whole.
 WINDOW is the one beside it, showing BUFFER. OWN is true when BUFFER was made
 for the preview and goes with it. SHOWN is what is shown or being made ready.

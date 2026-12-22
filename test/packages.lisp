@@ -91,6 +91,10 @@ WHERE its file:// address, all of it forgotten afterwards."
   "The version of pkgone loaded, or NIL."
   (and (boundp 'tuatara-user::*package-test-version*) (symbol-value 'tuatara-user::*package-test-version*)))
 
+(defun package-let-go-p (name)
+  "True when the package NAME is no longer being fetched or loaded, so that another version of it can be asked for."
+  (not (tuatara.packages::package-busy-p name)))
+
 (defvar *package-question-details* nil
   "What the buffer below the last question whether to load a package showed
 (PACKAGE-QUESTION-SHOWN).")
@@ -196,10 +200,10 @@ key, what is shown below it then kept in *PACKAGE-QUESTION-DETAILS*."
     (let ((tuatara-user:*package-ask-before-loading* nil) (versions '()))
       (let ((f (auto-save-session
                 (list (list :until (lambda () (tuatara-user:load-package "pkgone" :source where :version "zeta") t))
-                      (list :until (lambda () (package-test-version)))
+                      (list :until (lambda () (and (package-test-version) (package-let-go-p "pkgone"))))
                       (list :until (lambda () (push (package-test-version) versions)))
                       (list :until (lambda () (tuatara-user:load-package "pkgone" :source where :version "latest") t))
-                      (list :until (lambda () (equal "newest" (package-test-version))))
+                      (list :until (lambda () (and (equal "newest" (package-test-version)) (package-let-go-p "pkgone"))))
                       (list :until (lambda () (push (package-test-version) versions)))
                       (list :until (lambda () (tuatara-user:load-package "pkgtwo" :source where) t))
                       (list :until (lambda () (boundp 'tuatara-user::*package-test-two*)))
@@ -2269,3 +2273,120 @@ restart, or fallen back. Returns the fake frame and the two commits."
                   (error (e) (princ-to-string e))))))
     (true (search "changed since the package was loaded" said))
     (false (search "next time it is loaded" said))))
+
+(define-test (packages fetch-ended-whenever-the-limit-was-seen)
+  ;; the limit seen while no program ran: the next program of the fetch is ended as well
+  (with-test-directory (dir)
+    (let* ((scratch (namestring dir))
+           (pack (format nil "~aprobe/.git/objects/pack/pack-1.pack" scratch))
+           (job (tuatara.packages::make-program-fetch nil nil nil))
+           (tuatara.runtime:*job* job)
+           (tuatara.defaults::*package-size-limit* 1000)
+           (start (get-internal-real-time)))
+      (alexandria:write-string-into-file (make-string 2000 :initial-element #\p) (ensure-directories-exist pack))
+      (fail (tuatara.packages::call-within-package-size
+             scratch "here"
+             (lambda ()
+               (sleep 1.5)
+               (tuatara.io:call-with-program '("/bin/sleep" "20") #'tuatara.io:wait-for-program :job job)))
+          'tuatara.packages::package-too-large)
+      (true (< (tuatara.runtime:seconds-since start) 10)))))
+
+(define-test (packages addresses-checked)
+  ;; no password in an address, however its scheme is written; a name for ssh alone, whose account it is
+  (dolist (where '("https://me:secret@example.org/a" "HTTPS://me:secret@example.org/a" "Https://me@example.org/a"
+                   "ssh://git:secret@example.org/a" "SSH://git:secret@example.org/a"))
+    (fail (tuatara.packages::check-package-where where) 'error "~a" where))
+  (dolist (where '("ssh://git@example.org/a.git" "git+ssh://git@example.org/a.git" "git@example.org:a.git"
+                   "https://example.org/a@b"))
+    (finish (tuatara.packages::check-package-where where) "~a" where)))
+
+(define-test (packages names-end-where-they-end)
+  ;; a line end after a name makes it another: none is a package's, a key's or a version's
+  (let ((newline (string #\Newline)))
+    (true (tuatara.packages::package-name-p "csv"))
+    (false (tuatara.packages::package-name-p (concatenate 'string "csv" newline)))
+    (let ((key (make-string 40 :initial-element #\A)))
+      (true (tuatara.packages::signer-fingerprint-p key))
+      (false (tuatara.packages::signer-fingerprint-p (concatenate 'string key newline)))
+      (true (tuatara.packages::signer-fingerprint-p key :stored t))
+      (false (tuatara.packages::signer-fingerprint-p (concatenate 'string key newline) :stored t)))
+    (dolist (option '(:version :file :directory))
+      (fail (tuatara.packages::declare-package "pkgone" :source "/tmp/" option
+                                               (format nil "~:[v1~;a.lisp~]~a" (eq option :file) newline))
+          'error "~a" option))))
+
+(define-test (packages nothing-of-a-load-package-dropped)
+  ;; a keyword given twice, one with nothing after it, and both :disabled and :if: never dropped without a word
+  (flet ((why (&rest options) (handler-case (progn (tuatara.packages::load-package-options options) nil)
+                                (error (e) (princ-to-string e)))))
+    (is equal '((a) (b) (c))
+        (getf (tuatara.packages::load-package-options '(:config (a) (b) :source "/tmp/" :config (c))) :config))
+    (is equal '(one two) (getf (tuatara.packages::load-package-options '(:commands one :commands two)) :commands))
+    (true (search ":version is given twice" (why :version "a" :source "/tmp/" :version "b")))
+    (true (search ":disabled has no value after it" (why :source "/tmp/" :disabled)))
+    (true (search ":defer has no value after it" (why :defer :source "/tmp/")))
+    (false (why :disabled nil :source "/tmp/" :config)))
+  (flet ((left-out (&rest options)
+           (eval (getf (cddr (macroexpand-1 (list* 'tuatara-user:load-package "kit" options))) :left-out))))
+    (is eq nil (left-out :source "/tmp/"))
+    (is eq :if (left-out :disabled nil :if nil))
+    (is eq :if (left-out :if nil :disabled nil))
+    (is eq :disabled (left-out :if t :disabled t))
+    (is eq nil (left-out :if t :disabled nil))))
+
+(define-test (packages last-words-of-a-compiling-kept)
+  ;; a process compiling a package apart that says a great deal: what it said last, why it failed, is told
+  (with-test-directory (dir)
+    (with-messages-said (said)
+      (dolist (stub (list (list 'tuatara.packages::package-cache (lambda (function &rest more)
+                                                                   (declare (ignore function more))
+                                                                   (namestring dir)))
+                          (list 'tuatara.packages::package-compiler-command
+                                (lambda (function)
+                                  (declare (ignore function))
+                                  (list "/bin/sh" "-c"
+                                        "i=0; while [ $i -lt 3000 ]; do echo \"line $i of many, many words\"; i=$((i+1)); done; echo why it failed; exit 1")))
+                          (list 'tuatara.command:defer-action (lambda (function action &rest more)
+                                                                (declare (ignore function more))
+                                                                (funcall action)))))
+        (sb-int:encapsulate (first stub) 'compiling-said (second stub)))
+      (unwind-protect
+           (let ((job (tuatara.packages::make-program-fetch nil nil nil)))
+             (false (tuatara.packages::compile-package-apart job (namestring dir) "kit" nil))
+             (true (search "why it failed" (said)))
+             (false (search "line 100 of" (said))))
+        (dolist (name '(tuatara.packages::package-cache tuatara.packages::package-compiler-command
+                        tuatara.command:defer-action))
+          (sb-int:unencapsulate name 'compiling-said))))))
+
+(define-test (packages kept-packages-not-said-deleted)
+  ;; packages loaded again while the others are deleted are said to be kept, not deleted
+  (with-messages-said (said)
+    (sb-int:encapsulate 'tuatara.packages::still-to-delete-p 'none (lambda (function entry)
+                                                                     (declare (ignore function entry))
+                                                                     nil))
+    (unwind-protect
+         (progn
+           (tuatara.packages::sweep-next (list (list "/nonexistent/kea/" "kea" 0 "kea")) 1000 1 '("kea" "tui"))
+           (true (search "tui deleted, " (said)))
+           (true (search "kea kept: loaded again or being fetched" (said)))
+           (false (search "kea, tui deleted" (said))))
+      (sb-int:unencapsulate 'tuatara.packages::still-to-delete-p 'none))))
+
+(define-test (packages busy-packages-said-busy-alone)
+  ;; a package being fetched is said to be, and not to be loaded already, or not loaded
+  (let ((tuatara.packages::*packages-in-hand* (list (cons "kea" :deciding))))
+    (sb-int:encapsulate 'tuatara.packages::act-on-packages 'kea (lambda (function verb candidates act)
+                                                                  (declare (ignore function verb candidates))
+                                                                  (funcall act '("kea"))))
+    (unwind-protect
+         (dolist (command '(tuatara.packages::package-load tuatara.packages::package-unload))
+           ;; a line between, for the same words said twice are written once
+           (tuatara.command:message "~a:" command)
+           (with-messages-said (said)
+             (funcall command)
+             (true (search "kea is being fetched or loaded" (said)) "~a" command)
+             (false (search "lready" (said)) "~a" command)
+             (false (search "not loaded" (said)) "~a" command)))
+      (sb-int:unencapsulate 'tuatara.packages::act-on-packages 'kea))))

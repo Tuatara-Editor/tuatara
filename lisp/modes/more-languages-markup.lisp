@@ -271,6 +271,7 @@
 (define-major-mode blade-mode prog-mode
   "Blade: Laravel's templates."
   :lighter "Blade"
+  :block-comment ("{{--" "--}}")
   :extensions ("blade")
   :patterns ("/[^/]*\\.blade\\.php$"))
 

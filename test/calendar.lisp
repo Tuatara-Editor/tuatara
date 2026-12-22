@@ -121,6 +121,13 @@ calendar."
                      (< (get-internal-real-time) until))
           do (sleep 0.01))))
 
+(define-test (calendar jump-back-after-scrolling)
+  ;; the months scrolled, point staying on its day: going back goes to the day before it moved, not to one it was
+  ;; never on
+  (is = (calendar-day 2026 10 3)
+      (nth-value 2 (calendar-keys (concatenate 'string "<right> M-x c a l e n d a r - s c r o l l - l e f t RET "
+                                               "M-x c a l e n d a r - j u m p - b a c k RET")))))
+
 (define-modal-test (calendar calendar-moving)
   (flet ((at (keys) (nth-value 2 (calendar-keys keys))))
     (is = (calendar-day 2026 10 3) (at ""))
@@ -233,6 +240,38 @@ calendar."
     (let ((editor (nth-value 1 (run-keys "SPC C q" :width 100 :height 24))))
       (is string= "*scratch*"
           (tuatara.buffer:buffer-name (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))))
+
+(define-test (calendar months-past-the-most-refused)
+  ;; more months than ten years is refused in words, not cut short unseen
+  (true (tuatara.runtime:setting-value-fault 'tuatara-user:*calendar-months* 1000))
+  (false (tuatara.runtime:setting-value-fault 'tuatara-user:*calendar-months* 120))
+  (false (tuatara.runtime:setting-value-fault 'tuatara-user:*calendar-months* nil)))
+
+(define-test (calendar marked-days-coloured-in-every-month)
+  ;; the days marked, and today, are coloured in each of the months side by side, each on its own digits
+  (with-test-directory (dir)
+    (alexandria:write-string-into-file
+     (format nil "* TODO Dentist~%SCHEDULED: <2026-09-08 Tue>~%* Meeting <2026-11-12 Thu>~%")
+     (merge-pathnames "tasks.org" dir))
+    (let ((tuatara-user:*org-agenda-files* (list (namestring dir)))
+          (tuatara.defaults::*org-now* (encode-universal-time 0 0 12 3 10 2026)))
+      (multiple-value-bind (f editor) (calendar-keys "")
+        (declare (ignore f))
+        (let* ((window (tuatara.command:editor-window editor))
+               (buffer (tuatara.display:window-buffer window))
+               (spans (reduce #'append (tuatara.defaults::mode-syntax-highlights
+                                        (tuatara.modes:buffer-major-mode buffer) buffer
+                                        (tuatara.display:window-rows window)))))
+          (flet ((coloured (day face)
+                   (let ((place (tuatara.defaults::calendar-place buffer day)))
+                     (and place (find-if (lambda (span) (and (= (first span) (second place))
+                                                             (= (second span) (third place))
+                                                             (eq (third span) face)))
+                                         spans)))))
+            (true (coloured (calendar-day 2026 9 8) :calendar-marked))
+            (true (coloured (calendar-day 2026 11 12) :calendar-marked))
+            (false (coloured (calendar-day 2026 11 11) :calendar-marked))
+            (true (coloured (calendar-day 2026 10 3) :calendar-today))))))))
 
 (define-test (calendar with-the-agenda)
   (with-test-directory (dir)

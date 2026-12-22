@@ -193,10 +193,10 @@ heading of one title costs no more than the second."
   "The table of contents of the Org TEXT, when a headline is tagged :TOC:: five
 values, its entries (each the line written, the target of its link and the
 character its headline begins at), where the tagged headline begins, what goes
-before and after them (a quote block's lines with :QUOTE:), and the tag's
-match. NIL when no headline is tagged. With MARKDOWN, TEXT is a Markdown file
-as TOC-MARKDOWN-VIEW shows it, and the entries are written as Markdown links,
-the quote a fenced block."
+before and after them (a quote block's lines with :QUOTE:), and the style of
+their links the tag names. NIL when no headline is tagged. With MARKDOWN, TEXT
+is a Markdown file as TOC-MARKDOWN-VIEW shows it, and the entries are written
+as Markdown links, the quote a fenced block."
   (multiple-value-bind (lines keywords) (toc-headline-lines text)
     (let* ((tagged (find-if (lambda (line) (toc-tag-of (toc-line-text line))) lines)))
       (when tagged
@@ -250,28 +250,22 @@ the quote a fenced block."
 
 (defun toc-markdown-view (text)
   "The Markdown TEXT as it is read for its table of contents, each
-character where it was: its fenced code blocks (from a line beginning ``` or
-~~~, up to three spaces in, to the next one of the same kind, or the end) made
-spaces, its headings' leading #s made stars, the #s closing a line made
+character where it was: its fenced code blocks (MARKDOWN-FENCE-AFTER, one
+never ended going on to the end) made spaces, its headings' leading #s made stars, the #s closing a line made
 spaces, and <!-- and --> around a heading's tags (:TOC:, :draft:) spaces."
-  (let ((view (copy-seq text)) (n (length text)) (start 0) (fence nil) (marker nil))
+  (let ((view (copy-seq text)) (n (length text)) (start 0) (block-start nil) (fence nil))
     (flet ((blank (from to)
              (loop for i from from below to
                    unless (char= (char view i) #\Newline) do (setf (char view i) #\Space))))
       ;; fenced code first, so that a # in it is no heading
       (loop while (< start n)
             do (let ((end (or (position #\Newline text :start start) n)))
-                 (let* ((lead (or (position #\Space text :start start :end (min end (+ start 3)) :test #'char/=)
-                                  end))
-                        (kind (and (<= (+ lead 3) end)
-                                   (find-if (lambda (mark) (string= mark text :start2 lead :end2 (+ lead 3)))
-                                            '("```" "~~~")))))
-                   (when (and kind (or (null fence) (string= kind marker)))
-                     (if fence
-                         (progn (blank fence end) (setf fence nil))
-                         (setf fence start marker kind))))
+                 (let ((after (markdown-fence-after text fence :start start :end end)))
+                   (cond ((and after (null fence)) (setf block-start start))
+                         ((and fence (null after)) (blank block-start end)))
+                   (setf fence after))
                  (setf start (1+ end))))
-      (when fence (blank fence n))
+      (when fence (blank block-start n))
       (setf start 0)
       (loop while (< start n)
             do (let ((end (or (position #\Newline view :start start) n)))

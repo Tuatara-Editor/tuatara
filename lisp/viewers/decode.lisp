@@ -304,14 +304,27 @@ field pdfinfo finds is read, debug mode says so."
                      ((string/= line "") (push line fields))))
       (append (nreverse fields) tail))))
 
+(defvar *info-values-read* nil
+  "The fields of the last text an :INFO program printed that INFO-FIELD was
+asked of, (INFO . VALUES), VALUES each (NAME . VALUE), so that the fields asked
+for one after another are read once.")
+
 (defun info-field (info name)
   "The value of the field NAME in INFO, the text an :INFO program printed, or
 NIL: the fields as INFO-FIELDS reads them, so that no words of the PDF stand
-in for what the program found."
-  (dolist (field (info-fields info))
-    (let ((colon (position #\: field)))
-      (when (and colon (string= name (subseq field 0 colon)))
-        (return (string-trim " " (subseq field (1+ colon))))))))
+in for what the program found. They are read once for the fields asked for
+of the same INFO one after another (*INFO-VALUES-READ*)."
+  (let* ((kept *info-values-read*)
+         (values (if (eq (car kept) info)
+                     (cdr kept)
+                     (let ((values (loop for field in (info-fields info)
+                                         for colon = (position #\: field)
+                                         when colon
+                                           collect (cons (subseq field 0 colon)
+                                                         (string-trim " " (subseq field (1+ colon)))))))
+                       (setf *info-values-read* (cons info values))
+                       values))))
+    (cdr (assoc name values :test #'string=))))
 
 (defun pdf-pages-text (text)
   "TEXT, pages as the text program prints them, a form feed after each, with a
@@ -416,8 +429,9 @@ drawn."
               (when (uiop:string-prefix-p "yes" (info-field info "Encrypted")) (note ", encrypted" :warning)))))
         ;; the text
         (let ((program (and text-wanted (first (getf decoder :text)))))
-          (destructuring-bind (&optional output outcome said)
+          (destructuring-bind (&optional output outcome said &rest ignore)
               (and program (run (getf decoder :text) (list :pages (list (princ-to-string *pdf-text-pages*))) limit))
+            (declare (ignore ignore))
             (case outcome
               ((nil))
               (:cancelled (stopped))

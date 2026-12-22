@@ -140,7 +140,7 @@ are malformed."
 between START and END, as OpenSSH's server writes it in a listing (as ls -l
 does: its mode, then that count); NIL when it does not say one."
   (let* ((space (position 32 octets :start start :end end))
-         (from (and space (position 32 octets :start space :end end :test-not #'eql)))
+         (from (and space (position-if-not (lambda (octet) (eql octet 32)) octets :start space :end end)))
          (to (and from (position 32 octets :start from :end end))))
     (when (and to (< from to (+ from 10)) (loop for i from from below to always (<= 48 (aref octets i) 57)))
       (let ((count 0))
@@ -523,22 +523,38 @@ answer (SFTP-ANSWER), for OPERATION on PATH: its kind and what it says."
 
 (defun sftp-ask-each (link requests path operation)
   "Send LINK's server REQUESTS, each (KIND FIELDS), +SFTP-PIECES-AHEAD+ at a
-time before waiting for their answers, for OPERATION on PATH. The answers, in
-the order asked, each (KIND . WHAT) as SFTP-ANSWER gives them, or for a request
-the server refused, the SFTP-REFUSAL itself, not signalled. Stopped between
-lots when the job doing it is asked to stop."
-  (let ((results '()))
+time before waiting for their answers, for OPERATION on PATH. KIND is one of
+those whose answers stand apart from the packet they came in: :STAT, :LSTAT
+and :FSTAT, answered by :ATTRS, or :READLINK and :REALPATH, answered by
+:NAME; an answer of another kind breaks the protocol. The answers, in the
+order asked, each (KIND . WHAT) as SFTP-ANSWER gives them, or for a request
+the server refused, the SFTP-REFUSAL itself, not signalled. A request of
+another kind is refused, with nothing sent. Stopped between lots when the job
+doing it is asked to stop."
+  (let ((results '())
+        ;; each request with the kind of its answer, every kind known before anything is sent
+        (requests (loop for (kind fields) in requests
+                        collect (list kind fields
+                                      (case kind
+                                        ((:stat :lstat :fstat) :attrs)
+                                        ((:readlink :realpath) :name)
+                                        (t (refuse "~(~a~) is not a request SFTP-ASK-EACH can send" kind)))))))
     (loop while requests
-          do (let ((ids (loop repeat +sftp-pieces-ahead+
-                              while requests
-                              collect (destructuring-bind (kind fields) (pop requests)
-                                        (sftp-put-packet link kind fields))))
-                   (answers (make-hash-table)))
+          do (let* ((wanted (make-hash-table))
+                    (ids (loop repeat +sftp-pieces-ahead+
+                               while requests
+                               collect (destructuring-bind (kind fields answer) (pop requests)
+                                         (let ((id (sftp-put-packet link kind fields)))
+                                           (setf (gethash id wanted) answer)
+                                           id))))
+                    (answers (make-hash-table)))
                (sftp-flush link path operation)
                (loop while (/= (hash-table-count answers) (length ids))
                      do (multiple-value-bind (kind said id)
                             (sftp-answer link (remove-if (lambda (id) (nth-value 1 (gethash id answers))) ids)
                                          path operation :refusals t)
+                          (unless (or (eq kind :refused) (eq kind (gethash id wanted)))
+                            (tuatara.frontend:malformed "~(~a~) where ~(~a~) was asked for" kind (gethash id wanted)))
                           (setf (gethash id answers) (if (eq kind :refused) said (cons kind said)))))
                (dolist (id ids) (push (gethash id answers) results))
                (tuatara.runtime:job-check-stop)))
@@ -1006,7 +1022,7 @@ still to come (REMOTE-CHECK-ROOM)."
       (sftp-fail link "read" path "it changed on the server as it was being read"))
     (setf (arrival-end arrival) size)
     (when room
-      (remote-check-room room (loop for (from . to) in (arrival-holes arrival) sum (- to from))))
+      (remote-check-room room (tuatara.text:ranges-octets (arrival-holes arrival))))
     arrival))
 
 (defun remote-download (host path fd &key arrival on-piece most room)
@@ -1051,21 +1067,27 @@ attributes then, as SFTP-TAKE-ATTRIBUTES gives them."
                               (arrival-complete-p arrival)))))
               ;; a file read in order keeps as many asked as it may; one read for a window goes
               ;; a lot at a time, so that what is wanted next is chosen afresh, and others can get in
-              (loop until (or (finished) (and (stopping) (zerop (hash-table-count asked))))
-                    do (when (and (or (zerop (hash-table-count asked))
-                                      (and (arrival-in-order arrival) (zerop (sftp-link-wanting link))))
-                                  (not (stopping)))
+              ;; whether to stop looked at once a turn: nothing asked once it turns true, nothing is waited for
+              (loop for stop = (stopping)
+                    until (finished)
+                    do (when (and (not stop)
+                                  (or (zerop (hash-table-count asked))
+                                      (and (arrival-in-order arrival) (zerop (sftp-link-wanting link)))))
                          (top-up))
-                    (sftp-take-piece link handle asked path
-                                     (lambda (offset octets start end)
-                                       (tuatara.io:write-octets fd octets :start start :end end :path path :at offset)
-                                       (arrival-add arrival offset (+ offset (- end start))))
-                                     ;; the file is shorter now than it was as opened
-                                     (lambda (offset) (setf (arrival-end arrival) (min (arrival-end arrival) offset)))
-                                     :rest (not (stopping)))
-                    (when (zerop (hash-table-count asked))
-                      (when on-piece (funcall on-piece))
-                      (sftp-let-others-in link)))
+                       (when (zerop (hash-table-count asked))
+                         (return))
+                       (sftp-take-piece link handle asked path
+                                        (lambda (offset octets start end)
+                                          (tuatara.io:write-octets fd octets :start start :end end :path path
+                                                                             :at offset)
+                                          (arrival-add arrival offset (+ offset (- end start))))
+                                        ;; the file is shorter now than it was as opened
+                                        (lambda (offset)
+                                          (setf (arrival-end arrival) (min (arrival-end arrival) offset)))
+                                        :rest (not stop))
+                       (when (zerop (hash-table-count asked))
+                         (when on-piece (funcall on-piece))
+                         (sftp-let-others-in link)))
               (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
               (tuatara.runtime:job-check-stop)
               (when (< (arrival-end arrival) (arrival-size arrival))
@@ -1215,12 +1237,15 @@ the work is being stopped, the new file is taken away once connected again
          (handle nil) (made nil))
     (unwind-protect
          (block replacing
-           ;; written, made, and only when nothing has the name yet
-           (setf handle (handler-case
+           ;; written, made, and only when nothing has the name yet; taken for made from the moment it is asked
+           ;; for, as the server may make it though its answer is lost, until the server refuses it
+           (setf made t
+                 handle (handler-case
                             (sftp-handle link :open
                                          (list temporary #x2A (list :attributes (list :permissions permissions)))
                                          temporary "write")
                           (sftp-refusal (condition)
+                            (setf made nil)
                             (let ((reason (tuatara.io:file-system-error-reason condition)))
                               (cond (vet (error condition))
                                     ;; no leave to write in the directory, or no room in a name for the new
@@ -1232,8 +1257,7 @@ the work is being stopped, the new file is taken away once connected again
                                      (return-from replacing
                                        (format nil "a new file could not be made beside it (~a)" reason)))
                                     (t (sftp-refuse link "write" path
-                                                    "a new file could not be made beside it (~a)" reason))))))
-                 made t)
+                                                    "a new file could not be made beside it (~a)" reason)))))))
            (let ((why (and like (sftp-owner-refusal link handle temporary like))))
              (when why (return-from replacing why)))
            (sftp-send-octets link handle fd size path)
@@ -1319,19 +1343,26 @@ new text, and that is said."
 LINK's server, made with PERMISSIONS (else the server's own), only when
 nothing has that name yet. A write that fails or is stopped takes the new
 file away when the connection lets it, else leaves it partly written and puts
-true in the car of PARTLY, a cons."
-  (let ((made nil) (done nil))
+true in the car of PARTLY, a cons; one whose answer to making it was lost
+does the latter, as the server may have made it."
+  (let ((made nil) (opened nil) (done nil))
     (unwind-protect
          (progn
-           (sftp-with-handle
-            link :open (list path #x2A (list :attributes (list :permissions permissions))) path "write"
-            (lambda (handle)
-              (setf made t)
-              (sftp-send-octets link handle fd size path)
-              (sftp-to-disk link handle path)))
+           ;; made from the moment it is asked for, until the server refuses it
+           (setf made t)
+           (handler-bind ((sftp-refusal (lambda (condition)
+                                          (declare (ignore condition))
+                                          (unless opened (setf made nil)))))
+             (sftp-with-handle
+              link :open (list path #x2A (list :attributes (list :permissions permissions))) path "write"
+              (lambda (handle)
+                (setf opened t)
+                (sftp-send-octets link handle fd size path)
+                (sftp-to-disk link handle path))))
            (setf done t))
+      ;; taken away only once the server gave it open: what has the name may be another's file otherwise
       (when (and made (not done))
-        (unless (and (sftp-link-fd link) (zerop (sftp-link-waiting link))
+        (unless (and opened (sftp-link-fd link) (zerop (sftp-link-waiting link))
                      (ignoring-errors-reported ("taking away ~a" path)
                        (sftp-done link :remove (list path) path "remove")
                        t))

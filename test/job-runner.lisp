@@ -202,6 +202,30 @@ questions asked, the first first; what would be shown below them is kept in
                (is equal '("Stop it, then kill the buffer?") prompts))))
       (tuatara.buffer:kill-buffer b))))
 
+;; Regression: work whose end matters, done later for a package, was stopped at an exit without a question.
+(define-test (job-runner work-later-asked-at-exit)
+  ;; work done later is stopped at an exit without asking unless it is said to be asked about
+  (let* ((go-on (list nil))
+         (quiet (tuatara.defaults::work-later nil "only showing" (lambda () (loop until (car go-on) do (sleep 0.01)))
+                                              (lambda (result) (declare (ignore result)))))
+         (asked (tuatara.defaults::work-later nil "changing the pairs"
+                                              (lambda () (loop until (car go-on) do (sleep 0.01)))
+                                              (lambda (result) (declare (ignore result)))
+                                              :at-exit :stop)))
+    (unwind-protect
+         (let ((tuatara.runtime:*jobs* (list quiet asked))
+               (tuatara.defaults::*job-queue* '()))
+           (with-questions (prompts)
+             (false (tuatara.defaults::jobs-quit-query))
+             (is equal '("Stop it, then exit?") prompts)
+             (true (search "no buffer: changing the pairs" (first *question-details*)) "~s" *question-details*)
+             (false (search "only showing" (first *question-details*)))))
+      (setf (car go-on) t)
+      (dolist (job (list quiet asked))
+        (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+        (tuatara.runtime:forget-job job)))
+    (fail (tuatara.defaults::work-later nil "waiting" (constantly nil) #'identity :at-exit :wait))))
+
 (define-test (job-runner exports-asked)
   ;; an export makes a file and takes long to do again: killing its buffer, or leaving,
   ;; asks first, and no keeps the buffer and the export going

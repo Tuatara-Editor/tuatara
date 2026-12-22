@@ -339,8 +339,8 @@ FG and BG may be colours of 24 bits, which only ncurses's extended pairs take."
   "The colour number of R, G and B (0-255) for a terminal started with 24-bit
 colour (xterm-direct256): the 24-bit value, except that a value below 256,
 which that terminal takes for its own palette, is given the least green
-(#0000ff becomes #0001ff, black #000100): no colour the eye tells from the
-one asked for."
+(#0000ff becomes #0001ff, black #000100). The eye tells no difference from the
+colour asked for."
   (let ((value (+ (ash r 16) (ash g 8) b)))
     (if (< value 256) (logior value #x100) value)))
 
@@ -505,7 +505,7 @@ underline has no colour of its own: the cell is then only underlined."
 
 (defparameter *shifted-key-codes*
   '((393 . :left) (402 . :right) (337 . :up) (336 . :down) (391 . :home) (386 . :end)
-    (383 . :delete) (396 . :insert) (398 . :page-up) (400 . :page-down))
+    (383 . :delete) (392 . :insert) (398 . :page-up) (396 . :page-down))
   "ncurses key codes of special keys with Shift, and the keys they stand for.")
 
 (defparameter *key-name-bases*
@@ -651,11 +651,10 @@ writes there would land in the middle of the screen. The log holds the
 current session's (and that of another session still writing it); the
 sessions before are kept beside it (TUATARA.IO:SESSION-LOG)."
   (unless *saved-stderr*
-    (let ((fd (tuatara.io:session-log "the terminal")))
-      (when fd
-        (setf *saved-stderr* (tuatara.runtime:duplicate-fd 2 :lowest 10))
-        (sb-posix:dup2 fd 2)
-        (tuatara.runtime:close-fd-quietly fd "the session log")))))
+    (let ((saved (tuatara.runtime:duplicate-fd 2 :lowest 10)))
+      (if (tuatara.io:stderr-to-session-log "the terminal")
+          (setf *saved-stderr* saved)
+          (tuatara.runtime:close-fd-quietly saved "the terminal's standard error")))))
 
 (defun restore-stderr ()
   "Give standard error back to the terminal (DIVERT-STDERR)."
@@ -1341,10 +1340,10 @@ The keys are the first button's press (a second or third on the cell soon
 after, a double or triple), its moves while held, its letting go, the middle
 button's press, and the wheel. They are at the cell of the editor's screen
 \(the padding taken off), with Control, Meta and Shift as held. NIL for the
-other buttons."
+other buttons, among them a mouse's back and forward buttons."
   (when (csi-numbers parameters (if (and (plusp (length parameters)) (char= (char parameters 0) #\<)) 1 0))
     (let ((button (csi-number 0 0)) (x (csi-number 1 0)) (y (csi-number 2 0)))
-      (when (and (>= button 0) (>= x 0) (>= y 0))
+      (when (and (>= button 0) (>= x 0) (>= y 0) (not (logtest button 128)))
         (let* ((column (- x 1 (fourth (tui-padding f)))) (row (- y 1 (first (tui-padding f))))
                (shift (logtest button 4)) (meta (logtest button 8)) (ctrl (logtest button 16))
                (moved (logtest button 32)) (wheel (logtest button 64)) (which (logand button 3))
@@ -1531,7 +1530,7 @@ every mode, as a sequence may come in two parts (over a network), and a paste
 is never read as keys; a key read then that cannot go on a sequence (another
 ESC, a key code) makes the two M-[ and that key. A late answer to a picture's
 command (ESC _ G ... ESC \\) is read to its end and is no key. NIL for a
-sequence of no use here \(KEY-EVENT)."
+sequence of no use here (KEY-EVENT)."
   (%nodelay window t)
   (multiple-value-bind (status value status-after value-after)
       (multiple-value-bind (status value) (if *kitty-keyboard-on*

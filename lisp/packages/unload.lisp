@@ -85,7 +85,7 @@ VERB (\"unload\") saying what is done to it, or that there is none said."
     (when busy
       (message "~{~a~^, ~} ~:[is~;are~] being fetched or loaded: try again once ~:*~:[it has~;they have~]"
                busy (rest busy)))
-    (set-difference names busy :test #'string=)))
+    (remove-if (lambda (name) (member name busy :test #'string=)) names)))
 
 (defun source-packages ()
   "The names of the packages the init file loads from a source, the first named first."
@@ -105,9 +105,10 @@ manager (\\[package-manager]) it unloads the packages marked (>), or the one on
 the line."
   (act-on-packages "unload" (remove-if-not #'package-loaded-p (source-packages))
                    (lambda (names)
-                     (let ((loaded (remove-if-not #'package-loaded-p (packages-not-busy names))))
+                     (let* ((free (packages-not-busy names)) (loaded (remove-if-not #'package-loaded-p free)))
                        (if (null loaded)
-                           (message "~:[None of them is~;~:*~a is not~] loaded" (and (null (rest names)) (first names)))
+                           ;; those busy are said to be already
+                           (when free (message "~{~a~^, ~} ~:[is~;are~] not loaded" free (rest free)))
                            (let ((kept (remove-if #'unload-package loaded)))
                              (message "~{~a~^, ~} unloaded; \\[package-load] loads ~:[it~;them~] again~@[; ~a~]"
                                       loaded (rest loaded)
@@ -195,7 +196,7 @@ packages marked (>), or the one on the line."
   (act-on-packages "load"
                    (remove-if (lambda (name) (or (package-loaded-p name) (package-busy-p name))) (source-packages))
                    (lambda (names)
-                     (let ((names (remove-if #'package-loaded-p (packages-not-busy names))))
-                       (if names
-                           (load-packages-again names)
-                           (message "Already loaded"))))))
+                     (let* ((free (packages-not-busy names)) (names (remove-if #'package-loaded-p free)))
+                       (cond (names (load-packages-again names))
+                             ;; those busy are said to be already
+                             (free (message "~{~a~^, ~} ~:[is~;are~] loaded already" free (rest free))))))))

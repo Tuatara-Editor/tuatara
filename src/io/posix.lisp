@@ -120,7 +120,7 @@ a slash."
 
 (defun own-directory (name)
   "The directory the environment variable NAME names for the editor itself
-(OWN-VARIABLE), as a pathname ending in /; NIL when it is not set, is empty or
+\(OWN-VARIABLE), as a pathname ending in /; NIL when it is not set, is empty or
 does not start at the root."
   (let ((value (own-variable name)))
     (and value (plusp (length value))
@@ -129,7 +129,7 @@ does not start at the root."
 
 (defvar *home-names* nil
   "The home directory's names, as HOME gives it and as the file system has it
-(where HOME leads there through a link, as /home to /var/home), each ending in
+\(where HOME leads there through a link, as /home to /var/home), each ending in
 /, kept with the HOME they were found for: (HOME . NAMES).")
 
 (defun home-directory-names ()
@@ -431,6 +431,12 @@ pipe named so is not woken.")
 (defconstant +at-symlink-nofollow+ #x100
   "The AT_SYMLINK_NOFOLLOW flag of statx, utimensat and fchmodat: a symbolic
 link is examined or changed itself, never what it leads to.")
+(defconstant +at-symlink-follow+ #x400
+  "linkat's AT_SYMLINK_FOLLOW: a link is made to what a symbolic link leads
+to, not to the symbolic link.")
+(defconstant +at-empty-path+ #x1000
+  "The AT_EMPTY_PATH flag of statx: with an empty name, the file open as the
+descriptor given is examined itself.")
 (defconstant +at-no-automount+ #x800
   "statx's AT_NO_AUTOMOUNT: a directory where a file system would be mounted
 on reaching it (an automount point, as under /net) is examined as it stands,
@@ -459,7 +465,7 @@ nothing is mounted by examining a file, unless MOUNT is true."
   "The 256 octets statx fills for NAME (a string, or octets) relative to the
 directory open as DIRFD, a string's first END characters alone when END is
 given. FLAGS is +AT-SYMLINK-NOFOLLOW+ for not following a symbolic link,
-#x1000 for DIRFD itself and an empty NAME. MASK is the fields asked for:
++AT-EMPTY-PATH+ for DIRFD itself and an empty NAME. MASK is the fields asked for:
 those of a STAMP as standard, #xfff for the birth time too. An automount point
 is examined as it stands, never mounted, unless MOUNT is true. Returns NIL and
 the errno when it cannot be examined. A string's name is written where no
@@ -501,14 +507,14 @@ Asking changes none of them."
 (defun fd-birth-time (fd)
   "When the file open as file descriptor (FD) was made, in nanoseconds since
 1970; NIL where the file system keeps no birth time, or it cannot be examined."
-  (let ((buffer (statx-fields fd "" #x1000 :mask #x800))) ; AT_EMPTY_PATH, STATX_BTIME
+  (let ((buffer (statx-fields fd "" +at-empty-path+ :mask #x800))) ; STATX_BTIME
     (and buffer (statx-birth-time buffer))))
 
 (defun statx-octets (dirfd octets flags)
   "The STAMP statx reports for the entry whose name is OCTETS in the directory
 open as DIRFD, with FLAGS (+AT-SYMLINK-NOFOLLOW+ not following a symbolic link), and as more
 values the octets it takes on the disk and the device numbers it stands for,
-(MAJOR . MINOR), which mean something for a device only; NIL when it cannot be
+\(MAJOR . MINOR), which mean something for a device only; NIL when it cannot be
 examined."
   (let ((buffer (statx-fields dirfd octets flags)))
     (when buffer
@@ -623,21 +629,21 @@ file or it cannot be examined."
   "True when the file descriptor (FD) is open on the file at PATH, however
 the names that lead to each run (links followed, as from a home directory
 reached through one); NIL when either cannot be examined."
-  (let ((open (statx-stamp fd "" #x1000))   ; AT_EMPTY_PATH
+  (let ((open (statx-stamp fd "" +at-empty-path+))
         (named (path-stamp path :failure nil)))
     (and open named (same-stamped-file-p open named))))
 
 (defun fd-size (fd &optional default)
   "The size in octets of the file open as file descriptor (FD), or DEFAULT
 when it cannot be examined."
-  (let ((stamp (statx-stamp fd "" #x1000))) ; AT_EMPTY_PATH
+  (let ((stamp (statx-stamp fd "" +at-empty-path+)))
     (if stamp (stamp-size stamp) default)))
 
 (defun fd-kind (fd)
   "What the file open as file descriptor (FD) is, as STAMP-KIND names it
 \(:REGULAR, :DIRECTORY and the rest), and its STAMP as a second value; NIL
 when it cannot be examined."
-  (let ((stamp (statx-stamp fd "" #x1000))) ; AT_EMPTY_PATH
+  (let ((stamp (statx-stamp fd "" +at-empty-path+)))
     (and stamp (values (stamp-kind stamp) stamp))))
 
 ;;; statfs and statvfs: which file system, and how much room
@@ -816,6 +822,15 @@ waiting writer go on."
   (%fcntl fd +f-setlease+ 2)
   nil)
 
+(defun fd-statvfs-fields (fd &rest offsets)
+  "The fields of what statvfs says of the file system holding the file open as
+file descriptor (FD), each of 8 octets at one of OFFSETS into its structure, as
+a list; NIL when the system does not say."
+  (let ((buffer (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (with-octets-sap (sap buffer)
+      (when (zerop (%fstatvfs fd sap))
+        (mapcar (lambda (offset) (octets-integer buffer offset 8)) offsets)))))
+
 (defun statvfs-fields (path &rest offsets)
   "The fields of what statvfs says of the file system holding PATH, each of 8
 octets at one of OFFSETS into its structure, as a list; NIL when the system
@@ -906,7 +921,6 @@ ended."
   (with-octets-sap (sap octets)
     (write-sap fd (sb-sys:sap+ sap start) (- end start) :path path :at at)))
 
-;; a piece written in error taken back: the file cut there and writing going on from there
 (defun truncate-fd (fd length &key (path "a file"))
   "Cut the file open as file descriptor (FD) to its first LENGTH octets
 \(ftruncate(2)) and move the descriptor's offset there, so that the next
@@ -1574,16 +1588,16 @@ unseen; and for -1 the reason, errno (EAGAIN for none now)."
 
 (defconstant +watch-events+ (logior #x2 #x4 #x8 #x40 #x80 #x100 #x200 #x400 #x800 #x1000000)
   "The inotify events a watched directory reports: a file in it written
-(IN_MODIFY), its times or permissions changed (IN_ATTRIB), closed after writing
-(IN_CLOSE_WRITE), renamed away or in (IN_MOVED_FROM, IN_MOVED_TO), made
-(IN_CREATE) or deleted (IN_DELETE); the directory itself deleted or renamed
-(IN_DELETE_SELF, IN_MOVE_SELF); watched only if it is a directory (IN_ONLYDIR).")
+\(IN_MODIFY), its times or permissions changed (IN_ATTRIB), closed after writing
+\(IN_CLOSE_WRITE), renamed away or in (IN_MOVED_FROM, IN_MOVED_TO), made
+\(IN_CREATE) or deleted (IN_DELETE); the directory itself deleted or renamed
+\(IN_DELETE_SELF, IN_MOVE_SELF); watched only if it is a directory (IN_ONLYDIR).")
 
 (defconstant +in-modify+ #x2 "The inotify event of a file written to, IN_MODIFY.")
 
 (defconstant +in-directory-gone+ (logior #x400 #x800 #x8000)
   "The inotify events saying a watch ended: its directory deleted or renamed
-(IN_DELETE_SELF, IN_MOVE_SELF), or the watch removed (IN_IGNORED).")
+\(IN_DELETE_SELF, IN_MOVE_SELF), or the watch removed (IN_IGNORED).")
 
 (defconstant +in-queue-overflow+ #x4000 "The inotify event saying events were lost, IN_Q_OVERFLOW.")
 
@@ -1593,11 +1607,12 @@ starts; NIL where the system gives none (too many in use)."
   (let ((fd (%inotify-init1 (logior #o4000 #o2000000)))) ; IN_NONBLOCK, IN_CLOEXEC
     (and (>= fd 0) fd)))
 
-(defun inotify-watch (fd directory)
-  "Have the inotify file descriptor (FD) report +WATCH-EVENTS+ in DIRECTORY (a
-native name). Returns the watch descriptor, or NIL when none can be had (no
-permission, the system's limit on watches reached)."
-  (let ((wd (%inotify-add-watch fd directory +watch-events+)))
+(defun inotify-watch (fd directory &optional (events +watch-events+))
+  "Have the inotify file descriptor (FD) report EVENTS, as standard
++WATCH-EVENTS+, in DIRECTORY (a native name). Returns the watch descriptor, or
+NIL when none can be had (no permission, the system's limit on watches
+reached)."
+  (let ((wd (%inotify-add-watch fd directory events)))
     (and (>= wd 0) wd)))
 
 (defun inotify-unwatch (fd wd)
@@ -1608,7 +1623,7 @@ already."
 
 (defun inotify-events (fd octets)
   "The events waiting on the inotify file descriptor (FD), read through OCTETS
-(64 KB holds hundreds), in order: lists of the watch descriptor (-1 for the
+\(64 KB holds hundreds), in order: lists of the watch descriptor (-1 for the
 queue's overflow), the event mask and the name of the file in the directory
 as octets (NIL for the directory itself). NIL when none wait."
   (let ((events '()))
@@ -1634,7 +1649,7 @@ as octets (NIL for the directory itself). NIL when none wait."
 
 (defun fd-xattr-names (fd)
   "The names of the extended attributes of the file open as file descriptor
-(FD), or NIL."
+\(FD), or NIL."
   (let ((size (%flistxattr fd (sb-sys:int-sap 0) 0)))
     (when (plusp size)
       (let ((buffer (make-array size :element-type '(unsigned-byte 8))))
@@ -1774,10 +1789,10 @@ True when it went; NIL, with the errno, when not."
 
 (defun open-unnamed-at (dirfd mode &key never-named)
   "A descriptor, open for reading and writing, for a new file with no name in
-the directory open as DIRFD, with permissions MODE (less the umask), gone when it
-is closed; NIL, and the errno, where the file system has no unnamed files or the
-directory may not be written. With NEVER-NAMED (O_EXCL) it can never be given
-a name, by anyone."
+the directory open as DIRFD, with permissions MODE (less the umask), gone when
+it is closed; NIL, and the errno, where the file system has no unnamed files or
+the directory may not be written. With NEVER-NAMED (O_EXCL) it can never be
+given a name, by anyone."
   (openat-octets dirfd (tuatara.text:string-octets ".")
                  (logior +o-tmpfile+ sb-posix:o-rdwr +o-cloexec+ (if never-named sb-posix:o-excl 0)) mode))
 
@@ -1811,12 +1826,12 @@ again and an unnamed file named: looked at the first time it is asked."
   *proc-fd-available*)
 
 (defun open-unnamed-file (directory mode)
-  "A descriptor, open for reading and writing, for a new file with no name yet in DIRECTORY
-with permissions MODE (less the umask), which NAME-UNNAMED-FILE can name once
-it is complete; NIL where the file system or the system cannot, for the caller
-to use a named file. A crash before it is named leaves nothing behind.
-Refused (WRITING-REFUSED) where nothing may be written, told by the directory
-opened."
+  "A descriptor, open for reading and writing, for a new file with no name yet
+in DIRECTORY with permissions MODE (less the umask), which NAME-UNNAMED-FILE
+can name once it is complete; NIL where the file system or the system cannot,
+for the caller to use a named file. A crash before it is named leaves nothing
+behind. Refused (WRITING-REFUSED) where nothing may be written, told by the
+directory opened."
   (when (proc-fd-available-p)
     (call-with-directory directory
                       (lambda (dirfd) (open-unnamed-at dirfd mode))
@@ -1826,7 +1841,7 @@ opened."
   "Give the file open as file descriptor (FD), one with no name (OPEN-UNNAMED-AT),
 the name NAME (a string) in the directory open as DIRFD, the directory it was
 made in. True when done; NIL when the system will not, or NAME is taken."
-  (zerop (%linkat-named +at-fdcwd+ (format nil "/proc/self/fd/~d" fd) dirfd name #x400)))  ; AT_SYMLINK_FOLLOW
+  (zerop (%linkat-named +at-fdcwd+ (format nil "/proc/self/fd/~d" fd) dirfd name +at-symlink-follow+)))
 
 (defun name-unnamed-file (fd directory tag)
   "Give file descriptor (FD), from OPEN-UNNAMED-FILE, a hidden name with TAG
@@ -1846,7 +1861,7 @@ does in one place for every thread.")
 
 (defvar *owner-names* (make-hash-table :test 'equal)
   "The names of accounts and groups looked up so far, by (:USER . user id
-(UID)) and \(:GROUP . group id (GID)); NIL for a number with no name.")
+\(UID)) and (:GROUP . group id (GID)); NIL for a number with no name.")
 
 (defun system-owner-name (kind number)
   "The name the system gives the account (KIND :USER) or group (KIND :GROUP)
@@ -1966,15 +1981,22 @@ and nothing it leads to; NIL when PATH is no link or it cannot be read."
   (let ((octets (link-octets +at-fdcwd+ (tuatara.text:string-octets (native path)))))
     (and octets (tuatara.text:octets-string octets))))
 
-(defun fd-real-path (fd)
-  "Where the file or directory open as file descriptor (FD) really is, as a
-native name with every link followed (as the system names it in
-/proc/self/fd); NIL when it does not say, or the file has no name any more."
-  (let ((octets (link-octets +at-fdcwd+ (tuatara.text:string-octets (format nil "/proc/self/fd/~d" fd)))))
+(defun proc-link-path (link)
+  "Where LINK, a link the system keeps under /proc for an open file or a
+program's directory (/proc/self/fd/3, /proc/1234/cwd), leads: a native name,
+its octets taken as they are, whatever their encoding; NIL when it does not
+say, or the file or directory has no name any more."
+  (let ((octets (link-octets +at-fdcwd+ (tuatara.text:string-octets link))))
     (when (and octets (plusp (length octets)) (= (aref octets 0) 47))
       (let ((name (tuatara.text:octets-string octets)))
         (unless (uiop:string-suffix-p name " (deleted)")
           name)))))
+
+(defun fd-real-path (fd)
+  "Where the file or directory open as file descriptor (FD) really is, as a
+native name with every link followed (as the system names it in
+/proc/self/fd); NIL when it does not say, or the file has no name any more."
+  (proc-link-path (format nil "/proc/self/fd/~d" fd)))
 
 (defun writable-p (path)
   "True when this process may write PATH: the file's contents, or for a
@@ -1988,7 +2010,7 @@ nothing in (WRITING-REFUSAL)."
   "Start writing the octets of the file open as file descriptor (FD) from
 OFFSET, LENGTH of them, out to the device; with WAIT, also wait until they
 are there. True when the system did so; NIL on a file system that cannot
-(the caller's flush at the end then does it all)."
+\(the caller's flush at the end then does it all)."
   (and (plusp length)
        (zerop (%sync-file-range fd offset length (if wait 7 2)))))  ; WAIT_BEFORE | WRITE | WAIT_AFTER, or WRITE
 

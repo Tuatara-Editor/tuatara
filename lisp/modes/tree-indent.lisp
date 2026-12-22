@@ -64,7 +64,8 @@ reaches. It reaches when its text ends on the line before TARGET that was just
 typed after (*TYPED-LINE*), or when that line, else line TARGET, is indented
 deeper than the node's first line; a node marked @extend.prevent-once passed on
 the way up stops the next one reaching (a block does not go on after its
-return)."
+return). Refused (TUATARA.SYNTAX:CODE-NESTED-TOO-DEEP) when the nodes around
+the one ending before POSITION are too many to reach the innermost of CHAIN."
   (let* ((inner (first chain))
          (tree (tuatara.syntax:syntax-tree syntax))
          (before (and inner
@@ -80,25 +81,26 @@ return)."
     (flet ((key (node) (list (tuatara.syntax:tree-node-start node) (tuatara.syntax:tree-node-end node)
                              (tuatara.syntax:tree-node-symbol node))))
       (when (and last (< (car before) last))
-        (let* ((up (tuatara.syntax:node-ancestry syntax (1- last) last))
-               (stop (member (key inner) up :key #'key :test #'equal))
-               (line (if *typed-line* (1- target) target))
-               (ends (tuatara.text:byte->line rope (1- last)))
-               (indent nil)
-               (prevented nil))
-          (loop for rest on up
-                for node = (first rest)
-                until (eq rest stop)
-                do (let ((what (cddr (gethash (key node) captures))))
-                     (when (assoc :extend-prevent-once what) (setf prevented t))
-                     (when (assoc :extend what)
-                       (if prevented
-                           (setf prevented nil)
-                           (when (or (= ends line)
-                                     (> (or indent (setf indent (line-indent-column rope line)))
-                                        (line-indent-column rope (tuatara.text:byte->line
-                                                                  rope (tuatara.syntax:tree-node-start node)))))
-                             (return (ldiff rest stop))))))))))))
+        (multiple-value-bind (up cut) (tuatara.syntax:node-ancestry syntax (1- last) last)
+          (let ((stop (or (member (key inner) up :key #'key :test #'equal)
+                          (and cut (tuatara.syntax:code-nested-too-deep))))
+                (line (if *typed-line* (1- target) target))
+                (ends (tuatara.text:byte->line rope (1- last)))
+                (indent nil)
+                (prevented nil))
+            (loop for rest on up
+                  for node = (first rest)
+                  until (eq rest stop)
+                  do (let ((what (cddr (gethash (key node) captures))))
+                       (when (assoc :extend-prevent-once what) (setf prevented t))
+                       (when (assoc :extend what)
+                         (if prevented
+                             (setf prevented nil)
+                             (when (or (= ends line)
+                                       (> (or indent (setf indent (line-indent-column rope line)))
+                                          (line-indent-column rope (tuatara.text:byte->line
+                                                                    rope (tuatara.syntax:tree-node-start node)))))
+                               (return (ldiff rest stop)))))))))))))
 
 (defun tree-indent-leaf-node-p (syntax node)
   "True when NODE of SYNTAX's tree has no parts at all, not even a bracket: a
@@ -108,20 +110,23 @@ comment, a string's text."
                                              (tuatara.syntax:tree-node-end node) (tuatara.syntax:tree-node-symbol node)
                                              :to (1+ start)))))
 
-(defun tree-line-column (syntax rope position target captures unit moved)
+(defun tree-line-column (syntax rope position target captures unit moved extending)
   "The column the line whose text begins at octet POSITION of ROPE, line
 TARGET, goes to by the indentation rules' CAPTURES in SYNTAX's tree, one level
 being UNIT columns. It is NIL to leave the line as it is: inside a node whose
 lines keep their blanks, or inside a comment or string begun on a line before,
 whose blanks are its text. MOVED is the table of lines indented before it in
-the same pass."
+the same pass; EXTENDING is true when the rules mark any node @extend.
+Refused when the nodes around the line are more than are read at once.
+Complexity: O(the nodes around the line), a bounded number."
   (let* ((levels 0) (always 0) (outdents 0) (outdents-always 0)
          (align nil) (counted '())
          (line-start (tuatara.text:rope-line-start rope position))
-         (holder (first (tuatara.syntax:node-ancestry syntax line-start line-start)))
-         (before (and (> line-start 0) (first (tuatara.syntax:node-ancestry syntax (1- line-start) line-start))))
-         (chain (tuatara.syntax:node-ancestry syntax position position))
-         (extended (extended-nodes syntax rope position target chain captures)))
+         (holder (first (tuatara.syntax:node-ancestry syntax line-start line-start :most 1)))
+         (before (and (> line-start 0)
+                      (first (tuatara.syntax:node-ancestry syntax (1- line-start) line-start :most 1))))
+         (chain (tuatara.syntax:node-ancestry syntax position position :whole t))
+         (extended (and extending (extended-nodes syntax rope position target chain captures))))
     ;; a line whose blanks lie inside a comment or a string (a node of no parts
     ;; of its own, begun on a line before) keeps them: they are its text; so
     ;; does a line a string's text runs up to (its closing quotes begin it)
@@ -166,6 +171,8 @@ the same pass."
                      (return-from tree-line-column nil))
                    ;; a node both indenting and outdenting does neither
                    (unless (and (or indents indents-always) (or outdent outdent-always))
+                     ;; the nodes further out begin no later: lines after this one's are not met again
+                     (setf counted (delete first-line counted :test #'<))
                      (dolist (indent indents)
                        (let ((opening (opening (second indent))))
                          (when (and (inside opening) (not (member opening counted)))
@@ -189,7 +196,9 @@ tree is SYNTAX's, from the one holding octet START to the one holding END, as
 MODE-INDENT-LINES gives it: the lines whose indentation changes, blank lines
 left alone unless BLANK-LINES; lines inside a node whose lines keep their
 blanks stay as they are. NIL, said in *Messages*, when there is no syntax
-tree."
+tree. Refused, nothing worked out, when a line is nested deeper than is read
+\(TREE-LINE-COLUMN). Complexity: O(lines), each line costing at most a bounded
+number of nodes around it."
   (let ((tree (and syntax (tuatara.syntax:syntax-tree syntax))))
     (if (null tree)
         (progn (message "No syntax tree to indent by") '())
@@ -204,6 +213,8 @@ tree."
                (captures (indent-captures (language-compiled-query language :indent) tree rope from
                                           (min (tuatara.text:rope-octet-length rope)
                                                (+ stop (rope-line-blanks rope stop) 1))))
+               (extending (find "extend" (tuatara.syntax:query-captures (language-compiled-query language :indent))
+                                :test #'string=))
                (moved (make-hash-table))
                (changes '()))
           (loop for line = first then (1+ line-end)
@@ -212,7 +223,7 @@ tree."
                 do (multiple-value-bind (width blank current) (rope-line-blanks rope line)
                      (unless (and blank (not blank-lines))
                        (let ((column (tree-line-column syntax rope (+ line width) number captures
-                                                       (language-indent language) moved)))
+                                                       (language-indent language) moved extending)))
                          (when (and column (/= column current))
                            (setf (gethash line moved) (cons column width))
                            (push (cons line column) changes)))))

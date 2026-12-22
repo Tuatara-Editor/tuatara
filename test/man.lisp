@@ -44,7 +44,7 @@ faces, its references links; reading what man prints; asking for pages.")
   (let* ((followed '())
          (text (substitute #\Escape #\^
                            (format nil "LS(1)  Commands  LS(1)~%^[1mNAME^[0m~%       ls ^[1m-l^[22m  ~
-                                        see ^[1mfoo^[22m(1), bar(3p).~%~%Tool 2026  LS(1)~%")))
+                                        see ^[1mfoo^[22m(1), bar(3p), after(n).~%~%Tool 2026  LS(1)~%")))
          (pieces (tuatara.defaults::man-pieces text (lambda (name section) (push (list name section) followed)))))
     ;; a heading is bold from the first column; other bold is strong
     (true (find '("NAME" . :markup.heading) pieces :test #'equal))
@@ -52,7 +52,7 @@ faces, its references links; reading what man prints; asking for pages.")
     ;; a reference is a button across the bold name and the plain section; the page's own title and footer are none
     (let ((buttons (remove-if-not (lambda (piece) (and (consp piece) (listp (cdr piece)) (eq (second piece) :button)))
                                   pieces)))
-      (is equal '("foo(1)" "bar(3p)") (mapcar #'first buttons))
+      (is equal '("foo(1)" "bar(3p)" "after(n)") (mapcar #'first buttons))
       (funcall (third (first buttons)))
       (funcall (third (second buttons)))
       (is equal '(("bar" "3p") ("foo" "1")) followed))))
@@ -61,8 +61,13 @@ faces, its references links; reading what man prints; asking for pages.")
   (is equal '("--" "ls") (tuatara.defaults::man-request "ls"))
   (is equal '("--" "1" "ls") (tuatara.defaults::man-request " ls(1) "))
   (is equal '("--" "3p" "printf") (tuatara.defaults::man-request "3p printf"))
+  ;; the lettered sections Tcl and others use; a word before a name is no section
+  (is equal '("--" "n" "after") (tuatara.defaults::man-request "after(n)"))
+  (is equal '("--" "n" "after") (tuatara.defaults::man-request "n after"))
+  (true (tuatara.defaults::man-file-p "/usr/share/man/mann/after.n"))
+  (false (tuatara.defaults::man-file-p "/src/scanner.l"))
   ;; what man would take for an option or a file is refused
-  (dolist (asked '("-k" "-l ls" "../ls" "/etc/passwd" "" "a b c" "ls()"))
+  (dolist (asked '("-k" "-l ls" "../ls" "/etc/passwd" "" "a b c" "ls()" "new after"))
     (fail (tuatara.defaults::man-request asked) 'error "~s" asked)))
 
 (define-test (man one-buffer-for-a-page)
@@ -392,3 +397,17 @@ faces, its references links; reading what man prints; asking for pages.")
            (tuatara.defaults::man-step-section 1)
            (is = 2 (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (man private-sequences-set-no-graphics)
+  ;; a sequence of a terminal's own ending in m (xterm's key settings, printed by editors) is no underline, and
+  ;; a colour written with all its parts is read past its colour space, what follows it left
+  (flet ((changes (text)
+           (let ((out '()))
+             (tuatara.text:sgr-changes (lambda (what value) (push (list what value) out)) text 0 (length text))
+             (nreverse out))))
+    (dolist (text '(">4;2" "?4" "<1" "=1;4" ">4;2;1")) (is equal '() (changes text)))
+    (is equal '((:reset nil)) (changes ""))
+    (is equal '((:foreground-rgb #x0A141E)) (changes "38:2:1:10:20:30"))
+    (is equal '((:foreground-rgb #x0A141E)) (changes "38:2:1:10:20:30:0"))
+    (is equal '((:background-rgb #x0A141E) (:bold t)) (changes "48:2:1:10:20:30:0:1;1"))
+    (is equal '((:foreground-rgb #x0A141E)) (changes "38:2:10:20:30"))))

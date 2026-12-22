@@ -180,6 +180,22 @@ told by the directory opened."
              (funcall function))
         (sb-posix:close fd)))))
 
+(defun call-with-file-to-append (path function)
+  "Call FUNCTION with a file descriptor (FD) open for adding to the end of the
+file at PATH (O_APPEND), closed after, and return what it returns: the file
+made readable and written by you alone when it is not there, never through a
+link. Refused (WRITING-REFUSED) where nothing may be written."
+  (call-with-parent (native path)
+                    (lambda (dirfd own)
+                      (multiple-value-bind (fd errno)
+                          (openat-octets dirfd own (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-append
+                                                           +o-nofollow+ +o-cloexec+)
+                                         #o600)
+                        (unless fd (fail "append to" path errno))
+                        (unwind-protect (funcall function fd)
+                          (sb-posix:close fd))))
+                    :writing "append to"))
+
 (defun call-appending-whole (path function)
   "Call FUNCTION with a file descriptor (FD) open for adding to the end of the
 file at PATH, the file made readable and written by you alone when it is not
@@ -189,38 +205,22 @@ disk), the file is cut back to the length it had, so that none of the change
 is left there. Called holding the file's lock (CALL-WITH-STATE-LOCK), so that
 nobody else adds to it meanwhile; a crash part way leaves what was written.
 Refused (WRITING-REFUSED) where nothing may be written."
-  (call-with-parent (native path)
-                    (lambda (dirfd own)
-                      (multiple-value-bind (fd errno)
-                          (openat-octets dirfd own (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-append
-                                                           +o-nofollow+ +o-cloexec+)
-                                         #o600)
-                        (unless fd (fail "append to" path errno))
-                        (unwind-protect
-                             (let ((length (sb-posix:stat-size (sb-posix:fstat fd))) (done nil))
-                               (unwind-protect (multiple-value-prog1 (funcall function fd) (setf done t))
-                                 (unless done
-                                   (tuatara.runtime:ignoring-errors-reported ("cutting ~a back after a failed append"
-                                                                              path)
-                                     (sb-posix:ftruncate fd length)))))
-                          (sb-posix:close fd))))
-                    :writing "append to"))
+  (call-with-file-to-append
+   path
+   (lambda (fd)
+     (let ((length (sb-posix:stat-size (sb-posix:fstat fd))) (done nil))
+       (unwind-protect (multiple-value-prog1 (funcall function fd) (setf done t))
+         (unless done
+           (tuatara.runtime:ignoring-errors-reported ("cutting ~a back after a failed append" path)
+             (sb-posix:ftruncate fd length))))))))
 
 (defun append-to-file (path contents &key end)
   "Write CONTENTS, a string (in UTF-8) or octets (those below END when it is
 given), at the end of the file at PATH in one write, the file made readable
 and written by you alone when it is not there, never through a link: a line
 added this way by several sessions at once is never cut into another's
-\(O_APPEND). Refused (WRITING-REFUSED)
-where nothing may be written, told by the directory opened."
+\(O_APPEND). Refused (WRITING-REFUSED) where nothing may be written, told by
+the directory opened."
   (let ((octets (if (stringp contents) (tuatara.text:string-octets contents) contents)))
-    (call-with-parent (native path)
-                      (lambda (dirfd own)
-                        (multiple-value-bind (fd errno)
-                            (openat-octets dirfd own (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-append
-                                                             +o-nofollow+ +o-cloexec+)
-                                           #o600)
-                          (unless fd (fail "append to" path errno))
-                          (unwind-protect (write-octets fd octets :end (or end (length octets)) :path (native path))
-                            (sb-posix:close fd))))
-                      :writing "append to")))
+    (call-with-file-to-append path (lambda (fd)
+                                     (write-octets fd octets :end (or end (length octets)) :path (native path))))))

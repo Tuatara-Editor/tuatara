@@ -198,7 +198,11 @@ for each parser it holds, and its own.")
   "The status of a reply that would give more matches than were asked for:
 nothing is given.")
 
-(defconstant +helper-protocol+ 4
+(defconstant +status-partial+ 4
+  "The status of a reply giving matches that are not all there are: more
+were under way at once than the helper follows.")
+
+(defconstant +helper-protocol+ 5
   "The number of what the helper's requests and replies hold, as
 syntax/helper.c numbers it (PROTOCOL): it goes up by one with every change to
 one of them, in both. A helper giving another is not used.")
@@ -379,7 +383,7 @@ after."
 
 (defun read-late-reply (call)
   "Read on, in a thread of its own, the reply come late to CALL's request
-(CALL-OPEN, a function then), and give CALL back after. A helper no thread
+\(CALL-OPEN, a function then), and give CALL back after. A helper no thread
 can be made for is ended, as one that did not answer."
   (let* ((read-on (call-open call))
          (carried (with-helper-settings))

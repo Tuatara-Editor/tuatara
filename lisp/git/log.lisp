@@ -163,7 +163,7 @@ INITIAL, the value the option has now, is not offered: it is read as a count."
   "On JOB's thread: HEAD, or the empty tree in a repository at TOP with no commit yet, to compare with."
   (if (not (git-unborn-p job top))
       "HEAD"
-      (git-output-line job top (list "hash-object" "-t" "tree" "/dev/null"))))
+      (git-empty-tree (git-output-line job top (list "rev-parse" "--show-object-format")))))
 
 (defun git-show-diff (top name arguments &key (empty "No changes") head)
   "Show what git diff gives with ARGUMENTS (the diff menu's switches, then --

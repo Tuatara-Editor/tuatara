@@ -18,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <tree_sitter/api.h>
+#include "syntax.h"
 
 /* The octets the tree-sitter library holds: every allocation it makes, and
    each a grammar's code makes (syntax/counted-memory.h), is counted here, so
@@ -25,6 +26,12 @@
    wrong, building without end) can be stopped before it takes the machine's
    memory. */
 static _Atomic int64_t tuatara_held_octets;
+
+/* The octets given back so far by the deletes of trees let go of
+   (tuatara_tree_delete_aside), and whether this thread is making one: what
+   they give back while a parse runs is not room for it. */
+static _Atomic int64_t tuatara_aside_octets;
+static _Thread_local bool tuatara_deleting_aside;
 
 static void tuatara_count(void *pointer, int64_t sign) {
   if (pointer)
@@ -49,15 +56,26 @@ void *tuatara_counted_realloc(void *old, size_t size) {
   int64_t before = old ? (int64_t)malloc_usable_size(old) : 0;
   void *pointer = realloc(old, size);
   if (pointer)
-    atomic_fetch_add_explicit(&tuatara_held_octets, (int64_t)malloc_usable_size(pointer) - before, memory_order_relaxed);
+    atomic_fetch_add_explicit(&tuatara_held_octets, (int64_t)malloc_usable_size(pointer) - before,
+                              memory_order_relaxed);
   else if (size == 0 && old)
     atomic_fetch_sub_explicit(&tuatara_held_octets, before, memory_order_relaxed);
   return pointer;
 }
 
 void tuatara_counted_free(void *pointer) {
+  if (pointer && tuatara_deleting_aside)
+    atomic_fetch_add_explicit(&tuatara_aside_octets, (int64_t)malloc_usable_size(pointer), memory_order_relaxed);
   tuatara_count(pointer, -1);
   free(pointer);
+}
+
+/* Delete TREE, let go of while parses may be running: the octets it gives
+   back are not counted as room in their budgets. */
+void tuatara_tree_delete_aside(TSTree *tree) {
+  tuatara_deleting_aside = true;
+  ts_tree_delete(tree);
+  tuatara_deleting_aside = false;
 }
 
 /* Tree-sitter's own allocations cannot fail: none of the places it asks for
@@ -80,11 +98,12 @@ void tuatara_counted_free(void *pointer) {
    tree (the parse stack, a node's children, the tree's nodes); elsewhere
    (queries, edits of a tree, deleting one, a parser's own structure) they
    are small and bounded, far below the reserve, and an allocation failing
-   there, even with the reserve given back or larger than it, ends the
-   editor, saying why, as tree-sitter's own allocator does: going on would
-   write through no memory, at an offset that may reach the editor's own,
-   and damage it unseen. While the text a parse reads is fetched (from the
-   editor's Lisp, which an escape must not cross), no parse is under way. */
+   there, even with the reserve given back or larger than it, ends this
+   program, saying why, as tree-sitter's own allocator does: going on would
+   write through no memory, at an offset that may reach this program's own,
+   and damage it unseen. While the text a parse reads is fetched (asked of
+   the editor, an exchange an escape must not cut short), no parse is under
+   way. */
 #define TUATARA_RESERVE ((size_t)64 << 20)
 static pthread_mutex_t tuatara_reserve_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *tuatara_reserve;
@@ -154,7 +173,8 @@ static void *tuatara_realloc(void *old, size_t size) {
   void *pointer = realloc(old, size);
   while (!pointer && size && tuatara_again(size)) pointer = realloc(old, size);
   if (pointer)
-    atomic_fetch_add_explicit(&tuatara_held_octets, (int64_t)malloc_usable_size(pointer) - before, memory_order_relaxed);
+    atomic_fetch_add_explicit(&tuatara_held_octets, (int64_t)malloc_usable_size(pointer) - before,
+                              memory_order_relaxed);
   else if (size == 0 && had)
     atomic_fetch_sub_explicit(&tuatara_held_octets, before, memory_order_relaxed);
   return pointer;
@@ -187,10 +207,10 @@ int64_t tuatara_physical_memory(void) {
   return pages > 0 && size > 0 ? (int64_t)pages * size : 0;
 }
 
-/* The octets of address space the editor may still take, when it is held to
-   a limit (ulimit -v); -1 when it is not, or the system does not say. Read
-   from the system at most once a second, unless FRESH: the figure kept may
-   be from before memory was given back. */
+/* The octets of address space this program may still take, when it is held
+   to a limit (ulimit -v); -1 when it is not, or the system does not say.
+   Read from the system at most once a second, unless FRESH: the figure kept
+   may be from before memory was given back. */
 int64_t tuatara_address_space_left(bool fresh) {
   static _Atomic int64_t left = -1;
   static _Atomic int64_t read_at = INT64_MIN;
@@ -216,10 +236,6 @@ int64_t tuatara_address_space_left(bool fresh) {
   return found;
 }
 
-/* Reads the text: returns the octets from BYTE on and stores how many there
-   are in *LENGTH, zero at the end of the text. */
-typedef const char *(*tuatara_reader)(void *payload, uint32_t byte, uint32_t *length);
-
 struct tuatara_input {
   tuatara_reader read;
   void *payload;
@@ -237,7 +253,8 @@ static const char *tuatara_read(void *payload, uint32_t byte, TSPoint point, uin
 
 /* When a parse is to stop: when *CANCEL becomes nonzero; once DEADLINE has
    passed if LIMITED, which sets *CANCEL to 2; once the library holds more
-   than BUDGET octets beyond the HELD it held when the parse began, unless
+   than BUDGET octets beyond the HELD it held when the parse began, what
+   trees let go of gave back since (ASIDE) counted as still held, unless
    BUDGET is 0, which sets *CANCEL to 3; or when memory runs short, which sets
    it to 6. */
 struct tuatara_progress {
@@ -245,6 +262,7 @@ struct tuatara_progress {
   bool limited;
   struct timespec deadline;
   int64_t held;
+  int64_t aside;
   int64_t budget;
 };
 
@@ -255,7 +273,8 @@ static bool tuatara_cancelled(TSParseState *state) {
     *progress->cancel = 6;
     return true;
   }
-  if (progress->budget > 0 && tuatara_held() - progress->held > progress->budget) {
+  int64_t aside = atomic_load_explicit(&tuatara_aside_octets, memory_order_relaxed) - progress->aside;
+  if (progress->budget > 0 && tuatara_held() + aside - progress->held > progress->budget) {
     *progress->cancel = 3;
     return true;
   }
@@ -286,6 +305,7 @@ TSTree *tuatara_parse(TSParser *parser, const TSTree *old, tuatara_reader read, 
   struct tuatara_input source = {read, payload};
   TSInput input = {&source, tuatara_read, TSInputEncodingUTF8, NULL};
   struct tuatara_progress progress = {cancel, limit > 0, {0, 0}, tuatara_held(),
+                                      atomic_load_explicit(&tuatara_aside_octets, memory_order_relaxed),
                                       budget > INT64_MAX ? INT64_MAX : (int64_t)budget};
   if (limit > 0) {
     clock_gettime(CLOCK_MONOTONIC, &progress.deadline);
@@ -364,26 +384,46 @@ int32_t tuatara_next_match(TSQueryCursor *cursor, uint32_t *pattern, uint32_t *c
   return (int32_t)match.capture_count;
 }
 
+/* The nodes from ROOT down to NODE, one of its descendants or ROOT itself,
+   root first, in *PATH, which the caller frees: how many, or 0 (*PATH NULL)
+   when there is no memory for them. Each step down looks only at the
+   children of the node it is at, so the whole path costs no more than the
+   children along it. */
+static uint32_t node_path(TSNode root, TSNode node, TSNode **path) {
+  uint32_t depth = 0, room = 0;
+  TSNode *nodes = NULL;
+  for (TSNode here = root; !ts_node_is_null(here); here = ts_node_child_with_descendant(here, node)) {
+    if (depth == room) {
+      room = room ? room * 2 : 64;
+      TSNode *grown = realloc(nodes, sizeof(TSNode) * room);
+      if (!grown) {
+        free(nodes);
+        *path = NULL;
+        return 0;
+      }
+      nodes = grown;
+    }
+    nodes[depth++] = here;
+    if (ts_node_eq(here, node))
+      break;
+  }
+  *path = nodes;
+  return depth;
+}
+
 /* The smallest node of TREE spanning octets START below END, named or not,
    then each node around it out to the root: five numbers each in OUT (the
    octets the node starts and ends at, its grammar symbol, 1 when it is named
    plus 2 when it is a syntax error or holds one, and how many named children
-   it has), at most MAX nodes. Returns how many were stored. */
+   it has), at most MAX nodes, the smallest first. Returns how many were
+   stored. */
 int32_t tuatara_ancestry(const TSTree *tree, uint32_t start, uint32_t end, uint32_t *out, uint32_t max) {
-  enum { deepest = 1024 };
-  TSNode path[deepest];
   TSNode root = ts_tree_root_node(tree);
   TSNode leaf = ts_node_descendant_for_byte_range(root, start, end);
   /* octets outside the text have no node */
   if (ts_node_is_null(leaf)) return 0;
-  uint32_t depth = 0;
-  TSNode node = root;
-  while (!ts_node_is_null(node) && depth < deepest) {
-    path[depth++] = node;
-    if (ts_node_eq(node, leaf))
-      break;
-    node = ts_node_child_with_descendant(node, leaf);
-  }
+  TSNode *path;
+  uint32_t depth = node_path(root, leaf, &path);
   uint32_t n = 0;
   while (depth > 0 && n < max) {
     TSNode here = path[--depth];
@@ -394,7 +434,28 @@ int32_t tuatara_ancestry(const TSTree *tree, uint32_t start, uint32_t end, uint3
     out[5 * n + 4] = ts_node_named_child_count(here);
     n++;
   }
+  free(path);
   return (int32_t)n;
+}
+
+/* The next named sibling of CHILD among the children of PARENT when NEXT,
+   else the previous one; a null node when there is none. */
+static TSNode named_sibling(TSNode parent, TSNode child, bool next) {
+  TSNode found = {0};
+  TSTreeCursor cursor = ts_tree_cursor_new(parent);
+  /* to CHILD by its octets, through the hidden nodes a long list is kept in, then beside it */
+  bool on = ts_tree_cursor_goto_first_child_for_byte(&cursor, ts_node_start_byte(child)) >= 0;
+  while (on && !ts_node_eq(ts_tree_cursor_current_node(&cursor), child))
+    on = ts_tree_cursor_goto_next_sibling(&cursor);
+  while (on && (next ? ts_tree_cursor_goto_next_sibling(&cursor) : ts_tree_cursor_goto_previous_sibling(&cursor))) {
+    TSNode here = ts_tree_cursor_current_node(&cursor);
+    if (ts_node_is_named(here)) {
+      found = here;
+      break;
+    }
+  }
+  ts_tree_cursor_delete(&cursor);
+  return found;
 }
 
 /* A named node of TREE for a selection of octets START below END, by HOW:
@@ -402,33 +463,34 @@ int32_t tuatara_ancestry(const TSTree *tree, uint32_t start, uint32_t end, uint3
    than them; 2, the first named child of the smallest; 3 or 4, the next or
    previous named sibling of the smallest, or when it has none, that of the
    nearest node around it that has one. The octets the node starts and ends
-   at go in OUT. Returns 1, or 0 when there is no such node. */
+   at go in OUT. Returns 1, or 0 when there is no such node. The nodes around
+   the smallest are found in one walk down from the root (NODE_PATH). */
 int32_t tuatara_select_node(const TSTree *tree, uint32_t start, uint32_t end, int32_t how, uint32_t *out) {
-  TSNode node = ts_node_named_descendant_for_byte_range(ts_tree_root_node(tree), start, end);
+  TSNode root = ts_tree_root_node(tree);
+  TSNode node = ts_node_named_descendant_for_byte_range(root, start, end);
   if (ts_node_is_null(node))
     return 0;
-  if (how == 1) {
-    while (ts_node_start_byte(node) == start && ts_node_end_byte(node) == end) {
-      TSNode parent = ts_node_parent(node);
-      if (ts_node_is_null(parent))
-        return 0;
-      node = parent;
+  if (how == 1 || how == 3 || how == 4) {
+    TSNode *path;
+    uint32_t depth = node_path(root, node, &path);
+    TSNode found = {0};
+    if (how == 1) {
+      while (depth > 0 && ts_node_start_byte(path[depth - 1]) == start && ts_node_end_byte(path[depth - 1]) == end)
+        depth--;
+      if (depth > 0)
+        found = path[depth - 1];
+    } else {
+      for (; depth > 1 && ts_node_is_null(found); depth--)
+        found = named_sibling(path[depth - 2], path[depth - 1], how == 3);
     }
+    free(path);
+    if (ts_node_is_null(found))
+      return 0;
+    node = found;
   } else if (how == 2) {
     node = ts_node_named_child(node, 0);
     if (ts_node_is_null(node))
       return 0;
-  } else if (how == 3 || how == 4) {
-    for (;;) {
-      TSNode sibling = how == 3 ? ts_node_next_named_sibling(node) : ts_node_prev_named_sibling(node);
-      if (!ts_node_is_null(sibling)) {
-        node = sibling;
-        break;
-      }
-      node = ts_node_parent(node);
-      if (ts_node_is_null(node))
-        return 0;
-    }
   }
   out[0] = ts_node_start_byte(node);
   out[1] = ts_node_end_byte(node);
@@ -469,13 +531,23 @@ int32_t tuatara_set_included_ranges(TSParser *parser, const uint32_t *ranges, ui
    children in the range. */
 int32_t tuatara_node_child_ranges(const TSTree *tree, uint32_t start, uint32_t end, uint32_t symbol,
                                   bool named, uint32_t from, uint32_t to, uint32_t *out, uint32_t max) {
-  TSNode node = ts_node_descendant_for_byte_range(ts_tree_root_node(tree), start, end);
-  while (!ts_node_is_null(node) &&
-         !(ts_node_start_byte(node) == start && ts_node_end_byte(node) == end && ts_node_symbol(node) == symbol)) {
-    if (ts_node_start_byte(node) < start || ts_node_end_byte(node) > end)
-      return -1;
-    node = ts_node_parent(node);
+  TSNode root = ts_tree_root_node(tree);
+  TSNode leaf = ts_node_descendant_for_byte_range(root, start, end);
+  if (ts_node_is_null(leaf))
+    return -1;
+  /* the node is the leaf or one around it, as far out as they stay within START and END */
+  TSNode *path, node = {0};
+  uint32_t depth = node_path(root, leaf, &path);
+  while (depth > 0) {
+    TSNode here = path[--depth];
+    if (ts_node_start_byte(here) < start || ts_node_end_byte(here) > end)
+      break;
+    if (ts_node_start_byte(here) == start && ts_node_end_byte(here) == end && ts_node_symbol(here) == symbol) {
+      node = here;
+      break;
+    }
   }
+  free(path);
   if (ts_node_is_null(node))
     return -1;
   uint32_t k = 0;

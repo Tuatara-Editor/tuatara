@@ -36,7 +36,7 @@ background, colouring and moving by syntax.")
            #:compile-query #:query #:query-p #:query-grammar #:query-captures #:query-properties
            #:query-not-answered #:query-error #:query-error-kind #:query-error-line #:query-error-text
            #:query-error-grammar
-           #:map-query-matches #:matches-given-up #:matches-given-up-request #:matches-found
+           #:map-query-matches #:matches-given-up #:matches-given-up-request #:code-nested-too-deep #:text-syntax #:matches-found
            #:*matches-at-hand* #:found-matches-entry #:found-matches
            #:query-non-local #:disable-query-pattern #:query-starts
            #:query-source

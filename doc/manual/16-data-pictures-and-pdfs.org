@@ -69,7 +69,8 @@ is col 2. With =*column-number-start*= set to 0 they count from 0, and the mode
 line and every question follow it. The name comes from the first line of the
 file, which Tuatara takes as the header. Wherever this chapter asks you for a
 column, you can answer with the name or with the number, and the number is the
-one the mode line shows.
+one the mode line shows. When two columns have the same name, choose the one you
+mean in the list, or give its number: the name typed alone is the first of them.
 
 There are eight colours. In a table with more than eight columns, column 9 has
 the colour of column 1 again, column 10 that of column 2, and so on. If you find
@@ -85,6 +86,12 @@ lines, and the mode line still names the right column on each of them. A quote
 opens a quoted field only where a field begins, so =12" pipe= is read as
 written: the inch mark is a plain character and the records after it stay
 apart.
+
+A field is read exactly as written, spaces included, as the CSV standard (RFC
+4180) has it. In =a, b= the second field is a space and then =b=. Filters,
+sorting, the names in the header and the packages that read fields all see
+that space. A quoted field must begin with its quote: in =a, "b"= the second
+field is a space and then ="b"=, quotes and all.
 
 *** Moving in a table
 
@@ -226,7 +233,8 @@ You can name the column in several ways.
 
 The pattern follows the rules of search in chapter 6. Small letters match
 capitals too, unless you type a capital yourself. Quotes around a field are
-taken off before the pattern is tried, so you never have to type them.
+taken off before the pattern is tried, so you never have to type them; spaces
+around a field are part of it and are tried with it.
 
 ~C-x / h~ is the opposite. It hides the records that match and shows the rest.
 Use it to get things out of the way, such as the cancelled orders.
@@ -394,8 +402,11 @@ photo, for example, and =25 50 44 46= finds =%PDF=, the first four octets of a
 PDF. The octets are found exactly as typed, wherever they stand: =0a= is the
 line feed alone, never a carriage return, and =c3 a9= finds the é that is
 made of them. Only the digits 0 to 9 and the letters a to f count, as they do
-when you type over octets: a digit of another script is refused. The echo area says where it was found, in hex and in decimal.
-~M-x hex-search-backward~ looks before the cursor.
+when you type over octets: a digit of another script is refused. The echo
+area says where it was found, in hex and in decimal. The search turns on the
+hex view first, as ~M-x hex-mode~ does, and is refused where it is: in a
+buffer narrowed to a part, for example. ~M-x hex-search-backward~ looks
+before the cursor.
 
 *** Changing octets
 
@@ -506,7 +517,10 @@ above the picture and under =Pictures inside=. A file you open as usual after
 it opens.
 
 ~M-x show-file-metadata~ lists them all under =Pictures inside=, as the
-section "What a file says of itself" below describes.
+section "What a file says of itself" below describes. At most 256 are read,
+and a file holding more says how many were left out on a line =Left out=,
+as =45 more not listed=, or =at least= so many when the rest could not be
+counted either.
 
 #+table: commands image-view-next-picture image-view-previous-picture
 
@@ -738,6 +752,11 @@ stay asleep, and links to the internet are not followed. To edit the document,
 ~O~ opens it in your desktop's program. If that program offers to run the
 document's macros, say no unless you trust where the file came from.
 
+In the pages of an Office document, ~i~ and ~a~ speak of the document, never
+of the PDF LibreOffice made of it. ~i~ shows what the document says of itself,
+as =M-x show-file-metadata= does. ~a~ says that the PDF made of it holds none
+of its files, and that ~i~ names what it holds.
+
 The text's first section says what the file holds that could act or reach
 outside: its macros and embedded files, found as the office program finds
 them whatever they are called, the addresses it links to, the fields of a Word
@@ -754,7 +773,15 @@ OpenDocument text is marked, and a conditional text shows its other words too;
 a chunk of another document that Word shows in the text is marked where it
 stands; the comments on a workbook's cells and on a slide are listed; a chart
 or a SmartArt diagram shows its words, at most 500 of them, and says how many
-more it has. A heading's words stay words: a heading that begins =TODO=, a
+more it has. The words in a text box or written on a shape stand as
+=[text box: ...]=, and under a sheet after =Drawn over it:=. A character that
+is only a place in a font of symbols, such as the tick of a form, stands as
+=[symbol F0FC, Wingdings]=. The rows and cells of a Word table in a content
+control are read, and a list that Word numbers by a style (List Bullet, List
+Number) shows its numbers. Ruby text stands as the base words with the reading
+in brackets. What the pages of a sheet are printed with at top
+and bottom is listed under an Excel sheet, and with the headers and footers of
+an OpenDocument file. A heading's words stay words: a heading that begins =TODO=, a
 keyword of your own or =COMMENT=, even after a space, or ends =:noexport:= is
 not a task or left out of an export.
 

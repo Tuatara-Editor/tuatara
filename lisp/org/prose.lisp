@@ -86,7 +86,7 @@ is."
 RANGES, the parts of TEXT laid out as not prose (ORG-LAID-OUT-RANGES), its
 line before it leaving nothing open (HALF-TYPED-P)."
   (not (or (within-ranges-p ranges index)
-           (half-typed-p (subseq text (tuatara.text:string-line-start text index) index)))))
+           (half-typed-p (subseq text (tuatara.text:string-line-start text index) index) :org t))))
 
 (defun org-buffer-laid-out-ranges (buffer tree text)
   "ORG-LAID-OUT-RANGES of TREE, the parse of TEXT, BUFFER's text or a part of

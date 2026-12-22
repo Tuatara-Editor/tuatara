@@ -94,15 +94,10 @@ the blame kept selected."
 
 ;;; The file at hand
 
-(defun git-act-on-file (doing arguments done)
-  "Run git with ARGUMENTS and then the path of the file at hand (GIT-FILE-HERE)
-for its repository, DOING said meanwhile and DONE, a format given the path, once done."
-  (with-git-file (top path)
-    (git-run doing top (append arguments (list "--" path)) (format nil done path))))
-
 (define-command git-stage-file (:cursors :once)
   "Stage the file you are in (as saved), or the one on point's line of a status."
-  (git-act-on-file "Staging" (list "add") "Staged ~a"))
+  (with-git-file (top path)
+    (git-stage-paths top (list path) (format nil "Staged ~a" path))))
 
 (define-command git-unstage-file (:cursors :once)
   "Unstage the file you are in, or the one on point's line of a status, in a
@@ -124,7 +119,8 @@ the files and from git, after asking; the deletion is staged."
   (with-git-file (top path)
     (when (yes-or-no-p* (format nil "Delete ~a from git and the files?" path)
                         :details "Its changes not committed are lost.")
-      (git-run "Deleting a file" top (list "rm" "-f" "--" path) (format nil "Deleted ~a" path)
+      (git-run "Deleting a file" top (list* "rm" "-f" *git-paths-from-input*) (format nil "Deleted ~a" path)
+               :input (git-paths-input (list path))
                :then (lambda (text)
                        (declare (ignore text))
                        (paths-changed (list (concatenate 'string top path))))))))

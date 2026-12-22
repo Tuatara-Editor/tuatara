@@ -78,12 +78,22 @@ then called anyway. Returns what FUNCTION returns."
                 (funcall function))
       (when fd (sb-posix:close fd)))))
 
-(defun open-rotated-log (native &key rotate (keep 3))
+(defun rotated-log-names (native &optional (keep 3))
+  "The names of the log at NATIVE and of the KEEP logs kept of the sessions
+before, the latest first: NATIVE, then NATIVE.1 to NATIVE.KEEP."
+  (cons native (loop for n from 1 to keep collect (format nil "~a.~d" native n))))
+
+(define-condition log-not-plain-file (file-error) ()
+  (:report (lambda (condition stream)
+             (format stream "~a is not a plain file" (file-error-pathname condition))))
+  (:documentation "A log to be opened is something other than a plain file, such as a named pipe."))
+
+(defun open-rotated-log (native &key rotate)
   "A descriptor open for writing at the end of the log at NATIVE, made
 readable and writable by you alone from the start, holding a shared lock on
 it while it is open. With ROTATE (once a session), when no other session is
 writing to it, a new one is begun, the logs of the sessions before kept as
-NATIVE.1, the one just before, to NATIVE.KEEP; while a session writes to the
+NATIVE.1, the one just before, on (ROTATED-LOG-NAMES); while a session writes to the
 log no other puts it aside: one beginning meanwhile writes after its lines.
 The debug log and the log of standard error are kept so. A symbolic link at
 NATIVE is not followed, nor anything but a plain file written to (a named pipe
@@ -97,7 +107,7 @@ other, the directory held alone from the look to the lock taken
                                     #o600)))
              (with-fd-closed-on-error (fd)
                (unless (sb-posix:s-isreg (sb-posix:stat-mode (sb-posix:fstat fd)))
-                 (error "~a is not a plain file" native))
+                 (error 'log-not-plain-file :pathname native))
                (handler-case (sb-posix:fchmod fd #o600)
                  (sb-posix:syscall-error () nil))
                ;; the shared lock is kept from it only for the moment another session looks whether it is in use
@@ -109,10 +119,10 @@ other, the directory held alone from the look to the lock taken
          native
          (lambda ()
            (unless (lock-held-p native :shared t)
-             (flet ((name (n) (if (zerop n) native (format nil "~a.~d" native n))))
-               (loop for n from (1- keep) downto 0
-                     do (handler-case (sb-posix:rename (name n) (name (1+ n)))
-                          (sb-posix:syscall-error () nil)))))
+             (loop for (kept log) on (reverse (rotated-log-names native))
+                   while log
+                   do (handler-case (sb-posix:rename log kept)
+                        (sb-posix:syscall-error () nil))))
            (open-log)))
         (open-log))))
 
@@ -120,7 +130,8 @@ other, the directory held alone from the look to the lock taken
   "Open the debug log for writing at its end (OPEN-ROTATED-LOG), for you
 alone; the first time in a session, when no other session is writing to it,
 beginning a new one, the logs of the sessions before kept as debug.log.1, the
-one just before, to debug.log.3. NIL when there is no debug log to open."
+one just before, to debug.log.3. NIL when there is no debug log to open, or it
+cannot be opened."
   (when *debug-log-path*
     (handler-case
         (let* ((path (pathname *debug-log-path*))

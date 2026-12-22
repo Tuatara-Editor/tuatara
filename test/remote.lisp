@@ -593,6 +593,19 @@ anywhere: every copy of it passed was closed. IN is closed after."
       (true (pipe-ended-p in))
       (sb-posix:close mine))))
 
+(define-test (remote status-asker-half-a-hello-silent)
+  ;; an editor that says only the start of its hello in time is silent, not refusing
+  (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
+    (let ((box (tuatara.frontend::make-outbox)))
+      (tuatara.frontend::put-hello box)
+      (let ((octets (tuatara.frontend::outbox-octets box)))
+        (sb-sys:with-pinned-objects (octets)
+          (sb-posix:write theirs (sb-sys:vector-sap octets) 6))))
+    (is eq :silent (handler-case (tuatara.frontend:ask-editor-status mine 1/2)
+                     (tuatara.frontend:remote-refused (condition) (tuatara.frontend:remote-refused-words condition))))
+    (sb-posix:close theirs)
+    (sb-posix:close mine)))
+
 (define-test (remote answers-of-the-kind-asked)
   ;; an answer that is not of the kind its question asks for ends the connection; none is taken from it
   (dolist (answer (list (lambda (box) (tuatara.frontend::put-answer box 1 5))
@@ -730,10 +743,8 @@ anywhere: every copy of it passed was closed. IN is closed after."
              (text (make-string (+ tuatara.frontend::+most-text+ extra) :initial-element #\k))
              (sender (sb-thread:make-thread
                       (lambda ()
-                        (let ((box (tuatara.frontend::make-outbox))
-                              (paste (tuatara.frontend:make-event :paste :text "")))
-                          (loop for (piece . more) on (tuatara.frontend::text-pieces text)
-                                do (tuatara.frontend::put-event box paste :text piece :more more))
+                        (let ((box (tuatara.frontend::make-outbox)))
+                          (tuatara.frontend::put-event box (tuatara.frontend:make-event :paste :text text))
                           (tuatara.frontend::send-outbox theirs box 30)))))
              (event (tuatara.frontend:queue-pop (tuatara.frontend:frontend-queue remote) 30)))
         (sb-thread:join-thread sender)
@@ -923,7 +934,8 @@ events), as two values."
                          (tuatara.frontend:make-event :drop :files '("/tmp/x") :column 1 :row 1)
                          (tuatara.frontend:make-event :focus)))
       (tuatara.frontend::put-event client event))
-    (tuatara.frontend::put-event client (tuatara.frontend:make-event :paste :text "pasted") :more t)
+    (tuatara.frontend::put-event-message client (tuatara.frontend:make-event :paste :text "pasted")
+                                         :piece "pasted" :more t)
     (tuatara.frontend::put-answer client 1 "answer")
     (let ((unsent (tuatara.frontend::remote-unsent remote)))
       (values (subseq (tuatara.frontend::outbox-octets unsent) 0 (tuatara.frontend::outbox-fill unsent))
@@ -1156,10 +1168,81 @@ read and let go of."
     (true (ended-after (lambda (fd)
                          (send-raw fd (message-octets :event
                                                       (lambda (box)
-                                                        (dolist (n '((3 1) (0 2) (0 2) (1 2)))
+                                                        (dolist (n '((3 1) (0 1) (0 2) (0 2) (1 2)))
                                                           (apply #'tuatara.frontend::put-number box n))
                                                         (tuatara.frontend::put-text box name))))))
           "Not ended by ~s" name)))
+
+(defun dropped-then-gone (files)
+  "The events the editor takes from a client that FILES were dropped on and
+that then went, in order but for its going."
+  (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
+    (raw-peer theirs)
+    (let* ((remote (tuatara.frontend:make-remote-frontend mine))
+           (sender (sb-thread:make-thread
+                    (lambda ()
+                      (let ((box (tuatara.frontend::make-outbox)))
+                        (tuatara.frontend::put-event box (tuatara.frontend:make-event :drop :files files :column 4
+                                                                                            :row 2))
+                        (tuatara.frontend::send-outbox theirs box 30)
+                        (tuatara.io:shut-socket theirs))))))
+      (unwind-protect
+           (loop for event = (tuatara.frontend:queue-pop (tuatara.frontend:frontend-queue remote) 30)
+                 while (and event (not (eq :detached (tuatara.frontend:event-kind event))))
+                 collect event)
+        (sb-thread:join-thread sender)
+        (tuatara.frontend:frontend-stop remote)
+        (sb-posix:close theirs)))))
+
+(define-test (remote many-files-dropped-taken-as-one-drop)
+  ;; names of more octets than one message may take go in several, taken as one drop
+  (dolist (names (list (loop for i below 900
+                             collect (format nil "/home/kiwi/Pictures/2026/summer holiday/a photo from the beach ~4,'0d.jpeg" i))
+                       (loop for i below 1024 collect (format nil "/~a~4,'0d" (make-string 4091 :initial-element #\k) i))))
+    (let ((events (dropped-then-gone names)))
+      (is = 1 (length events))
+      (is equal (list :drop 4 2) (and events (list (tuatara.frontend:event-kind (first events))
+                                                   (tuatara.frontend:event-column (first events))
+                                                   (tuatara.frontend:event-row (first events)))))
+      (is equal names (and events (tuatara.frontend:event-files (first events))))))
+  ;; more files than are opened at once: the first of them, and how many were left out said
+  (let* ((names (loop for i below 2500 collect (format nil "/tmp/~d" i)))
+         (events (dropped-then-gone names)))
+    (is equal '(:drop :said) (mapcar #'tuatara.frontend:event-kind events))
+    (is equal (subseq names 0 1024) (and events (tuatara.frontend:event-files (first events))))
+    (is equal "1,476 of the files dropped left out: more than 1,024 at once"
+        (and (rest events) (tuatara.frontend:event-text (second events))))))
+
+(define-test (remote attach-held-to-one-message)
+  ;; an attach longer than the editor takes goes without its fonts' variants, then without its fonts; one whose
+  ;; files' names alone are too long is refused in words
+  (flet ((attached (files faces)
+           ;; the request and the facts read back by the editor's side
+           (let ((box (tuatara.frontend::make-outbox)))
+             (tuatara.frontend::put-facts-message
+              box (tuatara.frontend.fake:make-fake-frontend :font-faces faces) :attach
+              (tuatara.frontend:make-request :directory "/" :files (mapcar (lambda (path) (list path nil nil)) files)))
+             (let* ((octets (subseq (tuatara.frontend::outbox-octets box) 0 (tuatara.frontend::outbox-fill box)))
+                    (inbox (tuatara.frontend::make-inbox nil :editor :octets octets :end (length octets))))
+               (is eq :attach (tuatara.frontend::read-message inbox))
+               (let ((facts (tuatara.frontend::take-facts inbox :whole t)))
+                 (values (length (tuatara.frontend::request-files (tuatara.frontend::take-request inbox)))
+                         (tuatara.frontend::facts-font-faces facts))))))
+         (names (count length)
+           (loop for i below count collect (format nil "/~a~4,'0d" (make-string (- length 5) :initial-element #\k) i)))
+         (faces (families variants)
+           (loop for i below families
+                 collect (list (format nil "Family ~d" i) t
+                               (loop for j below variants
+                                     collect (list (format nil "Variant ~d" j) (format nil "Family ~d Variant ~d" i j)))))))
+    (let ((few (faces 2 2)) (many (faces 400 200)))
+      (is equal (list 3 few) (multiple-value-list (attached (names 3 100) few)))
+      (is equal (list 3 (mapcar (lambda (face) (list (first face) t '())) many))
+          (multiple-value-list (attached (names 3 100) many)))
+      (is equal (list 4030 '()) (multiple-value-list (attached (names 4030 248) many)))
+      (let ((said (handler-case (attached (names 4096 300) few)
+                    (tuatara.runtime:refusal (condition) (princ-to-string condition)))))
+        (true (and (stringp said) (search "open fewer" said)) "said ~s" said)))))
 
 (defun key-octets (count &optional (base #\a))
   "COUNT key events of BASE written as a client sends them, as octets."
@@ -1285,6 +1368,28 @@ read and let go of."
           (true (find text rows :test #'string=))
           ;; the first rows kept their faces, those sent plainer lost them
           (is eq :mode-line (aref (tuatara.frontend.fake:fake-row-faces local) 0)))))))
+
+(define-test (remote screen-sent-whole-within-bound)
+  ;; rows painted as the frame before painted them are counted at their full size, as a frame sent whole
+  ;; writes them out
+  (let ((local (make-instance 'queued-fake-frontend :width 4096 :height 2048)))
+    (multiple-value-bind (remote client runner) (connect-remote local)
+      (declare (ignore client))
+      (let ((old (make-string 4096 :initial-element (code-char #x10000)))
+            (new (make-string 4096 :initial-element (code-char #x10001)))
+            (box (tuatara.frontend::make-outbox)))
+        (tuatara.frontend:frontend-begin-frame remote)
+        (dotimes (row 900)
+          (tuatara.frontend:frontend-put-row remote row old))
+        (tuatara.frontend:frontend-end-frame remote)
+        (tuatara.frontend:frontend-begin-frame remote)
+        (dotimes (row 2048)
+          (tuatara.frontend:frontend-put-row remote row (if (< row 900) old new)))
+        (tuatara.frontend::put-frame remote box t)
+        (true (<= (tuatara.frontend::outbox-fill box) 16777216) "~d octets" (tuatara.frontend::outbox-fill box))
+        (tuatara.frontend:frontend-end-frame remote)
+        (tuatara.frontend:frontend-stop remote)
+        (is eql 0 (client-done runner))))))
 
 (define-test (remote paused-client-resumes)
   ;; a client that takes nothing for longer than half a minute (stopped, as by C-z) is kept, and given the

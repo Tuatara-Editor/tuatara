@@ -115,8 +115,8 @@ every kind, a paste in pieces and answers."
                          (tuatara.frontend:make-event :close)))
       (tuatara.frontend::put-event box event))
     (let ((paste (tuatara.frontend:make-event :paste :text "")))
-      (tuatara.frontend::put-event box paste :text "first half, " :more t)
-      (tuatara.frontend::put-event box paste :text "second half"))
+      (tuatara.frontend::put-event-message box paste :piece "first half, " :more t)
+      (tuatara.frontend::put-event-message box paste :piece "second half"))
     (tuatara.frontend::put-answer box 1 "clipboard text" :more t)
     (tuatara.frontend::put-answer box 1 " and more")
     (tuatara.frontend::put-answer box 2 3)
@@ -227,7 +227,8 @@ and for the client's reading thread to end.")
   "Send OCTETS, spoilt, after a good hello, to a remote frontend (SIDE
 :EDITOR) or a client (:CLIENT) with its threads, DESCRIPTOR (an open pipe's
 end, or NIL) passed with them, or WITH-HELLO with the hello; true when its
-connection ended, or the hello was refused, within *SOCKET-WAIT* seconds of each of its steps."
+connection ended, or the hello was refused, within *SOCKET-WAIT* seconds of
+each of its steps."
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
     (let ((box (tuatara.frontend:make-outbox)) (vector (coerce octets 'tuatara.text:octets)))
       (when (and descriptor with-hello)
@@ -296,10 +297,7 @@ and screen said by hand: two values."
   "Send EVENTS over FD as a client does, a paste in pieces; true when all were sent."
   (let ((box (tuatara.frontend:make-outbox)))
     (dolist (event events)
-      (if (eq (tuatara.frontend:event-kind event) :paste)
-          (loop for (piece . more) on (tuatara.frontend::text-pieces (tuatara.frontend:event-text event))
-                do (tuatara.frontend::put-event box event :text piece :more more))
-          (tuatara.frontend::put-event box event)))
+      (tuatara.frontend::put-event box event))
     (tuatara.frontend:send-outbox fd box 30)))
 
 (defun paste-past-the-most ()
@@ -365,7 +363,8 @@ else what went wrong."
       (sleep (+ 2 (random 1.0 *random*)))
       (prog1 (cond ((tuatara.frontend::remote-ended remote) "the connection ended while the editor was busy")
                    ((/= count (loop repeat count
-                                    count (tuatara.frontend:queue-pop (tuatara.frontend:frontend-queue remote) 2)))
+                                    while (tuatara.frontend:queue-pop (tuatara.frontend:frontend-queue remote) 2)
+                                    count t))
                     "events were lost")
                    ((tuatara.frontend::remote-ended remote) "the connection ended once events were taken"))
         (tuatara.frontend:frontend-stop remote)

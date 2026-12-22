@@ -67,7 +67,8 @@ Tuatara's own, syntax/KIND/NAME.scm, else those you added, KIND/NAME.scm in
 the directory of grammars you add; NIL when there are none. Rules you added
 for one of Tuatara's grammars are said as they are taken."
   (or (read-query (syntax-directory kind) name)
-      (let ((text (read-query (tuatara.io:path-join (tuatara.syntax:user-grammar-directory) (format nil "~a/" kind)) name)))
+      (let ((text (read-query (tuatara.io:path-join (tuatara.syntax:user-grammar-directory) (format nil "~a/" kind))
+                              name)))
         (when (and text (not (tuatara.syntax:user-grammar-p name)))
           (message "Rules you added are used for ~a: ~a/~a.scm in ~a" name kind name
                    (abbreviated-path (namestring (tuatara.syntax:user-grammar-directory)))))
@@ -136,7 +137,7 @@ definitions, each captured as @definition, or NIL.")
 
 (defparameter *injection-languages-kept* 1000
   "How many names for languages in other languages' text are remembered
-(*INJECTION-LANGUAGES*) before they are forgotten and looked up again.")
+\(*INJECTION-LANGUAGES*) before they are forgotten and looked up again.")
 
 (defvar *injection-languages* (make-hash-table :test 'equalp :synchronized t)
   "The language each name that rules for text in other languages have used
@@ -471,6 +472,15 @@ none is. It is NIL for a name that is none of these."
            mode)
           (t :nothing))))
 
+(defun refuse-language-name (name what &key modes)
+  "Refuse NAME, which is no language's: WHAT it is not, in words, then the few
+languages, and with MODES true major modes, whose names are nearly it."
+  (let* ((given (string-downcase (string name)))
+         (names (mapcar (lambda (language) (string-downcase (language-name language))) *languages*))
+         (near (remove-duplicates (append (names-near given names) (and modes (mode-names-near given)))
+                                  :test #'string= :from-end t)))
+    (refuse "~a called ~a~@[; perhaps ~{~a~^, ~}~]" what given (subseq near 0 (min 3 (length near))))))
+
 (defun tuatara-user:set-colouring (language style &key level)
   "Colour LANGUAGE (rust, bash, lisp), or the language of a major mode
 \(rust-mode), in STYLE: :rich, the default, colours everything its rules name;
@@ -491,17 +501,16 @@ set for every buffer. For example, in the init file: (set-colouring 'rust
 \(set-colouring 'org-mode :sparse :level 2), (set-colouring t :sparse)."
   (let ((found (colouring-of language)))
     (cond ((null found)
-           (refuse "No language or major mode called ~(~a~); the languages are csv, ~{~(~a~)~^, ~}."
-                  language (mapcar #'language-name *languages*)))
+           (refuse-language-name language "No language or major mode" :modes t))
           ((eq found :nothing)
-           (refuse "No language is coloured in ~(~a~) or a mode made from it." language)))
+           (refuse "No language is coloured in ~(~a~) or a mode made from it" language)))
     (unless (member style *colouring-styles*)
-      (refuse "The style must be one of ~{~s~^, ~}, not ~s." *colouring-styles* style))
+      (refuse "The style must be one of ~{~s~^, ~}, not ~s" *colouring-styles* style))
     (when level
       (when (eq found :csv)
-        (refuse "CSV and TSV are coloured without levels: no :level for ~(~a~)." language))
+        (refuse "CSV and TSV are coloured without levels: no :level for ~(~a~)" language))
       (unless (and (integerp level) (<= 1 level 4))
-        (refuse "The level must be from 1 to 4, not ~s." level)))
+        (refuse "The level must be from 1 to 4, not ~s" level)))
     (cond ((eq found :csv) (setf *csv-colouring* style))
           ((symbolp found)
            (setf *colouring-rules* (cons (list found style level) (remove found *colouring-rules* :key #'first))))
@@ -515,9 +524,9 @@ indent by levels: \\<normal>\\[indent-selection-or-line] and a new line's
 indentation use it. For example, in the init file: (set-indentation 'c 2)."
   (let ((found (find-language language)))
     (unless found
-      (refuse "No language called ~(~a~); there are ~{~(~a~)~^, ~}." language (mapcar #'language-name *languages*)))
+      (refuse-language-name language "No language"))
     (unless (and (integerp columns) (<= 1 columns 16))
-      (refuse "The columns must be a whole number from 1 to 16, not ~s." columns))
+      (refuse "The columns must be a whole number from 1 to 16, not ~s" columns))
     (setf (language-indent found) columns)))
 
 ;;; Faces for captures
@@ -741,7 +750,7 @@ languages it is asked for together. NIL for a language whose grammar is off
 (defvar *language-highlighting* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "For each language, what MODE-SYNTAX-HIGHLIGHTS hands its colouring for
 text in other languages and local names, made once for each style and level
-(LANGUAGE-HIGHLIGHTING).")
+\(LANGUAGE-HIGHLIGHTING).")
 
 (defun language-highlighting (language style level injections locals)
   "What colouring LANGUAGE's text in STYLE at LEVEL is handed for text in
@@ -807,7 +816,10 @@ buffer; the style each starts in is set in the init file with set-colouring."
                (message "~a is not in the mode of a language this editor colours"
                         (tuatara.buffer:buffer-name (current-buffer))))
               (t
-               (setf (language-style language) (next (language-colouring language mode)))
+               ;; the level with it, which may be a mode's the language's is made from
+               (multiple-value-bind (style level) (language-colouring language mode)
+                 (setf (language-style language) (next style)
+                       (language-level language) level))
                (message "~@(~a~) colouring: ~(~a~)" (language-name language) (language-style language))))))))
 
 (defun install-colouring ()
@@ -824,7 +836,7 @@ left alone be parsed afresh (SYNTAX-REFRESH-TICK)."
 (defun syntax-refresh-tick (editor)
   "Tick function: parse afresh, in the background, the text of each buffer
 left alone long enough since parses after its edits
-(TUATARA.SYNTAX:REFRESH-SYNTAX), and start parsing a buffer whose grammar was
+\(TUATARA.SYNTAX:REFRESH-SYNTAX), and start parsing a buffer whose grammar was
 not to be had before. Asks to be called when the next one is due, or when
 rules not answered for may be asked for again (*RULES-UNANSWERED*).
 Complexity: O(buffers), one look at each."
@@ -993,7 +1005,7 @@ build container images from."
   "C, parsed with tree-sitter-c."
   :grammar "c" :modes (c-mode) :indent 4 :injection-names "c"
   :definitions "[(function_definition) (type_definition) (preproc_def) (preproc_function_def)] @definition
-(translation_unit [(struct_specifier) (enum_specifier) (union_specifier)] @definition)")
+\(translation_unit [(struct_specifier) (enum_specifier) (union_specifier)] @definition)")
 
 (define-language containerfile
   "Containerfiles and Dockerfiles, parsed with tree-sitter-dockerfile."
@@ -1006,14 +1018,14 @@ build container images from."
   :more-textobjects "
 ; functions: defun, defmacro, defgeneric, defmethod and lambda forms, their
 ; bodies inside
-(defun (defun_header) . (_)+ @function.inside) @function.around
+\(defun (defun_header) . (_)+ @function.inside) @function.around
 
 ; types: defclass, defstruct, define-condition and deftype forms, inside
 ; everything after the name
-((list_lit . (sym_lit) @_definer . (_) . (_)+ @class.inside) @class.around
+\((list_lit . (sym_lit) @_definer . (_) . (_)+ @class.inside) @class.around
  (#match? @_definer \"^(?i)(defclass|defstruct|define-condition|deftype)$\"))
 
 ; parameters, each part of a lambda list, and each argument of a call
-(defun_header lambda_list: (list_lit (_) @parameter.inside @parameter.around))
-(list_lit . (sym_lit) (_) @parameter.inside @parameter.around)
+\(defun_header lambda_list: (list_lit (_) @parameter.inside @parameter.around))
+\(list_lit . (sym_lit) (_) @parameter.inside @parameter.around)
 ")

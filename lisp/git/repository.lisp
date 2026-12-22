@@ -11,24 +11,28 @@
 
 ;;; Submodules
 
-(defun git-submodule-line-path (line)
+(defun git-submodule-line-path (line &optional paths)
   "The path in LINE, one of git submodule status: the state's letter, the
 commit, the path (spaces in it kept), and, in brackets, what the commit is
-described as, which one not checked out (-) has not; NIL when there is none."
+described as, which one not checked out (-) and one git cannot describe have
+not; NIL when there is none. Brackets ending one of PATHS, those .gitmodules
+names, are the path's."
   (let* ((from (position #\Space line :start (min 1 (length line))))
          (path (and from (string-trim " " (subseq line from))))
          (described (and path (plusp (length path)) (char/= (char line 0) #\-)
+                         (not (member path paths :test #'string=))
                          (char= (char path (1- (length path))) #\))
                          (search " (" path :from-end t))))
     (let ((path (if described (subseq path 0 described) path)))
       (and path (plusp (length path)) path))))
 
-(defun parse-git-submodules (text)
-  "TEXT, what git submodule status printed, as a list of (PATH STATE),
-STATE a word: checked out as recorded, not checked out, at another commit,
-or clashing."
+(defun parse-git-submodules (text &optional paths)
+  "TEXT, what git submodule status printed in a repository whose .gitmodules
+names PATHS (GIT-SUBMODULE-LINE-PATH), as a list of (PATH STATE), STATE
+a word: checked out as recorded, not checked out, at another commit, or
+clashing."
   (loop for line in (uiop:split-string text :separator '(#\Newline))
-        for path = (git-submodule-line-path line)
+        for path = (git-submodule-line-path line paths)
         when path
           collect (list path
                         (case (char line 0)
@@ -61,7 +65,7 @@ looked into (their own settings could name programs)."
                         for tab = (position #\Tab entry)
                         when (and tab (uiop:string-prefix-p "160000 " entry))
                           collect (list (subseq entry (1+ tab)) "not looked into"))))
-           (parse-git-submodules (git-job-output job top (list "submodule" "status"))))))
+           (parse-git-submodules (git-job-output job top (list "submodule" "status")) (git-submodule-paths top)))))
 
 (defun git-ask-submodule (prompt top then)
   "Ask with PROMPT for a submodule of the repository at TOP (the one on
@@ -277,13 +281,13 @@ asked for, whatever is committed meanwhile."
                                  (lambda (job top)
                                    (let ((hash (string-trim '(#\Newline)
                                                             (git-job-try job top
-                                                                         (list "rev-parse" "--verify" "-q"
-                                                                               (format nil "~a^{commit}" revision))))))
+                                                                         (list "rev-list" "--max-count=1" revision
+                                                                               "--")))))
                                      (and (plusp (length hash))
                                           (multiple-value-bind (text ok)
                                               (git-job-try job top (list "notes" "show" hash))
                                             (values hash (if ok (string-right-trim '(#\Newline) text) ""))))))
-                                 (lambda (hash note)
+                                 (lambda (hash &optional note)
                                    (if hash
                                        (git-note-show top revision hash note)
                                        (message "No commit ~a" (escape-controls revision)))))))))

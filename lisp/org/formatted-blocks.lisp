@@ -219,11 +219,12 @@ lists it (DIRECTORY-LISTING); none once the most files are found."
     (and file (tuatara.io:native file))))
 
 (defun formatted-block-files (params denote &key (omit t) (regexp :regexp))
-  "The files a dynamic block's PARAMS name: those whose path from *FORMATTED-FILE-DIRECTORY* the REGEXP
-parameter matches (all when it has none), the file of the block left out
-with OMIT, then those whose path from there :NOT-REGEXP matches left out, the
-directories :EXCLUDED-DIRS-REGEXP matches not looked in (FORMATTED-BLOCK-SCANNER
-reads them, DENOTE saying how). :BAD when one of them is no regular expression."
+  "The files a dynamic block's PARAMS name: those whose path from
+*FORMATTED-FILE-DIRECTORY* the REGEXP parameter matches (all when it has none),
+the file of the block left out with OMIT, then those whose path from there
+:NOT-REGEXP matches left out, the directories :EXCLUDED-DIRS-REGEXP matches not
+looked in (FORMATTED-BLOCK-SCANNER reads them, DENOTE saying how). :BAD when one
+of them is no regular expression."
   (let ((matching (and regexp (formatted-block-scanner params regexp denote)))
         (leaving (formatted-block-scanner params :not-regexp denote))
         (excluded (formatted-block-scanner params :excluded-dirs-regexp denote))
@@ -296,8 +297,9 @@ never read whole for them. NIL as for FORMATTED-FILE-TEXT."
       head)))
 
 (defun formatted-front-matter (text kind)
-  "The title and the tags the front matter of TEXT gives, as two values, read
-as a note of KIND (FORMATTED-FILE-KIND) writes them (FRONT-MATTER)."
+  "The title, the tags and the identifier the front matter of TEXT gives, as
+three values, read as a note of KIND (FORMATTED-FILE-KIND) writes them
+\(FRONT-MATTER)."
   (front-matter text (if (member kind '(:markdown-yaml :markdown-toml)) :markdown kind)))
 
 (defun formatted-title-or-name (file kind &optional (text nil text-given))
@@ -339,11 +341,11 @@ DESCRIPTION; with ID-ONLY, or with no DESCRIPTION, the identifier alone."
   (and identifier (identifier-at-start-p identifier) (identifier-date identifier)))
 
 (defun formatted-link-lines (files id-only include-date &optional denote)
-  "The lines of a block of links to FILES, (PATH . RELATIVE) each: - and a link, labelled as FORMATTED-LINK-DESCRIPTION
-labels it, the titles as their notes write them, each read as a note of its
-own kind; with INCLUDE-DATE that label and the date of its identifier, or with
-DENOTE, as Denote has it, the title alone and the date; with ID-ONLY the
-identifier alone."
+  "The lines of a block of links to FILES, (PATH . RELATIVE) each: - and a
+link, labelled as FORMATTED-LINK-DESCRIPTION labels it, the titles as their
+notes write them, each read as a note of its own kind; with INCLUDE-DATE that
+label and the date of its identifier, or with DENOTE, as Denote has it, the
+title alone and the date; with ID-ONLY the identifier alone."
   (with-output-to-string (out)
     (loop with count = (max 1 (length files))
           for file in files
@@ -450,13 +452,15 @@ order of FILES. Each file is read once, and its text let go."
 (defun formatted-heading-backlinks (identifier custom-id files)
   "The FILES, (PATH . RELATIVE) each, whose text links to the place CUSTOM-ID
 of the note IDENTIFIER (IDENTIFIER::#CUSTOM-ID), in order."
-  (let ((target (format nil "~a::#~a" identifier custom-id)))
+  (let ((target (cl-ppcre:create-scanner
+                 ;; as far as the link's end: intro is not the start of intro-2
+                 (format nil "~a[\\])]" (cl-ppcre:quote-meta-chars (format nil "~a::#~a" identifier custom-id))))))
     (loop with count = (max 1 (length files))
           for file in files
           for i from 0
           do (dblock-progress (/ i count))
           when (and (formatted-file-kind file)
-                    (let ((text (formatted-file-text file))) (and text (search target text))))
+                    (let ((text (formatted-file-text file))) (and text (cl-ppcre:scan target text))))
           collect file)))
 
 (defun formatted-own-custom-id ()

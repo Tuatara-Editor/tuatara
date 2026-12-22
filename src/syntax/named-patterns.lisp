@@ -91,8 +91,8 @@ resource identifier (URI) hold, read by a filter (URL-END) however long the
 address is. Its end is not a dot, comma, semicolon, colon, mark, quote or
 bracket, which close a sentence rather than the address (RFC 3986, appendix
 C). The exception is a closing bracket whose opening one it holds:
-https://en.wikipedia.org/wiki/Kea_(bird) whole, (see https://x.nz/a) without the
-last bracket."
+https://en.wikipedia.org/wiki/Kea_(bird) and http://[2001:db8::1] whole, (see
+https://x.nz/a) without the last bracket."
   (format nil "(?<![A-Za-z0-9+.-])(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp][Ss]?~:[~;|[Ff][Ii][Ll][Ee]~])://(?<~aurl>)"
           file *filter-mark*))
 
@@ -383,9 +383,8 @@ message of at most 55 octets, which one block holds, written into DIGEST, 32
 octets, which it returns: for the few octets a check sums, as a Bitcoin
 address's. DIGEST may be OCTETS."
   (declare (optimize speed) (type (simple-array (unsigned-byte 8) (*)) octets digest) (type (integer 0 55) end))
-  (let ((k *sha256-constants*)
-        (padded 64))
-    (declare (type (simple-array (unsigned-byte 32) (64)) k) (type fixnum padded))
+  (let ((k *sha256-constants*))
+    (declare (type (simple-array (unsigned-byte 32) (64)) k))
     (with-scratch-vectors ((h 8 :element-type (unsigned-byte 32))
                            (message 64 :initial-element 0)
                            (w 64 :element-type (unsigned-byte 32)))
@@ -394,37 +393,35 @@ address's. DIGEST may be OCTETS."
                (type (simple-array (unsigned-byte 8) (64)) message))
       (setf (aref h 0) #x6a09e667 (aref h 1) #xbb67ae85 (aref h 2) #x3c6ef372 (aref h 3) #xa54ff53a
             (aref h 4) #x510e527f (aref h 5) #x9b05688c (aref h 6) #x1f83d9ab (aref h 7) #x5be0cd19)
+      ;; the one block: the message, a one bit, and its length in bits at the end
       (replace message octets :end2 end)
       (setf (aref message end) #x80)
       (loop for i from 0 below 8
-            do (setf (aref message (- padded 1 i)) (ldb (byte 8 (* 8 i)) (* 8 end))))
+            do (setf (aref message (- 63 i)) (ldb (byte 8 (* 8 i)) (* 8 end))))
       (macrolet ((rotr (x n) `(logior (ash ,x (- ,n)) (ldb (byte 32 0) (ash ,x (- 32 ,n)))))
                  (add (&rest xs) `(ldb (byte 32 0) (+ ,@xs))))
-        (loop for block of-type fixnum from 0 below padded by 64
-              do (dotimes (i 16)
-                   (setf (aref w i) (logior (ash (aref message (+ block (* 4 i))) 24)
-                                            (ash (aref message (+ block (* 4 i) 1)) 16)
-                                            (ash (aref message (+ block (* 4 i) 2)) 8)
-                                            (aref message (+ block (* 4 i) 3)))))
-                 (loop for i from 16 below 64
-                       do (let ((a (aref w (- i 15))) (b (aref w (- i 2))))
-                            (setf (aref w i)
-                                  (add (aref w (- i 16)) (logxor (rotr a 7) (rotr a 18) (ash a -3))
-                                       (aref w (- i 7)) (logxor (rotr b 17) (rotr b 19) (ash b -10))))))
-                 (let ((a (aref h 0)) (b (aref h 1)) (c (aref h 2)) (d (aref h 3))
-                       (e (aref h 4)) (f (aref h 5)) (g (aref h 6)) (hh (aref h 7)))
-                   (declare (type (unsigned-byte 32) a b c d e f g hh))
-                   (dotimes (i 64)
-                     (let* ((t1 (add hh (logxor (rotr e 6) (rotr e 11) (rotr e 25))
-                                     (logxor (logand e f) (logand (logxor e #xffffffff) g))
-                                     (aref k i) (aref w i)))
-                            (t2 (add (logxor (rotr a 2) (rotr a 13) (rotr a 22))
-                                     (logxor (logand a b) (logand a c) (logand b c)))))
-                       (setf hh g g f f e e (add d t1) d c c b b a a (add t1 t2))))
-                   (setf (aref h 0) (add (aref h 0) a) (aref h 1) (add (aref h 1) b)
-                         (aref h 2) (add (aref h 2) c) (aref h 3) (add (aref h 3) d)
-                         (aref h 4) (add (aref h 4) e) (aref h 5) (add (aref h 5) f)
-                         (aref h 6) (add (aref h 6) g) (aref h 7) (add (aref h 7) hh)))))
+        (dotimes (i 16)
+          (setf (aref w i) (logior (ash (aref message (* 4 i)) 24) (ash (aref message (+ (* 4 i) 1)) 16)
+                                   (ash (aref message (+ (* 4 i) 2)) 8) (aref message (+ (* 4 i) 3)))))
+        (loop for i from 16 below 64
+              do (let ((a (aref w (- i 15))) (b (aref w (- i 2))))
+                   (setf (aref w i)
+                         (add (aref w (- i 16)) (logxor (rotr a 7) (rotr a 18) (ash a -3))
+                              (aref w (- i 7)) (logxor (rotr b 17) (rotr b 19) (ash b -10))))))
+        (let ((a (aref h 0)) (b (aref h 1)) (c (aref h 2)) (d (aref h 3))
+              (e (aref h 4)) (f (aref h 5)) (g (aref h 6)) (hh (aref h 7)))
+          (declare (type (unsigned-byte 32) a b c d e f g hh))
+          (dotimes (i 64)
+            (let* ((t1 (add hh (logxor (rotr e 6) (rotr e 11) (rotr e 25))
+                            (logxor (logand e f) (logand (logxor e #xffffffff) g))
+                            (aref k i) (aref w i)))
+                   (t2 (add (logxor (rotr a 2) (rotr a 13) (rotr a 22))
+                            (logxor (logand a b) (logand a c) (logand b c)))))
+              (setf hh g g f f e e (add d t1) d c c b b a a (add t1 t2))))
+          (setf (aref h 0) (add (aref h 0) a) (aref h 1) (add (aref h 1) b)
+                (aref h 2) (add (aref h 2) c) (aref h 3) (add (aref h 3) d)
+                (aref h 4) (add (aref h 4) e) (aref h 5) (add (aref h 5) f)
+                (aref h 6) (add (aref h 6) g) (aref h 7) (add (aref h 7) hh))))
       (dotimes (i 8 digest)
         (dotimes (j 4)
           (setf (aref digest (+ (* 4 i) j)) (ldb (byte 8 (* 8 (- 3 j))) (aref h i))))))))
@@ -866,44 +863,52 @@ both, or NIL: see ENCODED-BLOCK-END. It holds small and capital letters."
            (loop for i from start below block thereis (lower-case-p (funcall char-at i)))
            (window-index block end)))))
 
-;;; Dates: [[:date:]], [[:date<2026-07-01:]], [[:dateutc:2026-01-01..2026-06-30:]]
-;;; and the others, a date read and compared as a date, not as text.
-
 ;;; The rest of a web address, after its ://
 
 (sb-ext:define-load-time-global *url-inside*
     (char-table (lambda (ch) (or (alphanumericp* ch) (find ch "._~:/?#[]@!$&'*+,;=%-"))))
-  "The characters a web address holds outside brackets (RFC 3986).")
+  "The characters a web address holds inside round brackets (RFC 3986).")
+(sb-ext:define-load-time-global *url-run*
+    (char-table (lambda (ch) (and (in-table-p *url-inside* ch) (not (find ch "[]")))))
+  "The characters a web address holds outside brackets, the square ones aside.")
 (sb-ext:define-load-time-global *url-last* (char-table (lambda (ch) (or (alphanumericp* ch) (find ch "_~/#@$&*+=%-"))))
   "The characters a web address may end with, a closing bracket aside.")
 
 (defun url-end (text start end)
   "Where the web address whose :// ends at START of TEXT (before END) ends,
 or NIL when nothing of one follows: the most of the characters of
-*URL-INSIDE*, and of brackets holding only those, that ends with one of
-*URL-LAST* or a closing bracket. Read in runs, not character by character, so
-an address of any length costs no more than its length; cut by an END that is
-a window's of a longer text, it is said to reach that end, so that it is read
-whole. Complexity: O(the address)."
+*URL-INSIDE*, and of round brackets holding only those, that ends with one of
+*URL-LAST*, a closing round bracket, or a square one whose opening one it
+holds, as http://[2001:db8::1] does. Read in runs, not character by character,
+so an address of any length costs no more than its length; cut by an END that
+is a window's of a longer text, it is said to reach that end, so that it is
+read whole. Complexity: O(the address)."
   (with-text-reader ((char-at reach open first run) text end)
-    (let ((i start) (best nil))
-      (declare (type fixnum i))
+    ;; DEPTH: the square brackets opened less those closed
+    (let ((i start) (best nil) (depth 0))
+      (declare (type fixnum i depth))
       (flet ((reached () (return-from url-end (window-index reach end))))
         (loop
-          (let ((stop (funcall run i *url-inside*)))
+          (let ((stop (funcall run i *url-run*)))
             (declare (type fixnum stop))
             (loop for k of-type fixnum from (1- stop) downto i
                   when (in-table-p *url-last* (funcall char-at k)) return (setf best (1+ k)))
             (setf i stop)
             (when (and open (>= i reach)) (reached))
-            (unless (and (< i reach) (char= (funcall char-at i) #\())
-              (return (window-index best end)))
-            (let ((close (funcall run (1+ i) *url-inside*)))
-              (declare (type fixnum close))
-              (when (and open (>= close reach)) (reached))
-              (unless (and (< close reach) (char= (funcall char-at close) #\)))
-                (return (window-index best end)))
-              (setf i (1+ close) best i))))))))
+            (case (and (< i reach) (funcall char-at i))
+              (#\[ (incf depth) (incf i))
+              (#\] (decf depth) (incf i)
+               (unless (minusp depth) (setf best i)))
+              (#\( (let ((close (funcall run (1+ i) *url-inside*)))
+                     (declare (type fixnum close))
+                     (when (and open (>= close reach)) (reached))
+                     (unless (and (< close reach) (char= (funcall char-at close) #\)))
+                       (return (window-index best end)))
+                     (setf i (1+ close) best i)))
+              (t (return (window-index best end))))))))))
+
+;;; Dates: [[:date:]], [[:date<2026-07-01:]], [[:dateutc:2026-01-01..2026-06-30:]]
+;;; and the others, a date read and compared as a date, not as text.
 
 (defparameter *date-families*
   '(("date" :iso nil) ("dateutc" :iso t)
@@ -1174,8 +1179,8 @@ group that counts, so that \\1 stays the first group a search writes: write
 \(?:...) for a group. It ignores case when the search does, as any part of a
 pattern does. Defining NAME again replaces it; a POSIX class's name or a
 named pattern of Tuatara's is refused, and a pattern the searches cannot use
-signals PATTERN-REFUSED, saying why. The starter init file has an
-example, commented out."
+signals PATTERN-REFUSED, saying why. The starter init file has an example,
+commented out."
   (unless (and (stringp name) (cl-ppcre:scan "\\A[a-z][a-z0-9]*\\z" name))
     (error "A named pattern's name is small letters, then digits too: not ~s." name))
   (when (or (assoc name *posix-classes* :test #'string=) (assoc name *named-patterns* :test #'string=))

@@ -106,6 +106,14 @@ them, and the fixnum vector of byte positions APPLY-EDITS should return."
   (let ((s (random-text 80000)))
     (check-rope-matches (tuatara.text:string->rope s) s)))
 
+(define-test (rope ropes-joined-with-octets)
+  ;; octet vectors and ropes, large and small, joined in order into one octet vector
+  (let* ((big (random-text 80000))
+         (pieces (list (tuatara.text:string-octets "été ") (tuatara.text:string->rope big)
+                       (tuatara.text:make-rope) (tuatara.text:string-octets "") (tuatara.text:make-rope " fin"))))
+    (is equal (concatenate 'string "été " big " fin")
+        (tuatara.text:octets-string (tuatara.text:join-octets pieces)))))
+
 (define-test (rope index-conversions)
   (let ((*random-state* (sb-ext:seed-random-state 1301)))
     (dotimes (i 15)

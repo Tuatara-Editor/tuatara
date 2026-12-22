@@ -26,21 +26,21 @@ they stay the same."
 
 (defun call-with-question-details (details function)
   "Call FUNCTION, which asks a question at a short prompt, with DETAILS, the
-words a prompt has no room for: what its answers do, warnings, anything
-longer. DETAILS is a string or a list of pieces as PIECES-TEXT takes them,
-such as (\"Warning\" . :warning); a key is shown as a key in a piece of its
-own, (KEY . :help-key-binding). Their text is shown as it is: marks of keys
-in it (SUBSTITUTE-COMMAND-KEYS with :MARKS) are never read, so a name from a
-file shows every character it has. DETAILS may also be a function of the text typed so far giving those: they are shown
-again whenever it gives others (not EQ to the last), so that what is said
-can change as the answer is typed, a reason for a refusal gone once
-something is typed. It is called before each drawing and should be quick,
-giving the same object while nothing changes. They are shown in a window at
-the bottom of the frame, as tall as they need up to half of it, while the
-question is asked, and go when it ends, however it ends: answered, given up
-with \\`C-g', an error, the frame closed. With no DETAILS, or no editor
-running, FUNCTION alone. Every question function takes them as :DETAILS and
-calls this. FUNCTION's values."
+words a prompt has no room for: what its answers do, warnings, anything longer.
+DETAILS is a string or a list of pieces as PIECES-TEXT takes them, such as
+\(\"Warning\" . :warning); a key is shown as a key in a piece of its own, (KEY
+. :help-key-binding). Their text is shown as it is: marks of keys in it
+\(SUBSTITUTE-COMMAND-KEYS with :MARKS) are never read, so a name from a file
+shows every character it has. DETAILS may also be a function of the text typed
+so far giving those: they are shown again whenever it gives others (not EQ to
+the last), so that what is said can change as the answer is typed, a reason for
+a refusal gone once something is typed. It is called before each drawing and
+should be quick, giving the same object while nothing changes. They are shown
+in a window at the bottom of the frame, as tall as they need up to half of it,
+while the question is asked, and go when it ends, however it ends: answered,
+given up with \\`C-g', an error, the frame closed. With no DETAILS, or no
+editor running, FUNCTION alone. Every question function takes them as :DETAILS
+and calls this. FUNCTION's values."
   (if (and details *editor*)
       (host-call-with-details tuatara.runtime:*host* details function)
       ;; the details of a question this one is asked inside are not this one's
@@ -61,6 +61,20 @@ part is NIL. Complexity: O(pieces)."
             (dolist (piece (if (listp part) part (list part)))
               (push piece pieces)))
           (nreverse pieces)))))
+
+(defun details-with-words (details words)
+  "DETAILS as CALL-WITH-QUESTION-DETAILS takes them, or NIL, with WORDS, a
+string, after them past a blank line. For a function of the text typed, a
+function giving the same object while DETAILS gives the same."
+  (cond ((null details) words)
+        ((functionp details)
+         (let ((given nil) (joined nil))
+           (lambda (typed)
+             (let ((now (funcall details typed)))
+               (unless (and joined (eq now given))
+                 (setf given now joined (details-with-words now words)))
+               joined))))
+        (t (details-lines details "" words))))
 
 (defmacro asking-with-details ((details) &body body)
   "Run BODY, which asks a question, with DETAILS shown beside it
@@ -152,7 +166,7 @@ typed unless given. For the commands of a question's own keys (READ-STRING's
 KEYMAP) that end it."
   (if *minibuffer-finish*
       (funcall *minibuffer-finish* answer)
-      (refuse "The minibuffer is not reading.")))
+      (refuse "The minibuffer is not reading")))
 
 (defun choose-minibuffer-answer (editor)
   "End the question EDITOR's minibuffer asks with what \\<minibuffer>\\[minibuffer-finish]
@@ -407,7 +421,7 @@ CHANGED called once with it there."
         (*question-last-command* nil)
         (*minibuffer-question-keymap* keymap)
         (*minibuffer-history* (and history (list history -1 nil))))
-    (when (editor-minibuffer-active editor) (refuse "The minibuffer is already in use."))
+    (when (editor-minibuffer-active editor) (refuse "The minibuffer is already in use"))
     ;; a list of completions in a buffer closes when the minibuffer asks something
     (close-popup editor)
     (setf (editor-minibuffer-prompt editor) (values (escape-controls prompt))
@@ -688,9 +702,7 @@ it, and \\`C-g' leaves a recording of keys going on."
          (width (reduce #'max keys :key #'length :initial-value 0))
          (lines (loop for (key . words) in choices
                       when words collect (format nil "~va  ~a" width key words))))
-    (asking-with-details ((cond ((and details lines) (format nil "~a~%~%~{~a~^~%~}" details lines))
-                                (lines (format nil "~{~a~^~%~}" lines))
-                                (t details)))
+    (asking-with-details ((if lines (details-with-words details (format nil "~{~a~^~%~}" lines)) details))
       (loop for asked = question then (format nil "Answer ~a. ~a" (answer-keys-words keys) question)
             do (let ((key (read-key asked :fresh fresh)))
                  (when (quit-key-p key) (quit-asking fresh))
@@ -866,6 +878,15 @@ offered while it is selected."
       (when (plusp p)
         (replace-minibuffer-text (1- p) p "")))))
 
+(define-command minibuffer-delete-char (:interactive nil)
+  "Delete the character at the minibuffer cursor, a letter with its accents or
+an emoji with its skin tone whole, or the text a question offered while it is
+selected."
+  (unless (drop-offered-text)
+    (let ((p (editor-minibuffer-point *editor*)))
+      (when (< p (length (editor-minibuffer-text *editor*)))
+        (replace-minibuffer-text p (tuatara.text:string-cluster-end (editor-minibuffer-text *editor*) p) "")))))
+
 (define-command minibuffer-backward-char (:interactive nil)
   "Move the minibuffer cursor left a character, a letter with its accents or
 an emoji with its skin tone one."
@@ -982,7 +1003,7 @@ when that is selected."
 (define-command minibuffer-paste (:interactive nil)
   "Put at the cursor what is on the system clipboard, without the line ending
 after it; when there is nothing there, the text killed last. A secret
-\\(READ-PASSWORD) comes from the clipboard alone and goes into the answer and
+\(READ-PASSWORD) comes from the clipboard alone and goes into the answer and
 nowhere else, not the kill ring."
   (let* ((clipboard (and *use-system-clipboard* (tuatara.frontend:frontend-clipboard (editor-frontend *editor*))))
          (kill (and (not *minibuffer-hidden*) (first (editor-kill-ring *editor*))))
@@ -1004,6 +1025,8 @@ nowhere else, not the kill ring."
       ("ESC" minibuffer-cancel)
       ("DEL" minibuffer-backward-delete-char)
       ("C-h" minibuffer-backward-delete-char)
+      ("C-d" minibuffer-delete-char)
+      ("<delete>" minibuffer-delete-char)
       ("<left>" minibuffer-backward-char)
       ("C-b" minibuffer-backward-char)
       ("<right>" minibuffer-forward-char)

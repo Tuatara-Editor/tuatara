@@ -43,12 +43,17 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 processor="$(uname -m)"
-sbcl_url=https://downloads.sourceforge.net/project/sbcl/sbcl/2.6.8/sbcl-2.6.8-source.tar.bz2
-sbcl_sha256=ad5126dfdfba5db27ee77bcc25893020fe522d0b7653d45b4c4795ade3ddc23d
-# the day of SBCL 2.6.8's release: SBCL's build ID then names it, not the
-# machine, the account and the time it was built at, which the saved program
-# would carry
-sbcl_day=1787875200
+# SBCL's release manager signs the SHA-256 of each release's unpacked source,
+# sbcl-VERSION-source.tar, in sbcl-VERSION-crhodes.asc beside it (key D683 9CA0
+# A67F 74D9 DFB7 0922 EBD5 95A9 100D 63CD): a new version's archive is held to
+# that by tools/sbcl-signature.sh, run after its sum goes in here
+sbcl_version=2.6.11
+sbcl_url=https://downloads.sourceforge.net/project/sbcl/sbcl/$sbcl_version/sbcl-$sbcl_version-source.tar.bz2
+sbcl_sha256=198009fd584aa45e4a580d3f73957d50f549c4e9d98f51b08709d407ebbe634f
+# the day of that release (2026-11-29, as sbcl.org's news gives it): SBCL's build
+# ID then names it, not the machine, the account and the time it was built at,
+# which the saved program would carry
+sbcl_day=1795910400
 # the version is the one lisp/terminal/library.pin names
 zig_version="$(sed -n 's/^zig[[:space:]]*//p' "$root/lisp/terminal/library.pin")"
 zig_url="https://ziglang.org/download/$zig_version/zig-$processor-linux-$zig_version.tar.xz"
@@ -84,11 +89,11 @@ else
   as_root apt-get update -qq
   as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sbcl >/dev/null
   echo "built by Ubuntu's sbcl $(dpkg-query -W -f='${Version}' sbcl)"
-  (cd "$work"/sbcl-2.6.8 &&
+  (cd "$work/sbcl-$sbcl_version" &&
     SOURCE_DATE_EPOCH="$sbcl_day" sh make.sh --prefix=/usr/local >"$work/sbcl-build.log" 2>&1) ||
     { tail -40 "$work/sbcl-build.log" >&2; exit 1; }
   as_root env DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq sbcl >/dev/null
-  (cd "$work"/sbcl-2.6.8 && as_root env INSTALL_ROOT=/usr/local sh install.sh >/dev/null)
+  (cd "$work/sbcl-$sbcl_version" && as_root env INSTALL_ROOT=/usr/local sh install.sh >/dev/null)
   hash -r
   sbcl --version
 fi

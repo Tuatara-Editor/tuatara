@@ -314,6 +314,13 @@
   (is equal '() (tuatara.command:match-spans '("zz") "forward")))
 
 (define-test (completion fitting-rows)
+  ;; a name with keys after it, wider than a narrow row, and an annotation
+  (dolist (width '(20 30 40))
+    (true (stringp (first (tuatara.command::candidate-row
+                           (tuatara.command:make-candidate "a-command-with-a-rather-long-name" :suffix '("(C-x C-f)"))
+                           nil width '() nil "Does something or other that is long")))))
+  ;; a prompt in a frame too narrow to leave any room for the answer
+  (is string= "" (nth-value 1 (tuatara.command::prompt-broken "Open file: " 15 -3)))
   ;; cut at the end, or in the middle keeping the directory and the name
   (is string= "abcde…" (tuatara.display:fit-columns "abcdefghij" nil 6))
   (is string= "abcdefghij" (tuatara.display:fit-columns "abcdefghij" nil 10))
