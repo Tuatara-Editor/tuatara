@@ -2761,6 +2761,30 @@ the old one put back after."
             (is string= *long-lines-text* (visited-text path))))
         (false (journal-there-p path))))))
 
+(defun call-with-locks-as (lock function)
+  "Call FUNCTION while each lock is taken by LOCK, a function of what takes it otherwise and its arguments."
+  (sb-int:encapsulate 'tuatara.runtime:lock-fd 'as-elsewhere lock)
+  (unwind-protect (funcall function)
+    (sb-int:unencapsulate 'tuatara.runtime:lock-fd 'as-elsewhere)))
+
+(defun lock-as-nfs (function fd &rest arguments &key shared &allow-other-keys)
+  "Take the lock on FD by FUNCTION as a network file system gives it: one held alone only to a descriptor open for
+writing, a shared one only to one open for reading."
+  (let ((access (logand 3 (sb-posix:fcntl fd sb-posix:f-getfl))))
+    (when (= access (if shared sb-posix:o-wronly sb-posix:o-rdonly))
+      (error "Cannot lock file descriptor ~d: Bad file descriptor" fd))
+    (apply function fd arguments)))
+
+(define-test (visiting-and-saving journal-put-back-on-a-network-file-system)
+  ;; the lock on a journal is given there only to a descriptor open for writing: a save cut short is still put back
+  (with-test-directory (dir)
+    (without-shared-blocks
+      (let ((path (merge-pathnames "big.txt" dir)))
+        (cut-short-file path)
+        (call-with-locks-as #'lock-as-nfs
+                            (lambda () (is string= *long-lines-text* (visited-text path))))
+        (false (journal-there-p path))))))
+
 (define-test (visiting-and-saving journal-left-alone-after-its-last-mark)
   ;; a change to the file seconds after the save last marked its journal is another program's
   (with-test-directory (dir)

@@ -605,13 +605,15 @@ leaves is a hidden .tuatara-copy-... name."
       (unless named (tuatara.runtime:ignoring-errors-reported ("taking away the unfinished copy ~a" scratch)
                       (delete-tree scratch))))))
 
-(defun delete-entry-at (dirfd name path cancel &optional device (depth 0))
+(defun delete-entry-at (dirfd name path cancel &key device (depth 0) locked-too)
   "DELETE-TREE for the entry NAME (octets) of the directory open as DIRFD, PATH
 its path, DEPTH directories down the tree (CHECK-TREE-DEPTH), DEVICE the one
 the tree's top is on (NIL for the top itself). True when the entry is gone;
 NIL when CANCEL stopped it first. An empty directory that cannot be read is
 removed all the same. A directory on another device, a drive mounted inside
-the tree, is not gone into: a FILE-SYSTEM-ERROR, nothing on it touched."
+the tree, is not gone into: a FILE-SYSTEM-ERROR, nothing on it touched. With
+LOCKED-TOO, a directory whose permissions keep you from deleting in it is given
+those it takes first."
   (when (and cancel (car cancel)) (return-from delete-entry-at nil))
   (let ((stamp (entry-stamp dirfd name path)))
     (when (and device (eq (stamp-kind stamp) :directory) (/= (stamp-dev stamp) device))
@@ -619,7 +621,13 @@ the tree, is not gone into: a FILE-SYSTEM-ERROR, nothing on it touched."
                                 :reason "another drive is mounted there, which is left as it is"))
     (setf device (or device (stamp-dev stamp)))
     (if (eq (stamp-kind stamp) :directory)
-        (let ((fd (handler-case (open-directory-entry dirfd name path)
+        (let ((fd (handler-case
+                      (handler-case (open-directory-entry dirfd name path)
+                        (file-system-error (condition)
+                          (unless locked-too (error condition))
+                          (with-octets-sap (sap (terminated-octets name))
+                            (%fchmodat dirfd sap #o700 +at-symlink-nofollow+))
+                          (open-directory-entry dirfd name path)))
                     (file-system-error (condition)
                       ;; a directory that cannot be read (one the kernel leaves with no
                       ;; permissions at all): gone when it is empty, else the reason it cannot be
@@ -629,25 +637,34 @@ the tree, is not gone into: a FILE-SYSTEM-ERROR, nothing on it touched."
           (and (unwind-protect
                     (progn
                       (check-tree-depth depth path)
+                      (when (and locked-too (/= #o700 (logand #o700 (stamp-mode stamp))))
+                        (check-call (%fchmod fd (logior #o700 (logand #o777 (stamp-mode stamp))))
+                                    "make deletable" path))
                       (every (lambda (entry)
-                               (delete-entry-at fd entry (entry-path path entry) cancel device (1+ depth)))
+                               (delete-entry-at fd entry (entry-path path entry) cancel
+                                                :device device :depth (1+ depth) :locked-too locked-too))
                              (fd-entry-names fd path)))
                  (sb-posix:close fd))
                (not (and cancel (car cancel)))
                (progn (remove-entry-at dirfd name path t) t)))
         (progn (remove-entry-at dirfd name path nil) t))))
 
-(defun delete-tree (path &key cancel)
+(defun delete-tree (path &key cancel locked-too)
   "Delete PATH for good: a file or a symbolic link (not where it leads), or a
 directory with all in it. CANCEL, a cons, stops it between files when its car
 turns true. True when all of PATH is gone; NIL when it was stopped, part of it
 perhaps left. Nothing in it is followed when it is a symbolic link, even one
 put there while the deleting goes on: only what is in PATH is deleted. A drive
 mounted inside it is not gone into: the deleting stops there with a
-FILE-SYSTEM-ERROR."
+FILE-SYSTEM-ERROR. It stops so too at a directory in it that may be read but not
+written in, unless LOCKED-TOO, for a tree a program made that is yours to clear,
+says to delete what such directories, and those that may not be read, hold as
+well."
   (when (and cancel (car cancel)) (return-from delete-tree nil))
   (check-tree-writing path "delete" :follow nil)
-  (call-with-parent path (lambda (dirfd name) (delete-entry-at dirfd name (native path) cancel)) :writing "delete"))
+  (call-with-parent path
+                    (lambda (dirfd name) (delete-entry-at dirfd name (native path) cancel :locked-too locked-too))
+                    :writing "delete"))
 
 (defun remove-special-entries (directory &key cancel limit)
   "Take away from DIRECTORY, and from every directory under it, everything

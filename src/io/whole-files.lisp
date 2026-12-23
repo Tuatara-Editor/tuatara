@@ -133,11 +133,13 @@ it against this one for more than WAIT seconds. What is written through FD once
 a lock held alone is had is read by no one in the meantime who takes the lock.
 On a file system that keeps no locks the lock is taken as had
 \(TUATARA.RUNTIME:LOCK-FD), but with STRICT NIL and :UNLOCKED are returned,
-nothing left open. Signals FILE-SYSTEM-ERROR when it cannot be opened."
+nothing left open. Signals FILE-SYSTEM-ERROR when it cannot be opened, and an
+error, nothing left open, when its lock can be neither had nor waited for."
   (let* ((fd (handler-case (sb-posix:open (native path)
                                           (logior sb-posix:o-rdwr sb-posix:o-creat +o-nofollow+ +o-cloexec+) #o600)
                (sb-posix:syscall-error (e) (fail "open" path (sb-posix:syscall-errno e)))))
-         (had (tuatara.runtime:lock-fd fd :wait wait :shared shared)))
+         (had (tuatara.runtime:with-fd-closed-on-error (fd)
+                (tuatara.runtime:lock-fd fd :wait wait :shared shared))))
     (cond ((and had (not (and strict (eq had :unlocked)))) fd)
           (t (sb-posix:close fd) (values nil had)))))
 

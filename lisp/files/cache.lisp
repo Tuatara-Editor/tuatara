@@ -505,8 +505,9 @@ later of ENTRY's and its STAMP's time; NIL when ENTRY is pinned."
 all in it, and forget the entry it was: true when it is gone, else NIL and why,
 in words. Nothing is deleted outside the cache directory, nor through a link: a
 link there is taken away itself. A directory in use (CACHE-DIRECTORY-IN-USE-P)
-is not deleted, nor one whose in-use.lock another session takes first; a file
-a buffer visits is not deleted."
+is not deleted, nor one whose in-use.lock another session takes first, nor any
+on a file system that keeps no locks, where no one can tell whether another
+session uses it; a file a buffer visits is not deleted."
   (let* ((native (tuatara.io:native path))
          (directory-p (uiop:string-suffix-p native "/"))
          (bare (string-right-trim "/" native))
@@ -528,21 +529,73 @@ a buffer visits is not deleted."
           ((not directory-p) (values nil "it is a directory"))
           ((cache-directory-in-use-p native) (values nil "it is in use"))
           (t
-           (let* ((lock (tuatara.io:path-join native "in-use.lock"))
-                  (fd (ignoring-errors-reported ("clearing ~a" native) (tuatara.io:open-lock-file lock))))
+           (multiple-value-bind (fd why)
+               (ignoring-errors-reported ("clearing ~a" native)
+                 (tuatara.io:open-lock-file (tuatara.io:path-join native "in-use.lock") :strict t))
              (unwind-protect
-                  (cond ((and fd (lock-still-named-p fd lock))
-                         ;; moved aside first, so that no session finds it half deleted
-                         (let ((gone (concatenate 'string (tuatara.io:parent-path bare) ".gone-"
-                                                  (tuatara.io:random-name))))
+                  (cond ((and fd (lock-still-named-p fd (tuatara.io:path-join native "in-use.lock")))
+                         ;; moved aside first, so that no session finds it half deleted, to where what is left
+                         ;; of it is found when the deleting does not end (CLEAR-LEFTOVERS)
+                         (let* ((item (string-right-trim "/" (or (cache-item-directory native) bare)))
+                                (made (cache-top-known-made-p place))
+                                (gone (concatenate 'string (tuatara.io:parent-path item) +gone-prefix+
+                                                   (tuatara.io:random-name))))
+                           (unless made
+                             (ignoring-errors-reported ("noting ~a" gone)
+                               (note-made-directory (cache-root) bare (concatenate 'string (cache-place gone) "/"))))
                            (tuatara.io:rename-path bare gone)
+                           ;; closed first: a network file system keeps a file deleted while it is open, and its
+                           ;; directory
+                           (tuatara.runtime:close-fd-quietly (shiftf fd nil) "~a" native)
                            (state-list-drop *cache-entries* (list place))
-                           (tuatara.io:delete-tree gone)
+                           (tuatara.io:delete-tree gone :locked-too made)
                            t))
+                        ((eq why :unlocked)
+                         (values nil "its file system keeps no locks to tell whether it is in use"))
                         ;; held, or cleared by another session before the lock was had and made again since
                         ((tuatara.io:path-kind bare :follow nil) (values nil "it is in use"))
                         (t))
                (when fd (tuatara.runtime:close-fd-quietly fd "~a" native))))))))
+
+(defun leftover-name-p (name)
+  "True when NAME, a directory's in the cache, is one CLEAR-CACHE-PATH moves
+aside to delete, or one being made has until it is whole: +GONE-PREFIX+ or
++NEW-PREFIX+ and a RANDOM-NAME."
+  (let ((prefix (find-if (lambda (prefix) (uiop:string-prefix-p prefix name)) (list +gone-prefix+ +new-prefix+))))
+    (and prefix (cl-ppcre:scan "^[0-9A-Z]{1,13}$" name :start (length prefix)) t)))
+
+(defun clear-leftovers (&key (now (get-universal-time)))
+  "Delete what a deleting or a making that did not end left in the cache: the
+directories named as LEFTOVER-NAME-P says, not in use, that have not changed for
+an hour before NOW, in the cache directory and straight in its directories. In
+one of your choosing, only those in a directory Tuatara made (CACHE-TOPS-MADE)
+or themselves noted (MADE-DIRECTORY-NOTES): a name alone never tells. One in a
+directory not known as Tuatara's keeps what is closed to writing in it, as
+CLEAR-CACHE-PATH does. Reads the disk: for a thread of its own."
+  (let* ((root (cache-root)) (chosen (cache-directory-chosen-p))
+         (tops (and chosen (cache-tops-made)))
+         (identities (mapcar #'car (made-directory-notes))))
+    (flet ((entries (directory)
+             (ignoring-errors-reported ("listing ~a" directory) (tuatara.io:directory-entries directory)))
+           (clear (path made)
+             (let ((changed (and (eq :directory (tuatara.io:path-kind path :follow nil))
+                                 (getf (tuatara.io:path-times path) :changed))))
+               (when (and changed (< (+ 3600 (mtime-universal-time changed)) now)
+                          (not (cache-directory-in-use-p (concatenate 'string path "/"))))
+                 (ignoring-errors-reported ("deleting ~a" path) (tuatara.io:delete-tree path :locked-too made)))))
+           (noted-p (path)
+             (and (member (directory-identity path) identities :test #'equal) t)))
+      (dolist (top (entries root))
+        (let* ((name (first top)) (path (concatenate 'string root name)))
+          (cond ((not (eq (fourth top) :directory)))
+                ((leftover-name-p name)
+                 (when (noted-p path) (clear path t)))
+                (t
+                 (let ((made (or (not chosen) (and (member (concatenate 'string name "/") tops :test #'string=) t))))
+                   (dolist (entry (entries (concatenate 'string path "/")))
+                     (let ((left (concatenate 'string path "/" (first entry))))
+                       (when (and (leftover-name-p (first entry)) (or made (noted-p left)))
+                         (clear left made))))))))))))
 
 (defun forget-old-copies (directory &key (now (get-universal-time)))
   "Delete what DIRECTORY holds that was last used more than *CACHE-KEEP*
@@ -561,7 +614,7 @@ one of your choosing, from a directory Tuatara is not known to have made
              (directory-p (and stamp (eq (tuatara.io:stamp-kind stamp) :directory)))
              (whole (if directory-p (tuatara.io:slash-ended path) path))
              (clears (and stamp (cache-clears-at (and directory-p (cache-entry-at whole)) stamp))))
-        (when (and clears (< clears now))
+        (when (and clears (< clears now) (string/= +made-mark+ (first entry)))
           (ignoring-errors-reported ("clearing ~a" whole) (clear-cache-path whole)))))))
 
 (defvar *old-copies-swept* (make-hash-table :test 'equal :synchronized t)
@@ -594,13 +647,15 @@ on whenever the cache is looked through (CLEAR-OLD-CACHE)."
   "Clear from the cache what was last used more than *CACHE-KEEP* before NOW:
 in the directories of private directories this session made some in
 \(FORGET-OLD-COPIES), and every entry kept between sessions that is neither
-pinned nor in use; an entry whose directory is gone is forgotten. The cache
+pinned nor in use; an entry whose directory is gone is forgotten, and what a
+deleting that did not end left goes (CLEAR-LEFTOVERS). The cache
 directory is looked for first, so that a drive lost or found meanwhile is
 noticed (CACHE-ROOT); the directories of another one, before *CACHE-DIRECTORY*
 was changed, are left alone (*OLD-COPIES-ROOTS*). While the directory *CACHE-DIRECTORY* names is away
 and the cache kept in memory meanwhile, the entries kept between sessions
 are left as they are: their directories are on the drive."
   (ignoring-errors-reported ("looking for the cache directory") (tuatara.io:cache-directory))
+  (clear-leftovers :now now)
   ;; a directory whose first sweep goes on is left to it
   (loop for (directory . swept) in (locked-table-entries *old-copies-swept*)
         for root = (gethash directory *old-copies-roots*)
@@ -722,8 +777,8 @@ they are still wanted. Reads the disk: for a thread of its own."
                      (place (concatenate 'string name (first child) (if directory-p "/" "")))
                      (entry (and directory-p (gethash place kept))))
                 (when (and stamp (member (fourth child) '(:directory :regular))
-                           (not (member (first child) '("in-use.lock" "writing.lock") :test #'string=))
-                           (not (uiop:string-prefix-p ".gone-" (first child)))
+                           (not (member (first child) (list "in-use.lock" "writing.lock" +made-mark+) :test #'string=))
+                           (not (leftover-name-p (first child)))
                            (or (null kind) (and entry (string= (cache-entry-kind entry) (cache-kind-name kind)))))
                   (push (cache-item (concatenate 'string root place) title entry stamp
                                     :swept (or kind (some (lambda (s) (uiop:string-prefix-p s place)) swept))

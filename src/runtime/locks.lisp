@@ -47,21 +47,43 @@ for every descriptor of it duplicated from FD too."
   (%flock fd +lock-let-go+)
   nil)
 
+(defun open-to-lock (native)
+  "A file descriptor (FD) of the file at NATIVE, a path as the system spells it,
+open for taking a lock on it (LOCK-FD), or NIL and the system's error number when
+it cannot be opened. A plain file is open for writing too where that is allowed,
+though nothing is written: a network file system gives a lock held alone only to
+such a descriptor. A link is not followed, and a named pipe or a device there is
+never waited on."
+  (flet ((open-as (access)
+           (sb-posix:open native (logior access sb-posix:o-nonblock sb-posix:o-nofollow +o-cloexec+))))
+    (handler-case
+        (or (and (sb-posix:s-isreg (sb-posix:stat-mode (sb-posix:lstat native)))
+                 (handler-case (open-as sb-posix:o-rdwr) (sb-posix:syscall-error () nil)))
+            (open-as sb-posix:o-rdonly))
+      (sb-posix:syscall-error (condition) (values nil (sb-posix:syscall-errno condition))))))
+
 (defun lock-held-p (native &key shared)
   "True when a lock on the file at NATIVE, a path as the system spells it, is
 held now, by another process or this one: one held alone, or with SHARED a
 shared one as well; NIL when it is free or there is no such file. Only a plain
 file counts: a link is not followed, and a named pipe or a device there is
-never waited on. A log is in use while a session writes to it
-\(OPEN-ROTATED-LOG holds a shared lock on it), so (LOCK-HELD-P LOG :SHARED T)
-tells whether one does."
-  (let ((fd (handler-case (sb-posix:open native (logior sb-posix:o-rdonly sb-posix:o-nonblock sb-posix:o-nofollow
-                                                        +o-cloexec+))
-              (sb-posix:syscall-error () nil))))
-    (and fd
-         (unwind-protect (and (sb-posix:s-isreg (sb-posix:stat-mode (sb-posix:fstat fd)))
-                              (not (lock-fd fd :shared (not shared))))
-           (sb-posix:close fd)))))
+never waited on. One whose lock cannot be asked about, as on a network file
+system it may not be written on, or with no descriptor left to open it by,
+counts as held. A log is in use while a
+session writes to it (OPEN-ROTATED-LOG holds a shared lock on it), so
+\(LOCK-HELD-P LOG :SHARED T) tells whether one does."
+  (multiple-value-bind (fd errno) (open-to-lock native)
+    (if (null fd)
+        ;; none there, or no plain file; any other failure tells nothing of the lock
+        (unless (member errno (list sb-posix:enoent sb-posix:enotdir sb-posix:eloop sb-posix:enxio sb-posix:enodev))
+          (debug-report :file "Taking ~a as in use: ~a" native (sb-int:strerror errno))
+          t)
+        (unwind-protect (and (sb-posix:s-isreg (sb-posix:stat-mode (sb-posix:fstat fd)))
+                             (not (handler-case (lock-fd fd :shared (not shared))
+                                    (error (condition)
+                                      (debug-report :file "Taking ~a as in use: ~a" native condition)
+                                      nil))))
+          (sb-posix:close fd)))))
 
 (defun call-with-directory-held (native function)
   "Call FUNCTION with the directory holding the file NATIVE, a path as the
@@ -73,7 +95,8 @@ then called anyway. Returns what FUNCTION returns."
          (fd (handler-case (sb-posix:open directory (logior sb-posix:o-rdonly sb-posix:o-directory +o-cloexec+))
                (sb-posix:syscall-error () nil))))
     (unwind-protect
-         (progn (unless (and fd (lock-fd fd :wait 2))
+         (progn (unless (and fd (handler-case (lock-fd fd :wait 2)
+                                    (error () nil)))
                   (debug-report :file "Using the files in ~a without holding it" directory))
                 (funcall function))
       (when fd (sb-posix:close fd)))))
@@ -89,7 +112,8 @@ before, the latest first: NATIVE, then NATIVE.1 to NATIVE.KEEP."
   (:documentation "A log to be opened is something other than a plain file, such as a named pipe."))
 
 (defun open-rotated-log (native &key rotate)
-  "A descriptor open for writing at the end of the log at NATIVE, made
+  "A descriptor open for writing at the end of the log at NATIVE (and for
+reading, without which a network file system gives no shared lock), made
 readable and writable by you alone from the start, holding a shared lock on
 it while it is open. With ROTATE (once a session), when no other session is
 writing to it, a new one is begun, the logs of the sessions before kept as
@@ -100,9 +124,10 @@ NATIVE is not followed, nor anything but a plain file written to (a named pipe
 there is put aside when rotating, else refused), and programs started are not
 given the descriptor. Two sessions beginning at once rotate one after the
 other, the directory held alone from the look to the lock taken
-\(CALL-WITH-DIRECTORY-HELD). An error when it cannot be opened."
+\(CALL-WITH-DIRECTORY-HELD). One you may not open, as a session of another
+account left it, is put aside too. An error when it cannot be opened."
   (flet ((open-log ()
-           (let ((fd (sb-posix:open native (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-append
+           (let ((fd (sb-posix:open native (logior sb-posix:o-rdwr sb-posix:o-creat sb-posix:o-append
                                                    sb-posix:o-nofollow sb-posix:o-nonblock +o-cloexec+)
                                     #o600)))
              (with-fd-closed-on-error (fd)
@@ -118,7 +143,11 @@ other, the directory held alone from the look to the lock taken
         (call-with-directory-held
          native
          (lambda ()
-           (unless (lock-held-p native :shared t)
+           (unless (and (lock-held-p native :shared t)
+                        ;; one this account may not open, left by another, is written to by no session of its own
+                        (multiple-value-bind (fd errno) (open-to-lock native)
+                          (when fd (sb-posix:close fd))
+                          (not (eql errno sb-posix:eacces))))
              (loop for (kept log) on (reverse (rotated-log-names native))
                    while log
                    do (handler-case (sb-posix:rename log kept)

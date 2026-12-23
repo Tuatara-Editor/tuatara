@@ -749,9 +749,8 @@ when the file was put back, or changed by the one waited for."
                (tell-journal-left target journal-path (format nil "left as it is, as ~a" why) begun-here)
                (return-from recover-from-journal nil)))
         (handler-case
-            (let ((journal (handler-case (sb-posix:open journal-path (logior sb-posix:o-rdonly sb-posix:o-nonblock
-                                                                             +o-nofollow+ +o-cloexec+))
-                             (sb-posix:syscall-error (e) (fail "read" journal-path (sb-posix:syscall-errno e))))))
+            (let ((journal (multiple-value-bind (fd errno) (tuatara.runtime:open-to-lock journal-path)
+                             (or fd (fail "read" journal-path errno)))))
               (unwind-protect
                    (let ((refusal (journal-refusal journal journal-path (fd-stamp fd path))))
                      (when refusal (left-alone refusal))

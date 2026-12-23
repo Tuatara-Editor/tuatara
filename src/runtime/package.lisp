@@ -27,7 +27,7 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:thread-result #:left-running #:locked-table-entries
            #:set-debug #:milliseconds-since #:seconds-since #:deadline-in #:deadline-passed-p #:seconds-left
            #:milliseconds-left
-           #:wait-until #:*debug-log-path* #:lock-held-p #:debug-report-line #:backtrace-lines
+           #:wait-until #:*debug-log-path* #:lock-held-p #:open-to-lock #:debug-report-line #:backtrace-lines
            #:reporting-errors #:handling-errors-reported #:ignoring-errors-reported
            #:ignoring-errors-and-stops
            #:close-fd-quietly #:with-fd-closed-on-error

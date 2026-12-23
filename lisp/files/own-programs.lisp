@@ -67,7 +67,7 @@ is not known to have made the directory (CACHE-TOP-KNOWN-MADE-P)."
                             (eq :directory (tuatara.io:path-kind (concatenate 'string directory "squashfs-root")
                                                                  :follow nil))))
                    ;; moved aside by CLEAR-CACHE-PATH
-                   (and (uiop:string-prefix-p ".gone-" name)
+                   (and (uiop:string-prefix-p +gone-prefix+ name)
                         (eq :directory (tuatara.io:path-kind (string-right-trim "/" directory) :follow nil))))
             do (ignoring-errors-reported ("deleting ~a" directory) (clear-cache-path directory)))))
 
@@ -78,16 +78,15 @@ your own program, into appimages/NAME/ in the cache, NAME its file's, once for
 each version of it, the older ones not in use deleted (FORGET-OLDER-APPIMAGES).
 It is unpacked under the lock of unpacking.lock there, so that a second
 unpacking of it at the same time, in this session or another, waits for the
-first and takes what it made, and it counts as unpacked only once the file
-unpacked is written beside it, after all of it. CANCEL, a cons, a job's, is
-heeded while the lock is waited for and once the unpacking is done."
+first and takes what it made. It is unpacked under a name of its own and given
+its version's once the file unpacked is written beside it, after all of it.
+CANCEL, a cons, a job's, is heeded while the lock is waited for and once the
+unpacking is done."
   (let* ((stamp (tuatara.io:path-stamp program))
          (root (appimage-directory program))
          (version (format nil "~d-~d" (tuatara.io:stamp-size stamp) (tuatara.io:stamp-mtime stamp)))
          (directory (tuatara.io:path-join root (format nil "~a/" version)))
-         (unpacked (concatenate 'string directory "squashfs-root/"))
-         (app-run (concatenate 'string unpacked "AppRun"))
-         (done (concatenate 'string directory "unpacked")))
+         (unpacked (concatenate 'string directory "squashfs-root/")))
     (unless (appimage-unpacked-p directory)
       (tuatara.io:ensure-private-directory root)
       (let ((lock (loop with lock-file = (tuatara.io:path-join root "unpacking.lock")
@@ -100,20 +99,39 @@ heeded while the lock is waited for and once the unpacking is done."
         (unwind-protect
              (unless (appimage-unpacked-p directory)
                (forget-older-appimages root version)
-               ;; what an unpacking that did not end left
-               (when (tuatara.io:path-kind directory :follow nil)
-                 (ignoring-errors-reported ("deleting ~a" directory) (tuatara.io:delete-tree directory)))
-               (tuatara.io:ensure-private-directory directory)
-               (let ((ended-well (nth-value 1 (tuatara.io:program-output (list program "--appimage-extract")
-                                                                         :capture nil :seconds 600
-                                                                         :directory directory))))
-                 (when (car cancel)
-                   (ignoring-errors-reported ("deleting ~a" directory) (tuatara.io:delete-tree directory))
-                   (tuatara.runtime:job-check-stop))
-                 (unless (and ended-well (eq :regular (tuatara.io:path-kind app-run)))
-                   (ignoring-errors-reported ("deleting ~a" directory) (tuatara.io:delete-tree directory))
-                   (refuse "~a could not be unpacked" (abbreviated-path program)))
-                 (tuatara.io:write-private-file done "")))
+               ;; in a directory of its own until it is whole, so that no other session deletes it meanwhile
+               (let* ((top (private-cache-directory "appimages/"))
+                      (new (concatenate 'string top +new-prefix+ (tuatara.io:random-name) "/"))
+                      ;; in use, so that it is not taken for one left (CLEAR-LEFTOVERS)
+                      (fd (hold-cache-directory new)) (named nil))
+                 (unwind-protect
+                      (let ((ended-well (nth-value 1 (tuatara.io:program-output (list program "--appimage-extract")
+                                                                                :capture nil :seconds 600
+                                                                                :directory new))))
+                        (when (car cancel) (tuatara.runtime:job-check-stop))
+                        (unless (and ended-well
+                                     (eq :regular (tuatara.io:path-kind
+                                                   (concatenate 'string new "squashfs-root/AppRun"))))
+                          (refuse "~a could not be unpacked" (abbreviated-path program)))
+                        (tuatara.io:write-private-file (concatenate 'string new "unpacked") "")
+                        ;; one of that version not whole is no one's work: no unpacking is done under that name
+                        (when (and (tuatara.io:path-kind directory :follow nil) (not (appimage-unpacked-p directory)))
+                          (let ((gone (concatenate 'string top +gone-prefix+ (tuatara.io:random-name))))
+                            (tuatara.io:rename-path (string-right-trim "/" directory) gone)
+                            (ignoring-errors-reported ("deleting ~a" gone)
+                              ;; made whole by another session meanwhile, where no locks are kept: put back
+                              (if (appimage-unpacked-p (concatenate 'string gone "/"))
+                                  (tuatara.io:rename-path gone (string-right-trim "/" directory))
+                                  (tuatara.io:delete-tree gone :locked-too t)))))
+                        (handler-case (progn (tuatara.io:rename-path (string-right-trim "/" new)
+                                                                     (string-right-trim "/" directory))
+                                             (setf named t))
+                          ;; unpacked by another session meanwhile, where no locks are kept: that one serves
+                          (tuatara.io:file-system-error (condition)
+                            (unless (appimage-unpacked-p directory) (error condition)))))
+                   (tuatara.runtime:close-fd-quietly fd "~a" new)
+                   (unless named
+                     (ignoring-errors-reported ("deleting ~a" new) (tuatara.io:delete-tree new :locked-too t))))))
           (sb-posix:close lock))))
     unpacked))
 

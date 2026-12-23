@@ -711,3 +711,370 @@ entries go by themselves when their directories are not there."
         (true (probe-file held))
         (true (probe-file later))
         (false (probe-file free))))))
+
+;;; File systems that keep no locks, or lock as a network file system does, and what was never cleared
+
+(define-test (forget nothing-cleared-where-no-locks-are-kept)
+  ;; no one can tell there whether another session uses it, so it stays, and why is said
+  (with-forget-answer (t)
+    (let ((directory (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "note-5/")))
+      (tuatara.io:ensure-private-directory directory)
+      (is equal '(nil "its file system keeps no locks to tell whether it is in use")
+          (call-with-locks-as (constantly :unlocked)
+                              (lambda () (multiple-value-list (tuatara.defaults::clear-cache-path directory)))))
+      (is eq :directory (tuatara.io:path-kind directory))
+      (true (tuatara.defaults::clear-cache-path directory)))))
+
+(define-test (forget in-use-is-told-on-a-network-file-system)
+  ;; asked by a lock held alone, which is given there only to a descriptor open for writing
+  (with-forget-answer (t)
+    (let ((directory (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "note-6/")))
+      (call-with-locks-as
+       #'lock-as-nfs
+       (lambda ()
+         (let ((fd (tuatara.defaults::hold-cache-directory directory)))
+           (true (tuatara.defaults::cache-directory-in-use-p directory))
+           (sb-posix:close fd))
+         (false (tuatara.defaults::cache-directory-in-use-p directory))
+         ;; one that may not be written on cannot be asked about: taken as held
+         (let ((lock (concatenate 'string directory "in-use.lock")))
+           (sb-posix:chmod lock #o400)
+           (true (tuatara.io:lock-file-held-p lock :shared t))
+           (sb-posix:chmod lock #o600))
+         (true (tuatara.defaults::clear-cache-path directory)))))))
+
+(define-test (forget a-log-is-begun-on-a-network-file-system)
+  ;; the shared lock on a log is given there only to a descriptor open for reading
+  (with-test-directory (dir)
+    (let ((log (tuatara.io:native (merge-pathnames "shared.log" dir))))
+      (call-with-locks-as
+       #'lock-as-nfs
+       (lambda ()
+         (let ((fd (tuatara.runtime:open-rotated-log log :rotate t)))
+           (true (tuatara.runtime:lock-held-p log :shared t))
+           (sb-posix:close fd)))))))
+
+(define-test (forget no-descriptor-left-by-a-lock-refused)
+  ;; a lock that fails for a reason of its own leaves the lock file closed
+  (with-test-directory (dir)
+    (let ((taken '()))
+      (call-with-locks-as (let ((mine sb-thread:*current-thread*))
+                            (lambda (function fd &rest arguments)
+                              (cond ((eq mine sb-thread:*current-thread*) (push fd taken) (error "no"))
+                                    ;; another thread's work goes on as it would
+                                    (t (apply function fd arguments)))))
+                          (lambda ()
+                            (fail (tuatara.io:open-lock-file (concatenate 'string (namestring dir) "a.lock")))))
+      (is = 1 (length taken))
+      (fail (sb-posix:fcntl (first taken) sb-posix:f-getfd)))))
+
+(define-test (forget what-a-deleting-left-goes)
+  ;; moved aside and not deleted: gone an hour later, unless it is in a directory of yours
+  (with-forget-answer (t)
+    (let ((left (concatenate 'string (tuatara.defaults::private-cache-directory "appimages/") ".gone-1A2B/"))
+          (yours (concatenate 'string (tuatara.defaults::cache-root) "letters/.gone-1A2B/")))
+      (dolist (directory (list left yours)) (tuatara.io:ensure-private-directory directory))
+      (tuatara.defaults::clear-old-cache)
+      (is eq :directory (tuatara.io:path-kind left) "perhaps being deleted now")
+      (tuatara.defaults::clear-old-cache :now (+ (get-universal-time) 7200))
+      (false (tuatara.io:path-kind left))
+      (is eq :directory (tuatara.io:path-kind yours)))))
+
+(define-test (forget moved-aside-to-where-it-is-found)
+  ;; whatever its depth, a directory being deleted lies straight in the first directory of the cache it was in
+  (with-forget-answer (t)
+    (let* ((top (tuatara.defaults::private-cache-directory "appimages/"))
+           (version (concatenate 'string top "kea/12-34/")) (aside nil))
+      (tuatara.io:ensure-private-directory version)
+      (sb-int:encapsulate 'tuatara.io:delete-tree 'noting (lambda (function path &rest arguments)
+                                                            (setf aside path)
+                                                            (apply function path arguments)))
+      (unwind-protect (true (tuatara.defaults::clear-cache-path version))
+        (sb-int:unencapsulate 'tuatara.io:delete-tree 'noting))
+      (is equal top (tuatara.io:parent-path aside))
+      (false (tuatara.io:path-kind aside)))))
+
+(define-test (forget directories-not-writable-are-cleared)
+  ;; an AppImage may hold directories no one may write in: cleared all the same, while a tree of yours is not
+  (with-forget-answer (t)
+    (let* ((version (concatenate 'string (tuatara.defaults::private-cache-directory "appimages/") "kea/56-78/"))
+           (inner (concatenate 'string version "squashfs-root/lib/")))
+      (tuatara.io:ensure-private-directory inner)
+      (put-file (concatenate 'string inner "file") "x")
+      (sb-posix:chmod (string-right-trim "/" inner) #o500)
+      (fail (tuatara.io:delete-tree version) 'tuatara.io:file-system-error)
+      (true (ignore-errors (tuatara.defaults::clear-cache-path version)))
+      (false (tuatara.io:path-kind version))
+      ;; nor does one no one may read stay
+      (tuatara.io:ensure-private-directory inner)
+      (put-file (concatenate 'string inner "file") "x")
+      (sb-posix:chmod (string-right-trim "/" inner) #o100)
+      (true (ignore-errors (tuatara.defaults::clear-cache-path version)))
+      (false (tuatara.io:path-kind version))
+      (false (find-if #'tuatara.defaults::leftover-name-p
+                      (tuatara.io:directory-entries (tuatara.defaults::private-cache-directory "appimages/"))
+                      :key #'first)))))
+
+(define-test (forget known-without-birth-times)
+  ;; where no birth times are kept, what Tuatara made is known by a mark in it, and one of yours put there is not
+  (with-forget-answer (t)
+    (sb-int:encapsulate 'tuatara.io:path-times 'no-births
+                        (lambda (function path) (let ((times (funcall function path)))
+                                                  (when times (list* :born nil times)))))
+    (unwind-protect
+         (let* ((made (tuatara.defaults::private-cache-directory "latex/"))
+                (mark (concatenate 'string made ".tuatara-made")))
+           (is equal '("latex/") (tuatara.defaults::cache-tops-made))
+           ;; old as it grows, the mark is not swept with what is old
+           (sb-posix:utimes mark 1000 1000)
+           (tuatara.defaults::forget-old-copies made)
+           (is equal '("latex/") (tuatara.defaults::cache-tops-made))
+           (tuatara.io:rename-path (string-right-trim "/" made)
+                                   (concatenate 'string (tuatara.defaults::cache-root) "elsewhere"))
+           (tuatara.io:make-directory made #o700)
+           (is equal '() (tuatara.defaults::cache-tops-made)))
+      (sb-int:unencapsulate 'tuatara.io:path-times 'no-births))))
+
+(define-test (forget noted-before-it-has-its-name)
+  ;; at no moment is there a directory Tuatara made under its name that is not noted as its own
+  (with-forget-answer (t)
+    (let ((there :not-asked))
+      (sb-int:encapsulate 'tuatara.io:append-to-file 'looking
+                          (lambda (function path &rest arguments)
+                            (when (search "made-directories" (tuatara.io:native path))
+                              (setf there (tuatara.io:path-kind (concatenate 'string (tuatara.defaults::cache-root)
+                                                                             "latex"))))
+                            (apply function path arguments)))
+      (unwind-protect (tuatara.defaults::private-cache-directory "latex/")
+        (sb-int:unencapsulate 'tuatara.io:append-to-file 'looking))
+      (is eq nil there)
+      (is equal '("latex/") (tuatara.defaults::cache-tops-made)))))
+
+(define-test (forget a-cache-directory-of-yours-keeps-its-permissions)
+  ;; making a directory in it changes nothing of the one you chose
+  (with-forget-answer (t)
+    (let ((root (string-right-trim "/" (tuatara.defaults::cache-root))))
+      (sb-posix:chmod root #o755)
+      (tuatara.defaults::private-cache-directory "latex/")
+      (is = #o755 (logand #o777 (sb-posix:stat-mode (sb-posix:stat root)))))))
+
+(define-test (forget an-empty-owner-lock-is-no-owner)
+  ;; a session ended before it wrote its name there: gone once old, and not while a session holds it
+  (with-forget-answer (t)
+    (let* ((base (tuatara.defaults::private-cache-directory "bare-state/"))
+           (left (concatenate 'string base "left/")) (held (concatenate 'string base "held/")) (fd nil))
+      (dolist (directory (list left held))
+        (tuatara.io:ensure-private-directory directory)
+        (put-file (concatenate 'string directory "owner.lock") "")
+        (sb-posix:utimes (string-right-trim "/" directory) 1000 1000))
+      (setf fd (tuatara.io:open-lock-file (concatenate 'string held "owner.lock")))
+      (unwind-protect (tuatara.defaults::forget-abandoned-directories "bare-state/")
+        (sb-posix:close fd))
+      (false (tuatara.io:path-kind left))
+      (is eq :directory (tuatara.io:path-kind held)))))
+
+(define-test (forget a-lock-that-cannot-be-opened-counts-as-held)
+  ;; one that may not be opened tells nothing of its lock; no file there is no lock
+  (with-test-directory (dir)
+    (let ((lock (concatenate 'string (namestring dir) "owner.lock")))
+      (false (tuatara.io:lock-file-held-p lock))
+      (put-file lock "")
+      (false (tuatara.io:lock-file-held-p lock))
+      (sb-posix:chmod lock 0)
+      (true (tuatara.io:lock-file-held-p lock)))))
+
+(define-test (forget no-lock-open-in-what-is-deleted)
+  ;; a network file system keeps a file deleted while it is open, so that its directory could not be deleted
+  (with-forget-answer (t)
+    (let ((item (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "note-7/"))
+          (left (concatenate 'string (tuatara.defaults::private-cache-directory "bare-state/") "left/"))
+          (open '()))
+      (tuatara.io:ensure-private-directory item)
+      (tuatara.io:ensure-private-directory left)
+      (put-file (concatenate 'string left "owner.lock") (machine-instance))
+      (sb-int:encapsulate 'tuatara.io:delete-tree 'looking
+                          (lambda (function path &rest arguments)
+                            (dolist (lock '("/in-use.lock" "/owner.lock"))
+                              (when (tuatara.io:lock-file-held-p (concatenate 'string (string-right-trim "/" path) lock)
+                                                                 :shared t)
+                                (push path open)))
+                            (apply function path arguments)))
+      (unwind-protect (progn (true (tuatara.defaults::clear-cache-path item))
+                             (tuatara.defaults::forget-abandoned-directories "bare-state/"))
+        (sb-int:unencapsulate 'tuatara.io:delete-tree 'looking))
+      (is equal '() open)
+      (false (tuatara.io:path-kind item))
+      (false (tuatara.io:path-kind left)))))
+
+(define-test (forget nothing-left-of-an-owned-directory-not-made)
+  ;; its lock file could not be written, the disk full: no directory and no descriptor stay
+  (with-forget-answer (t)
+    (let ((base (tuatara.defaults::private-cache-directory "bare-state/")) (taken nil))
+      (sb-int:encapsulate 'tuatara.io:write-octets 'full
+                          (lambda (function fd &rest arguments)
+                            (if (search "owner.lock" (princ-to-string (getf (rest arguments) :path)))
+                                (progn (setf taken fd) (error "No space left on device"))
+                                (apply function fd arguments))))
+      (unwind-protect (fail (tuatara.defaults::make-owned-directory "bare-state/"))
+        (sb-int:unencapsulate 'tuatara.io:write-octets 'full))
+      (true taken)
+      (fail (sb-posix:fcntl taken sb-posix:f-getfd))
+      (is equal '() (remove "." (tuatara.io:directory-entries base) :test #'uiop:string-prefix-p :key #'first)))))
+
+(define-test (forget what-a-making-left-goes)
+  ;; a session ended before the directory it made had its name: known by the note, while one of yours so named stays
+  (with-forget-answer (t)
+    (let ((root (tuatara.defaults::cache-root)))
+      (sb-int:encapsulate 'tuatara.io:rename-path 'ended (lambda (function &rest arguments)
+                                                         (declare (ignore function arguments))
+                                                         (error "ended")))
+      (sb-int:encapsulate 'tuatara.io:delete-tree 'ended (lambda (function &rest arguments)
+                                                         (declare (ignore function arguments))
+                                                         (error "ended")))
+      (unwind-protect (tuatara.defaults::private-cache-directory "latex/")
+        (sb-int:unencapsulate 'tuatara.io:rename-path 'ended)
+        (sb-int:unencapsulate 'tuatara.io:delete-tree 'ended))
+      (let ((yours (concatenate 'string root ".new-1A2B"))
+            (left (loop for (name) in (tuatara.io:directory-entries root)
+                        when (tuatara.defaults::leftover-name-p name) collect (concatenate 'string root name))))
+        (tuatara.io:make-directory yours #o700)
+        (is = 1 (length left))
+        (tuatara.defaults::clear-old-cache :now (+ (get-universal-time) 7200))
+        (false (some #'tuatara.io:path-kind left))
+        (is eq :directory (tuatara.io:path-kind yours))))))
+
+(define-test (forget protected-directories-of-yours-stay-protected)
+  ;; in a directory Tuatara did not make, what you closed to writing is not opened to be deleted
+  (with-forget-answer (t)
+    (let* ((yours (concatenate 'string (tuatara.defaults::cache-root) "photos/2024/"))
+           (inner (concatenate 'string yours "kept/")))
+      (tuatara.io:ensure-private-directory inner)
+      (put-file (concatenate 'string inner "one.jpg") "x")
+      (sb-posix:chmod (string-right-trim "/" inner) #o500)
+      (fail (tuatara.defaults::clear-cache-path yours))
+      (let ((aside (loop for (name) in (tuatara.io:directory-entries (concatenate 'string (tuatara.defaults::cache-root)
+                                                                                 "photos/"))
+                         collect name)))
+        (is = 1 (length aside))
+        ;; nor by the sweep of what such a deleting left
+        (tuatara.defaults::clear-leftovers :now (+ (get-universal-time) 7200))
+        (let ((kept (format nil "~aphotos/~a/kept" (tuatara.defaults::cache-root) (first aside))))
+          (true (probe-file (concatenate 'string kept "/one.jpg")))
+          (is = #o500 (logand #o777 (sb-posix:stat-mode (sb-posix:stat kept))))
+          (sb-posix:chmod kept #o700))))))
+
+(define-test (forget state-is-kept-though-the-cache-is-refused)
+  ;; a cache directory that cannot be had stops nothing in the state directory
+  (with-forget-answer (t)
+    (sb-int:encapsulate 'tuatara.io:cache-directory 'refused
+                        (lambda (function) (declare (ignore function)) (error "no")))
+    (unwind-protect (is eq :directory (tuatara.io:path-kind (tuatara.defaults::private-state-directory "kea/")))
+      (sb-int:unencapsulate 'tuatara.io:cache-directory 'refused))))
+
+(define-test (forget an-unpacking-under-way-is-not-deleted)
+  ;; where no locks are kept, a second unpacking of an AppImage leaves the first its files, and both end with one whole
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let ((program (slow-unpacker dir "twice-unpacker" 0.6)))
+        (call-with-locks-as
+         (constantly :unlocked)
+         (lambda ()
+           ;; what an unpacking cut short left under the version's own name is in no one's way
+           (let ((stamp (tuatara.io:path-stamp program)))
+             (tuatara.io:ensure-private-directory
+              (format nil "~a~d-~d/squashfs-root/" (tuatara.defaults::appimage-directory program)
+                      (tuatara.io:stamp-size stamp) (tuatara.io:stamp-mtime stamp))))
+           (let* ((cache tuatara-user:*cache-directory*)
+                  (threads (loop repeat 2
+                                 collect (sb-thread:make-thread
+                                          (lambda ()
+                                            (let ((tuatara-user:*cache-directory* cache))
+                                              (handler-case (tuatara.defaults::unpacked-appimage program (list nil))
+                                                (error (condition) (princ-to-string condition))))))
+                                 do (sleep 0.2)))
+                  (made (mapcar #'sb-thread:join-thread threads)))
+             (is equal (first made) (second made))
+             (true (probe-file (concatenate 'string (first made) "late"))))))
+        (false (find-if #'tuatara.defaults::leftover-name-p
+                        (tuatara.io:directory-entries (tuatara.defaults::private-cache-directory "appimages/"))
+                        :key #'first))))))
+
+(define-test (forget a-program-held-by-landlock-stays)
+  ;; the home of a program running shut in outside a process shut in is in use until it is taken away
+  (with-forget-answer (t)
+    (let* ((run (tuatara.io::make-shut-in-run '() '() :held t)) (home (first run)))
+      (true (tuatara.defaults::cache-directory-in-use-p home))
+      (false (tuatara.defaults::clear-cache-path home))
+      (is eq :directory (tuatara.io:path-kind home))
+      (tuatara.io::remove-shut-in-run run)
+      (false (tuatara.io:path-kind home)))))
+
+(define-test (forget a-log-of-another-account-is-put-aside)
+  ;; a log this account may not open, as one run as root leaves, does not stop every later one
+  (with-test-directory (dir)
+    (let ((log (tuatara.io:native (merge-pathnames "shared.log" dir))))
+      (put-file log "theirs")
+      (sb-posix:chmod log 0)
+      (let ((fd (ignore-errors (tuatara.runtime:open-rotated-log log :rotate t))))
+        (true fd)
+        (when fd (sb-posix:close fd)))
+      (true (probe-file (concatenate 'string log ".1"))))))
+
+(define-test (forget a-name-alone-is-no-leftover)
+  ;; in a directory of yours called as one a kind of entry has, what is named as a leftover goes only when noted
+  (with-forget-answer (t)
+    (let* ((root (tuatara.defaults::cache-root)) (kind "kea-things") (top (concatenate 'string root "kea-things/"))
+           (yours (concatenate 'string top ".new-PHOTOS")) (entry (concatenate 'string top "entry/"))
+           (later (+ (get-universal-time) 7200)))
+      (tuatara.defaults::define-cache-kind kind "kea-things/" "Kea")
+      (unwind-protect
+           (progn
+             (tuatara.io:ensure-private-directory yours)
+             (tuatara.io:ensure-private-directory entry)
+             ;; a deleting of Tuatara's own there that did not end
+             (sb-int:encapsulate 'tuatara.io:delete-tree 'ended (lambda (function &rest arguments)
+                                                                (declare (ignore function arguments))
+                                                                (error "ended")))
+             (unwind-protect (ignore-errors (tuatara.defaults::clear-cache-path entry))
+               (sb-int:unencapsulate 'tuatara.io:delete-tree 'ended))
+             (is = 2 (length (tuatara.io:directory-entries top)))
+             (tuatara.defaults::clear-leftovers :now later)
+             (is equal '(".new-PHOTOS") (mapcar #'first (tuatara.io:directory-entries top))))
+        (remhash kind tuatara.defaults::*cache-kinds*)))))
+
+(define-test (forget what-is-being-made-is-no-leftover)
+  ;; an unpacking the computer slept through for hours is still one going on
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let ((program (slow-unpacker dir "asleep-unpacker" 0)) (swept nil))
+        (sb-int:encapsulate 'tuatara.io:write-private-file 'sweep
+                            (lambda (function path &rest arguments)
+                              (when (uiop:string-suffix-p path "/unpacked")
+                                (tuatara.defaults::clear-leftovers :now (+ (get-universal-time) 7200))
+                                (setf swept (and (probe-file (tuatara.io:parent-path path)) t)))
+                              (apply function path arguments)))
+        (unwind-protect
+             (true (probe-file (concatenate 'string (tuatara.defaults::unpacked-appimage program (list nil)) "late")))
+          (sb-int:unencapsulate 'tuatara.io:write-private-file 'sweep))
+        (true swept)))))
+
+(define-test (forget one-made-whole-meanwhile-is-put-back)
+  ;; found not whole, and whole by the time it is moved aside, where no locks are kept: the other session's serves
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let* ((program (slow-unpacker dir "meanwhile-unpacker" 0)) (stamp (tuatara.io:path-stamp program))
+             (version (format nil "~a~d-~d/" (tuatara.defaults::appimage-directory program)
+                              (tuatara.io:stamp-size stamp) (tuatara.io:stamp-mtime stamp))))
+        (tuatara.io:ensure-private-directory (concatenate 'string version "squashfs-root/"))
+        (sb-int:encapsulate 'tuatara.io:rename-path 'meanwhile
+                            (lambda (function from to &rest arguments)
+                              (when (string= from (string-right-trim "/" version))
+                                (put-file (concatenate 'string version "squashfs-root/theirs") "x")
+                                (put-file (concatenate 'string version "unpacked") ""))
+                              (apply function from to arguments)))
+        (unwind-protect (tuatara.defaults::unpacked-appimage program (list nil))
+          (sb-int:unencapsulate 'tuatara.io:rename-path 'meanwhile))
+        (true (probe-file (concatenate 'string version "squashfs-root/theirs")))
+        (false (find-if #'tuatara.defaults::leftover-name-p
+                        (tuatara.io:directory-entries (tuatara.defaults::private-cache-directory "appimages/"))
+                        :key #'first))))))

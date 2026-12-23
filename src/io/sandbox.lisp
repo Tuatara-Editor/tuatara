@@ -1167,19 +1167,25 @@ read there. The directories of WRITABLE are taken for it alone
 process not shut in, whose /tmp is the system's: the home is made in
 HELD-RUNS-DIRECTORY, FILES only in it, and WRITABLE is the caller's, neither
 taken nor looked at. What was made, as REMOVE-SHUT-IN-RUN takes it:
-\(HOME HOLDING CLAIMED . MADE), HOLDING true when **SHUT-IN-FILES** is held while
+\(HOME LOCK HOLDING CLAIMED . MADE), LOCK with HELD the descriptor holding the
+shared lock on in-use.lock in the home, so that no session clears it from the
+cache while the program runs, HOLDING true when **SHUT-IN-FILES** is held while
 FILES are there, CLAIMED the directories taken, MADE the outermost paths
 made, the last first. A FILE-SYSTEM-ERROR, nothing left made or taken, when
 something is at a path already or a directory of WRITABLE cannot be taken."
   (let ((home (if held
                   (path-join (held-runs-directory) (format nil "run-~a/" (random-name)))
                   (format nil "/tmp/tuatara-run-~a/" (random-name))))
-        (holding nil) (claimed '()) (made '()) (done nil))
+        (lock nil) (holding nil) (claimed '()) (made '()) (done nil))
     (unwind-protect
          (progn
            (unless held
              (setf claimed (claim-shut-in-writable writable)))
            (make-directory home #o700)
+           (when held
+             ;; without it the program runs all the same
+             (setf lock (tuatara.runtime:ignoring-errors-reported ("holding ~a" home)
+                          (open-lock-file (path-join home "in-use.lock") :shared t))))
            (when files
              (sb-thread:wait-on-semaphore **shut-in-files**)
              (setf holding t)
@@ -1206,8 +1212,8 @@ something is at a path already or a directory of WRITABLE cannot be taken."
                                                      (close-sealed-copy copy)))))
                         (unless needed (push path made)))))
            (setf done t)
-           (list* home holding claimed made))
-      (unless done (remove-shut-in-run (list* home holding claimed made))))))
+           (list* home lock holding claimed made))
+      (unless done (remove-shut-in-run (list* home lock holding claimed made))))))
 
 (defun remove-shut-in-run (run)
   "Take away what MAKE-SHUT-IN-RUN made, RUN, once its program has ended, in a
@@ -1215,10 +1221,12 @@ process shut in already any program it left running ended first
 \(END-STRAYS): each path made, a directory with all in it, links in it not
 followed, and its home; then let the next program given files be started,
 and its directories of WRITABLE be given to another."
-  (destructuring-bind (home holding claimed . made) run
+  (destructuring-bind (home lock holding claimed . made) run
     (unwind-protect
          (progn
            (when **shut-in** (end-strays))
+           ;; closed first: a network file system keeps a file deleted while it is open, and its directory
+           (when lock (tuatara.runtime:close-fd-quietly lock "~a" home))
            (dolist (path (append made (list home)))
              (when (path-kind path :follow nil)
                (handler-case (delete-tree path)

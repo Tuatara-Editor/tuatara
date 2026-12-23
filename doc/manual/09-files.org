@@ -812,6 +812,10 @@ is cleared =*cache-keep*= after its last use, one day as standard. So if you
 come back within a day, the copy is there, and the day counts again from when
 you close it. A pinned entry is never cleared by itself.
 
+On a file system that keeps no locks (some network drives), Tuatara cannot tell
+whether another session uses an entry, so nothing in the cache is cleared there,
+by itself or when you ask. Quit every Tuatara and delete it by hand instead.
+
 The index of a directory kept read (chapter 6) is an entry too. It is in use
 while a search reads it or while Tuatara reads the directory again, and its
 last use is when the search or the reading ended. The index of a directory you
