@@ -135,21 +135,59 @@ true to stop the reading, or NIL."
 \(OFFICE-RELATION-WITH-ID).")
   (graphic-words (make-hash-table :test 'equal)
                  :documentation "The words of each chart or diagram part OFFICE-READING has read so far, by part name,
-each (WORDS . MORE) as OFFICE-GRAPHIC-WORDS gives them."))
+each (WORDS . MORE) as OFFICE-GRAPHIC-WORDS gives them.")
+  (pictures (make-hash-table :test 'equal)
+            :documentation "Whether each part of OFFICE-READING asked about is a picture, by name (OFFICE-PICTURE-PART-P)."))
 
 (define-condition office-note-full (error) ()
   (:report "The note has as many characters as *OFFICE-NOTE-SIZE-LIMIT* allows")
   (:documentation "Signalled when the note read from an office file would take more than
 *OFFICE-NOTE-SIZE-LIMIT* characters."))
 
-(defvar *office-read-writing* nil
-  "True while a Word document is read as a note to write in rather than to
-look at: its tracked changes accepted, its hidden text and comments left
-out, a text box's text as it is, a picture a link to its file under
-*DOCX-READ-MEDIA*.")
-
 (defvar *office-reading* nil
   "The OFFICE-READING of the Office file being read.")
+
+(defvar *office-read-writing* nil
+  "True while an office document is read as a note to write in rather than to
+look at: its tracked changes accepted, its hidden text and comments left
+out, a text box's text as it is, a picture a link to its file under
+*OFFICE-READ-MEDIA*.")
+
+(defvar *office-read-media* nil
+  "Where an office document read to write in has its pictures saved, a directory's
+name as its links write it (~ for your home directory), or NIL; the pictures
+linked are gathered in *OFFICE-READ-PICTURES*, each (TARGET . FILE).")
+
+(defvar *office-read-pictures* '()
+  "The pictures an office document read to write in links to, each (TARGET . FILE).")
+
+(defun office-picture-part-p (name)
+  "True when the part NAME of the document being read is a picture a template or
+a note may keep, a PNG, JPEG, GIF, BMP, TIFF or WebP by its octets, whatever its
+name says: LibreOffice goes by them too, and hands PostScript to a program."
+  (let ((known (office-reading-pictures *office-reading*)))
+    (multiple-value-bind (picture found) (gethash name known)
+      (if found
+          picture
+          (setf (gethash name known)
+                (let ((octets (office-reading-octets-of name)))
+                  (and octets
+                       (member (nth-value 1 (tuatara.io:octets-kind (subseq octets 0 (min 65536 (length octets)))))
+                               '(:png :jpeg :gif :bmp :tiff :webp))
+                       t)))))))
+
+(defun office-saved-picture (part)
+  "A link to the file the picture of PART, a part of the document being read to
+write in, is saved as under *OFFICE-READ-MEDIA*, noted in *OFFICE-READ-PICTURES*;
+NIL where pictures are not saved, the part is no picture (OFFICE-PICTURE-PART-P)
+or its name may be no file's."
+  (when (and *office-read-writing* *office-read-media* part
+             (safe-part-name-p (tuatara.io:native-file-name part) :link t)
+             (office-picture-part-p part))
+    (let ((file (import-picture-file part *office-read-media* (tuatara.io:native-file-name part)
+                                     *office-read-pictures*)))
+      (pushnew (cons part file) *office-read-pictures* :test #'equal)
+      (format nil "[[file:~a]]" file))))
 
 (defun office-reading-part (name)
   "The part NAME of the document being read, as an XML tree, or NIL when it
@@ -745,3 +783,35 @@ of macros is found."
         (when (and enabled (null macros))
           (push (format nil "~a: its type says it holds macros" main) macros))))
     (values macros embedded outside)))
+
+(defun template-read-directory (directory)
+  "Every file under DIRECTORY, a half of a template unpacked, as (NAME .
+OCTETS), NAME its path from DIRECTORY with /, sorted; backups left out (FILES-UNDER). A
+symbolic link is never followed, nor a file reached through one: what it names
+may be a file of yours from elsewhere, so it is left out, and said to be
+\(EXPORT-NOTE). Signals a FILE-SYSTEM-ERROR when its files take more than
+*OFFICE-LARGEST-UNPACKED* octets together."
+  (let ((left *office-largest-unpacked*)
+        (links '()))
+    (multiple-value-bind (files more) (files-under directory :hidden t)
+      (when more
+        (export-note "The template's directory holds more files than are read: those past them are left out"))
+      (prog1 (sort (loop for (path . relative) in files
+                        for stamp = (tuatara.io:path-stamp path :follow nil :failure nil)
+                        ;; a link to a directory is listed as one, and walked through: what is below it too
+                        if (not (and stamp (eq (tuatara.io:stamp-kind stamp) :regular)
+                                     (tuatara.io:really-within-p path directory)))
+                          do (push relative links)
+                        else
+                          collect (let ((fd (tuatara.io:open-for-reading path t :accept '(:regular) :follow nil)))
+                                    (unwind-protect
+                                         (let ((octets (tuatara.io:fd-octets fd path
+                                                                             (tuatara.io:stamp-size
+                                                                              (tuatara.io:fd-stamp fd path))
+                                                                             left)))
+                                           (decf left (length octets))
+                                           (cons relative octets))
+                                      (sb-posix:close fd))))
+                  #'string< :key #'car)
+       (when links
+         (export-note "The template's ~{~a~^, ~} left out: a link is not followed" (nreverse links)))))))

@@ -66,10 +66,11 @@ it, at the start of the next line. ~A~ types at the end of the line you are on.
 
 ~RET~, ~DEL~ and ~<delete>~ change no text in NORMAL state, so you cannot spoil
 a file by leaning on them. ~TAB~ does nothing there either, except in the
-modes named by =*tuatara-normal-tab-modes*=, where it does what it does in
-INSERT state. =tuatara-normal-return=, =tuatara-normal-inert= and
-=tuatara-normal-tab= are the commands that stand behind those three keys. ~RET~
-follows a link in an Org buffer and does nothing in a plain text buffer.
+modes named by =*tuatara-normal-tab-modes*=, where it folds and moves as it
+does in INSERT state but never indents text or puts anything in.
+=tuatara-normal-return=, =tuatara-normal-inert= and =tuatara-normal-tab= are the
+commands that stand behind those three keys. ~RET~ follows a link in an Org
+buffer and does nothing in a plain text buffer.
 
 Typing the two keys of =*insert-escape-keys*= quickly one after the other leaves
 INSERT state too. The first goes into the text as soon as you press it, and is

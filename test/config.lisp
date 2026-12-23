@@ -475,6 +475,7 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
     (dolist (directory (list (first (tuatara.defaults::capture-template-directories))
                           (first (tuatara.defaults::logos-directories))
                           (tuatara.defaults::docx-templates-directory)
+                          (tuatara.defaults::odt-templates-directory)
                           (tuatara.defaults::latex-templates-directory)
                           (tuatara.defaults::note-templates-directory)))
       (true (uiop:string-prefix-p config directory) "~a" directory))))
@@ -892,7 +893,7 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
            (true (tuatara.runtime:setting-value-fault 'tuatara-user:*sandbox-memory* (expt 2 63)))
            (false (tuatara.runtime:setting-value-fault 'tuatara-user:*sandbox-memory* (expt 2 40)))
            (true (tuatara.runtime:setting-value-fault 'tuatara-user:*sandbox-seconds* (* 200 365 24 3600)))
-           ;; a string left in a setting, as a LET gives it, is a fault the health check names
+           ;; a string left in a setting, as a LET gives it, is a fault the self-check names
            (true (tuatara.runtime:setting-value-fault 'tuatara-user:*sandbox-seconds* "90s")))
       (setf tuatara-user:*sandbox-memory-copy-limit* limit tuatara-user:*sandbox-seconds* seconds)))
   (let ((name (intern (format nil "*KIWI-SIZE-~36r*" (random (expt 36 8))) :tuatara-user)))

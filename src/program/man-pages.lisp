@@ -211,6 +211,7 @@ sub-heading, then each setting with the first paragraph of its documentation."
     ("capture-templates/" . "your capture templates")
     ("latex-templates/" . "your LaTeX templates")
     ("docx-templates/" . "your Word templates")
+    ("odt-templates/" . "your OpenDocument templates")
     ("note-templates/" . "your note templates")
     ("logos/" . "the pictures your exported documents use")
     ("grammars/" . "the grammars you added")

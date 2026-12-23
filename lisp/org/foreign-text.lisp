@@ -142,6 +142,8 @@ NAME numbered (TUATARA.IO:NUMBERED-NAME) when another picture among
 PICTURES, each (SOURCE . FILE), has that file already; the file SOURCE was
 given before when it has one."
   (or (cdr (assoc source pictures :test #'equal))
-      (loop for n from 1
-            for file = (format nil "~a/~a" directory (tuatara.io:numbered-name name n))
-            unless (rassoc file pictures :test #'string=) return file)))
+      (let ((taken (make-hash-table :test 'equal)))
+        (loop for (nil . file) in pictures do (setf (gethash file taken) t))
+        (loop for n from 1
+              for file = (format nil "~a/~a" directory (tuatara.io:numbered-name name n))
+              unless (gethash file taken) return file))))

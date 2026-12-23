@@ -6,7 +6,7 @@
 ;;;; name is defined. A formatter lays code out as the language's own tools
 ;;;; would. Which of them go with which language comes from the table in
 ;;;; usual-tools.lisp, with what marks a language's project; *LANGUAGE-SERVERS*
-;;;; and *LANGUAGE-FORMATTERS* change it for a language. M-x check-health says
+;;;; and *LANGUAGE-FORMATTERS* change it for a language. M-x self-check says
 ;;;; which are installed.
 
 (in-package #:tuatara.lsp)
@@ -257,7 +257,7 @@ those brought to it, each (PROGRAM . FULL-NAME), sorted by program, once each."
     (sort programs #'string< :key #'car)))
 
 (defun language-tools-words (language)
-  "Two values saying what LANGUAGE's tools are here, for \\[check-health]: its
+  "Two values saying what LANGUAGE's tools are here, for \\[self-check]: its
 formatter (its program's name, ✓ after one installed, NIL for none), and its
 servers likewise, joined by commas, brought after one brought here by
 \\[server-bring-language-server]."

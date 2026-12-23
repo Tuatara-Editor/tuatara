@@ -153,6 +153,55 @@ cache on an encrypted drive keeps those copies off the plain disk:
 (setf *cache-directory* "/run/media/aroha/Data/tuatara/cache/")
 #+end_src
 
+*** Forgetting what Tuatara keeps
+
+Seven commands empty what is in the state and cache directories. Each looks at
+what there is in the background, then asks one question with the names and the
+sizes beside it. Nothing is deleted until you type =y= and press ~RET~. What is
+deleted cannot be had back, but your own files are never touched.
+
+| Command                 | What it forgets                                    |
+|-------------------------+----------------------------------------------------|
+| ~forget-core-state~     | Where you were in files and PDFs, the files and    |
+|                         | directories you chose, and the saved session.      |
+| ~forget-core-trust~     | The projects, package signers, servers and         |
+|                         | grammars you trusted. Each is asked about again.   |
+| ~forget-core-recent~    | The list of recent files.                          |
+| ~forget-core-autosave~  | The copies of changes not saved.                   |
+| ~forget-core-bookmarks~ | Every bookmark.                                    |
+| ~forget-core-cache~     | The cache, pinned entries too, but for what is in  |
+|                         | use. The logs and the compiled packages stay.      |
+| ~forget-core-all~       | All of the above, after one question.              |
+
+After a crash, the copies of changes not saved may be the only ones there are:
+look at ~M-x auto-saves-manager~ before you delete them. Copies of changes not
+saved in the Tuatara you give the command in stay. Save or close what another
+Tuatara has open first, because its copies go. To keep your bookmarks, write
+them to a file with ~M-x bookmark-export~ before you forget them.
+
+Some things are never forgotten by these commands: your configuration, the
+patterns you saved under a name, the text of the scratch buffers and the
+packages. Three lists that keep you safe stay as well: the files that came from
+outside, the projects you answered are looked at only, and the sums that tell
+whether a grammar you added has changed. Without them, such a file, project or
+grammar could be taken as trusted. ~M-x trust-project~ changes the answer for
+one project.
+
+What a Tuatara still running made in the cache for its work stays until it ends,
+and so do the copies it opened in other programs. If you chose the cache
+directory yourself (=*cache-directory*=) and it holds other things too, a
+directory Tuatara has not noted as its own stays, and the question names it:
+also one it made there before it began to note them, which you can delete by
+hand. Nor does Tuatara clear old files from such a directory by itself. The same
+is true of every directory on a disk that does not keep when a file was made.
+When something could not be deleted, such as a list another Tuatara is
+writing, the message says how much is left.
+
+A package may have a command of its own, such as ~forget-rowpaint~ and
+~forget-outlook~, for what it keeps in the state directory.
+
+#+table: commands forget-core-state forget-core-trust forget-core-recent forget-core-autosave forget-core-bookmarks forget-core-cache forget-core-all
+
 *** What to copy to another computer
 
 To have your Tuatara on another computer, copy the configuration directory,
@@ -270,7 +319,7 @@ is replaced by the standard value, and a message says so. A setting whose
 values are described only in words takes any value. A list changed where it
 stands, as by =(setf (first *gui-padding*) 4)=, is not looked at, since the
 setting still holds the same list: give the setting a new list instead.
-~M-x check-health~ lists any setting that holds a value it does not take.
+~M-x self-check~ lists any setting that holds a value it does not take.
 
 Chapter 21 lists every setting and what it is as standard.
 
@@ -1026,7 +1075,7 @@ you choose, and your own buffer comes back if you give up:
 
 #+table: faces :popup :popup-annotation :popup-bar :popup-current :popup-heading :completion-mode-directory :completion-mode-link :input-method-pending
 
-Reports and lists, such as the health report of ~M-x check-health~, have faces
+Reports and lists, such as the self-check report of ~M-x self-check~, have faces
 for the name of a field and for what cannot be changed:
 
 #+table: faces :list-label :list-read-only

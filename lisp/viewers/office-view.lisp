@@ -179,7 +179,7 @@ drawing PDFs in it."
     (message "Read as text; \\[office-view-pages] shows its pages")))
 
 (defun office-page-words ()
-  "What shows Office documents here, as M-x check-health says it."
+  "What shows Office documents here, as M-x self-check says it."
   (if (tuatara.io:sandbox-find-program *office-page-program*)
       (format nil "Word, Excel, PowerPoint and OpenDocument files' pages (and those of before 2007) by ~a ~
                    (LibreOffice: its Writer, Calc and Impress), their text by Tuatara"

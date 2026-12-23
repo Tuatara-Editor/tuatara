@@ -292,7 +292,7 @@ WORKBOOK-INSIDE, with PARTS."
 
 (define-test (template-import template-design-read-with-any-line-ends)
   ;; a design file saved with CRLF line ends gives its bullets, numbers and table style as with LF
-  (let ((design (tuatara.defaults::docx-template-design
+  (let ((design (tuatara.defaults::template-design
                  (list (cons "tuatara.txt" (tuatara.text:string-octets
                                             (format nil "table style: Grid~c~%bullets: 3~c~%numbers: 4~c~%"
                                                     #\Return #\Return #\Return)))))))
@@ -302,21 +302,21 @@ WORKBOOK-INSIDE, with PARTS."
 
 (define-test (template-import template-cell-margin-over-lines)
   ;; a table style's cell margin is found when its XML is written one element a line
-  (let ((tuatara.defaults::*docx* (tuatara.defaults::make-docx))
-        (tuatara.defaults::*docx-base-size* tuatara.defaults::*docx-base-size*)
-        (tuatara.defaults::*docx-character-ratio* tuatara.defaults::*docx-character-ratio*))
+  (let ((tuatara.defaults::*office-document* (tuatara.defaults::make-docx))
+        (tuatara.defaults::*office-base-size* tuatara.defaults::*office-base-size*)
+        (tuatara.defaults::*office-character-ratio* tuatara.defaults::*office-character-ratio*))
     (tuatara.defaults::docx-template-start
      (list (cons "tuatara.txt" (tuatara.text:string-octets (format nil "table style: Grid~%")))
            (cons "word/styles.xml"
                  (tuatara.text:string-octets
                   (format nil "<w:styles><w:style w:type=\"table\" w:styleId=\"Grid\"><w:tblPr><w:tblCellMar>~%  <w:left w:w=\"57\"/>~%</w:tblCellMar></w:tblPr></w:style></w:styles>")))))
-    (is eql 57 (getf (getf (tuatara.defaults::docx-section tuatara.defaults::*docx*) :design) :cell-margin))))
+    (is eql 57 (getf (tuatara.defaults::docx-design tuatara.defaults::*office-document*) :cell-margin))))
 
 (define-test (template-import template-headers-in-any-case)
   ;; a header named with capitals is among the template's text, where its places are, as it is filled
   (let ((parts (list (cons "word/document.xml" (tuatara.text:string-octets "<w:document><w:t>{{{body}}}</w:t></w:document>"))
                      (cons "word/Header1.xml" (tuatara.text:string-octets "<w:hdr><w:t>{{{logo:path}}}</w:t></w:hdr>")))))
-    (true (member "logo" (tuatara.defaults::docx-template-places parts) :test #'string=))
+    (true (member "logo" (tuatara.defaults::template-places (tuatara.defaults::docx-template-text parts)) :test #'string=))
     (true (tuatara.defaults::docx-header-part-p "word/Header1.xml"))))
 
 (define-test (template-import template-long-place-filled)
@@ -334,10 +334,10 @@ WORKBOOK-INSIDE, with PARTS."
 (define-test (template-import template-parts-turned-into-text-once)
   ;; a template's part is turned into text the first time it is asked for, and that text given after
   (let ((parts (list (cons "word/styles.xml" (tuatara.text:string-octets "<w:styles/>")))))
-    (is eq (tuatara.defaults::docx-part-text parts "word/styles.xml")
-        (tuatara.defaults::docx-part-text parts "word/styles.xml"))
-    (is equal "<w:styles/>" (tuatara.defaults::docx-part-text parts "word/styles.xml"))
-    (false (tuatara.defaults::docx-part-text parts "word/none.xml"))))
+    (is eq (tuatara.defaults::template-part-text parts "word/styles.xml")
+        (tuatara.defaults::template-part-text parts "word/styles.xml"))
+    (is equal "<w:styles/>" (tuatara.defaults::template-part-text parts "word/styles.xml"))
+    (false (tuatara.defaults::template-part-text parts "word/none.xml"))))
 
 (define-test (template-import imported-fields-never-org-keywords)
   ;; a field of an imported document named as a keyword that changes what a note does gets _field after

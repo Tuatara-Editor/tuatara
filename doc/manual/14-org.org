@@ -315,7 +315,8 @@ item moved with ~M-j~ or ~M-k~ takes the number of the place it moves to.
 ~TAB~ on an item with nothing after its bullet, the one ~M-RET~ has just
 made, sets it in a level. Each ~TAB~ after it sets it further in while it can
 go, then out a level at a time, and at the end puts it back where it was.
-On an item with words in it, ~TAB~ folds as before.
+On an item with words in it, ~TAB~ folds as before. In NORMAL state ~TAB~
+does all this too, but on a line of text it changes nothing.
 
 *** Checkboxes
 
@@ -807,7 +808,7 @@ are told, and for no other notification:
 - A sound file is played on the computer Tuatara runs on, apart from the
   editor, by the first of =pw-play= (PipeWire), =paplay= and =aplay= found on
   the =PATH=. A missing player or file is said once in a session. ~M-x
-  check-health~ says how the sound plays when one is set.
+  self-check~ says how the sound plays when one is set.
 
 In debug mode the debug log has a line each time the alarms go, saying which
 went, and for a sound the player started and its file, or why none was; a
@@ -2815,15 +2816,16 @@ Clean the gutters: 20 minutes
 
 ** Exporting
 
-A note is for you. A letter, a report or a set of minutes is for someone
-else, who wants a PDF or a Word document. Exporting makes one from the note.
-The headings become numbered sections, the lists become lists, the tables
-become tables, and the marks for bold and italic become bold and italic.
+A note is for you. A letter, a report or a set of minutes is for someone else,
+who wants a PDF, a Word document or a text for LibreOffice. Exporting makes
+one from the note. The headings become numbered sections, the lists become
+lists, the tables become tables, and the marks for bold and italic become bold
+and italic.
 
 Tuatara makes a PDF by way of LaTeX, a typesetting system that produces
 handsome pages. You do not need to know LaTeX, but it must be installed: the
 program =xelatex= or =lualatex=, from the collection called TeX Live. ~M-x
-check-health~ tells you whether Tuatara found one. A Word document needs
+self-check~ tells you whether Tuatara found one. A Word document needs
 nothing else installed.
 
 The export commands have no keys. Run them with ~M-x~. The command you ran
@@ -2974,10 +2976,30 @@ same tables, so you can send whichever the other person prefers.
    that =~/letter.docx= was written.
 #+end_try
 
+*** Making an OpenDocument text
+
+~M-x org-export-odt~ writes the note as an OpenDocument text (=.odt=) beside
+it, the kind of document LibreOffice writes, and ~M-x
+org-export-odt-externally~ also opens it in your desktop's word processor.
+Tuatara writes the file itself, so LibreOffice need not be installed.
+
+It has the same words, numbering, tables, pictures and links as the Word
+document, and reads the same =:EXPORT:= drawers. What =redact= and =protect=
+hide is a black bar there too, and nowhere in the file. The file names the
+title and the author the note gives, and nothing else of who made it.
+
+It takes its look from the template named with =#+template:= when that has an
+OpenDocument half, a directory of its own in =odt-templates/= in your
+configuration directory; "Your own look" below says how to make one. A note
+that names no template gets Tuatara's own look, and so does one whose template
+has no such half; for the second the echo area says so. LibreOffice fills in the
+page numbers of the contents.
+
 *** Two kinds of export
 
-The commands above all have "enhanced" in their name or, for Word, behave
-that way. There is a second, plainer family without the word.
+The commands above all have "enhanced" in their name or, for Word and
+OpenDocument, behave that way. There is a second, plainer family without the
+word.
 
 | Family   | Commands begin               | What you get                        |
 |----------+------------------------------+-------------------------------------|
@@ -3074,13 +3096,37 @@ template's name. Templates are kept in your configuration directory.
 
 The simplest start is ~M-x export-template-copy-latex~. It copies one of the
 built-in templates to your directory and opens it for you to change. If someone
-gives you a Word or LaTeX document and asks for reports that look like it,
-~M-x export-template-from-docx~ and ~M-x export-template-from-latex~ make a
-template from that document. What a Word document says of itself and of who
-made it (its author and company, its own properties, the picture of its first
-page) is left out of the template. A document from outside or in an evidence
-directory is not read: Tuatara reads it with its own readers, outside the
-sandbox, so it says why and makes nothing.
+gives you a Word or LaTeX document and asks for reports that look like it, ~M-x
+export-template-from-docx~ and ~M-x export-template-from-latex~ make a template
+from that document, and ~M-x export-template-from-odt~ does the same with an
+OpenDocument text. What a Word document says of itself and of who made it (its
+author and company, its own properties, the picture of its first page) is left
+out of the template. Its pictures are kept when they are PNG, JPEG, GIF, BMP,
+TIFF or WebP; a drawing (SVG, EMF, WMF) is left out, and so is anything that
+only has a picture's name. Macros, embedded objects, add-ins, other documents it
+takes in and a mail merge's data are left out too, and the echo area names what
+was. A document from outside or in an evidence directory is not read: Tuatara
+reads it with its own readers, outside the sandbox, so it says why and makes
+nothing.
+
+One template can serve the PDF, the Word document and the OpenDocument text.
+To give a template you have an OpenDocument half:
+
+1. Open its Word document in LibreOffice, save it as =.odt=, and close it.
+2. Press ~M-x~, type =export-template-from-odt=, press ~RET~ and give the
+   =.odt= file.
+3. Give the name the template has already. Its other halves and its note
+   template stay as they are.
+
+The document is kept as it is up to its first heading, with its headers,
+footers, styles and pages. The text from there on is where a note's text goes.
+Macros, comments, tracked changes, hidden text, forms, embedded objects and
+whatever the document fetches from elsewhere are left out, and the echo area
+names what was. Of its pictures the PNG, JPEG, GIF, BMP, TIFF and WebP ones are
+kept; a drawing (SVG, EMF, WMF) is left out, so save a logo as PNG first. Its
+lists and its paragraphs then have the template's styles; the file =tuatara.txt=
+in the template's directory names them, one on a line (=text style=, =bullets=,
+=numbers=, =table position=), to change by hand.
 
 A note template is the other half: the lines a new note of some kind starts
 with, such as the =#+template:= line and the headings every report has.
@@ -3182,13 +3228,13 @@ them over and over. Bibliography files are held to the same directories, and
 one named without an ending is looked for with =.bib= added, as BibTeX looks
 for it.
 
-#+table: commands org-export-latex-pdf-enhanced org-export-latex-pdf-enhanced-buffer org-export-latex-pdf-enhanced-externally org-export-latex-enhanced org-export-docx org-export-docx-externally org-export-html org-export-html-externally
+#+table: commands org-export-latex-pdf-enhanced org-export-latex-pdf-enhanced-buffer org-export-latex-pdf-enhanced-externally org-export-latex-enhanced org-export-docx org-export-docx-externally org-export-odt org-export-odt-externally org-export-html org-export-html-externally
 
 #+table: commands org-export-latex-pdf org-export-latex-pdf-buffer org-export-latex-pdf-externally org-export-latex latex-export-pdf latex-export-pdf-buffer latex-export-pdf-externally
 
 #+table: commands show-line-in-pdf pdf-view-show-source pdf-view-show-source-at-click
 
-#+table: commands org-insert-export-drawer describe-export-settings describe-org-keyword-settings export-template-copy-latex export-template-from-docx export-template-from-latex insert-formatted-note-template org-macro-wrap org-macro-unwrap export-check-redactions
+#+table: commands org-insert-export-drawer describe-export-settings describe-org-keyword-settings export-template-copy-latex export-template-from-docx export-template-from-odt export-template-from-latex insert-formatted-note-template org-macro-wrap org-macro-unwrap export-check-redactions
 
 #+table: settings *latex-engines* *latex-main-font* *latex-sans-font* *latex-mono-font* *logos-directory* *latex-redaction-commands*
 
@@ -3232,7 +3278,7 @@ Tuatara does with them, so Emacs still has them when the note goes back.
 | =#+STARTUP:= words other than those listed below | Ignored | Settings in your init file |
 | Fast keys and logging marks in a =#+todo:= line, =TODO(t)= | The part in brackets is dropped | ~C-c C-t~; the log settings |
 | Several =#+TODO:= lines as sets cycled one at a time | The lines are joined into one set | One line |
-| Other exporters: ASCII, Beamer, iCalendar, Markdown, ODT, Texinfo, man page | Not built. There is no export menu; the commands are run with ~M-x~ | PDF, Word or HTML |
+| Other exporters: ASCII, Beamer, iCalendar, Markdown, Texinfo, man page | Not built. There is no export menu; the commands are run with ~M-x~ | PDF, Word, OpenDocument or HTML |
 
 Some of these are left out on purpose. A note from someone else can hold code,
 a macro or a formula that Emacs would run when it opened the file. Tuatara
@@ -3301,7 +3347,8 @@ them.
 *** Hidden text
 
 Text inside =redact= or =protect= is a black box in the PDF that the enhanced
-export makes, and in the Word and web page exports. Org has no such macro.
+export makes, and in the Word, OpenDocument and web page exports. Org has no
+such macro.
 Emacs stops at the first call, with an error and no file. To export the same
 note in Emacs, give it a macro of that name:
 

@@ -359,7 +359,7 @@ terminal. WIDTH and HEIGHT are in cells. COLOURS is what it can show.
 CELL-WIDTH and CELL-HEIGHT are in pixels, or NIL. IMAGES is true when it shows
 pictures. REORDERS is true when it turns right-to-left text round itself.
 STYLE is the desktop's, :dark, :light or NIL. FONT-STEPS is a number, or NIL.
-DESCRIPTION is words for where it shows the editor. HEALTH is (LABEL . TEXT)
+DESCRIPTION is words for where it shows the editor. SELF-CHECK is (LABEL . TEXT)
 pairs. FONTS and FONT-FACES are as FRONTEND-FONTS and FRONTEND-FONT-FACES give
 them."
   (window nil :documentation "True when the client's screen is a window of its own.")
@@ -373,7 +373,7 @@ them."
   (style nil :documentation "The desktop's style the client knows, :dark, :light or NIL.")
   (font-steps nil :documentation "The steps the client's font is scaled by, or NIL.")
   (description nil :documentation "Where the client shows the editor, in words, or NIL.")
-  (health '() :documentation "What the client says of itself for the health check,
+  (self-check '() :documentation "What the client says of itself for \\[self-check],
 \(LABEL . TEXT) pairs.")
   (fonts '() :documentation "The fixed-width font families the client can show.")
   (font-faces '() :documentation "The font families and their variants the client can show."))
@@ -386,8 +386,8 @@ them."
 (defconstant +most-font-steps+ 64 "The most steps a font is scaled up or down by, either way.")
 (defconstant +most-font-name+ 256 "The most octets of the name of a font or a font family.")
 (defconstant +most-description+ 1024 "The most octets of what a frontend says it is, or of a message's words.")
-(defconstant +most-health-lines+ 64 "The most lines of a frontend's health report.")
-(defconstant +most-health-text+ 4096 "The most octets of one line of a frontend's health report.")
+(defconstant +most-self-check-lines+ 64 "The most lines of a frontend's self-check report.")
+(defconstant +most-self-check-text+ 4096 "The most octets of one line of a frontend's self-check report.")
 (defconstant +most-fonts+ 8192 "The most fonts or font families a frontend lists.")
 (defconstant +most-variants+ 256 "The most variants a font family lists.")
 (defconstant +most-variant-font+ 512 "The most octets of the name of a font variant's font.")
@@ -441,8 +441,8 @@ WHAT names them in the reason."
 
 (defun put-facts (box frontend &key whole)
   "Put what FRONTEND is (FACTS) in BOX, as fields of a message; with WHOLE,
-its health and its fonts too: :ALL for all of them, :FAMILIES for its font
-families without their variants, :NO-FONTS for its health alone."
+its self-check and its fonts too: :ALL for all of them, :FAMILIES for its font
+families without their variants, :NO-FONTS for its self-check alone."
   (multiple-value-bind (width height) (frontend-size frontend)
     (multiple-value-bind (cell-width cell-height) (frontend-cell-pixels frontend)
       (let ((steps (frontend-font-steps frontend)))
@@ -458,11 +458,11 @@ families without their variants, :NO-FONTS for its health alone."
         (put-number box (if steps (max (- +most-font-steps+) (min +most-font-steps+ steps)) 0) 2)
         (put-text box (or (frontend-description frontend) "") +most-description+)
         (when whole
-          (let ((health (frontend-health frontend)))
-            (put-number box (min +most-health-lines+ (length health)) 2)
-            (loop for (label . text) in health repeat +most-health-lines+
+          (let ((lines (frontend-self-check frontend)))
+            (put-number box (min +most-self-check-lines+ (length lines)) 2)
+            (loop for (label . text) in lines repeat +most-self-check-lines+
                   do (put-text box (princ-to-string label) +most-description+)
-                     (put-text box (princ-to-string text) +most-health-text+)))
+                     (put-text box (princ-to-string text) +most-self-check-text+)))
           (let ((fonts (and (not (eq whole :no-fonts)) (frontend-fonts frontend))))
             (put-number box (min +most-fonts+ (length fonts)) 4)
             (loop for font in fonts repeat +most-fonts+ do (put-text box font +most-font-name+)))
@@ -496,9 +496,9 @@ families without their variants, :NO-FONTS for its health alone."
     (let ((description (take-text inbox +most-description+)))
       (setf (facts-description facts) (and (plusp (length description)) description)))
     (when whole
-      (setf (facts-health facts)
-            (loop repeat (take-count inbox 2 +most-health-lines+ 8)
-                  collect (cons (take-text inbox +most-description+) (take-text inbox +most-health-text+)))
+      (setf (facts-self-check facts)
+            (loop repeat (take-count inbox 2 +most-self-check-lines+ 8)
+                  collect (cons (take-text inbox +most-description+) (take-text inbox +most-self-check-text+)))
             (facts-fonts facts)
             (loop repeat (take-count inbox 4 +most-fonts+ 4) collect (take-text inbox +most-font-name+))
             (facts-font-faces facts)

@@ -24,7 +24,7 @@
                 #:list-entry-noun #:list-mark-face
                 #:list-mark-sign #:list-preview-p #:list-question #:map-text-forms #:mark-from-outside
                 #:marked-list-mode #:mode-named
-                #:attachment-file-name #:outside-program-install-words #:file-sha256 #:sha256-hex-p #:shut-in-program
+                #:attachment-file-name #:outside-program-install-words #:file-sha256 #:sha256-hex-p #:call-with-program-shut-in
                 #:sum-source #:user-program-path #:preview-entry
                 #:render-table-list #:rimu-show-directory
                 #:set-dumpable #:show-help #:side-preview-note #:state-line-fields #:state-list-drop

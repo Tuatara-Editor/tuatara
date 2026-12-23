@@ -101,7 +101,7 @@ for a desktop whose PATH does not have them; a path as it is."
         when path collect (cons (tuatara.io:native-file-name name) path)))
 
 (defun latex-export-words ()
-  "What makes PDFs of Org and LaTeX files here, as M-x check-health says it:
+  "What makes PDFs of Org and LaTeX files here, as M-x self-check says it:
 the programs found, and whether they run shut in by the sandbox."
   (let ((engines (latex-engines-found)))
     (if engines
@@ -162,7 +162,7 @@ are there or cannot be asked."
 
 (defun latex-language-words ()
   "Which languages' hyphenation patterns are installed for the PDFs of Org and
-LaTeX, as M-x check-health says it; NIL when TeX Live cannot be asked."
+LaTeX, as M-x self-check says it; NIL when TeX Live cannot be asked."
   (let* ((engine (first (latex-engines-found)))
          (rows (remove-duplicates *export-languages* :key #'fifth :test #'string= :from-end t))
          (found (and engine (hyphenation-files-found (kpsewhich-for (cdr engine)) (mapcar #'fifth rows)))))
@@ -601,14 +601,22 @@ Landlock to those places in place of bwrap (TUATARA.IO:SANDBOX-RUN-STATUS),
 which is less than the sandbox."
   (tuatara.runtime:job-check-stop)
   (multiple-value-bind (output outcome said)
-      (apply #'tuatara.io:sandbox-run path arguments
-             :seconds *latex-sandbox-seconds* :memory *latex-sandbox-memory* :file-limit *latex-sandbox-file-limit*
-             :output-limit nil :cancel (tuatara.runtime:job-cancel job) :directory directory :ended-well ended-well
-             :landlock landlock
-             :environment (append (scratch-environment scratch) (latex-sandbox-environment path tex))
-             (let ((places (or places (latex-sandbox-places job tex path directory))))
-               (list :directories (getf places :directories) :overlays (getf places :overlays)
-                     :writable (append (and scratch (list (string-right-trim "/" scratch))) (getf places :writable)))))
+      (let* ((places (or places (latex-sandbox-places job tex path directory)))
+             (overlays (getf places :overlays))
+             (writable (append (and scratch (list (string-right-trim "/" scratch))) (getf places :writable))))
+        ;; where it writes, TeX's own cache among them, not cleared from the cache meanwhile
+        (call-with-work-held
+         (append (mapcar (lambda (place) (if (consp place) (car place) place)) writable) (mapcar #'second overlays))
+         (lambda ()
+           (tuatara.io:sandbox-run path arguments
+                                   :seconds *latex-sandbox-seconds* :memory *latex-sandbox-memory*
+                                   :file-limit *latex-sandbox-file-limit* :output-limit nil
+                                   :cancel (tuatara.runtime:job-cancel job) :directory directory
+                                   :ended-well ended-well :landlock landlock
+                                   :environment (append (scratch-environment scratch)
+                                                        (latex-sandbox-environment path tex))
+                                   :directories (getf places :directories) :overlays overlays :writable writable))
+         :cancel (tuatara.runtime:job-cancel job)))
     (declare (ignore output))
     (tuatara.runtime:job-check-stop)
     (values (eq outcome :done)
@@ -1237,7 +1245,9 @@ an earlier version can trip it. Returns the PDF made, in that directory, or NIL
 and what went wrong, as LATEX-ERRORS gives it; as a third value, with the PDF,
 what the programs making its bibliography and index said went wrong in the try
 that made it, each (PROGRAM . PROBLEMS). The program runs shut in, held by
-Landlock or, after a yes, with your rights, as LATEX-RUN-MODE decides."
+Landlock or, after a yes, with your rights, as LATEX-RUN-MODE decides. The
+caller holds LATEX-BUILD-PLACE in use (CALL-WITH-WORK-HELD), till it has taken
+the PDF from there."
   (let* ((path (latex-program-place path))
          (directory (latex-build-directory tex engine))
          (stem (tuatara.io:native-file-stem tex))
@@ -1551,18 +1561,23 @@ one does, put beside the LaTeX file."
       (mark-export-of tex job))
     (when (eq (pdf-export-then job) :latex-only)
       (return-from export-work))
-    (dolist (engine (engines-for tex (pdf-export-engines job)))
-      (multiple-value-bind (made errors failures) (run-latex job tex (car engine) (cdr engine))
-        (when made
-          (setf (pdf-export-errors job) (append (pdf-export-errors job) failures))
-          (setf (pdf-export-step job) "writing the PDF")
-          (put-copy made target)
-          (mark-export-of target job)
-          (setf (pdf-export-pdf job) target (pdf-export-engine job) (car engine))
-          (return-from export-work))
-        (push (car engine) (pdf-export-failed job))
-        (setf (pdf-export-errors job)
-              (append (pdf-export-errors job) (list (cons (car engine) errors))))))
+    ;; the working files held in use till the PDF is copied from among them
+    (call-with-work-held
+     (list (latex-build-place tex))
+     (lambda ()
+       (dolist (engine (engines-for tex (pdf-export-engines job)))
+         (multiple-value-bind (made errors failures) (run-latex job tex (car engine) (cdr engine))
+           (when made
+             (setf (pdf-export-errors job) (append (pdf-export-errors job) failures))
+             (setf (pdf-export-step job) "writing the PDF")
+             (put-copy made target)
+             (mark-export-of target job)
+             (setf (pdf-export-pdf job) target (pdf-export-engine job) (car engine))
+             (return-from export-work))
+           (push (car engine) (pdf-export-failed job))
+           (setf (pdf-export-errors job)
+                 (append (pdf-export-errors job) (list (cons (car engine) errors)))))))
+     :cancel (tuatara.runtime:job-cancel job))
     ;; the first problem the first program met, where it is in what was written
     (let ((first (first (cdr (assoc (car (last (pdf-export-failed job))) (pdf-export-errors job) :test #'string=)))))
       (refuse "~{~a~^ and ~} failed~@[ (~a)~]; *LaTeX errors* has what they said"
@@ -1871,7 +1886,8 @@ is running already."
     t))
 
 (defparameter *export-kept-directories*
-  '(latex-templates-directory docx-templates-directory note-templates-directory logos-directories)
+  '(latex-templates-directory docx-templates-directory odt-templates-directory note-templates-directory
+    logos-directories)
   "Functions giving the directories of yours an export never writes in unasked, each one
 or a list of them (EXPORT-KEPT-PLACES).")
 
@@ -2234,7 +2250,7 @@ before it was written is asked about first (EXPORT-ASKED-AGAIN)."
              (when (export-asked-again job "the document")
                (return-from tuatara.runtime:job-take-in))
              (message "Wrote ~a~{; ~a~}~@[~a~]" (abbreviated-path path) (note-export-notes job) (delivered-words job))
-             (when (eq (note-export-then job) :outside) (open-externally-file path :also '(:docx)))))
+             (when (eq (note-export-then job) :outside) (open-externally-file path :also '(:docx :odt)))))
     (t (message "~a" (tuatara.runtime:job-ending-words job)))))
 
 (define-record (docx-export (:include note-export) (:constructor make-docx-export (buffer text file then))
@@ -2246,6 +2262,16 @@ before it was written is asked about first (EXPORT-ASKED-AGAIN)."
     :description (format nil "Writing ~a as a Word document" (tuatara.io:native-file-name (docx-export-file job)))
     :verb "write the Word document"
     :left-words "no Word document written")
+
+(define-record (odt-export (:include note-export) (:constructor make-odt-export (buffer text file then))
+                           (:copier nil))
+  "An Org note being written as an OpenDocument text (NOTE-EXPORT).")
+
+(tuatara.runtime:define-job-words odt-export
+    :doing "Writing the OpenDocument text"
+    :description (format nil "Writing ~a as an OpenDocument text" (tuatara.io:native-file-name (odt-export-file job)))
+    :verb "write the OpenDocument text"
+    :left-words "no OpenDocument text written")
 
 (define-record (html-export (:include note-export) (:constructor make-html-export (buffer text file then))
                             (:copier nil))
@@ -2318,6 +2344,28 @@ a black bar, never its text, in the file; in the background."
 does, and open it in the desktop's program for Word documents."
   (start-docx-export :outside))
 
+(defun start-odt-export (then)
+  "Start writing the current buffer's Org note as an OpenDocument text beside it
+\(or where #+EXPORT_FILE_NAME says), then do THEN with it; or say why not."
+  (start-note-export then 'odt-export "odt" "an OpenDocument text" #'make-odt-export
+                     (lambda (text file) (org-odt-document text :file file))))
+
+(define-command org-export-odt (:cursors :once)
+  "Write the Org note of this buffer as an OpenDocument text (.odt), the kind of
+document LibreOffice writes, beside it, or where #+EXPORT_FILE_NAME says (its
+.odt): laid out as \\[org-export-docx] lays out a Word document, with the same
+numbering, tables, pictures and links, its :EXPORT: drawers' settings and all,
+what redact and protect hide a black bar, never its text, in the file. In the
+look of the OpenDocument half of its #+template: (~/.config/tuatara/odt-templates/,
+made by \\[export-template-from-odt]), else in Tuatara's own. No other program is
+needed; in the background."
+  (start-odt-export :file))
+
+(define-command org-export-odt-externally (:cursors :once)
+  "Write the Org note of this buffer as an OpenDocument text, as
+\\[org-export-odt] does, and open it in the desktop's program for such texts."
+  (start-odt-export :outside))
+
 (defun start-html-export (then)
   "Start writing the current buffer's Org note as a web page beside it (or
 where #+EXPORT_FILE_NAME says), then do THEN with it; or say why not."
@@ -2369,7 +2417,8 @@ the PDF and back (INSTALL-PDF-SYNC)."
                      'org-export-latex-pdf-buffer 'org-export-latex-pdf-externally
                      'org-export-latex-pdf-enhanced 'org-export-latex-pdf-enhanced-buffer
                      'org-export-latex-pdf-enhanced-externally 'org-insert-export-drawer 'org-export-docx
-                     'org-export-docx-externally 'org-export-html 'org-export-html-externally)
+                     'org-export-docx-externally 'org-export-odt 'org-export-odt-externally
+                     'org-export-html 'org-export-html-externally)
   (commands-for-mode 'latex-mode "LaTeX files" 'latex-export-pdf 'latex-export-pdf-buffer
                      'latex-export-pdf-externally)
   (place-buffers :exported :right-or-alone)

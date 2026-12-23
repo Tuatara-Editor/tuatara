@@ -204,16 +204,16 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
           (false (tuatara.defaults::evidence-writing-refusal init))
           (false (tuatara.defaults::directory-holds-evidence-p (tuatara.defaults::config-path "")))))
       (true (find-if (lambda (line) (search "cannot be read, every file evidence" line))
-                     (tuatara.defaults::evidence-health-lines))))
+                     (tuatara.defaults::evidence-self-check-lines))))
     ;; a setting that is no list of entries fails closed too
     (with-evidence-directories ("~/cases/")
       (is string= "/" (evidence-directory-of (concatenate 'string work "notes.txt"))))
-    ;; check-health: none (off), or each entry with what it matches
+    ;; self-check: none (off), or each entry with what it matches
     (with-evidence-directories ('())
-      (is equal '("Evidence directories: none (off)") (tuatara.defaults::evidence-health-lines)))
+      (is equal '("Evidence directories: none (off)") (tuatara.defaults::evidence-self-check-lines)))
     (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")
                               ,(concatenate 'string root "nothing/*/here/")))
-      (let ((lines (tuatara.defaults::evidence-health-lines)))
+      (let ((lines (tuatara.defaults::evidence-self-check-lines)))
         (true (search "2 entries" (first lines)))
         (true (search "1 directory, " (second lines)))
         (true (search "matches nothing" (third lines)))))))
@@ -857,7 +857,7 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
   (with-case-directory (root evidence work)
     (dotimes (i 30) (ensure-directories-exist (format nil "~asub~d/" evidence i)))
     (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
-      (let ((tuatara.defaults::*evidence-health-directories* 10))
+      (let ((tuatara.defaults::*evidence-self-check-directories* 10))
         (false (car (tuatara.defaults::look-for-evidence-inodes (tuatara.defaults::evidence-rules))))))))
 
 (define-test (evidence git-writes-nowhere-in-evidence)
@@ -1007,7 +1007,7 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
         (true (refused (tuatara.io:write-new-file (concatenate 'string link "/n.txt") "x")))
         (true (refused (tuatara.io:write-new-file (concatenate 'string stick "n.txt") "x")))
         (true (find-if (lambda (line) (search "counts as holding an evidence directory" line))
-                       (tuatara.defaults::evidence-health-lines))))
+                       (tuatara.defaults::evidence-self-check-lines))))
       (sb-posix:unlink link))))
 
 (define-test (evidence holding-seen-through-a-second-mount)
@@ -1539,7 +1539,7 @@ gives another device."
               (true (car look))
               (true (gethash (cons (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp)) (cdr look))))
             (false (find-if (lambda (line) (search "matches nothing" line))
-                            (tuatara.defaults::evidence-health-lines)))))))))
+                            (tuatara.defaults::evidence-self-check-lines)))))))))
 
 (define-test (evidence links-found-below-a-front-reached-through-a-link)
   ;; c/*/evidence/ with c a link to real/deep/er/cases: the link cases/1/evidence is met, and the directory it
@@ -1634,7 +1634,7 @@ gives another device."
 (define-test (evidence directory-reached-through-a-link-in-the-wildcard)
   ;; cases/*/evidence/ with cases/1 a link to drive/x: drive/x/evidence is evidence by its own path too, found
   ;; beforehand or learnt as it is gone through, refused by either name, opened safely through the link and
-  ;; listed by check-health
+  ;; listed by self-check
   (with-test-directory (dir)
     (let* ((root (namestring dir))
            (real (namestring (ensure-directories-exist (merge-pathnames "drive/x/evidence/" dir))))
@@ -2269,7 +2269,7 @@ gives another device."
 (define-test (evidence another-s-evidence-not-read)
   ;; evidence another owns, where reading cannot leave its access time alone (the system refuses O_NOATIME, as
   ;; for another's file), on a drive that keeps access times: the look for files of several names does not read
-  ;; it, a file of several names elsewhere opens safely all the same, and check-health says why
+  ;; it, a file of several names elsewhere opens safely all the same, and self-check says why
   (with-case-directory (root evidence work)
     (let ((one (tuatara.io:native (put-file (concatenate 'string work "one.txt") "one")))
           (sub (concatenate 'string evidence "sub")))
@@ -2290,7 +2290,7 @@ gives another device."
              (true (tuatara.defaults::evidence-inode-p (tuatara.io:path-stamp one)))
              (is = 946684800 (directory-access-time evidence))
              (is = 946684800 (directory-access-time sub))
-             (true (find-if (lambda (line) (search "is not read" line)) (tuatara.defaults::evidence-health-lines))))
+             (true (find-if (lambda (line) (search "is not read" line)) (tuatara.defaults::evidence-self-check-lines))))
         (sb-int:unencapsulate 'sb-posix:open 'another-s)))))
 
 (define-test (evidence few-stamped-directories-cost-nothing-at-rest)

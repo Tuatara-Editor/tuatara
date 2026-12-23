@@ -427,13 +427,16 @@ since their commit."
         (is equal '() (uiop:directory-files out))))))
 
 (define-test (git shadows-of-ended-sessions-deleted)
-  ;; shadows a session left (it ended without deleting them, before it named its machine) are deleted an hour on
-  (let ((left (tuatara.defaults::private-cache-directory "git-shadow/999999999/")))
-    (ensure-directories-exist (merge-pathnames "x/index" left))
-    (let ((then (- (get-universal-time) (encode-universal-time 0 0 0 1 1 1970 0) 7200)))
-      (sb-posix:utimes left then then))
-    (tuatara.git::forget-old-git-shadows)
-    (false (tuatara.io:path-kind left))))
+  ;; shadows a session left (it ended without deleting them, before it named its machine) are deleted an hour on;
+  ;; in a cache directory of its own, where git-shadow/ is noted as made by Tuatara
+  (with-test-directory (cache)
+    (let* ((tuatara-user:*cache-directory* (namestring cache))
+           (left (tuatara.defaults::private-cache-directory "git-shadow/999999999/")))
+      (ensure-directories-exist (merge-pathnames "x/index" left))
+      (let ((then (- (get-universal-time) (encode-universal-time 0 0 0 1 1 1970 0) 7200)))
+        (sb-posix:utimes left then then))
+      (tuatara.git::forget-old-git-shadows)
+      (false (tuatara.io:path-kind left)))))
 
 (defun shadows-size ()
   "The kibibytes this session's shadows of git hold on the disk: its own directory

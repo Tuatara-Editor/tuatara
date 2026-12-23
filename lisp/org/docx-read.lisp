@@ -17,38 +17,6 @@
 
 (in-package #:tuatara.defaults)
 
-(defun docx-read-directory (directory)
-  "Every file under DIRECTORY, a Word template unpacked, as (NAME . OCTETS), NAME
-its path from DIRECTORY with /, sorted; backups left out (FILES-UNDER). A
-symbolic link is never followed, nor a file reached through one: what it names
-may be a file of yours from elsewhere, so it is left out, and said to be
-\(EXPORT-NOTE). Signals a FILE-SYSTEM-ERROR when its files take more than
-*OFFICE-LARGEST-UNPACKED* octets together."
-  (let ((left *office-largest-unpacked*)
-        (links '()))
-    (multiple-value-bind (files more) (files-under directory :hidden t)
-      (when more
-        (export-note "The template's directory holds more files than are read: those past them are left out"))
-      (prog1 (sort (loop for (path . relative) in files
-                        for stamp = (tuatara.io:path-stamp path :follow nil :failure nil)
-                        ;; a link to a directory is listed as one, and walked through: what is below it too
-                        if (not (and stamp (eq (tuatara.io:stamp-kind stamp) :regular)
-                                     (tuatara.io:really-within-p path directory)))
-                          do (push relative links)
-                        else
-                          collect (let ((fd (tuatara.io:open-for-reading path t :accept '(:regular) :follow nil)))
-                                    (unwind-protect
-                                         (let ((octets (tuatara.io:fd-octets fd path
-                                                                             (tuatara.io:stamp-size
-                                                                              (tuatara.io:fd-stamp fd path))
-                                                                             left)))
-                                           (decf left (length octets))
-                                           (cons relative octets))
-                                      (sb-posix:close fd))))
-                  #'string< :key #'car)
-       (when links
-         (export-note "The template's ~{~a~^, ~} left out: a link is not followed" (nreverse links)))))))
-
 (defvar *docx-read-no-headings* nil
   "True while a part of a Word document whose text is no section of the note is
 read (a footnote, a comment, a header, a text box): a paragraph styled as a
@@ -82,14 +50,6 @@ latest first.")
   "The DOCX-READING of the Word document at PATH, as OFFICE-READING-OF reads
 it: from its OCTETS when they are given, CANCEL stopping it."
   (office-reading-of path :octets octets :cancel cancel :make #'make-docx-reading))
-
-(defvar *docx-read-media* nil
-  "Where a Word document read to write in has its pictures saved, a directory's
-name as its links write it (~ for your home directory), or NIL; the pictures
-linked are gathered in *DOCX-READ-PICTURES*, each (TARGET . FILE).")
-
-(defvar *docx-read-pictures* '()
-  "The pictures a Word document read to write in links to, each (TARGET . FILE).")
 
 (defvar *docx-reading-from* nil
   "The name of the part being read when it is not the main part (a header,
@@ -237,14 +197,14 @@ named in what the import says.")
 
 (defun docx-field-name (instruction)
   "The name of the Word field of INSTRUCTION, its first word, in capitals, as
-Word reads field names in any case: HYPERLINK for hyperlink \"https://...\"."
-  (let ((start (position-if-not (lambda (c) (find c *blank-characters*)) instruction)))
-    (if start
-        (string-upcase (subseq instruction start (or (position-if (lambda (c) (or (find c *blank-characters*)
-                                                                                    (char= c #\")))
-                                                                   instruction :start start)
-                                                      (length instruction))))
-        "")))
+Word reads field names in any case: HYPERLINK for hyperlink \"https://...\".
+Names are ASCII: any other character, a no-break space among them, stands
+between words."
+  (flet ((name-char-p (c) (and (char< #\Space c #\Rubout) (char/= c #\"))))
+    (let ((start (position-if #'name-char-p instruction)))
+      (if start
+          (string-upcase (subseq instruction start (position-if-not #'name-char-p instruction :start start)))
+          ""))))
 
 (defun docx-field-imported (instruction)
   "How a template imported from a Word document keeps the field of
@@ -352,6 +312,21 @@ and each simple field's w:instr."
         (docx-fields-within #'found (lambda () (walk tree)))))
     (nreverse found)))
 
+(defun docx-divided-field-p (tree)
+  "True when a piece of a field in TREE, a part of a Word document, stands within
+an element that is not Word's own, below the text or text box it belongs to: one
+program reads what is in such an element (mc:Choice, mc:Fallback), another passes
+over it, and the field's instruction is not the same to both."
+  (labels ((walk (node foreign)
+             (when (consp node)
+               (let ((name (xml-name node)))
+                 (or (and foreign (member name *docx-field-elements* :test #'string=))
+                     (let ((foreign (and (not (member name *docx-field-scopes* :test #'string=))
+                                         (or foreign (not (uiop:string-prefix-p "w:" name))))))
+                       (some (lambda (child) (walk child foreign)) (xml-children node))))))))
+    (let ((root (xml-root tree)))
+      (some (lambda (child) (walk child nil)) (and root (xml-children root))))))
+
 (defun docx-write-field (instruction out)
   "Write to OUT the field of INSTRUCTION where it stands, as [field: ...],
 unless the document is read to write in or the field is one of
@@ -411,13 +386,7 @@ words; its pictures, and for a drawing of none of these a picture of no name."
   "How the picture of the part TARGET of a Word document (or NIL), described by
 ALT, is written: [picture ...] (OFFICE-PICTURE-WORDS), or where the document is
 read to write in and its pictures are saved, a link to its file."
-  (if (and *office-read-writing* *docx-read-media* target
-           (safe-part-name-p (tuatara.io:native-file-name target) :link t))
-      (let ((file (import-picture-file target *docx-read-media* (tuatara.io:native-file-name target)
-                                       *docx-read-pictures*)))
-        (pushnew (cons target file) *docx-read-pictures* :test #'equal)
-        (format nil "[[file:~a]]" file))
-      (office-picture-words target alt)))
+  (or (office-saved-picture target) (office-picture-words target alt)))
 
 (defun docx-read-run-part (part out)
   "Write PART, what a run holds (its text, a symbol, a tab, a break, a note's

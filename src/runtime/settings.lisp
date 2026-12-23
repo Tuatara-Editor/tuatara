@@ -3,7 +3,7 @@
 ;;;;
 ;;;; A setting says once, where it is defined, which values it takes, in a
 ;;;; small language of descriptions. Help shows them in words, the manual's
-;;;; tables list them, and the health check finds a value outside them. The
+;;;; tables list them, and the self-check finds a value outside them. The
 ;;;; editor's own ways of setting one (SET-SETTING) refuse a value outside
 ;;;; them; a value set otherwise, by a form of the init file, a package's
 ;;;; :init or :config or an evaluation, is looked at once the form has run
@@ -381,7 +381,7 @@ the standard value is given in its place, and that said
   "Define NAME, a setting an init file sets, with VALUE unless it has a value
 already, DOCUMENTATION saying what it changes and what each of its values does,
 and VALUES the values it takes, a description in words for people
-\(SETTING-VALUES-WORDS), checked by \\[check-health] (SETTING-VALUE-FAULT),
+\(SETTING-VALUES-WORDS), checked by \\[self-check] (SETTING-VALUE-FAULT),
 whenever the editor sets it (SET-SETTING), after each form of the init file,
 of a package's :init and :config and of each evaluation
 \(PUT-BACK-MISFIT-SETTINGS), and when it is defined (NOTE-SETTING). A value
@@ -413,7 +413,7 @@ so that the rest of it is checked. A setting without VALUES, or with words
 alone, takes any value. Its name is exported from TUATARA-USER, where an init
 file names it. OBSOLETE, a version string as \"1.0\", marks a setting no
 longer used, kept until that version so that an init file setting it still
-loads; \\[check-health] names it when it is set (SETTING-OBSOLETE)."
+loads; \\[self-check] names it when it is set (SETTING-OBSOLETE)."
   (unless (stringp documentation)
     (error "The setting ~s has no documentation" name))
   (when values (check-values-description values))

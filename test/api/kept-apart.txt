@@ -1,10 +1,10 @@
 ;; Pairs of definitions that tools/possible-copies.sh --alike-meaning lists as alike by meaning and that were read
 ;; and judged distinct, so they do not come back: NAME-A NAME-B reason, names as written in the code, either order.
 fold-from fold-before the two directions of one lookup
-docx-footnote org-latex-footnote each writes its format's footnote; the shared part is one hash lookup and the expanding guard, already a macro
+office-footnote org-latex-footnote each writes its format's footnote; the shared part is one hash lookup and the expanding guard, already a macro
 fd-xattr-names fd-xattr-value a list of names against one value: two system calls
-docx-element-itself org-html-element one case on the element type per output format; each arm writes that format
-docx-element-itself org-latex-element-itself one case on the element type per output format; each arm writes that format
+office-element-itself org-html-element one case on the element type per output format; each arm writes that format
+office-element-itself org-latex-element-itself one case on the element type per output format; each arm writes that format
 org-table-next-field org-table-next-row two different moves in a table; one goes along the row, the other down
 csv-scan csv-sparse-scan every column coloured against quoted fields and separators only
 synctex-fractions synctex-units the two directions of one conversion
@@ -19,7 +19,7 @@ lsp-servers-for lsp-installed-servers servers of one language, started if asked,
 odf-slide-write-shapes slide-write-shapes the shapes of ODF and of OOXML are different trees; the heading and item writing are shared already
 calendar-read-day org-float-day reading a day in the calendar against a floating Org date
 process-stat process-group-and-session the general reader against an allocation-free one for the process scan
-docx-footnote org-html-footnote each writes its format's footnote; the shared part is one hash lookup and the expanding guard, already a macro
+office-footnote org-html-footnote each writes its format's footnote; the shared part is one hash lookup and the expanding guard, already a macro
 kill-project-buffers-asked kill-project-buffers-of-every-client one client's buffers against every client's, asked differently
 office-file-format office-preview-format by a file's name and head against by contents already read
 buffer-tab-width host-tab-width the host method asks the buffer's setting; one call of the other
@@ -47,8 +47,8 @@ calendar-iso-print-date iso-week a command against the date function it uses
 take-picture take-picture-piece a whole picture against the next piece of a picture arriving
 buffer-tab-width tab-width-of the setting's default is 4 and the core's 8, each with its own bounds
 seconds-left milliseconds-to the syntax helper is its own program and does not load the runtime
-docx-elements org-latex-elements each walks the children and keeps its format's blank lines and state
-docx-elements org-html-elements each walks the children and keeps its format's blank lines and state
+office-elements org-latex-elements each walks the children and keeps its format's blank lines and state
+office-elements org-html-elements each walks the children and keeps its format's blank lines and state
 rope-find-octet-backward rope-find-any-octet one octet searched with position, no table; kept for speed
 listed-faces theme-face-settings the faces a theme can colour against what a theme sets for one
 org-agenda-without-noted-times org-agenda-noted-lines taking lines out against making the lines of the noted times

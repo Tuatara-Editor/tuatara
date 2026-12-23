@@ -39,7 +39,7 @@
       (alexandria:write-string-into-file "<w:document/>" (merge-pathnames "word/document.xml" template))
       (sb-posix:symlink secret (namestring (merge-pathnames "word/header1.xml" template)))
       (sb-posix:symlink (string-right-trim "/" (namestring away)) (namestring (merge-pathnames "word/media" template)))
-      (let ((names (mapcar #'car (tuatara.defaults::docx-read-directory (namestring template)))))
+      (let ((names (mapcar #'car (tuatara.defaults::template-read-directory (namestring template)))))
         (is equal '("word/document.xml") names)))))
 
 (define-test (docx-view look-rows-held-to-a-list)
@@ -267,9 +267,7 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
     (in-time #'tuatara.defaults::docx-import-without-changes
              (format nil "~{~a~}" (make-list 20000 :initial-element "<w:commentRangeStart ")))
     (in-time #'tuatara.defaults::docx-import-content-types
-             (format nil "~{~a~}>/>" (make-list 20000 :initial-element "<Override PartName='/word/comments")))
-    (in-time #'tuatara.defaults::docx-import-left-out-relations
-             (format nil "~{~a~}>/>" (make-list 20000 :initial-element "<Relationship Target='comments "))))
+             (format nil "~{~a~}>/>" (make-list 20000 :initial-element "<Override PartName='/word/comments"))))
   ;; what is taken out still is, the rest kept
   (is string= "<w:p>a</w:p>"
       (tuatara.defaults::docx-import-without-changes
@@ -277,11 +275,7 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
   (is string= "<Types><Override PartName='/word/document.xml'/></Types>"
       (tuatara.defaults::docx-import-content-types
        (concatenate 'string "<Types><Default Extension='bin' ContentType='application/vnd.ms-office.vbaProject'/>"
-                    "<Override PartName='/word/document.xml'/><Override PartName = \"/word/comments.xml\"/></Types>")))
-  (is string= "<Relationships><Relationship Id='r1' Target='styles.xml'/></Relationships>"
-      (tuatara.defaults::docx-import-left-out-relations
-       (concatenate 'string "<Relationships><Relationship Id='r1' Target='styles.xml'/>"
-                    "<Relationship Id='r2' Target='commentsExtended.xml'/></Relationships>"))))
+                    "<Override PartName='/word/document.xml'/><Override PartName = \"/word/comments.xml\"/></Types>"))))
 
 (define-test (template-import latex-table-last-row-footnote-once)
   ;; a footnote in a table's last row, with no \\ after it, is listed once and the notes after it keep their numbers

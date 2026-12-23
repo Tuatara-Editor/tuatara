@@ -29,6 +29,7 @@
     (:file "config" "capture-templates/" :kept nil)
     (:file "config" "latex-templates/" :kept nil)
     (:file "config" "docx-templates/" :kept nil)
+    (:file "config" "odt-templates/" :kept nil)
     (:file "config" "note-templates/" :kept nil)
     (:file "config" "logos/" :kept nil)
     (:file "data" "grammars/" :kept nil)

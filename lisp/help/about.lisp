@@ -120,7 +120,7 @@ buffer."
               ("A command" describe-command "what it does, and its keys")
               ("Every key here" describe-bindings "those of the buffer shown and its mode")
               ("Your init file" nil "every setting, commented out, each with what it does")
-              ("Checking health" check-health "what works here: grammars, fonts, the clipboard"))
+              ("Self-check" self-check "what works here: grammars, fonts, the clipboard"))
             do (put "  ")
             (put label :button
                  (if command
@@ -190,7 +190,7 @@ version)."
      "(github.com/YardQuit/donkey)")
     ("Helix" "each language's rules for colours, indentation, selections and"
      "outlines (under the MPL 2.0), the keys that select by the syntax,"
-     "the health report, and each language's servers and formatters")
+     "the self-check report, and each language's servers and formatters")
     ("tree-sitter and the authors of its grammars" "parsing; each grammar's licence goes with every release")
     ("tree-sitter-prolog, by Stefano Volpe and Shane Brewer"
      "parsing Prolog; under the GNU Affero GPL 3.0 or later, Shane"

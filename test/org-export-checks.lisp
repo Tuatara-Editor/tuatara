@@ -159,7 +159,7 @@
                                  ("Use =a*b*= and \\alpha{} <<here>>" "Use a*b* and α")
                                  ("See [[*Other]]" "See Other")
                                  ("Plain [2/3]" "Plain [2/3]"))
-          do (is string= words (tuatara.defaults::docx-plain-title title))))
+          do (is string= words (tuatara.defaults::office-plain-title title))))
   (let ((document (docx-part-of (tuatara.defaults::org-docx-document
                                  (format nil "#+options: toc:t~%* A *bold* [[https://x.example][label]]~%Text~%"))
                                 "word/document.xml")))

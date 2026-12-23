@@ -244,6 +244,10 @@ Words.
       ;; written over by none: a second import refused
       (fail (tuatara.defaults::docx-import source "pair" :directory directory :tex tex :note note-path)))))
 
+(defparameter *small-png*
+  (coerce '(137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 0 0 0 1 0 0 0 1 8 2 0 0 0) '(vector (unsigned-byte 8)))
+  "The octets a PNG picture of one pixel begins with.")
+
 (define-test (template-import docx-note-and-pictures)
   (with-test-directory (dir)
     (let* ((w *docx-report-w*)
@@ -256,7 +260,7 @@ Words.
         (write-sequence (tuatara.defaults::zip-octets
                          `(("word/document.xml" . ,(format nil "<w:document ~a><w:body><w:p><w:r><w:t>Doc: {{{doc_ref}}}</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Request</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline><wp:docPr id=\"1\" name=\"Logo\"/><a:graphic><a:graphicData><a:blip r:embed=\"rId9\"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>" w))
                            ("word/_rels/document.xml.rels" . "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId9\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/></Relationships>")
-                           ("word/media/image1.png" . "not really a picture")))
+                           ("word/media/image1.png" . ,*small-png*)))
                         out))
       ;; the note template in the note templates' directory, its picture beside it, linked by its whole path
       (let ((made (tuatara.defaults::docx-import source "form" :directory (namestring (merge-pathnames "form/" dir))
@@ -513,7 +517,7 @@ columns with margins of its own, as Word writes sections."
   (false (tuatara.export::template-name-p "-kea")))
 
 (defun write-docx-parts (path parts)
-  "Write PARTS, each (NAME . TEXT), as a Word document at PATH; return PATH as a string."
+  "Write PARTS, each (NAME . TEXT), as a Word document or an OpenDocument text at PATH; return PATH as a string."
   (with-open-file (out path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
     (write-sequence (tuatara.defaults::zip-octets parts) out))
   (namestring path))
@@ -823,11 +827,37 @@ c & d
         (tuatara.defaults::docx-import-controls
          "<w:p><w:sdt><w:sdtPr><w:alias w:val=\"Name\"/></w:sdtPr><w:sdtContent><w:proofErr w:type=\"spellStart\"/><w:r><w:t>Bob</w:t></w:r></w:sdtContent></w:sdt></w:p>"))))
 
+(defun docx-relations (&rest relations)
+  "The XML of RELATIONS, each (ID TYPE TARGET) or with :OUTSIDE after it, TYPE's last word alone or whole."
+  (format nil "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">~{~a~}</Relationships>"
+          (loop for (id type target outside) in relations
+                collect (format nil "<Relationship Id=\"~a\" Type=\"~:[http://schemas.openxmlformats.org/officeDocument/2006/relationships/~;~]~a\" Target=\"~a\"~:[~; TargetMode=\"External\"~]/>"
+                                id (search "://" type) type target outside))))
+
+(defun docx-of (path front relations &rest parts)
+  "Write at PATH a Word document of a first page with FRONT, a heading and a line, with RELATIONS (DOCX-RELATIONS) and
+PARTS, each (NAME . CONTENTS); return PATH as a string."
+  (write-docx-parts
+   path
+   (append `(("word/document.xml"
+              . ,(format nil "<w:document ~a xmlns:v=\"urn:schemas-microsoft-com:vml\"><w:body><w:p><w:r><w:t>Cover</w:t></w:r></w:p>~a<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Findings</w:t></w:r></w:p><w:p><w:r><w:t>Text</w:t></w:r></w:p></w:body></w:document>"
+                         *docx-report-w* front))
+             ("word/_rels/document.xml.rels" . ,(apply #'docx-relations relations)))
+           parts)))
+
 (define-test (template-import docx-relations-left-out-however-named)
   ;; a left out part is told from the part's directory or the root; an address on the web is none
-  (is string= "<R><Relationship Id=\"e\" Target=\"people/x\" TargetMode=\"External\"/><Relationship Id=\"f\" Target=\"styles.xml\"/></R>"
-      (tuatara.defaults::docx-import-left-out-relations
-       "<R><Relationship Id=\"a\" Target=\"/word/comments.xml\"/><Relationship Id=\"b\" Target=\"comments.xml\"/><Relationship Id=\"c\" Target=\"../customXml/item1.xml\"/><Relationship Id=\"d\" Target=\"docProps/app.xml\"/><Relationship Id=\"e\" Target=\"people/x\" TargetMode=\"External\"/><Relationship Id=\"f\" Target=\"styles.xml\"/></R>")))
+  (with-test-directory (dir)
+    (import-docx-into dir (docx-of (merge-pathnames "r.docx" dir) ""
+                                   '(("a" "comments" "/word/comments.xml") ("b" "comments" "comments.xml")
+                                     ("c" "customXml" "../customXml/item1.xml") ("d" "x" "../docProps/app.xml")
+                                     ("e" "hyperlink" "people/x" t) ("f" "styles" "styles.xml") ("g" "image" "NULL"))
+                                   '("word/comments.xml" . "<w:comments/>") '("customXml/item1.xml" . "<x/>")
+                                   '("docProps/app.xml" . "<x/>") '("word/styles.xml" . "<w:styles/>"))
+                      "r")
+    (let ((relations (tuatara.io:file-text (format nil "~at/r/word/_rels/document.xml.rels" (namestring dir)))))
+      (is equal '("e" "f") (mapcar (lambda (match) (subseq match 4)) (cl-ppcre:all-matches-as-strings "Id=\"." relations))
+          "~a" relations))))
 
 (define-test (template-import docx-facts-of-its-writer-left-out)
   ;; who made the document, for whom, and a picture of its first page never reach the template
@@ -857,3 +887,204 @@ c & d
           (true (search "word/document.xml" relations))
           (false (search "docProps" relations) "~a" relations))
         (true (find-if (lambda (w) (search "its properties, the picture" w)) words) "~s" words)))))
+
+(defun docx-with-pictures (path &rest parts)
+  "Write at PATH a Word document whose first page and text show good.png and bad.png, bad.png PostScript, with
+PARTS besides, each (NAME . CONTENTS); return PATH as a string."
+  (flet ((drawing (id &optional (more ""))
+           (format nil "<w:p><w:r><w:t>~a:</w:t></w:r><w:r><w:drawing><a:blip r:embed=\"~:*~a\">~a</a:blip></w:drawing></w:r></w:p>"
+                   id more)))
+    (write-docx-parts
+     path
+     (append
+      `(("word/document.xml"
+         . ,(format nil "<w:document ~a><w:body>~a~a<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Findings</w:t></w:r></w:p>~a~a</w:body></w:document>"
+                    *docx-report-w*
+                    (drawing "good" "<a:extLst><a:ext uri=\"x\"><asvg:svgBlip r:embed=\"svg\"/></a:ext></a:extLst>")
+                    (drawing "bad") (drawing "good") (drawing "bad")))
+        ("word/_rels/document.xml.rels"
+         . ,(format nil "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">~:{<Relationship Id=\"~a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/~a\" Target=\"~a\"/>~}</Relationships>"
+                    '(("good" "image" "media/good.png") ("bad" "image" "media/bad.png") ("svg" "image" "media/logo.svg")
+                      ("font" "font" "fonts/font1.odttf") ("table" "fontTable" "fontTable.xml")
+                      ("theme" "image" "theme/theme1.xml"))))
+        ("word/media/good.png" . ,*small-png*)
+        ("word/media/bad.png" . "%!PS-Adobe-3.0 EPSF-3.0")
+        ("word/media/logo.svg" . "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")
+        ("word/theme/theme1.xml" . "<a:theme/>")
+        ("word/fonts/font1.odttf" . ,(coerce '(17 200 3 0 91 7) '(vector (unsigned-byte 8))))
+        ("word/fontTable.xml" . "<w:fonts/>")
+        ("word/_rels/fontTable.xml.rels" . ,(docx-relations '("f" "font" "fonts/font1.odttf")
+                                                             '("g" "image" "fonts/font1.odttf")))
+        ("word/other.bin" . "%!PS-Adobe-3.0 EPSF-3.0"))
+      parts))))
+
+(define-test (template-import docx-pictures-by-their-octets)
+  ;; PostScript named as a picture, a font or anything else never reaches the template or the note's pictures
+  (with-test-directory (dir)
+    (multiple-value-bind (note words) (import-docx-into dir (docx-with-pictures (merge-pathnames "p.docx" dir)) "p")
+      (flet ((there-p (name) (and (probe-file (merge-pathnames name dir)) t))
+             (part (name) (tuatara.io:file-text (format nil "~at/p/word/~a" (namestring dir) name))))
+        (dolist (name '("t/p/word/media/good.png" "p-media/good.png" "t/p/word/fonts/font1.odttf"
+                        "t/p/word/theme/theme1.xml"))
+          (true (there-p name) "~a" name))
+        (dolist (name '("t/p/word/media/bad.png" "p-media/bad.png" "t/p/word/media/logo.svg" "t/p/word/other.bin"))
+          (false (there-p name) "~a" name))
+        ;; nothing names what is not there, and the picture kept is shown still
+        (let ((document (part "document.xml")) (relations (part "_rels/document.xml.rels")))
+          (true (search "<w:drawing><a:blip r:embed=\"good\">" document))
+          (false (search "r:embed=\"bad\"" document))
+          (true (search "bad:" document))
+          (false (search "svgBlip" document))
+          (true (search "media/good.png" relations))
+          ;; a font is reached from the table of fonts alone, as a font
+          (is = 1 (cl-ppcre:count-matches "fonts/font1.odttf" (part "_rels/fonttable.xml.rels")))
+          (dolist (gone '("bad.png" "logo.svg" "theme1.xml" "font1.odttf")) (false (search gone relations) "~a" gone)))
+        (let ((text (tuatara.io:file-text note)))
+          (true (search "p-media/good.png]]" text))
+          (false (search "bad.png]]" text)))
+        (true (find-if (lambda (w) (search "no PNG, JPEG" w)) words) "~s" words)
+        (true (find-if (lambda (w) (search "a template has no use for" w)) words) "~s" words)))))
+
+(define-test (template-import docx-parts-named-as-xml-are-xml)
+  ;; a part read here in one way and by a word processor in another is refused, and nothing is made
+  (with-test-directory (dir)
+    (loop for (name . contents)
+            in `(("word/a.xml" . "%!PS-Adobe-3.0 EPSF-3.0")
+                 ("word/b.xml" . "<?xml version=\"1.0\" encoding=\"UTF-7\"?><w:x/>")
+                 ("word/c.xml" . ,(format nil "<?xml version=\"1.0\"~va encoding=\"UTF-7\"?><w:x/>" 5000 ""))
+                 ("word/d.xml" . "<!-- a --><s:svg xmlns:s=\"http://www.w3.org/2000/svg\"/>")
+                 ("word/e.xml" . ,(coerce '(255 254 60 0 119 0) '(vector (unsigned-byte 8))))
+                 ("word/f.xml" . ,(coerce '(60 0 119 0 58 0 120 0 47 0 62 0) '(vector (unsigned-byte 8))))
+                 ("word/g.xml" . "<!DOCTYPE w:x [<!ATTLIST w:x w:instr CDATA \"DDEAUTO\">]><w:x/>"))
+          for source = (docx-with-pictures (merge-pathnames "x.docx" dir) (cons name contents))
+          do (fail (import-docx-into dir source "x") 'error "~a" name)
+             (false (probe-file (merge-pathnames "t/x/" dir)) "~a" name))
+    ;; a byte order mark is Word's own right
+    (true (import-docx-into dir (docx-with-pictures (merge-pathnames "y.docx" dir)
+                                                    (cons "word/a.xml" (format nil "~a<?xml version=\"1.0\" encoding=\"utf-8\"?><w:x/>"
+                                                                               (code-char #xFEFF))))
+                            "y"))))
+
+(define-test (template-import docx-hostile-parts-by-other-ways)
+  ;; what runs or is taken in, reached by another directory, another main part, a long character number, a settings
+  ;; part of another name, a document taken in or an add-in
+  (let ((field "<w:p><w:fldSimple w:instr=\"~aDEAUTO cmd\"><w:r><w:t>x</w:t></w:r></w:fldSimple></w:p>")
+        (section "<w:p><w:pPr><w:sectPr><w:headerReference w:type=\"default\" r:id=\"h\"/></w:sectPr></w:pPr></w:p>"))
+    (flet ((header (first) (format nil "<w:hdr ~a>~@?</w:hdr>" *docx-report-w* field first)))
+      (with-test-directory (dir)
+        (loop for (front relations . parts)
+                in `((,section (("h" "header" "../X/H.xml")) ("X/H.xml" . ,(header "D")))
+                     (,section (("h" "header" "header1.xml")) ("word/header1.xml" . ,(header "&#00000000000068;")))
+                     ("" () ("_rels/.rels" . ,(docx-relations '("a" "http://x.example/officeDocument" "word/document.xml")
+                                                              '("b" "officeDocument" "x/evil.xml")))
+                      ("x/evil.xml" . ,(header "D")))
+                     ("<w:altChunk r:id=\"k\"/>" (("k" "aFChunk" "chunk.xml")) ("word/chunk.xml" . "<html/>"))
+                     ("" (("s" "settings" "set.xml"))
+                      ("word/set.xml" . ,(format nil "<w:settings ~a><w:mailMerge><w:query/></w:mailMerge></w:settings>"
+                                                 *docx-report-w*)))
+                     ("" () ("word/webextensions/taskpanes.xml" . "<x/>")
+                      ("_rels/.rels" . ,(docx-relations '("a" "officeDocument" "word/document.xml")
+                                                        '("b" "webextensiontaskpanes"
+                                                          "word/webextensions/taskpanes.xml")))))
+              for n from 1
+              for name = (format nil "h~d" n)
+              do (import-docx-into dir (apply #'docx-of (merge-pathnames "h.docx" dir) front relations parts) name)
+                 (let ((files (directory (merge-pathnames (format nil "t/~a/**/*.*" name) dir))))
+                   (true files)
+                   (dolist (file (remove nil files :key #'pathname-name))
+                     (false (cl-ppcre:scan "DEAUTO|evil|altChunk|aFChunk|mailMerge|taskpanes"
+                                           (concatenate 'string (namestring file) (tuatara.io:file-text (namestring file))))
+                            "~d: ~a" n file))))
+        ;; a web picture is named however its relation says that it is outside
+        (let ((words (nth-value 1 (import-docx-into
+                                   dir (write-docx-parts
+                                        (merge-pathnames "w.docx" dir)
+                                        `(("word/document.xml" . ,(format nil "<w:document ~a><w:body><w:p/></w:body></w:document>"
+                                                                          *docx-report-w*))
+                                          ("word/_rels/document.xml.rels"
+                                           . ,(cl-ppcre:regex-replace
+                                               "\"External" (docx-relations '("l" "image" "http://example.org/a.png" t))
+                                               "\"&#00000000000069;xternal"))))
+                                   "w"))))
+          (true (find-if (lambda (w) (search "http://example.org/a.png" w)) words) "~s" words))))))
+
+(define-test (template-import docx-nothing-left-dangling)
+  ;; a part left out takes with it what names it and no more
+  (with-test-directory (dir)
+    (let ((kept "<w:drawing><a:blip r:embed=\"good\"></a:blip></w:drawing>"))
+      (import-docx-into
+       dir (docx-of (merge-pathnames "d.docx" dir)
+                    (format nil "~a~{<w:p><w:r>~a</w:r></w:p>~}"
+                            "<w:p><w:pPr><w:sectPr><w:printerSettings r:id=\"printer\"/></w:sectPr></w:pPr></w:p>"
+                            '("<w:drawing><a:blip r:embed=\"good\"><a:ext uri=\"x\"><a14:imgLayer r:embed=\"photo\"/></a:ext></a:blip></w:drawing>"
+                              "<w:drawing><w:txbxContent><w:p><w:r><w:t>In a box</w:t></w:r><w:r><w:drawing><a:blip r:embed=\"drawn\"/></w:drawing></w:r></w:p></w:txbxContent></w:drawing>"))
+                    '(("good" "image" "media/my%20logo.png") ("photo" "hdphoto" "media/hdphoto1.wdp")
+                      ("drawn" "image" "media/logo.emf") ("printer" "printerSettings" "printer.bin")
+                      ("numbers" "numbering" "numbering.xml"))
+                    `("word/media/my logo.png" . ,*small-png*) '("word/media/hdphoto1.wdp" . "photo")
+                    '("word/media/logo.emf" . "drawing") '("word/printer.bin" . "printer")
+                    (cons "word/numbering.xml"
+                          (format nil "<w:numbering ~a>~:{<w:numPicBullet w:numPicBulletId=\"~a\"><w:pict><v:imagedata r:id=\"~a\"/></w:pict></w:numPicBullet>~}<w:lvlPicBulletId w:val=\"0\"/><w:lvlPicBulletId w:val=\"1\"/></w:numbering>"
+                                  *docx-report-w* '((0 "g") (1 "e"))))
+                    (cons "word/_rels/numbering.xml.rels"
+                          (docx-relations '("g" "image" "media/my%20logo.png") '("e" "image" "media/logo.emf"))))
+       "d")
+      (flet ((part (name) (tuatara.io:file-text (format nil "~at/d/word/~a" (namestring dir) name))))
+        (let ((document (part "document.xml")) (numbering (part "numbering.xml")))
+          (true (search kept document) "~a" document)
+          (true (search "In a box" document))
+          (dolist (id '("photo" "drawn" "printer")) (false (search (format nil "\"~a\"" id) document) "~a" id))
+          (true (search "<w:lvlPicBulletId w:val=\"0\"/>" numbering))
+          (false (search "<w:lvlPicBulletId w:val=\"1\"/>" numbering))
+          (is = 1 (cl-ppcre:count-matches "<w:numPicBullet " numbering)))))))
+
+(define-test (template-import docx-fields-read-two-ways)
+  ;; a field whose words are not the same to every program is refused, one whole within a text box is not
+  (with-test-directory (dir)
+    (flet ((made (name inside &rest parts)
+             (nth-value 1 (import-docx-into
+                           dir (apply #'docx-of (merge-pathnames "f.docx" dir) inside
+                                      '(("t" "fontTable" "fonts.xml") ("h" "header" "fonts.xml")
+                                        ("link" "hyperlink" "http://example.org/a.png" t)
+                                        ("page" "hyperlink" "http://example.org/page" t))
+                                      parts)
+                           name)))
+           (field (words) (format nil "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>~a<w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>" words))
+           (words (text) (format nil "<w:r><w:instrText>~a</w:instrText></w:r>" text)))
+      (let ((page (words " PAGE ")) (run (words " DDEAUTO cmd ")))
+        (fail (made "a" (field (format nil "<mc:AlternateContent><mc:Choice Requires=\"zz\">~a</mc:Choice><mc:Fallback>~a</mc:Fallback></mc:AlternateContent>"
+                                       page run))))
+        (fail (made "b" (field (format nil "<zz:x>~a</zz:x>~a" page run))))
+        (fail (made "c" "<w:p><w:r><w:pict><o:OLEObject r:id=\"x\"/></w:pict></w:r></w:p>"))
+        (true (find-if (lambda (w) (search "DDEAUTO fields kept as their text" w))
+                       (made "d" (field (words "&#160;DDEAUTO cmd")))))
+        (true (made "e" (format nil "<w:p><w:r><mc:AlternateContent><mc:Choice Requires=\"wps\"><w:drawing><w:txbxContent>~a</w:txbxContent></w:drawing></mc:Choice></mc:AlternateContent></w:r></w:p>"
+                                (field page))))
+        ;; a picture fetched through what says it is a link is named, a link is not
+        (let ((words (format nil "~{~a~}" (made "g" "<w:p><w:hyperlink r:id=\"page\"/><w:r><w:drawing><a:blip r:link=\"link\"/></w:drawing></w:r></w:p>"))))
+          (true (search "example.org/a.png" words) "~a" words)
+          (false (search "example.org/page" words)))
+        ;; a table of fonts that shows something is none
+        (made "i" "" `("word/fonts.xml" . "<w:fonts><w:p><w:drawing><a:blip r:embed=\"f\"/></w:drawing></w:p></w:fonts>")
+              `("word/_rels/fonts.xml.rels" . ,(docx-relations '("f" "font" "fonts/f.odttf")))
+              '("word/fonts/f.odttf" . "a drawing"))
+        (false (search "f.odttf" (tuatara.io:file-text (format nil "~at/i/word/_rels/fonts.xml.rels" (namestring dir)))))))))
+
+(define-test (template-import docx-drawing-left-out-alone)
+  ;; one drawing of a group goes alone; a fill and a chart's workbook leave no name behind
+  (with-test-directory (dir)
+    (import-docx-into
+     dir (docx-of (merge-pathnames "g.docx" dir)
+                  "<w:p><w:r><w:drawing><wpg:wgp><wps:wsp><w:txbxContent><w:p><w:r><w:t>In a group</w:t></w:r></w:p></w:txbxContent></wps:wsp><pic:pic><a:blip r:embed=\"good\"/></pic:pic><pic:pic><a:blip r:embed=\"drawn\"/></pic:pic></wpg:wgp></w:drawing></w:r></w:p>"
+                  '(("good" "image" "media/good.png") ("drawn" "image" "media/logo.emf") ("chart" "chart" "chart.xml"))
+                  `("word/media/good.png" . ,*small-png*) '("word/media/logo.emf" . "drawing")
+                  '("word/chart.xml" . "<x><a:blipFill><a:blip r:embed=\"e\"/></a:blipFill><cx:externalData r:id=\"w\"/></x>")
+                  (cons "word/_rels/chart.xml.rels" (docx-relations '("e" "image" "media/logo.emf")
+                                                                    '("w" "package" "embeddings/a.xlsx"))))
+     "g")
+    (flet ((part (name) (tuatara.io:file-text (format nil "~at/g/word/~a" (namestring dir) name))))
+      (let ((document (part "document.xml")))
+        (true (search "In a group" document))
+        (true (search "\"good\"" document))
+        (false (search "\"drawn\"" document)))
+      (is string= "<x><a:noFill/></x>" (part "chart.xml")))))

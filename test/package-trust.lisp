@@ -927,7 +927,7 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
 
 (define-test (package-trust signature-checks-off)
   ;; with *package-check-signatures* NIL every version is taken, whoever signed it, and nothing is
-  ;; remembered; check-health says so
+  ;; remembered; self-check says so
   (flet ((verdict (signature)
            (multiple-value-list (tuatara.packages::package-trust-verdict "https://example.org/x.git" signature))))
     (let ((signatures (list '(:status :none) '(:status :bad) '(:status :error)
@@ -940,9 +940,9 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
           (false (third (verdict signature))))
         (false (tuatara.packages::kept-version-check-needed-p "https://example.org/x.git"
                                                               (list nil nil nil nil nil nil nil)))
-        (with-health-waited
+        (with-self-check-waited
           (true (tuatara.frontend.fake:fake-frame-showing
-                 (run-keys "M-x c h e c k - h e a l t h RET" :width 130 :height 50) "signatures are not checked")))))
+                 (run-keys "M-x s e l f - c h e c k RET" :width 130 :height 50) "signatures are not checked")))))
     (true (tuatara.packages::kept-version-check-needed-p "https://example.org/x.git" (list nil nil nil nil nil nil nil)))))
 
 (define-test (package-trust update-said-done)

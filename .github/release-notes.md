@@ -35,7 +35,7 @@ Some features use programs of the system, and say so when one is missing (bubble
 
 ## Trying it
 
-`M-x tuatara-tutor` teaches the modal keys by editing a text with them. The modal keys are on by default: Escape for normal, `i` for insert; `(setf *modal-editing* nil)` in `~/.config/tuatara/init.lisp` gives plain Emacs-style keys. `M-x check-health` says what Tuatara finds on your system.
+`M-x tuatara-tutor` teaches the modal keys by editing a text with them. The modal keys are on by default: Escape for normal, `i` for insert; `(setf *modal-editing* nil)` in `~/.config/tuatara/init.lisp` gives plain Emacs-style keys. `M-x self-check` says what Tuatara finds on your system.
 
 ## Telling us
 

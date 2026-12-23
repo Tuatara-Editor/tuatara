@@ -484,7 +484,7 @@ list shows files as text (\\<rimu-mode>\\[rimu-toggle-picture])."
         (list (tuatara.display:window-buffer (rimu-preview-list-window state))))
     (when (and why (not (tuatara.buffer:buffer-local list 'rimu-preview-text)))
       (side-preview-note name (format nil "The picture is not shown.~%~%Why: ~a~%~%~
-                                           Opened, the file shows its octets. M-x check-health says what draws ~
+                                           Opened, the file shows its octets. M-x self-check says what draws ~
                                            pictures here." why)))))
 
 (defun rimu-preview-take-in (state job)

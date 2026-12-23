@@ -288,14 +288,14 @@
       (let ((buffer (shown editor)))
         (is = (octets-to (tuatara.buffer:buffer-string buffer) "https://github.com/Tuatara-Editor/tuatara")
             (tuatara.buffer:buffer-point buffer))))
-    ;; the sixth, the tutor; S-TAB back round to the last, the health check's
+    ;; the sixth, the tutor; S-TAB back round to the last, the self-check's
     (multiple-value-bind (f editor) (run-keys "C-h C-a TAB TAB TAB TAB TAB RET" :text "x" :width 120 :height 40)
       (declare (ignore f))
       (is string= "*Tutor*" (tuatara.buffer:buffer-name (shown editor))))
     (multiple-value-bind (f editor) (run-keys "C-h C-a S-TAB" :text "x" :width 120 :height 40)
       (declare (ignore f))
       (let ((buffer (shown editor)))
-        (is = (octets-to (tuatara.buffer:buffer-string buffer) "Checking health")
+        (is = (octets-to (tuatara.buffer:buffer-string buffer) "Self-check")
             (tuatara.buffer:buffer-point buffer))))
     ;; C-h C-c: all of the license
     (multiple-value-bind (f editor) (run-keys "C-h C-c" :text "x" :width 120 :height 40)
@@ -443,15 +443,15 @@
       (uiop:delete-directory-tree top :validate t :if-does-not-exist :ignore))))
 
 (define-test (help columns-by-the-screen)
-  ;; what a list of keys and the health report line up after a wide character starts at the
+  ;; what a list of keys and the self-check report line up after a wide character starts at the
   ;; same column of the screen as after narrow ones: padded by the screen's columns
   (flet ((column-of (line what) (tuatara.defaults::text-columns (subseq line 0 (search what line)))))
     (is = 22 (column-of (with-output-to-string (out) (tuatara.defaults::key-line out "" "漢字" "runs")) "runs"))
     (is = 22 (column-of (with-output-to-string (out) (tuatara.defaults::key-line out "" "C-x" "runs")) "runs"))
-    (let ((tuatara.defaults::*health-pieces* '()))
-      (tuatara.defaults::health-cell "漢字" 10)
-      (tuatara.defaults::health-put "next")
-      (is = 11 (column-of (tuatara.defaults::pieces-text (reverse tuatara.defaults::*health-pieces*)) "next")))))
+    (let ((tuatara.defaults::*self-check-pieces* '()))
+      (tuatara.defaults::self-check-cell "漢字" 10)
+      (tuatara.defaults::self-check-put "next")
+      (is = 11 (column-of (tuatara.defaults::pieces-text (reverse tuatara.defaults::*self-check-pieces*)) "next")))))
 
 (define-test (help notifications-kept-in-bounds)
   ;; what is told is kept on one line, cut where it is long; the desktop's words escaped, its

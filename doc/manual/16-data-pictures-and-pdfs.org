@@ -924,7 +924,7 @@ reason and ends with =its octets, opened safely=. For a picture that could not
 be drawn, the reason also stays in the line above the octets. The preview beside
 a directory says why in place of the picture.
 
-If no picture is drawn at all, run ~M-x check-health~. It has a small test
+If no picture is drawn at all, run ~M-x self-check~. It has a small test
 picture drawn and says whether that worked, and if not, why.
 
 The hex view is the right place to land, because it never fails. Every file

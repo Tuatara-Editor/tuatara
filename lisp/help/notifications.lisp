@@ -87,11 +87,11 @@ end. It goes where *Messages* goes (\\[view-echo-area-messages]);
 \\<special-mode>\\[quit-window] closes it."
   (display-buffer (notifications-buffer) :at :end))
 
-(defun notify-health-words ()
-  "How notifications are told here, as M-x check-health says it."
-  (outside-program-health-words :notify "notifications told on the desktop"
-                                (and *notify-program* (tuatara.io:find-program *notify-program*))
-                                :how "the agenda's and packages', kept in *Notifications* too"))
+(defun notify-self-check-words ()
+  "How notifications are told here, as M-x self-check says it."
+  (outside-program-self-check-words :notify "notifications told on the desktop"
+                                    (and *notify-program* (tuatara.io:find-program *notify-program*))
+                                    :how "the agenda's and packages', kept in *Notifications* too"))
 
 (defun install-notifications ()
   "Bind \\[view-notifications], which shows what was told, to \\`C-h N'."

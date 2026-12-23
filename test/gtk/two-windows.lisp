@@ -7,7 +7,7 @@
 ;;;; close button's signal and looks that it let go of what it kept for
 ;;;; painting, types in the first, opens a frame with C-x 5 2 and gives the
 ;;;; first window the keyboard again, measures the first window's
-;;;; painting as check-health does, and writes to OUT what it saw at each step,
+;;;; painting as self-check does, and writes to OUT what it saw at each step,
 ;;;; as a property list. Every event a window hands on names its frame.
 
 (load (merge-pathnames "steps.lisp" *load-truename*))
@@ -91,7 +91,7 @@
                                                (first (editor-frames))))
                                          10)
                                t))
-      ;; the first window's frames counted from its frame clock, as check-health measures them
+      ;; the first window's frames counted from its frame clock, as self-check measures them
       (let ((measured (vector (make-array 0 :adjustable t :fill-pointer 0) (make-array 0 :adjustable t :fill-pointer 0)
                               (make-array 0 :adjustable t :fill-pointer 0))))
         (sb-thread:with-mutex ((tuatara.frontend.gtk::gtk-lock first))

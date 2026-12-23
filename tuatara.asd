@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.73"
+  :version "0.90.74"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -105,7 +105,7 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "formatted") (:file "paths-in-text")
                          (:file "rename-formatted") (:file "recent") (:file "auto-save") (:file "session")
                          (:file "wipe") (:file "archives") (:file "differences") (:file "merging") (:file "places")
-                         (:file "file-places") (:file "bookmarks") (:file "file-local") (:file "next-place")))
+                         (:file "file-places") (:file "bookmarks") (:file "forget") (:file "file-local") (:file "next-place")))
                (:module "viewers" :serial t :components
                         ((:file "hex") (:file "decode") (:file "inner-pictures") (:file "pdf-view") (:file "image-view")
                          (:file "inline-pictures") (:file "office-view") (:file "pdf-reader") (:file "synctex")
@@ -123,9 +123,11 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "formatted-blocks") (:file "latex-fonts") (:file "latex-pictures") (:file "export-core")
                          (:file "latex") (:file "latex-languages") (:file "export-settings") (:file "keywords")
                          (:file "pictures") (:file "foreign-text")
+                         (:file "template-places") (:file "office-write")
                          (:file "docx") (:file "docx-templates") (:file "office-package") (:file "docx-read")
                          (:file "office-read")
-                         (:file "odf-read") (:file "template-import") (:file "docx-import") (:file "latex-import")
+                         (:file "odf-read") (:file "odt") (:file "odt-templates") (:file "template-import")
+                         (:file "docx-import") (:file "odt-import") (:file "latex-import")
                          (:file "refile") (:file "capture") (:file "prose")
                          (:static-file "template-org" :pathname "../../data/latex-templates/org.tex")
                          (:static-file "template-article" :pathname "../../data/latex-templates/article.tex")
@@ -162,8 +164,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "log") (:file "remote") (:file "history") (:file "references") (:file "files")
                          (:file "rewind") (:file "repository") (:file "patches")))
                (:module "help"    :serial t :components
-                        ((:file "help") (:file "faces") (:file "health") (:file "about") (:file "char") (:file "debug")
-                         (:file "notifications") (:file "man")))
+                        ((:file "help") (:file "faces") (:file "self-check") (:file "about") (:file "char")
+                         (:file "debug") (:file "notifications") (:file "man")))
                (:module "buffers" :serial t :components ((:file "buffers")))
                (:module "terminal" :serial t :components ((:file "emulator") (:file "terminal")))
                (:module "rimu"    :serial t :components
@@ -295,7 +297,9 @@ libraries are loaded when a window opens."
                (:file "latex-languages")
                (:file "html-export")
                (:file "docx-view")
+               (:file "odt-export")
                (:file "template-import")
+               (:file "odt-templates")
                (:file "office-view")
                (:file "org-export-checks")
                (:file "metadata")
@@ -368,6 +372,7 @@ libraries are loaded when a window opens."
                (:file "ssh-servers")
                (:file "remote-files")
                (:file "cache")
+               (:file "forget")
                (:file "language-servers-brought")
                (:file "tools")
                (:file "tool-fences")
@@ -395,7 +400,7 @@ libraries are loaded when a window opens."
                (:file "list-buffers")
                (:file "outline")
                (:file "simple")
-               (:file "health")
+               (:file "self-check")
                (:file "keys")
                (:file "picking")
                (:file "carried-settings")

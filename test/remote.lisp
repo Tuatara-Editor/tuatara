@@ -642,7 +642,7 @@ anywhere: every copy of it passed was closed. IN is closed after."
         :keys 600 :frames 590 :median 4.25 :slowest 9.5))
 
 (define-test (remote drawing-measured-at-the-client)
-  ;; the health check of a daemon measures a client's window where the client is: the ways it
+  ;; the self-check of a daemon measures a client's window where the client is: the ways it
   ;; draws, the one asked for, and each one's figures; other questions are answered meanwhile
   (let ((local (make-instance 'measured-fake-frontend :width 30 :height 6 :font-steps 0)))
     (multiple-value-bind (remote client runner) (connect-remote local)

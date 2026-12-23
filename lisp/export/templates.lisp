@@ -1,9 +1,10 @@
 ;;;; lisp/export/templates.lisp --- Templates made from a Word or LaTeX document given you to fill in.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; M-x export-template-from-docx and M-x export-template-from-latex ask for the
+;;;; M-x export-template-from-docx, M-x export-template-from-odt and
+;;;; M-x export-template-from-latex ask for the
 ;;;; document and the template's name, make the template and its note
-;;;; template in the background (docx-import.lisp, latex-import.lisp), then
+;;;; template in the background (docx-import.lisp, odt-import.lisp, latex-import.lisp), then
 ;;;; show a new note begun from the note template; M-x insert-formatted-note-template
 ;;;; begins each one after.
 
@@ -12,7 +13,7 @@
 (define-record (template-import-job (:include tuatara.runtime:job) (:constructor make-template-import-job
                                                                                 (buffer path name make)) (:copier nil))
   "A document at PATH being made the template NAME and its note template by
-MAKE, a function of PATH and NAME (DOCX-IMPORT, LATEX-IMPORT), a job for
+MAKE, a function of PATH and NAME (DOCX-IMPORT, ODT-IMPORT, LATEX-IMPORT), a job for
 BUFFER; NOTE, the note template's path once made; WORDS, what to say of it."
   (path nil :documentation "The path of the document TEMPLATE-IMPORT-JOB makes a template of.")
   (name nil :documentation "The name of the template TEMPLATE-IMPORT-JOB makes.")
@@ -76,6 +77,14 @@ is refused before anything is asked, nothing of it read."
               :name "tuatara template import")
              (message "Making ~a the template ~a..." (tuatara.io:native-file-name path) name)))))
 
+(defun shown-office-file (kind)
+  "The path of the file the current buffer shows when it is an office file of KIND (:DOCX, :ODT), else NIL."
+  (let* ((buffer (current-buffer))
+         (shown (or (let ((view (pdf-view-of buffer)))
+                      (and view (pdf-view-maker view) (pdf-view-path view)))
+                    (shown-file buffer :copy t))))
+    (and shown (eq kind (getf (office-file-format shown) :kind)) shown)))
+
 (define-command export-template-from-docx (:cursors :once)
   "Make a Word document given to you a template to write reports in. Asked for
 the document (the one shown, if any) and the template's name, it makes the
@@ -95,13 +104,28 @@ tracked changes are left out; nothing in it is run, and nothing is written
 beside it. A document from outside or in evidence (*untrusted-directories*,
 *evidence-directories*) is not read.
 In the background."
-  (let* ((buffer (current-buffer))
-         (shown (let ((shown (or (let ((view (pdf-view-of buffer)))
-                                   (and view (pdf-view-maker view) (pdf-view-path view)))
-                                 (shown-file buffer :copy t))))
-                  (and shown (eq :docx (getf (office-file-format shown) :kind)) shown))))
-    (start-template-import (or shown (read-native-path "Word document to make a template of: " :kind :file))
-                           #'docx-import)))
+  (start-template-import (or (shown-office-file :docx)
+                             (read-native-path "Word document to make a template of: " :kind :file))
+                         #'docx-import))
+
+(define-command export-template-from-odt (:cursors :once)
+  "Make an OpenDocument text (.odt) the OpenDocument half of a template, what
+\\[org-export-odt] then writes in. Asked for the document (the one shown, if
+any) and the template's name, it takes the document up to its first heading, its
+headers, footers, styles and pages, each field in it a place to fill, found as
+\\[export-template-from-docx] finds a Word document's. A template you have
+already keeps its other halves and its note template: save its Word document as
+.odt in LibreOffice once and take it in here under the same name. For a new name
+it makes the note template too. Then a new note begun from the note template is
+shown.
+Macros, comments, tracked changes, hidden text, objects, forms and what is
+fetched from elsewhere are left out; nothing in the document is run, and nothing
+is written beside it. A document from outside or in evidence
+\(*untrusted-directories*, *evidence-directories*) is not read. In the
+background."
+  (start-template-import (or (shown-office-file :odt)
+                             (read-native-path "OpenDocument text to make a template of: " :kind :file))
+                         #'odt-import))
 
 (define-command export-template-from-latex (:cursors :once)
   "Make a LaTeX document given to you a template to write reports in. Asked for

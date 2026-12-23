@@ -60,8 +60,9 @@
       (is equal '(" One" "body one" "* Two..." "") (shown "d"))
       (is equal '("One" "body one" "* Two..." "") (shown "d d"))
       (is equal '("*One" "body one" "* Two..." "") (shown "l d"))
-      ;; TAB there then indents, as on any line
-      (is equal '("     One" "body one" "* Two..." "") (shown "d TAB"))
+      ;; TAB there then does as on any line: nothing in NORMAL state, indents in INSERT state
+      (is equal '(" One" "body one" "* Two..." "") (shown "d TAB"))
+      (is equal '("     One" "body one" "* Two..." "") (shown "d i TAB"))
       ;; a heading still: its fold stays
       (is equal '("* One!..." "* Two..." "" "") (shown "A ! C-g"))
       (is equal '("** One..." "* Two..." "" "") (shown "i * C-g"))

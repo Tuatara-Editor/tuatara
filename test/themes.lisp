@@ -298,7 +298,7 @@ every editor session applies the startup theme, so tests about faces start clean
   (is eq :auto (tuatara.frontend.tui::wanted-colours :setting :auto :no-color ""))
   (is eq nil (tuatara.frontend.tui::wanted-colours :setting :auto :no-color "1"))
   (is eq :24-bit (tuatara.frontend.tui::wanted-colours :setting :24-bit :no-color "1"))
-  ;; how many are used, and why, as check-health says it
+  ;; how many are used, and why, as self-check says it
   (let ((tuatara-user:*tui-colours* :auto))
     (is equal
         '(16777216 "COLORTERM says so")

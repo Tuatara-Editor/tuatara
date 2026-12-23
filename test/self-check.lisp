@@ -1,164 +1,164 @@
-;;;; test/health.lisp --- M-x check-health: what each language and mode has here.
+;;;; test/self-check.lisp --- M-x self-check: what each language and mode has here.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 
 (in-package #:tuatara.tests)
 
-(define-test health
-  :description "M-x check-health shows *Health*: where the init file and grammars are, each language's
+(define-test self-check
+  :description "M-x self-check shows *Self-check*: where the init file and grammars are, each language's
 grammar and rules checked (a missing grammar or rules that do not compile said, and why), each major
 mode's language, comments, tabs and files; the rules are compiled in the background when that takes
 a moment.")
 
-(defun health-text ()
-  "The text of *Health*, or NIL when there is none."
-  (let ((b (tuatara.buffer:find-buffer "*Health*")))
+(defun self-check-text ()
+  "The text of *Self-check*, or NIL when there is none."
+  (let ((b (tuatara.buffer:find-buffer "*Self-check*")))
     (and b (tuatara.buffer:buffer-string b))))
 
-(defun health-line (text start)
+(defun self-check-line (text start)
   "The line of TEXT that begins with START, or NIL."
   (find-if (lambda (line) (uiop:string-prefix-p start line))
            (uiop:split-string text :separator '(#\Newline))))
 
-(define-test (health languages-and-modes)
-  (with-health-waited
-    (multiple-value-bind (f editor) (run-keys "M-x c h e c k - h e a l t h RET" :width 120 :height 50)
+(define-test (self-check languages-and-modes)
+  (with-self-check-waited
+    (multiple-value-bind (f editor) (run-keys "M-x s e l f - c h e c k RET" :width 120 :height 50)
       (declare (ignore editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "Tuatara health"))
-      (let ((text (health-text)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Tuatara self-check"))
+      (let ((text (self-check-text)))
         (true (search "Init file" text))
         ;; the sandbox, found and working in the container the tests run in
-        (true (search "bubblewrap" (health-line text "Sandbox")))
-        (true (search "no network" (health-line text "Sandbox")))
-        (true (search "(seccomp)" (health-line text "Sandbox")))
+        (true (search "bubblewrap" (self-check-line text "Sandbox")))
+        (true (search "no network" (self-check-line text "Sandbox")))
+        (true (search "(seccomp)" (self-check-line text "Sandbox")))
         ;; and what decodes PDFs: poppler, installed in the container the tests run in
-        (true (search "PDF text by pdftotext and pdfinfo (poppler)" (health-line text "Decoders")))
+        (true (search "PDF text by pdftotext and pdfinfo (poppler)" (self-check-line text "Decoders")))
         (true (search "the program that runs them and" text))
         ;; every language's grammar found and its rules working
         (dolist (language '("bash" "c" "containerfile" "lisp" "rust"))
-          (let ((line (health-line text (format nil "~a " language))))
+          (let ((line (self-check-line text (format nil "~a " language))))
             (true line)
             (false (search "✘" line))
             (true (search "✓ rich" line))))
         ;; Lisp indents by its own rules, and has definitions by brackets
-        (let ((line (health-line text "lisp ")))
+        (let ((line (self-check-line text "lisp ")))
           (true (search "Lisp" line :start2 5))
           (true (search "brackets" line)))
-        (true (search "✓" (health-line text "rust ") :start2 20))
+        (true (search "✓" (self-check-line text "rust ") :start2 20))
         ;; the modes, their language, comments, tabs and files
-        (let ((line (health-line text "rust-mode ")))
+        (let ((line (self-check-line text "rust-mode ")))
           (true (search "rust" line :start2 9))
           (true (search "//" line))
           (true (search "4 spaces" line))
           (true (search ".rs" line))
           (true (search "#!rust-script" line)))
-        (true (search "4 tabs" (health-line text "tsv-mode ")))
-        (true (search ";;" (health-line text "lisp-mode ")))
+        (true (search "4 tabs" (self-check-line text "tsv-mode ")))
+        (true (search ";;" (self-check-line text "lisp-mode ")))
         (true (search "The editor's own buffers:" text))
         (true (search "help-mode" text))
         (true (search "None found." text))))))
 
-(define-test (health problems-said)
+(define-test (self-check problems-said)
   (unwind-protect
        (progn
-         (tuatara.defaults::register-language 'health-broken "Rules that do not compile." "rust" '()
+         (tuatara.defaults::register-language 'self-check-broken "Rules that do not compile." "rust" '()
                                               :definitions "(no_such_node) @definition")
-         (tuatara.defaults::register-language 'health-missing "A grammar that is not there." "no-such-grammar" '())
-         (let* ((check (tuatara.defaults::start-health-check)))
+         (tuatara.defaults::register-language 'self-check-missing "A grammar that is not there." "no-such-grammar" '())
+         (let* ((check (tuatara.defaults::start-self-check)))
            (sb-thread:join-thread (tuatara.runtime:job-thread check))
            (tuatara.runtime:forget-job check)
-           (let ((text (tuatara.defaults::health-report check)))
+           (let ((text (tuatara.defaults::self-check-report check)))
              ;; the broken rules: ✘ in their column, and why among the problems
-             (let ((line (health-line text "health-broken ")))
+             (let ((line (self-check-line text "self-check-broken ")))
                (true (search "✘" line))
                (true (search "✓" line)))
-             (true (search "health-broken: its defuns rules do not compile:" text))
+             (true (search "self-check-broken: its defuns rules do not compile:" text))
              ;; no grammar: ✘ for it, its rules not checked
-             (let ((line (health-line text "health-missing ")))
+             (let ((line (self-check-line text "self-check-missing ")))
                (true (search "✘" line)))
-             (true (search "health-missing (no-such-grammar.so)" text))
+             (true (search "self-check-missing (no-such-grammar.so)" text))
              (is = 1 (count-matches "No grammar in " text))
              (false (search "None found." text)))))
     (setf tuatara.defaults::*languages*
-          (remove-if (lambda (l) (member (tuatara.defaults::language-name l) '(health-broken health-missing)))
+          (remove-if (lambda (l) (member (tuatara.defaults::language-name l) '(self-check-broken self-check-missing)))
                      tuatara.defaults::*languages*))))
 
-(define-test (health checked-in-the-background)
+(define-test (self-check checked-in-the-background)
   ;; not ready at once: said so, and shown by the tick when it is
-  (let ((tuatara.defaults::*health-wait* 0))
-    (let ((scratch (tuatara.buffer:find-buffer "*Health*")))
+  (let ((tuatara.defaults::*self-check-wait* 0))
+    (let ((scratch (tuatara.buffer:find-buffer "*Self-check*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (multiple-value-bind (f editor)
         (labels ((settle ()
                    ;; waits, the editor taking jobs in between, until the check is taken in
-                   (when (some #'tuatara.defaults::health-check-p tuatara.runtime:*jobs*)
+                   (when (some #'tuatara.defaults::self-check-p tuatara.runtime:*jobs*)
                      (sleep 0.02)
                      (tuatara.frontend.fake:fake-queue-event (tuatara.command::editor-frontend tuatara.command::*editor*) #'settle))))
-          (with-jobs-held-past-their-wait (tuatara.defaults::health-check)
-            (run-keys (list "M-x c h e c k - h e a l t h RET" #'settle) :width 120 :height 40)))
+          (with-jobs-held-past-their-wait (tuatara.defaults::self-check)
+            (run-keys (list "M-x s e l f - c h e c k RET" #'settle) :width 120 :height 40)))
       (declare (ignore editor))
       (true (tuatara.frontend.fake:fake-frame-showing f "Checking the languages' rules in the background"))
       (true (tuatara.frontend.fake:fake-frame-showing f "the report comes when it is ready"))
-      (false (tuatara.defaults::health-check-running))
-      (true (search "Tuatara health" (health-text))))))
+      (false (tuatara.defaults::self-check-running))
+      (true (search "Tuatara self-check" (self-check-text))))))
 
-(define-test (health check-stops-between-languages)
+(define-test (self-check check-stops-between-languages)
   ;; a check asked to stop ends at the next language, without compiling its rules or finding its grammar
-  (let* ((job (tuatara.defaults::make-health-check '()))
+  (let* ((job (tuatara.defaults::make-self-check '()))
          (tuatara.runtime::*job* job)
          (language (first tuatara.defaults::*languages*)))
     (setf (car (tuatara.runtime:job-cancel job)) t)
     (is eq :stopped (handler-case (progn (tuatara.defaults::check-language-rules language nil) :ended)
                       (tuatara.runtime:job-stopped () :stopped)))
-    (is eq :stopped (handler-case (progn (tuatara.defaults::health-grammar
+    (is eq :stopped (handler-case (progn (tuatara.defaults::self-check-grammar
                                           (tuatara.defaults::language-grammar language))
                                          :ended)
                       (tuatara.runtime:job-stopped () :stopped)))))
 
-(define-test (health report-keeps-its-columns)
+(define-test (self-check report-keeps-its-columns)
   ;; its tables are laid out in columns, so its lines never wrap, soft wrapping on or off
   (unwind-protect
        (progn
-         (sb-int:encapsulate 'tuatara.defaults::health-pieces 'plain
+         (sb-int:encapsulate 'tuatara.defaults::self-check-pieces 'plain
                              (lambda (function check) (declare (ignore function check)) (list "x")))
-         (let ((editor (nth-value 1 (run-keys (list (lambda () (tuatara.defaults::show-health-report nil)))))))
+         (let ((editor (nth-value 1 (run-keys (list (lambda () (tuatara.defaults::show-self-check-report nil)))))))
            (declare (ignorable editor))
-           (let ((report (tuatara.buffer:find-buffer "*Health*")))
+           (let ((report (tuatara.buffer:find-buffer "*Self-check*")))
              (true report)
-             (true (typep (tuatara.modes:buffer-major-mode report) 'tuatara.defaults::health-mode))
+             (true (typep (tuatara.modes:buffer-major-mode report) 'tuatara.defaults::self-check-mode))
              (false (tuatara.modes:mode-wraps-p (tuatara.modes:buffer-major-mode report))))))
-    (sb-int:unencapsulate 'tuatara.defaults::health-pieces 'plain)
-    (let ((report (tuatara.buffer:find-buffer "*Health*"))) (when report (tuatara.buffer:kill-buffer report)))))
+    (sb-int:unencapsulate 'tuatara.defaults::self-check-pieces 'plain)
+    (let ((report (tuatara.buffer:find-buffer "*Self-check*"))) (when report (tuatara.buffer:kill-buffer report)))))
 
-(define-test (health report-keys)
-  (with-health-waited
+(define-test (self-check report-keys)
+  (with-self-check-waited
     ;; q in the report closes its window; r checks again
-    (multiple-value-bind (f editor) (run-keys "M-x c h e c k - h e a l t h RET C-x o r q" :width 120 :height 40)
+    (multiple-value-bind (f editor) (run-keys "M-x s e l f - c h e c k RET C-x o r q" :width 120 :height 40)
       (is string= "*scratch*" (current-name editor))
       (is = 1 (length (tuatara.command:editor-windows editor)))
       (false (loop for row from 0 below (length (tuatara.frontend.fake:fake-screen f))
-                   thereis (search "Tuatara health" (tuatara.frontend.fake:fake-screen-line f row))))
-      (true (health-text)))))
+                   thereis (search "Tuatara self-check" (tuatara.frontend.fake:fake-screen-line f row))))
+      (true (self-check-text)))))
 
-(define-test (health facts-from-elsewhere)
+(define-test (self-check facts-from-elsewhere)
   (multiple-value-bind (extensions names interpreters patterns)
       (tuatara.modes:mode-file-rules 'tuatara.defaults::rust-mode)
     (is equal '("rs") extensions)
     (is equal '() names)
     (is equal '("cargo" "rust-script") interpreters)
     (is equal '() patterns))
-  (let ((facts (tuatara.frontend:frontend-health (tuatara.frontend.tui:make-tui-frontend))))
+  (let ((facts (tuatara.frontend:frontend-self-check (tuatara.frontend.tui:make-tui-frontend))))
     (true (assoc "Display" facts :test #'string=))
     (true (assoc "Clipboard" facts :test #'string=)))
-  (is equal '() (tuatara.frontend:frontend-health (tuatara.frontend.fake:make-fake-frontend))))
+  (is equal '() (tuatara.frontend:frontend-self-check (tuatara.frontend.fake:make-fake-frontend))))
 
-(define-test (health appimage-said)
+(define-test (self-check appimage-said)
   ;; which libraries the AppImage brings, and the system's glibc
   (true (search "Ubuntu 26.04's libraries" (tuatara.defaults::appimage-words '(2 43))))
   (true (search "glibc is 2.43" (tuatara.defaults::appimage-words '(2 43))))
   (is = 2 (first (tuatara.defaults::glibc-version))))
 
-(define-test (health latex-shut-in-said)
-  ;; health says whether LaTeX runs shut in by the sandbox, where an engine is found
+(define-test (self-check latex-shut-in-said)
+  ;; self-check says whether LaTeX runs shut in by the sandbox, where an engine is found
   (when (tuatara.export::latex-engines-found)
     (if (eq :ready (tuatara.io:sandbox-status))
         (true (search "shut in by the sandbox" (tuatara.export:latex-export-words)))
@@ -174,7 +174,7 @@ a moment.")
             t (lambda () (true (search "held by Landlock" (tuatara.export:latex-export-words))))))
       (tuatara.io:sandbox-status :again t))))
 
-(define-test (health drawing-recommended)
+(define-test (self-check drawing-recommended)
   ;; the window's way of drawing to use, from what each way measured: GL, the
   ;; standard, unless another shows clearly more of the keys held, or as many sooner
   (flet ((figures (frames median) (list :renderer "r" :keys 180 :frames frames :median median :slowest (* 2 median))))
@@ -206,7 +206,7 @@ a moment.")
             (third (tuatara.defaults::drawing-words (list (cons :gl (figures 180 15.0)) (cons :vulkan nil)) :gl))))
     (false (tuatara.defaults::drawing-words '() :gl))))
 
-(define-test (health drawing-fallen-back)
+(define-test (self-check drawing-fallen-back)
   ;; a way GTK could not draw with, falling back to another, is said to have fallen back, its
   ;; figures never those of the way asked for, and never called the one in use
   (flet ((figures (renderer frames median &optional instead)
@@ -225,9 +225,9 @@ a moment.")
     (is eq :gl (tuatara.defaults::drawing-choice (list (cons :gl (figures "GskGLRenderer" 180 15.0))
                                                        (cons :vulkan (figures "GskVulkanRenderer" 178 14.0)))))))
 
-(define-test (health outside-programs-agree)
+(define-test (self-check outside-programs-agree)
   ;; the software from outside, one table: the distribution packages recommend and suggest
-  ;; what it names, and M-x check-health says what to install from it, git among them, of the version
+  ;; what it names, and M-x self-check says what to install from it, git among them, of the version
   ;; looking at a repository not trusted needs
   (let* ((lines (uiop:read-file-lines (merge-pathnames "tools/distro-packages.sh"
                                                        (asdf:system-source-directory :tuatara))))
@@ -283,31 +283,31 @@ a moment.")
                 (tuatara.defaults::outside-program-install-words :pictures nil)))
   (is string= "install GnuPG (Fedora: gnupg2)" (tuatara.defaults::outside-program-install-words :gpg :fedora))
   (true (search "Debian and Ubuntu: gnupg; Arch: gnupg" (tuatara.defaults::outside-program-install-words :gpg nil)))
-  (let ((words (tuatara.defaults::git-health-words)))
+  (let ((words (tuatara.defaults::git-self-check-words)))
     (true (or (search "by /" words) (search "install git" words)) "~a" words)))
 
-(define-test (health archives-program-said)
+(define-test (self-check archives-program-said)
   ;; bsdtar, which reads archives other than tar ones, named where it is found,
   ;; or what to install for it, on each system; an archive it would read is
   ;; refused in the same words
-  (true (search "archives by /usr/bin/bsdtar, shut in" (tuatara.defaults::archive-health-words)))
+  (true (search "archives by /usr/bin/bsdtar, shut in" (tuatara.defaults::archive-self-check-words)))
   ;; 7-Zip named for the best of them, found or not; one older than 25.00 said worth updating
-  (true (search "7-Zip" (tuatara.defaults::archive-health-words)))
+  (true (search "7-Zip" (tuatara.defaults::archive-self-check-words)))
   (let ((found (tuatara.defaults::seven-zip)))
     (when found
-      (false (search "older than 25.00" (tuatara.defaults::archive-health-words)))
+      (false (search "older than 25.00" (tuatara.defaults::archive-self-check-words)))
       (unwind-protect
            (progn (setf tuatara.defaults::**seven-zip** (list (first found) '(23 1) (third found)))
                   (true (search "7-Zip 23.01, shut in: older than 25.00, it lacks fixes"
-                                (tuatara.defaults::archive-health-words))))
+                                (tuatara.defaults::archive-self-check-words))))
         (setf tuatara.defaults::**seven-zip** found))))
   (let ((tuatara.defaults::*seven-zip-names* '()))
     (true (search "7-Zip for the best of them, not found: encrypted 7z and rar, more zip methods: install 7-Zip ("
-                  (tuatara.defaults::archive-health-words))))
+                  (tuatara.defaults::archive-self-check-words))))
   (is string= "install bsdtar (Fedora: bsdtar; Debian and Ubuntu: libarchive-tools; Arch: libarchive)"
       (tuatara.defaults::outside-program-install-words :archives nil))
   (let ((tuatara.io:*sandbox-path* "/nonexistent"))
-    (true (search "archives by none: install bsdtar (" (tuatara.defaults::archive-health-words)))
+    (true (search "archives by none: install bsdtar (" (tuatara.defaults::archive-self-check-words)))
     (with-test-directory (dir)
       (alexandria:write-byte-vector-into-file (tuatara.io:zip-octets '(("a.txt" . "alpha")))
                                               (merge-pathnames "a.zip" dir))
@@ -317,7 +317,7 @@ a moment.")
                                          "")
                       (error (e) (princ-to-string e))))))))
 
-(define-test (health grammar-asked-again)
+(define-test (self-check grammar-asked-again)
   ;; a grammar that could not be had at first, the program loading grammars having ended (as when the
   ;; sandboxes were ended by something before), is asked for again, not said to be missing
   (let ((refused 0))
@@ -328,15 +328,15 @@ a moment.")
                               (progn (incf refused) nil)
                               (funcall function name))))
     (unwind-protect
-         (with-health-waited
-           (run-keys "M-x c h e c k - h e a l t h RET" :width 120 :height 50)
+         (with-self-check-waited
+           (run-keys "M-x s e l f - c h e c k RET" :width 120 :height 50)
            (is = 1 refused)
-           (let ((line (health-line (health-text) "ada ")))
+           (let ((line (self-check-line (self-check-text) "ada ")))
              (true line)
              (false (search "✘" line) "~a" line)))
       (sb-int:unencapsulate 'tuatara.syntax:find-grammar 'ended-once))))
 
-(define-test (health programs-wanted)
+(define-test (self-check programs-wanted)
   ;; Tuatara's programs and each package's, found or missing, the required and the suggested apart
   (let ((tuatara.packages:*package-needs* '())
         (rows nil))
@@ -347,7 +347,7 @@ a moment.")
        '(("no-such-program-anywhere" "sh") "a choice" :install "install either")
        '("no-such-suggested" "a nicety" :install "install Nice")))
     (fail (tuatara.packages:declare-package-needs '("sh" "again")) 'tuatara.runtime:refusal)
-    (let* ((sections (tuatara.defaults::health-needs))
+    (let* ((sections (tuatara.defaults::self-check-programs))
            (core (cdr (assoc "Tuatara" sections :test #'string=)))
            (demo (cdr (assoc "Package demo" sections :test #'string=))))
       (is = 2 (length sections))
@@ -358,9 +358,9 @@ a moment.")
         (true (find name core :key #'first :test #'string=) "~a" name))
       (setf rows demo))
     ;; the report names each, the missing with what to install
-    (let ((tuatara.defaults::*health-pieces* '()))
-      (tuatara.defaults::write-health-needs (list (cons "Package demo" rows)))
-      (let ((text (tuatara.defaults::pieces-text (reverse tuatara.defaults::*health-pieces*))))
+    (let ((tuatara.defaults::*self-check-pieces* '()))
+      (tuatara.defaults::write-self-check-programs (list (cons "Package demo" rows)))
+      (let ((text (tuatara.defaults::pieces-text (reverse tuatara.defaults::*self-check-pieces*))))
         (true (search "Required" text))
         (true (search "✓ sh: running scripts" text))
         (true (search "✘ no-such-program-anywhere: making pictures (not found: no-such-program-anywhere; install Pictures)" text)
@@ -372,22 +372,22 @@ a moment.")
     (tuatara.packages::unload-package "gone")
     (false tuatara.packages:*package-needs*)))
 
-(define-test (health setting-outside-its-values)
+(define-test (self-check setting-outside-its-values)
   ;; a setting holding a value it does not take, a list changed where it stands, is named among
   ;; the problems with its value and what it takes, and keeps its value
   (let ((tuatara-user:*gui-padding* (list 4 12)))
     (setf (second tuatara-user:*gui-padding*) "wide")
-    (let ((problems (tuatara.defaults::health-problems (tuatara.defaults::make-health-check '()))))
+    (let ((problems (tuatara.defaults::self-check-problems (tuatara.defaults::make-self-check '()))))
       (true (find-if (lambda (problem) (search "*gui-padding* is (4 \"wide\"), but it takes" problem)) problems)
             "~s" problems))
     (is equal '(4 "wide") tuatara-user:*gui-padding*))
   (false (find-if (lambda (problem) (search "*gui-padding*" problem))
-                  (tuatara.defaults::health-problems (tuatara.defaults::make-health-check '())))))
+                  (tuatara.defaults::self-check-problems (tuatara.defaults::make-self-check '())))))
 
-(define-test (health grammars-looked-for-on-the-check-thread)
+(define-test (self-check grammars-looked-for-on-the-check-thread)
   ;; the report is written without looking for the grammars' program and directories again on the editor's
   ;; thread, once for each language
-  (let* ((check (tuatara.defaults::start-health-check))
+  (let* ((check (tuatara.defaults::start-self-check))
          (here 0))
     (sb-thread:join-thread (tuatara.runtime:job-thread check))
     (tuatara.runtime:forget-job check)
@@ -396,17 +396,17 @@ a moment.")
         (sb-int:encapsulate name 'counted (lambda (function &rest arguments)
                                             (when (eq sb-thread:*current-thread* thread) (incf here))
                                             (apply function arguments)))))
-    (unwind-protect (true (search "Problems" (tuatara.defaults::health-report check)))
+    (unwind-protect (true (search "Problems" (tuatara.defaults::self-check-report check)))
       (dolist (name '(tuatara.syntax:syntax-helper-program tuatara.syntax:grammar-directories))
         (sb-int:unencapsulate name 'counted)))
     (is = 0 here)))
 
-(define-test (health old-bubblewrap-said)
+(define-test (self-check old-bubblewrap-said)
   ;; a bubblewrap older than the one with the fix of a known hole is said to be worth updating, a later one is not
   (flet ((words (version)
            (sb-int:encapsulate 'tuatara.io::bwrap-version-text 'said
                                (lambda (function program) (declare (ignore function program)) version))
-           (unwind-protect (tuatara.defaults::sandbox-health-words version)
+           (unwind-protect (tuatara.defaults::sandbox-self-check-words version)
              (sb-int:unencapsulate 'tuatara.io::bwrap-version-text 'said))))
     (true (search "CVE-2026-87766" (words "bubblewrap 0.11.0")))
     (true (search "no network" (words "bubblewrap 0.11.0")))

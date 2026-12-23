@@ -321,7 +321,7 @@ manual page is made from this table too.")
      :why ("Set it when the window draws slowly or wrongly with your graphics driver: gl"
            "and vulkan draw on the graphics card, cairo on the processor alone, which"
            "is usually slower for a large window but works where the drivers do not. M-x"
-           "check-health in the window measures them."))
+           "self-check in the window measures them."))
     (:names ("TUATARA_HEAP_MB")
      :text ("The most memory, in megabytes, tuatara's data may take. Not set: half the"
             "machine's memory, from 2 GB to 16 GB. Less than 64 is taken as 64, which"
@@ -1012,7 +1012,7 @@ keys from and no window wanted."
           (when config-path
             (setf tuatara.defaults:*config-file* config-path))
           (multiple-value-bind (files start) (startup-from options)
-            ;; a copy started to measure how the window draws (check-health): no init
+            ;; a copy started to measure how the window draws (self-check): no init
             ;; file, the window's font as the one measuring has it
             (let ((measure (tuatara.runtime:own-variable "TUATARA_MEASURE_DRAWING")))
               (when measure

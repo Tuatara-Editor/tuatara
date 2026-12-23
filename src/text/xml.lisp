@@ -12,11 +12,15 @@ alone, as XML writes it: a sign, a blank or the number 0 make it none."
         ((and (> (length name) 1) (char= (char name 0) #\#))
          (let* ((hex (char-equal (char name 1) #\x))
                 (start (if hex 2 1))
+                (first (or (position #\0 name :start start :test #'char/=) (length name)))
                 (radix (if hex 16 10))
                 (code (and (< start (length name))
                            (loop for i from start below (length name)
                                  always (ascii-digit-p (char name i) radix))
-                           (parse-integer name :start start :radix radix))))
+                           (< first (length name))
+                           ;; no character's number is longer, zeros before it aside
+                           (<= (- (length name) first) 7)
+                           (parse-integer name :start first :radix radix))))
            (and code (< 0 code char-code-limit) (not (<= #xD800 code #xDFFF)) (string (code-char code)))))))
 
 (defun xml-tag-end (text start)
@@ -41,7 +45,13 @@ NIL for is left as written."
               while (< i (length text))
               do (let ((c (char text i)))
                    (if (char= c #\&)
-                       (let* ((semi (position #\; text :start i :end (min (length text) (+ i 12))))
+                       (let* ((semi (if (and (< (1+ i) (length text)) (char= (char text (1+ i)) #\#))
+                                        ;; a number, with as many zeros before it as the file likes
+                                        (let ((end (position-if-not
+                                                    (lambda (c) (or (digit-char-p c 16) (char-equal c #\x)))
+                                                    text :start (+ i 2))))
+                                          (and end (char= (char text end) #\;) end))
+                                        (position #\; text :start i :end (min (length text) (+ i 12)))))
                               (value (and semi (funcall entity (subseq text (1+ i) semi)))))
                          (if value
                              (progn (write-string value out) (setf i (1+ semi)))

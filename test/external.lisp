@@ -607,17 +607,17 @@ those that read in the sandbox too when SANDBOXED."
   (is string= "video/ogg" (tuatara.defaults::file-mime-type :ogg "film.OGV"))
   (is string= "video/webm" (tuatara.defaults::file-mime-type :matroska "clip.webm"))
   (false (tuatara.defaults::file-mime-type :zip "a.zip"))
-  ;; M-x check-health names the types sent elsewhere
+  ;; M-x self-check names the types sent elsewhere
   (let ((tuatara-user:*open-externally-programs* '(("application/pdf" . "zathura") ("video/*" "mpv"))))
     (true (search "; application/pdf, video/* to programs of your choosing"
                   (tuatara.defaults::external-program-words))))
-  ;; what runs a thing, said one way in M-x check-health
+  ;; what runs a thing, said one way in M-x self-check
   (is string= "mailboxes by /usr/bin/readpst, shut in"
-      (tuatara.defaults::program-health-words "mailboxes" "/usr/bin/readpst" "install readpst"))
+      (tuatara.defaults::program-self-check-words "mailboxes" "/usr/bin/readpst" "install readpst"))
   (is string= "mailboxes by none: install readpst"
-      (tuatara.defaults::program-health-words "mailboxes" nil "install readpst"))
+      (tuatara.defaults::program-self-check-words "mailboxes" nil "install readpst"))
   (is string= "outside Tuatara by xdg-open, on asking"
-      (tuatara.defaults::program-health-words "outside Tuatara" "xdg-open" "" :how "on asking"))
+      (tuatara.defaults::program-self-check-words "outside Tuatara" "xdg-open" "" :how "on asking"))
   ;; *open-externally-programs*: a program of your choosing for a type, its arguments before the name,
   ;; the exact type before its group; the desktop's program for a type with none
   (with-rimu-tree (dir)
@@ -810,7 +810,8 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
   ;; a directory still in use is never swept as old, however long ago it was last written to;
   ;; one made to go a day later goes, and one deleted is held no longer
   (with-test-directory (dir)
-    (let* ((directory (tuatara.io:slash-ended (tuatara.io:native dir)))
+    (let* ((tuatara-user:*cache-directory* (namestring dir))
+           (directory (tuatara.defaults::private-cache-directory "opened/"))
            (held (tuatara.defaults::new-private-directory directory))
            (two-days-ago (- (sb-posix:time) (* 2 86400))))
       (flet ((age (directory) (sb-posix:utimes (string-right-trim "/" directory) two-days-ago two-days-ago)))

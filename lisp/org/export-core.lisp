@@ -49,7 +49,7 @@ them written, as a cons.")
   (expansions '()
               :documentation "How each round of macros expanded in ORG-EXPORT moved the text, the last first
 \(ORG-EXPORT-ORIGINAL-POSITION).")
-  (format :html :documentation "What ORG-EXPORT is written as: :LATEX, :DOCX or :HTML.")
+  (format :html :documentation "What ORG-EXPORT is written as: :LATEX, :DOCX, :ODT or :HTML.")
   (enhanced nil :documentation "True when ORG-EXPORT applies Tuatara's own improvements on what Org writes.")
   (notes '()
          :documentation "What is said of the note of ORG-EXPORT after it is made, such as a picture not shown, the
@@ -84,7 +84,7 @@ made again when its keywords change (ORG-EXPORT-PER-KEYWORDS)."))
     ("roman" :lower-roman "\\roman{~a}." "i") ("Roman" :upper-roman "\\Roman{~a}." "I"))
   "The styles the style setting of an :EXPORT: drawer gives a list, each
 \(WORD KIND LATEX-LABEL SHOWN): the word naming it; how the Word export marks
-the items (DOCX-LIST-KIND); the label LaTeX numbers them with, a format of
+the items (OFFICE-LIST-KIND); the label LaTeX numbers them with, a format of
 the counter's name, NIL for bullets or none; and what the marks look like,
 said with the word in help, or NIL.")
 
@@ -590,7 +590,7 @@ itself, with any number in it.")
   "What {{{KIND(TEXT)}}} stands for, KIND redact or protect: TEXT as it is when
 it is shown (ORG-EXPORT-REDACTING-P), else a black box as wide as TEXT would be.
 For LaTeX it is made from as many letters n, [redacted] in its bookmarks, and
-for a Word document as many characters (@@docx:redacted:N@@). This way TEXT is
+for a word processor or a web page as many characters (@@docx:redacted:N@@). This way TEXT is
 in neither, nor in what is made from them. What is made so is read back by
 *ORG-REDACTION-SCANNER*."
   (if (org-export-redacting-p kind)
@@ -873,8 +873,8 @@ PDF and the Word export alike."
                                    (source file &key enhanced lines ((:format export-format) :html))
                                    &body body)
   "Run BODY with SOURCE, the text of an Org note from FILE (or NIL), read as
-every export reads it: *ORG-EXPORT* made for it for FORMAT (:LATEX, :DOCX or
-:HTML; an ORG-LATEX for :LATEX), ENHANCED or not, its macros expanded, what
+every export reads it: *ORG-EXPORT* made for it for FORMAT (:LATEX, :DOCX,
+:ODT or :HTML; an ORG-LATEX for :LATEX), ENHANCED or not, its macros expanded, what
 redact and protect hide checked for (enhanced only; LINES as
 ORG-EXPORT-CHECK-HIDDEN takes them), parsed and taken in (ORG-EXPORT-TAKE-IN).
 TEXT is bound to the text as expanded, TREE to its parse and DIRECTORY to

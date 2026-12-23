@@ -5,8 +5,8 @@
 
 (define-test tabs
   :description "TAB goes on to the next tab stop with spaces, or a tab where tabs are wanted; a tab shows
-to the next stop; the width and the choice are set for all and for a major mode; TAB does nothing in
-NORMAL state but in Org.")
+to the next stop; the width and the choice are set for all and for a major mode; TAB types nothing in
+NORMAL state, where in Org it folds and goes through a table.")
 
 (defmacro with-mode-tabs ((&rest settings) &body body)
   "Run BODY with the tab SETTINGS, each (MODE :WIDTH N) or (MODE :TABS BOOLEAN), added
@@ -49,10 +49,35 @@ they were before put back afterwards."
   ;; TAB changes no text in NORMAL state
   (is string= "abc" (session-text (nth-value 1 (run-keys "TAB" :text "abc"))))
   (is string= "abc" (session-text (nth-value 1 (run-keys "M-x l i s p - m o d e RET TAB" :text "abc"))))
-  ;; but in Org it does what TAB does there
-  (is string= "    abc" (session-text (nth-value 1 (run-keys "M-x o r g - m o d e RET TAB" :text "abc"))))
-  (let ((tuatara-user:*tuatara-normal-tab-modes* '()))
-    (is string= "abc" (session-text (nth-value 1 (run-keys "M-x o r g - m o d e RET TAB" :text "abc"))))))
+  ;; in Org too, on a line with nothing to fold: text, after a snippet's key, with a selection
+  (flet ((after (keys text)
+           (session-text (nth-value 1 (run-keys (format nil "M-x o r g - m o d e RET ~a" keys) :text text)))))
+    (dolist (text (list "abc" "" (format nil "<s~%") (format nil "* One~%text")))
+      (is string= text (after "TAB" text))
+      (is string= text (after "g e TAB" text))
+      (is string= text (after "g e TAB TAB" text))
+      (is string= text (after "A C-g TAB" text))
+      (is string= text (after "V TAB" text)))
+    ;; in INSERT state it still types
+    (is string= "    abc" (after "i TAB" "abc")))
+  ;; in any mode the setting names
+  (let ((tuatara-user:*tuatara-normal-tab-modes* '(tuatara.defaults::text-mode tuatara.defaults::lisp-mode)))
+    (is string= "abc" (session-text (nth-value 1 (run-keys "M-x t e x t - m o d e RET TAB" :text "abc"))))
+    (is string= "  abc" (session-text (nth-value 1 (run-keys "M-x l i s p - m o d e RET TAB" :text "  abc"))))))
+
+(define-modal-test (tabs normal-state-in-org)
+  ;; what TAB does in Org of its own it does in NORMAL state: a heading folds, a table goes to its next field
+  (flet ((org-session (keys text)
+           (nth-value 1 (run-keys (format nil "M-x o r g - m o d e RET ~a" keys) :text text)))
+         (folds (editor)
+           (tuatara.buffer:buffer-local (tuatara.display:window-buffer (tuatara.command:editor-window editor)) :folds)))
+    (let ((text (format nil "* One~%text~%* Two~%")))
+      (let ((editor (org-session "TAB" text)))
+        (is string= text (session-text editor))
+        (true (folds editor)))
+      (let ((editor (let ((tuatara-user:*tuatara-normal-tab-modes* '())) (org-session "TAB" text))))
+        (false (folds editor))))
+    (is string= (format nil "| a | xb |~%") (session-text (org-session "l l TAB i x" (format nil "| a | b |~%"))))))
 
 (define-modal-test (tabs for-a-mode)
   ;; a mode's own width, and the modes derived from it

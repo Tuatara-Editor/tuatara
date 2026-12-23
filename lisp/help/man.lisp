@@ -59,9 +59,9 @@ own pages searched besides the system's."
   "The path of the man program, or NIL when the system has none."
   (tuatara.io:find-program "man"))
 
-(defun man-health-words ()
-  "What shows manual pages here, as \\[check-health] says it."
-  (outside-program-health-words :man "manual pages (M-x man)" (man-program)))
+(defun man-self-check-words ()
+  "What shows manual pages here, as \\[self-check] says it."
+  (outside-program-self-check-words :man "manual pages (M-x man)" (man-program)))
 
 (defun man-run (arguments &key (width 80) cancel file)
   "Run man with ARGUMENTS shut in the sandbox, as the person's environment
@@ -402,7 +402,7 @@ formatted in the background for the width of the window; headings, bold and
 underlined text are shown in colour, a reference to another page (ls(1)) is
 a link. \\<man-mode>\\[revert-buffer] there formats it again for the window's
 width now. man runs shut in, with no network and no file but the pages;
-M-x check-health says whether the system has it."
+M-x self-check says whether the system has it."
   (let* ((answer (read-man-page))
          (shown (shown-file (current-buffer) :copy t)))
     (cond ((zerop (length answer)) (message "No page named"))

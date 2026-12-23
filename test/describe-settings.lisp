@@ -59,7 +59,7 @@ undone."
 
 (define-test (describe-settings every-command-shows-its-sections)
   (loop for (command . headings) in '(("describe-export-settings" "Settings of an :EXPORT: drawer" "A heading" "A table"
-                                       "In the PDF and the Word document alike")
+                                       "In the PDF, Word and OpenDocument alike")
                                       ("describe-inline-picture-settings" "Pictures among the lines"
                                        "What shows as a picture" "#+ATTR_ORG: and the lines like it"
                                        "Other #+ATTR_...: lines" "Turning pictures on" "Keys" "Settings")

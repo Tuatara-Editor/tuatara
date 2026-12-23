@@ -1061,7 +1061,7 @@ nowhere else, not the kill ring."
       ("C-j" minibuffer-submit-input)
       ("M-RET" minibuffer-submit-input))))
 
-(defun read-typed-answer (prompt answers &key details)
+(defun read-typed-answer (prompt answers &key details fresh)
   "Ask PROMPT in the minibuffer, an answer typed and ended with \\`RET', for
 a question whose answer cannot be had back (YES-OR-NO-P*). ANSWERS is a
 list of (KEY WORD), KEY a character and WORD the word it stands for, such as
@@ -1071,20 +1071,22 @@ its word, in any case and with spaces around; any other answer, none at all
 too, says which answers it takes and asks again; \\`C-g' signals QUIT. A
 question whose answer is easily undone is answered by one key instead
 \(READ-KEY-CHOICE). DETAILS are shown beside it while it is asked, the
-answers given again included (CALL-WITH-QUESTION-DETAILS)."
+answers given again included (CALL-WITH-QUESTION-DETAILS). FRESH is for a
+question asked once work in the background is done: keys typed before it was
+shown do not answer it (READ-STRING)."
   (asking-with-details (details)
     (let* ((keys (mapcar #'first answers))
            (question (format nil "~a (~a, then ~a) " prompt (answer-keys-words keys)
                              (substitute-command-keys "\\<minibuffer>\\[minibuffer-finish]"))))
       (loop for asking = question then (format nil "Answer ~a. ~a" (answer-keys-words keys) question)
-            do (let* ((typed (read-string asking :trim t))
+            do (let* ((typed (read-string asking :trim t :fresh fresh))
                       (answer (find-if (lambda (answer)
                                          (or (string-equal typed (string (first answer)))
                                              (string-equal typed (second answer))))
                                        answers)))
                  (when answer (return (first answer))))))))
 
-(defun yes-or-no-p* (prompt &key details)
+(defun yes-or-no-p* (prompt &key details fresh)
   "Ask PROMPT in the minibuffer, an answer typed and ended with \\`RET': for a
 question whose yes destroys or writes over what cannot be had back (a file
 deleted or written over, changes thrown away). The prompt ends with (y or n,
@@ -1092,5 +1094,6 @@ then RET). True for the answer y or yes, false for n or no, in any case and
 with spaces around; any other answer, none at all too, says which answers it
 takes and asks again; \\`C-g' signals QUIT (READ-TYPED-ANSWER). A question
 whose answer is easily undone is answered by one key instead (Y-OR-N-P*).
-DETAILS are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS)."
-  (eql #\y (read-typed-answer prompt '((#\y "yes") (#\n "no")) :details details)))
+DETAILS are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS).
+With FRESH, keys typed before it was shown do not answer it."
+  (eql #\y (read-typed-answer prompt '((#\y "yes") (#\n "no")) :details details :fresh fresh)))

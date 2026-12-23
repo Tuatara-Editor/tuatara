@@ -165,8 +165,10 @@ else, and always in the hex view, nothing, so that it changes no text."
 
 (define-setting *tuatara-normal-tab-modes* '(org-mode)
   "The major modes where \\<normal>\\[tuatara-normal-tab] in NORMAL state does
-what \\`TAB' does in the mode, the modes derived from them too. In the others
-it does nothing, as the keys that would type do nothing there.
+what \\`TAB' does in the mode, the modes derived from them too, but for typing:
+it folds, goes from field to field and sets an empty Org item in and out, and
+indents no text and puts nothing in. In the others it does nothing, as the keys that would type do nothing
+there.
 - a list of major modes' names: those modes; (org-mode) as standard.
 - nil: \\[tuatara-normal-tab] does nothing in NORMAL state anywhere."
   :values (list-of symbol))
@@ -174,9 +176,9 @@ it does nothing, as the keys that would type do nothing there.
 (define-command tuatara-normal-tab ()
   "\\<normal>\\[tuatara-normal-tab] in NORMAL state: in a buffer whose major
 mode is one of *tuatara-normal-tab-modes* (Org), or derives from one, what
-\\`TAB' does in that mode, as in INSERT state; in the hex view, from its hex
-digits to its text or back (hex-switch-column); elsewhere nothing, so that it
-changes no text."
+\\`TAB' does in that mode as in INSERT state, folding, going to a table's next
+field or setting an empty item in and out, but never indenting text or putting
+anything in; in the hex view, from its hex digits to its text or back (hex-switch-column); elsewhere nothing."
   (when (hex-view-here-p)
     ;; the hex view: from the hex digits to the text, or back
     (return-from tuatara-normal-tab (hex-switch-column)))
@@ -190,7 +192,8 @@ changes no text."
         (when command
           ;; the command run is the mode's: one that looks at what ran before it (org-cycle) finds itself
           (setf (editor-this-command *editor*) command)
-          (funcall (find-command command)))))))
+          (let ((*tab-types-p* nil))
+            (funcall (find-command command))))))))
 
 ;;; Mode line, cursor, keys
 

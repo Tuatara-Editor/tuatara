@@ -698,7 +698,7 @@ sets it by that name, and NAME in the package's own code
 VALUES describes the values it takes, as Tuatara's own settings do
 \(DEFINE-SETTING): boolean, (member :left :right), (integer 0 *), string,
 directory, (list-of string), (or (member nil) string) or words. Help and the
-manual show them, and \\[check-health] says when the setting holds another.
+manual show them, and \\[self-check] says when the setting holds another.
 It comes before the package's code that reads it, at the top of its file: a
 name read before it is defined is the package's own, not the setting."
   (let ((owner (package-name *package*)))

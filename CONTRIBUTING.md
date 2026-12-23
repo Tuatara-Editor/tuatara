@@ -140,6 +140,27 @@ pull request shows it, and says where the library comes from and what was read
 of it. Quicklisp downloads nothing else (`tools/lisp-archives.sh lock`), so a
 library not on the list stops the build.
 
+## Code offered outside a pull request
+
+Code sent by someone who is not an approved contributor, in an issue, a
+message or a patch, is not merged as it is. When a maintainer wants to use
+it, the maintainer writes the change and commits it, and the person is
+credited on the commit:
+
+```
+Co-authored-by: Their Name <ID+login@users.noreply.github.com>
+```
+
+GitHub shows a co-author beside the commit and counts it on their
+contribution graph once it is on `main`. The address must be one their
+GitHub account knows; the no-reply address on their own commits always is.
+
+Before the code is used, its author agrees in writing that it may be given
+under the project's licence, as the sign-off below says; a
+`Signed-off-by:` line of their own, or a plain yes in the issue, will do.
+Where the idea or the code is a large part of a feature, the README's
+Credits names them too.
+
 ## Sign-off
 
 The `Signed-off-by:` line `git commit -s` adds is your statement, under the

@@ -222,6 +222,11 @@ selection it says so and does nothing."
             ((:too-large :later))
             (t (message "Indented ~d line~:p" (or changed 0)))))))))
 
+(defvar *tab-types-p* t
+  "False while \\`TAB' is pressed where keys do not type (NORMAL state): what it
+runs may fold, go from field to field or set an empty Org item in and out,
+but indents no text and puts nothing in.")
+
 (define-command indent-for-tab-command ()
   "Indent the current line as its major mode indents it: point in the blanks
 the line begins with goes to where its text begins, point in its text stays
@@ -233,6 +238,8 @@ go on to the next tab stop, as \\[tab-to-tab-stop] (tab-to-tab-stop) does
 anywhere. After a snippet's key, the snippet (\\[snippet-insert])."
   (when (hex-view-here-p)
     (return-from indent-for-tab-command (hex-switch-column)))
+  (unless *tab-types-p*
+    (return-from indent-for-tab-command))
   ;; after a snippet's key: the snippet
   (when (expand-snippet-at-point)
     (return-from indent-for-tab-command))

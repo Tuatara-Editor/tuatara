@@ -76,7 +76,7 @@ libraries (ffi.lisp), one after another."
   (is eq :dark (tuatara.frontend.gtk::colour-scheme-style 2))
   (is eq :light (tuatara.frontend.gtk::colour-scheme-style 3))
   (false (tuatara.frontend.gtk::colour-scheme-style 0))
-  ;; GTK tells the desktop's style from 4.20, and check-health says whether this one does
+  ;; GTK tells the desktop's style from 4.20, and self-check says whether this one does
   (false (tuatara.frontend.gtk::gtk-follows-colour-scheme-p 4 14))
   (true (tuatara.frontend.gtk::gtk-follows-colour-scheme-p 4 20))
   (true (tuatara.frontend.gtk::gtk-follows-colour-scheme-p 5 0))

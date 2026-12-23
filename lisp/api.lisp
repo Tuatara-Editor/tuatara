@@ -234,7 +234,7 @@ next day."
     tuatara.runtime:user-count-number tuatara.runtime:user-count-index
     ;; hooks, each a list a package adds its function to
     *post-self-insert-functions* tuatara.buffer:*kill-buffer-functions* *kill-buffer-query-functions*
-    tuatara.command:*mode-line-functions* *health-decoder-functions* *preview-text-functions*
+    tuatara.command:*mode-line-functions* *self-check-decoder-functions* *preview-text-functions*
     *file-local-setting-functions* *file-local-taken-functions* *file-views* *org-agenda-file-functions*
     tuatara.command:*tick-functions* *after-save-functions*
     ;; showing a file a way of its own
@@ -329,10 +329,11 @@ next day."
     ;; a program of your own run on what a job gives it through a pipe, its arguments split as a shell would
     tuatara.io:call-with-program tuatara.io:filter-through-program tuatara.text:command-words
     tuatara.io:sandbox-find-program run-on-copies copies-original-names
-    run-on-copies-for-report sandbox-outcome-words sandbox-pdf program-health-words user-program-path
+    run-on-copies-for-report sandbox-outcome-words sandbox-pdf program-self-check-words user-program-path
     start-detached open-externally-file new-private-directory private-cache-directory private-state-directory
     ;; entries of the cache kept to be used again, and the copies of files read from other machines
     define-cache-kind find-cache-entry make-cache-entry note-cache-entry remote-copy-origin
+    forget-kept-files
     local-copies-later
     ;; whether a file came from outside and is not trusted
     untrusted-path-p read-here-p

@@ -344,14 +344,14 @@ defaults choose the colourless theme below 8.")
 for none.")
   (:method (frontend) (declare (ignore frontend)) nil))
 
-(defgeneric frontend-health (frontend)
-  (:documentation "What \\[check-health] says of FRONTEND, as a list of (LABEL . TEXT):
+(defgeneric frontend-self-check (frontend)
+  (:documentation "What \\[self-check] says of FRONTEND, as a list of (LABEL . TEXT):
 how it shows the editor, and how it reaches the system clipboard. The default
 says nothing.")
   (:method (frontend) (declare (ignore frontend)) '()))
 
 (defgeneric frontend-renderers (frontend)
-  (:documentation "The ways FRONTEND can be drawn that \\[check-health] measures, as
+  (:documentation "The ways FRONTEND can be drawn that \\[self-check] measures, as
 *GUI-RENDERER* names them (:gl, :vulkan), the one standard first, and as a
 second value the way the settings ask for; NIL for a frontend drawn one way
 only, as a terminal is.")

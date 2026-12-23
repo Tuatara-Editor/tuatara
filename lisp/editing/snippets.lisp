@@ -570,10 +570,11 @@ none."
           (values snippet (- point (tuatara.text:string-octet-length word))))))))
 
 (defun expand-snippet-at-point ()
-  "Put in the snippet whose key stands before point, when one does
-\(*SNIPPET-TAB*); true when it did."
+  "Put in the snippet whose key stands before point, when one does and \\`TAB'
+types (*SNIPPET-TAB*, *TAB-TYPES-P*); true when it did."
   (let ((buffer (current-buffer)))
-    (when (and *snippet-tab* (not (buffer-read-only-p buffer)) (not (tuatara.buffer:buffer-mark-active-p buffer)))
+    (when (and *snippet-tab* *tab-types-p* (not (buffer-read-only-p buffer))
+               (not (tuatara.buffer:buffer-mark-active-p buffer)))
       (multiple-value-bind (snippet start) (snippet-key-before buffer)
         (when snippet
           (put-snippet buffer start (tuatara.buffer:buffer-point buffer) snippet)

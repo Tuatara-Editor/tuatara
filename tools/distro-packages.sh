@@ -30,7 +30,7 @@
 # with it, and that both desktop entries are in place, the client's starting
 # a client, and runs tuatara --version there and then Tuatara itself in a
 # terminal on a Rust file, which must show the file's mode line and colour
-# its code, and M-x check-health, which must say that a test picture was drawn
+# its code, and M-x self-check, which must say that a test picture was drawn
 # by the system's own ImageMagick; the container is removed after.
 #
 # --released makes nothing: it fetches the packages of the newest release on
@@ -83,11 +83,11 @@ package_check='
     grep -aq "probe.rs.*Rust" screen || { echo "Tuatara showed no mode line for probe.rs" >&2; exit 1; }
     grep -aqP "\x1b\[[0-9;]*mfn\x1b" screen || { echo "Tuatara did not colour probe.rs" >&2; exit 1; }
     # the window so tall that the whole report is on it
-    { sleep 5; printf "\033xcheck-health\r"; sleep 40; } |
-      TERM=xterm-256color timeout 50 script -qfc "stty rows 900 cols 400; tuatara probe.rs" health \
+    { sleep 5; printf "\033xself-check\r"; sleep 40; } |
+      TERM=xterm-256color timeout 50 script -qfc "stty rows 900 cols 400; tuatara probe.rs" report \
         >/dev/null 2>&1 || true
-    grep -aq "a test picture was drawn" health ||
-      { echo "Tuatara drew no picture:" >&2; grep -ao "a test picture[^[:cntrl:]]*" health >&2; exit 1; }'
+    grep -aq "a test picture was drawn" report ||
+      { echo "Tuatara drew no picture:" >&2; grep -ao "a test picture[^[:cntrl:]]*" report >&2; exit 1; }'
 
 # each system's package installed and run; Arch's suggests the programs it runs and installs none
 check_packages() {

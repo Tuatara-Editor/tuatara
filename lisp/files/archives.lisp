@@ -455,12 +455,12 @@ the background."
                      (refusal () nil))))))
     (if copy (locked copy) (call-with-archive-copy path #'locked))))
 
-(defun archive-health-words ()
-  "What lists and unpacks archives other than tar ones here, as \\[check-health] says it: 7-Zip for the best of it."
+(defun archive-self-check-words ()
+  "What lists and unpacks archives other than tar ones here, as \\[self-check] says it: 7-Zip for the best of it."
   (let ((found (seven-zip)))
     (format nil "~a; ~a"
-            (outside-program-health-words :archives "Zip, 7z, rar, ISO 9660 and cpio archives"
-                                          (tuatara.io:sandbox-find-program "bsdtar"))
+            (outside-program-self-check-words :archives "Zip, 7z, rar, ISO 9660 and cpio archives"
+                                              (tuatara.io:sandbox-find-program "bsdtar"))
             (if found
                 (format nil "7z, rar (when it reads them) and zip archives by ~a, 7-Zip ~{~d.~2,'0d~}, shut in~@[~a~]"
                         (first found) (second found)

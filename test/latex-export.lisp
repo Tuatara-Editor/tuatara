@@ -864,10 +864,10 @@ is not offered by M-x either; NIL when it runs there."
     (false (search "Bo Raglan" hidden))
     (is equalp (list hidden #("9"))
         (multiple-value-list (cl-ppcre:scan-to-strings tuatara.defaults::*org-redaction-scanner* hidden)))
-    (is string= "About [redacted]" (tuatara.defaults::docx-plain-title (concatenate 'string "About " hidden)))
+    (is string= "About [redacted]" (tuatara.defaults::office-plain-title (concatenate 'string "About " hidden)))
     (is string= "About nnnnnnnnn" (tuatara.defaults::org-export-visible-text (concatenate 'string "About " hidden)))
     ;; the Word document's part alone
-    (is string= "[redacted]" (tuatara.defaults::docx-plain-title "@@docx:redacted:3@@"))
+    (is string= "[redacted]" (tuatara.defaults::office-plain-title "@@docx:redacted:3@@"))
     ;; shown when not hidden
     (is string= "Ann Napier" (tuatara.defaults::org-export-redaction "protect" "Ann Napier"))))
 
@@ -1565,7 +1565,7 @@ body's w:sectPr, the page Word then takes its own."
       (true (search "A block (code, example, quote)" help))
       (true (search "M-x org-insert-export-drawer" help))
       (false (search "\\[org-insert-export-drawer]" help))
-      (true (search "In the PDF and the Word document alike" help))
+      (true (search "In the PDF, Word and OpenDocument alike" help))
       (true (search "  \\\\ at the end of a line" help))
       (true (search "  \\newline" help))
       ;; every line within 72 columns
@@ -1844,7 +1844,7 @@ body's w:sectPr, the page Word then takes its own."
         (tuatara.defaults::fill-latex-template "A {{{logo:path:height=1.8cm}}} B {{{reference:text}}} C {{{reference:raw}}}" #'field)))
   (is equal '(:name "logo" :condition nil :way :path :date nil :size (:height "1.8cm") :end 28)
       (tuatara.defaults::template-place "{{{logo:path:height=1.8cm}}} rest"))
-  (is eq :text (nth-value 1 (tuatara.defaults::docx-place "{{{reference:text}}}")))
+  (is eq :text (nth-value 1 (tuatara.defaults::office-place "{{{reference:text}}}")))
   (is equal '("copy_to" "logo" "reference")
       (tuatara.defaults::template-places "{{{logo:path:width=3cm}}} {{{#copy_to}}}x{{{/copy_to}}} {{{reference:text}}}")))
 
@@ -2692,10 +2692,10 @@ Shut in.
       (let ((tuatara.defaults::*org-file-read-limit* 1000)
             (tuatara.defaults::*office-largest-unpacked* 1000))
         (fail (tuatara.defaults::latex-template-for "./big.tex" directory) 'tuatara.io:file-system-error)
-        (fail (tuatara.defaults::docx-read-directory (concatenate 'string directory "big/"))
+        (fail (tuatara.defaults::template-read-directory (concatenate 'string directory "big/"))
               'tuatara.io:file-system-error))
       (is = 5000 (length (tuatara.defaults::latex-template-for "./big.tex" directory)))
-      (is = 1 (length (tuatara.defaults::docx-read-directory (concatenate 'string directory "big/")))))))
+      (is = 1 (length (tuatara.defaults::template-read-directory (concatenate 'string directory "big/")))))))
 
 (define-test (latex-export font-names-never-options)
   ;; a family a note or a template names, beginning with -, is given to fc-match as a name, never as an option

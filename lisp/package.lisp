@@ -34,7 +34,7 @@
                 #:xml-escape #:xml-find-all #:xml-first-text #:xml-local-children #:xml-local-name #:xml-outermost
                 #:*xml-most-elements*
                 #:xml-name #:xml-parse #:xml-replace-elements #:xml-root #:xml-standard-names #:xml-tag-end
-                #:xml-text-value #:xml-top-elements #:xml-value)
+                #:xml-map-attributes #:xml-text-value #:xml-top-elements #:xml-value)
   (:documentation "The defaults compiled into the image: the base editing commands, the
 standard key bindings, the modal editing layer (TUATARA NORMAL and INSERT), and the setup function that installs
 them into an editor.")

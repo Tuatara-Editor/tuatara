@@ -308,6 +308,8 @@ once set, is there (many ARM processors have none)."
   ;; a character's number is digits alone, never 0
   (is string= "A" (tuatara.text:xml-entity "#65"))
   (is string= "A" (tuatara.text:xml-entity "#x41"))
+  ;; a number may have any zeros before it, and is read however long that makes it
+  (is string= "A &#0; &#x110000; &#" (tuatara.text:xml-text-value "&#x000000000000000041; &#0; &#x110000; &#"))
   (dolist (name '("#+65" "# 65" "#x 41" "#0" "#x0" "#" "#x"))
     (false (tuatara.text:xml-entity name) "~s" name))
   ;; a tag's name ends at any blank, a return or a form feed too

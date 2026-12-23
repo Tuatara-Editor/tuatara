@@ -1,0 +1,713 @@
+;;;; test/forget.lisp --- The forget- commands: what each empties, what stays, and what is asked first.
+;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+
+(in-package #:tuatara.tests)
+
+(define-test forget
+  :description "The forget- commands empty what they name and nothing else, after one question showing it with its
+size; what is in use, what you made and what keeps a file from being trusted stay; packages forget their journals
+and directories of the cache the same way.")
+
+(defvar *forget-asked* '()
+  "The questions the forget- commands asked in WITH-FORGET-ANSWER, the latest first, each (PROMPT DETAILS).")
+
+(defmacro with-forget-answer ((answer) &body body)
+  "Run BODY with a state and a cache directory of its own, every typed question
+answered ANSWER and kept in *FORGET-ASKED*."
+  (let ((cache (gensym)))
+    `(with-fresh-state
+       (with-test-directory (,cache)
+         (let ((tuatara-user:*cache-directory* (namestring ,cache))
+               (tuatara-user:*modal-editing* nil)
+               ;; the files the lists name are made up: not tidied away before the command is run
+               (tuatara-user:*recent-files-auto-cleanup* nil)
+               (*forget-asked* '()))
+           (sb-int:encapsulate 'tuatara.command:yes-or-no-p* 'answered
+                               (lambda (function prompt &key details fresh)
+                                 (declare (ignore function))
+                                 (true fresh "keys typed before do not answer")
+                                 (push (list prompt details) *forget-asked*)
+                                 ,answer))
+           (unwind-protect (progn ,@body)
+             (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'answered)))))))
+
+(defun forget-with (command said)
+  "Run COMMAND, a name, in a session until it has said SAID, once more than was said before."
+  (flet ((times-said ()
+           (cl-ppcre:count-matches (cl-ppcre:quote-meta-chars said)
+                                   (tuatara.buffer:buffer-string (tuatara.command::messages-buffer)))))
+    (let ((before (times-said)))
+      (auto-save-session (list (format nil "M-x ~a RET" (typed-keys command))
+                               (list :until (lambda () (> (times-said) before)) 20))
+                         :width 160))))
+
+(defun entries-of (list)
+  "The entries of LIST, a list kept between sessions, as another session reads them from its file."
+  (tuatara.defaults::finish-state-writes)
+  (tuatara.defaults::state-list-entries (another-session list)))
+
+(defun forget-test-lists ()
+  "The lists kept between sessions with sample entries for each (*KEPT-FILE-ENTRIES*), but the cache's, whose
+entries go by themselves when their directories are not there."
+  (remove 'tuatara.defaults::*cache-entries* *kept-file-entries* :key #'first))
+
+(defun fill-kept-lists ()
+  "Put entries in each list kept between sessions, those a forget- command empties and those none does."
+  (loop for (list . entries) in (forget-test-lists)
+        do (tuatara.defaults::state-list-put (symbol-value list) entries))
+  (tuatara.defaults::finish-state-writes))
+
+(defparameter *never-forgotten*
+  '(tuatara.defaults::*from-outside* tuatara.defaults::*look-only* tuatara.defaults::*left-temporaries*
+    tuatara.defaults::*saved-patterns* tuatara.defaults::*scratch-texts* tuatara.packages::*fetched-packages*
+    tuatara.packages::*removed-packages* tuatara.defaults::*user-grammar-sums*)
+  "The lists kept between sessions no forget- command empties.")
+
+(define-test (forget each-command-empties-its-own)
+  ;; each command empties the lists it names, on disk too, and leaves every other as it was
+  (loop for (command said . lists)
+          in '(("forget-core-recent" "Forgot the recent files" tuatara.defaults::*recent-files*)
+               ("forget-core-bookmarks" "Forgot the bookmarks" tuatara.defaults::*bookmarks*)
+               ("forget-core-state" "Forgot the places and the session" tuatara.defaults::*saved-places*
+                tuatara.defaults::*pdf-places* tuatara.defaults::*chosen-paths*)
+               ("forget-core-trust" "Forgot the answers of trust" tuatara.defaults::*trusted*
+                tuatara.packages::*package-trust* tuatara.defaults::*trusted-servers*
+                tuatara.defaults::*grammar-answers*))
+        do (with-forget-answer (t)
+             (fill-kept-lists)
+             (let ((before (loop for (list) in (forget-test-lists)
+                                 collect (cons list (entries-of (symbol-value list))))))
+               (forget-with command said)
+               (is = 1 (length *forget-asked*) "~a asks once" command)
+               (loop for (list . entries) in before
+                     do (true entries "~a was filled" list)
+                        (if (member list lists)
+                            (is equal '() (entries-of (symbol-value list)) "~a empties ~a" command list)
+                            (is equal entries (entries-of (symbol-value list)) "~a leaves ~a" command list)))))))
+
+(define-test (forget all-takes-everything-but-what-stays)
+  (with-forget-answer (t)
+    (fill-kept-lists)
+    (let ((session (tuatara.defaults::session-path)))
+      (put-file session "kept")
+      (forget-with "forget-core-all" "Forgot everything core keeps")
+      (is = 1 (length *forget-asked*) "one question for it all")
+      (dolist (section '("Bookmarks" "Places and the session" "Answers of trust" "Recent files"))
+        (true (search section (second (first *forget-asked*))) "~a is in the details" section))
+      (false (probe-file session))
+      (loop for (list) in (forget-test-lists)
+            do (is eq (and (member list *never-forgotten*) t) (and (entries-of (symbol-value list)) t) "~a" list)))))
+
+(define-test (forget a-no-deletes-nothing)
+  (with-forget-answer (nil)
+    (fill-kept-lists)
+    (forget-with "forget-core-all" "Kept")
+    (loop for (list) in (forget-test-lists)
+          do (true (entries-of (symbol-value list)) "~a" list))))
+
+(define-test (forget looked-at-only-stays-untrusted)
+  ;; a project outside the untrusted directories answered look only is not trusted after its answers are forgotten
+  (with-forget-answer (t)
+    (with-test-directory (project)
+      (let* ((tuatara-user:*untrusted-directories* '())
+             (real (tuatara.defaults::real-directory (namestring project))))
+        (tuatara.defaults::state-list-put tuatara.defaults::*look-only* (list real))
+        (tuatara.defaults::state-list-put tuatara.defaults::*trusted* (list "/projects/one/"))
+        (false (tuatara.defaults::project-trusted-p real))
+        (forget-with "forget-core-trust" "Forgot the answers of trust")
+        (false (tuatara.defaults::project-trusted-p real))))))
+
+(define-test (forget lines-of-a-later-release-go-too)
+  ;; a line this release cannot read is still something kept: cleared with the rest, and by changes waiting together
+  (with-forget-answer (t)
+    (let* ((list tuatara.defaults::*recent-files*) (file (tuatara.defaults::state-list-path list)))
+      (put-file file (format nil "# tuatara recent-files 1~%@ later /secret/case.txt~%"))
+      (forget-with "forget-core-recent" "Forgot the recent files")
+      (tuatara.defaults::finish-state-writes)
+      (false (search "secret" (alexandria:read-file-into-string file))))))
+
+(define-test (forget clear-among-other-changes)
+  ;; changes made fewer do what they do in turn: nothing from before a clear comes back, what is put after it stays
+  (let* ((list tuatara.defaults::*recent-files*)
+         (changes (list (list :put '(("/new" . nil)) 25) (list :clear) (list :drop '("/a"))
+                        (list :put '(("/old" . nil)) 25)))
+         (filed (mapcar (lambda (change) (cons "f" change)) changes))
+         (fewer (tuatara.defaults::compact-state-changes list filed)))
+    (dolist (these (list filed fewer))
+      (multiple-value-bind (entries unread)
+          (tuatara.defaults::apply-state-changes list '(("/a" . nil) ("/b" . t)) (reverse (mapcar #'cdr these))
+                                                 '("@ x"))
+        (is equal '(("/new" . nil)) entries)
+        (is equal '() unread)))))
+
+(define-test (forget auto-saves-open-here-stay)
+  ;; the copy of a buffer's changes not saved stays; one of no buffer goes, its file untouched
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let* ((open (namestring (put-file (merge-pathnames "open.txt" dir) "open")))
+             (closed (namestring (put-file (merge-pathnames "closed.txt" dir) "closed")))
+             (buffer (tuatara.io:visit-file open)))
+        (unwind-protect
+             (progn
+               (tuatara.io:ensure-private-directory (tuatara.defaults::auto-save-directory))
+               (dolist (file (list open closed))
+                 (put-file (tuatara.defaults::auto-save-path file) "changes"))
+               (tuatara.buffer:buffer-insert buffer 0 "x")
+               (true (find-if #'tuatara.defaults::kept-thing-stays (tuatara.defaults::kept-auto-saves)))
+               (forget-with "forget-core-autosave" "Forgot the auto-saved changes")
+               (true (probe-file (tuatara.defaults::auto-save-path open)) "changes open here stay")
+               (false (probe-file (tuatara.defaults::auto-save-path closed)))
+               (is equal "closed" (alexandria:read-file-into-string closed)))
+          (tuatara.buffer:buffer-mark-saved buffer)
+          (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (forget auto-save-written-since-stays)
+  ;; a copy another session wrote again after it was looked at is not deleted
+  (with-forget-answer (t)
+    (let ((copy (tuatara.defaults::auto-save-path "/elsewhere/a.txt")))
+      (tuatara.io:ensure-private-directory (tuatara.defaults::auto-save-directory))
+      (put-file copy "first")
+      (let ((thing (first (tuatara.defaults::kept-auto-saves))))
+        (sb-posix:utimes copy 1000 1000)
+        (false (funcall (tuatara.defaults::kept-thing-forget thing)))
+        (true (probe-file copy))))))
+
+(define-test (forget cache-in-use-stays)
+  (with-cache-kind ("test" "cache-test/")
+    (with-forget-answer (t)
+      (let ((free (tuatara.defaults::make-cache-entry "test" "free" "A free entry"))
+            (pinned (tuatara.defaults::make-cache-entry "test" "pinned" "A pinned entry"))
+            (busy (tuatara.defaults::make-cache-entry "test" "busy" "A busy entry" :user :someone)))
+        (tuatara.defaults::pin-cache-directory pinned t)
+        (unwind-protect
+             (progn
+               (forget-with "forget-core-cache" "Forgot the cache")
+               (true (search "1 in use stays." (second (first *forget-asked*))))
+               (true (search "1 you pinned goes too." (second (first *forget-asked*))))
+               (false (tuatara.io:path-kind free :follow nil))
+               (false (tuatara.io:path-kind pinned :follow nil))
+               (is eq :directory (tuatara.io:path-kind busy :follow nil)))
+          (tuatara.defaults::stop-using-cache-directory busy :someone))))))
+
+(define-test (forget a-running-appimage-stays)
+  ;; the directory an AppImage runs from is in use while it runs, and free after
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let* ((program (slow-unpacker dir "held-unpacker" 0))
+             (root (tuatara.defaults::appimage-directory program))
+             (during nil))
+        (sb-int:encapsulate 'tuatara.defaults::appimage-p 'yes (constantly t))
+        (unwind-protect
+             (tuatara.defaults::call-with-program-shut-in
+              program (list nil)
+              (lambda (run shown)
+                (declare (ignore shown))
+                (setf during (list (tuatara.defaults::cache-directory-in-use-p root)
+                                   (tuatara.defaults::clear-cache-path root)
+                                   (and (probe-file run) t)))))
+          (sb-int:unencapsulate 'tuatara.defaults::appimage-p 'yes))
+        (is equal '(t nil t) during "in use, not cleared, still there")
+        (false (tuatara.defaults::cache-directory-in-use-p root))
+        (true (tuatara.defaults::clear-cache-path root))))))
+
+(define-test (forget what-a-package-keeps)
+  ;; a package names its journals and its directories of the cache; both go, the journals of a thing in order, and
+  ;; nothing else of the cache
+  (with-forget-answer (t)
+    (let* ((state (tuatara.defaults::private-state-directory "kea/"))
+           (old (concatenate 'string state "one")) (new (concatenate 'string state "one.2"))
+           (mine (tuatara.defaults::private-cache-directory "kea-pages/"))
+           (other (tuatara.defaults::private-cache-directory "weka-pages/"))
+           (order '()))
+      (dolist (path (list old new (concatenate 'string mine "page") (concatenate 'string other "page")))
+        (put-file path "x"))
+      (auto-save-session
+       (list (list :until
+                   (lambda ()
+                     (tuatara:forget-kept-files "what kea keeps"
+                                                :journals (lambda () (list (list "one" old new)))
+                                                :cache '("kea-pages/")
+                                                :before (lambda (paths) (push paths order))
+                                                :after (lambda () (push :after order)))
+                     t))
+             (list :until (lambda () (member :after order)) 20)))
+      (is equal (list :after (list old new)) order)
+      (false (probe-file old))
+      (false (probe-file new))
+      (false (probe-file (concatenate 'string mine "page")))
+      (true (probe-file (concatenate 'string other "page"))))))
+
+(define-test (forget a-chosen-cache-directory-keeps-your-files)
+  ;; in a directory *CACHE-DIRECTORY* names, a directory of yours stays and is named, one called as Tuatara's too
+  (with-forget-answer (t)
+    (let* ((root (tuatara.defaults::cache-root))
+           (photo (concatenate 'string root "photos/kea.jpg"))
+           (repository (concatenate 'string root "git/notes.txt"))
+           (made (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "page.tex")))
+      ;; git/ and export/ as private as Tuatara makes its own, and used by it since
+      (dolist (path (list photo repository made))
+        (tuatara.io:ensure-private-directory (tuatara.io:parent-path path))
+        (put-file path "x"))
+      (tuatara.defaults::private-cache-directory "git/")
+      (forget-with "forget-core-cache" "Forgot the cache")
+      (let ((details (second (first *forget-asked*))))
+        (true (search "may not have made it" details) "~a" details)
+        (true (search "photos/" details))
+        (true (search "git/" details)))
+      (true (probe-file photo))
+      (true (probe-file repository))
+      (false (probe-file made)))))
+
+(define-test (forget a-directory-of-yours-under-a-name-of-tuataras-stays)
+  ;; the one Tuatara made deleted by hand, and one of yours put there under its name
+  (with-forget-answer (t)
+    (let ((made (tuatara.defaults::private-cache-directory "latex/")))
+      (is equal '("latex/") (tuatara.defaults::cache-tops-made))
+      (tuatara.io:rename-path (string-right-trim "/" made)
+                              (concatenate 'string (tuatara.defaults::cache-root) "elsewhere"))
+      (tuatara.io:make-directory made #o700)
+      (is equal '() (tuatara.defaults::cache-tops-made)))))
+
+(define-test (forget an-inode-given-again-is-not-taken-for-tuataras)
+  ;; one of yours that got the inode the noted one had: born later, it is not Tuatara's
+  (with-forget-answer (t)
+    (let* ((made (string-right-trim "/" (tuatara.defaults::private-cache-directory "latex/")))
+           (note (concatenate 'string (tuatara.defaults::cache-root) "made-directories"))
+           (born (second (uiop:split-string (alexandria:read-file-into-string note)))))
+      (tuatara.io:rename-path made (concatenate 'string (tuatara.defaults::cache-root) "elsewhere"))
+      (tuatara.io:make-directory made #o700)
+      (delete-file note)
+      (put-file note (format nil "~d ~a latex/~%" (tuatara.io:stamp-ino (tuatara.io:path-stamp made)) born))
+      (is equal '() (tuatara.defaults::cache-tops-made)))))
+
+(define-test (forget a-package-leaves-your-directory-of-its-name)
+  ;; a directory a package names, but which Tuatara did not make, stays and is named beside the question
+  (with-forget-answer (t)
+    (let ((letter (concatenate 'string (tuatara.defaults::cache-root) "kea-pages/letter.txt"))
+          (page (concatenate 'string (tuatara.defaults::private-cache-directory "weka-pages/") "page"))
+          (done nil))
+      (tuatara.io:ensure-private-directory (tuatara.io:parent-path letter))
+      (put-file letter "x")
+      (put-file page "x")
+      (auto-save-session
+       (list (list :until (lambda ()
+                            (tuatara:forget-kept-files "what kea keeps" :cache '("kea-pages/" "weka-pages/")
+                                                                        :after (lambda () (setf done t)))
+                            t))
+             (list :until (lambda () done) 20)))
+      (true (probe-file letter))
+      (false (probe-file page))
+      (true (search "kea-pages/" (second (first *forget-asked*))) "~a" *forget-asked*))))
+
+(define-test (forget a-directory-changed-since-the-look-stays)
+  ;; Tuatara's directory moved away while the question was asked, and one of yours put in its place
+  (with-forget-answer (t)
+    (let* ((made (tuatara.defaults::private-cache-directory "latex/"))
+           (page (concatenate 'string made "page.tex")))
+      (put-file page "x")
+      (let ((thing (first (tuatara.defaults::kept-cache))))
+        (tuatara.io:rename-path (string-right-trim "/" made)
+                                (concatenate 'string (tuatara.defaults::cache-root) "elsewhere"))
+        (tuatara.io:make-directory made #o700)
+        (put-file page "yours")
+        (false (funcall (tuatara.defaults::kept-thing-forget thing)))
+        (is equal "yours" (alexandria:read-file-into-string page))))))
+
+(define-test (forget old-files-of-yours-are-not-swept)
+  ;; what is old goes from a directory Tuatara made in a cache directory of your choosing, and from no other
+  (with-forget-answer (t)
+    (let ((yours (concatenate 'string (tuatara.defaults::cache-root) "opened/letter.txt"))
+          (copy (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "old.tex")))
+      (tuatara.io:ensure-private-directory (tuatara.io:parent-path yours))
+      (dolist (path (list yours copy))
+        (put-file path "x")
+        (sb-posix:utimes path 1000 1000)
+        (tuatara.defaults::forget-old-copies (tuatara.io:parent-path path)))
+      (true (probe-file yours))
+      (false (probe-file copy)))))
+
+(define-test (forget directories-of-another-cache-are-not-swept)
+  ;; once *cache-directory* is changed, a directory swept in the one before is left alone, yours among them
+  (with-forget-answer (t)
+    (let* ((opened (concatenate 'string (tuatara.defaults::cache-root) "opened/"))
+           (yours (concatenate 'string opened "letter.txt")))
+      (tuatara.io:ensure-private-directory opened)
+      (put-file yours "x")
+      (sb-posix:utimes yours 1000 1000)
+      (unwind-protect
+           (progn
+             (tuatara.defaults::sweep-old-copies opened)
+             (true (wait-until (lambda () (integerp (gethash opened tuatara.defaults::*old-copies-swept*))) 10))
+             (tuatara.defaults::clear-old-cache)
+             (true (probe-file yours))
+             (with-test-directory (other)
+               (dolist (chosen (list (namestring other) nil))
+                 (let ((tuatara-user:*cache-directory* chosen))
+                   (tuatara.defaults::clear-old-cache)
+                   (true (probe-file yours) "with ~a" chosen)))))
+        (remhash opened tuatara.defaults::*old-copies-swept*)
+        (remhash opened tuatara.defaults::*old-copies-roots*)))))
+
+(define-test (forget directories-left-behind-are-tuataras)
+  ;; of the directories sessions left, one with no lock goes only where Tuatara made the directory they are in
+  (with-forget-answer (t)
+    (let ((yours (concatenate 'string (tuatara.defaults::cache-root) "git-shadow/my-work/"))
+          (left (concatenate 'string (tuatara.defaults::private-cache-directory "bare-state/") "left/")))
+      (dolist (directory (list yours left))
+        (tuatara.io:ensure-private-directory directory)
+        (sb-posix:utimes (string-right-trim "/" directory) 1000 1000))
+      (tuatara.defaults::forget-abandoned-directories "git-shadow/")
+      (tuatara.defaults::forget-abandoned-directories "bare-state/")
+      (is eq :directory (tuatara.io:path-kind yours))
+      (false (tuatara.io:path-kind left)))))
+
+(define-test (forget unpacking-deletes-older-versions-alone)
+  ;; an AppImage unpacked again takes the versions before it away, and nothing else that lies beside them
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let* ((program (slow-unpacker dir "beside-unpacker" 0))
+             (root (tuatara.defaults::appimage-directory program))
+             (older (concatenate 'string root "12-34/")) (half-gone (concatenate 'string root ".gone-1a2b/"))
+             (yours (concatenate 'string root "notes/")))
+        (dolist (directory (list (concatenate 'string older "squashfs-root/") half-gone yours))
+          (tuatara.io:ensure-private-directory directory))
+        (tuatara.defaults::unpacked-appimage program (list nil))
+        (false (tuatara.io:path-kind older))
+        (false (tuatara.io:path-kind half-gone) "what a deleting cut short left")
+        (is eq :directory (tuatara.io:path-kind yours))))))
+
+(define-test (forget unpacking-leaves-names-like-a-version)
+  ;; a directory or a file of yours whose name looks like a version is not taken for one
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let* ((program (slow-unpacker dir "alike-unpacker" 0))
+             (root (tuatara.defaults::appimage-directory program))
+             (month (concatenate 'string root "2024-12/")) (number (concatenate 'string root "555-1234")))
+        (tuatara.io:ensure-private-directory month)
+        (put-file number "x")
+        (tuatara.defaults::unpacked-appimage program (list nil))
+        (is eq :directory (tuatara.io:path-kind month))
+        (is eq :regular (tuatara.io:path-kind number))))))
+
+(define-test (forget unpacking-in-a-directory-of-yours-deletes-nothing)
+  ;; in an appimages/ Tuatara did not make, even what looks unpacked stays
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let* ((program (slow-unpacker dir "yours-unpacker" 0))
+             (older (concatenate 'string (tuatara.defaults::cache-root) "appimages/yours-unpacker/12-34/")))
+        (tuatara.io:ensure-private-directory (concatenate 'string older "squashfs-root/"))
+        (tuatara.defaults::unpacked-appimage program (list nil))
+        (is eq :directory (tuatara.io:path-kind older))))))
+
+(define-test (forget an-older-version-stays-while-it-runs)
+  ;; an AppImage changed while its version before runs: that one goes with the first unpacking after it ended
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let ((program (slow-unpacker dir "updated-unpacker" 0)) (first-run nil))
+        (flet ((run (function)
+                 (tuatara.defaults::call-with-program-shut-in
+                  program (list nil) (lambda (run shown) (declare (ignore shown)) (funcall function run))))
+               (update (seconds) (sb-posix:utimes program seconds seconds)))
+          (sb-int:encapsulate 'tuatara.defaults::appimage-p 'yes (constantly t))
+          (unwind-protect
+               (progn
+                 (run (lambda (path)
+                        (setf first-run path)
+                        (update 1000)
+                        (run (lambda (path)
+                               (true (probe-file path))
+                               (true (probe-file first-run) "still there while it runs")))))
+                 (update 2000)
+                 (run (lambda (path) (true (probe-file path))))
+                 (false (probe-file first-run) "gone once it ended"))
+            (sb-int:unencapsulate 'tuatara.defaults::appimage-p 'yes)))))))
+
+(define-test (forget a-cache-no-longer-chosen-is-not-elsewhere)
+  ;; asked about a directory of the cache directory before, not said to be outside the cache: nothing goes
+  (with-forget-answer (t)
+    (let ((yours (concatenate 'string (tuatara.defaults::cache-root) "opened/letter.txt")))
+      (tuatara.io:ensure-private-directory (tuatara.io:parent-path yours))
+      (put-file yours "x")
+      (sb-posix:utimes yours 1000 1000)
+      (with-test-directory (other)
+        (let ((tuatara-user:*cache-directory* (namestring other)))
+          (tuatara.defaults::forget-old-copies (tuatara.io:parent-path yours))
+          (tuatara.defaults::sweep-old-copies (tuatara.io:parent-path yours))
+          (true (wait-until (lambda ()
+                              (integerp (gethash (tuatara.io:parent-path yours)
+                                                 tuatara.defaults::*old-copies-swept*)))
+                            10))
+          (tuatara.defaults::clear-old-cache)))
+      (true (probe-file yours)))))
+
+(define-test (forget a-program-rewritten-as-it-starts)
+  ;; an AppImage that is none when looked at a second time still runs from the cache, its own directory left alone
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let ((program (slow-unpacker dir "rewritten-unpacker" 0)) (asked 0) (ran nil))
+        (sb-posix:chmod (namestring dir) #o755)
+        (sb-int:encapsulate 'tuatara.defaults::appimage-p 'once
+                            (lambda (function path) (declare (ignore function path)) (= 1 (incf asked))))
+        (unwind-protect
+             (tuatara.defaults::call-with-program-shut-in
+              program (list nil) (lambda (run shown) (declare (ignore shown)) (setf ran run)))
+          (sb-int:unencapsulate 'tuatara.defaults::appimage-p 'once))
+        (true (and ran (search "/squashfs-root/AppRun" ran)))
+        (is = #o755 (logand #o777 (sb-posix:stat-mode (sb-posix:stat (namestring dir)))))
+        (false (probe-file (merge-pathnames "in-use.lock" dir)))))))
+
+(define-test (forget held-though-cleared-as-it-is-held)
+  ;; a directory another session moves away between its making and its lock is made and held again
+  (with-forget-answer (t)
+    (let ((directory (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "note-2/"))
+          (cleared nil))
+      (sb-int:encapsulate 'tuatara.io:open-lock-file 'cleared
+                          (lambda (function path &rest arguments)
+                            (unless (shiftf cleared t) (tuatara.io:delete-tree directory))
+                            (apply function path arguments)))
+      (let ((fd (unwind-protect (tuatara.defaults::hold-cache-directory directory)
+                  (sb-int:unencapsulate 'tuatara.io:open-lock-file 'cleared))))
+        (true cleared)
+        (true (tuatara.defaults::cache-directory-in-use-p directory))
+        (sb-posix:close fd)))))
+
+(define-test (forget made-again-as-it-is-cleared-stays)
+  ;; a lock had on a directory another session cleared meanwhile clears nothing made again under its name
+  (with-forget-answer (t)
+    (let ((directory (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "note-3/")))
+      (flet ((clear-while (meanwhile)
+               (let ((done nil))
+                 (sb-int:encapsulate 'tuatara.runtime:lock-fd 'meanwhile
+                                     (lambda (function fd &rest arguments)
+                                       (unless (shiftf done t) (funcall meanwhile))
+                                       (apply function fd arguments)))
+                 (unwind-protect (multiple-value-list (tuatara.defaults::clear-cache-path directory))
+                   (sb-int:unencapsulate 'tuatara.runtime:lock-fd 'meanwhile)))))
+        (let ((fd nil))
+          (tuatara.io:ensure-private-directory directory)
+          (is equal '(nil "it is in use")
+              (clear-while (lambda ()
+                             (tuatara.io:delete-tree directory)
+                             (setf fd (tuatara.defaults::hold-cache-directory directory)))))
+          (true (tuatara.defaults::cache-directory-in-use-p directory))
+          (sb-posix:close fd))
+        ;; cleared and not made again: gone, as was asked, whether its lock file was opened before that or not
+        (tuatara.io:delete-tree directory)
+        (dolist (locked-before '(nil t))
+          (tuatara.io:ensure-private-directory directory)
+          (when locked-before (put-file (concatenate 'string directory "in-use.lock") ""))
+          (is equal '(t) (clear-while (lambda () (tuatara.io:delete-tree directory))))
+          (false (tuatara.io:path-kind directory)))))))
+
+(define-test (forget held-though-made-again-as-it-is-held)
+  ;; cleared before its lock is opened, and made again by another session before that is looked into
+  (with-forget-answer (t)
+    (let ((directory (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "note-4/"))
+          (cleared nil))
+      (sb-int:encapsulate 'tuatara.io:open-lock-file 'made-again
+                          (lambda (function path &rest arguments)
+                            (if (shiftf cleared t)
+                                (apply function path arguments)
+                                (progn (tuatara.io:delete-tree directory)
+                                       (unwind-protect (apply function path arguments)
+                                         (tuatara.io:ensure-private-directory directory))))))
+      (let ((fd (unwind-protect (ignore-errors (tuatara.defaults::hold-cache-directory directory))
+                  (sb-int:unencapsulate 'tuatara.io:open-lock-file 'made-again))))
+        (true fd)
+        (true (tuatara.defaults::cache-directory-in-use-p directory))
+        (when fd (sb-posix:close fd))))))
+
+(define-test (forget a-damaged-line-of-the-note-is-passed-over)
+  ;; a name no file can have, in the note of what Tuatara made, hides none of the others
+  (with-forget-answer (t)
+    (tuatara.defaults::private-cache-directory "latex/")
+    (tuatara.io:append-to-file (concatenate 'string (tuatara.defaults::cache-root) "made-directories")
+                               (format nil "1 2 a~cb/~%" (code-char 0)))
+    (tuatara.defaults::private-cache-directory "export/")
+    (is equal '("latex/" "export/") (ignore-errors (tuatara.defaults::cache-tops-made)))))
+
+(define-test (forget an-appimage-unpacked-anew-as-it-is-held)
+  ;; its version deleted and unpacked again after it was held: held once more, not run on a lock no longer there
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let ((program (slow-unpacker dir "anew-unpacker" 0)) (anew nil) (held nil))
+        (sb-int:encapsulate 'tuatara.defaults::hold-cache-directory 'anew
+                            (lambda (function directory &rest arguments)
+                              (let ((fd (apply function directory arguments)))
+                                (when (and (not anew) (tuatara.defaults::appimage-unpacked-p directory))
+                                  (setf anew t)
+                                  (tuatara.io:delete-tree directory)
+                                  (tuatara.defaults::unpacked-appimage program (list nil)))
+                                fd)))
+        (unwind-protect
+             (tuatara.defaults::call-with-appimage-held
+              program (list nil)
+              (lambda (unpacked)
+                (setf held (tuatara.defaults::cache-directory-in-use-p
+                            (tuatara.io:parent-path (string-right-trim "/" unpacked))))))
+          (sb-int:unencapsulate 'tuatara.defaults::hold-cache-directory 'anew))
+        (true anew)
+        (true held)))))
+
+(define-test (forget an-unreadable-note-stops-no-sweep)
+  ;; when what Tuatara made cannot be read, nothing is known to be its own, and what has a lock to tell it goes
+  (with-forget-answer (t)
+    (multiple-value-bind (left fd) (tuatara.defaults::make-owned-directory "bare-state/")
+      (let ((unknown (concatenate 'string (tuatara.io:parent-path (string-right-trim "/" left)) "unknown/"))
+            (note (concatenate 'string (tuatara.defaults::cache-root) "made-directories")))
+        ;; the sweep that making it began is over before there is anything old
+        (true (wait-until (lambda ()
+                            (integerp (gethash (tuatara.defaults::private-cache-directory "bare-state/")
+                                               tuatara.defaults::*old-copies-swept*)))
+                          10))
+        (sb-posix:close fd)
+        (remhash left tuatara.defaults::*private-directories-held*)
+        (tuatara.io:ensure-private-directory unknown)
+        (sb-posix:utimes (string-right-trim "/" unknown) 1000 1000)
+        (true (probe-file note))
+        (sb-posix:chmod note 0)
+        (unwind-protect
+             (progn
+               (is equal '() (tuatara.defaults::cache-tops-made))
+               (tuatara.defaults::forget-abandoned-directories "bare-state/")
+               (tuatara.defaults::forget-old-copies (tuatara.defaults::private-cache-directory "bare-state/"))
+               (false (tuatara.io:path-kind left))
+               (is eq :directory (tuatara.io:path-kind unknown)))
+          (sb-posix:chmod note #o600))))))
+
+(define-test (forget work-held-stays)
+  ;; a directory of the cache a program works in, that of a path deep in it, is in use until the work ends
+  (with-forget-answer (t)
+    (let* ((item (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "note-1/"))
+           (during (tuatara.defaults::call-with-work-held
+                    (list (concatenate 'string item "lualatex/note.tex") "/elsewhere/")
+                    (lambda () (list (tuatara.defaults::clear-cache-path item) (tuatara.io:path-kind item))))))
+      (is equal '(nil :directory) during)
+      (true (tuatara.defaults::clear-cache-path item))
+      (false (tuatara.io:path-kind item)))))
+
+(define-test (forget another-state-directory-is-not-emptied)
+  ;; the drive of the state directory came back, or the setting changed, after the look: what was not shown stays
+  (with-fresh-state
+    (with-test-directory (other)
+      (let ((list tuatara.defaults::*bookmarks*))
+        (fill-kept-lists)
+        (let ((thing (first (tuatara.defaults::kept-bookmarks)))
+              (here (entries-of list)))
+          (let ((tuatara-user:*state-directory* (namestring other)))
+            (fill-kept-lists)
+            (let ((there (entries-of list)))
+              (false (funcall (tuatara.defaults::kept-thing-forget thing)))
+              (true there)
+              (is equal there (entries-of list))))
+          (true here)
+          (is equal here (entries-of list)))))))
+
+(define-test (forget a-changed-grammar-is-still-refused)
+  ;; the sum of a grammar you added stays, so that one changed since is not taken as new
+  (with-forget-answer (t)
+    (fill-kept-lists)
+    (let ((sums (entries-of tuatara.defaults::*user-grammar-sums*)))
+      (forget-with "forget-core-trust" "Forgot the answers of trust")
+      (true sums)
+      (is equal sums (entries-of tuatara.defaults::*user-grammar-sums*)))))
+
+(define-test (forget trust-is-asked-about-again)
+  ;; the answers held in memory go too, and those who keep one for a project are told
+  (with-forget-answer (t)
+    (let* ((told '())
+           (tuatara.defaults::*trust-changed-functions* (list (lambda (root) (push root told)))))
+      (tuatara.defaults::state-list-put tuatara.defaults::*trusted* '("/projects/one/"))
+      (tuatara.defaults::state-list-put tuatara.defaults::*grammar-answers* '(("rust" . t)))
+      (is eq :on (gethash "rust" (tuatara.defaults::grammar-answers :again t)))
+      (forget-with "forget-core-trust" "Forgot the answers of trust")
+      (is equal '("/projects/one/") told)
+      (false (gethash "rust" (tuatara.defaults::grammar-answers))))))
+
+(define-test (forget work-of-a-running-session-stays)
+  ;; what a session still running made for its work stays, held by it or not, also one within another directory; what
+  ;; one that has ended left goes
+  (with-forget-answer (t)
+    (flet ((made (name) (tuatara.defaults::new-private-directory
+                         (tuatara.defaults::private-cache-directory name) :hold nil)))
+      (let* ((loose (made "sandbox-copies/"))
+             (nested (made "caldav/requests/"))
+             (entry (assoc (tuatara.defaults::cache-root) tuatara.defaults::*session-notes* :test #'string=))
+             (left (tuatara.io:path-join (tuatara.defaults::private-cache-directory "sandbox-copies/") "left/")))
+        (tuatara.io:make-directory left #o700)
+        (is equal (sort (list loose nested) #'string<) (sort (tuatara.defaults::running-private-directories) #'string<))
+        ;; as another session sees it: nothing of it in this one's tables
+        (let ((tuatara.defaults::*private-directories-held* (make-hash-table :test 'equal :synchronized t)))
+          (forget-with "forget-core-cache" "Forgot the cache"))
+        (true (search "2 in use stay." (second (first *forget-asked*))) "~a" (second (first *forget-asked*)))
+        (true (tuatara.io:path-kind loose))
+        (true (tuatara.io:path-kind nested))
+        (false (tuatara.io:path-kind left))
+        ;; its lock let go, as when it ends
+        (let ((owner (tuatara.io:parent-path (cdr entry))))
+          (delete-file (tuatara.io:path-join owner "owner.lock"))
+          (is equal '() (tuatara.defaults::running-private-directories)))))))
+
+(define-test (forget a-list-another-session-holds-is-not-called-forgotten)
+  ;; said as it is: not forgotten while another session holds the list, and one that cannot be read is named
+  (with-forget-answer (t)
+    (fill-kept-lists)
+    (let* ((path (tuatara.defaults::state-list-path tuatara.defaults::*recent-files*))
+           (fd (tuatara.io:open-lock-file (concatenate 'string path ".lock"))))
+      (unwind-protect
+           (forget-with "forget-core-recent" "Not all of the recent files is forgotten: 1 of 1 could not be deleted")
+        (sb-posix:close fd))
+      ;; emptied once it can be
+      (is equal '() (entries-of tuatara.defaults::*recent-files*)))))
+
+(define-test (forget a-list-that-cannot-be-read-is-named)
+  (with-forget-answer (t)
+    (fill-kept-lists)
+    (let ((path (tuatara.defaults::state-list-path tuatara.defaults::*recent-files*)))
+      (delete-file path)
+      (sb-posix:mkdir path #o700)
+      (forget-with "forget-core-recent" "Nothing to forget of the recent files: Stays, as its file cannot be read")
+      (is equal '() *forget-asked*))))
+
+(define-test (forget auto-saves-warn-of-other-sessions)
+  (with-forget-answer (nil)
+    (tuatara.io:ensure-private-directory (tuatara.defaults::auto-save-directory))
+    (put-file (tuatara.defaults::auto-save-path "/elsewhere/a.txt") "changes")
+    (dolist (command '("forget-core-autosave" "forget-core-all"))
+      (forget-with command "Kept")
+      (true (search "another Tuatara now open" (second (first *forget-asked*))) "~a" command))))
+
+(define-test (forget sessions-of-daemons-go-too)
+  (with-forget-answer (t)
+    (let ((session (concatenate 'string (tuatara.io:native (tuatara.defaults::session-path)) "-daemon-work")))
+      (put-file session "kept")
+      (forget-with "forget-core-state" "Forgot the places and the session")
+      (false (probe-file session)))))
+
+(define-test (forget what-could-not-be-deleted-is-counted)
+  ;; a journal another session holds is left, its later ones with it, and counted; a look that fails deletes nothing,
+  ;; and neither does a BEFORE that says no
+  (with-forget-answer (t)
+    (let* ((state (tuatara.defaults::private-state-directory "kea/"))
+           (held (concatenate 'string state "held")) (later (concatenate 'string state "held.2"))
+           (free (concatenate 'string state "free")))
+      (dolist (path (list held later free)) (put-file path "x"))
+      (flet ((forget-said (said &rest arguments)
+               (auto-save-session
+                (list (list :until (lambda () (apply #'tuatara:forget-kept-files "what kea keeps" arguments) t))
+                      (list :until (lambda ()
+                                     (search said (tuatara.buffer:buffer-string (tuatara.command::messages-buffer))))
+                            20)))))
+        (forget-said "Could not look at what kea keeps" :journals (lambda () (error "no")))
+        (is equal '() *forget-asked*)
+        (forget-said "kea waits" :journals (lambda () (list (list "free" free)))
+                                 :before (lambda (paths) (declare (ignore paths)) (tuatara:message "kea waits") nil))
+        (true (probe-file free))
+        (let ((fd (tuatara.io:open-lock-file (concatenate 'string held ".lock"))))
+          (unwind-protect
+               (forget-said "Not all of what kea keeps is forgotten: 1 of 2 could not be deleted"
+                            :journals (lambda () (list (list "held" held later) (list "free" free))))
+            (sb-posix:close fd)))
+        (true (probe-file held))
+        (true (probe-file later))
+        (false (probe-file free))))))

@@ -461,7 +461,7 @@ a program for that kind of machine needing no library a server may lack is
 sent; a script or a program that only starts another is refused, saying
 so. Its SHA-256 sum is checked there, in the background; a file that does
 not match is taken away. Nothing is done as root.
-\\[server-remove-language-server] takes it away; \\[check-health] on the
+\\[server-remove-language-server] takes it away; \\[self-check] on the
 daemon shows what was brought."
   (act-on-list (current-buffer)
                (lambda (list hosts)

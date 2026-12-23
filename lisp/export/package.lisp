@@ -14,7 +14,8 @@
                 #:buffer-in-mode #:*built-in-latex-templates* #:code-point-label
                 #:command-key-words #:commands-for-mode
                 #:copy-chosen-own-file #:decode-pdf-page #:*decoding-carried-settings* #:decoding-job #:docx-import
-                #:docx-templates-directory #:drop-selection #:end-safe-visit-words #:entry-lines #:entry-list-keys
+                #:docx-templates-directory #:odt-templates-directory #:odt-import #:drop-selection
+                #:end-safe-visit-words #:entry-lines #:entry-list-keys
                 #:entry-place #:entry-places #:evidence-refusal #:export-directory-p #:export-language
                 #:read-here-reason #:untrusted-path-p
                 #:*export-languages* #:export-trusted-path-p #:file-kind #:file-sha256 #:find-pdf-decoder
@@ -25,7 +26,8 @@
                 #:logos-directories #:map-org-hiding-calls #:mark-stopped #:mouse-key-cell #:mouse-select-word
                 #:new-empty-buffer
                 #:note-templates-directory #:octets-sha256 #:office-file-format #:open-externally-file
-                #:org-buffer-parse #:org-current-headline #:org-docx-document #:org-export-file-name #:org-export-path
+                #:org-buffer-parse #:org-current-headline #:org-docx-document #:org-odt-document
+                #:org-export-file-name #:org-export-path
                 #:org-headline-property #:org-hidden-kinds #:org-hiding-kind #:org-macro-commas #:org-html-document
                 #:org-insert-export-drawer #:org-latex-parts #:*org-macro-call-re* #:org-macro-definitions
                 #:org-mode #:org-node-begin #:org-node-end #:org-node-post-blank #:org-node-type #:org-parse-char
@@ -40,11 +42,11 @@
                 #:synctex-line
                 #:synctex-octets #:synctex-path #:synctex-place #:take-in-soon #:text-digest-name #:title-slug
                 #:use-places #:visit-entry #:with-org-note-keywords
-                #:buffer-remote-name #:remote-name-p #:new-private-directory #:delete-private-directory
+                #:buffer-remote-name #:call-with-work-held #:remote-name-p #:new-private-directory #:delete-private-directory
                 #:read-directory-path #:remote-send-file)
   (:documentation "Org notes and LaTeX files made into PDFs, Word documents and web pages in the
 background, with the templates, the redactions checked and the macros that
-mark them. The rest of the editor installs it and asks, for the health
+mark them. The rest of the editor installs it and asks, for the self-check
 report, what the LaTeX engines and languages are here.")
   (:export #:install-latex-export #:latex-export-words #:latex-language-words
            #:latex-engines-found #:latex-engine-names))

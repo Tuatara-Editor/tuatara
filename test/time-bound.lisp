@@ -36,11 +36,11 @@ the hang watch allows on purpose, with *BUSY-REPORTS-EXPECTED* set."
        (unwind-protect (progn ,@body)
          (setf *busy-reports-expected* ,was)))))
 
-(defmacro with-health-waited (&body body)
-  "Run BODY with \\[check-health] waiting for its whole check, however long it
+(defmacro with-self-check-waited (&body body)
+  "Run BODY with \\[self-check] waiting for its whole check, however long it
 takes under load, instead of going on with it in the background: a wait of
 the tests alone (WAITING-ON-PURPOSE)."
-  `(let ((tuatara.defaults::*health-wait* 60))
+  `(let ((tuatara.defaults::*self-check-wait* 60))
      (waiting-on-purpose ,@body)))
 
 (defun busy-report-fails-the-test (function topic text)

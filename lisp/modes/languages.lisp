@@ -929,7 +929,7 @@ to run the grammars in: TRUSTED when it is that of a project you trust."
   (message "~:[Files outside the projects you trust are not~;No text is~] coloured or parsed: there is no ~
             sandbox (bwrap) to run the grammars in. Install bubblewrap~:[~;, or set ~
             *syntax-helper-unconfined* to run them for the projects you trust without it~]; ~
-            M-x check-health says more."
+            M-x self-check says more."
            trusted trusted))
 
 (defmethod tuatara.syntax:host-say-helper-refused ((host defaults-host) trusted)

@@ -96,14 +96,19 @@ name of the file it is of (AUTO-SAVE-PATH): it holds the ~ only a shortened
 name has. Only such a copy has the file's name kept beside it, in NAME.path."
   (and (find #\~ name) t))
 
-(defun delete-auto-save-copy (copy)
+(defun delete-auto-save-files (copy)
   "Delete the auto-saved copy at COPY, and its file's name kept beside it in
-COPY.path when its name is shortened, and have an open list of the copies
-shown again."
+COPY.path when its name is shortened: true when they are gone. For any thread."
   (ignoring-errors-reported ("deleting ~a" copy)
     (tuatara.io:remove-file-if-there copy)
     (when (shortened-copy-p (tuatara.io:native-file-name copy))
-      (tuatara.io:remove-file-if-there (concatenate 'string copy ".path"))))
+      (tuatara.io:remove-file-if-there (concatenate 'string copy ".path")))
+    t))
+
+(defun delete-auto-save-copy (copy)
+  "Delete the auto-saved copy at COPY and its name kept beside it
+\(DELETE-AUTO-SAVE-FILES), and have an open list of the copies shown again."
+  (delete-auto-save-files copy)
   (ignoring-errors-reported ("listing the auto-saves again") (refill-open-list "*Auto-saves*" 'auto-saves-mode)))
 
 (defun delete-auto-save-of (file)

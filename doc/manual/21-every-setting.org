@@ -27,7 +27,7 @@ an init file you keep for years.
 
 To find a setting from within the editor, press ~C-h v~ and type a few
 letters of its name. Tuatara shows its value, the values it takes and its
-full description. ~M-x check-health~ lists any setting whose value is not one
+full description. ~M-x self-check~ lists any setting whose value is not one
 of those it takes. To find the settings that mention a word, press ~C-h a~ and
 type the word.
 

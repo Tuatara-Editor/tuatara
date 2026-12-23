@@ -181,7 +181,7 @@ builds the files of a branch without releasing them. Once a week
 Fedora, Ubuntu and Arch as they are that day and runs them
 (=tools/distro-packages.sh --released=, which you can run here too), so that a
 program of the system's that Tuatara can no longer use is found between two
-releases; each check has M-x check-health draw a test picture with the system's
+releases; each check has M-x self-check draw a test picture with the system's
 own ImageMagick. The Lisp libraries are
 checked against =tools/lisp-archives.sha256= by =tools/lisp-archives.sh=, the
 same check every local build makes. To use a library new to Tuatara, run
@@ -496,7 +496,7 @@ setting is made with =define-package-setting=, its name beginning with the
 package's (=*garamond-mode-line*=), so that an init file sets it by that name
 as it sets Tuatara's own. Its =:values= says which values it takes, as each of
 Tuatara's settings says with =define-setting=; ~C-h v~ and the manual show
-them in words, and ~M-x check-health~ names a setting holding another value:
+them in words, and ~M-x self-check~ names a setting holding another value:
 
 #+begin_src lisp
 (define-package-setting *garamond-mode-line* t
@@ -715,8 +715,8 @@ package most often needs:
   shut in, on copies of the files, never on the files themselves;
   =run-on-copies-for-report= reads the JSON report such a program prints,
   =sandbox-pdf= has one draw a PDF of a document, =sandbox-outcome-words=
-  says why a run gave nothing, and =program-health-words= says what runs
-  a thing, for =M-x check-health=.
+  says why a run gave nothing, and =program-self-check-words= says what runs
+  a thing, for =M-x self-check=.
 - A file from outside taken apart by the package :: a package that parses
   such a file itself never does it in the editor. =sandbox-call= runs one
   of its functions in a Tuatara of its own shut in the sandbox: it loads the

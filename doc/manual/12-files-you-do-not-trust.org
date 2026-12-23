@@ -324,7 +324,7 @@ really is, with every link followed. A link in your work directory that leads
 into evidence does not make a loophole: the file behind the link is evidence.
 The other way round holds too: when =~/cases/2026-0001= is a link to a drive,
 the drive's =evidence= directory is evidence under its own path as well, and
-~M-x check-health~ lists it. Links and cases made after the editor started are
+~M-x self-check~ lists it. Links and cases made after the editor started are
 followed as well, and so is a second name (a hard link) given to a file of
 evidence. Tuatara is told of them by the system the moment they are made.
 While a link made a moment ago is still being looked at, a write waits for the
@@ -351,7 +351,7 @@ leads to is evidence by its path through the link only.
 
 An entry that ends in =/**= names the directory before it too. An
 entry that cannot be read, such as a typo or a broken pattern, is reported in
-=*Messages*= and by ~M-x check-health~. Until you mend it, every file counts as
+=*Messages*= and by ~M-x self-check~. Until you mend it, every file counts as
 evidence but those of Tuatara's own configuration directory,
 =~/.config/tuatara/=: each opens safely and nothing is written, and the mode
 line says =Evidence: setting unread=. A mistyped entry can never let evidence be
@@ -427,7 +427,7 @@ name another place when asked; a name without =/ssh:HOST:= is on this
 machine. Where nothing may be written in the place chosen, =copied-out/= in
 the state directory, kept for you alone, is offered. The older setting
 =*copy-out-evidence-directory*= is no longer used and goes in 1.0;
-~M-x check-health~ names it when it is set.
+~M-x self-check~ names it when it is set.
 
 Saving a file of evidence under a new name in your work directory with ~C-x C-w~
 is also a copy, and nothing is asked. The buffer then visits the copy. It is
@@ -452,7 +452,7 @@ The guard is Tuatara's own. Be clear about its edges.
   own, or another's on a drive mounted read-only or with =noatime=. Where it
   cannot, as for a directory another owns on an ordinary drive, it does not read
   it; every file of more than one name then opens safely as such, and ~M-x
-  check-health~ names the directory left unread.
+  self-check~ names the directory left unread.
 - The access time of a file that is not yours cannot be kept (see Opening one
   file safely). Git itself sets the access time of directories it reads, so ~C-x
   g~ in a repository of evidence can change those. Mount evidence read-only if
@@ -606,7 +606,7 @@ change how the next file is read. This needs =setpriv= from util-linux 2.40
 or later and a kernel with Landlock; without them that Tuatara starts no
 program, and its package says why.
 
-Press ~M-x check-health~ to see whether =bwrap= was found and which version. It
+Press ~M-x self-check~ to see whether =bwrap= was found and which version. It
 says so when that is older than 0.12, which is worth updating: such a version
 lacks a security fix (CVE-2026-87766).
 Tuatara looks for it on the PATH, so a =bwrap= installed somewhere of your own
@@ -626,7 +626,7 @@ ImageMagick, which draws most pictures, runs under a policy of its own that
 lets it read only the picture formats Tuatara shows. GraphicsMagick, used
 where ImageMagick is not installed, has no such policy: it may read any format
 it knows, held only to a largest width, height and number of pixels. ~M-x
-check-health~ says so when it is the one used.
+self-check~ says so when it is the one used.
 
 #+begin_example
 (setf *sandbox* nil)
@@ -683,7 +683,7 @@ decoder of yours fails because of it.
    Tuatara's is listed: ~C-g~ ended the decoder. The buffer says it was
    stopped, and ~M-x revert-buffer~ reads it again. The syntax helpers you
    filtered out stay running, each in a sandbox of its own.
-3. Press ~M-x check-health~ and look for the line called Sandbox. It names
+3. Press ~M-x self-check~ and look for the line called Sandbox. It names
    =bwrap= and its version, and says whether the decoders are held to a total
    amount of memory.
 4. Press ~M-: *sandbox-seconds* RET~. The echo area shows the number of seconds.
@@ -691,7 +691,7 @@ decoder of yours fails because of it.
 
 *** Commands and settings
 
-#+table: commands check-health
+#+table: commands self-check
 
 #+table: settings *sandbox* *sandbox-seconds* *sandbox-memory* *sandbox-total-memory* *sandbox-input-limit* *sandbox-memory-copy-limit* *sandbox-seccomp* *format-in-sandbox* *syntax-helper-unconfined*
 

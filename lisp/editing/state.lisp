@@ -404,9 +404,10 @@ ENTRIES with one of their keys, and keeps at most MOST (all when MOST is NIL).
 \(:REPLACE NEW) replaces each entry that has the key of one of NEW with that
 one, where it stands, and leaves out those of NEW not there. \(:DROP PATHS)
 takes out the entries about PATHS. \(:FORGET KEYS PATHS) takes out the entries
-of KEYS. \(:CUT N) keeps the first N. UNREAD, lines of LIST's file that make
-no entry, lose those about the paths each change is about (STATE-LINE-KEY).
-What is left of them is the second value."
+of KEYS. \(:CUT N) keeps the first N. \(:CLEAR) takes out every entry. UNREAD,
+lines of LIST's file that make no entry, lose those about the paths each change
+is about (STATE-LINE-KEY), all of them for :CLEAR. What is left of them is the
+second value."
   (flet ((forget-unread (paths)
            (when (and unread paths)
              (setf unread (remove-if (lambda (line) (member (state-line-key list line) paths :test #'equal)) unread))))
@@ -415,7 +416,8 @@ What is left of them is the second value."
       (case (first change)
         ((:put :replace) (forget-unread (paths-of (second change))))
         (:drop (forget-unread (second change)))
-        (:forget (forget-unread (third change))))
+        (:forget (forget-unread (third change)))
+        (:clear (setf unread '())))
       (setf entries (apply-state-change list entries change)))))
 
 (defun apply-state-change (list entries change)
@@ -434,7 +436,8 @@ What is left of them is the second value."
       (:forget (let ((keys (second change)))
                  (remove-if (lambda (entry) (member (key entry) keys :test #'equal)) entries)))
       (:cut (let ((most (second change)))
-              (if (> (length entries) most) (subseq entries 0 most) entries))))))
+              (if (> (length entries) most) (subseq entries 0 most) entries)))
+      (:clear '()))))
 
 (defun changes-for (file changes)
   "The changes among CHANGES (each (FILE . CHANGE), the latest first) made to
@@ -475,17 +478,19 @@ given again while nothing changed; empty when there is no state directory."
                         (changes-for file (append (state-list-pending list) (state-list-writing list))))))
           (setf (state-list-shown list) (if (and most (> (length entries) most)) (subseq entries 0 most) entries)))))))
 
-(defun note-state-change (list change)
+(defun note-state-change (list change &key only)
   "Make CHANGE to LIST: at once in memory, and on disk in the background
-\(START-STATE-WRITER); none when there is no state directory."
+\(START-STATE-WRITER); none when there is no state directory, or when ONLY, a
+native name, is given and is not LIST's file now. True when it was made."
   (let ((file (ignoring-errors-reported ("finding the file of ~a" (state-list-name list)) (state-list-path list))))
-    (when file
+    (when (and file (or (null only) (string= file only)))
       (sb-thread:with-mutex ((state-list-lock list))
         (push (cons file change) (state-list-pending list))
         (incf (state-list-noted list))
         (incf (state-list-changes list))
         (setf (state-list-shown list) nil))
-      (start-state-writer))))
+      (start-state-writer)
+      t)))
 
 (defun state-list-put (list entries)
   "Put ENTRIES first in LIST, in their order, those with the same keys taken
@@ -543,6 +548,8 @@ could not be written."
                                           (state-contents-unread contents))
                    (setf entries now
                          (state-contents-unread contents) unread)
+                   (when (find :clear changes :key #'first)
+                     (setf (state-contents-comments contents) '()))
                    (ignoring-errors-reported ("writing ~a" file)
                      (tuatara.io:write-private-file file (state-file-text list contents entries) :follow-links t)
                      (setf how :written
@@ -563,7 +570,8 @@ before is the entries taken out (:DROP, :FORGET) and the cuts of the limit
 \(:CUT), in their order. Those taken out between two cuts are made one of each
 kind, and a cut no smaller than the one before it is left out, so that there
 are at most as many as the limit and the keys and paths named. Nothing is cut
-that the changes in turn would keep."
+that the changes in turn would keep. A :CLEAR stays one, and nothing before it
+is kept."
   (let ((file (car (first changes)))
         (front '()) (replace '()) (program '()) (gone-paths '()) (cut nil))
     (labels ((key (entry) (state-entry-key list entry))
@@ -611,7 +619,9 @@ that the changes in turn would keep."
                          replace (without replace (lambda (entry) (member (path entry) paths :test #'equal))))
                    (take-out :drop paths paths)))
           (:forget (forget (second change) (third change)))
-          (:cut (cut-all (second change)))))
+          (:cut (cut-all (second change)))
+          (:clear (setf front '() replace '() gone-paths '() cut 0
+                        program (list (list :clear))))))
       (mapcar (lambda (change) (cons file change))
               (append (and front (list (list :put front nil)))
                       (and replace (list (list :replace replace)))
@@ -731,6 +741,25 @@ changes made to the lists for files in it go with it."
             (setf *bare-state-directory* nil))
           (tuatara.runtime:debug-report :file "the state writer is still running: ~a is left"
                                         (car *bare-state-directory*))))))
+
+(defun state-list-clear (list file)
+  "Take every entry out of LIST, and the lines of its file that make none, as a
+later release may have written, when its file is still FILE, the one looked at
+before (the drive of the state directory may have come or gone since). Waits
+until it is written: for a thread of its own. True once FILE holds none of
+them; NIL when LIST has another file now, or when FILE cannot be written yet:
+LIST is empty in memory then, and FILE is emptied when it can be."
+  (when (note-state-change list (list :clear) :only file)
+    (flet ((waiting-p ()
+             (sb-thread:with-mutex ((state-list-lock list))
+               (find-if (lambda (change) (and (string= file (first change)) (eq :clear (second change))))
+                        (append (state-list-pending list) (state-list-writing list))))))
+      ;; the writer ends with a change still waiting when another session holds the file, or it cannot be written
+      (loop repeat 1000
+            for writing = (sb-thread:with-mutex (**state-writer-lock**) **state-writer**)
+            while (waiting-p)
+            do (if writing (sleep 1/100) (return)))
+      (or (and *bare-state-directory* t) (not (waiting-p))))))
 
 (defun install-state-lists ()
   "Write what is left of the lists kept between sessions as the editor stops,

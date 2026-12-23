@@ -57,7 +57,7 @@ colours (ao-dark, ao-light) are not changed. Set it in the init file.
 
 (define-setting *gui-renderer* :gl
   "How Tuatara's window is drawn.
-Which is faster depends on the machine: \\[check-health], in the window,
+Which is faster depends on the machine: \\[self-check], in the window,
 measures both and says which to use. Set it in the init file: when it asks
 for another way than the window opened with, Tuatara starts again at once,
 drawn that way; set later, from the next start. GSK_RENDERER in the
@@ -368,14 +368,14 @@ window's theme can follow it (*FOLLOW-DESKTOP-STYLE*)."
   (or (> major 4) (and (= major 4) (>= minor 20))))
 
 (defun display-words (major minor)
-  "What \\[check-health] says of the window, drawn by GTK of version
+  "What \\[self-check] says of the window, drawn by GTK of version
 MAJOR.MINOR: the version, the colours and whether the theme can follow the
 desktop's light or dark style."
   (format nil "a window of its own (GTK ~d.~d), 24-bit colour, ~:[the desktop's light or dark style not known ~
 \(GTK 4.20 or later tells it)~;light or dark as the desktop is~]"
           major minor (gtk-follows-colour-scheme-p major minor)))
 
-(defmethod tuatara.frontend:frontend-health ((f gtk-frontend))
+(defmethod tuatara.frontend:frontend-self-check ((f gtk-frontend))
   (list (cons "Display" (display-words (gtk-get-major-version) (gtk-get-minor-version)))
         (cons "Drawing" (format nil "~a~:[~;, as GSK_RENDERER in the environment says~]"
                                 (or (gtk-drawn-by f) "not yet") (eq *window-renderer* :environment)))

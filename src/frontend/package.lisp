@@ -18,7 +18,7 @@ descriptions.")
            #:frontend-input-pending-p #:frontend-wake #:frontend-another #:frontend-frame #:frontend-raise
            #:frontend-bell
            #:frontend-scales-rows-p #:frontend-ask-another
-           #:frontend-colour-count #:frontend-description #:frontend-health #:frontend-set-clipboard
+           #:frontend-colour-count #:frontend-description #:frontend-self-check #:frontend-set-clipboard
            #:frontend-terminal-device #:frontend-lend-terminal #:frontend-clipboard #:frontend-set-title
            #:frontend-font-steps #:frontend-fonts #:frontend-font-faces #:frontend-set-font #:frontend-toggle-state
            #:frontend-desktop-style #:frontend-settings-changed #:frontend-renderers #:frontend-measure-drawing

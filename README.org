@@ -34,7 +34,7 @@ from the rope up to the init file.
   macro expansion, a debugger).
 - Org: the Org format read as Org itself reads it, folding, tables and their
   formulas, the agenda, capture, clocking, links, tangling, dynamic blocks,
-  and export to PDF (through LaTeX) and to Word.
+  and export to PDF (through LaTeX), to Word and to OpenDocument.
 - Files with formatted names, a journal and a calendar.
 - rimu, a directory editor, with the trash, a preview, and git status.
 - Viewers for PDFs, pictures, and Word, Excel and PowerPoint documents and
@@ -105,7 +105,7 @@ from the rope up to the init file.
    starting without your settings. =tuatara --help= lists them too.
 
 5. *First steps.* =M-x tuatara-tutor= teaches the keys by editing a text with
-   them (=M-x= is Alt and x). =M-x check-health= says which of the programs
+   them (=M-x= is Alt and x). =M-x self-check= says which of the programs
    in /What to install beside it/ are found. Your settings are in
    =~/.config/tuatara/init.lisp=, written the first time Tuatara starts, every
    setting in it explained and switched off (=;;= in front).
@@ -184,7 +184,7 @@ To build it from source, and to work on it, see
 
 Tuatara edits text with nothing else installed. Some features use programs of
 the system, each for one thing; without one, that thing is only not there, and
-=M-x check-health= says what is found and what is missing.
+=M-x self-check= says what is found and what is missing.
 
 In the window and in a terminal alike:
 
@@ -204,7 +204,7 @@ In the window and in a terminal alike:
 | libnotify                      | notifications on the desktop                                         |
 | xdg-utils                      | a file opened in the desktop's own program, a link in the browser    |
 | XeLaTeX or LuaLaTeX            | Org documents exported to PDF                                        |
-| a language's server and formatter | completion, errors and layout for that language; =M-x check-health= names the one each language looks for |
+| a language's server and formatter | completion, errors and layout for that language; =M-x self-check= names the one each language looks for |
 
 In the window, Tuatara takes the desktop's monospaced font (=*gui-font*= sets
 another); one with ligatures shows them. In a terminal, more is up to the
@@ -338,7 +338,7 @@ keys, faces and themes.
 
 * Status
 
-Version 0.90.73, a pre-release: in daily use by its author, its parts tested
+Version 0.90.74, a pre-release: in daily use by its author, its parts tested
 (=tools/test.sh=, about 225,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 
@@ -371,8 +371,8 @@ Tuatara says where its ideas come from:
   same author.
 - Helix :: the rules that colour, indent and select in each language, and the
   commits its grammars are pinned at (=syntax/=, under the MPL 2.0, each file
-  with its notice); the keys that select by the syntax, the health report, and
-  which language servers and formatters go with each language
+  with its notice); the keys that select by the syntax, the self-check report,
+  and which language servers and formatters go with each language
   (=lisp/lsp/usual-tools.lisp=, made from its languages.toml).
 - tree-sitter and the authors of its grammars :: parsing. Each grammar's licence
   is named in =syntax/grammars.tsv=, and its text goes with every release.

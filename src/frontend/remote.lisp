@@ -510,7 +510,7 @@ the screen is now to REMOTE-FACTS. NIL when the client is going."
     (:facts
      (let ((facts (take-facts inbox)) (before (remote-facts remote)))
        (message-read inbox)
-       (setf (facts-health facts) (facts-health before) (facts-fonts facts) (facts-fonts before)
+       (setf (facts-self-check facts) (facts-self-check before) (facts-fonts facts) (facts-fonts before)
              (facts-font-faces facts) (facts-font-faces before)
              (remote-facts remote) facts)
        ;; the desktop's style, a cell's size: the editor looks again
@@ -697,9 +697,9 @@ socket closed."
   "The words the client gave for its screen."
   (facts-description (remote-facts f)))
 
-(defmethod frontend-health ((f remote-frontend))
+(defmethod frontend-self-check ((f remote-frontend))
   "What the client said of how its screen fares."
-  (facts-health (remote-facts f)))
+  (facts-self-check (remote-facts f)))
 
 (defmethod frontend-renderers ((f remote-frontend))
   "The ways the client's window can be drawn, and as a second value the one

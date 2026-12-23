@@ -637,23 +637,26 @@ frontend, the editor, and the options read."
 
 (define-test (command-line held-directory-outlives-a-day)
   ;; an owned directory older than a day stays while its session holds its lock, as a client's does, which keeps
-  ;; no directory fresh; let go, it is swept as any old copy is
-  (multiple-value-bind (directory lock) (tuatara.defaults::make-owned-directory "bare-state/")
-    (unwind-protect
-         (let ((owner (concatenate 'string directory "owner.lock"))
-               (two-days-ago (- (sb-posix:time) (* 2 86400))))
-           ;; as another session's directory: this one's own list of directories it holds leaves it out
-           (remhash directory tuatara.defaults::*private-directories-held*)
-           (sb-posix:utimes directory two-days-ago two-days-ago)
-           (tuatara.defaults::forget-old-copies (tuatara.defaults::private-cache-directory "bare-state/"))
-           (true (probe-file directory) "a held directory stays")
-           (true (tuatara.io:lock-file-held-p owner))
-           (sb-posix:close (shiftf lock nil))
-           (false (tuatara.io:lock-file-held-p owner))
-           (tuatara.defaults::forget-old-copies (tuatara.defaults::private-cache-directory "bare-state/"))
-           (false (probe-file directory) "let go, it is swept"))
-      (when lock (sb-posix:close lock))
-      (ignore-errors (tuatara.io:delete-tree directory))))
+  ;; no directory fresh; let go, it is swept as any old copy is. In a cache directory of its own: in the tests' one,
+  ;; kept from run to run, bare-state/ may be older than the note of what Tuatara made, and nothing goes from it
+  (with-test-directory (cache)
+    (let ((tuatara-user:*cache-directory* (namestring cache)))
+      (multiple-value-bind (directory lock) (tuatara.defaults::make-owned-directory "bare-state/")
+        (unwind-protect
+             (let ((owner (concatenate 'string directory "owner.lock"))
+                   (two-days-ago (- (sb-posix:time) (* 2 86400))))
+               ;; as another session's directory: this one's own list of directories it holds leaves it out
+               (remhash directory tuatara.defaults::*private-directories-held*)
+               (sb-posix:utimes directory two-days-ago two-days-ago)
+               (tuatara.defaults::forget-old-copies (tuatara.defaults::private-cache-directory "bare-state/"))
+               (true (probe-file directory) "a held directory stays")
+               (true (tuatara.io:lock-file-held-p owner))
+               (sb-posix:close (shiftf lock nil))
+               (false (tuatara.io:lock-file-held-p owner))
+               (tuatara.defaults::forget-old-copies (tuatara.defaults::private-cache-directory "bare-state/"))
+               (false (probe-file directory) "let go, it is swept"))
+          (when lock (sb-posix:close lock))
+          (ignore-errors (tuatara.io:delete-tree directory))))))
   (false (tuatara.io:lock-file-held-p "/nonexistent/owner.lock"))
   ;; a named pipe in a lock file's place is never waited on
   (with-test-directory (dir)

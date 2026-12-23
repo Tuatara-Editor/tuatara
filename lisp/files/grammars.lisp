@@ -32,7 +32,7 @@ grammar is not on asks whether to turn it on, and the answer is kept between
 sessions (\\[turn-on-grammar] and \\[turn-off-grammar] change it later); text
 in such a language inside another file is left plain. A file opened safely is
 never parsed, whatever this says.
-- a list of language names, as \\[check-health] lists them (yaml, nix, awk).
+- a list of language names, as \\[self-check] lists them (yaml, nix, awk).
 - :common in the list: the languages most people write. The standard is
   '(:common).
 - a list without :common: every grammar not named stays off, the common ones

@@ -349,7 +349,7 @@ FAKES put first on their PATH; skipped when there is no sftp-server here."
 
 (define-test (lsp brought-language-server-found-after-the-path)
   ;; a language server brought to this machine is found where the daemon there looks: after the PATH, only
-  ;; a plain file of yours in a directory of yours; check-health says brought
+  ;; a plain file of yours in a directory of yours; self-check says brought
   (with-test-directory (dir)
     (with-environment-variable ("HOME" (namestring dir))
       (with-environment-variable ("XDG_DATA_HOME" (namestring (merge-pathnames ".local/share/" dir)))

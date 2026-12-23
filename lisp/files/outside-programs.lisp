@@ -2,13 +2,13 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; *OUTSIDE-PROGRAMS* names each program or library a feature needs, the
-;;;; packages it comes in on Fedora, Debian and Arch, and M-x check-health
+;;;; packages it comes in on Fedora, Debian and Arch, and M-x self-check
 ;;;; says from it what runs each feature here and what to install.
 
 (in-package #:tuatara.defaults)
 
-(defun program-health-words (what program missing &key (how "shut in"))
-  "What a program does here, as \\[check-health] says it. With PROGRAM, WHAT
+(defun program-self-check-words (what program missing &key (how "shut in"))
+  "What a program does here, as \\[self-check] says it. With PROGRAM, WHAT
 by PROGRAM and HOW, as in \"CSV timestamps converted by csvdt, shut in\".
 With PROGRAM NIL, WHAT by none and MISSING, what to do about it, as in
 \"install csvdt\"."
@@ -70,14 +70,14 @@ With PROGRAM NIL, WHAT by none and MISSING, what to do about it, as in
 Fedora, on Debian and Ubuntu, and on Arch (:FEDORA, :DEBIAN, :ARCH), and
 whether Tuatara's own packages recommend it or only suggest it (:WEIGHT).
 :PROGRAMS lists the programs it is found by, each a name or a list of names
-of which any one will do (HEALTH-NEEDS-MISSING); :FOUND, a function of no
+of which any one will do (SELF-CHECK-PROGRAMS-MISSING); :FOUND, a function of no
 arguments returning true when it is there, stands in for :PROGRAMS for what
 is not a program.
 Arch's ImageMagick reads most kinds of picture only with their libraries
 installed beside it (JPEG, TIFF, WebP, HEIF and AVIF, SVG, camera raws,
 JPEG 2000, JPEG XL: the Arch packages of *IMAGE-FORMAT-LIBRARIES*), so they
 are named with it.
-\\[check-health] says what to install from it; tools/distro-packages.sh names
+\\[self-check] says what to install from it; tools/distro-packages.sh names
 the same packages.")
 
 (defparameter *system-programs*
@@ -117,16 +117,16 @@ SYSTEM-PACKAGE-FAMILY gives it), or on each system when it is not known."
                   when (or (null family) (eq family system))
                     collect (format nil "~a: ~{~a~^ ~}" label (getf entry system))))))
 
-(defun outside-program-health-words (key what program &key (how "shut in"))
+(defun outside-program-self-check-words (key what program &key (how "shut in"))
   "What the outside program KEY (*OUTSIDE-PROGRAMS*) does here, as
-\\[check-health] says it (PROGRAM-HEALTH-WORDS): WHAT by PROGRAM, its path
+\\[self-check] says it (PROGRAM-SELF-CHECK-WORDS): WHAT by PROGRAM, its path
 found or NIL, HOW, or by none, what to install."
-  (program-health-words what program (outside-program-install-words key) :how how))
+  (program-self-check-words what program (outside-program-install-words key) :how how))
 
-(defun git-health-words ()
-  "What runs git here, as \\[check-health] says it."
-  (outside-program-health-words :git "repositories, their changes and history" (tuatara.io:find-program "git")
-                                :how "never through a shell, only for projects trusted"))
+(defun git-self-check-words ()
+  "What runs git here, as \\[self-check] says it."
+  (outside-program-self-check-words :git "repositories, their changes and history" (tuatara.io:find-program "git")
+                                    :how "never through a shell, only for projects trusted"))
 
 (defun sandbox-time-zone ()
   "The environment that has a program shut in the sandbox write times in

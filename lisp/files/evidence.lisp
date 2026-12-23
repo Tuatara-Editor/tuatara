@@ -33,7 +33,7 @@ one. Names are compared without regard to case. A file is evidence when the
 directory it really is in, links followed, is one of these or below one, and a
 drive mounted in a second place is evidence under both names. An entry that
 cannot be read (a typo, a malformed glob) is said in *Messages* and by
-\\[check-health], and until it is mended every file but those of Tuatara's own
+\\[self-check], and until it is mended every file but those of Tuatara's own
 configuration directory (~/.config/tuatara/, where the init file is) counts as
 evidence: it opens safely and nothing is written, the mode line saying why.
 \\[describe-evidence] says whether a file is evidence and by which entry;
@@ -1529,8 +1529,8 @@ directories, for the rules in force.")
 (defvar *evidence-inodes-lock* (sb-thread:make-mutex :name "tuatara evidence inodes")
   "Held while *EVIDENCE-INODES* is changed.")
 
-(defparameter *evidence-health-directories* 20000
-  "The most directories \\[check-health] looks through for each entry of
+(defparameter *evidence-self-check-directories* 20000
+  "The most directories \\[self-check] looks through for each entry of
 *EVIDENCE-DIRECTORIES*, to say whether it matches any.")
 
 (defun look-for-evidence-inodes (rules &optional owner)
@@ -1538,13 +1538,13 @@ directories, for the rules in force.")
 files with more than one name: a cons of whether every directory was gone
 through and a table of (DEVICE . INODE). With OWNER, each directory is noted
 for it in RULES' changes before it is read, every entry made in it counting
-\(NOTE-LOOKED). At most *EVIDENCE-HEALTH-DIRECTORIES*
+\(NOTE-LOOKED). At most *EVIDENCE-SELF-CHECK-DIRECTORIES*
 directories are gone through in all, and the look ends once other rules are in
 force; either way not every directory counts as gone through. A directory that
 reading would change the access time of (another's, on a drive that keeps
 them) is not read at all: not every directory counts as gone through then
 either, and RULES keep why (EVIDENCE-RULES-UNREAD)."
-  (let ((table (make-hash-table :test 'equal)) (whole t) (left *evidence-health-directories*)
+  (let ((table (make-hash-table :test 'equal)) (whole t) (left *evidence-self-check-directories*)
         (cancel (list nil)) (unread nil))
     (dolist (entry (evidence-rules-entries rules))
       (if (null (entry-search-root entry))
@@ -1931,11 +1931,11 @@ are. Copied in the background."
                                        (length pairs)
                                        (abbreviated-path directory))))))))))))
 
-;;; What check-health says
+;;; What self-check says
 
 (defun entry-directories-found (entry)
   "The directories on disk ENTRY of *EVIDENCE-DIRECTORIES* makes evidence, looking
-through at most *EVIDENCE-HEALTH-DIRECTORIES* directories below where it starts
+through at most *EVIDENCE-SELF-CHECK-DIRECTORIES* directories below where it starts
 \(ENTRY-SEARCH-ROOT), the drives mounted there too, links not followed, a
 directory matched not entered; then the directories as they really are that it
 matches through links (ENTRY-LINK-TARGETS). Two values, those found and whether
@@ -1956,7 +1956,7 @@ start from."
                                              ((and (eq (second listed) :directory) (eq (fourth listed) :directory))
                                               (not (matched-p (concatenate 'string directory (first listed) "/"))))))
                                      :list #'entries-links-unread :no-pseudo t
-                                     :limit *evidence-health-directories*)))
+                                     :limit *evidence-self-check-directories*)))
           (dolist (target (evidence-entry-targets entry))
             (let ((directory (tuatara.io:slash-ended target)))
               (unless (or (member directory found :test #'string-equal)
@@ -1964,8 +1964,8 @@ start from."
                 (push directory found))))
           (values (nreverse found) whole))))))
 
-(defun evidence-health-lines ()
-  "What \\[check-health] says of *EVIDENCE-DIRECTORIES*, a line each: none (off),
+(defun evidence-self-check-lines ()
+  "What \\[self-check] says of *EVIDENCE-DIRECTORIES*, a line each: none (off),
 or each entry with the directories it matches on disk, and those not read."
   (let ((rules (evidence-rules)) (*print-pretty* nil))
     (if (null rules)

@@ -105,14 +105,14 @@ for it, and the part of the text's size it makes, as LaTeX's are of 11 points.")
   "The words each setting of *ORG-EXPORT-SETTINGS* that takes words is given,
 in any case; align one for each column of a table.")
 
-(defparameter *export-most-columns* '((:latex . 10) (:docx . 45) (:html . 10))
+(defparameter *export-most-columns* '((:latex . 10) (:docx . 45) (:odt . 45) (:html . 10))
   "The most columns a columns setting sets text in, for each format, (FORMAT .
 MOST): as many as LaTeX's multicols sets, as many as Word's own limit of 45
-for a section, and for a web page as many as are legible side by side.")
+for a section, for OpenDocument as for Word, and for a web page as many as are legible side by side.")
 
 (defun export-most-columns (&optional (format (if *org-export* (org-export-format *org-export*) :latex)))
   "The most columns a columns setting sets text in when the export is written as
-FORMAT (:LATEX, :DOCX or :HTML), as the export being written is by standard
+FORMAT (:LATEX, :DOCX, :ODT or :HTML), as the export being written is by standard
 and LaTeX when none is."
   (cdr (assoc format *export-most-columns*)))
 
@@ -598,16 +598,16 @@ font, the space between its lines and its columns."
     "#+caption: and #+name:" "above a table or picture: Table N or Figure N, and [[name]] a link to it"
     "[[*Heading]]" "a link to that heading, by its number"
     "|---| under the top rows" "a table's header: those rows, in bold, again on each page")
-  "What writes the same in the PDF and the Word document, each what is written
-and what it does, for \\[describe-export-settings].")
+  "What writes the same in the PDF, the Word document and the OpenDocument text,
+each what is written and what it does, for \\[describe-export-settings].")
 
 (defparameter *export-tips-latex*
-  '("\\newline" "a line break (\\\\ at the end of a line works in both)"
-    "#+latex: \\clearpage" "a new page (new page: before in an :EXPORT: drawer works in both)"
-    "\\vspace{1em}" "space between paragraphs (space before: 1em works in both)"
+  '("\\newline" "a line break (\\\\ at the end of a line works in all)"
+    "#+latex: \\clearpage" "a new page (new page: before in an :EXPORT: drawer works in all)"
+    "\\vspace{1em}" "space between paragraphs (space before: 1em works in all)"
     "@@latex:...@@" "LaTeX in the middle of a line"
     "#+begin_export latex" "lines of LaTeX of its own"
-    "#+attr_latex:" "LaTeX's own layout of a table or picture (an :EXPORT: drawer works in both)")
+    "#+attr_latex:" "LaTeX's own layout of a table or picture (an :EXPORT: drawer works in all)")
   "What only the PDF takes, each what is written and what it does, for \\[describe-export-settings].")
 
 (define-command describe-export-settings (:cursors :once)
@@ -663,9 +663,9 @@ font: small
      (write-help-section s nil
                          :intro "Other programs exporting Org notes print a drawer's lines unless the note says
                          #+options: d:(not \"EXPORT\" \"LOGBOOK\"), which \\[org-insert-export-drawer] adds.")
-     (write-help-section s "In the PDF and the Word document alike" :rows *export-tips-both*)
+     (write-help-section s "In the PDF, Word and OpenDocument alike" :rows *export-tips-both*)
      (write-help-section s "In the PDF only"
-                         :intro "The Word document prints these as written, or leaves them out."
+                         :intro "The Word document and the OpenDocument text print these as written, or leave them out."
                          :rows *export-tips-latex*))))
 
 (defun org-export-settings-target (tree position)

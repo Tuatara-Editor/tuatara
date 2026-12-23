@@ -178,7 +178,7 @@
   ;; (setf *gui-font* "Adwaita Mono 12")
 
   ;; How the window is drawn: :gl, by the graphics card through OpenGL;
-  ;; :vulkan; :cairo, by the processor; nil, as GTK chooses. M-x check-health,
+  ;; :vulkan; :cairo, by the processor; nil, as GTK chooses. M-x self-check,
   ;; in the window, measures which is faster here. Not set: :gl.
   ;; (setf *gui-renderer* :vulkan)
 
@@ -610,7 +610,7 @@
   ;; (setf *global-soft-wrap-mode* t)
 
   ;; Wrapping by major mode, before the global setting. Help (describe-function,
-  ;; the health report, credits) wraps unless you list help-mode and about-mode
+  ;; the self-check report, credits) wraps unless you list help-mode and about-mode
   ;; as nil; the agenda, the calendar, the terminal and other views laid out in
   ;; columns never wrap.
   ;; (setf *soft-wrap-modes* '((org-mode . t) (csv-mode . nil)))
@@ -1577,7 +1577,7 @@
   ;;; Viewing what is not text: the sandbox, pictures, PDFs, office documents
 
   ;; The program decoding a file runs shut in by bubblewrap (bwrap), with no
-  ;; network and no file but the one; M-x check-health says whether it works.
+  ;; network and no file but the one; M-x self-check says whether it works.
 
   ;; A program decoding a file may run 30 seconds. Not set: 10.
   ;; (setf *sandbox-seconds* 30)
@@ -1919,7 +1919,7 @@
 ;; (setf *package-ask-before-loading* nil)
 
 ;; Never check who signed a package's version: every version of every source
-;; is taken, signed by any key or by no one, and M-x check-health says so.
+;; is taken, signed by any key or by no one, and M-x self-check says so.
 ;; Not set: t, versions are checked.
 ;; (setf *package-check-signatures* nil)
 

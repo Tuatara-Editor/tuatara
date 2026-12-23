@@ -9,7 +9,7 @@
 ;;;; on from the one above are marked in the gutter, where line numbers stand.
 ;;;; On where the buffer says so, else where its major mode says
 ;;;; (*SOFT-WRAP-MODES*), else help (the documentation commands' buffers, the
-;;;; health report, the credits), which wraps unless the list says otherwise,
+;;;; self-check report, the credits), which wraps unless the list says otherwise,
 ;;;; else as *GLOBAL-SOFT-WRAP-MODE* says. Views laid out in fixed columns or by
 ;;;; the row (the agenda, the calendar, a terminal) never wrap. While it is on,
 ;;;; the keys that move up and down go by rows, and the row point is on is

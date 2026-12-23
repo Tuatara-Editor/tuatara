@@ -184,7 +184,7 @@ package is newer than your Tuatara or a newer Tuatara renamed something, or
 that it defines a function, macro or variable of Tuatara's own, which would
 replace Tuatara's. A refused package is never run, and the reason shows beside
 the list where the README would be, naming the names and the file. The echo
-area says it as the package loads, and =M-x check-health= lists it under
+area says it as the package loads, and =M-x self-check= lists it under
 =Refused=:
 
 #+begin_example
@@ -278,7 +278,7 @@ then you can install the new one yourself. A program too old for the package is 
 command that needs it. To know its version Tuatara runs it with =--version=
 in the sandbox, in the background, once for each file it finds; an AppImage is
 first unpacked into the cache, as it is before it is used. For a package that
-loads its new version at the next start, look in ~M-x check-health~ after it.
+loads its new version at the next start, look in ~M-x self-check~ after it.
 
 ~M-x package-update-marked~, or ~f~ in the package manager, does the same for
 only the packages you marked, or for the one on the line.
@@ -455,7 +455,7 @@ the package manager says =unencrypted= for these sources.
 =*package-check-signatures*= is =t=, and you should leave it so. Setting it to
 =nil= makes every version of every source be taken, signed by anyone or by no
 one, and nothing is remembered. That is only for a machine whose sources are
-trusted some other way. =M-x check-health= says when signatures are not
+trusted some other way. =M-x self-check= says when signatures are not
 checked.
 
 ** Unloading and removing
@@ -592,21 +592,21 @@ tar -C ~/.cache/tuatara -xzf packages-compiled.tar.gz
 Where the build or the directory differs, the copied files are not used and
 the package is compiled again, which does no harm.
 
-** What a package needs: check-health
+** What a package needs: self-check
 
 Some packages need a program that is not part of Tuatara. csvdt needs csvdt,
 outlook needs readpst, kitty needs kitty. Tuatara installs none of these in the
 system, though some it can fetch for itself (see "A package's program"). It
-looks for them, and ~M-x check-health~ reports what it found. The report has a
+looks for them, and ~M-x self-check~ reports what it found. The report has a
 section for Tuatara and a section for each package that is loaded, in a buffer
-called =*Health*=. A check that passed is drawn in one colour, one that failed
-in another, and a value that is missing in the faint one. When a package does
-not work, this is the first place to look: it says that a program is not found
-and, for some, where to get it. Of a program whose version matters to the
+called =*Self-check*=. A check that passed is drawn in one colour, one that
+failed in another, and a value that is missing in the faint one. When a package
+does not work, this is the first place to look: it says that a program is not
+found and, for some, where to get it. Of a program whose version matters to the
 package it gives the version, and says when a later one is out or needed.
 
-#+caption: Figure 19.2. Part of a health report.
-#+name: fig-health
+#+caption: Figure 19.2. Part of a self-check report.
+#+name: fig-self-check
 #+begin_example
 Package csvdt
   Required
@@ -621,7 +621,7 @@ Package outlook
 The check also tells you when signatures are not checked. It runs in the
 background, so the report comes when it is ready.
 
-#+table: commands check-health
+#+table: commands self-check
 
 #+table: faces :list-good :list-bad :list-dim
 
@@ -684,7 +684,7 @@ nothing is offered in its place. The oldest version the package works with holds
 for it too.
 
 Do not name the file Tuatara fetched: its path has the version in it, and is
-gone once a newer one is fetched. ~M-x check-health~ says which program is used,
+gone once a newer one is fetched. ~M-x self-check~ says which program is used,
 with its path and version.
 
 *** The fetched programs in a terminal
@@ -709,7 +709,7 @@ there as an AppImage does, outside Tuatara's sandbox.
 *** When nothing is offered
 
 For a package loaded from a directory of your disk, or on a processor the
-package names no file for, you get the words of ~M-x check-health~ instead:
+package names no file for, you get the words of ~M-x self-check~ instead:
 where to get the program yourself.
 
 #+table: commands package-fetch-program
@@ -892,6 +892,14 @@ thread first, so that =delete-spans= puts it in without copying it. A
 package's state journal is changed and compacted a line at a time, never held
 whole, when =state-journal-change= and =state-journal-compact= are given
 =:pieces t=.
+
+A package that keeps state journals, or directories in the cache, gives you a
+command to forget them, named =forget-= and the package's name. It calls
+=forget-kept-files= with the words for the question, a function that lists its
+journals, and the names of its cache directories. Tuatara shows what there is,
+asks, and deletes it in the background, leaving what is in use. A function
+given as =:before= is called after the yes, and nothing is deleted when it
+returns =nil=.
 
 A package that keeps something of its own in step with a buffer's text, such
 as marks on its rows, calls =follow-edits=: its function is told of each

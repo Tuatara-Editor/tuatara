@@ -289,8 +289,8 @@
   (is equal (list "2024-02-30 00:00:00" nil nil) (multiple-value-list (tuatara.dates:pdf-date-words "D:20240230")))
   (is string= "not one" (tuatara.dates:pdf-date-words "not one"))
   ;; a template's date, the calendar's date question and a clock table's span read them alike
-  (is equal '(2026 10 5) (multiple-value-list (tuatara.defaults::docx-date-parts "  [2026-10-05 Mon 10:00]")))
-  (false (tuatara.defaults::docx-date-parts "2026-02-31"))
+  (is equal '(2026 10 5) (multiple-value-list (tuatara.defaults::template-date-parts "  [2026-10-05 Mon 10:00]")))
+  (false (tuatara.defaults::template-date-parts "2026-02-31"))
   (is = (tuatara.dates:day-number 2026 10 3) (tuatara.defaults::calendar-read-day "2026-10-03"))
   (is = (tuatara.dates:day-number 2026 10 1) (tuatara.defaults::calendar-read-day "2026-10"))
   (false (tuatara.defaults::calendar-read-day "2026-13"))

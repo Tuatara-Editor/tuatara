@@ -766,7 +766,7 @@ What to install for what:
 - locked 7z archives, and rar ones: 7-Zip (=7zip= on Fedora, Debian, Ubuntu
   and Arch).
 
-~M-x check-health~ says which of them it found.
+~M-x self-check~ says which of them it found.
 
 *** When Tuatara refuses
 

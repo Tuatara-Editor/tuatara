@@ -12,7 +12,7 @@ batches, versions and anchors.")
    #:xml-local-children #:xml-find-all #:xml-outermost #:xml-all-text
    #:xml-first-text #:xml-parse #:*xml-deepest* #:*xml-most-elements* #:xml-escape
    #:xml-elements #:xml-element #:xml-top-elements #:xml-element-inner #:xml-element-inside #:xml-replace-elements
-   #:xml-value #:xml-standard-names
+   #:xml-value #:xml-map-attributes #:xml-standard-names
    #:octet-at #:octets-integer #:octets-signed #:fits-octets-p #:octets-put-integer #:octets-at-p #:base64-octets
    #:base64-string
    #:octets-ascii #:octets-search #:octets-find #:needle-at-p #:scan-chunk #:scan-chunk-backward

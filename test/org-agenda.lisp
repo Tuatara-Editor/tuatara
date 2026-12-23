@@ -2828,12 +2828,12 @@ help left out."
         (sb-int:unencapsulate 'tuatara.defaults::org-agenda-in-background 'counted)
         (setf tuatara.defaults::**org-notify-state** kept)))))
 
-(define-test (org notify-health-said-as-others)
-  ;; check-health says what is missing for desktop notices as for every outside program: what to install
+(define-test (org notify-self-check-said-as-others)
+  ;; self-check says what is missing for desktop notices as for every outside program: what to install
   (let ((tuatara.defaults::*notify-program* "no-such-notify-program-here"))
     (is string= (format nil "notifications told on the desktop by none: ~a"
                         (tuatara.defaults::outside-program-install-words :notify))
-        (tuatara.defaults::notify-health-words))))
+        (tuatara.defaults::notify-self-check-words))))
 
 (define-test (org agenda-files-looked-at-away)
   ;; the agenda files not open are looked at on the thread that works the agenda out, not on the

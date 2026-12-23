@@ -474,12 +474,12 @@ answered e, the file itself, whatever its kind, which may run what it holds."
         (open-externally-file path))))
 
 (defun external-program-words ()
-  "What opens files outside Tuatara here, as M-x check-health says it."
+  "What opens files outside Tuatara here, as M-x self-check says it."
   (let ((program (and *open-externally-program* (tuatara.io:find-program *open-externally-program*))))
     (format nil "~a~@[; ~{~a~^, ~} to programs of your choosing (*open-externally-programs*)~]"
-            (program-health-words "outside Tuatara" program (format nil "~a not found: ~a" *open-externally-program*
-                                                                     (outside-program-install-words :open))
-                                  :how "on asking for untrusted files (O in a list or a PDF)")
+            (program-self-check-words "outside Tuatara" program (format nil "~a not found: ~a" *open-externally-program*
+                                                                         (outside-program-install-words :open))
+                                      :how "on asking for untrusted files (O in a list or a PDF)")
             (mapcar #'car *open-externally-programs*))))
 
 (defun install-open-externally ()

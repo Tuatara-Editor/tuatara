@@ -6,7 +6,7 @@
 ;;;; (TUATARA.IO:SANDBOX-RUN): the editor only ever gets text or plain pixels
 ;;;; back, which it checks before use. For each kind of file a short list of
 ;;;; the programs known to do it, each with the arguments it needs; the first
-;;;; found where the sandbox sees programs is used, and M-x check-health says
+;;;; found where the sandbox sees programs is used, and M-x self-check says
 ;;;; which. What cannot be decoded, and why, is said in a few words.
 ;;;; ImageMagick runs under a policy of its own besides: it reads only the
 ;;;; image formats it is told, writes only the pixels, starts no other program
@@ -178,7 +178,7 @@ package and program of the first, as each view says it."
     (format nil "~a~@[ and ~a~] (~a)" text info (getf decoder :name))))
 
 (defun pdf-decoder-words ()
-  "What decodes PDFs here, as M-x check-health says it: the programs, or what
+  "What decodes PDFs here, as M-x self-check says it: the programs, or what
 to install."
   (let ((decoder (find-pdf-decoder)))
     (if decoder
@@ -223,8 +223,8 @@ in the background."
 (defun no-sandbox-words (status)
   "Why nothing is decoded while the sandbox has STATUS (TUATARA.IO:SANDBOX-STATUS)."
   (case status
-    (:missing "no sandbox, bwrap not found (M-x check-health)")
-    (:broken "the sandbox cannot run (M-x check-health)")
+    (:missing "no sandbox, bwrap not found (M-x self-check)")
+    (:broken "the sandbox cannot run (M-x self-check)")
     (t "decoding is off (*sandbox*)")))
 
 (defun decoder-arguments (arguments values)
@@ -950,7 +950,7 @@ when the sandbox cannot run it."
               '(137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 0 0 0 1 0 0 0 1 8 2 0 0 0 144 119 83 222 0
                          0 0 12 73 68 65 84 120 218 99 208 9 105 1 0 1 180 1 5 114 122 106 175 0 0 0 0 73 69 78
                          68 174 66 96 130))
-  "A PNG picture of one pixel, its colour #2c5484: M-x check-health has it
+  "A PNG picture of one pixel, its colour #2c5484: M-x self-check has it
 drawn, to see that pictures are (TEST-PICTURE-WORDS).")
 
 (defun picture-not-shown-words (notes)
@@ -969,7 +969,7 @@ it was, or why not. Waits for the program."
         (format nil "a test picture was not drawn: ~a" (or (picture-not-shown-words notes) "stopped")))))
 
 (defun image-decoder-words ()
-  "What turns images into pixels here, as M-x check-health says it, with the
+  "What turns images into pixels here, as M-x self-check says it, with the
 kinds of picture it has no reader for (IMAGE-READERS-MISSING) and the
 library each needs, and whether it draws one (TEST-PICTURE-WORDS); and, for a program with no policy of its own
 \(GraphicsMagick), that it reads every format it knows, held only to a size."

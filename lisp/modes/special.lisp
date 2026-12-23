@@ -2,7 +2,7 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; The lists, help pages and reports commands make (*Buffers*, *Jobs*, *Help*,
-;;;; *Apropos*, the agenda, *Health*, the calendar, rimu's lists, the trash,
+;;;; *Apropos*, the agenda, *Self-check*, the calendar, rimu's lists, the trash,
 ;;;; *Fonts*, *xref*...) are filled one way. SET-MADE-TEXT puts the whole text
 ;;;; in, read-only, unmodified and with nothing to undo, keeping the parts shown
 ;;;; in a face, which special-mode's one highlight method finds by halves;

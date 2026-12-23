@@ -278,6 +278,48 @@ of the cache each time. Returns what FUNCTION returns."
         (when used
           (stop-using-cache-directory directory user :quiet 60))))))
 
+(defun cache-item-directory (path)
+  "The directory two levels down in the cache directory that PATH is or is in,
+latex/NAME/ for a file under it: one line of the list of the cache, cleared
+whole (CLEAR-CACHE-PATH). A native name ending in /, or NIL for a PATH not so
+deep in the cache directory."
+  (let* ((place (cache-place path))
+         (first (and place (position #\/ place)))
+         (second (and first (position #\/ place :start (1+ first)))))
+    (and second (concatenate 'string (cache-root) (subseq place 0 (1+ second))))))
+
+(defun hold-cache-directory (directory &key cancel)
+  "Hold DIRECTORY, one of the cache, made when it is not there, in use, its
+in-use.lock shared, so that no session clears it (CLEAR-CACHE-PATH): the lock's
+file descriptor (FD), to close when it is to go. CANCEL, a cons, a job's, is
+heeded while another session is clearing it. Refused when that does not end."
+  (loop with lock = (tuatara.io:path-join directory "in-use.lock")
+        repeat 50
+        for fd = (progn (tuatara.io:ensure-private-directory directory)
+                        (handler-case (tuatara.io:open-lock-file lock :shared t :wait 1)
+                          ;; DIRECTORY gone since it was made sure of, and perhaps made again by now: once more
+                          (tuatara.io:file-system-error (condition)
+                            (unless (eql (tuatara.io:file-system-error-errno condition) sb-posix:enoent)
+                              (error condition)))))
+        ;; one clearing the directory moves it aside under its lock first
+        when (and fd (lock-still-named-p fd lock)) return fd
+        when fd do (tuatara.runtime:close-fd-quietly fd "~a" lock)
+        do (when (car cancel) (tuatara.runtime:job-check-stop))
+        finally (refuse "~a is being cleared from the cache: try again" (abbreviated-path directory))))
+
+(defun call-with-work-held (paths function &key cancel)
+  "Call FUNCTION, of no arguments, and return what it returns, each directory of
+the cache that PATHS, native names, are in (CACHE-ITEM-DIRECTORY), made when it
+is not there, held in use meanwhile (HOLD-CACHE-DIRECTORY, CANCEL heeded), so
+that no session clears it from under a program at work there. A path outside the
+cache is passed over."
+  (let ((held '()))
+    (unwind-protect
+         (dolist (directory (remove-duplicates (remove nil (mapcar #'cache-item-directory paths)) :test #'string=)
+                            (funcall function))
+           (push (hold-cache-directory directory :cancel cancel) held))
+      (dolist (fd held) (tuatara.runtime:close-fd-quietly fd "work held")))))
+
 (defun cache-directories-used-by (user)
   "The entries of the cache USER uses, their directories."
   (loop for (directory . use) in (locked-table-entries *cache-uses*)
@@ -399,7 +441,7 @@ entry KEY found before is cleared, or, while in use, found by KEY no more.
 With USER, a buffer as a rule, the entry is used by USER from then on, not
 cleared until USER is killed, its last use then."
   (let* ((known (or (gethash kind *cache-kinds*) (error "~s is no kind of entry of the cache" kind)))
-         (directory (new-private-directory (private-cache-directory (cache-kind-directory known)) :hold nil))
+         (directory (new-private-directory (private-cache-directory (cache-kind-directory known)) :hold nil :noted nil))
          (now (get-universal-time)))
     (forget-cache-key kind key)
     (put-cache-entry (make-cache-entry-record (cache-place directory) kind key name now now nil ""))
@@ -486,39 +528,41 @@ a buffer visits is not deleted."
           ((not directory-p) (values nil "it is a directory"))
           ((cache-directory-in-use-p native) (values nil "it is in use"))
           (t
-           (let ((fd (ignoring-errors-reported ("clearing ~a" native)
-                       (tuatara.io:open-lock-file (tuatara.io:path-join native "in-use.lock")))))
-             (if (null fd)
-                 (values nil "it is in use")
-                 (unwind-protect
-                      ;; moved aside first, so that no session finds it half deleted
-                      (let ((gone (concatenate 'string (tuatara.io:parent-path bare) ".gone-"
-                                               (tuatara.io:random-name))))
-                        (tuatara.io:rename-path bare gone)
-                        (state-list-drop *cache-entries* (list place))
-                        (tuatara.io:delete-tree gone)
-                        t)
-                   (tuatara.runtime:close-fd-quietly fd "~a" native))))))))
+           (let* ((lock (tuatara.io:path-join native "in-use.lock"))
+                  (fd (ignoring-errors-reported ("clearing ~a" native) (tuatara.io:open-lock-file lock))))
+             (unwind-protect
+                  (cond ((and fd (lock-still-named-p fd lock))
+                         ;; moved aside first, so that no session finds it half deleted
+                         (let ((gone (concatenate 'string (tuatara.io:parent-path bare) ".gone-"
+                                                  (tuatara.io:random-name))))
+                           (tuatara.io:rename-path bare gone)
+                           (state-list-drop *cache-entries* (list place))
+                           (tuatara.io:delete-tree gone)
+                           t))
+                        ;; held, or cleared by another session before the lock was had and made again since
+                        ((tuatara.io:path-kind bare :follow nil) (values nil "it is in use"))
+                        (t))
+               (when fd (tuatara.runtime:close-fd-quietly fd "~a" native))))))))
 
 (defun forget-old-copies (directory &key (now (get-universal-time)))
   "Delete what DIRECTORY holds that was last used more than *CACHE-KEEP*
 before NOW: each directory and file in it not pinned (\\[cache-manager]), of the
 directories one not in use (CACHE-DIRECTORY-IN-USE-P), its last use the later
-of its time and the one kept for it as an entry of the cache. In the cache
-directory, as CLEAR-CACHE-PATH clears; a directory elsewhere is deleted when
-not in use."
+of its time and the one kept for it as an entry of the cache. Cleared as
+CLEAR-CACHE-PATH clears. Nothing goes from a DIRECTORY not in the cache
+directory, which may be of the one before *CACHE-DIRECTORY* was changed, nor, in
+one of your choosing, from a directory Tuatara is not known to have made
+\(CACHE-TOP-KNOWN-MADE-P)."
   (let ((in-cache (cache-place directory)))
-    (dolist (entry (ignoring-errors-reported ("listing ~a" directory) (tuatara.io:directory-entries directory)))
+    (dolist (entry (and in-cache (cache-top-known-made-p in-cache)
+                        (ignoring-errors-reported ("listing ~a" directory) (tuatara.io:directory-entries directory))))
       (let* ((path (tuatara.io:path-join directory (first entry)))
              (stamp (tuatara.io:path-stamp path :follow nil :failure nil))
              (directory-p (and stamp (eq (tuatara.io:stamp-kind stamp) :directory)))
              (whole (if directory-p (tuatara.io:slash-ended path) path))
-             (clears (and stamp (cache-clears-at (and directory-p in-cache (cache-entry-at whole)) stamp))))
+             (clears (and stamp (cache-clears-at (and directory-p (cache-entry-at whole)) stamp))))
         (when (and clears (< clears now))
-          (if in-cache
-              (ignoring-errors-reported ("clearing ~a" whole) (clear-cache-path whole))
-              (unless (and directory-p (cache-directory-in-use-p whole))
-                (ignoring-errors-reported ("deleting ~a" path) (tuatara.io:delete-tree path)))))))))
+          (ignoring-errors-reported ("clearing ~a" whole) (clear-cache-path whole)))))))
 
 (defvar *old-copies-swept* (make-hash-table :test 'equal :synchronized t)
   "The directories of private directories this session made some in
@@ -526,13 +570,19 @@ not in use."
 \(CLEAR-OLD-CACHE), by name; the value, when its first sweep ended, in
 universal time, or :SWEEPING while that sweep goes on.")
 
+(defvar *old-copies-roots* (make-hash-table :test 'equal :synchronized t)
+  "The cache directory each of *OLD-COPIES-SWEPT* was in when it was put there,
+by name; NIL for one outside it, from which nothing goes. One of another cache directory than now is left
+alone: whose it is was asked of that one.")
+
 (defun sweep-old-copies (directory)
   "Delete what DIRECTORY holds that was last used more than *CACHE-KEEP* ago
 \(FORGET-OLD-COPIES) on a thread of its own, the first time it is asked in a
 session, so that making a directory in it never waits on the sweep; from then
 on whenever the cache is looked through (CLEAR-OLD-CACHE)."
   (unless (gethash directory *old-copies-swept*)
-    (setf (gethash directory *old-copies-swept*) :sweeping)
+    (setf (gethash directory *old-copies-roots*) (and (cache-place directory) (cache-root))
+          (gethash directory *old-copies-swept*) :sweeping)
     (tuatara.runtime:make-guarded-thread
      (tuatara.runtime:carry-settings '(*cache-keep* *cache-directory*)
                                      (lambda ()
@@ -546,13 +596,15 @@ in the directories of private directories this session made some in
 \(FORGET-OLD-COPIES), and every entry kept between sessions that is neither
 pinned nor in use; an entry whose directory is gone is forgotten. The cache
 directory is looked for first, so that a drive lost or found meanwhile is
-noticed (CACHE-ROOT). While the directory *CACHE-DIRECTORY* names is away
+noticed (CACHE-ROOT); the directories of another one, before *CACHE-DIRECTORY*
+was changed, are left alone (*OLD-COPIES-ROOTS*). While the directory *CACHE-DIRECTORY* names is away
 and the cache kept in memory meanwhile, the entries kept between sessions
 are left as they are: their directories are on the drive."
   (ignoring-errors-reported ("looking for the cache directory") (tuatara.io:cache-directory))
   ;; a directory whose first sweep goes on is left to it
   (loop for (directory . swept) in (locked-table-entries *old-copies-swept*)
-        unless (eq swept :sweeping)
+        for root = (gethash directory *old-copies-roots*)
+        unless (or (eq swept :sweeping) (and root (not (equal root (cache-root)))))
           do (forget-old-copies directory :now now))
   (dolist (entry (and (not (tuatara.io:directory-in-memory-p 'tuatara-user:*cache-directory*))
                       (state-list-entries *cache-entries*)))
@@ -606,9 +658,10 @@ session began. Returns the seconds until it is next wanted."
 no kind of entry names (DEFINE-CACHE-KIND), by name ending in /; another is
 called by its name.")
 
-(defparameter *cache-left-out* '("packages/")
+(defparameter *cache-left-out* '("packages/" "running/")
   "The directories of the cache directory the list of the cache leaves out:
-the packages compiled, which loading them keeps.")
+the packages compiled, which loading them keeps, and what the sessions running
+note of themselves (NOTE-PRIVATE-DIRECTORY).")
 
 (defun cache-kind-of-directory (top)
   "The kind of entry of the cache whose entries are made in TOP, or NIL."

@@ -101,13 +101,18 @@ level) by its id, and under :LAST those of the last list.")
 the namespace's name: the names the reader looks for are written so
 \(XML-STANDARD-NAMES).")
 
-(defun odf-read-styles ()
-  "The styles of the OpenDocument file being read (*ODF-STYLES*), from
-content.xml and styles.xml: the look of their text, the name each is shown
-by, whether a sheet's or slide's style hides it, and a list style's
-numbered levels."
+(defun odf-style-key (family name)
+  "What the style NAME of FAMILY (paragraph, text, table, list for a list
+style) is kept under in a table of styles: two families may have one name."
+  (concatenate 'string family " " name))
+
+(defun odf-read-styles (&optional (parts '("styles.xml" "content.xml")))
+  "The styles of the OpenDocument file being read (*ODF-STYLES*), from PARTS,
+each over those before it, by family and name (ODF-STYLE-KEY): the look of
+their text, the name each is shown by, whether a sheet's or slide's style hides
+it, and a list style's numbered levels."
   (let ((styles (make-hash-table :test 'equal)))
-    (dolist (part '("styles.xml" "content.xml"))
+    (dolist (part parts)
       (let ((tree (office-reading-part part)))
         (dolist (style (and tree (append (xml-find-all tree "style:style") (xml-find-all tree "text:list-style"))))
           (let ((text (xml-child style "style:text-properties"))
@@ -138,7 +143,9 @@ numbered levels."
                 (when (and (xml-attribute text "style:text-position")
                            (not (member :superscript look)) (not (member :subscript look)))
                   (setf unset (list* :superscript :subscript unset)))))
-            (setf (gethash (xml-attribute style "style:name") styles)
+            (setf (gethash (odf-style-key (or (xml-attribute style "style:family") "list")
+                                          (xml-attribute style "style:name"))
+                           styles)
                   (list :look look :unset unset
                         :name (or (xml-attribute style "style:display-name") (xml-attribute style "style:name"))
                         :parent (xml-attribute style "style:parent-style-name")
@@ -153,26 +160,28 @@ numbered levels."
                                                   (or (xml-number level "text:start-value") 1)))))))))
     styles))
 
-(defun odf-style (name key &optional (depth 0))
-  "What the style NAME of the file being read says of KEY (ODF-READ-STYLES),
-from the style it is based on when it says nothing itself."
-  (let ((style (and name (< depth 8) (gethash name *odf-styles*))))
-    (and style (or (getf style key) (odf-style (getf style :parent) key (1+ depth))))))
+(defun odf-style (family name key &optional (depth 0))
+  "What the style NAME of FAMILY in the file being read says of KEY
+\(ODF-READ-STYLES), from the style it is based on when it says nothing itself."
+  (let ((style (and name (< depth 8) (gethash (odf-style-key family name) *odf-styles*))))
+    (and style (or (getf style key) (odf-style family (getf style :parent) key (1+ depth))))))
 
-(defun odf-style-look (name &optional (depth 0))
-  "The look of text in the style NAME, a list of :BOLD :ITALIC and the like: that
-of the style it is based on, but for what the style itself turns off, and what
-it turns on."
-  (let ((style (and name (< depth 8) (gethash name *odf-styles*))))
+(defun odf-style-look (family name &optional (depth 0))
+  "The look of text in the style NAME of FAMILY (paragraph or text), a list of
+:BOLD :ITALIC and the like: that of the style it is based on, but for what the
+style itself turns off, and what it turns on."
+  (let ((style (and name (< depth 8) (gethash (odf-style-key family name) *odf-styles*))))
     (and style (union (getf style :look)
-                      (set-difference (odf-style-look (getf style :parent) (1+ depth)) (getf style :unset))))))
+                      (set-difference (odf-style-look family (getf style :parent) (1+ depth))
+                                      (getf style :unset))))))
 
 (defun odf-style-named-p (name shown)
-  "True when the style NAME, or one it is based on, is shown by the name SHOWN (Title)."
-  (loop for style = name then (getf (gethash style *odf-styles*) :parent)
-        repeat 8
-        while style
-        thereis (string-equal (or (getf (gethash style *odf-styles*) :name) style) shown)))
+  "True when the paragraph style NAME, or one it is based on, is shown by the name SHOWN (Title)."
+  (loop repeat 8
+        while name
+        thereis (let ((style (gethash (odf-style-key "paragraph" name) *odf-styles*)))
+                  (prog1 (string-equal (or (getf style :name) name) shown)
+                    (setf name (getf style :parent))))))
 
 ;;; Text within a paragraph
 
@@ -211,7 +220,8 @@ text (ODF-READ-INLINE), the blanks around it left out; [hidden: ...] when its
 style hides it. A tracked insertion going on past its end has a space there."
   (let ((words (string-trim '(#\Space #\Tab) (with-output-to-string (s) (odf-read-inline paragraph s)))))
     (when *odf-open-changes* (odf-note-inserted " "))
-    (office-marked-text words (and (member :hidden (odf-style-look (xml-attribute paragraph "text:style-name")))
+    (office-marked-text words (and (member :hidden (odf-style-look "paragraph"
+                                                                   (xml-attribute paragraph "text:style-name")))
                                    '(:hidden)))))
 
 (defun odf-line-words (holder)
@@ -247,7 +257,8 @@ DESCRIPTION], its name where it has no description."
                        (list (let ((desc (xml-child frame "svg:desc"))) (and desc (xml-all-text desc)))
                              (let ((title (xml-child frame "svg:title"))) (and title (xml-all-text title)))
                              (xml-attribute frame "draw:name")))))
-    (cond (image (office-picture-words (xml-attribute image "xlink:href") alt))
+    (cond (image (let ((part (xml-attribute image "xlink:href")))
+                   (or (office-saved-picture part) (office-picture-words part alt))))
           (object (let ((href (xml-attribute object "xlink:href")))
                     (format nil "[an embedded object~@[: ~a~]]" (and href (plusp (length href)) (office-line href)))))
           (t (format nil "[a drawing~@[: ~a~]]" (and alt (office-line alt)))))))
@@ -263,7 +274,7 @@ what each shape in it does, in order. The words take room in the note
                                       (mapcan (lambda (child) (xml-outermost child *odf-shapes*))
                                               (xml-children frame))))
       (let* ((words (odf-line-words frame))
-             (box (and (plusp (length words)) (format nil "[text box: ~a]" words)))
+             (box (and (plusp (length words)) (format nil (if *office-read-writing* "~a" "[text box: ~a]") words)))
              (drawn (and (or (null box) (xml-child frame "draw:image") (xml-child frame "draw:object")
                              (xml-child frame "draw:object-ole"))
                          (odf-drawn-words frame))))
@@ -338,7 +349,7 @@ are marked as one."
                (when *odf-open-changes* (odf-note-inserted words))))
             ((string= (xml-name child) "text:span")
              (marked-run runs (with-output-to-string (s) (odf-read-inline child s))
-                         (odf-style-look (xml-attribute child "text:style-name"))))
+                         (odf-style-look "text" (xml-attribute child "text:style-name"))))
             (t (marked-runs-end runs)
                (odf-read-inline-element child (xml-name child) out))))
     (marked-runs-end runs)))
@@ -421,7 +432,7 @@ from the number the style or an item says. COUNTS, a vector, holds the number
 last given at each level; with CONTINUED the numbers go on from it. A list's
 header is no item of it, and has no number."
   (let* ((style (or (xml-attribute list "text:style-name") style))
-         (first-number (cdr (assoc (1+ level) (odf-style style :list))))
+         (first-number (cdr (assoc (1+ level) (odf-style "list" style :list))))
          (continued (or continued (equal (xml-attribute list "text:continue-numbering") "true"))))
     (unless continued (setf (aref counts level) (1- (or first-number 1))))
     (dolist (item (xml-children list))
@@ -517,7 +528,8 @@ text, a section, a cell, a header) to OUT as Org text."
                   (text (odf-paragraph-words child)))
              (office-spend (length text))
              (cond ((zerop (length text)))
-                   ((odf-style-named-p style "Title") (format out "#+title: ~a~%~%" (org-safe-line text :escaped t)))
+                   ((and (odf-style-named-p style "Title") (not *office-read-writing*))
+                    (format out "#+title: ~a~%~%" (org-safe-line text :escaped t)))
                    (t (format out "~a~%~%" (org-guarded-lines text))))))
           ((string= name "text:list")
            (let ((style (xml-attribute child "text:style-name")) (id (xml-attribute child "xml:id")))
@@ -749,7 +761,8 @@ own."
                              when (and (consp frame) (equal (xml-attribute frame "presentation:class") "title"))
                              collect (string-trim " " (odf-plain-text frame)))))
         (notes (xml-child page "presentation:notes")))
-    (slide-write-as-note out (format nil "Slide ~d" number) (odf-style (xml-attribute page "draw:style-name") :hidden)
+    (slide-write-as-note out (format nil "Slide ~d" number)
+                         (odf-style "drawing-page" (xml-attribute page "draw:style-name") :hidden)
                          title
                          (lambda (s) (odf-slide-write-shapes page s))
                          (and notes (lambda (s) (odf-slide-write-shapes page s :notes notes)))
@@ -937,7 +950,8 @@ made."
 (defun odf-read-spreadsheet-note (path body)
   "The note of the OpenDocument spreadsheet whose BODY (office:spreadsheet) is being read from PATH."
   (let* ((sheets (xml-local-children body "table"))
-         (hidden (count-if (lambda (sheet) (odf-style (xml-attribute sheet "table:style-name") :hidden)) sheets))
+         (hidden (count-if (lambda (sheet) (odf-style "table" (xml-attribute sheet "table:style-name") :hidden))
+                           sheets))
          (left *sheet-most-cells*)
          (about (odf-read-about path "spreadsheet"
                                 (with-output-to-string (s)
@@ -955,7 +969,8 @@ no formula is worked out here~%"))))
                            (format s "* ~a~%"
                                    (org-heading-words (format nil "Sheet ~d: ~a~:[~; (hidden)~]" n
                                                               (org-safe-line name)
-                                                              (odf-style (xml-attribute sheet "table:style-name")
+                                                              (odf-style "table"
+                                                                         (xml-attribute sheet "table:style-name")
                                                                          :hidden))))
                         (if (<= left 0)
                             (format s
@@ -967,7 +982,8 @@ no formula is worked out here~%"))))
 (defun odf-read-presentation-note (path body)
   "The note of the OpenDocument presentation (or drawing) whose BODY is being read from PATH."
   (let* ((pages (xml-local-children body "page"))
-         (hidden (count-if (lambda (page) (odf-style (xml-attribute page "draw:style-name") :hidden)) pages)))
+         (hidden (count-if (lambda (page) (odf-style "drawing-page" (xml-attribute page "draw:style-name") :hidden))
+                           pages)))
     (concatenate 'string
                  (odf-read-about path "presentation"
                                  (format nil "- Slides :: ~d~@[, ~d hidden~]~%~a" (length pages)

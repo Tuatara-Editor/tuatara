@@ -1419,6 +1419,28 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
         (uiop:run-program (list* "bash" "-c" (concatenate 'string as-dash (third shell)) (nthcdr 3 shell))
                           :output :string :ignore-error-status t))))
 
+(define-test (sandbox processes-as-many-as-asked-for)
+  ;; a program may be given more processes than *SANDBOX-PROCESS-LIMIT*, or fewer, and is held to them
+  (is string= (format nil "300~%") (sandbox-shell "ulimit -u" :processes 300))
+  (is string= (format nil "~d~%" tuatara.io::*sandbox-process-limit*) (sandbox-shell "ulimit -u"))
+  ;; a shell refused a process says so, and may wait and try again: how its script ends tells nothing
+  (flet ((refused-one-of-a-hundred-p (processes)
+           (let ((said (nth-value 2 (sandbox-shell "i=0; while [ $i -lt 100 ]; do sleep 2 & i=$((i+1)); done; wait"
+                                                   :processes processes))))
+             (and said (search "fork" said) t))))
+    (false (refused-one-of-a-hundred-p 300))
+    (true (refused-one-of-a-hundred-p 64)))
+  ;; held by Landlock, its scope counts them
+  (when (and (tuatara.io::landlock-program) (tuatara.io::held-scope))
+    (let ((scoped '()))
+      (sb-int:encapsulate 'tuatara.io::scope-arguments 'tasks-seen
+                          (lambda (function total unit &rest keys)
+                            (push (getf keys :tasks) scoped)
+                            (apply function total unit keys)))
+      (unwind-protect (sandbox-shell "true" :landlock t :processes 300)
+        (sb-int:unencapsulate 'tuatara.io::scope-arguments 'tasks-seen))
+      (is equal '(300) scoped))))
+
 (define-test (sandbox starting-thread-never-waited-for-forever)
   ;; a start that ends with a condition no error, or takes too long, is
   ;; given up with that said, and the next start goes on as before

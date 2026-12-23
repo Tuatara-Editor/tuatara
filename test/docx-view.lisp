@@ -496,20 +496,20 @@ macros besides."
     (is string= "\\title{x}" (filled "\\title{{{{when}}}}" "x")))
   (is equal '("when") (tuatara.defaults::template-places "{{{when:date=d MMMM yyyy}}}"))
   (is equal '("when" :text nil "d MMMM yyyy")
-      (multiple-value-list (tuatara.defaults::docx-place "{{{when:date=d MMMM yyyy}}}"))))
+      (multiple-value-list (tuatara.defaults::office-place "{{{when:date=d MMMM yyyy}}}"))))
 
 (define-test (docx-view date-formats)
-  (is string= "5 October 2026" (tuatara.defaults::docx-format-date "d MMMM yyyy" 2026 10 5))
-  (is string= "05/10/26" (tuatara.defaults::docx-format-date "dd/MM/yy" 2026 10 5))
-  (is string= "Monday, 5 Oct 2026" (tuatara.defaults::docx-format-date "dddd, d MMM yyyy" 2026 10 5))
-  (is string= "2026-10-05 at noon" (tuatara.defaults::docx-format-date "yyyy-MM-dd 'at noon'" 2026 10 5))
-  (is equal '(2026 10 5) (multiple-value-list (tuatara.defaults::docx-date-parts "<2026-10-05 Mon>")))
-  (false (tuatara.defaults::docx-date-parts "next week")))
+  (is string= "5 October 2026" (tuatara.defaults::template-format-date "d MMMM yyyy" 2026 10 5))
+  (is string= "05/10/26" (tuatara.defaults::template-format-date "dd/MM/yy" 2026 10 5))
+  (is string= "Monday, 5 Oct 2026" (tuatara.defaults::template-format-date "dddd, d MMM yyyy" 2026 10 5))
+  (is string= "2026-10-05 at noon" (tuatara.defaults::template-format-date "yyyy-MM-dd 'at noon'" 2026 10 5))
+  (is equal '(2026 10 5) (multiple-value-list (tuatara.defaults::template-date-parts "<2026-10-05 Mon>")))
+  (false (tuatara.defaults::template-date-parts "next week")))
 
 (define-test (docx-view dates-before-1900-and-invalid)
   ;; dates: before 1900, a day that is not, Word's formats
-  (is string= "Monday, 1 January 1894" (tuatara.defaults::docx-format-date "dddd, d MMMM yyyy" 1894 1 1))
-  (false (tuatara.defaults::docx-date-parts "2026-02-31")))
+  (is string= "Monday, 1 January 1894" (tuatara.defaults::template-format-date "dddd, d MMMM yyyy" 1894 1 1))
+  (false (tuatara.defaults::template-date-parts "2026-02-31")))
 
 (define-test (docx-view numbered-entities)
   ;; entities numbered as well as named, in a template's text
@@ -595,7 +595,7 @@ macros besides."
                     (read-body "<w:p><w:r><w:t>Kea</w:t></w:r><w:r><w:footnoteReference w:id=\"n1\"/></w:r></w:p>"
                                (cons "word/footnotes.xml" (format nil "<w:footnotes ~a><w:footnote w:id=\"n1\"><w:p><w:r><w:t>Seen on the log.</w:t></w:r></w:p></w:footnote></w:footnotes>" w)))))))
   ;; a year below 1000 written with its four digits
-  (is string= "5 May 0026" (tuatara.defaults::docx-format-date "d MMMM yyyy" 26 5 5)))
+  (is string= "5 May 0026" (tuatara.defaults::template-format-date "d MMMM yyyy" 26 5 5)))
 
 (define-test (latex-export references-within-themselves)
   ;; a footnote that refers to itself, two that refer to each other, macros that call each other: written, not without end
@@ -967,6 +967,19 @@ macros besides."
     (is = 6 (length ink))
     (true (every (lambda (c) (digit-char-p c 16)) ink))
     (true (search (format nil "w:color=\"~a\"" ink) (tuatara.defaults::docx-table-borders '(:top))))))
+
+(define-test (docx-view table-cells-hold-their-words)
+  ;; every cell of a table is a paragraph of its own words, with a rule under it or none
+  (dolist (lines '("" ":EXPORT:~%lines: none~%:END:~%" ":EXPORT:~%lines: all~%:END:~%"))
+    (let ((text (docx-text (tuatara.defaults::org-docx-document
+                            (format nil "~?| Bird | Count |~%|------+-------|~%| Kea | 12 |~%| Kiwi | 3 |~%" lines '()))))
+          (cells '()))
+      (cl-ppcre:do-register-groups (cell) ("(?s)<w:tc><w:tcPr>.*?</w:tcPr>(.*?)</w:tc>" text)
+        (push (string-right-trim '(#\Newline) cell) cells))
+      (is equal '("Bird" "Count" "Kea" "12" "Kiwi" "3")
+          (mapcar (lambda (cell) (cl-ppcre:regex-replace-all "<[^>]*>" cell "")) (reverse cells))
+          "~s" lines)
+      (true (every (lambda (cell) (uiop:string-prefix-p "<w:p>" cell)) cells) "~s" lines))))
 
 (define-test (docx-view zip-written-in-pieces)
   ;; an entry given in pieces is deflated a piece at a time, its sizes after it, and reads back whole; a stored

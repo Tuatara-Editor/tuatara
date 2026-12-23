@@ -46,7 +46,7 @@ STYLES the inside of its styles.xml."
                             "<table:table-cell><text:p><text:change text:change-id='d'/><text:change-start text:change-id='i'/>twelve<text:change-end text:change-id='i'/></text:p></table:table-cell>"
                             "<table:table-cell><text:p text:style-name='H'>secret | words</text:p></table:table-cell>"
                             "</table:table-row></table:table>")
-               :automatic "<style:style style:name='H'><style:text-properties text:display='none'/></style:style>")))
+               :automatic "<style:style style:name='H' style:family='paragraph'><style:text-properties text:display='none'/></style:style>")))
     (note-holds note "| Kea seen[fn:1] | 12[fn:c1] | +eleven+twelve | [hidden: secret \\vert{} words] |"
                 "[fn:1] At dawn." "[fn:c1] Comment by Cy: Check this" "- Inserted by Bo :: twelve"
                 "- Deleted by Ana :: eleven")))

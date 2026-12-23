@@ -2,7 +2,7 @@
 ;; a list kept between sessions, with :trust t :fields N after them for a list of trust; (:file DIRECTORY PATH
 ;; CLASS VERSION), the other files of its directories. CLASS :kept, :remembered or :rebuilt; VERSION that of
 ;; the format, NIL where the file says none.
-(:version "0.90.73")
+(:version "0.90.74")
 (:state "bookmarks" :kept 1)
 (:state "cache" :remembered 1)
 (:state "chosen-paths" :remembered 1)
@@ -26,6 +26,7 @@
 (:file "config" "capture-templates/" :kept nil)
 (:file "config" "latex-templates/" :kept nil)
 (:file "config" "docx-templates/" :kept nil)
+(:file "config" "odt-templates/" :kept nil)
 (:file "config" "note-templates/" :kept nil)
 (:file "config" "logos/" :kept nil)
 (:file "data" "grammars/" :kept nil)

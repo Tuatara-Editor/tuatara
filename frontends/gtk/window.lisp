@@ -473,7 +473,7 @@ the painting of the frame that shows it."
   nil)
 
 (defun measure-drawing (f out)
-  "Measure how F's window draws, for \\[check-health]. Once it has shown its
+  "Measure how F's window draws, for \\[self-check]. Once it has shown its
 text, hold the down arrow, 60 keys a second for three seconds, each frame
 painted taken from the window's frame clock. Then write to the file OUT the
 renderer's name and DRAWING-FIGURES, and end Tuatara with exit code 0, or 1

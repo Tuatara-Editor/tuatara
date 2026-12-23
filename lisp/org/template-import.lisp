@@ -34,6 +34,8 @@ what to say of it."
   (fields '()
           :documentation "The fields TEMPLATE-IMPORT found, each (KEY KIND EXAMPLE LABEL FORMAT CHOICES), in the order
 met.")
+  (last-field '() :documentation "The last cons of the fields of TEMPLATE-IMPORT, where the next is added.")
+  (known (make-hash-table :test 'equal) :documentation "The keys of the fields of TEMPLATE-IMPORT, each to its field.")
   (keys (make-hash-table :test 'equal)
         :documentation "The key TEMPLATE-IMPORT gave each label, by the list of the label's words, and for
 each key given the last number put after it.")
@@ -132,9 +134,13 @@ next _3."
   "Note the field KEY of KIND (:TEXT, :DATE, :LIST, :CHECKBOX) with what the
 document had in it, EXAMPLE; LABEL, how the document named it; FORMAT, a
 date's; CHOICES, a list's. A key met before keeps its first description."
-  (unless (find key (template-import-fields *template-import*) :key #'first :test #'string=)
-    (setf (template-import-fields *template-import*)
-          (append (template-import-fields *template-import*) (list (list key kind example label format choices))))))
+  (let ((import *template-import*) (added (list (list key kind example label format choices))))
+    (unless (gethash key (template-import-known import))
+      (setf (gethash key (template-import-known import)) (first added))
+      (if (template-import-last-field import)
+          (setf (cdr (template-import-last-field import)) added)
+          (setf (template-import-fields import) added))
+      (setf (template-import-last-field import) added))))
 
 (defun template-import-note (words)
   "Note WORDS, a sentence, to say of the import when it is done; said once."
@@ -146,6 +152,37 @@ makes, is free: an import writes over nothing that exists."
   (dolist (place places)
     (when (tuatara.io:path-stamp place)
       (refuse "~a exists already: nothing made" (abbreviated-path place)))))
+
+(defun template-import-refuse-case-twins (path)
+  "Refuse the document at PATH, being imported, when two of its parts have
+names that differ only in case: an office program may take them for one part,
+and which of them it reads is not known."
+  (let ((seen (make-hash-table :test 'equal)))
+    (dolist (entry (office-reading-entries *office-reading*))
+      (let* ((name (getf entry :name))
+             (other (gethash (string-downcase name) seen)))
+        (when other
+          (refuse "~a holds two parts named ~s and ~s, one part to Word or LibreOffice: nothing made"
+                  (tuatara.io:native-file-name path) other name))
+        (setf (gethash (string-downcase name) seen) name)))))
+
+(defun template-import-check-parts (path)
+  "Take the entries of directories out of the parts of the document at PATH
+being imported, and refuse it when a part is named to land outside the document
+\(../../init.lisp), or two have one name but for case
+\(TEMPLATE-IMPORT-REFUSE-CASE-TWINS)."
+  ;; a directory's own entry, which zip -r makes, holds nothing to write
+  (setf (office-reading-entries *office-reading*)
+        (remove-if (lambda (e)
+                     (let ((name (getf e :name)))
+                       (and (uiop:string-suffix-p name "/") (safe-part-name-p (string-right-trim "/" name)))))
+                   (office-reading-entries *office-reading*)))
+  (let ((unsafe (find-if-not #'safe-part-name-p (office-reading-entries *office-reading*)
+                             :key (lambda (e) (getf e :name)))))
+    (when unsafe
+      (refuse "~a holds a part named ~s, outside the document: nothing made"
+              (tuatara.io:native-file-name path) (getf unsafe :name))))
+  (template-import-refuse-case-twins path))
 
 (defun template-import-media (note name)
   "The directory the pictures of the note template NOTE of the template NAME are
@@ -220,6 +257,72 @@ does: TEMPLATE-IMPORT-RESERVED-KEY-P) and a condition's marks."
           (template-field name
                           (if (or (getf place :date) (template-date-label-p (substitute #\Space #\_ name))) :date :text)
                           :format (getf place :date) :label (template-field-words name nil)))))))
+
+(defun template-paragraph-places (text &key front style beside)
+  "The fields the words TEXT of a paragraph of a document imported show, each
+noted (TEMPLATE-FIELD), as a list of (START END KEY): the words from START
+below END stand for the place KEY; and as a second value how they were found,
+:WHOLE for all its words, :PLACEHOLDERS, or :LABEL for the value after a label.
+With FRONT, a paragraph before the document's text: all of one whose STYLE is
+Title or Subtitle, and the value of one written Label: value. A place written
+in it already is noted as TEMPLATE-PLACES-IN does, and nothing replaced; with
+BESIDE, placeholder text beside it is still a field."
+  (flet ((whole (key label)
+           (template-field key :text :example (string-trim " " text) :label label)
+           (values (list (list 0 (length text) key)) :whole)))
+    (cond ((zerop (length (string-trim " " text))) nil)
+          ((and (search "{{{" text)
+                (progn (template-places-in text)
+                       (not (and beside (cl-ppcre:scan *template-placeholder-scanner* text)))))
+           nil)
+          ((and front (equal style "Title") (not (search "{{{" text))) (whole "title" "Title"))
+          ((and front (equal style "Subtitle") (not (search "{{{" text))) (whole "subtitle" "Subtitle"))
+          ((cl-ppcre:scan *template-placeholder-scanner* text)
+           (let ((found '()))
+             (cl-ppcre:do-scans (start end starts ends *template-placeholder-scanner* text)
+               (let* ((group (position-if #'identity starts))
+                      (key (template-field-key (subseq text (aref starts group) (aref ends group)))))
+                 (template-field key :text :label (subseq text start end))
+                 (push (list start end key) found)))
+             (values (nreverse found) :placeholders)))
+          ((and front (cl-ppcre:scan "^\\s*[A-Za-z][A-Za-z /'-]{0,30}:\\s+\\S.{0,80}$" text))
+           (let* ((colon (position #\: text))
+                  (label (string-trim " " (subseq text 0 colon)))
+                  (key (template-field-key label)))
+             (template-field key :text :example (string-trim " " (subseq text (1+ colon))) :label label)
+             (values (list (list (1+ colon) (length text) key)) :label))))))
+
+(defun template-label-p (words)
+  "True when WORDS, what a table's cell holds, may name the field in the cell
+after it: a few words that begin with a letter."
+  (let ((label (string-trim " :" words)))
+    (and (<= 1 (length label) 40) (alpha-char-p (char label 0)))))
+
+(defun template-row-places (rows)
+  "The cells of a document's table that are fields, each noted (TEMPLATE-FIELD),
+as a list of (ROW CELL KEY), counted from 0: ROWS is each row's cells' words.
+In a table of labels and values, at least half of its rows a label and
+something after it, the cell after each row's label, and along the row the one
+after each further label ending in a colon; none that holds a place already."
+  (when (and (rest rows)
+             (>= (* 2 (count-if (lambda (row) (and (rest row) (template-label-p (first row)))) rows)) (length rows)))
+    (loop for row in rows
+          for r from 0
+          nconc (loop for (written value . more) on row by #'cddr
+                      for c from 1 by 2
+                      for first = t then nil
+                      while value
+                      when (and (template-label-p written) (not (search "{{{" value))
+                                (or first (uiop:string-suffix-p (string-trim " " written) ":")))
+                        collect (let* ((label (string-trim " :" written)) (value (string-trim " " value))
+                                       (key (template-field-key label)))
+                                  (template-field key (if (template-date-label-p label) :date :text)
+                                                  :example (and (plusp (length value))
+                                                                (not (cl-ppcre:scan *template-placeholder-whole-scanner*
+                                                                                    value))
+                                                                value)
+                                                  :label label)
+                                  (list r c key))))))
 
 (defun template-field-words (key label)
   "How a note template's comment names the field KEY the document called

@@ -73,7 +73,7 @@ given a value): what its actions are given." :inherit :key-hint-key)
 (define-face :key-hint-unavailable "A key in the key hints or a menu whose
 command cannot run here, such as one that would change a git repository looked
 at only: dimmed, and pressing it says why." :dim t)
-(define-face :header-line "Header lines of lists and tables, such as the column titles of *Health*."
+(define-face :header-line "Header lines of lists and tables, such as the column titles of *Self-check*."
   :bold t
   :underline t)
 
@@ -97,7 +97,7 @@ names of read-only buffers in the buffer list (\\[buffer-manager])." :fg :blue)
 (define-face :list-dim "What is of less interest in a list, set back: help
 buffers and the headings of clients that ended in the buffer list (\\[buffer-manager]),
 packages not loaded, bookmarks whose file is gone, files ignored in rimu and in
-a git status, a value missing in the health report (\\[check-health]), a line
+a git status, a value missing in the self-check report (\\[self-check]), a line
 saying more are not shown, a directory's size in rimu kept from before and not
 counted again yet (\\<rimu-mode>\\[rimu-toggle-sizes])." :fg :bright-black)
 (define-face :list-directory "The names of directories in a list: in rimu (\\[rimu])
@@ -118,9 +118,9 @@ in \\[font-list]." :fg :magenta :bold t)
 (define-face :list-label "The name of a field before its value, in a report or a message's details (Subject:, Verdict)."
   :fg :yellow)
 (define-face :list-good "A state that is as it should be, in a list: a check
-that passed in the health report (\\[check-health])." :fg :green :bold t)
+that passed in the self-check report (\\[self-check])." :fg :green :bold t)
 (define-face :list-bad "A state that is not as it should be, in a list: a check
-that failed in the health report (\\[check-health])." :fg :red :bold t)
+that failed in the self-check report (\\[self-check])." :fg :red :bold t)
 (define-face :font-list-line "The line for the init file that chooses a font, in the list of fonts (\\[font-list])."
   :fg :green)
 

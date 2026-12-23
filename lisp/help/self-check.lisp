@@ -1,4 +1,4 @@
-;;;; lisp/help/health.lisp --- M-x check-health: what each language and mode has here.
+;;;; lisp/help/self-check.lisp --- M-x self-check: what each language and mode has here.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; What the editor finds here, for each part it needs: the init file, where
@@ -14,84 +14,84 @@
 
 (in-package #:tuatara.defaults)
 
-(defparameter *health-rules*
+(defparameter *self-check-rules*
   '((:colours "Colours" language-rules)
     (:indent "Indent" language-indents)
     (:select "Select" language-textobjects)
     (:inject "Inject" language-injections)
     (:locals "Locals" language-locals)
     (:definitions "Defuns" language-definitions))
-  "The sets of rules \\[check-health] checks for each language: a keyword, the
+  "The sets of rules \\[self-check] checks for each language: a keyword, the
 heading of its column, and the function giving the rules' text.")
 
-(define-record (health-check (:include tuatara.runtime:job) (:constructor make-health-check (languages))
-                            (:copier nil))
-  "The check of what this editor has here (\\[check-health]), a job: the
+(define-record (self-check (:include tuatara.runtime:job) (:constructor make-self-check (languages))
+                          (:copier nil))
+  "The check of what this editor has here (\\[self-check]), a job: the
 rules of its languages, its grammars, sandbox, decoders, exporters and the
 programs it looks for, found on the check's thread. Each slot says what it
 holds."
-  (languages '() :read-only t :documentation "The languages whose rules HEALTH-CHECK checks.")
+  (languages '() :read-only t :documentation "The languages whose rules SELF-CHECK checks.")
   (grammars '()
-            :documentation "The grammar of each language of HEALTH-CHECK, or NIL, found on the check's thread.")
+            :documentation "The grammar of each language of SELF-CHECK, or NIL, found on the check's thread.")
   (results '()
-           :documentation "For each language of HEALTH-CHECK a list of (KIND . STATUS), STATUS :GOOD, :NONE,
+           :documentation "For each language of SELF-CHECK a list of (KIND . STATUS), STATUS :GOOD, :NONE,
 :UNCHECKED or (:BAD . TEXT), once done.")
   (sandbox '()
-           :documentation "What HEALTH-CHECK found of the sandbox, (STATUS DETAIL) as TUATARA.IO:SANDBOX-STATUS gives
+           :documentation "What SELF-CHECK found of the sandbox, (STATUS DETAIL) as TUATARA.IO:SANDBOX-STATUS gives
 it.")
   (decoders '() :documentation "What decodes files here, as sentences.")
   (exporters '() :documentation "What makes files of others here (PDFs of Org and LaTeX), as sentences.")
   (tools '()
-         :documentation "For each language of HEALTH-CHECK, its formatter and servers as LANGUAGE-TOOLS-WORDS says
+         :documentation "For each language of SELF-CHECK, its formatter and servers as LANGUAGE-TOOLS-WORDS says
 them.")
   (drawing '()
            :documentation "For each way the window can be drawn, (RENDERER . FIGURES) as
 TUATARA.FRONTEND:FRONTEND-MEASURE-DRAWING gives them.")
   (renderer nil :documentation "The renderer the settings ask for (*GUI-RENDERER*).")
-  (evidence '() :documentation "What is said of the evidence directories (EVIDENCE-HEALTH-LINES).")
-  (needs '() :documentation "The programs Tuatara and each package loaded look for (HEALTH-NEEDS).")
+  (evidence '() :documentation "What is said of the evidence directories (EVIDENCE-SELF-CHECK-LINES).")
+  (needs '() :documentation "The programs Tuatara and each package loaded look for (SELF-CHECK-PROGRAMS).")
   (helper nil :documentation "The program that runs the grammars (TUATARA.SYNTAX:SYNTAX-HELPER-PROGRAM), or NIL.")
   (grammar-places ""
                   :documentation "The directories grammars are looked for in (TUATARA.SYNTAX:GRAMMAR-DIRECTORIES),
 in words."))
 
-(tuatara.runtime:define-job-words health-check
+(tuatara.runtime:define-job-words self-check
     :doing "Checking the languages' rules"
     :description "Checking what each language and mode has here"
     :verb "check them"
     :left-words "no report")
 
-(defmethod tuatara.runtime:job-at-exit ((job health-check))
+(defmethod tuatara.runtime:job-at-exit ((job self-check))
   "A check only shows something: stopped without asking."
   :quiet)
 
-(defmethod tuatara.runtime:job-take-in ((job health-check))
+(defmethod tuatara.runtime:job-take-in ((job self-check))
   "Show the report of the check, or say how it ended when it did not end done."
   (if (eq (tuatara.runtime:job-status job) :done)
-      (show-health-report job)
-      (message "check-health: ~a" (tuatara.runtime:job-ending-words job))))
+      (show-self-check-report job)
+      (message "self-check: ~a" (tuatara.runtime:job-ending-words job))))
 
-(defun health-check-running ()
-  "The check \\[check-health] has running, or NIL."
-  (find-if (lambda (job) (and (health-check-p job) (tuatara.runtime:job-running-p job))) tuatara.runtime:*jobs*))
+(defun self-check-running ()
+  "The check \\[self-check] has running, or NIL."
+  (find-if (lambda (job) (and (self-check-p job) (tuatara.runtime:job-running-p job))) tuatara.runtime:*jobs*))
 
-(defvar *health-decoder-functions* '()
+(defvar *self-check-decoder-functions* '()
   "Functions of no arguments, each saying in a line what reads a kind of file
-here, or NIL to say nothing: \\[check-health] shows their lines among the
+here, or NIL to say nothing: \\[self-check] shows their lines among the
 decoders, after its own. A package that reads files adds one. Called on the
 check's own thread.")
 
-(defvar *health-wait* 0.3
-  "The seconds \\[check-health] waits for its check before going on with it in
+(defvar *self-check-wait* 0.3
+  "The seconds \\[self-check] waits for its check before going on with it in
 the background, so that a quick one shows at once.")
 
 (defun check-language-rules (language grammar)
-  "Each of LANGUAGE's sets of rules (*HEALTH-RULES*) compiled for GRAMMAR, as
-a list of (KIND . STATUS) (see HEALTH-CHECK). The compiled rules are thrown
+  "Each of LANGUAGE's sets of rules (*SELF-CHECK-RULES*) compiled for GRAMMAR, as
+a list of (KIND . STATUS) (see SELF-CHECK). The compiled rules are thrown
 away: what the editor uses stays as it is. In a job, ended first when it is
 asked to stop."
   (tuatara.runtime:job-check-stop)
-  (loop for (kind nil text) in *health-rules*
+  (loop for (kind nil text) in *self-check-rules*
         for source = (funcall text language)
         collect (cons kind
                       (cond ((null source) :none)
@@ -100,12 +100,12 @@ asked to stop."
                                                           kind (language-name language))
                                    (progn (tuatara.syntax:compile-query
                                            grammar source
-                                           (format nil "~(~a~) (health check)" kind))
+                                           (format nil "~(~a~) (self-check)" kind))
                                           :good)
                                  (error (e) (cons :bad (substitute #\Space #\Newline (princ-to-string e))))))))))
 
-(defun health-grammar (name)
-  "The grammar NAME as the health check finds it (TUATARA.SYNTAX:FIND-GRAMMAR),
+(defun self-check-grammar (name)
+  "The grammar NAME as the self-check finds it (TUATARA.SYNTAX:FIND-GRAMMAR),
 asked for again, up to three times, while it is there but could not be had
 yet: the program loading grammars had ended and is started anew. In a job,
 ended first when it is asked to stop."
@@ -122,7 +122,7 @@ first when it is asked to stop."
   (ignoring-errors-reported ("measuring drawing with ~(~a~)" renderer)
     (tuatara.frontend:frontend-measure-drawing frontend renderer)))
 
-(defun start-health-check ()
+(defun start-self-check ()
   "Start checking every language's grammar and rules in the background, a
 job, the grammars found there too, which may wait for the program loading
 them to start, and in a window, how it draws each way it can
@@ -131,41 +131,41 @@ them to start, and in a window, how it draws each way it can
          (frontend (and *editor* (editor-frontend *editor*))))
     (multiple-value-bind (renderers in-use) (and frontend (tuatara.frontend:frontend-renderers frontend))
       (tuatara.runtime:start-job-thread
-       (make-health-check languages)
+       (make-self-check languages)
        (lambda (check)
-         (setf (health-check-grammars check)
-               (mapcar (lambda (l) (health-grammar (language-grammar l))) languages)
-               (health-check-sandbox check)
+         (setf (self-check-grammars check)
+               (mapcar (lambda (l) (self-check-grammar (language-grammar l))) languages)
+               (self-check-sandbox check)
                (multiple-value-list (tuatara.io:sandbox-status :again t))
-               (health-check-decoders check)
+               (self-check-decoders check)
                (append (list (pdf-decoder-words) (office-page-words) (image-decoder-words) (external-program-words)
-                             (notify-health-words) (encrypted-health-words) (git-health-words) (man-health-words)
-                             (archive-health-words))
-                       (remove nil (cons (org-notify-sound-health-words)
-                                         (mapcar #'call-hook-function *health-decoder-functions*))))
-               (health-check-exporters check)
+                             (notify-self-check-words) (encrypted-self-check-words) (git-self-check-words)
+                             (man-self-check-words) (archive-self-check-words))
+                       (remove nil (cons (org-notify-sound-self-check-words)
+                                         (mapcar #'call-hook-function *self-check-decoder-functions*))))
+               (self-check-exporters check)
                (remove nil (list (tuatara.export:latex-export-words) (tuatara.export:latex-language-words)))
-               (health-check-tools check)
+               (self-check-tools check)
                (mapcar (lambda (language)
                          (tuatara.runtime:job-check-stop)
                          (multiple-value-list (tuatara.lsp:language-tools-words language)))
                        languages)
-               (health-check-results check)
-               (mapcar #'check-language-rules languages (health-check-grammars check))
-               (health-check-drawing check)
+               (self-check-results check)
+               (mapcar #'check-language-rules languages (self-check-grammars check))
+               (self-check-drawing check)
                (loop for renderer in renderers
                      collect (cons renderer (measured-drawing frontend renderer)))
-               (health-check-renderer check)
+               (self-check-renderer check)
                in-use
-               (health-check-evidence check)
-               (evidence-health-lines)
-               (health-check-needs check)
-               (health-needs)
-               (health-check-helper check)
+               (self-check-evidence check)
+               (evidence-self-check-lines)
+               (self-check-needs check)
+               (self-check-programs)
+               (self-check-helper check)
                (tuatara.syntax:syntax-helper-program)
-               (health-check-grammar-places check)
+               (self-check-grammar-places check)
                (directory-words (tuatara.syntax:grammar-directories))))
-       :name "tuatara health"))))
+       :name "tuatara self-check"))))
 
 ;;; The programs wanted
 
@@ -173,7 +173,7 @@ them to start, and in a window, how it draws each way it can
   "The program NAMES as one phrase: \"a or b\", any one of them will do."
   (format nil "~{~a~^ or ~}" names))
 
-(defun health-needs-missing (programs)
+(defun self-check-programs-missing (programs)
   "The ones of PROGRAMS not found on the PATH (TUATARA.IO:FIND-PROGRAM), as
 words: each is a program's name, or a list of names of which any one will do,
 said as \"a or b\"."
@@ -186,8 +186,8 @@ said as \"a or b\"."
          (ftype (function () list) tuatara.packages:package-refusals)
          (ftype (function (list) t) tuatara.packages:package-need-state))
 
-(defun health-package-need (need)
-  "The row of HEALTH-NEEDS for NEED, of a package (TUATARA.PACKAGES:DECLARE-PACKAGE-NEEDS).
+(defun self-check-package-need (need)
+  "The row of SELF-CHECK-PROGRAMS for NEED, of a package (TUATARA.PACKAGES:DECLARE-PACKAGE-NEEDS).
 One whose program a setting names is found by that setting, and its version
 asked when the package says which it needs; one too old counts as missing, as
 does one whose setting is wrong, what is wrong said."
@@ -206,9 +206,9 @@ does one whose setting is wrong, what is wrong said."
                             (:rebuilt (format nil "a newer build of ~a is out" (getf need :newest))))
                           (eq state :old))))
           (error (e) (append row (list (list (princ-to-string e)) (getf need :install)))))
-        (append row (list (health-needs-missing (list programs)) (getf need :install))))))
+        (append row (list (self-check-programs-missing (list programs)) (getf need :install))))))
 
-(defun health-needs ()
+(defun self-check-programs ()
   "What Tuatara and each package loaded look for in the system, as sections
 \(TITLE . ROWS); each row is (NAME WHAT WEIGHT MISSING INSTALL HERE LATER OLD): WEIGHT
 :REQUIRED, :RECOMMENDED or :SUGGESTED, MISSING the programs not found (NIL
@@ -225,43 +225,43 @@ those whose version a package asks for, to say it: call it from a job's thread."
                                   (if (eq (getf entry :weight) :recommends) :recommended :suggested)
                                   (if found
                                       (and (not (funcall found)) (list (getf entry :name)))
-                                      (health-needs-missing (getf entry :programs)))
+                                      (self-check-programs-missing (getf entry :programs)))
                                   (outside-program-install-words key))))
         (loop for (name . needs) in (reverse tuatara.packages:*package-needs*)
               collect (cons (format nil "Package ~a" name)
-                            (mapcar #'health-package-need needs)))))
+                            (mapcar #'self-check-package-need needs)))))
 
 ;;; The report's text
 
-(defvar *health-pieces* '()
+(defvar *self-check-pieces* '()
   "The report being written: its pieces, newest first, each (TEXT . FACE).")
 
-(defun health-put (text &optional face)
+(defun self-check-put (text &optional face)
   "Add TEXT to the report being written, shown in FACE when given. A mark of a
 key in TEXT, from a file's name or an error's words, is written as its code
 \(ESCAPE-KEY-MARKS), never read as a key: the report's keys come written in
 \(SUBSTITUTE-COMMAND-KEYS), not marked. Complexity: O(length of TEXT)."
-  (push (cons (escape-key-marks text) face) *health-pieces*))
+  (push (cons (escape-key-marks text) face) *self-check-pieces*))
 
-(defun health-newline ()
+(defun self-check-newline ()
   "Add a line end to the report being written."
-  (health-put (format nil "~%")))
+  (self-check-put (format nil "~%")))
 
-(defparameter *health-mode-columns* '(("Language" 13) ("Comment" 7) ("Tabs" 8))
+(defparameter *self-check-mode-columns* '(("Language" 13) ("Comment" 7) ("Tabs" 8))
   "The columns of the report's table of modes after the mode's name, each its
 heading and its width; the files the mode opens follow them.")
 
-(defun health-cell (text width &optional face)
+(defun self-check-cell (text width &optional face)
   "Add TEXT to the report in FACE, padded with spaces to WIDTH columns of the
 screen (COLUMN-TEXT) and one more."
-  (health-put (column-text text width :elide nil) face)
-  (health-put " "))
+  (self-check-put (column-text text width :elide nil) face)
+  (self-check-put " "))
 
-(defun health-heading (text)
+(defun self-check-heading (text)
   "Add TEXT to the report as a heading, a blank line before it."
-  (health-newline)
-  (health-put text :heading)
-  (health-newline))
+  (self-check-newline)
+  (self-check-put text :heading)
+  (self-check-newline))
 
 (defun directory-words (directories)
   "DIRECTORIES as the report names them: each once, short (ABBREVIATED-PATH), those
@@ -273,14 +273,14 @@ that are not there said so."
                                             (string-right-trim "/" (or (tuatara.io:real-path-or-parent d)
                                                                        (tuatara.io:native d))))))))
 
-(defun health-put-words (words column width)
+(defun self-check-put-words (words column width)
   "Add WORDS to the report, a space between each, the line broken before a
 word that would pass WIDTH columns, the lines after the first starting at
 COLUMN (TUATARA.DISPLAY:FILL-WORDS)."
   (loop for line in (tuatara.display:fill-words words width :start column :indent column)
         for first = t then nil
-        do (unless first (health-put (format nil "~%~v@{ ~}" column nil)))
-        (health-put line)))
+        do (unless first (self-check-put (format nil "~%~v@{ ~}" column nil)))
+        (self-check-put line)))
 
 (defun status-cell (status)
   "What a column of the languages' table shows for STATUS, and its face, as two values."
@@ -346,8 +346,8 @@ of their names. The values are only looked at: none is refused or set back."
                 faults))))
     (sort faults #'string<)))
 
-(defun sandbox-health-words (detail)
-  "What \\[check-health] says of a sandbox that works, DETAIL its program and
+(defun sandbox-self-check-words (detail)
+  "What \\[self-check] says of a sandbox that works, DETAIL its program and
 version (TUATARA.IO:SANDBOX-STATUS): what it shuts in, and that a bubblewrap
 older than 0.12 is worth updating."
   (format nil "~a: programs decoding files run shut in, with no network and no file but the one they decode~
@@ -359,35 +359,35 @@ older than 0.12 is worth updating."
                             by links as it is set up: no way to it through Tuatara is known, but it is worth ~
                             updating"))))
 
-(defun health-problems (check)
+(defun self-check-problems (check)
   "What failed among the languages, grammars and results of CHECK, a
-HEALTH-CHECK, and the sandbox it tried, and the settings holding a value they
+SELF-CHECK, and the sandbox it tried, and the settings holding a value they
 do not take (SETTING-FAULTS), as a list of sentences: the languages with no
 grammar named in one, after the directories looked in."
   (let ((problems (reverse (setting-faults)))
-        (places (health-check-grammar-places check))
+        (places (self-check-grammar-places check))
         (missing '()))
-    (destructuring-bind (&optional status detail &rest rest) (health-check-sandbox check)
+    (destructuring-bind (&optional status detail &rest rest) (self-check-sandbox check)
       (declare (ignore rest))
       (case status
         (:missing (push (format nil "No sandbox: ~a. ~
 Install bubblewrap for images and PDFs to be decoded safely, and for text ~
 to be coloured and parsed." detail) problems))
         (:broken (push (format nil "No sandbox: ~a." detail) problems))))
-    (unless (health-check-helper check)
+    (unless (self-check-helper check)
       (push (format nil "The program that runs the grammars, tuatara-syntax-helper, is in none of ~a: ~
 no language has a grammar."
                     places)
             problems))
-    (loop for language in (health-check-languages check)
-          for grammar in (health-check-grammars check)
-          for statuses in (health-check-results check)
-          do (when (and (null grammar) (health-check-helper check))
+    (loop for language in (self-check-languages check)
+          for grammar in (self-check-grammars check)
+          for statuses in (self-check-results check)
+          do (when (and (null grammar) (self-check-helper check))
                (push (format nil "~(~a~) (~a.so)" (language-name language) (language-grammar language)) missing))
           (loop for (kind . status) in statuses
                 do (when (consp status)
                      (push (format nil "~(~a~): its ~(~a~) rules do not compile: ~a" (language-name language)
-                                   (second (assoc kind *health-rules*)) (cdr status))
+                                   (second (assoc kind *self-check-rules*)) (cdr status))
                            problems))))
     (when missing
       (push (format nil "No grammar in ~a for ~{~a~^, ~}, so no colours or structure." places (reverse missing))
@@ -399,30 +399,30 @@ no language has a grammar."
   (or (and *editor* (ignoring-errors-reported ("measuring the window") (tuatara.display:window-width (current-window))))
       100))
 
-(defun write-health-needs (sections)
-  "Write the programs wanted, SECTIONS as HEALTH-NEEDS gives them, into
-*HEALTH-PIECES*: for Tuatara and each package, the required, the recommended
+(defun write-self-check-programs (sections)
+  "Write the programs wanted, SECTIONS as SELF-CHECK-PROGRAMS gives them, into
+*SELF-CHECK-PIECES*: for Tuatara and each package, the required, the recommended
 and the suggested ones apart, each found or missing with what to install."
-  (health-heading "Programs")
+  (self-check-heading "Programs")
   (loop for (title . rows) in sections
-        do (health-put title :header-line)
-        (health-newline)
+        do (self-check-put title :header-line)
+        (self-check-newline)
         (loop for (weight label) in '((:required "Required") (:recommended "Recommended") (:suggested "Suggested"))
               for those = (remove weight rows :key #'third :test-not #'eq)
               when those
-              do (health-put (format nil "  ~a~%" label))
+              do (self-check-put (format nil "  ~a~%" label))
               (loop for (name what nil missing install here later old) in those
                     for lacking = (or missing old)
-                    do (health-put (if lacking "    ✘ " "    ✓ ") (cond ((null lacking) :list-good)
-                                                                        ((eq weight :required) :list-bad)
-                                                                        (t :list-dim)))
-                    (health-put (format nil "~a: ~a" name what))
+                    do (self-check-put (if lacking "    ✘ " "    ✓ ") (cond ((null lacking) :list-good)
+                                                                            ((eq weight :required) :list-bad)
+                                                                            (t :list-dim)))
+                    (self-check-put (format nil "~a: ~a" name what))
                     (when missing
-                      (health-put (format nil " (not found: ~{~a~^, ~}~@[; ~a~])" missing install)))
+                      (self-check-put (format nil " (not found: ~{~a~^, ~}~@[; ~a~])" missing install)))
                     (when here
-                      (health-put (format nil " (~a~@[; ~a~]~@[: ~a~])" here later (and later install))))
-                    (health-newline)))
-        (health-newline)))
+                      (self-check-put (format nil " (~a~@[; ~a~]~@[: ~a~])" here later (and later install))))
+                    (self-check-newline)))
+        (self-check-newline)))
 
 (defun glibc-version ()
   "The version of the C library (glibc) Tuatara runs with, as a list of
@@ -431,42 +431,42 @@ numbers: (2 43) for 2.43."
    (sb-alien:alien-funcall (sb-alien:extern-alien "gnu_get_libc_version" (function sb-alien:c-string)))))
 
 (defun appimage-words (glibc)
-  "What \\[check-health] says of the AppImage Tuatara runs from on a system
+  "What \\[self-check] says of the AppImage Tuatara runs from on a system
 with glibc of version GLIBC, a list of numbers: the libraries it brings and
 the system's own."
   (format nil "Ubuntu 26.04's libraries, for glibc 2.43 or later; this system's glibc is ~{~d~^.~}" glibc))
 
-(defun write-health-report (check)
-  "Write the report of CHECK, which is done, into *HEALTH-PIECES*."
-  (write-health-facts check)
-  (dolist (line (health-check-evidence check))
-    (health-put line)
-    (health-newline))
-  (write-health-needs (health-check-needs check))
-  (write-health-languages check)
-  (write-health-modes)
-  (health-heading "Problems")
-  (let ((problems (health-problems check)))
+(defun write-self-check-report (check)
+  "Write the report of CHECK, which is done, into *SELF-CHECK-PIECES*."
+  (write-self-check-facts check)
+  (dolist (line (self-check-evidence check))
+    (self-check-put line)
+    (self-check-newline))
+  (write-self-check-programs (self-check-needs check))
+  (write-self-check-languages check)
+  (write-self-check-modes)
+  (self-check-heading "Problems")
+  (let ((problems (self-check-problems check)))
     (if problems
         (dolist (problem problems)
-          (health-put "✘ " :list-bad)
-          (health-put problem)
-          (health-newline))
-        (health-put (format nil "None found.~%")))))
+          (self-check-put "✘ " :list-bad)
+          (self-check-put problem)
+          (self-check-newline))
+        (self-check-put (format nil "None found.~%")))))
 
-(defun write-health-facts (check)
-  "Write the heading of the report of CHECK into *HEALTH-PIECES*, then the facts
+(defun write-self-check-facts (check)
+  "Write the heading of the report of CHECK into *SELF-CHECK-PIECES*, then the facts
 of this editor: its init file, grammars and parsing, the frontend's own, how
 fast it draws, the sandbox, the decoders and the exporters."
-  (let ((languages (health-check-languages check))
-        (grammars (health-check-grammars check))
+  (let ((languages (self-check-languages check))
+        (grammars (self-check-grammars check))
         (frontend (and *editor* (editor-frontend *editor*))))
-    (health-put "Tuatara health: what each language and mode has here" :heading)
-    (health-put (format nil "~%~%"))
+    (self-check-put "Tuatara self-check: what each language and mode has here" :heading)
+    (self-check-put (format nil "~%~%"))
     (flet ((fact (label text &optional face)
-             (health-cell label 10)
-             (health-put text face)
-             (health-newline)))
+             (self-check-cell label 10)
+             (self-check-put text face)
+             (self-check-newline)))
       (fact "Init file" (format nil "~a, ~a" (abbreviated-path (config-file))
                                 (let ((outcome *init-file-outcome*))
                                   (cond ((eq outcome :read) "read when the editor started")
@@ -474,15 +474,15 @@ fast it draws, the sandbox, the decoders and the exporters."
                                         ((consp outcome) (format nil "stopped at an error: ~a" (cdr outcome)))
                                         (t "not read")))))
       (fact "Grammars" (format nil "~a: ~:[no program to run them~;the program that runs them and ~d of ~d grammars~]"
-                               (health-check-grammar-places check)
-                               (health-check-helper check) (count-if-not #'null grammars) (length grammars)))
+                               (self-check-grammar-places check)
+                               (self-check-helper check) (count-if-not #'null grammars) (length grammars)))
       (fact "" (substitute-command-keys
                 (format nil "~d of them on (*grammars-on*); a file in a language whose grammar is ~
 off asks to turn it on, \\[turn-on-grammar] and \\[turn-off-grammar] change it"
                         (loop for language in languages
                               for grammar in grammars
                               count (and grammar (grammar-on-p language))))))
-      (fact "Parsing" (cond ((eq :ready (first (health-check-sandbox check)))
+      (fact "Parsing" (cond ((eq :ready (first (self-check-sandbox check)))
                              (format nil "grammars run shut in, in a program for the projects you trust and ~
 one for each other file or buffer, ~:[each held to its memory in its own address ~
 space only (no systemd-run scope here)~;each held to its memory with all it ~
@@ -501,114 +501,116 @@ nothing else is parsed")
       (loop for (nil . why) in (tuatara.packages:package-refusals)
             for label = "Refused" then ""
             do (fact label why :list-bad))
-      (loop for (label . text) in (and frontend (tuatara.frontend:frontend-health frontend))
+      (loop for (label . text) in (and frontend (tuatara.frontend:frontend-self-check frontend))
             do (fact label text))
-      (loop for words in (drawing-words (health-check-drawing check) (health-check-renderer check))
+      (loop for words in (drawing-words (self-check-drawing check) (self-check-renderer check))
             for label = "Measured" then ""
             do (fact label words))
-      (destructuring-bind (&optional status detail &rest rest) (health-check-sandbox check)
+      (destructuring-bind (&optional status detail &rest rest) (self-check-sandbox check)
         (declare (ignore rest))
         (when status
           (fact "Sandbox" (if (eq status :ready)
-                              (sandbox-health-words detail)
+                              (sandbox-self-check-words detail)
                               (format nil "~a: no file is decoded; images, PDFs and the like are shown as octets ~
 and text"
                                       detail))
                 (unless (eq status :ready) :list-dim))))
-      (loop for words in (health-check-decoders check)
+      (loop for words in (self-check-decoders check)
             for label = "Decoders" then ""
             do (fact label words))
-      (loop for words in (health-check-exporters check)
+      (loop for words in (self-check-exporters check)
             for label = "Export" then ""
             do (fact label words)))))
 
-(defun write-health-languages (check)
-  "Write the table of the languages of CHECK into *HEALTH-PIECES*: for each,
+(defun write-self-check-languages (check)
+  "Write the table of the languages of CHECK into *SELF-CHECK-PIECES*: for each,
 its grammar, its rules, its formatter and its server, and what the marks in it
 mean."
-  (let ((languages (health-check-languages check))
-        (grammars (health-check-grammars check))
-        (results (health-check-results check))
-        (tools (health-check-tools check)))
-    (health-heading "Languages")
+  (let ((languages (self-check-languages check))
+        (grammars (self-check-grammars check))
+        (results (self-check-results check))
+        (tools (self-check-tools check)))
+    (self-check-heading "Languages")
     (let* ((formatter-width 15)
-           (widths (list* 14 7 (append (loop for (kind heading) in *health-rules*
+           (widths (list* 14 7 (append (loop for (kind heading) in *self-check-rules*
                                              collect (max (length heading)
                                                           (if (eq kind :colours) 10 (if (eq kind :definitions) 8 4))))
                                        (list formatter-width)))))
-      (loop for heading in (list* "Language" "Grammar" (append (mapcar #'second *health-rules*) (list "Formatter")))
+      (loop for heading in (list* "Language" "Grammar" (append (mapcar #'second *self-check-rules*) (list "Formatter")))
             for width in widths
-            do (health-cell heading width :header-line))
-      (health-put "Server" :header-line)
-      (health-newline)
+            do (self-check-cell heading width :header-line))
+      (self-check-put "Server" :header-line)
+      (self-check-newline)
       (loop for language in languages
             for grammar in grammars
             for statuses in results
             for (formatter servers) in tools
-            do (health-cell (language-key language) (first widths))
+            do (self-check-cell (language-key language) (first widths))
             (multiple-value-bind (text face) (status-cell (cond ((null grammar) :missing)
                                                                 ((grammar-on-p language) :good)
                                                                 (t :off)))
-              (health-cell text (second widths) face))
+              (self-check-cell text (second widths) face))
             (loop for (kind . status) in statuses
                   for width in (cddr widths)
                   do (multiple-value-bind (text face) (language-rule-cell language kind status)
-                       (health-cell text width face)))
-            (health-cell (or formatter "–") formatter-width (if (and formatter (search "✓" formatter)) nil :list-dim))
-            (health-put (or servers "–") (if (and servers (search "✓" servers)) nil :list-dim))
-            (health-newline)))
-    (health-put (substitute-command-keys (format nil "~%✓ there and working, ✘ failing (see below), – none, ~
+                       (self-check-cell text width face)))
+            (self-check-cell (or formatter "–") formatter-width
+                             (if (and formatter (search "✓" formatter)) nil :list-dim))
+            (self-check-put (or servers "–") (if (and servers (search "✓" servers)) nil :list-dim))
+            (self-check-newline)))
+    (self-check-put (substitute-command-keys (format nil "~%✓ there and working, ✘ failing (see below), – none, ~
 ? not checked without the grammar,
 off: the grammar is there but off (*grammars-on*, \\[turn-on-grammar]).
 Indent Lisp: by Lisp mode's own rules. Defuns brackets: \\[beginning-of-defun]
 and \\[end-of-defun] go by opening brackets at the start of a line. Formatter
 and Server: each language's usual programs, or *language-formatters* and
 *language-servers*; ✓ after one installed, the others not used until they are.~%")
-                                         :marks t))))
+                                             :marks t))))
 
-(defun write-health-modes ()
-  "Write the table of the major modes into *HEALTH-PIECES*: for each mode of
+(defun write-self-check-modes ()
+  "Write the table of the major modes into *SELF-CHECK-PIECES*: for each mode of
 files, its language, comments, tabs and the files it is for; then the
 editor's own buffers' modes."
-  (health-heading "Major modes")
+  (self-check-heading "Major modes")
   (let* ((names (mode-names))
          (own (remove-if-not #'special-mode-name-p names))
          (files (remove-if #'special-mode-name-p names))
          (width (reduce #'max files :key (lambda (n) (length (symbol-name n))) :initial-value 4)))
-    (loop for (heading w) in `(("Mode" ,width) ,@*health-mode-columns*)
-          do (health-cell heading w :header-line))
-    (health-put "Files" :header-line)
-    (health-newline)
+    (loop for (heading w) in `(("Mode" ,width) ,@*self-check-mode-columns*)
+          do (self-check-cell heading w :header-line))
+    (self-check-put "Files" :header-line)
+    (self-check-newline)
     (dolist (name files)
       (let* ((mode (make-instance name))
              (language (mode-language mode)))
-        (health-cell (string-downcase name) width)
-        (health-cell (if language (language-key language) "–")
-                     (second (first *health-mode-columns*)) (unless language :list-dim))
+        (self-check-cell (string-downcase name) width)
+        (self-check-cell (if language (language-key language) "–")
+                         (second (first *self-check-mode-columns*)) (unless language :list-dim))
         (let ((comment (multiple-value-bind (marker insert opener closer) (mode-comment-style mode)
                          (declare (ignore marker))
                          ;; a comment with an end, as <!-- -->
                          (or insert (and opener (format nil "~a ~a" opener closer))))))
-          (health-cell (or comment "–") (second (second *health-mode-columns*)) (unless comment :list-dim)))
-        (health-cell (mode-tab-words name) (second (third *health-mode-columns*)))
+          (self-check-cell (or comment "–") (second (second *self-check-mode-columns*)) (unless comment :list-dim)))
+        (self-check-cell (mode-tab-words name) (second (third *self-check-mode-columns*)))
         (let ((words (mode-files-words name)))
           (if words
-              (health-put-words words (+ width 1 (reduce #'+ *health-mode-columns* :key (lambda (c) (1+ (second c)))))
-                                (max 80 (report-width)))
-              (health-put "–" :list-dim)))
-        (health-newline)))
-    (health-put (format nil "~%The editor's own buffers: ~{~(~a~)~^, ~}.~%" own))))
+              (self-check-put-words words
+                                    (+ width 1 (reduce #'+ *self-check-mode-columns* :key (lambda (c) (1+ (second c)))))
+                                    (max 80 (report-width)))
+              (self-check-put "–" :list-dim)))
+        (self-check-newline)))
+    (self-check-put (format nil "~%The editor's own buffers: ~{~(~a~)~^, ~}.~%" own))))
 
-(defun health-pieces (check)
+(defun self-check-pieces (check)
   "The report of CHECK, which is done, as pieces for RENDER-PIECES, the keys
 marked in them to be shown as keys."
-  (let ((*health-pieces* '()))
-    (write-health-report check)
-    (reverse *health-pieces*)))
+  (let ((*self-check-pieces* '()))
+    (write-self-check-report check)
+    (reverse *self-check-pieces*)))
 
-(defun health-report (check)
+(defun self-check-report (check)
   "The text of the report of CHECK, which is done."
-  (values (pieces-text (health-pieces check) :keys t)))
+  (values (pieces-text (self-check-pieces check) :keys t)))
 
 (defun drawing-choice (drawing)
   "The way of drawing the window to use, as *GUI-RENDERER* names it, from
@@ -657,27 +659,27 @@ and which to use, IN-USE being the way the settings ask for."
                    (t (format nil "~a is the faster here: (setf *gui-renderer* ~(~s~)) in the init file"
                               (tuatara.frontend:renderer-words choice) choice))))))))
 
-(define-major-mode health-mode help-mode
-  "The report of \\[check-health], its tables in columns that wrapping would
+(define-major-mode self-check-mode help-mode
+  "The report of \\[self-check], its tables in columns that wrapping would
 break: a long line runs on past the window's edge."
-  :lighter "Health" :interactive nil)
+  :lighter "Self-check" :interactive nil)
 
-(defmethod mode-wraps-p ((mode health-mode))
+(defmethod mode-wraps-p ((mode self-check-mode))
   "The report's tables are not wrapped."
   nil)
 
-(defun show-health-report (check)
-  "Show the report of CHECK, which is done, as help in *Health*, from its
+(defun show-self-check-report (check)
+  "Show the report of CHECK, which is done, as help in *Self-check*, from its
 start; \\<help-mode>\\[revert-buffer] there checks again, the report shown
 meanwhile until the new one is ready."
-  (let ((pieces (health-pieces check)) (shown nil))
+  (let ((pieces (self-check-pieces check)) (shown nil))
     (show-help-pieces (lambda ()
                         ;; made again: checked again, in the background
-                        (if shown (check-health) (setf shown t))
+                        (if shown (self-check) (setf shown t))
                         pieces)
-                      :name "*Health*" :mode 'health-mode)))
+                      :name "*Self-check*" :mode 'self-check-mode)))
 
-(define-command check-health (:cursors :once)
+(define-command self-check (:cursors :once)
   "Show what each language and major mode has here.
 For each language, whether its tree-sitter grammar is found, and whether each
 set of its rules is there and works (colours, indentation, selection, other
@@ -692,9 +694,9 @@ how fast it is drawn each way it can be \(GL, Vulkan: *GUI-RENDERER*),
 measured by a copy of Tuatara opened for a moment for each and holding a key
 down, and which way to use. In the report, \\<help-mode>\\[revert-buffer]
 checks again and \\[quit-window] closes it."
-  (if (health-check-running)
+  (if (self-check-running)
       (message "Already checking; the report comes when it is ready")
-      (take-in-soon (start-health-check) *health-wait* "Checking the languages' rules"
+      (take-in-soon (start-self-check) *self-check-wait* "Checking the languages' rules"
                     (format nil "~:[~;a window opening for a moment for each way of drawing; ~]~
 the report comes when it is ready"
                             (and *editor* (tuatara.frontend:frontend-renderers (editor-frontend *editor*)))))))

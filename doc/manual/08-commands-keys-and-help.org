@@ -433,7 +433,7 @@ that file first, so that you can see what you wrote as it will look.
 
 The page is made by the system's =man= and =groff=, run with no network and
 none of your files, and it is in English. If they are not installed,
-~M-x check-health~ says so.
+~M-x self-check~ says so.
 
 #+table: commands tuatara-tutor man man-next-section man-previous-section man-back
 
@@ -443,7 +443,7 @@ none of your files, and it is in English. If they are not installed,
 which version you have, who wrote it and under which licence, where its ideas
 came from, where the sources are and where to report a fault, and it has
 buttons for the ways in: the tutor, the help keys of this chapter, your init
-file and the health check. ~TAB~ and ~S-TAB~ go from one button to the next,
+file and the self-check. ~TAB~ and ~S-TAB~ go from one button to the next,
 ~RET~ presses one, and a click does too. Opening a web address from it asks
 first and uses your desktop's browser.
 
@@ -462,9 +462,9 @@ at the cursor instead of saying it, which is useful in a report of a fault.
 Tuatara uses a few programs outside itself: for example, the sandbox that
 protects it when it opens a file you do not trust, the programs that read PDFs
 and Office files, and GnuPG for encryption. It also loads a grammar for each
-programming language it colours and indents. ~M-x check-health~ reports what
+programming language it colours and indents. ~M-x self-check~ reports what
 is there and what is not. It runs in the background, because some of it takes
-a moment, and shows =*Health*= when it is ready. The top of the report says
+a moment, and shows =*Self-check*= when it is ready. The top of the report says
 where your init file is and what the sandbox and the programs need. A cross
 beside a program the editor needs is a problem, and the message says how to
 get it. A fainter cross beside a program that only adds a feature says what the
@@ -491,7 +491,7 @@ on from the one before begins with a tab, and a control character in a
 report, as in a file's name, is written as =*Debug*= shows it (=^[= for
 escape), so the file can be read in a terminal safely.
 
-#+table: commands check-health debug-mode view-debug-buffer
+#+table: commands self-check debug-mode view-debug-buffer
 
 #+table: settings *debug-mode* *debug-log-limit*
 

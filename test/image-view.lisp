@@ -527,7 +527,7 @@ and a JP2 file with alpha at half."
                              :test #'string=))))))))
 
 (define-test (image-view readers-missing-said)
-  ;; M-x check-health names the kinds of picture the program here has no reader for, and the library
+  ;; M-x self-check names the kinds of picture the program here has no reader for, and the library
   (let ((tuatara.defaults::*image-decoders*
           (list (list :name "stand-in"
                       :program (list "sh"

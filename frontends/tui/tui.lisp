@@ -258,7 +258,7 @@ C-m.
   "The colours the screen was started for (WANTED-COLOURS), to tell when
 *TUI-COLOURS* asks for others.")
 (defvar *colours-why* ""
-  "What decided the terminal's colours, as M-x check-health says it: from
+  "What decided the terminal's colours, as M-x self-check says it: from
 COLORTERM, from TERM, NO_COLOR or *TUI-COLOURS*.")
 (defvar *direct-colour* nil
   "True when the terminal shows 24-bit colour: a theme's #rrggbb colours are sent
@@ -915,7 +915,7 @@ TERM_PROGRAM a terminal sets, else TERM."
 (defmethod tuatara.frontend:frontend-description ((f tui-frontend))
   (format nil "in the terminal (~a)" (terminal-name)))
 
-(defmethod tuatara.frontend:frontend-health ((f tui-frontend))
+(defmethod tuatara.frontend:frontend-self-check ((f tui-frontend))
   (let ((colours (tuatara.frontend:frontend-colour-count f))
         (programs (clipboard-programs)))
     (list (cons "Display" (format nil "this terminal (TERM ~a), ~a (~a), ~a"

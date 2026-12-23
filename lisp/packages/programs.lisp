@@ -14,7 +14,7 @@
 
 (defvar *package-needs* '()
   "What the packages loaded need of the system, each (NAME . NEEDS) as
-DECLARE-PACKAGE-NEEDS keeps them; \\[check-health] lists them.")
+DECLARE-PACKAGE-NEEDS keeps them; \\[self-check] lists them.")
 
 (defparameter *package-need-options* '(:required :install :setting :oldest :newest :fetch :releases)
   "What may be said of a program in DECLARE-PACKAGE-NEEDS.")
@@ -66,7 +66,7 @@ with, a size in octets and a sum in hex."
     (refuse "declare-package-needs: :fetch is a list of (PROCESSOR HTTPS-ADDRESS SIZE SHA-256), not ~s" files)))
 
 (defun declare-package-needs (&rest needs)
-  "Say what the package being loaded needs of the system, for \\[check-health]
+  "Say what the package being loaded needs of the system, for \\[self-check]
 to list as found or missing, in a section of its own. Each of NEEDS is
 \(PROGRAMS WHAT &key REQUIRED INSTALL SETTING OLDEST NEWEST FETCH RELEASES):
 PROGRAMS the name of a program, or a list of names of which any one will do;
@@ -78,7 +78,7 @@ or by path, defined before this is called; PACKAGE-PROGRAM then gives its
 path. OLDEST is the oldest version of it the package works with, a string
 \(\"1.2.0\"), an older one refused; NEWEST the newest there was as the package
 was released: one older is said to be behind, once the package has been
-updated and by \\[check-health]. The version is read from what the program
+updated and by \\[self-check]. The version is read from what the program
 prints for --version: the number after its name, else the first in it. One
 that says none is let pass.
 FETCH is where the program of version NEWEST can be had, for a program that is
@@ -137,13 +137,15 @@ it could not be, as with no sandbox here. It runs shut in, with no network and
 none of your files; an AppImage is unpacked first. Call it from a job's thread."
   (let ((cancel (tuatara.runtime:current-job-cancel))
         (*sandbox-total-memory* (tuatara.io:total-memory-for *program-version-memory*)))
-    (multiple-value-bind (run shown) (shut-in-program path cancel)
-      (multiple-value-bind (output outcome)
-          (tuatara.io:sandbox-run run '("--version") :directories shown :cancel cancel
-                                                     :seconds *program-version-seconds*
-                                                     :memory *program-version-memory* :output-limit 65536)
-        (values (and (member outcome '(:done :failed)) (version-in (tuatara.text:lenient-string output) name))
-                (not (member outcome '(:unavailable :cancelled))))))))
+    (call-with-program-shut-in
+     path cancel
+     (lambda (run shown)
+       (multiple-value-bind (output outcome)
+           (tuatara.io:sandbox-run run '("--version") :directories shown :cancel cancel
+                                                      :seconds *program-version-seconds*
+                                                      :memory *program-version-memory* :output-limit 65536)
+         (values (and (member outcome '(:done :failed)) (version-in (tuatara.text:lenient-string output) name))
+                 (not (member outcome '(:unavailable :cancelled)))))))))
 
 (defun program-version (path name)
   "The version of the program at PATH, called NAME, a string, or NIL when it is
@@ -600,7 +602,7 @@ replaced. With several to fetch, which one is asked."
   (let ((needs (loop for (nil . needs) in *package-needs*
                      append (remove-if-not #'need-to-fetch-p needs))))
     (if (null needs)
-        (message "No program of a loaded package is to be fetched; \\[check-health] lists what each needs")
+        (message "No program of a loaded package is to be fetched; \\[self-check] lists what each needs")
         (let ((name (if (rest needs)
                         (completing-read "Fetch the program: " (mapcar #'need-version-name needs) :require-match t)
                         (need-version-name (first needs)))))

@@ -53,7 +53,7 @@
 ;;;; running, so that nothing one program writes reaches the next.
 ;;;;
 ;;;; bwrap is found on the PATH when first needed and tried once; the result is
-;;;; kept, and M-x check-health tries it again. Elsewhere only SANDBOX-STATUS,
+;;;; kept, and M-x self-check tries it again. Elsewhere only SANDBOX-STATUS,
 ;;;; SANDBOX-RUN and SANDBOX-RUN-ON-FILE, SANDBOX-START and the copies they
 ;;;; take (SEALED-COPY) are used, so that another way of shutting a program in
 ;;;; can take bwrap's place.
@@ -68,7 +68,7 @@
   "Whether the programs decoding files for the editor, and LaTeX making PDFs,
 run shut in, by bubblewrap (bwrap) found on the PATH.
 - t: shut in (the standard). Without bwrap nothing is decoded, and M-x
-  check-health says why.
+  self-check says why.
 - nil: decoding is off. Images, PDFs and the like are then shown as octets
   and text only; PDFs are still made of Org and LaTeX files, LaTeX then not
   shut in, and each export says so."
@@ -1261,7 +1261,8 @@ left open or made, on a processor the filter does not know."
 
 (defun start-sandbox (bwrap program arguments stdin seconds memory
                       &rest keys &key files (total *sandbox-total-memory*) (outputs :stream) started guarded held
-                      &allow-other-keys)
+                                 (processes *sandbox-process-limit*)
+                                 &allow-other-keys)
   "Start bwrap at the path BWRAP on PROGRAM with ARGUMENTS, STDIN its input,
 shown FILES as SANDBOX-RUN has them, KEYS the rest of SANDBOX-ARGUMENTS's;
 with GUARDED, STDIN being a copy on the drive, under the seccomp filter that
@@ -1275,7 +1276,7 @@ caller ends it.
 With BWRAP NIL, in a process shut in already (MARK-SHUT-IN), or with HELD
 in any other, PROGRAM is started there directly (DIRECT-START-COMMAND), all
 made for it taken away once it is ended; with HELD, in a scope whose
-processes and threads together are held to *SANDBOX-PROCESS-LIMIT* where
+processes and threads together are held to PROCESSES (NIL: no limit) where
 systemd-run can make one (HELD-SCOPE). A copy on the drive is refused there
 with a FILE-SYSTEM-ERROR: the filter guarding it cannot be added."
   (let ((seccomp nil) (data '()) (opened (list nil)) (written nil) (handed nil))
@@ -1315,7 +1316,7 @@ with a FILE-SYSTEM-ERROR: the filter guarding it cannot be added."
                        ;; was given to reach the service manager: still this one's child
                        (start-program (if scope
                                           (append (list scope)
-                                                  (scope-arguments total unit :tasks (and held *sandbox-process-limit*))
+                                                  (scope-arguments total unit :tasks (and held processes))
                                                   (and held (list* env "-i" environment))
                                                   command)
                                           command)
@@ -1883,6 +1884,7 @@ changes nothing."
                                            (output-limit (* 256 1024 1024)) (output-kept t) cancel files
                                            environment directories
                                            writable overlays links (directory "/tmp") (file-limit *sandbox-file-limit*)
+                                           (processes *sandbox-process-limit*)
                                            (ended-well '(0)) on-output watch landlock)
   "Run PROGRAM (a name looked for on the sandbox's PATH, /usr/bin:/bin, or a
 full path to one it is shown) with ARGUMENTS (strings, never through a shell)
@@ -1904,8 +1906,10 @@ Waits for it: call it from a thread doing work in the background. It is ended
 after SECONDS (NIL: no limit, by the clock or the processor), when it prints
 more than OUTPUT-LIMIT octets (NIL: what it prints is let go, never kept; with
 OUTPUT-KEPT NIL, counted against it but not kept), or when CANCEL, a cons, has
-a true car. It may take MEMORY octets (NIL: no limit), and write files of
-FILE-LIMIT octets at most (NIL: no limit).
+a true car. It may take MEMORY octets (NIL: no limit), write files of
+FILE-LIMIT octets at most (NIL: no limit), and have PROCESSES processes and
+threads at once, it and all it starts counted together (64 unless given, NIL:
+no limit): more for a program that starts many, such as a web browser.
 ON-OUTPUT, when given, is called with each piece of what it prints as it
 prints it: a vector of octets and how many of them are the piece (the vector
 is filled again after the call), for a program telling how far it has got.
@@ -1968,7 +1972,8 @@ bwrap, which is less than a sandbox (SANDBOX-RUN-STATUS says to what).
                        (%sandbox-run bwrap program arguments copy seconds memory output-limit cancel ended-well
                                      output-kept :files files :environment environment :directories directories
                                      :writable writable :overlays overlays :links links :directory directory
-                                     :file-limit file-limit :guarded (and watched t) :on-output on-output
+                                     :file-limit file-limit :processes processes
+                                     :guarded (and watched t) :on-output on-output
                                      :watch watch :held (and landlock (not **shut-in**)))
                      (tuatara.runtime:debug-report :job "sandbox: ~a ~{~a~^ ~}: ~(~a~) in ~,3f s, ~:d octets~@[: ~a~]"
                                                    program arguments outcome (tuatara.runtime:seconds-since start)

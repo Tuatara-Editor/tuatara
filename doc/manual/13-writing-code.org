@@ -101,7 +101,7 @@ language can be named as =python=, as a mode such as =python-mode=, as
 
 *** Seeing what a language has
 
-~M-x check-health~ shows a table with a line for each language: whether its
+~M-x self-check~ shows a table with a line for each language: whether its
 grammar, colours, indentation, selections and definitions work, which formatter
 and language server it knows, and a tick after each one that is installed on
 your machine. Use it when something does not work, to see whether the language
@@ -109,7 +109,7 @@ is missing a piece or you are missing a program.
 
 *** Commands, settings and faces
 
-#+table: commands check-health rotate-colouring
+#+table: commands self-check rotate-colouring
 
 #+table: settings *grammars-on* *syntax-helper-unconfined*
 
@@ -503,7 +503,7 @@ at the front of the mode line.
 Tuatara knows the usual server for most languages and uses the ones it finds on
 your =PATH=. Install one with your system's packages or the language's own
 tool, such as rust-analyzer for Rust or python3-lsp-server for Python, and open
-a file of that language again. ~M-x check-health~ says which are installed.
+a file of that language again. ~M-x self-check~ says which are installed.
 
 A server runs the project's own code: build scripts, macros, plugins. A project
 of your own, outside the untrusted directories (=*untrusted-directories*=,

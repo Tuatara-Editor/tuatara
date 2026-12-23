@@ -242,13 +242,13 @@ was, and the player's status when it ends with another than 0."
                       the agenda's alarms play no sound"
                       program *org-notify-sound-players* file))))))
 
-(defun org-notify-sound-health-words ()
-  "How the agenda's alarm sound is played here, as \\[check-health] says it; NIL
+(defun org-notify-sound-self-check-words ()
+  "How the agenda's alarm sound is played here, as \\[self-check] says it; NIL
 when none is asked for (*ORG-NOTIFY-ALARMS*)."
   (when (org-notify-sound-file)
-    (program-health-words "the agenda's alarm sound" (org-notify-sound-program)
-                          (format nil "install one of ~{~a~^, ~}" *org-notify-sound-players*)
-                          :how "apart from the editor")))
+    (program-self-check-words "the agenda's alarm sound" (org-notify-sound-program)
+                              (format nil "install one of ~{~a~^, ~}" *org-notify-sound-players*)
+                              :how "apart from the editor")))
 
 (defun org-notify-alarm ()
   "Set off the alarms an agenda entry told brings, as *ORG-NOTIFY-ALARMS* asks:

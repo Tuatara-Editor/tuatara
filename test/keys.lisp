@@ -200,10 +200,10 @@ the editor TUATARA.COMMAND:*EDITOR* is bound to."
       (is string= plain (tuatara.command:substitute-command-keys name :marks t))
       (is string= (format nil "~a~%" plain)
           (with-output-to-string (out) (tuatara.defaults::write-filled out "" name)))
-      ;; a fact of the health report, a grammar's place or an init file's error
-      (let ((tuatara.defaults::*health-pieces* '()))
-        (tuatara.defaults::health-put name)
-        (is string= plain (car (first tuatara.defaults::*health-pieces*))))
+      ;; a fact of the self-check report, a grammar's place or an init file's error
+      (let ((tuatara.defaults::*self-check-pieces* '()))
+        (tuatara.defaults::self-check-put name)
+        (is string= plain (car (first tuatara.defaults::*self-check-pieces*))))
       ;; a pathname is formatted once unless its name holds a mark, and then the mark is written out
       (false (tuatara.command::stray-marks-p #p"/tmp/notes.org"))
       (true (tuatara.command::stray-marks-p path))
@@ -474,6 +474,7 @@ new ones are, and keep the keys the old ones had.")
                  "latex-export-pdf" "latex-export-pdf-buffer" "latex-export-pdf-externally"
                  "export-template-copy-latex" "org-export-latex-pdf-externally"
                  "org-export-latex-pdf-enhanced-externally" "org-export-docx-externally"
+                 "org-export-odt" "org-export-odt-externally"
                  "org-export-html-externally" "pdf-view-attachment-save" "describe-credits"
                  "org-move-up" "org-move-down" "org-promote" "org-demote" "org-promote-subtree" "org-demote-subtree"
                  "org-delete-row" "org-insert-row" "org-next-state" "org-previous-state" "org-act-here"

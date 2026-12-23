@@ -97,7 +97,7 @@ Signals, saying what there is, when there is no such template."
 :TEXT, :RAW or :PATH, giving the string for it, or NIL when there is none.
 {{{NAME}}} is the value, {{{NAME:raw}}} and {{{NAME:path}}} the value read
 the other ways, {{{NAME:date=d MMMM yyyy}}} a date written in Word's pattern
-\(DOCX-FORMAT-DATE: 30 September 2026), as an imported Word template's date
+\(TEMPLATE-FORMAT-DATE: 30 September 2026), as an imported Word template's date
 field has it; {{{#NAME}}}...{{{/NAME}}} is kept when NAME has a value that
 is not empty, {{{^NAME}}}...{{{/NAME}}} when it has none. A brace before a
 place, as in \\title{{{{title}}}}, stays a brace."
@@ -106,9 +106,9 @@ place, as in \\title{{{{title}}}}, stays a brace."
              (if date
                  ;; a date written in the pattern given, else the value as it is
                  (let ((given (funcall field key :raw)))
-                   (multiple-value-bind (y m d) (and given (docx-date-parts given))
+                   (multiple-value-bind (y m d) (and given (template-date-parts given))
                      (if y
-                         (latex-escape (docx-format-date date y m d))
+                         (latex-escape (template-format-date date y m d))
                          (funcall field key :text))))
                  ;; a picture's size is the Word half's: here its path alone
                  (funcall field key (getf place :way))))))

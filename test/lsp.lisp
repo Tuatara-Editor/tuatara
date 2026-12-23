@@ -6,7 +6,7 @@
 (define-test lsp
   :description "JSON read and written as language servers send it, what is not JSON refused with where;
 which servers and formatter each language has, from what Helix knows or as chosen in the init file;
-what marks a project; check-health saying which are installed.")
+what marks a project; self-check saying which are installed.")
 
 (defun buffer-hints (buffer)
   "BUFFER's inlay hints and code lenses, of all its documents, in order of
@@ -119,7 +119,7 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
   (is equal "rustfmt" (first (tuatara.lsp::language-formatter-command 'rust)))
   (is equal '("shfmt") (tuatara.lsp::language-formatter-command 'bash))
   (is equal '("clang-format") (tuatara.lsp::language-formatter-command 'c))
-  ;; said by check-health: a program not installed marked
+  ;; said by self-check: a program not installed marked
   (let ((tuatara-user:*language-servers* '((python ("tuatara-no-such-server" "--stdio")) (rust ("sh"))))
         (tuatara-user:*language-formatters* '((python "tuatara-no-such-formatter"))))
     (multiple-value-bind (formatter servers) (tuatara.lsp:language-tools-words 'python)

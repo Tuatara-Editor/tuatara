@@ -554,7 +554,7 @@ name in a message shows every character it has: U+FDD0 and U+FDD1, which
 Tuatara uses within its own text to mark where a key begins and ends, show as
 =<FDD0>= and =<FDD1>=. Help made from what a file or a language server says,
 such as ~C-u C-x =~ on such a character, shows them the same way, as does the
-health report (~M-x check-health~) for a directory's name or an error in the
+self-check report (~M-x self-check~) for a directory's name or an error in the
 init file.
 
 ~C-h e~ opens the log across the bottom of the frame, 30% of the height,

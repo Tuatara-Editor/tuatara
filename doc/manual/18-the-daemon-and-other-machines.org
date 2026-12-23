@@ -47,7 +47,7 @@ reads what you type in a terminal.
 - =tuatara --client --gui= shows the daemon in a window of its own instead of
   in the terminal. The client draws that window itself, with the graphics card
   as =*gui-renderer*= says, just as plain =tuatara --gui= does. ~M-x
-  check-health~ in it measures each way of drawing on the client's machine.
+  self-check~ in it measures each way of drawing on the client's machine.
 - =tuatara --stop= stops the daemon. It asks nothing; it writes the changes
   you have not saved as auto-saved copies first, as described under
   "Stopping the daemon" below. It ends by saying =tuatara: The daemon NAME

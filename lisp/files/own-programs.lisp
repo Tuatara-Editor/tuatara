@@ -42,25 +42,53 @@ format (ELF) program with the AppImage type 2 mark."
          (tuatara.text:octets-at-p head '(#x7f 69 76 70))
          (= (aref head 8) 65) (= (aref head 9) 73) (= (aref head 10) 2))))
 
+(defun appimage-directory (program)
+  "The directory of the cache the versions of the AppImage PROGRAM are unpacked
+in, appimages/NAME/, NAME its file's; a native name ending in /."
+  (private-cache-directory
+   (format nil "appimages/~a/" (attachment-file-name (tuatara.io:native-file-name program) "program"))))
+
+(defun appimage-unpacked-p (directory)
+  "True when a version of an AppImage is unpacked whole in DIRECTORY, a native
+name ending in /: the file unpacked is written there last."
+  (eq :regular (tuatara.io:path-kind (concatenate 'string directory "unpacked") :follow nil)))
+
+(defun forget-older-appimages (root version)
+  "Delete the versions of an AppImage unpacked in ROOT (APPIMAGE-DIRECTORY) but
+the one of the name VERSION: each named as a version is and unpacked, whole or
+in part, and what a deleting that did not end left. One a program runs from, in
+any session, stays for the next time (CLEAR-CACHE-PATH), as all do where Tuatara
+is not known to have made the directory (CACHE-TOP-KNOWN-MADE-P)."
+  (when (cache-top-known-made-p "appimages/")
+    (loop for (name) in (ignoring-errors-reported ("listing ~a" root) (tuatara.io:directory-entries root))
+          for directory = (concatenate 'string root name "/")
+          when (or (and (cl-ppcre:scan "^[0-9]+-[0-9]+$" name) (string/= name version)
+                        (or (appimage-unpacked-p directory)
+                            (eq :directory (tuatara.io:path-kind (concatenate 'string directory "squashfs-root")
+                                                                 :follow nil))))
+                   ;; moved aside by CLEAR-CACHE-PATH
+                   (and (uiop:string-prefix-p ".gone-" name)
+                        (eq :directory (tuatara.io:path-kind (string-right-trim "/" directory) :follow nil))))
+            do (ignoring-errors-reported ("deleting ~a" directory) (clear-cache-path directory)))))
+
 (defun unpacked-appimage (program cancel)
   "The directory, ending in /, where the AppImage PROGRAM is unpacked, unpacking
 it the first time: run with --appimage-extract, outside the sandbox, as it is
 your own program, into appimages/NAME/ in the cache, NAME its file's, once for
-each version of it, the older ones deleted. It is unpacked under the lock of
-unpacking.lock there, so that a second unpacking of it at the same time, in
-this session or another, waits for the first and takes what it made, and it
-counts as unpacked only once the file unpacked is written beside it, after
-all of it. CANCEL, a cons, a job's, is heeded while the lock is waited for
-and once the unpacking is done."
+each version of it, the older ones not in use deleted (FORGET-OLDER-APPIMAGES).
+It is unpacked under the lock of unpacking.lock there, so that a second
+unpacking of it at the same time, in this session or another, waits for the
+first and takes what it made, and it counts as unpacked only once the file
+unpacked is written beside it, after all of it. CANCEL, a cons, a job's, is
+heeded while the lock is waited for and once the unpacking is done."
   (let* ((stamp (tuatara.io:path-stamp program))
-         (root (private-cache-directory
-                (format nil "appimages/~a/" (attachment-file-name (tuatara.io:native-file-name program) "program"))))
+         (root (appimage-directory program))
          (version (format nil "~d-~d" (tuatara.io:stamp-size stamp) (tuatara.io:stamp-mtime stamp)))
          (directory (tuatara.io:path-join root (format nil "~a/" version)))
          (unpacked (concatenate 'string directory "squashfs-root/"))
          (app-run (concatenate 'string unpacked "AppRun"))
          (done (concatenate 'string directory "unpacked")))
-    (unless (eq :regular (tuatara.io:path-kind done :follow nil))
+    (unless (appimage-unpacked-p directory)
       (tuatara.io:ensure-private-directory root)
       (let ((lock (loop with lock-file = (tuatara.io:path-join root "unpacking.lock")
                         repeat 600
@@ -70,11 +98,8 @@ and once the unpacking is done."
                              (refuse "Stopped before ~a was unpacked" (abbreviated-path program)))
                         finally (refuse "~a is being unpacked elsewhere still" (abbreviated-path program)))))
         (unwind-protect
-             (unless (eq :regular (tuatara.io:path-kind done :follow nil))
-               (dolist (old (ignoring-errors-reported ("listing ~a" root) (tuatara.io:directory-entries root)))
-                 (unless (member (first old) (list version "unpacking.lock") :test #'string=)
-                   (ignoring-errors-reported ("deleting ~a~a" root (first old))
-                     (tuatara.io:delete-tree (tuatara.io:path-join root (first old))))))
+             (unless (appimage-unpacked-p directory)
+               (forget-older-appimages root version)
                ;; what an unpacking that did not end left
                (when (tuatara.io:path-kind directory :follow nil)
                  (ignoring-errors-reported ("deleting ~a" directory) (tuatara.io:delete-tree directory)))
@@ -92,19 +117,44 @@ and once the unpacking is done."
           (sb-posix:close lock))))
     unpacked))
 
-(defun shut-in-program (program cancel)
-  "The program at PROGRAM, a full path (USER-PROGRAM-PATH), made ready to run
-shut in, as two values: the path to run, and what the sandbox is shown of it,
-read only, as SANDBOX-RUN's DIRECTORIES take it. An AppImage runs from its
-unpacked directory (UNPACKED-APPIMAGE, CANCEL heeded), that directory shown; a
-program outside the system's own directories of programs has that file alone
-shown; one in them, nothing."
+(defun call-with-appimage-held (program cancel function)
+  "Call FUNCTION with the directory, ending in /, where the AppImage PROGRAM is
+unpacked (UNPACKED-APPIMAGE, CANCEL heeded), and return what it returns. That
+version is held in use meanwhile, and the directory of them all
+\(HOLD-CACHE-DIRECTORY), so that neither is cleared when the AppImage is changed
+and unpacked again."
+  (call-with-work-held
+   (list (appimage-directory program))
+   (lambda ()
+     (loop repeat 50
+           do (let* ((unpacked (unpacked-appimage program cancel))
+                     (version (tuatara.io:parent-path (string-right-trim "/" unpacked)))
+                     (fd (hold-cache-directory version :cancel cancel)))
+                ;; deleted by another session before it was held, or unpacked anew there, with a lock file not the
+                ;; one held: once more
+                (unwind-protect (when (and (appimage-unpacked-p version)
+                                           (lock-still-named-p fd (tuatara.io:path-join version "in-use.lock")))
+                                  (return (funcall function unpacked)))
+                  (tuatara.runtime:close-fd-quietly fd "~a" version)))
+           finally (refuse "~a is unpacked elsewhere again and again: try again" (abbreviated-path program))))
+   :cancel cancel))
+
+(defun call-with-program-shut-in (program cancel function)
+  "Call FUNCTION, which runs the program at PROGRAM, a full path
+\(USER-PROGRAM-PATH), shut in, and return what it returns. It is given two
+values: the path to run, and what the sandbox is shown of it, read only, as
+SANDBOX-RUN's DIRECTORIES take it. An AppImage runs from its unpacked directory,
+held in use meanwhile (CALL-WITH-APPIMAGE-HELD, CANCEL heeded), that directory
+shown; a program outside the system's own directories of programs has that file
+alone shown; one in them, nothing."
   (cond ((appimage-p program)
-         (let ((unpacked (unpacked-appimage program cancel)))
-           (values (concatenate 'string unpacked "AppRun") (list (string-right-trim "/" unpacked)))))
+         (call-with-appimage-held program cancel
+                                  (lambda (unpacked)
+                                    (funcall function (concatenate 'string unpacked "AppRun")
+                                             (list (string-right-trim "/" unpacked))))))
         ((equal program (tuatara.io:sandbox-find-program (tuatara.io:native-file-name program)))
-         (values program '()))
-        (t (values program (list program)))))
+         (funcall function program '()))
+        (t (funcall function program (list program)))))
 
 (defvar *copies-place* "/tmp/files/"
   "Where a program run on copies of files (RUN-ON-COPIES) sees the copies.")
@@ -162,40 +212,42 @@ on another machine: PATH is read, and NAME stands for it in the table returned
 and in what is said. The program sees them in *COPIES-PLACE*, read only.
 ARGUMENTS is a function given one argument for each group, the list of its
 copies' names as the program sees them, returning the program's arguments.
-PROGRAM is made ready as SHUT-IN-PROGRAM makes it, an AppImage unpacked first;
+PROGRAM is made ready as CALL-WITH-PROGRAM-SHUT-IN does, an AppImage unpacked first;
 DIRECTORIES are shown to it besides. The memory all the sandbox's programs may
 take together (*SANDBOX-TOTAL-MEMORY*) is raised to MEMORY for the run. Returns
 four values: what it printed, how it went and what it said, as SANDBOX-RUN gives
 them, and a table of each copy's name as the program sees it to its file's path
 \(COPIES-ORIGINAL-NAMES). Call it from a job's thread, CANCEL being the job's."
-  (multiple-value-bind (run shown) (shut-in-program program cancel)
-    (tuatara.runtime:job-check-stop)
-    (let ((directory (new-private-directory (private-cache-directory "sandbox-copies/")))
-          (names (make-hash-table :test 'equal)))
-      (unwind-protect
-           (let ((seen (loop for (kind . paths) in groups
-                             collect (loop for given in paths
-                                           for (path . original) = (if (consp given) given (cons given given))
-                                           for n from 1
-                                           for name = (copy-file-name kind n path)
-                                           for copy = (concatenate 'string *copies-place* name)
-                                           do (unless (tuatara.io:copy-regular-file
-                                                       path (concatenate 'string directory name) :cancel cancel)
-                                                (tuatara.runtime:job-check-stop)
-                                                (refuse "~a could not be copied for ~a" (abbreviated-path original)
-                                                       (tuatara.io:native-file-name program)))
-                                              (setf (gethash copy names) original)
-                                           collect copy)))
-                 (tuatara-user:*sandbox-total-memory* (tuatara.io:total-memory-for memory)))
-             (multiple-value-bind (output outcome said)
-                 (apply #'tuatara.io:sandbox-run run (apply arguments seen)
-                        :directories
-                        (append (list (cons (string-right-trim "/" directory) (string-right-trim "/" *copies-place*)))
-                                shown directories)
-                        :memory memory :cancel cancel
-                        (alexandria:remove-from-plist keys :directories :memory :cancel))
-               (values output outcome said names)))
-        (delete-private-directory directory)))))
+  (call-with-program-shut-in
+   program cancel
+   (lambda (run shown)
+     (tuatara.runtime:job-check-stop)
+     (let ((directory (new-private-directory (private-cache-directory "sandbox-copies/")))
+           (names (make-hash-table :test 'equal)))
+       (unwind-protect
+            (let ((seen (loop for (kind . paths) in groups
+                              collect (loop for given in paths
+                                            for (path . original) = (if (consp given) given (cons given given))
+                                            for n from 1
+                                            for name = (copy-file-name kind n path)
+                                            for copy = (concatenate 'string *copies-place* name)
+                                            do (unless (tuatara.io:copy-regular-file
+                                                        path (concatenate 'string directory name) :cancel cancel)
+                                                 (tuatara.runtime:job-check-stop)
+                                                 (refuse "~a could not be copied for ~a" (abbreviated-path original)
+                                                        (tuatara.io:native-file-name program)))
+                                               (setf (gethash copy names) original)
+                                            collect copy)))
+                  (tuatara-user:*sandbox-total-memory* (tuatara.io:total-memory-for memory)))
+              (multiple-value-bind (output outcome said)
+                  (apply #'tuatara.io:sandbox-run run (apply arguments seen)
+                         :directories
+                         (append (list (cons (string-right-trim "/" directory) (string-right-trim "/" *copies-place*)))
+                                 shown directories)
+                         :memory memory :cancel cancel
+                         (alexandria:remove-from-plist keys :directories :memory :cancel))
+                (values output outcome said names)))
+         (delete-private-directory directory))))))
 
 (defun run-on-copies-failure (label outcome said names seconds-setting)
   "Why a program run on copies (RUN-ON-COPIES) gave nothing to show, as a

@@ -1139,8 +1139,8 @@ an encrypted file is handed over says nothing of the text in the debug log."
         (progn (setf *clipboard-sent* kill) (message "On the system clipboard"))
         (message "Nothing to put on the system clipboard"))))
 
-(defun encrypted-health-words ()
-  "What decrypts .gpg files here, as M-x check-health says it."
+(defun encrypted-self-check-words ()
+  "What decrypts .gpg files here, as M-x self-check says it."
   (let ((program (gpg-path)))
     (if program
         (format nil "Encrypted files (.gpg) by ~a, passphrases asked by ~a" program
