@@ -342,6 +342,49 @@
       (true tall)
       (is = 16 (- short tall)))))
 
+(define-test (help key-hints-titled-only-with-room)
+  ;; the keys for what the cursor is on have a title of their own only where a key can be shown under it, and
+  ;; one of the others under that; with less room the title gives way, those keys first
+  (flet ((hints (rows)
+           (let ((shown nil))
+             (let ((tuatara-user:*key-hint-rows* rows)
+                   (tuatara.command:*key-hint-focus-functions*
+                     (list (lambda (editor pending) (declare (ignore editor pending)) '("link" "C-f")))))
+               (run-keys (list "C-x" (lambda ()
+                                       (setf shown (mapcar #'first (tuatara.command::key-hint-panel-rows
+                                                                    tuatara.command:*editor* 100)))))
+                         :text "" :width 100 :height 40))
+             shown)))
+    (is = 0 (length (hints 1)))
+    (loop for rows from 2 to 3
+          for shown = (hints rows)
+          do (is = (1- rows) (length shown))
+             (is eql 0 (search "C-f " (first shown)) "~s" shown)
+             (true (search "C-h lists all" (car (last shown))) "~s" shown))
+    (let ((shown (hints 4)))
+      (is = 3 (length shown))
+      (true (search " link " (first shown)))
+      (is eql 0 (search "C-f " (second shown))))))
+
+(define-test (help key-hints-let-a-killed-buffer-go)
+  ;; the entries kept for the key hints do not hold the buffer they were made for: killed, its text can be collected
+  (let ((held nil))
+    (run-keys (list "C-x b k e a C-j" "C-x"
+                    (lambda ()
+                      (setf held (sb-ext:make-weak-pointer (tuatara.buffer:find-buffer "kea")))
+                      (tuatara.command::key-hint-entries tuatara.command:*editor*))
+                    "C-g"))
+    (true (sb-ext:weak-pointer-value held))
+    (flet ((reaches-p (thing)
+             (labels ((walk (part)
+                        (cond ((consp part) (or (walk (car part)) (walk (cdr part))))
+                              (t (typep part 'tuatara.buffer:buffer)))))
+               (walk thing))))
+      (true tuatara.command::*key-hint-entries-kept*)
+      (false (reaches-p tuatara.command::*key-hint-entries-kept*)))
+    (let ((buffer (tuatara.buffer:find-buffer "kea")))
+      (when buffer (tuatara.buffer:kill-buffer buffer)))))
+
 (define-test (help prefix-keys-leave-the-echo)
   ;; C-x C-h shows its keys in *Help*, the echo row no longer saying C-x-
   (multiple-value-bind (f editor) (run-keys "C-x C-h" :text "" :width 100 :height 30)
@@ -476,7 +519,7 @@
       (true (tuatara.buffer:buffer-local buffer :read-only))
       (false (tuatara.defaults::notify "Inbox" "3 new messages" :source "Mail" :desktop nil))
       (let ((text (tuatara.buffer:buffer-string buffer)))
-        (true (cl-ppcre:scan "^\\d{4}-\\d\\d-\\d\\d \\w{3} \\d\\d:\\d\\d  Mail  Inbox · 3 new messages\\n$" text) "~s" text))
+        (true (cl-ppcre:scan (format nil "^~a  Mail  Inbox · 3 new messages\\n$" *stamp-pattern*) text) "~s" text))
       (is = (tuatara.buffer:buffer-size buffer) (tuatara.display:window-point window))
       (false (tuatara.buffer:buffer-modified-p buffer))
       ;; set, not bound: the thread made here sees it

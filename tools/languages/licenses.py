@@ -53,6 +53,10 @@ def label(dirs):
         names = names_in(licence_files(directory))
         if names:
             break
+    if "LLVM-exception" in names and "Apache-2.0" in names:
+        # an exception is no licence of its own: it goes with the one it is to
+        names = ["Apache-2.0 WITH LLVM-exception" if name == "Apache-2.0" else name
+                 for name in names if name != "LLVM-exception"]
     gnu = [name for name in names if GNU.fullmatch(name)]
     if names and not gnu:
         return " AND ".join(names)
@@ -88,7 +92,7 @@ def main(root=ROOT):
                 dirs.insert(0, os.path.join(root, "build/grammar-sources", cols[0], cols[4]))
             found = label(dirs)
             if found:
-                cols[3] = found.replace(" AND LLVM-exception", " WITH LLVM-exception")
+                cols[3] = found
                 lines[i] = "\t".join(cols)
             else:
                 unknown.append(cols[0])

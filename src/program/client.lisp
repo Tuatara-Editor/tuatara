@@ -17,7 +17,7 @@
 (defun daemon-log-path (name)
   "Where the daemon NAME's log is, as you would type it."
   (tuatara.command:abbreviated-path
-   (tuatara.io:path-join (tuatara.io:native (tuatara.io:cache-directory)) (daemon-log-name name))))
+   (tuatara.io:path-join (tuatara.io:native (tuatara.io:cache-directory :name-only t)) (daemon-log-name name))))
 
 (defparameter *daemon-variables*
   '("SHELL" "PATH" "XDG_*" "DISPLAY" "WAYLAND_DISPLAY" "DBUS_SESSION_BUS_ADDRESS" "SSH_AUTH_SOCK" "GNUPGHOME"
@@ -86,7 +86,7 @@ keeps (*DAEMON-VARIABLES*)."
 it has said it is ready: its log (TUATARA.IO:SESSION-LOG), or /dev/null when
 the log cannot be made."
   (or (tuatara.io:session-log (format nil "the daemon ~a" name) :name (daemon-log-name name))
-      (sb-posix:open "/dev/null" sb-posix:o-wronly)))
+      (sb-posix:open "/dev/null" (logior sb-posix:o-wronly tuatara.runtime:+o-cloexec+))))
 
 (defun run-daemon (name arguments)
   "Be the daemon NAME, as tuatara --daemon started this program, ARGUMENTS
@@ -118,6 +118,8 @@ no one asked (END-DAEMON-ON-TERMINATE). The exit code: 0 once it has stopped,
        daemon :ready (lambda ()
                        (unwind-protect
                             (tuatara.runtime:ignoring-errors-reported ("saying the daemon is ready")
+                              ;; START-DAEMON writes what comes before it on the error output
+                              (tuatara.defaults:write-init-file-report *standard-output*)
                               (format t "ready~%")
                               (finish-output))
                          (sb-posix:dup2 log 1)

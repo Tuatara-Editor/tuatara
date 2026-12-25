@@ -135,7 +135,9 @@ matches only a byte standing on its own, never one inside a character."
 
 (defun character-start-from (rope byte)
   "The first character's start of ROPE at or after BYTE."
-  (if (tuatara.text:char-boundary-p rope byte) byte (tuatara.text:rope-next-boundary rope byte)))
+  (if (tuatara.text:char-boundary-p rope byte)
+      byte
+      (tuatara.text:rope-next-boundary rope (tuatara.text:rope-previous-boundary rope byte))))
 
 (defun literal-scanner (string case-fold)
   "A scanner for STRING's text, nothing in it special, ignoring case when
@@ -319,8 +321,8 @@ O(distance / THREADS). STOP, when given, is asked every megabyte or so
   (when (and (stringp string) (by-pattern-p string case-fold))
     (return-from search-forward
       (multiple-value-bind (found after)
-          (regex-search-forward rope (literal-scanner string case-fold) :start (character-start-from rope start)
-                                                                        :end end :bound end :threads threads :stop stop)
+          (regex-search-forward rope (literal-scanner string case-fold) :start start :end end :bound end
+                                                                        :threads threads :stop stop)
         (values found after))))
   (let* ((needle (needle-octets string case-fold)) (n (length needle))
          (bound end)
@@ -348,7 +350,7 @@ O(distance / THREADS). STOP, when given, is asked every megabyte or so
                                  (t (let ((stretch-end (min to (+ at +search-chunk+))))
                                       (multiple-value-bind (found after)
                                           (regex-search-forward rope (funcall scanner)
-                                                                :start (character-start-from rope at)
+                                                                :start at
                                                                 :end stretch-end :bound bound :threads 1 :stop halt)
                                         (when found (return (cons found after)))
                                         (when (or (eq after :stopped) (>= stretch-end to))

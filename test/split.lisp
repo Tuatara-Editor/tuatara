@@ -603,6 +603,57 @@ background."
             (typed threshold (format nil "l l l m v j j l C-u r r ~a RET" (key-string "a/Xa")))
             "r r over ~d octets" threshold)))))
 
+;; The matches in a rectangle are the same however they are looked for: those a split of a small one takes, a
+;; row's stretch at a time, those of a large one, and those \\<normal>\\[jump-to-match] steps through in each.
+(define-test (split rectangle-matches-alike)
+  (let ((*random-state* (sb-ext:seed-random-state 11)) (checked 0))
+    (flet ((one (text crlf left right)
+             (with-test-buffer (b (tuatara.buffer:unique-buffer-name "block") :text text)
+               (tuatara.command:with-buffer-current (b)
+                 (setf (tuatara.buffer:buffer-line-ending b) (if crlf :crlf :lf))
+                 (let* ((rope (tuatara.buffer:buffer-text b)) (size (tuatara.text:rope-octet-length rope))
+                        (block (tuatara.defaults::make-block-scope 0 size left right nil crlf
+                                                                   (tuatara.display:tab-width-of b)))
+                        (rows (loop for line below (tuatara.buffer:buffer-line-count b)
+                                    for at = (tuatara.buffer:buffer-goto-line b line)
+                                    while (< at size)
+                                    collect (multiple-value-bind (s e)
+                                                (tuatara.display:buffer-screen-slice b at left right)
+                                              (cons s e)))))
+                   (dolist (pattern '("a" "b$" "^a" "^" "$" "x*" "\\s" "(?<=a)b" "a(?!b)" "\\bab" "\\Aa" "b\\z"
+                                      "(?<=\\n)a" "[^a]+" "\\w+" "\\n" "a|b" "é"
+                                      ;; looking back past the line before, and at two characters
+                                      "(?<=[ab]\\s)\\w" "(?<=b\\n.)a" "(?<!b\\n)a" "(?<=x\\n)a" "(?<=\\n\\n)a"))
+                     (let* ((small (tuatara.defaults::split-matcher pattern nil))
+                            (expected (values (tuatara.defaults::split-search
+                                               small (remove-if (lambda (row) (= (car row) (cdr row))) rows))))
+                            (large (mapcar (lambda (match) (cons (first match) (second match)))
+                                           (tuatara.defaults::block-matches
+                                            rope (tuatara.defaults::split-matcher pattern t) block
+                                            (list (cons 0 size))))))
+                       (incf checked)
+                       (is equal expected large "~s in columns ~d-~d of ~s" pattern left right text)
+                       (dolist (scope (list rows block))
+                         (is equal expected
+                             (loop with from = -1 and last = nil
+                                   for match = (tuatara.defaults::nth-match-after b small scope from 1 nil last)
+                                   while (and match (> (car match) from))
+                                   collect match
+                                   do (setf from (car match) last (cdr match)))
+                             "jumping to ~s in columns ~d-~d of ~s" pattern left right text)))))))))
+      (one (format nil "aaba中~%") nil 3 5)
+      (one (format nil "ab~%ax~%~%aa~%") nil 0 1)
+      (dotimes (i 60)
+        (let* ((crlf (zerop (random 3))) (end (if crlf (format nil "~c~%" #\Return) (format nil "~%")))
+               (left (random 5)))
+          (one (with-output-to-string (o)
+                 (dotimes (row (1+ (random 5)))
+                   (dotimes (k (random 9))
+                     (write-string (aref #("a" "b" "ab" "é" "x" " " "中" "	") (random 8)) o))
+                   (write-string end o)))
+               crlf left (+ left 1 (random 5))))))
+    (true (plusp checked))))
+
 (define-test (split pieces-between-stretches)
   ;; the pieces of a scope of several stretches cover the text between them too,
   ;; searched for nothing, so that the text written in their place is whole
@@ -1092,6 +1143,18 @@ end its lines with a carriage return and a newline."
          (text (concatenate 'string filler "BEGIN" (string #\Newline) block "END" (string #\Newline)))
          (pattern (key-string "BEGIN[\\s\\S]*?END")))
     (true (search "Nothing matched" (split-echo (format nil "% s ~a RET" pattern) text)))
+    ;; and says that it may have
+    (dolist (threshold '(33554432 0))
+      (let ((tuatara.defaults::*rewrite-threshold* threshold))
+        (dolist (verb '("split-selection" "jump-to-match"))
+          (unless (and (zerop threshold) (string= verb "jump-to-match"))
+            (true (search "a long match may be missed: split-selection-thorough finds it"
+                          (session-message
+                           (nth-value 1 (run-keys-in-turns (list (format nil "% M-x ~a RET ~a RET"
+                                                                         (key-string verb) pattern)
+                                                                 "")
+                                                           :text text))))
+                  "~a, threshold ~d" verb threshold)))))
     (multiple-value-bind (f editor)
         (run-keys (format nil "% M-x ~a RET ~a RET c Z C-g" (key-string "split-selection-thorough") pattern)
                   :text text
@@ -2419,3 +2482,134 @@ gives."
     (is string= (format nil "Xa1~%Xa2~%a3~%a4~%a5~%a6") (split-text "t v j t i X C-g" text))
     ;; cursors each selecting one line are lines selected too
     (is string= (format nil "Xa1~%Xa2~%Xa3~%Xa4~%a5~%a6") (split-text "t t t V t i X C-g" text))))
+
+(define-modal-test (split pressed-again-at-every-cursor-as-at-one)
+  ;; a command that goes on from its own last run, or from a mark left before, does at every cursor what it does
+  ;; at one: the first line changed alone, then every line with the same keys at three cursors
+  (loop for (keys line . after)
+          in '(("M-SPC" "a      b") ("M-SPC M-SPC" "a      b") ("M-SPC M-SPC M-SPC" "a      b")
+               ("M-SPC M-SPC M-SPC M-SPC" "a      b") ("M-SPC x M-SPC" "a      b")
+               ("C-e M-/" "fo" "foobar" "foobaz") ("C-e M-/ M-/" "fo" "foobar" "foobaz")
+               ("C-e M-/ M-/ M-/ M-/" "fo" "foobar" "foobaz")
+               ("C-M-SPC C-M-SPC C-w" "x (a) (b) c")
+               ("C-SPC C-f C-f C-SPC C-SPC C-SPC C-f C-w" "abcdefg")
+               ("C-SPC C-f C-f C-SPC C-u C-SPC C-u C-SPC Z" "abcdefg")
+               ;; run again by repeat
+               ("M-SPC C-x z" "a      b") ("M-SPC C-x z z" "a      b") ("M-SPC C-x z z z" "a      b")
+               ("C-e M-/ C-x z" "fo" "foobar" "foobaz") ("C-d C-x z z" "abcdefg") ("M-f C-x z C-d" "ab cd ef gh"))
+        do (dolist (insert '(nil t))
+             (flet ((run (keys count)
+                      (split-text keys (format nil "~{~a~^~%~}" (append (loop repeat count collect line) after)))))
+               (let* ((keys (format nil "l ~:[~;i ~]~a" insert (if insert keys (substitute #\i #\Z keys))))
+                      (one (run keys 1))
+                      (cut (position #\Newline one)))
+                 (is string= (format nil "~v@{~a~%~:*~}~*~@[~a~]" 3 (subseq one 0 cut)
+                                     (and cut (subseq one (1+ cut))))
+                     (format nil "~a~:[~%~;~]" (run (format nil "t t ~a" keys) 3) cut)
+                     "~a" keys))))))
+
+(define-modal-test (split selection-made-again-by-repeat-at-every-cursor)
+  ;; at cursors typed at, with the selection the command acted on made again at each
+  (let ((text (format nil "abcdefgh~%abcdefgh")))
+    (is string= (format nil "afgh~%afgh") (split-text "l t i C-SPC C-f C-f C-w C-x z C-g" text))
+    (is string= (format nil "ah~%ah") (split-text "l t i C-SPC C-f C-f C-w C-x z z C-g" text))
+    (is string= (format nil "  d~%  d") (split-text "l t i M-x s e l e c t - w o r d RET C-w C-x z C-g"
+                                                    (format nil "ab c d~%ab c d")))
+    ;; recorded keys played again run their own commands
+    (is string= (format nil "ah~%ah") (split-text "l t i C-x ( C-d C-d C-x ) C-x e C-x z C-g" text))))
+
+(define-modal-test (split one-undo-takes-back-a-word-tried-at-every-cursor)
+  (let ((text (format nil "fo~%fo~%foobar~%foobaz")))
+    (is string= text (split-text "A C-g t A C-g M-/ M-/ u" text))
+    (is string= text (split-text "A C-g t A M-/ M-/ C-g u" text))
+    (is string= text (split-text "A M-/ M-/ C-g u" text))))
+
+(define-modal-test (split undo-after-a-word-tried-takes-back-the-last-command-alone)
+  ;; the words tried at the cursors are over once another command runs there
+  (let ((text (format nil "fo~%fo~%foobar~%foobaz")))
+    (dolist (keys '("C" "h C" "M-SPC" "i x C-g" "i x M-SPC C-g"))
+      (is string= (split-text (if (search "M-SPC C-g" keys) "t A M-/ C-g" "t A M-/ C-g") text)
+          (session-text (nth-value 1 (run-keys-in-turns (list (format nil "t A M-/ C-g ~a u" keys))
+                                                        :text text :mode 'tuatara.defaults::lisp-mode)))
+          "~a" keys))))
+
+(defun versions-after-each (steps text)
+  "The buffer's version after each of STEPS, key sequences typed one after another in a Lisp buffer holding TEXT,
+that before the first of them first."
+  (let ((versions '()))
+    (flet ((note () (push (tuatara.buffer:buffer-version (tuatara.defaults::current-buffer)) versions)))
+      (run-keys-in-turns (cons #'note (loop for step in steps collect step collect #'note))
+                         :text text :mode 'tuatara.defaults::lisp-mode))
+    (nreverse versions)))
+
+(defun version-string (version)
+  "The text of VERSION, a buffer's version."
+  (tuatara.text:rope-string (tuatara.text:version-rope version)))
+
+(defun first-undo-gone-wrong (steps versions)
+  "The number, text wanted and text found of the first u among STEPS that did not leave the text as it was before
+the last change not yet undone, VERSIONS those after each step (VERSIONS-AFTER-EACH); NIL when each did. The words
+tried by M-/ one after another are one change."
+  (loop with before-changes = '() and trying = nil
+        for (before after) on versions
+        for step in steps
+        for number from 1
+        for changed = (not (eq before after))
+        do (cond ((string= step "u")
+                  (let ((wanted (version-string (if before-changes (pop before-changes) before)))
+                        (found (version-string after)))
+                    (unless (string= wanted found) (return (list number wanted found)))))
+                 ((and changed (not trying)) (push before before-changes))
+                 ((and changed (string/= step "M-/")) (push before before-changes)))
+           (setf trying (and (string= step "M-/") (or trying changed)))))
+
+(define-modal-test (split random-commands-at-the-cursors-undo-one-by-one)
+  ;; commands that go on from their own last run among others that do not, at one to four cursors
+  (let ((random (sb-ext:seed-random-state 24)) (text (format nil "fo  a~%fo  b~%fo  c~%fo  d~%foobar~%foobaz")))
+    (flet ((steps (choices count) (loop repeat count collect (nth (random (length choices) random) choices)))
+           (texts (steps) (mapcar #'version-string (versions-after-each steps text))))
+      (loop repeat 150
+            for steps = (append '("l") (loop repeat (random 4 random) collect "t")
+                                (steps '("M-/" "M-/" "M-/" "M-SPC" "M-SPC" "C" "i x C-g" "h" "l" "u" "t" "DEL") 14))
+            do (false (first-undo-gone-wrong steps (versions-after-each steps text)) "~{~a~^ ~}" steps))
+      ;; one cursor left of two does what no cursors do, but that undo leaves it where it is: the undos come last
+      (loop repeat 100
+            for steps = (append (steps '("M-/" "M-/" "M-SPC" "M-SPC" "C" "i x C-g" "h" "l") 10)
+                                (loop repeat 8 collect "u"))
+            do (is equal (texts (cons "l" steps)) (cddr (texts (list* "l" "t" "DEL" steps))) "~{~a~^ ~}" steps)))))
+
+(define-modal-test (split deletion-takes-the-selection-at-every-cursor)
+  ;; in INSERT too, where DEL and <delete> are typed once for all the cursors
+  (let ((text (format nil "abcd~%abcd")))
+    (dolist (key '("DEL" "<delete>"))
+      (is string= (format nil "ad~%ad") (split-text (format nil "l t i C-SPC C-f C-f ~a C-g" key) text) "~a" key)
+      (is string= (format nil "aXd~%aXd") (split-text (format nil "l t i C-SPC C-f C-f ~a X C-g" key) text) "~a" key)
+      (is string= text (split-text (format nil "l t i C-SPC C-f C-f ~a C-g u" key) text) "~a" key))))
+
+(define-modal-test (split kill-before-the-newest-at-every-cursor)
+  ;; a kill made at the cursors, one kill older now, pasted by its number: each cursor its own part again
+  (let ((text (format nil "ab~%cd")))
+    (is string= text
+        (session-text (nth-value 1 (run-keys-in-turns
+                                    (list "t i C-k" (lambda () (tuatara.defaults::kill-text "zz" :append nil))
+                                          "C-u 2 C-y C-g")
+                                    :text text))))))
+
+(define-modal-test (split first-copy-of-a-session-at-every-cursor)
+  ;; M-w at the cursors with nothing on the kill ring yet
+  (is string= (format nil "abab~%cdcd") (split-text "t i C-SPC C-e M-w C-y C-g" (format nil "ab~%cd"))))
+
+(define-modal-test (split snippet-put-in-whole-at-every-cursor)
+  ;; at several cursors a snippet goes in filled in as it gives it, at each, with no field to go through
+  (with-snippets (("fundamental-mode" "loop" (format nil "# key: lo~%# --~%for ${1:item} { $1 }")))
+    (let ((tuatara.defaults::*modal-editing* t))
+      (is string= (format nil "a for item { item }x~%b for item { item }x")
+          (split-text "t A SPC l o TAB x C-g" (format nil "a~%b"))))))
+
+(define-modal-test (split empty-item-set-in-again-at-every-cursor)
+  ;; TAB again on an empty Org item goes on from where the item was, at each cursor
+  (flet ((run (keys)
+           (session-text (nth-value 1 (run-keys-in-turns (list keys) :text (format nil "- a~%  - ~%  - ") :point 4
+                                                                     :mode 'tuatara.defaults::org-mode)))))
+    (is string= (format nil "- a~%  - ~%    - ") (run "t A TAB"))
+    (is string= (format nil "- a~%  - ~%- ") (run "t A TAB TAB"))))

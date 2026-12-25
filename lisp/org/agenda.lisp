@@ -201,8 +201,7 @@ done one noted). It holds also the
 FACTS of its dates the agenda works with, read once (ORG-ENTRY-FACTS). Its KIND
 is :HEADLINE, or :CHECKBOX for a list item with a checkbox kept as a task (an
 open box TODO, a ticked one DONE); SKIP, the stretches of its text that are its
-checkbox items' own, (START . END), read for them rather than for it. LINE,
-the line it begins on, from 0, when known."
+checkbox items' own, (START . END), read for them rather than for it."
   (file nil :documentation "The path of the file an agenda entry is in.")
   (text nil :documentation "The whole text of the file an agenda entry is in, as it was read.")
   (position nil :documentation "The character of its file's text an agenda entry's headline begins at.")
@@ -234,8 +233,7 @@ OPEN) or (:DONE-NOTE TIMESTAMP NIL NIL TICKED).")
 task.")
   (skip nil
         :documentation "The stretches of an agenda entry's text that belong to its checkbox items, each (START . END),
-in the order of the text, read for them rather than for it.")
-  (line nil :documentation "The line an agenda entry's headline or item begins on in its file's text, from 0, or NIL."))
+in the order of the text, read for them rather than for it."))
 
 (defun org-known-tags (&rest buffers)
   "The tags used in BUFFERS and in the agenda files: the headings' and the
@@ -372,7 +370,7 @@ second value, and its TODO keywords (ORG-TODO-KEYWORDS-OF) as a third."
         (org-walk-entries (lambda (entry headline)
                             (let ((items (org-agenda-checkbox-items headline)))
                               (setf (agenda-entry-skip entry) (mapcar #'cdr items))
-                              (push (agenda-entry-read-text entry done) entries)
+                              (push (agenda-entry-read-text entry headline done) entries)
                               (dolist (item items)
                                 (push (org-agenda-checkbox-entry path text (car item) (cdr item)
                                                                  (1+ (agenda-entry-level entry))
@@ -387,12 +385,6 @@ second value, and its TODO keywords (ORG-TODO-KEYWORDS-OF) as a third."
                                     collect (org-agenda-checkbox-entry path text (car item) (cdr item) 1
                                                                        file-tags file-category))
                               entries)))
-      ;; the line each begins on, counted in one pass over the text
-      (let ((line 0) (at 0))
-        (dolist (entry (sort (copy-list entries) #'< :key #'agenda-entry-position))
-          (incf line (count #\Newline text :start at :end (agenda-entry-position entry)))
-          (setf at (agenda-entry-position entry)
-                (agenda-entry-line entry) line)))
       (values entries tree keywords))))
 
 (defun org-agenda-checkbox-items (node)
@@ -427,7 +419,8 @@ when its last note of a state says DONE."
                                         :priority (org-checkbox-priority title) :title title
                                         :tags tags :local-tags '() :category category
                                         :heading (format nil "~a ~a" keyword title)
-                                        :properties '() :kind :checkbox))))
+                                        :properties '() :kind :checkbox)
+                 item)))
     ;; when it was ticked: its latest note of DONE
     (when done
       (let ((groups (nth-value 1 (cl-ppcre:scan-to-strings *org-done-note-scanner*
@@ -454,12 +447,13 @@ changed."
         collect (multiple-value-bind (source key) (org-agenda-file-source path)
                   (list path (if (or (null source) (eq source :disk)) source (org-open-text source)) key))))
 
-(defun org-agenda-open-snapshot ()
+(defun org-agenda-open-snapshot (&key (decrypted t))
   "On the editor's thread: the agenda files open now, as their buffers have
 them (ORG-AGENDA-SNAPSHOT), for ORG-AGENDA-SNAPSHOT-WITH to finish on another
 thread. They are the buffers visiting an Org file, or a file the agenda reads
-\(ORG-AGENDA-FILES-IN-FORCE).
-Nothing on disk is looked at."
+\(ORG-AGENDA-FILES-IN-FORCE). With DECRYPTED NIL, those holding text
+decrypted in them (TUATARA.IO:BUFFER-PLAINTEXT-P) are left out, their files
+then read as they are on disk. Nothing on disk is looked at."
   (let ((named (loop for file in (org-agenda-files-in-force)
                      for path = (agenda-file-native file)
                      when path collect path)))
@@ -467,7 +461,8 @@ Nothing on disk is looked at."
      (loop for buffer in tuatara.buffer:*buffers*
            for file = (tuatara.buffer:buffer-file buffer)
            for path = (and file (tuatara.io:native file))
-           when (and path (or (uiop:string-suffix-p path ".org") (member path named :test #'equal)))
+           when (and path (or (uiop:string-suffix-p path ".org") (member path named :test #'equal))
+                     (or decrypted (not (tuatara.io:buffer-plaintext-p buffer))))
              collect path))))
 
 (defparameter *org-agenda-carried-settings*
@@ -493,7 +488,7 @@ they are on the editor's (TUATARA.RUNTIME:CARRY-SETTINGS).")
 targets of a refile read in the background): the agenda files in force are
 then not the snapshot's (ORG-AGENDA-FILE-PATHS).")
 
-(defun org-agenda-work (function &key (settings *org-agenda-carried-settings*) paths)
+(defun org-agenda-work (function &key (settings *org-agenda-carried-settings*) paths (decrypted t))
   "On the editor's thread: FUNCTION made ready to run on another thread. The
 function returned calls it with the same arguments, there with a snapshot of
 the agenda files (*ORG-AGENDA-SNAPSHOT*): those open taken here
@@ -501,8 +496,8 @@ the agenda files (*ORG-AGENDA-SNAPSHOT*): those open taken here
 read there (ORG-AGENDA-SNAPSHOT-WITH); and with the settings named by
 SETTINGS, a list, as they are here (TUATARA.RUNTIME:CARRY-SETTINGS). With
 PATHS, a list of native paths, the snapshot is of those files rather than the
-agenda's."
-  (let ((open (org-agenda-open-snapshot)))
+agenda's. With DECRYPTED NIL, no text decrypted in a buffer is in it."
+  (let ((open (org-agenda-open-snapshot :decrypted decrypted)))
     (tuatara.runtime:carry-settings
      settings
      (lambda (&rest arguments)
@@ -510,12 +505,13 @@ agenda's."
              (*org-agenda-snapshot-of-others* (and paths t)))
          (apply function arguments))))))
 
-(defun org-agenda-in-background (name work &key (settings *org-agenda-carried-settings*) paths)
+(defun org-agenda-in-background (name work &key (settings *org-agenda-carried-settings*) paths (decrypted t))
   "Call WORK, a function, on a thread of its own named NAME with a snapshot of
-the agenda files, or of PATHS, and SETTINGS, as ORG-AGENDA-WORK gives them.
-The thread is returned."
+the agenda files, or of PATHS, and SETTINGS and DECRYPTED, as ORG-AGENDA-WORK
+gives them. The thread is returned."
   (tuatara.runtime:make-guarded-thread
-   (org-agenda-work (lambda () (funcall work *org-agenda-snapshot*)) :settings settings :paths paths)
+   (org-agenda-work (lambda () (funcall work *org-agenda-snapshot*)) :settings settings :paths paths
+                    :decrypted decrypted)
    :name name))
 
 (defun org-agenda-snapshot-with (open &optional (paths (org-agenda-file-paths)))
@@ -563,14 +559,10 @@ BUFFER holding more than *ORG-FILE-READ-LIMIT* octets."
   "The text of the file at PATH read from disk as the agenda reads it: through
 a descriptor that waits on no pipe or device, a regular file of at most
 *ORG-FILE-READ-LIMIT* octets, an octet that is not UTF-8 read as a
-replacement character; NIL when it cannot be read so, said when too large."
+replacement character; NIL when it cannot be read so."
   (ignoring-errors-reported ("reading ~a for the agenda" path)
     (tuatara.io:file-text path :limit *org-file-read-limit* :replacement (code-char #xFFFD)
-                               :too-large (lambda (name size)
-                                            (declare (ignore name size))
-                                            (message "~a is not read: larger than ~a" (abbreviated-path path)
-                                                     (octets-words *org-file-read-limit*))
-                                            nil))))
+                               :too-large (constantly nil))))
 
 (defun org-agenda-source-text (path source)
   "The text of the agenda file at PATH read from SOURCE (ORG-AGENDA-FILE-SOURCE
@@ -609,14 +601,15 @@ no regular file there (a pipe or a device is never waited on)."
 
 (defun org-agenda-file-read (path)
   "What the agenda keeps of the agenda file at PATH (native), read again only
-when it changed: (KEY ENTRIES KEYWORDS HEADINGS), KEY what tells whether it
+when it changed: (KEY ENTRIES KEYWORDS HEADINGS WHY), KEY what tells whether it
 changed, ENTRIES as ORG-AGENDA-FILE-ENTRIES gives them, KEYWORDS its TODO
 keywords as ORG-TODO-KEYWORDS-OF gives them, HEADINGS all its headings, those
 the agenda leaves out too, each (LEVEL TITLES POSITION), TITLES from the top
-heading down; NIL when it cannot be read. A file on disk too large to read
-\(*ORG-FILE-READ-LIMIT*) is kept as one with no entries, so that it is said
-once and not tried again until it changes. An error reading its text names
-the file. In a job in the background asked to stop, it ends the job instead
+heading down; NIL when it cannot be opened. A file too large to read
+\(*ORG-FILE-READ-LIMIT*) or whose text cannot be read is kept as one with no
+entries and WHY in words, its name first, which is said once; it is not tried
+again until it changes, and the other files are shown. In a job in the
+background asked to stop, it ends the job instead
 \(TUATARA.RUNTIME:JOB-CHECK-STOP)."
   (tuatara.runtime:job-check-stop)
   (multiple-value-bind (source key) (org-agenda-file-source path)
@@ -625,19 +618,31 @@ the file. In a job in the background asked to stop, it ends the job instead
         (if (and kept (equal (first kept) key))
             kept
             (let ((text (org-agenda-source-text path source)))
-              (cond (text
-                     (handler-bind ((error (lambda (condition)
-                                             (refuse "~a could not be read: ~a" (file-namestring path)
-                                                     (tuatara.runtime:failure-words condition)))))
-                       (multiple-value-bind (entries tree keywords) (org-agenda-file-entries path text)
-                         (setf (gethash path *org-agenda-file-cache*)
-                               (list key entries keywords
-                                     (loop for headline in (org-headlines tree)
-                                           collect (list (org-property headline :level) (org-headline-path headline)
-                                                         (org-node-begin headline))))))))
-                    ((and (eq source :disk) (> (org-agenda-source-size key) *org-file-read-limit*))
-                     (setf (gethash path *org-agenda-file-cache*)
-                           (list key '() *org-standard-todo-keywords* '()))))))))))
+              (flet ((left-out (control &rest arguments)
+                       (let ((why (format nil "~a ~?" (file-namestring path) control arguments)))
+                         (message "~a; it is left out of the agenda" why)
+                         (list key '() *org-standard-todo-keywords* '() why))))
+                (cond (text
+                       (setf (gethash path *org-agenda-file-cache*)
+                             (handler-case
+                                 (multiple-value-bind (entries tree keywords) (org-agenda-file-entries path text)
+                                   (list key entries keywords
+                                         (loop for headline in (org-headlines tree)
+                                               collect (list (org-property headline :level) (org-headline-path headline)
+                                                             (org-node-begin headline)))))
+                               ;; a stack or a heap used up is no error to Lisp, but it is this file's all the same
+                               ((or error storage-condition) (condition)
+                                 (left-out "could not be read: ~a" (tuatara.runtime:failure-words condition))))))
+                      ((and (eq source :disk) (> (org-agenda-source-size key) *org-file-read-limit*))
+                       (setf (gethash path *org-agenda-file-cache*)
+                             (left-out "is not read: larger than ~a" (octets-words *org-file-read-limit*))))))))))))
+
+(defun org-agenda-files-left-out (&optional (paths (org-agenda-file-paths)))
+  "Why each of the agenda files PATHS that could not be read is left out of
+the agenda, in words that begin with its name."
+  (loop for path in paths
+        for why = (fifth (org-agenda-file-read path))
+        when why collect why))
 
 (defun org-agenda-entries (path)
   "The entries of the agenda file at PATH (native), as ORG-AGENDA-FILE-READ
@@ -925,9 +930,10 @@ line, the days to its deadline (ORG-AGENDA-DEADLINE-ITEM)."
       (make-org-agenda-item :day day :type type :extra extra :time of-day :entry entry :title title :urgency urgency
                             :end (or end range-end) :deadline-days deadline-days))))
 
-(defun agenda-entry-read-text (entry &optional (done-keywords '("DONE")))
+(defun agenda-entry-read-text (entry &optional node (done-keywords '("DONE")))
   "Fill ENTRY's STAMPS, RANGES and LOGS from its own text, not its planning
-line, a comment line's left out; ENTRY. A note of a state changed is logged as
+line, a comment line's left out, nor a date in the code or the examples of
+NODE, its headline or list item (ORG-AS-WRITTEN-P); ENTRY. A note of a state changed is logged as
 done when the state is one of DONE-KEYWORDS, its file's. A clock is read from
 its CLOCK: on (ORG-READ-CLOCK-LINE), how long it ran and when it stopped kept
 when its line says both. Complexity: O(the length of its text and its checkbox items)."
@@ -972,11 +978,12 @@ when its line says both. Complexity: O(the length of its text and its checkbox i
              (unless (org-planning-line-p text :start line-start :end line-end)
                (cl-ppcre:do-scans (s e range-starts range-ends *org-agenda-stamp-scanner* text nil
                                    :start line-start :end line-end)
-                 (if (aref range-starts 0)
-                     (let ((dash (search ">--<" text :start2 s :end2 e)))
-                       (push (list (subseq text s (1+ dash)) (subseq text (+ dash 3) e)) ranges))
-                     (let ((stamp (subseq text s e)))
-                       (when (or (org-agenda-ts stamp) (org-agenda-rule stamp)) (push stamp stamps)))))))
+                 (cond ((and node (org-as-written-p node s)))
+                       ((aref range-starts 0)
+                        (let ((dash (search ">--<" text :start2 s :end2 e)))
+                          (push (list (subseq text s (1+ dash)) (subseq text (+ dash 3) e)) ranges)))
+                       (t (let ((stamp (subseq text s e)))
+                            (when (or (org-agenda-ts stamp) (org-agenda-rule stamp)) (push stamp stamps))))))))
     (setf (agenda-entry-stamps entry) (nreverse stamps)
           (agenda-entry-ranges entry)
           (remove-if-not (lambda (r) (and (org-agenda-ts (first r)) (org-agenda-ts (second r)))) (nreverse ranges))

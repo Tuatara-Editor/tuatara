@@ -71,10 +71,11 @@ major mode takes names (MODE-NAME-CHAR-P)."
     (lambda (char) (mode-name-char-p mode char))))
 
 (defun word-completion-kind (buffer)
-  "What kind of text BUFFER holds as to who may see it: :ENCRYPTED for the
-decrypted text of an encrypted file, :EVIDENCE for a file in an evidence
-directory, :SAFE for another file opened safely, NIL for any other text."
-  (cond ((encrypted-buffer-p buffer) :encrypted)
+  "What kind of text BUFFER holds as to who may see it: :ENCRYPTED for text
+decrypted in it (TUATARA.IO:BUFFER-PLAINTEXT-P), :EVIDENCE for a file in an
+evidence directory, :SAFE for another file opened safely, NIL for any other
+text."
+  (cond ((tuatara.io:buffer-plaintext-p buffer) :encrypted)
         ((buffer-evidence buffer) :evidence)
         ((tuatara.io:safe-visit-p buffer) :safe)))
 
@@ -209,46 +210,25 @@ order to be kept. NIL when there are none."
     (when start
       (values start position candidates #'word-completion-annotation nil (word-part-function buffer) t))))
 
-(define-record (word-expansion (:constructor make-word-expansion (buffer start end words prefix undo)) (:copier nil))
-  "The words EXPAND-WORD is putting in one after another. BUFFER and VERSION
-are the buffer and the version of its text after the last word went in. START
-and END are where the text replaced starts and ends. WORDS are the words, INDEX
-the one in now (-1 for the text as typed), PREFIX the text as typed, and UNDO
-the buffer's undo history before the first word went in."
-  (buffer nil :documentation "The buffer EXPANSION is putting words in.")
-  (version nil :documentation "The version of the text of the buffer of EXPANSION after the last word went in.")
-  (start nil :documentation "Where the text EXPANSION replaces starts.")
-  (end nil :documentation "Where the text EXPANSION replaces ends.")
+(define-record (word-expansion (:constructor make-word-expansion (words prefix)) (:copier nil))
+  "The words EXPAND-WORD is putting in one after another before point: WORDS,
+INDEX the one in now (-1 for the text as typed), and PREFIX the text as typed."
   (words nil :documentation "The words EXPANSION puts in one after another.")
   (index -1 :documentation "The index in its words of the one in now, -1 for the text as typed.")
-  (prefix nil :documentation "The text as typed that EXPANSION started from.")
-  (undo nil :documentation "The undo history of the buffer of EXPANSION before the first word went in."))
+  (prefix nil :documentation "The text as typed that EXPANSION started from."))
 
-(defvar *word-expansion* nil
-  "The WORD-EXPANSION under way, while EXPAND-WORD puts words in one after another.")
+(defun word-expansion-text (expansion)
+  "What EXPANSION has before point now: its word, or the text as typed."
+  (let ((index (word-expansion-index expansion)))
+    (if (minusp index) (word-expansion-prefix expansion) (nth index (word-expansion-words expansion)))))
 
-(defun word-expansion-continues-p (buffer)
-  "True when the last command was EXPAND-WORD and nothing has changed since it
-put in a word at point of BUFFER."
-  (let ((state *word-expansion*))
-    (and state
-         (eq (editor-last-command *editor*) 'expand-word)
-         (eq (word-expansion-buffer state) buffer)
-         (eq (word-expansion-version state) (tuatara.buffer:buffer-version buffer))
-         (= (word-expansion-end state) (tuatara.buffer:buffer-point buffer)))))
-
-(defun word-expansion-put (buffer state index)
-  "Replace the text STATE (a WORD-EXPANSION) says went in by word INDEX, or by
-the text as typed for -1, and make it the one under way. All the words put in
-one after another are one step to undo."
-  (let* ((text (if (minusp index) (word-expansion-prefix state) (nth index (word-expansion-words state))))
-         (after (tuatara.buffer:buffer-replace buffer (word-expansion-start state) (word-expansion-end state) text)))
-    (setf (tuatara.buffer:buffer-point buffer) after)
-    (tuatara.buffer:merge-undo-groups buffer (word-expansion-undo state))
-    (setf (word-expansion-version state) (tuatara.buffer:buffer-version buffer)
-          (word-expansion-end state) after
-          (word-expansion-index state) index
-          *word-expansion* state)))
+(defun word-expansion-put (buffer expansion index)
+  "Put word INDEX of EXPANSION, or for -1 the text as typed, in BUFFER in
+place of what EXPANSION has before point, point after it. Returns EXPANSION."
+  (let* ((end (point)) (start (- end (tuatara.text:string-octet-length (word-expansion-text expansion)))))
+    (setf (word-expansion-index expansion) index)
+    (goto (tuatara.buffer:buffer-replace buffer start end (word-expansion-text expansion)))
+    expansion))
 
 (define-command expand-word ()
   "Put in place of the start of the word before point the nearest word that
@@ -265,19 +245,16 @@ the case typed is kept."
   (let ((b (current-buffer)))
     (when (tuatara.display:hex-view-p b) (refuse "Nothing to expand in the hex view"))
     (check-writable b)
-    (if (word-expansion-continues-p b)
-        (let* ((state *word-expansion*) (next (1+ (word-expansion-index state))))
-          (cond ((< next (length (word-expansion-words state))) (word-expansion-put b state next))
-                (t (word-expansion-put b state -1)
-                   (message "No more words start with ~a" (word-expansion-prefix state)))))
-        (let ((undo (tuatara.buffer:buffer-undo-stack b)))
+    (with-last-run (expansion b 'expand-word :one-undo t)
+      (if expansion
+          (let ((next (1+ (word-expansion-index expansion))))
+            (cond ((< next (length (word-expansion-words expansion))) (word-expansion-put b expansion next))
+                  (t (message "No more words start with ~a" (word-expansion-prefix expansion))
+                     (word-expansion-put b expansion -1))))
           (multiple-value-bind (start candidates prefix) (word-completion-candidates b (point))
-            (if (null start)
-                (message "No word to expand here")
-                (word-expansion-put b (make-word-expansion b start (point)
-                                                           (mapcar #'tuatara.command:candidate-string candidates)
-                                                           prefix undo)
-                                    0)))))))
+            (cond (start (let ((words (mapcar #'tuatara.command:candidate-string candidates)))
+                           (word-expansion-put b (make-word-expansion words prefix) 0)))
+                  (t (message "No word to expand here") nil)))))))
 
 (define-command complete-word ()
   "List the words in the buffers that start with the text before point beside

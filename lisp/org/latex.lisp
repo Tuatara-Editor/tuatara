@@ -695,6 +695,8 @@ is outside the directories an export may take files from
       (unless (latex-file-name-p full)
         (export-note "~a, so left out" (latex-file-name-refusal (tuatara.io:native-file-name full)))
         (not-shown))
+      ;; LaTeX puts a JPEG in the PDF whole, and of a PNG the picture alone
+      (export-note-kept-picture full (org-export-found-path path) '(:jpeg))
       (pushnew full (org-latex-pictures *org-export*) :test #'string=))
     (format nil "\\includegraphics[~a]{~a}" (if (and (null width) (null height) (zerop (length options)))
                                                 (format nil "width=~a" *picture-latex-width*)
@@ -1129,9 +1131,9 @@ out to fit (ORG-LATEX-FITTED-TABLE)."
                                    (org-latex-objects-between objects begin end out :newlines newlines))))
 
 (defun org-latex-string (string)
-  "STRING, a line of Org text such as a keyword's value, as LaTeX (ORG-PARSE-LINE)."
+  "STRING, a line of Org text such as a keyword's value, as LaTeX (ORG-EXPORT-LINE)."
   (let ((*org-export-text* string))
-    (org-latex-objects-text (org-parse-line string))))
+    (org-latex-objects-text (org-export-line string))))
 
 (defun org-latex-link (node out)
   "Write the link NODE to OUT: to the web as \\href, a picture shown, a place
@@ -1159,11 +1161,15 @@ description (ORG-EXPORT-LINK-KIND)."
                 (format out "\\~:[ref~;autoref~]{~a}" (org-export-enhanced *org-export*) (org-latex-label value)))
                ((eq kind :heading)
                 (format out "\\hyperref[~a]{~a}" (org-latex-label value)
-                        (or description (with-output-to-string (s)
-                                          (let ((*org-export-text* *org-export-text*))
-                                            (org-latex-objects-between (org-property value :title)
-                                                                       (org-property value :title-begin)
-                                                                       (org-property value :title-end) s))))))
+                        (or description
+                            (org-export-linked-title
+                             value
+                             (lambda ()
+                               (with-output-to-string (s)
+                                 (org-latex-objects-between (org-property value :title)
+                                                            (org-property value :title-begin)
+                                                            (org-property value :title-end) s)))
+                             #'latex-escape))))
                (t (format out "\\hyperref[~a]{~a}" (org-latex-label value) (or description (latex-escape path))))))
         (:plain (write-string (or description (latex-escape value)) out))))))
 
@@ -1344,7 +1350,11 @@ as written."
 written as text" unfit))
     (if (or (null way) (notany #'identity keyed) unfit)
         (write-string (org-latex-as-written node) out)
-        (flet ((note (text) (let ((text (string-trim " " text))) (and (plusp (length text)) (latex-escape text))))
+        (flet ((note (text) (let ((text (string-trim " " text)))
+                             (cond ((zerop (length text)) nil)
+                                   ;; in braces, so that a bracket of its own does not end it
+                                   ((find-if (lambda (c) (find c "[]()")) text) (format nil "{~a}" (latex-escape text)))
+                                   (t (latex-escape text)))))
                (full (name) (or (cdr (assoc name *org-cite-names* :test #'string=)) name)))
           (let* ((global-prefix (and (not (first keyed)) (first parts)))
                  (global-suffix (and (not (car (last keyed))) (rest parts) (car (last parts))))
@@ -1457,7 +1467,11 @@ are written."
          (num (org-export-option "num"))
          (language (or (org-export-keyword "LANGUAGE") *org-default-language*)))
     (lambda (name way)
-      (flet ((keyword-values () (org-export-keyword-all (string-upcase name))))
+      (flet ((keyword-values () (org-export-keyword-all (string-upcase name)))
+             (written (value)
+               ;; VALUE, the title's, author's or date's, as the place asks for it
+               (org-refuse-hidden-as-written name way (list value))
+               (if (eq way :raw) value (org-latex-string value))))
         (cond
           ((string= name "body") body)
           ((string= name "created") (org-export-created))
@@ -1490,9 +1504,9 @@ are written."
            (format nil "~:{\\newfontfamily\\~a{~a}[BoldFont={~a},ItalicFont={~a},BoldItalicFont={~a}]~%~}"
                    (mapcar (lambda (f) (list (cdr f) (car f) (car f) (car f) (car f)))
                            (org-latex-fallbacks *org-export*))))
-          ((string= name "title") (if (eq way :raw) title (org-latex-string title)))
-          ((string= name "author") (if author (if (eq way :raw) author (org-latex-string author)) ""))
-          ((string= name "date") (if date (if (eq way :raw) date (org-latex-string date)) ""))
+          ((string= name "title") (written title))
+          ((string= name "author") (if author (written author) ""))
+          ((string= name "date") (if date (written date) ""))
           ((string= name "maketitle") (and (org-export-option "title") (plusp (length title)) "t"))
           ((string= name "toc") (and toc "t"))
           ((string= name "tocdepth")
@@ -1552,7 +1566,7 @@ FILE, for the LaTeX program ENGINE, ENHANCED or not."
           (missing '()))
       (when enhanced
         (multiple-value-setq (body missing) (org-latex-font-plan body (search "{{{fonts}}}" template))))
-      (setf (org-export-refused *org-export*) (template-refused-pictures template))
+      (template-take-in template)
       (multiple-value-bind (latex map)
           (let ((*org-latex-template* template))
             (org-latex-unmark (fill-latex-template template (org-latex-field body))))
@@ -1580,13 +1594,14 @@ for the plain export; else the enhanced article look for a note that sets no
 look of its own in one of LaTeX's own kinds of document (article, report,
 book) or none; else the org template."
   (let ((named (and enhanced (org-template-name))))
-    (cond (named (latex-template-for named directory))
+    (cond (named (values-list (org-read-once (list :latex-template named directory)
+                                             (lambda () (multiple-value-list (latex-template-for named directory))))))
           ((not enhanced) (find-latex-template "org" :built-in t))
           ((and (notany #'org-export-keyword '("LATEX_HEADER" "LATEX_HEADER_EXTRA"))
                 (member (string-trim " " (or (org-export-keyword "LATEX_CLASS") *org-latex-default-class*))
                         '("article" "report" "book") :test #'string-equal))
-           (find-latex-template "article"))
-          (t (find-latex-template "org")))))
+           (org-read-once '(:latex-template "article") (lambda () (find-latex-template "article"))))
+          (t (org-read-once '(:latex-template "org") (lambda () (find-latex-template "org")))))))
 
 (defun org-latex-body (tree template text file)
   "The LaTeX of TREE, the note TEXT from FILE parsed, as laid out by TEMPLATE:

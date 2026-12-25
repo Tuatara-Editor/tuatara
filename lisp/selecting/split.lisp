@@ -22,15 +22,16 @@ before text put in at it) and END (which goes after it). A place is where its
 cursor is and what the cursor selects. AT-END puts the cursor at the end rather
 than the start. ANCHORED says the cursor selects from the other end. LINE says
 that it selects its whole line. OFFSET says how far into that line it stands.
-MEMORY holds what the selecting keys left there to grow on the next press. MARK
-is the anchor of the cursor's mark while the cursors are typed at, or NIL."
+MEMORY is what the cursor keeps from one command to the next, its inactive mark
+too (CURSOR-MEMORY), or NIL. MARK is the anchor of the cursor's active mark
+while the cursors are typed at, or NIL."
   (start nil :documentation "The anchor where PLACE begins.")
   (end nil :documentation "The anchor where PLACE ends.")
   (at-end nil :documentation "True when PLACE's cursor is at its end rather than its start.")
   (anchored nil :documentation "True when PLACE's cursor selects from the place's other end.")
   (line nil :documentation "True when PLACE's cursor selects its whole line.")
   (offset 0 :documentation "How far into its line PLACE's cursor stands, when it selects the line.")
-  (memory nil :documentation "What the selecting keys left at PLACE's cursor, to grow on the next press.")
+  (memory nil :documentation "What PLACE's cursor keeps from one command to the next (CURSOR-MEMORY).")
   (mark nil :documentation "The anchor of PLACE's cursor's mark while the cursors are typed at, or NIL."))
 
 (setf (documentation 'place-p 'function) "True when OBJECT is a PLACE of a split.")
@@ -79,7 +80,7 @@ counts the places the typing left as they were when it ended, the text beside
 them not what was deleted beside the others. REMINDER is what the echo area last
 said while it lasts, with what that depends on (SPLIT-HINT). COLUMN is where new
 cursors go, ORDER lists the cursors added after the first, newest first, LAST is
-the command the cursors last ran, RUNNING is true in a mark run, whose steps are
+the command the cursors last ran, in the command LAST-IN, RUNNING is true in a mark run, whose steps are
 HISTORY and REDO, and REPEAT is what \\<*cursor-keymap*>\\[cursors-repeat] runs
 again."
   (buffer nil :documentation "The buffer SPLIT holds places in.")
@@ -107,6 +108,7 @@ places it does not hold (a ROWS-VIRTUAL), or NIL.")
   (column 0 :documentation "The column on the screen new cursors of SPLIT go to.")
   (order nil :documentation "The cursors added to SPLIT after the first, newest first.")
   (last nil :documentation "The command SPLIT's cursors last ran together.")
+  (last-in nil :documentation "The command of the key they ran it in, SPLIT's own for one of its keys.")
   (running nil :documentation "True while SPLIT's cursors are in a mark run.")
   (history nil :documentation "The steps of the cursors' mark run, newest first, for
 \\<*mark-run-keymap*>\\[mark-run-step-back].")
@@ -688,17 +690,22 @@ was cut short."
 (defun scope-stretches (buffer scope function)
   "Call FUNCTION with each stretch of SCOPE of BUFFER, (START . END) in order:
 SCOPE's own when it is a list of them, or the columns of each row of a
-BLOCK-SCOPE, read one at a time. Stops, returning true, once FUNCTION returns
-true."
+BLOCK-SCOPE, read one at a time as a split reads them, a wide character across
+the right edge left out. A stretch with no text is passed over, as it holds no
+match (PIECE-MATCHES). Stops, returning true, once FUNCTION returns true."
   (if (block-scope-p scope)
       (let ((left (block-scope-left scope)) (right (block-scope-right scope))
             (top (tuatara.buffer:buffer-line-number buffer (block-scope-top scope)))
             (bottom (tuatara.buffer:buffer-line-number buffer (max (block-scope-top scope)
                                                                    (1- (block-scope-high scope))))))
         (loop for line from top to bottom
-                thereis (funcall function (cons (line-screen-column-position buffer line left)
-                                                (line-screen-column-position buffer line right)))))
-      (loop for range in scope thereis (funcall function range))))
+              for at = (tuatara.buffer:buffer-goto-line buffer line)
+                thereis (multiple-value-bind (start end)
+                            (if (block-scope-wide scope)
+                                (values at (tuatara.buffer:buffer-line-end buffer at))
+                                (tuatara.display:buffer-screen-slice buffer at left right))
+                          (and (< start end) (funcall function (cons start end))))))
+      (loop for range in scope thereis (and (< (car range) (cdr range)) (funcall function range)))))
 
 (defun nth-match-after (buffer matcher scope from count halt &optional after)
   "The COUNTth match of MATCHER in SCOPE of BUFFER (SCOPE-STRETCHES) that
@@ -880,7 +887,7 @@ Case is ignored when the regexp has no capital letter. A match a fold hides any
 of is passed over. The regexp is read as \\[split-selection] reads it, and a
 match is one that \\[split-selection] holds and \\[replace-regexp] replaces.
 The looking is cut short when it takes longer than a moment, saying so."
-  (let* ((b (current-buffer)) (counter (make-pattern-count)))
+  (let* ((b (current-buffer)) (counter (make-pattern-count)) (tuatara.syntax:*scan-cut-short* (list nil)))
     (multiple-value-bind (targets stretches words ends) (jump-targets b)
       (let ((regexp (multiple-value-call #'split-regexp
                       (unwind-protect
@@ -892,7 +899,7 @@ The looking is cut short when it takes longer than a moment, saying so."
                                                      :count (lambda (text regex)
                                                               (scope-count counter b stretches text regex))))
                         (tuatara.runtime:stop-background-work (pattern-count-job counter)))))
-            (count (or (prefix-count) 1)))
+            (count (or (prefix-count 1) 1)))
         (cond
           ((zerop (length regexp)) (message "Nothing to jump to"))
           ;; cursors past their limit move only alike, and a search takes each its own way
@@ -904,8 +911,10 @@ The looking is cut short when it takes longer than a moment, saying so."
                ((notany #'identity found)
                 (note-command-failed)
                 (if (split-here-p b)
-                    (message "~:[No match~;~:*Fewer than ~d matches~] at any cursor" (and (> count 1) count))
-                    (message "~:[No match~;~:*Fewer than ~d matches~] for ~a ~a" (and (> count 1) count) regexp words)))
+                    (message "~:[No match~;~:*Fewer than ~d matches~] at any cursor~a" (and (> count 1) count)
+                             (split-missed-words tuatara.syntax:*scan-cut-short* (split-matcher regexp nil)))
+                    (message "~:[No match~;~:*Fewer than ~d matches~] for ~a ~a~a" (and (> count 1) count) regexp words
+                             (split-missed-words tuatara.syntax:*scan-cut-short* (split-matcher regexp nil)))))
                (t
                 (let* ((split (and (split-here-p b) *split*))
                        ;; each cursor that moves, with the scope it looked in and where its match ends
@@ -917,7 +926,7 @@ The looking is cut short when it takes longer than a moment, saying so."
                                   (list (list nil (cdr (first targets)) (cdr (first found)))))))
                   (if split
                       (progn (move-cursors-to-matches split found regexp)
-                             (setf (split-repeat split) (list :verb 'jump-to-match (prefix-argument))))
+                             (setf (split-repeat split) (list :verb 'jump-to-match (prefix-given))))
                       (progn
                         (unless (growing-selection-p b)
                           (fresh-selection b)
@@ -941,18 +950,19 @@ start over a large text; a key typed meanwhile is read once the matches are
 held or the search handed on."
   (if (split-in-background-p scope)
       (start-split-search buffer regexp scope words)
-      (let ((cap (place-limit)))
+      (let ((cap (place-limit)) (matcher (split-matcher regexp nil)) (tuatara.syntax:*scan-cut-short* (list nil)))
         (multiple-value-bind (spans why hidden)
             (within-search-budget
              (lambda (halt)
                ;; one more than may be held: finding it is the refusal
-               (split-search (split-matcher regexp nil) scope :limit (1+ cap) :halt halt)))
+               (split-search matcher scope :limit (1+ cap) :halt halt)))
           (case why
             ((:slow :budget) (start-split-search buffer regexp scope words))
             (:stopped (message "Stopped: nothing split"))
             ((t) (message "~a" (too-many-matches-words cap :replace (not (split-here-p buffer))
                                                            :folds (plusp hidden))))
-            (t (message "~a" (hold-split buffer regexp spans words :hidden hidden))))))))
+            (t (message "~a~a" (hold-split buffer regexp spans words :hidden hidden)
+                        (split-missed-words tuatara.syntax:*scan-cut-short* matcher))))))))
 
 (defun too-many-matches-words (cap &key replace folds)
   "What \\<normal>\\[split-selection] says when it finds more matches than CAP,
@@ -997,8 +1007,8 @@ match at or after point, unless the text has changed or another buffer is shown
 by then, or a selection or other cursors were made meanwhile, which it leaves
 alone. From the cursors, the matches held take the cursors' place. A match of
 more than 4 KB (4,096 characters of ASCII) that runs across lines and needs text
-further on, as BEGIN[\\s\\S]*?END around a large block, can be missed;
-\\[split-selection-thorough] finds every match of up to a megabyte."
+further on, as BEGIN[\\s\\S]*?END around a large block, can be missed, which
+is said; \\[split-selection-thorough] finds every match of up to a megabyte."
   (let* ((b (current-buffer)) (counter (make-pattern-count)))
     (multiple-value-bind (scope words) (split-ranges)
       (let ((regexp (multiple-value-call #'split-regexp

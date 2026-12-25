@@ -16,7 +16,8 @@
 (in-package #:tuatara.defaults)
 
 (defvar *org-stored-links* '()
-  "The links org-store-link kept, the latest first, each (LINK LABEL), LABEL NIL for none.")
+  "The links org-store-link kept, the latest first, each (LINK LABEL DECRYPTED): LABEL
+NIL for none, DECRYPTED the name of the buffer whose decrypted text they hold, or NIL.")
 
 (defparameter *org-link-kinds*
   (list "file:" "denote:" "https:" "http:" "mailto:" "id:" "doi:" (format nil "~a:" *formatted-files-link-type*))
@@ -117,6 +118,16 @@ no file."
                            (format nil "file:~a" (abbreviated-path path)))
                        nil))))))))
 
+(defun org-stored-link-decrypted (target)
+  "The name of the buffer of decrypted text a stored link (ORG-STORE-LINK) was kept
+from, when TARGET, a link typed, is that link or was made from it: it leads into the
+same file, or has the title of the heading in it; else NIL."
+  (flet ((file (link) (subseq link 0 (or (search "::" link) (length link)))))
+    (loop for (link label name) in *org-stored-links*
+          when (and name (or (string= target link) (string= (file target) (file link))
+                             (and label (plusp (length label)) (search label target))))
+            return name)))
+
 (define-command org-store-link (:cursors :once)
   "Keep a link to where point is, for insert-link (\\[insert-link]) to offer.
 Under an Org headline it leads to the headline (by its CUSTOM_ID, else its
@@ -127,7 +138,8 @@ line point is on."
         (message "No link to store here: this buffer has no file")
         (progn
           (setf *org-stored-links*
-                (cons (list link label) (remove link *org-stored-links* :key #'first :test #'string=)))
+                (cons (list link label (decrypted-source-name (current-buffer)))
+                      (remove link *org-stored-links* :key #'first :test #'string=)))
           (message "Stored: ~a" (or label link))))))
 
 (defun file-link-parts (link directory)
@@ -332,6 +344,9 @@ label offered. With \\[universal-argument], a link to a file."
         (let ((region (selected-region buffer)))
           (multiple-value-bind (target suggested)
               (if (prefix-argument) (values (read-file-link buffer) nil) (read-link-target buffer))
+            (when target
+              ;; a heading's title, or a line, of a file that is encrypted
+              (check-decrypted-text (org-stored-link-decrypted target) buffer))
             (if (null target)
                 (message "No link inserted")
                 (when (insert-labelled-link buffer region (mode-link-suggested-label mode (or suggested ""))

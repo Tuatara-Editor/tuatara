@@ -1677,3 +1677,8 @@ rectangle is selected. Two values: the text, and what is said."
                         (push (tuatara.command:prefix-given) seen))))
               :text "abc")
     (is equal '((4 . t) nil) seen)))
+
+(define-test (objects pair-deleted-in-one-stretch-of-typing)
+  ;; DEL that takes a pair just typed is part of the typing, one step to undo with it
+  (let ((tuatara-user:*auto-close-mode* t) (tuatara.defaults::*modal-editing* nil))
+    (is string= "" (session-text (nth-value 1 (run-keys "a b ( DEL c C-x u" :text ""))))))

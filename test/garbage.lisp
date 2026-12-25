@@ -111,3 +111,11 @@ that collection."
   (let ((budget (tuatara.defaults::heap-budget nil)))
     (true (< 0 budget (tuatara.defaults::heap-free))))
   (is = 12345 (tuatara.defaults::heap-budget 12345)))
+
+(define-test (garbage nursery-fits-the-heap)
+  ;; two nurseries kept are far from half of any heap, so that memory is not taken for short as the editor starts
+  (dolist (mb '(512 1024 2048 4096 16384))
+    (let* ((heap (* mb 1024 1024))
+           (nursery (tuatara.defaults::nursery-fitting tuatara.defaults::*nursery-octets* heap)))
+      (true (<= (* 2 nursery) (floor heap 8)) "~d MB" mb)
+      (when (>= mb 4096) (is = tuatara.defaults::*nursery-octets* nursery "~d MB" mb)))))

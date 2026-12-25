@@ -52,17 +52,36 @@ FIRST the number it begins with).")
   "The notes and comments met in the OpenDocument text being read, each
 \(LABEL . TEXT), latest first.")
 
-(define-record (odf-change (:constructor make-odf-change (kind author date text)) (:copier nil))
+(define-record (odf-change (:copier nil))
   "A tracked change of the OpenDocument text being read."
-  (kind nil :documentation "What ODF-CHANGE did: :INSERTED, :DELETED or :FORMAT.")
+  (kind nil :documentation "What ODF-CHANGE did: :INSERTED, :DELETED, :FORMAT or words that say it.")
+  (moved nil :documentation "True when what ODF-CHANGE put in or took out was moved.")
   (author nil :documentation "Who made ODF-CHANGE, or NIL.")
   (date nil :documentation "When ODF-CHANGE was made, as the file writes it, or NIL.")
-  (text "" :documentation "The words ODF-CHANGE deleted.")
-  (from nil :documentation "Where the words ODF-CHANGE inserted begin in *ODF-INSERTED*; NIL until they are met.")
-  (to nil :documentation "Where the words ODF-CHANGE inserted end in *ODF-INSERTED*; NIL while it is open."))
+  (remark nil :documentation "What the maker of ODF-CHANGE wrote of it, or NIL.")
+  (text "" :documentation "The words ODF-CHANGE deleted, as OFFICE-CHANGED-TEXT takes them.")
+  (around '() :documentation "The changes of others ODF-CHANGE was made to, such as the words one put in and another
+deleted: each an ODF-CHANGE.")
+  (into nil :documentation "The *ODF-INSERTED* the words ODF-CHANGE inserted are in; NIL until they are met.")
+  (from nil :documentation "Where the words ODF-CHANGE inserted begin; NIL until they are met.")
+  (to nil :documentation "Where the words ODF-CHANGE inserted end; NIL while it is open."))
 
-(defvar *odf-changes* nil
-  "The tracked changes of the OpenDocument text being read, each an ODF-CHANGE, by id.")
+(define-record (odf-changes (:copier nil))
+  "The tracked changes of the OpenDocument text being read."
+  (listed '()
+          :documentation "The tracked changes of the OpenDocument text being read, each an ODF-CHANGE, in its order.")
+  (ids (make-hash-table :test 'equal)
+       :documentation "The tracked changes of the OpenDocument text being read by id, the first of each.")
+  (of-headers (make-hash-table)
+              :documentation "Those of each header and footer of the OpenDocument text being read, a table by id.")
+  (undescribed '()
+               :documentation "Those of the OpenDocument text being read told by their marks alone, the last first."))
+
+(defvar *odf-changes* (make-odf-changes)
+  "The tracked changes of the OpenDocument text being read, an ODF-CHANGES.")
+
+(defvar *odf-header-changes* nil
+  "While a header or footer of an OpenDocument text is read, its own tracked changes, a table by id.")
 
 (defvar *odf-open-changes* '()
   "The tracked changes of *ODF-CHANGES* the text being read is within, the
@@ -70,9 +89,9 @@ latest begun first, that one always open; one before it may have ended.")
 
 (defvar *odf-inserted* nil
   "While an OpenDocument text is read, the text written within its tracked
-insertions, in order, an adjustable string: each insertion's text the
-stretch of it from its change's :FROM to its :TO, as much of it as is shown
-\(ODF-CHANGE-WORDS).")
+insertions, in order, an adjustable string made when the first is met: each
+insertion's text the stretch of it from its change's :FROM to its :TO, as much of
+it as is shown (ODF-CHANGE-WORDS). A note and a header have one of their own.")
 
 (defvar *odf-note-numbers* nil
   "While an OpenDocument text is read, how many footnotes, endnotes and
@@ -193,33 +212,55 @@ note (OFFICE-SPEND)."
     (office-spend count)
     (loop repeat count do (write-char #\Space out))))
 
-(defun odf-plain-text (node)
+(defun odf-plain-text (node &key changed)
   "The text within NODE, a paragraph or what holds paragraphs, on one line:
 its spaces as the file means them; notes, comments, who made a change or
-comment and when, and what is not text left out."
-  (with-output-to-string (s)
-    (labels ((walk (n)
-               (cond ((stringp n) (write-string (cl-ppcre:regex-replace-all "\\s+" n " ") s))
-                     (t (let ((name (xml-name n)))
-                          (cond ((string= name "text:s")
-                                 (odf-write-spaces n s))
-                                ((member name '("text:tab" "text:line-break") :test #'string=) (write-char #\Space s))
-                                ((member name
-                                         '("text:note" "office:annotation" "text:tracked-changes" "office:change-info"
-                                           "dc:creator" "dc:date" "svg:title" "svg:desc")
-                                         :test #'string=))
-                                ((member name '("text:p" "text:h") :test #'string=)
-                                 (when (plusp (file-position s)) (write-char #\Space s))
-                                 (mapc #'walk (xml-children n)))
-                                (t (mapc #'walk (xml-children n)))))))))
-      (if (stringp node) (walk node) (mapc #'walk (xml-children node))))))
+comment and when, and what is not text left out. With CHANGED, as
+OFFICE-CHANGED-TEXT takes it: the ends of paragraphs, line breaks and tabs as they
+are, a note's words and a picture in brackets."
+  (let ((paragraphs 0))
+    (with-output-to-string (s)
+      (labels ((walk (n)
+                 (cond ((stringp n) (write-string (cl-ppcre:regex-replace-all "\\s+" n " ") s))
+                       (t (let ((name (xml-name n)))
+                            (cond ((string= name "text:s")
+                                   (odf-write-spaces n s))
+                                  ((member name '("text:tab" "text:line-break") :test #'string=)
+                                   (write-char (cond ((not changed) #\Space) ((string= name "text:tab") #\Tab)
+                                                     (t #\Newline))
+                                               s))
+                                  ((and changed (string= name "text:note"))
+                                   (format s "[footnote: ~a]" (odf-plain-text (or (xml-child n "text:note-body") n))))
+                                  ((and changed (string= name "office:annotation"))
+                                   (format s "[comment: ~a]" (odf-plain-text n)))
+                                  ((member name
+                                           '("text:note" "office:annotation" "text:tracked-changes" "office:change-info"
+                                             "dc:creator" "dc:date" "svg:title" "svg:desc")
+                                           :test #'string=))
+                                  ((and changed (member name *odf-shapes* :test #'string=))
+                                   (let ((words (format nil "~{~a~^ ~}" (mapcar #'odf-plain-text (xml-children n)))))
+                                     (write-string (if (string= "" (string-trim " " words)) (odf-shape-name n) words)
+                                                   s)))
+                                  ((member name '("text:p" "text:h") :test #'string=)
+                                   (if changed
+                                       (when (> (incf paragraphs) 1) (write-char #\Page s))
+                                       (when (plusp (file-position s)) (write-char #\Space s)))
+                                   (mapc #'walk (xml-children n)))
+                                  (t (mapc #'walk (xml-children n)))))))))
+        (if (stringp node) (walk node) (mapc #'walk (xml-children node)))))))
+
+(defun odf-shape-name (shape)
+  "What stands in the list of tracked changes for SHAPE, a frame or a shape of an OpenDocument text with no words."
+  (cond ((xml-find-all shape "draw:image") "[picture]")
+        ((or (xml-find-all shape "draw:object") (xml-find-all shape "draw:object-ole")) "[an embedded object]")
+        (t "[a drawing]")))
 
 (defun odf-paragraph-words (paragraph)
   "The text of PARAGRAPH, a paragraph or heading of the file being read, as Org
 text (ODF-READ-INLINE), the blanks around it left out; [hidden: ...] when its
-style hides it. A tracked insertion going on past its end has a space there."
+style hides it. A tracked insertion going on past its end has that end in its words."
   (let ((words (string-trim '(#\Space #\Tab) (with-output-to-string (s) (odf-read-inline paragraph s)))))
-    (when *odf-open-changes* (odf-note-inserted " "))
+    (odf-note-inserted #.(string #\Page))
     (office-marked-text words (and (member :hidden (odf-style-look "paragraph"
                                                                    (xml-attribute paragraph "text:style-name")))
                                    '(:hidden)))))
@@ -301,41 +342,70 @@ note shows it."
           (office-line (or (xml-attribute element "text:string-value-if-false") ""))))
 
 (defun odf-note-inserted (words)
-  "Add WORDS, written within tracked insertions, to *ODF-INSERTED*: only while
-an insertion still open shows more of its text (*OFFICE-VALUE-LENGTH-LIMIT*).
-The one begun last has the most still to show, so it alone is looked at."
-  (when (< (- (fill-pointer *odf-inserted*) (odf-change-from (first *odf-open-changes*)))
-           *office-value-length-limit*)
+  "Add WORDS, just read, to *ODF-INSERTED* when they are within a tracked
+insertion: only while one still open shows more of its text
+\(*OFFICE-VALUE-LENGTH-LIMIT*). The one begun last has the most still to show, so it
+alone is looked at."
+  (when (and *odf-open-changes*
+             (< (- (fill-pointer *odf-inserted*) (odf-change-from (first *odf-open-changes*)))
+                *office-value-length-limit*))
     (loop for c across words do (vector-push-extend c *odf-inserted*))))
+
+(defun odf-change-with-id (id)
+  "The tracked change of ID, an ODF-CHANGE: one of the header being read before another of the text, or NIL."
+  (or (and *odf-header-changes* (gethash id *odf-header-changes*)) (gethash id (odf-changes-ids *odf-changes*))))
+
+(defun odf-note-undescribed-change (id)
+  "A tracked change of ID, an ODF-CHANGE, listed for a mark in the text being read
+whose change the file does not describe; NIL for a mark with no ID."
+  (when id
+    (let ((change (make-odf-change :kind "A change marked in the text and not described")))
+      (push change (odf-changes-undescribed *odf-changes*))
+      (setf (gethash id (or *odf-header-changes* (odf-changes-ids *odf-changes*))) change))))
 
 (defun odf-change-mark (mark name out)
   "Take in MARK, named NAME, one of *ODF-CHANGE-MARKS* of the text being read:
 the start or the end of a tracked insertion, or the place of a deletion, whose
 text is written to OUT struck through."
-  (let ((change (gethash (xml-attribute mark "text:change-id") *odf-changes*)))
+  (let ((change (odf-change-with-id (xml-attribute mark "text:change-id"))))
+    (when (and (null change) (string/= name "text:change-end"))
+      (setf change (odf-note-undescribed-change (xml-attribute mark "text:change-id"))))
     (cond ((null change))
           ((string= name "text:change-start")
-           (setf (odf-change-from change) (fill-pointer *odf-inserted*) (odf-change-to change) nil)
+           ;; the words between its marks when they were met before stand first
+           (when (odf-change-to change)
+             (let ((words (odf-change-words change)))
+               (when (< (length words) *office-value-length-limit*)
+                 (setf (odf-change-text change) (format nil "~@[~a ... ~]" words)))))
+           (unless *odf-inserted*
+             (setf *odf-inserted* (make-array 0 :element-type 'character :adjustable t :fill-pointer 0)))
+           (setf (odf-change-into change) *odf-inserted*
+                 (odf-change-from change) (fill-pointer *odf-inserted*) (odf-change-to change) nil)
            (push change *odf-open-changes*))
           ((string= name "text:change-end")
            (when (and (odf-change-from change) (null (odf-change-to change)))
-             (setf (odf-change-to change) (fill-pointer *odf-inserted*))
+             (setf (odf-change-to change) (fill-pointer (odf-change-into change)))
              ;; those ended go once nothing begun after them is open, so that each is looked at once
              (loop while (and *odf-open-changes* (odf-change-to (first *odf-open-changes*)))
                    do (pop *odf-open-changes*))))
-          ((and (eq (odf-change-kind change) :deleted) (plusp (length (odf-change-text change))))
-           (write-string (office-marked-text (org-escaped-words (odf-change-text change)) '(:strike)) out)))))
+          ((eq (odf-change-kind change) :deleted)
+           (let ((text (string-trim *blank-characters* (substitute #\Space #\Page (odf-change-text change)))))
+             (when (string/= text "")
+               (write-string (office-marked-text (org-escaped-words text) '(:strike)) out)))))))
 
 (defun odf-change-words (change)
-  "The words of CHANGE, a tracked change of the text read (*ODF-CHANGES*), as
-its list shows them: a deletion's, or as much of an insertion's as a value
-shows (*OFFICE-VALUE-LENGTH-LIMIT*)."
+  "The words of CHANGE, a tracked change of the text read, as the list of changes
+shows them (OFFICE-CHANGED-TEXT): a deletion's, or as much of an insertion's as a
+value shows (*OFFICE-VALUE-LENGTH-LIMIT*); NIL for none."
   (let ((from (odf-change-from change)))
-    (if from
-        (string-trim " " (subseq *odf-inserted* from
-                                 (min (or (odf-change-to change) (fill-pointer *odf-inserted*))
-                                      (+ from *office-value-length-limit*))))
-        (odf-change-text change))))
+    (office-changed-text (if from
+                             (concatenate 'string
+                                          (odf-change-text change)
+                                          (subseq (odf-change-into change) from
+                                                  (min (or (odf-change-to change)
+                                                           (fill-pointer (odf-change-into change)))
+                                                       (+ from *office-value-length-limit*))))
+                             (odf-change-text change)))))
 
 (defun odf-read-inline (node out)
   "Write the text, spans, links, notes and comments of NODE (a paragraph or
@@ -346,7 +416,7 @@ are marked as one."
       (cond ((stringp child)
              (let ((words (cl-ppcre:regex-replace-all "\\s+" child " ")))
                (marked-run runs (org-escaped-words words) '())
-               (when *odf-open-changes* (odf-note-inserted words))))
+               (odf-note-inserted words)))
             ((string= (xml-name child) "text:span")
              (marked-run runs (with-output-to-string (s) (odf-read-inline child s))
                          (odf-style-look "text" (xml-attribute child "text:style-name"))))
@@ -358,9 +428,12 @@ are marked as one."
   "Write the element CHILD of a paragraph, named NAME and neither text nor a
 span, to OUT as ODF-READ-INLINE does."
   (cond
-    ((string= name "text:s") (odf-write-spaces child out))
-    ((string= name "text:tab") (write-char #\Tab out))
-    ((string= name "text:line-break") (format out "\\\\~%"))
+    ((string= name "text:s")
+     (let ((spaces (with-output-to-string (s) (odf-write-spaces child s))))
+       (write-string spaces out)
+       (odf-note-inserted spaces)))
+    ((string= name "text:tab") (write-char #\Tab out) (odf-note-inserted #.(string #\Tab)))
+    ((string= name "text:line-break") (format out "\\\\~%") (odf-note-inserted #.(string #\Newline)))
     ((string= name "text:a")
      (let ((words (with-output-to-string (s) (odf-read-inline child s)))
            (target (xml-attribute child "xlink:href")))
@@ -373,10 +446,11 @@ span, to OUT as ODF-READ-INLINE does."
                       (format nil "e~d" (incf (getf *odf-note-numbers* :endnote 0)))
                       (format nil "~d" (incf (getf *odf-note-numbers* :footnote 0)))))
            ;; a tracked insertion the note is in is listed by the words of its own paragraphs
-           (words (let ((*odf-open-changes* '()))
+           (words (let ((*odf-open-changes* '()) (*odf-inserted* nil))
                     (odf-line-words (or (xml-child child "text:note-body") child)))))
        (office-spend (length words))
        (push (cons label words) *odf-notes*)
+       (odf-note-inserted "[footnote]")
        (format out "[fn:~a]" label)))
     ((string= name "office:annotation")
      (let ((label (format nil "c~d" (incf (getf *odf-note-numbers* :comment 0)))))
@@ -386,6 +460,7 @@ span, to OUT as ODF-READ-INLINE does."
                                    (and date (office-line date))
                                    (office-line words)))
                *odf-notes*))
+       (odf-note-inserted "[comment]")
        (format out "[fn:~a]" label)))
     ((member name *odf-change-marks* :test #'string=) (odf-change-mark child name out))
     ((string= name "text:ruby-text") (format out "(~a)" (with-output-to-string (s) (odf-read-inline child s))))
@@ -397,7 +472,12 @@ span, to OUT as ODF-READ-INLINE does."
     ((string= name "text:hidden-paragraph")
      (odf-write-condition child "[this paragraph hidden when ~a]" out))
     ((member name *odf-shapes* :test #'string=)
-     (write-string (odf-frame-words child) out))
+     (let ((before (if *odf-open-changes* (fill-pointer *odf-inserted*) 0)))
+       (write-string (odf-frame-words child) out)
+       (when (and *odf-open-changes*
+                  (string= "" (string-trim *blank-characters* (subseq *odf-inserted* before))))
+         (setf (fill-pointer *odf-inserted*) before)
+         (odf-note-inserted (odf-shape-name child)))))
     ((member name
              '("text:bookmark"
                "text:bookmark-start"
@@ -567,51 +647,146 @@ text, a section, a cell, a header) to OUT as Org text."
                    :test #'string=))
           (t (odf-read-block child out)))))))
 
-(defun odf-read-changes (text)
-  "The tracked changes of TEXT, an OpenDocument text's body (*ODF-CHANGES*):
-by id, each an ODF-CHANGE, a deletion with its words as they are, as much of
-them as a value shows (OFFICE-VALUE); none once the note has no room left."
-  (let ((changes (make-hash-table :test 'equal)))
-    (dolist (region (xml-find-all text "text:changed-region"))
-      (let ((change (find-if (lambda (c)
-                               (member (xml-name c) '("text:insertion" "text:deletion" "text:format-change")
-                                       :test #'equal))
-                             (xml-children region))))
-        (when change
-          (let ((info (xml-child change "office:change-info")))
-            (setf (gethash (or (xml-attribute region "text:id") (xml-attribute region "xml:id")) changes)
-                  (make-odf-change (cond ((equal (xml-name change) "text:insertion") :inserted)
-                                         ((equal (xml-name change) "text:deletion") :deleted)
-                                         (t :format))
-                                   (let ((a (and info (xml-child info "dc:creator")))) (and a (xml-all-text a)))
-                                   (let ((d (and info (xml-child info "dc:date")))) (and d (xml-all-text d)))
-                                   (if (equal (xml-name change) "text:deletion")
-                                       (handler-case (office-value (string-trim " " (odf-plain-text change)))
-                                         (office-note-full () ""))
-                                       "")))))))
+(defun odf-change-info-remark (info)
+  "What the maker of a tracked change wrote of it, INFO its office:change-info or NIL; NIL for nothing."
+  (let ((words (format nil "~{~a~^ ~}" (mapcar #'odf-plain-text (and info (xml-local-children info "p"))))))
+    (and (string/= words "") words)))
+
+(defun odf-read-change (change)
+  "The ODF-CHANGE of CHANGE, an element that says a tracked change of an
+OpenDocument text: text:insertion, text:deletion, with its words as they are, as
+much of them as a value shows (OFFICE-VALUE), none once the note has no room left,
+text:format-change, or another, told of by its name where there are no words for it."
+  (let ((info (xml-child change "office:change-info")) (name (xml-name change)))
+    (flet ((said (name) (let ((node (and info (xml-child info name)))) (and node (xml-all-text node)))))
+      (make-odf-change :kind (cond ((string= name "text:insertion") :inserted) ((string= name "text:deletion") :deleted)
+                                   ((string= name "text:format-change") :format)
+                                   ;; LibreOffice's word for one to a paragraph's look
+                                   ((string= name "text:UnknownChange") "A change of looks")
+                                   (t (format nil "Another change (~a)" name)))
+                       :moved (and info (xml-local-children info "move-id") t)
+                       :author (said "dc:creator") :date (said "dc:date")
+                       :remark (odf-change-info-remark info)
+                       :text (if (string= name "text:deletion")
+                                 (handler-case (office-value (odf-plain-text change :changed t))
+                                   (office-note-full () ""))
+                                 "")))))
+
+(defparameter *odf-header-names*
+  '(("style:header" . "Header") ("style:footer" . "Footer")
+    ("style:header-left" . "Header, left pages") ("style:footer-left" . "Footer, left pages")
+    ("style:header-first" . "Header, first page") ("style:footer-first" . "Footer, first page"))
+  "The headers and footers of a page style of an OpenDocument file, each with what the note calls it.")
+
+(defun odf-headers (tree)
+  "The headers and footers of TREE, the styles of an OpenDocument file or NIL,
+each a list of its element, the page style that has it and what the note calls it."
+  (loop for page in (and tree (xml-find-all tree "style:master-page"))
+        append (loop for part in (xml-children page)
+                     for name = (cdr (assoc (xml-name part) *odf-header-names* :test #'equal))
+                     when name collect (list part page name))))
+
+(defun odf-read-changes ()
+  "The tracked changes of the OpenDocument text being read, in its text and in its
+headers and footers, as ODF-CHANGES has them: every element of its
+text:tracked-changes is one, however little it says; one to what another had
+changed holds that one too."
+  (let ((changes (make-odf-changes)) (seen (make-hash-table)))
+    (labels ((elements (node) (remove-if-not #'consp (xml-children node)))
+             (take (region ids)
+               (unless (gethash region seen)
+                 (setf (gethash region seen) t)
+                 (let* ((id (or (xml-attribute region "text:id") (xml-attribute region "xml:id")))
+                        (made (mapcar #'odf-read-change
+                                      (or (and (equal (xml-name region) "text:changed-region") (elements region))
+                                          (list region))))
+                        (first (first made)))
+                   (setf (odf-change-around first) (rest made))
+                   (push first (odf-changes-listed changes))
+                   (when id
+                     (dolist (table (list ids (odf-changes-ids changes)))
+                       (when (and table (not (gethash id table))) (setf (gethash id table) first)))))))
+             (take-all (node ids)
+               (dolist (held (xml-find-all node "text:tracked-changes"))
+                 (dolist (region (elements held)) (take region ids)))
+               (dolist (region (xml-find-all node "text:changed-region")) (take region ids))))
+      (let ((content (office-reading-part "content.xml")) (styles (office-reading-part "styles.xml")))
+        (when content (take-all content nil))
+        (loop for (header) in (odf-headers styles)
+              for ids = (make-hash-table :test 'equal)
+              do (take-all header ids)
+                 (setf (gethash header (odf-changes-of-headers changes)) ids))
+        (when styles (take-all styles nil))))
+    (setf (odf-changes-listed changes) (nreverse (odf-changes-listed changes)))
     changes))
+
+(defun odf-list-changes (changes)
+  "CHANGES, an ODF-CHANGES, as OFFICE-CHANGES-SECTION lists them, in the order the
+document names them, those to what another had changed before that one: each (KIND
+AUTHOR DATE WORDS WITHIN)."
+  (let ((listed '()) (count 0))
+    (dolist (change (append (odf-changes-listed changes) (reverse (odf-changes-undescribed changes))) (nreverse listed))
+      ;; the words of those listed alone
+      (let ((words (or (and (< count *office-most-listed*) (odf-change-words change)) "[no words]")))
+        (loop for (made around) on (cons change (odf-change-around change))
+              for kind = (odf-change-kind made)
+              do (incf count)
+                 (push (list (cond ((not (odf-change-moved made)) kind)
+                                   ((eq kind :inserted) "Moved here") ((eq kind :deleted) "Moved from here")
+                                   (t kind))
+                             (odf-change-author made) (odf-change-date made)
+                             (format nil "~a~@[ (remark: ~a)~]" words (odf-change-remark made))
+                             (and around
+                                  (format nil "in what was ~:[inserted~;deleted~] by ~a"
+                                          (eq (odf-change-kind around) :deleted)
+                                          (office-change-author (odf-change-author around)))))
+                       listed))))))
+
+(defun odf-call-reading-text (function &key (changes (odf-read-changes)))
+  "Call FUNCTION, which reads the text of the OpenDocument file being read, with
+CHANGES, its tracked changes, an ODF-CHANGES, its notes and its lists counted from
+the first."
+  (let ((*odf-changes* changes)
+        (*odf-open-changes* '())
+        (*odf-inserted* nil)
+        (*odf-notes* '())
+        (*odf-note-numbers* '())
+        (*odf-list-counts* (make-hash-table :test 'equal)))
+    (funcall function)))
+
+(defun odf-text-changes ()
+  "The tracked changes of the OpenDocument text being read, as
+OFFICE-CHANGES-SECTION lists them, each with its words; its text is read for them,
+and takes no room from the note."
+  (let ((room (office-reading-room *office-reading*)) (*odf-styles* (odf-read-styles)))
+    (prog1 (odf-call-reading-text
+            (lambda ()
+              (when (odf-changes-listed *odf-changes*)
+                (office-written-text #'odf-read-headers)
+                (office-written-text
+                 (lambda (s)
+                   (dolist (body (xml-find-all (office-reading-part "content.xml") "office:text"))
+                     (odf-read-block body s))))
+                (odf-list-changes *odf-changes*))))
+      (setf (office-reading-room *office-reading*) room))))
 
 (defun odf-read-headers (out)
   "Write to OUT the section giving the text of the headers and footers of the
-file's page styles, when they have any; one its page style does not show says so."
-  (let ((styles (office-reading-part "styles.xml")) (lines '()))
-    (dolist (page (and styles (xml-find-all styles "style:master-page")))
-      (dolist (part (xml-children page))
-        (let ((kind (cdr (assoc (xml-name part) '(("style:header" . "Header") ("style:footer" . "Footer")
-                                                  ("style:header-left" . "Header, left pages")
-                                                  ("style:footer-left" . "Footer, left pages")
-                                                  ("style:header-first" . "Header, first page")
-                                                  ("style:footer-first" . "Footer, first page"))
-                                :test #'equal))))
-          (when kind
-            (let ((text (office-line (string-trim " " (odf-plain-text part)))))
-              (when (plusp (length text))
-                (push (format nil "- ~a (page style ~a~:[~;, not shown~]) :: ~a~%" kind
-                              (office-term (or (xml-attribute page "style:display-name")
-                                                               (xml-attribute page "style:name") ""))
-                              (equal (xml-attribute part "style:display") "false")
-                              text)
-                      lines)))))))
+file's page styles, when they have any, their tracked changes marked; one its page
+style does not show says so."
+  (let ((lines '()))
+    (loop for (part page kind) in (odf-headers (office-reading-part "styles.xml"))
+          do (let ((text (let ((*odf-header-changes* (gethash part (odf-changes-of-headers *odf-changes*)))
+                               (*odf-open-changes* '()) (*odf-inserted* nil))
+                           (odf-line-words part))))
+               (office-spend (length text))
+               (when (plusp (length text))
+                 (push (format nil "- ~a (page style ~a~:[~;, not shown~]) :: ~a~%" kind
+                               (office-term (or (xml-attribute page "style:display-name")
+                                                (xml-attribute page "style:name") ""))
+                               (equal (xml-attribute part "style:display") "false")
+                               text)
+                       lines))))
     (when lines (format out "* Headers and footers~%~{~a~}~%" (nreverse lines)))))
 
 ;;; Spreadsheets
@@ -718,17 +893,36 @@ written."
   "The words of CELL, a cell of a slide's table, on one line as Org text."
   (org-safe-line (tuatara.display:shorten-string (string-trim " " (odf-plain-text cell)) *office-value-length-limit*)))
 
+(defparameter *odf-slide-side-words*
+  '(("header" . "Header") ("footer" . "Footer") ("date-time" . "Date") ("page-number" . "Page number"))
+  "The classes of a slide's shapes that hold no text of the slide's own, each
+with the words that come before what one holds.")
+
+(defun odf-slide-titles (node)
+  "The words of each title shape in NODE, a slide, however deep in groups it is,
+those of its notes and comments left out."
+  (cond ((or (null (xml-name node))
+             (member (xml-name node) '("presentation:notes" "office:annotation") :test #'string=)) '())
+        ((equal (xml-attribute node "presentation:class") "title") (list (string-trim " " (odf-plain-text node))))
+        (t (mapcan #'odf-slide-titles (xml-children node)))))
+
 (defun odf-slide-write-shapes (node out &key notes)
   "Write to OUT the text of the shapes of NODE, a slide, its notes or what is
 drawn over a sheet, in their order, as Org text: each paragraph an item of a
 list, whatever kind of shape holds it, indented by its list's level; a table an
-Org table; a picture by its description; the title left out (it is the
-heading). With NOTES, the notes' text alone."
+Org table; a picture by its description; a footer, a header, a date or a page
+number after a word saying which it is; the title left out (it is the heading). With NOTES, the notes' text alone."
   (labels ((walk-all (nodes level) (dolist (n nodes) (walk n level)))
            (walk (n level)
              (let ((name (xml-name n)) (class (and (consp n) (xml-attribute n "presentation:class"))))
                (cond ((or (null name) (member name '("presentation:notes" "office:annotation") :test #'string=)))
-                     ((member class '("title" "page" "header" "footer" "date-time" "page-number") :test #'equal))
+                     ((member class '("title" "page") :test #'equal))
+                     ((assoc class *odf-slide-side-words* :test #'equal)
+                      (let ((words (string-trim " " (odf-plain-text n))))
+                        (when (plusp (length words))
+                          (slide-item out (format nil "~a: ~a" (cdr (assoc class *odf-slide-side-words* :test #'equal))
+                                                  words)
+                                      level))))
                      ((member name '("text:p" "text:h") :test #'string=)
                       (slide-item out (string-trim " " (odf-plain-text n)) level))
                      ((string= name "text:list")
@@ -756,10 +950,7 @@ heading). With NOTES, the notes' text alone."
 order: a heading with its title, marked (hidden) when its style hides it, its
 text, its speaker notes and its reviewers' comments under headings of their
 own."
-  (let ((title (format nil "~{~a~^ ~}"
-                       (loop for frame in (xml-children page)
-                             when (and (consp frame) (equal (xml-attribute frame "presentation:class") "title"))
-                             collect (string-trim " " (odf-plain-text frame)))))
+  (let ((title (format nil "~{~a~^ ~}" (odf-slide-titles page)))
         (notes (xml-child page "presentation:notes")))
     (slide-write-as-note out (format nil "Slide ~d" number)
                          (odf-style "drawing-page" (xml-attribute page "draw:style-name") :hidden)
@@ -919,33 +1110,105 @@ made."
 
 (defun odf-read-text-note (path body)
   "The note of the OpenDocument text whose BODY (office:text) is being read from PATH."
-  (let* ((about (odf-read-about path "document" (office-connections-line (odf-data-connections body))))
-         (*odf-changes* (odf-read-changes body))
-         (*odf-open-changes* '())
-         (*odf-inserted* (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
-         (*odf-notes* '())
-         (*odf-note-numbers* '())
-         (*odf-list-counts* (make-hash-table :test 'equal))
-         (headers (office-written-text #'odf-read-headers))
-         (text (office-written-text (lambda (s) (odf-read-block body s))))
-         (notes (reverse *odf-notes*)))
-    (concatenate 'string
-                 (office-about-changes about (hash-table-count *odf-changes*))
-                 headers
-                 (office-text-section text)
-                 (let ((changes '()))
-                   (maphash (lambda (id change) (push (cons id change) changes)) *odf-changes*)
-                   (office-changes-section
-                    (loop for (nil . change) in (sort changes #'string< :key #'car)
-                          for n from 0
-                          collect (list (odf-change-kind change) (odf-change-author change) (odf-change-date change)
-                                        ;; the words of those listed alone
-                                        (if (< n *office-most-listed*) (odf-change-words change) "")))))
-                 (if notes
-                     (format nil
-                             "* Footnotes~%~{[fn:~a] ~a~%~}"
-                             (loop for (label . words) in notes append (list label words)))
-                     ""))))
+  (let ((about (odf-read-about path "document" (office-connections-line (odf-data-connections body)))))
+    (odf-call-reading-text
+     (lambda ()
+       (let* ((headers (office-written-text #'odf-read-headers))
+              (text (office-written-text (lambda (s) (odf-read-block body s))))
+              (changes (odf-list-changes *odf-changes*))
+              (notes (reverse *odf-notes*)))
+         (concatenate 'string
+                      (office-about-changes about (length changes))
+                      headers
+                      (office-text-section text)
+                      (office-changes-section changes)
+                      (if notes
+                          (format nil
+                                  "* Footnotes~%~{[fn:~a] ~a~%~}"
+                                  (loop for (label . words) in notes append (list label words)))
+                          "")))))))
+
+(defun odf-sheet-change-place (change names)
+  "Where in a spreadsheet CHANGE, an element of its table:tracked-changes, was
+made, in words, NAMES the names of its sheets, a vector: cell B3 of Prices; NIL
+when it does not say."
+  (labels ((sheet (number)
+             (let ((number (foreign-whole-number number)))
+               (cond ((null number) nil)
+                     ((< -1 number (length names)) (aref names number))
+                     (t (format nil "sheet ~d" (1+ number))))))
+           (cell (node column row)
+             (let ((column (foreign-whole-number (xml-attribute node column)))
+                   (row (foreign-whole-number (xml-attribute node row))))
+               (and column row (<= 0 column 99999) (format nil "~a~d" (sheet-column-letters (1+ column)) (1+ row)))))
+           (range (node)
+             (if (xml-attribute node "table:column")
+                 (cell node "table:column" "table:row")
+                 (let ((start (cell node "table:start-column" "table:start-row"))
+                       (end (cell node "table:end-column" "table:end-row")))
+                   (and start (format nil "~a~@[:~a~]" start (and (not (equal start end)) end))))))
+           (range-sheet (node)
+             (sheet (or (xml-attribute node "table:table") (xml-attribute node "table:start-table"))))
+           (of (node name) (first (xml-local-children node name))))
+    (let ((cell (of change "cell-address")) (from (of change "source-range-address"))
+          (to (of change "target-range-address")) (type (xml-attribute change "table:type"))
+          (position (foreign-whole-number (xml-attribute change "table:position")))
+          (count (or (foreign-whole-number (xml-attribute change "table:count")) 1)))
+      (cond ((and cell (range cell))
+             (format nil "cell ~a~@[ of ~a~]" (range cell) (sheet (xml-attribute cell "table:table"))))
+            ((and from to (range from) (range to))
+             (format nil "~a~@[ of ~a~] to ~a~@[ of ~a~]" (range from) (range-sheet from) (range to) (range-sheet to)))
+            ((and position type)
+             (format nil "~d ~a~p from ~a~@[ of ~a~]" count type count
+                     (if (and (string= type "column") (<= 0 position 99999))
+                         (sheet-column-letters (1+ position))
+                         (1+ position))
+                     (and (string/= type "table") (sheet (xml-attribute change "table:table")))))))))
+
+(defparameter *odf-sheet-changes*
+  '("table:cell-content-change" "table:insertion" "table:deletion" "table:movement")
+  "The elements that are a tracked change of an OpenDocument spreadsheet.")
+
+(defun odf-sheet-changes-within (change)
+  "CHANGE, an element of a spreadsheet's table:tracked-changes, and every tracked change written within it, in order."
+  (cons change (loop for name in *odf-sheet-changes*
+                     append (remove change (xml-find-all change name)))))
+
+(defun odf-sheet-changes (body)
+  "The tracked changes of the OpenDocument spreadsheet whose BODY is being read, as
+OFFICE-CHANGES-SECTION lists them: every element of its table:tracked-changes, and
+each within another that says who made it, with where it was made, what the cells
+held before it, and whether it was accepted or rejected."
+  (let ((names (map 'vector (lambda (sheet) (or (xml-attribute sheet "table:name") ""))
+                    (xml-local-children body "table"))))
+    (loop for held in (xml-find-all body "table:tracked-changes")
+          append
+          (loop for change in (loop for child in (xml-children held)
+                                    when (consp child) append (odf-sheet-changes-within child))
+                  collect
+                  (let* ((name (xml-name change)) (info (xml-child change "office:change-info"))
+                         (cells (remove "" (mapcar (lambda (cell)
+                                                     (let ((formula (xml-attribute cell "table:formula")))
+                                                       (format nil "~a~@[ (~a)~]" (odf-cell-value cell) formula)))
+                                                   (loop for child in (xml-children change)
+                                                         append (xml-outermost child '("table:change-track-table-cell")
+                                                                               :except *odf-sheet-changes*)))
+                                        :test #'string=))
+                         (state (xml-attribute change "table:acceptance-state")))
+                    (flet ((said (name) (let ((node (and info (xml-child info name)))) (and node (xml-all-text node)))))
+                      (list (cond ((string= name "table:cell-content-change") "Cell changed")
+                                  ((string= name "table:insertion") :inserted)
+                                  ((string= name "table:deletion") :deleted)
+                                  ((string= name "table:movement") "Cells moved")
+                                  (t (format nil "Another change (~a)" name)))
+                            (said "dc:creator") (said "dc:date")
+                            (format nil "~a~@[ (remark: ~a)~]"
+                                    (cond (cells (format nil "before: ~{~a~^, ~}" cells))
+                                          ((string= name "table:cell-content-change") "[empty before]")
+                                          (t "[no words]"))
+                                    (odf-change-info-remark info))
+                            (format nil "~@[~a~]~@[~a~]" (odf-sheet-change-place change names)
+                                    (and state (string/= state "pending") (format nil ", ~a" state))))))))))
 
 (defun odf-read-spreadsheet-note (path body)
   "The note of the OpenDocument spreadsheet whose BODY (office:spreadsheet) is being read from PATH."
@@ -977,7 +1240,10 @@ no formula is worked out here~%"))))
                                     "Not read: the first ~:d cells were (*sheet-most-cells*).~%~%"
                                     *sheet-most-cells*)
                             (decf left (odf-sheet-write sheet s left))))))))
-    (concatenate 'string about (office-written-text #'odf-read-headers) text)))
+    (let ((headers (odf-call-reading-text (lambda () (office-written-text #'odf-read-headers))))
+          (changes (odf-sheet-changes body)))
+      (concatenate 'string (office-about-changes about (length changes)) headers text
+                   (office-changes-section changes)))))
 
 (defun odf-read-presentation-note (path body)
   "The note of the OpenDocument presentation (or drawing) whose BODY is being read from PATH."

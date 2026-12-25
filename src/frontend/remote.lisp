@@ -273,6 +273,8 @@ frame before painted them are written out in full (a frame sent whole).")
           :documentation "The questions awaiting their answers, each an ASKED, under the lock: from any thread.")
    (missed :initform nil :accessor remote-missed
            :documentation "When the client last gave no answer in time, an internal real time, or NIL.")
+   (given-up :initform (list nil) :accessor remote-given-up
+             :documentation "The cons whose car turns true when the client's terminal, lent, is given up.")
    (pasted :initform '() :accessor remote-pasted
            :documentation "The pieces of a paste come so far, as GATHER-TEXT keeps them, by the reading thread alone.")
    (dropped :initform '() :accessor remote-dropped
@@ -324,9 +326,8 @@ sent to its client, and a thread waiting for it stops waiting."
   (or (remote-ended remote) (remote-closing remote)))
 
 (defun settings-now ()
-  "The values of *DISPLAY-SETTINGS* here, in their order, :UNSET for one
-unset."
-  (loop for (name) in *display-settings* collect (if (boundp name) (symbol-value name) :unset)))
+  "The values of *DISPLAY-SETTINGS* here, in their order (SETTING-NOW)."
+  (loop for (name) in *display-settings* collect (setting-now name)))
 
 (defun make-remote-frontend (fd &key queue admit status)
   "A frontend whose screen is the client's at the other end of the local
@@ -409,6 +410,8 @@ was let go): nothing more is sent or read, and the editor is told that the
 frame's screen went away (:DETACHED), which closes that frame alone."
   (let ((ended (sb-thread:with-mutex ((remote-lock remote))
                  (shiftf (remote-ended remote) t))))
+    ;; its terminal, when lent, is gone with it
+    (give-up-remote-terminal remote)
     (unless ended
       (when reason
         (tuatara.runtime:debug-report :remote "a client's connection ended: ~a" reason))
@@ -469,7 +472,8 @@ it follows in the next message (a paste, files dropped), else the event to go
 to the editor, or NIL, and the event saying what of it was left out for being
 past the most taken, or NIL."
   (let ((frame (remote-frame remote)))
-    (flet ((said (control &rest arguments) (make-event :said :frame frame :text (apply #'format nil control arguments))))
+    (flet ((said (control &rest arguments)
+             (make-event :said :frame frame :text (apply #'format nil control arguments))))
       (cond ((stringp event)
              (multiple-value-bind (gathered whole) (gather-text (remote-pasted remote) event more)
                (setf (remote-pasted remote) gathered)
@@ -543,6 +547,7 @@ the screen is now to REMOTE-FACTS. NIL when the client is going."
        (message-read inbox)
        (picture-taken remote id taken))
      t)
+    (:given-up (message-read inbox) (give-up-remote-terminal remote))
     (:detach (message-read inbox) nil)
     ((:hello :attach :status-asked) (malformed "a ~(~a~) message after the first" kind))))
 
@@ -812,7 +817,7 @@ send."
 told."
   (unless (loop for (name) in *display-settings*
                 for sent in (remote-settings-sent f)
-                always (equal sent (if (boundp name) (symbol-value name) :unset)))
+                always (equal sent (setting-now name)))
     (setf (remote-settings-sent f) (settings-now))
     (queue-message f :settings #'put-settings)))
 
@@ -899,13 +904,21 @@ lent to a program before the program runs without it.")
 
 (defmethod frontend-lend-terminal ((f remote-frontend) function &key words)
   "Call FUNCTION with the client's terminal given back to be lent to a program,
-WORDS shown there; the client takes it again afterwards whatever it answered."
+WORDS shown there; the client takes it again afterwards whatever it answered.
+It says when the terminal is given up, and its going away counts as that."
   (if (frontend-terminal-device f)
-      (let ((lent (eql 1 (ask-client f :lend (shown-words (or words "")) *lend-seconds*))))
-        (unwind-protect (funcall function)
+      (let* ((given-up (setf (remote-given-up f) (list nil)))
+             (lent (eql 1 (ask-client f :lend (shown-words (or words "")) *lend-seconds*))))
+        (when (remote-ended f) (setf (car given-up) t))
+        (unwind-protect (funcall function given-up)
           (when lent (tuatara.runtime:debug-report :remote "a client's terminal lent and taken again"))
           (queue-message f :take-back nil)))
-      (funcall function)))
+      (funcall function (list nil))))
+
+(defun give-up-remote-terminal (remote)
+  "Have what the terminal of REMOTE's client is lent to given up, as when C-c is
+typed there (FRONTEND-LEND-TERMINAL); nothing when it is not lent. From any thread."
+  (setf (car (remote-given-up remote)) t))
 
 (defmethod frontend-begin-frame ((f remote-frontend))
   "Begin a frame for the client: the faces changed sent first, the painting of
@@ -1784,19 +1797,28 @@ so left as they are."
 (defun lend-terminal (client request words later)
   "Give CLIENT's terminal back, as its editor asked in the question numbered
 REQUEST, to be lent to a program, WORDS shown there, and answer that it was;
-take it again once the editor says so (:TAKE-BACK) or is gone. When LATER,
+take it again once the editor says so (:TAKE-BACK) or is gone. Given up there
+meanwhile (C-c), the editor is told, once. When LATER,
 what arrived after the question, holds that already, the editor has given
 up waiting, and nothing is lent."
   (if (find :take-back later :key #'first)
       (send-to-editor client (lambda (box) (put-answer box request nil)))
       (frontend-lend-terminal
        (remote-client-frontend client)
-       (lambda ()
+       (lambda (given-up)
          (send-to-editor client (lambda (box) (put-answer box request 1)))
-         (sb-thread:with-mutex ((remote-client-lock client))
-           (loop until (or (remote-client-ended client)
-                           (find :take-back (remote-client-arrived client) :key #'first))
-                 do (sb-thread:condition-wait (remote-client-moved client) (remote-client-lock client)))))
+         (let ((told nil))
+           (loop until (sb-thread:with-mutex ((remote-client-lock client))
+                         (flet ((over-p ()
+                                  (or (remote-client-ended client)
+                                      (find :take-back (remote-client-arrived client) :key #'first))))
+                           (or (over-p)
+                               (progn (tuatara.runtime:wait-on (remote-client-moved client)
+                                                               (remote-client-lock client) 1/5)
+                                      (over-p)))))
+                 do (when (and (car given-up) (not told))
+                      (setf told t)
+                      (send-to-editor client (lambda (box) (end-message box (begin-message box :given-up))))))))
        :words words)))
 
 (defun clipboard-closed-p (client)
@@ -1876,6 +1898,15 @@ asked): frames are complete, so only the last of a run is drawn."
     (:toggle (frontend-toggle-state frontend (second item)))
     (:raise (frontend-raise frontend))))
 
+(defun hold-window-item (client item)
+  "Keep the :TOGGLE or :RAISE ITEM an editor on another machine sent until
+CLIENT's window has the keyboard: one :RAISE however many are asked for, and
+of the toggles of one state one or none, as two put it back as it was."
+  (let ((same (find item (remote-client-held client) :test #'equal)))
+    (cond ((null same) (push item (remote-client-held client)))
+          ((eq (first item) :toggle)
+           (setf (remote-client-held client) (remove same (remote-client-held client)))))))
+
 (defun paint-arrived (client)
   "Paint on CLIENT's frontend what its editor has sent since this was last
 done, and answer its questions, in the order they came. An editor on another
@@ -1922,7 +1953,7 @@ there."
                ;; while it has the keyboard: what it asks before is kept until then
                ((:toggle :raise)
                 (if (and far (not (frontend-focused-p frontend)))
-                    (push item (remote-client-held client))
+                    (hold-window-item client item)
                     (apply-window-item frontend item)))
                (:settings (when (use-settings (second item) :before (remote-client-settings client))
                             (frontend-settings-changed frontend))

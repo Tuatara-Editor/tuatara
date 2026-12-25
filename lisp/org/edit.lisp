@@ -851,17 +851,19 @@ times from today on."
                        (org-rule-next-open rule today cancelled))))
           (and day (cons day (org-rule-time-of-day rule))))
         (let ((open '()))
-          (cl-ppcre:do-matches (s e *org-active-timestamp-scanner* text nil :start start :end end)
-            (let ((ts (org-read-ts (subseq text s e))))
-              (when (org-repeating-ts-p ts)
-                (let* ((time (org-ts-time-of-day ts))
-                       (repeater (org-ts-repeat-spec ts))
-                       (day (if task
-                                (org-ts-day-number ts)
-                                (org-step-past (org-repeat-day repeater today :future)
-                                               (lambda (day) (org-repeat-day repeater (1+ day) :future))
-                                               (lambda (day) (org-cancelled-p cancelled day time))))))
-                  (when day (push (cons day time) open))))))
+          (map-org-dates
+           (lambda (s e)
+             (let ((ts (org-read-ts (subseq text s e))))
+               (when (org-repeating-ts-p ts)
+                 (let* ((time (org-ts-time-of-day ts))
+                        (repeater (org-ts-repeat-spec ts))
+                        (day (if task
+                                 (org-ts-day-number ts)
+                                 (org-step-past (org-repeat-day repeater today :future)
+                                                (lambda (day) (org-repeat-day repeater (1+ day) :future))
+                                                (lambda (day) (org-cancelled-p cancelled day time))))))
+                   (when day (push (cons day time) open))))))
+           *org-active-timestamp-scanner* text start end)
           (first (sort open #'org-occurrence<))))))
 
 (defun org-log-note (parse headline position note)
@@ -1215,10 +1217,11 @@ true a task, its keyword the document's first (#+TODO:, else TODO)."
            (org-apply-edits parse
                             (append (list (list end end new))
                                     (when (digit-char-p (char next 0))
-                                      (loop for each in after
-                                            for n from (1+ (parse-integer next :junk-allowed t))
+                                      (loop with n = (parse-integer next :junk-allowed t)
+                                            for each in after
                                             when (eq (org-node-type each) 'item)
-                                              append (org-renumber-edit text each n)))
+                                              append (org-renumber-edit
+                                                      text each (setf n (org-item-number each (1+ n))))))
                                     (when (org-property item :checkbox)
                                       (org-statistics-edits text (org-node-parent item) :added 1)))
                             :point end)))
@@ -1232,6 +1235,12 @@ true a task, its keyword the document's first (#+TODO:, else TODO)."
          (let* ((line-end (string-line-end text position))
                 (new (format nil "~%* ~@[~a ~]" todo)))
            (org-replace-chars parse line-end line-end new :point (+ line-end (length new)))))))))
+
+(defun org-item-number (item number)
+  "The number ITEM has in its list where NUMBER comes next: the one its own
+counter sets ([@5]), else NUMBER."
+  (let ((counter (org-property item :counter)))
+    (if (integerp counter) counter number)))
 
 (defun org-renumber-edit (text item number)
   "The edit, a list of one (FROM TO NEW), giving the numbered ITEM of TEXT the
@@ -1276,12 +1285,358 @@ with tables, are bound by INSTALL-ORG-TABLES)."
 
 (defun org-save-again (buffer)
   "After BUFFER was saved: saved once more when a change came while it was
-being saved (ORG-SAVE-SOON)."
-  (when (tuatara.buffer:buffer-local buffer 'org-save-again)
-    (setf (tuatara.buffer:buffer-local buffer 'org-save-again) nil)
-    (when (tuatara.buffer:buffer-modified-p buffer) (org-save-soon buffer))))
+being saved (ORG-SAVE-SOON); what waited for its changes to be on disk done once
+they all are, no save of it under way (ORG-ONCE-SAVED)."
+  (when (shiftf (tuatara.buffer:buffer-local buffer 'org-save-again) nil)
+    (when (tuatara.buffer:buffer-modified-p buffer) (org-save-soon buffer)))
+  (unless (or (tuatara.buffer:buffer-modified-p buffer) (tuatara.io:save-of buffer))
+    (mapc #'funcall (reverse (shiftf (tuatara.buffer:buffer-local buffer 'org-once-saved) nil)))))
+
+(defun org-once-saved (buffer function)
+  "Call FUNCTION, of no arguments, once BUFFER is saved with all its changes, by
+you or for you; not at all while its save fails."
+  (push function (tuatara.buffer:buffer-local buffer 'org-once-saved)))
 
 (pushnew 'org-save-again *after-save-functions*)
+
+(define-record (org-refiled (:constructor make-org-refiled (text target before place)) (:copier nil))
+  "An entry refiled from an Org buffer into another file, not seen on disk there yet."
+  (text nil :read-only t :documentation "The text of ORG-REFILED as it was put into its target.")
+  (target nil :read-only t :documentation "The buffer ORG-REFILED went into.")
+  (before nil
+          :documentation "The text of the target before ORG-REFILED was put there, a rope; once the file was looked
+at, how many times ORG-REFILED stood in it.")
+  (place nil
+         :read-only t
+         :documentation "Where the buffer ORG-REFILED left stood in its undo history just after
+\(TUATARA.BUFFER:MAKE-UNDO-PLACE): undone past it, ORG-REFILED is in that buffer again.")
+  (look nil :documentation "The job looking for ORG-REFILED in the file, the last one begun, or NIL.")
+  (state :waiting
+         :documentation "What is known of ORG-REFILED: :WAITING for its target to be saved, :LOOKED-FOR in the file,
+or :MISSING there, when each save of its target has it looked for again."))
+
+(define-record (org-refilings (:constructor make-org-refilings (buffer was-modified)) (:copier nil))
+  "The entries refiled from an Org buffer into other files, not seen on disk there
+yet: the buffer is not saved without them unless you say so (ORG-NOTE-REFILING)."
+  (buffer nil :read-only t :documentation "The buffer ORG-REFILINGS left.")
+  (version nil :documentation "The version of the buffer after the last entry of ORG-REFILINGS left it.")
+  (was-modified nil :documentation "True when the buffer had changes of your own before the first of ORG-REFILINGS.")
+  (all '()
+       :documentation "The entries of ORG-REFILINGS not seen on disk yet, each an ORG-REFILED, those undone too, as
+they may be done again.")
+  (save nil
+        :documentation "The save you asked for meanwhile, made once they are seen: a list of what follows it, a
+function of the buffer or NIL; NIL while you asked for none."))
+
+(defun org-refilings-entries (refilings)
+  "The entries of REFILINGS, an ORG-REFILINGS, that are out of the buffer they left:
+those a refiling undone put back there are left out."
+  (let ((stack (tuatara.buffer:buffer-undo-stack (org-refilings-buffer refilings))))
+    (remove-if-not (lambda (entry)
+                     (let ((place (car (org-refiled-place entry)))) (or (eq place :let-go) (tailp place stack))))
+                   (org-refilings-all refilings))))
+
+(defun org-refilings-of (buffer)
+  "The entries refiled from BUFFER not yet seen on disk where they went, as
+ORG-REFILINGS, or NIL: none once undoing has put them all back."
+  (let ((refilings (tuatara.buffer:buffer-local buffer 'org-refilings)))
+    (and refilings (org-refilings-entries refilings) refilings)))
+
+(defun org-forget-refiled (refilings entries)
+  "Wait no more for ENTRIES, a list of ORG-REFILED among REFILINGS, an ORG-REFILINGS."
+  (let ((buffer (org-refilings-buffer refilings)))
+    (dolist (entry entries)
+      (tuatara.buffer:forget-undo-place buffer (org-refiled-place entry)))
+    (setf (org-refilings-all refilings) (set-difference (org-refilings-all refilings) entries))
+    (when (null (org-refilings-all refilings))
+      (setf (tuatara.buffer:buffer-local buffer 'org-refilings) nil))))
+
+(defun org-refilings-missing (refilings)
+  "Those entries of REFILINGS, an ORG-REFILINGS, found not to be in the files they went to."
+  (remove :missing (org-refilings-entries refilings) :key #'org-refiled-state :test-not #'eq))
+
+(defun org-refiled-names (entries)
+  "The names of the files ENTRIES, a list of ORG-REFILED, went to, in words."
+  (format nil "~{~a~^, ~}"
+          (remove-duplicates (mapcar (lambda (entry)
+                                       (tuatara.io:native-file-name (tuatara.buffer:buffer-file
+                                                                     (org-refiled-target entry))))
+                                     entries)
+                             :test #'string=)))
+
+(defun org-refilings-changed (buffer before)
+  "After an entry was filed into BUFFER, its version BEFORE that given: when only
+refilings had changed BUFFER, that is still so."
+  (let ((refilings (org-refilings-of buffer)))
+    (when (and refilings (eq before (org-refilings-version refilings)))
+      (setf (org-refilings-version refilings) (tuatara.buffer:buffer-version buffer)))))
+
+(defun org-note-refiling (source target entry &key was-modified version rope)
+  "Note that ENTRY, the text as it stands in TARGET, a buffer, went there from the
+buffer SOURCE, WAS-MODIFIED true when that had changes not saved, VERSION its version
+before, and ROPE the text of TARGET before. Once
+TARGET is saved its file is looked at in the background, and when it holds ENTRY once
+more than ROPE did, and every other entry refiled from SOURCE is on disk too, SOURCE is
+saved (ORG-REFILING-SEEN)."
+  (let ((refilings (tuatara.buffer:buffer-local source 'org-refilings))
+        (refiled (make-org-refiled entry target rope (tuatara.buffer:make-undo-place source :let-go t))))
+    (cond ((null refilings)
+           (setf refilings (make-org-refilings source was-modified)
+                 (tuatara.buffer:buffer-local source 'org-refilings) refilings))
+          ;; those before it all undone
+          ((null (org-refilings-entries refilings)) (setf (org-refilings-was-modified refilings) was-modified))
+          ;; changed by you since the last one
+          ((not (eq version (org-refilings-version refilings))) (setf (org-refilings-was-modified refilings) t)))
+    (setf (org-refilings-version refilings) (tuatara.buffer:buffer-version source))
+    (push refiled (org-refilings-all refilings))
+    (org-once-saved target (lambda () (org-look-for-refiled source refiled)))))
+
+(defun org-look-for-refiled (source refiled)
+  "Look in the background whether REFILED, an ORG-REFILED of the buffer SOURCE, is in
+its target's file on disk, once a save of it under way has ended, then go on
+\(ORG-REFILING-SEEN)."
+  (let* ((target (org-refiled-target refiled))
+         (save (tuatara.io:save-of target))
+         (file (tuatara.buffer:buffer-file target))
+         (saved (tuatara.buffer:buffer-text target))
+         (refilings (and (live-buffer-p source) (tuatara.buffer:buffer-local source 'org-refilings))))
+    (when (and refilings (member refiled (org-refilings-all refilings) :test #'eq))
+      (setf (org-refiled-state refiled) :looked-for
+            (org-refiled-look refiled)
+            (work-later source "looking for the refiled entry on disk"
+                        (lambda ()
+                          (when save (tuatara.io:await-save save))
+                          (multiple-value-list
+                           (org-entry-on-disk-p (org-refiled-text refiled) file saved (org-refiled-before refiled))))
+                        (lambda (found)
+                          (destructuring-bind (there before) found
+                            ;; the old text of the target let go of
+                            (setf (org-refiled-before refiled) before)
+                            (org-refiling-seen source refiled there)))
+                        :failed (lambda (words) (declare (ignore words)) (org-refiling-seen source refiled nil)))))))
+
+(defun org-entry-count (entry text)
+  "How many times the lines of ENTRY stand in TEXT, whole and one after another, blank
+lines at its ends aside. Complexity: O(length of TEXT)."
+  (let ((entry (string-trim '(#\Newline #\Return) entry)) (n (length text)) (count 0) (start 0))
+    (unless (zerop (length entry))
+      (loop
+        (let ((at (search entry text :start2 start)))
+          (unless at (return))
+          (let ((end (+ at (length entry))))
+            (when (and (or (zerop at) (char= #\Newline (char text (1- at))))
+                       (or (= end n) (find (char text end) '(#\Newline #\Return))))
+              (incf count))
+            (setf start (or (position #\Newline text :start at) n))))))
+    count))
+
+(defun org-entry-on-disk-p (entry file saved before)
+  "True when FILE as it is on disk holds the lines of ENTRY once more than BEFORE, the
+text it was put into, a rope, or how many times it held them; for an encrypted file,
+which says nothing without its key, when SAVED, the text just saved in it, does. A
+second value: how many times BEFORE held them."
+  (flet ((plain (text) (tuatara.text:lenient-string (tuatara.text:string-octets text))))
+    (let* ((entry (plain entry))
+           (before (if (integerp before) before (org-entry-count entry (plain (tuatara.text:rope-string before))))))
+      (values (> (org-entry-count entry (if (encrypted-file-p file)
+                                            (plain (tuatara.text:rope-string saved))
+                                            (tuatara.io:file-text file :missing "")))
+                 before)
+              before))))
+
+(defun org-refiling-seen (source refiled there)
+  "What follows the look for REFILED, an ORG-REFILED of the buffer SOURCE, in its
+target's file. THERE true, SOURCE is saved as a command's changes are
+\(ORG-SAVE-CHANGED), or as you asked meanwhile, once no other entry of it is waited
+for; else it is left with its changes not saved, that is said, and REFILED is looked for
+again each time its target is saved. One undone in SOURCE is only noted."
+  (let* ((refilings (and (live-buffer-p source) (tuatara.buffer:buffer-local source 'org-refilings)))
+         (name (tuatara.buffer:buffer-name source))
+         (out (and refilings (member refiled (org-refilings-entries refilings) :test #'eq))))
+    (when (and refilings (member refiled (org-refilings-all refilings) :test #'eq))
+      (cond ((not there)
+             (setf (org-refiled-state refiled) :missing)
+             (org-once-saved (org-refiled-target refiled) (lambda () (org-look-for-refiled source refiled)))
+             (when out
+               (setf (org-refilings-save refilings) nil)
+               (message "~a is not saved: ~a" name (org-refiled-missing-words (list refiled)))))
+            (t
+             (org-forget-refiled refilings (list refiled))
+             (when (and out (null (org-refilings-entries refilings)))
+               (cond ((org-refilings-save refilings)
+                      (save-buffer-with-care source :then (first (org-refilings-save refilings))))
+                     ;; saved together with where the entry went, or being saved
+                     ((not (tuatara.io:changes-unsaved-p source)))
+                     ((tuatara.buffer:buffer-local source :new-text-left)
+                      (message "~a is not saved: its new text is in ~a" name
+                               (abbreviated-path (car (tuatara.buffer:buffer-local source :new-text-left)))))
+                     ((and (eq (org-refilings-version refilings) (tuatara.buffer:buffer-version source))
+                           (not (org-refilings-was-modified refilings)))
+                      (org-save-changed source nil))
+                     ;; the changes are your own to save, but for an agenda file
+                     (t (org-save-changed source t)
+                        (unless (org-agenda-autosave-file-p source)
+                          (message "~a has other changes and is not saved: what was refiled to ~a is in both on disk"
+                                   name (org-refiled-names (list refiled))))))))))))
+
+(defun org-refiled-missing-words (entries)
+  "What is known of ENTRIES, a list of ORG-REFILED looked for and not found: that the
+files they went to do not hold them as they were put there."
+  (format nil "~a on disk does not hold the entry as it was refiled to it (not saved, or changed there)"
+          (org-refiled-names entries)))
+
+(defun org-refiled-unsaved (refilings)
+  "Those entries of REFILINGS, an ORG-REFILINGS or NIL, whose targets have them in changes
+neither saved nor being saved."
+  (and refilings
+       (remove-if-not (lambda (entry)
+                        (and (eq (org-refiled-state entry) :waiting)
+                             (tuatara.buffer:buffer-modified-p (org-refiled-target entry))
+                             (null (tuatara.io:save-of (org-refiled-target entry)))))
+                      (org-refilings-entries refilings))))
+
+(defun org-refiled-ring (buffer)
+  "The buffers to be saved together with BUFFER, itself first, when entries were refiled
+round in a ring, each to be on disk elsewhere before it is gone where it was: into it from
+a buffer they went on to, straight or by others; NIL when there is no such ring among those
+its entries went on to."
+  (let ((met '()) (ring nil))
+    (labels ((targets (buffer)
+               (remove-duplicates (mapcar #'org-refiled-target (org-refiled-unsaved (org-refilings-of buffer)))))
+             (follow (buffer path)
+               (cond ((member buffer path) (setf ring t))
+                     ((member buffer met))
+                     (t (setf met (append met (list buffer)))
+                        (dolist (target (targets buffer)) (follow target (cons buffer path)))))))
+      (follow buffer '()))
+    (and ring met)))
+
+(defun org-save-without-refiled-p (buffer quiet)
+  "Whether BUFFER, about to be saved, may be. One that entries were refiled from which
+are not on disk where they went asks first: to save the files they went to before it, or
+all of them together when entries went round between them (ORG-REFILED-RING), or, when
+those were saved or closed without them, to save it all the same. Asks nothing with QUIET,
+which counts as no, and says when it is not saved."
+  (let ((refilings (org-refilings-of buffer)) (name (tuatara.buffer:buffer-name buffer)))
+    (if (null refilings)
+        t
+        (let* ((missing (org-refilings-missing refilings))
+               (unsaved (org-refiled-unsaved refilings))
+               (ring (org-refiled-ring buffer))
+               (names (org-refiled-names (or missing unsaved (org-refilings-entries refilings)))))
+          (cond (missing
+                 (let ((words (org-refiled-missing-words missing)))
+                   (cond ((and (not quiet)
+                               (yes-or-no-p* (format nil "Save ~a without what was refiled?" name)
+                                             :details (format nil "~a: once ~a is saved, it may be nowhere on disk. ~
+                                                                   Undoing the refiling in ~a brings it back."
+                                                              words name name)))
+                          (org-forget-refiled refilings missing)
+                          (org-save-without-refiled-p buffer quiet))
+                         (t (message "~a is not saved: ~a" name words) nil))))
+                ((member buffer *saved-together*) t)
+                (ring (org-save-ring-p ring quiet))
+                ((and (null unsaved) (not quiet)) t)
+                ((and (not quiet)
+                      (y-or-n-p* (format nil "Save ~a first?" names)
+                                 :details (format nil "It holds what was refiled from ~a and is not saved. ~a is ~
+                                                       saved after it."
+                                                  name name)))
+                 t)
+                (t (message "~a is not saved: what was refiled to ~a is not on disk there yet" name names) nil))))))
+
+(defun org-save-ring-p (ring quiet)
+  "Whether RING, buffers entries were refiled between (ORG-REFILED-RING), are to be saved
+together: asked once, also when a command saves each of them in turn or one of them has to
+be made ready first, and not at all with QUIET, which counts as no. Says once that none is
+saved when they are not to be."
+  (let* ((key (sort (mapcar #'tuatara.buffer:buffer-name ring) #'string<))
+         (answered (if (joint-save-of ring) '(:yes . t) (assoc key (rest *saving-in-turn*) :test #'equal))))
+    (if answered
+        (cdr answered)
+        (let* ((names (names-shown ring :name-of #'tuatara.buffer:buffer-name :separator :words))
+               (yes (and (not quiet)
+                         (y-or-n-p* (format nil "Save ~a together?" names)
+                                    :details (format nil "Entries were refiled from one to another and back, and ~
+                                                          none is saved. All are written, or none is, so that each ~
+                                                          entry is on disk all the while.")))))
+          (when *saving-in-turn* (push (cons key yes) (rest *saving-in-turn*)))
+          (if yes
+              (agree-to-joint-save ring)
+              (message "~a are not saved: what was refiled between them is not on disk where it went yet" names))
+          yes))))
+
+(defun org-refiled-before-save (buffer)
+  "Before BUFFER is saved, when entries refiled from it are not seen on disk yet: have
+the files they went to saved, and return :LATER, BUFFER saved once they are seen there;
+those entries went round between, all at once (SAVE-BUFFERS-TOGETHER). When one of those
+is not saved, by a no, an error or \\`C-g', neither is BUFFER, which is said: :REFUSED."
+  (let ((refilings (and (null *save-path*) (not (member buffer *saved-together*)) (org-refilings-of buffer)))
+        (name (tuatara.buffer:buffer-name buffer)))
+    (when refilings
+      (handler-case
+          (let ((ring (org-refiled-ring buffer)))
+            (cond ((null ring) (org-save-refiled-targets buffer refilings))
+                  ((save-buffers-together ring :agreed (list buffer)
+                                               :then (and *save-then* (list (cons buffer *save-then*))))
+                   :later)
+                  (t :refused)))
+        (error (e)
+          (setf (org-refilings-save refilings) nil)
+          (let ((words (format nil "~a is not saved: ~a" name e)))
+            (when (typep e 'quit) (error 'quit :words words))
+            (message "~a" words)
+            :refused))))))
+
+(defun org-save-refiled-targets (buffer refilings)
+  "Save the files the entries of REFILINGS, the ORG-REFILINGS of BUFFER, went to and are
+not on disk in yet, before BUFFER, whose save is asked for. :LATER, or :REFUSED when one of
+them is not saved."
+  (setf (org-refilings-save refilings) (list *save-then*))
+  (dolist (entry (org-refilings-entries refilings) :later)
+    (let ((target (org-refiled-target entry)))
+      (cond ((or (not (eq (org-refiled-state entry) :waiting)) (tuatara.io:save-of target)))
+            ;; undone there, or saved already: its file says which
+            ((not (tuatara.buffer:buffer-modified-p target)) (org-look-for-refiled buffer entry))
+            ;; said by ORG-REFILED-SAVE-GIVEN-UP
+            ((not (save-buffer-with-care target)) (return :refused))))))
+
+(defun org-refiled-save-given-up (target)
+  "When a save of TARGET is not made after all: the buffers waiting for it to be saved
+themselves, as entries went from them to it, are not saved either, which is said."
+  (dolist (buffer tuatara.buffer:*buffers*)
+    (let ((refilings (org-refilings-of buffer)))
+      (when (and refilings (org-refilings-save refilings) (not (tuatara.io:save-of target))
+                 (find target (org-refilings-entries refilings) :key #'org-refiled-target))
+        ;; nor is what was to follow it done, nor those waiting for it in turn saved
+        (setf (org-refilings-save refilings) nil)
+        (save-given-up buffer)
+        (message "~a is not saved: ~a, with what was refiled from it, was not"
+                 (tuatara.buffer:buffer-name buffer) (tuatara.buffer:buffer-name target))))))
+
+(defun org-refiled-target-killed (buffer)
+  "When BUFFER is killed with entries refiled into it not seen on disk: look for them in
+its file, so that the buffers they came from are saved, or said not to be."
+  (dolist (source tuatara.buffer:*buffers*)
+    (let ((refilings (and (not (eq source buffer)) (org-refilings-of source))))
+      (when refilings
+        (dolist (entry (org-refilings-entries refilings))
+          (when (and (eq (org-refiled-target entry) buffer) (eq (org-refiled-state entry) :waiting))
+            (org-look-for-refiled source entry)))))))
+
+(defun org-save-to-come (buffer)
+  "The job looking on disk for an entry refiled from BUFFER, after which it is saved, or
+NIL (*SAVES-TO-COME*)."
+  (let ((refilings (org-refilings-of buffer)))
+    (and refilings
+         (some (lambda (entry) (find (org-refiled-look entry) tuatara.runtime:*jobs*))
+               (org-refilings-entries refilings)))))
+
+(pushnew 'org-save-to-come *saves-to-come*)
+(pushnew 'org-save-without-refiled-p *save-agreements*)
+(pushnew 'org-refiled-before-save *before-save-functions*)
+(pushnew 'org-refiled-save-given-up *save-given-up-functions*)
+(pushnew 'org-refiled-target-killed tuatara.buffer:*kill-buffer-functions*)
 
 (defun org-save-changed (buffer was-modified &key existing)
   "Save BUFFER after a command changed it for you (an entry filed into it or
@@ -1290,9 +1645,17 @@ taken out, a clock's line): an agenda file as the agenda saves one
 before (WAS-MODIFIED false, TUATARA.IO:CHANGES-UNSAVED-P, since a change a save
 under way writes is not your own). Once that save is done (ORG-SAVE-SOON). With
 EXISTING, only while its file is still there: one taken away meanwhile is not
-made again."
+made again. A file entries were refiled from is not saved before they are on disk
+where they went (ORG-NOTE-REFILING), which is said."
   (let ((file (tuatara.buffer:buffer-file buffer)))
     (cond ((null file))
+          ((org-refilings-of buffer)
+           (let ((missing (org-refilings-missing (org-refilings-of buffer))))
+             (message "~a is ~:[saved once ~a on disk holds what was refiled from it~;not saved: ~a~]"
+                      (tuatara.buffer:buffer-name buffer) missing
+                      (if missing
+                          (org-refiled-missing-words missing)
+                          (org-refiled-names (org-refilings-entries (org-refilings-of buffer)))))))
           ((and existing (not (eq (tuatara.io:path-kind file) :regular))))
           ((org-agenda-autosave-file-p buffer) (org-agenda-autosave buffer))
           ((not was-modified) (org-save-soon buffer)))))

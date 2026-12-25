@@ -21,7 +21,7 @@ rests shown in EDITOR, with code's keys under \\`C-c'."
   (pushnew 'lsp-tick *tick-functions*)
   (setf tuatara.buffer:*find-file-functions*
         (append (remove 'lsp-visit tuatara.buffer:*find-file-functions*) (list 'lsp-visit)))
-  (pushnew 'lsp-killed tuatara.buffer:*kill-buffer-functions*)
+  (pushnew 'lsp-forget-buffer tuatara.buffer:*kill-buffer-functions*)
   (pushnew 'lsp-saved *after-save-functions*)
   (pushnew 'lsp-stop-all *exit-functions*)
   (pushnew 'lsp-trust-changed *trust-changed-functions*)

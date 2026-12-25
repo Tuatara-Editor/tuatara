@@ -279,6 +279,8 @@ character's code."
               (hex-overwrite (tuatara.text:string-octets text))
               (goto (tuatara.buffer:buffer-insert (current-buffer) (point) text)))))))
 
+(pushnew 'quoted-insert *commands-reading-keys*)
+
 (define-command indent-with-tabs-mode (:cursors :once)
   "Switch the current buffer between tab characters and spaces where
 \\[indent-for-tab-command] and indentation go on to a tab stop; with a count,

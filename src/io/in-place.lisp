@@ -133,7 +133,7 @@ it is of, to be used: NIL for the one Tuatara runs as. Tests name another.")
 (defun journal-path (target)
   "Where the journal of a save in place of the file TARGET is: beside it,
 named .NAME.tuatara-journal."
-  (format nil "~a/.~a.tuatara-journal" (string-right-trim "/" (native (parent-path target))) (native-file-name target)))
+  (hidden-beside target "tuatara-journal"))
 
 ;;; What a save changes
 
@@ -340,17 +340,20 @@ is the account Tuatara runs as (*JOURNAL-OWNER*)."
 (defun journal-fits-p (header journal-stamp stamp born)
   "True when the journal whose header is HEADER, last marked by its save at
 JOURNAL-STAMP's time, is of the file STAMP describes, born at BORN, as a save
-cut short left it. That means the same file, its length between the old and
-the new, not changed since the save began, or changed while the save went on,
-no later than a few seconds after its last mark; and a journal made at a
-time, no later than its last mark."
+cut short left it. That means the same file by its inode and the time it was
+born (where its file system keeps none, by its inode and device: a drive plugged
+in again, or found in another order at a start, may have another device number),
+its length between the old and the new, not changed since the save began, or
+changed while the save went on, no later than a few seconds after its last mark;
+and a journal made at a time, no later than its last mark."
   (let ((old (getf header :size)) (new (getf header :new)) (changed (stamp-mtime stamp))
         (made (getf header :made)) (second 1000000000))
     (and (plusp made)
          ;; the system's clock for files lags the one read by a tick at most
          (<= made (+ (stamp-mtime journal-stamp) second))
-         (= (getf header :dev) (stamp-dev stamp)) (= (getf header :ino) (stamp-ino stamp))
+         (= (getf header :ino) (stamp-ino stamp))
          (= (getf header :born) (or born 0))
+         (or (plusp (getf header :born)) (= (getf header :dev) (stamp-dev stamp)))
          (<= (min old new) (stamp-size stamp) (max old new))
          (or (= changed (getf header :mtime))
              (<= (- made (* 2 second)) changed
@@ -382,24 +385,46 @@ journals are gone (SWEEP-JOURNAL-NOTES).")
 having no journal beside its file: a save of another session may have noted
 itself and not yet written its journal.")
 
+(defconstant +journal-note-kept-seconds+ (* 365 24 60 60)
+  "How old a note of a save in place is when it is taken away even where its
+file cannot be found.")
+
+(defun journal-surely-gone-p (record &key by-name)
+  "True when the file that RECORD, a note's octets (JOURNAL-TOKEN-RECORD), names
+is there, the same one on the same device, with no journal beside it. NIL
+whenever that cannot be told: the file's drive is not mounted, another one is
+in its place, or it cannot be examined. With BY-NAME, true when nothing is named
+as its journal beside where the file was, whatever is there now."
+  (let* ((text (tuatara.text:octets-string record))
+         (newline (position #\Newline text))
+         (real (and newline (subseq text (1+ newline))))
+         (stamp (and real (plusp (length real)) (path-stamp real :follow nil))))
+    (and real
+         (or by-name (and stamp (equalp record (journal-token-record real (stamp-dev stamp) (stamp-ino stamp)))))
+         ;; an error signals: not known to be gone
+         (null (path-stamp (journal-path real) :follow nil)))))
+
 (defun sweep-journal-notes ()
   "Take away, once a session, the notes of saves in place in journals/ of the
 state directory that are older than +JOURNAL-NOTE-STALE-SECONDS+ and whose
-file has no journal beside it any more: a journal left alone and then removed
-by hand, as the message about it asks, leaves its note behind. Nothing is
-said when it cannot be done."
+file is there with no journal beside it any more (JOURNAL-SURELY-GONE-P): a
+journal left alone and then removed by hand, as the message about it asks,
+leaves its note behind. A note whose file cannot be found is kept for
++JOURNAL-NOTE-KEPT-SECONDS+, for a save cut short on a drive not mounted now is
+put right by it later. Nothing is said when it cannot be done."
   (unless *journal-notes-swept*
     (setf *journal-notes-swept* t)
     (tuatara.runtime:ignoring-errors-reported ("taking away the notes of saves in place whose journals are gone")
-      (let ((oldest (- (now-nanoseconds) (* +journal-note-stale-seconds+ 1000000000))))
+      (let* ((now (now-nanoseconds))
+             (oldest (- now (* +journal-note-stale-seconds+ 1000000000)))
+             (kept (- now (* +journal-note-kept-seconds+ 1000000000))))
         (dolist (entry (directory-entries (parent-path (journal-token-path "X")) :stamps t))
           (destructuring-bind (name kind size own stamp) entry
             (declare (ignore size))
             (when (and (token-name-p name) (eq kind :regular) (eq own :regular) stamp (< (stamp-mtime stamp) oldest))
-              (let* ((path (journal-token-path name))
-                     (record (tuatara.text:octets-string (file-octets path :limit 65536 :follow nil)))
-                     (real (let ((newline (position #\Newline record))) (and newline (subseq record (1+ newline))))))
-                (when (and real (plusp (length real)) (not (journal-there-p real)))
+              (tuatara.runtime:ignoring-errors-reported ("looking for the journal of the note ~a" name)
+                (when (journal-surely-gone-p (file-octets (journal-token-path name) :limit 65536 :follow nil)
+                                             :by-name (< (stamp-mtime stamp) kept))
                   (forget-journal-token name))))))))))
 
 (defun record-journal-token (real existing)
@@ -545,7 +570,7 @@ will not, each stretch then read as it was."
                    do (loop for (from . to) in ranges
                             for low = (max start from) and high = (min end to)
                             when (< low high)
-                              do (unless fd (setf fd (sb-posix:dup journal)))
+                              do (unless fd (setf fd (duplicate-fd journal)))
                                  (if (tuatara.text:retarget-mapping-range mapping fd low high data)
                                      (setf taken t)
                                      ;; closed meanwhile: nothing reads it
@@ -824,7 +849,7 @@ save waited for; JOURNAL-BUSY when another save or putting back held it too
 long."
   (cond ((not (journal-there-p (or (fd-real-path fd) (native path)))) nil)
         (tuatara.runtime:*job* (recover-from-journal fd path :safe safe :operation operation))
-        (t (let ((job (%make-recovery :path path :fd (sb-posix:dup fd))))
+        (t (let ((job (%make-recovery :path path :fd (duplicate-fd fd))))
              (tuatara.runtime:start-job-thread
               job
               (lambda (job)

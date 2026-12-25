@@ -152,24 +152,40 @@ reads."
            (setf (git-job-result job) result))))
    :name "tuatara git"))
 
+(defvar *git-ssh-directory* nil
+  "The private directory the ssh git runs now keeps its log and error output
+in, apart from what git says (CALL-WITH-SSH-DIRECTORY), or NIL when git is run
+without a server.")
+
 (defun git-failure-words (command text)
   "Why git COMMAND failed, in one line: git and COMMAND, then the first line
 of TEXT, what it printed, that begins with git's fatal or error, else its
-last line, else \"it failed\". When ssh would not reach the server, the
-line says why in plain words (SSH-REFUSAL-WORDS): a key it does not know
-yet, the host named, or a changed key, which may be an attack. When the
-server refused every ssh key, it says so and how to give ssh yours."
+last line, else \"it failed\". When ssh would not reach the server
+\(*GIT-SSH-DIRECTORY*), the line says why in plain words (SSH-REFUSAL-WORDS): a
+key it does not know yet, a revoked one, or a changed one, which may be an
+attack; of several servers, the first refused so counts. When the
+server refused every ssh key, it says so and how to give ssh yours. Anything
+else ssh wrote follows git's line, said to be, or to quote, what may be the
+server's (SSH-SAID-WORDS)."
   (let ((lines (remove-if (lambda (line) (zerop (length (string-trim '(#\Space #\Tab #\Return) line))))
                           (uiop:split-string text :separator '(#\Newline)))))
-    (format nil "git ~a: ~a" command
-            (or (ssh-refusal-words text)
-                (and (search "Permission denied (publickey" text)
-                     (concatenate 'string "the server took none of the ssh keys offered "
-                                  "(Permission denied (publickey)): ssh-add puts yours in your ssh agent"))
-                (find-if (lambda (line) (or (uiop:string-prefix-p "fatal:" line) (uiop:string-prefix-p "error:" line)))
-                         lines)
-                (car (last lines))
-                "it failed"))))
+    (let ((written (and *git-ssh-directory* (ssh-written *git-ssh-directory*))))
+      (format nil "git ~a: ~a" command
+              (or (ssh-refusal-words written :script (and *git-ssh-directory*
+                                                          (ssh-asking-script-path *git-ssh-directory*)))
+                  (and (some (lambda (part)
+                               (search "Permission denied (publickey"
+                                       (or (car (last (ssh-log-lines (second part)))) "")))
+                             written)
+                       (concatenate 'string "the server took none of the ssh keys offered "
+                                    "(Permission denied (publickey)): ssh-add puts yours in your ssh agent"))
+                  (format nil "~a~@[ (~a)~]"
+                          (or (find-if (lambda (line)
+                                         (or (uiop:string-prefix-p "fatal:" line) (uiop:string-prefix-p "error:" line)))
+                                       lines)
+                              (car (last lines))
+                              "it failed")
+                          (ssh-said-words written)))))))
 
 (defun git-job-try (job top arguments &key errors environment input)
   "On JOB's thread (with JOB NIL, the thread calling it, never the
@@ -252,10 +268,19 @@ commit's message or history, is for."
 (defun git-repository ()
   "The top of the repository to act on: the current status's, log's or
 commit message's, else that of the current file or directory when its project
-is trusted (asked once when it is not); NIL, said so, when there is none."
+is trusted (asked once when it is not); NIL, said so, when there is none, or
+when it is to be looked at only and the command running changes a repository
+\(GIT-CHANGING-COMMAND-P)."
   (or (git-here)
-      (let ((top (git-top-said (current-buffer))))
-        (and top (ask-project-trust top) top))))
+      (let ((top (git-top-said (current-buffer)))
+            (command (editor-this-command *editor*)))
+        (case (and top (ask-project-trust top))
+          ((nil) nil)
+          (:look-only (cond ((git-changing-command-p command)
+                             (message "~a" (git-look-only-words command top (project-look-only-reason top)))
+                             nil)
+                            (t top)))
+          (t top)))))
 
 (defun git-top-said (buffer)
   "The top of the repository BUFFER's file or directory is in (GIT-TOP); NIL,
@@ -272,12 +297,19 @@ there is no repository."
          (,top (git-repository)))
      (when ,top ,@body)))
 
+(defun git-entry-here ()
+  "The entry on point's line of a git buffer when it is a list, as a status's
+are, the first its kind (:FILE, :HUNK, :STASH, :COMMIT); NIL elsewhere and on
+a line of a log, which is a GIT-COMMIT."
+  (let ((entry (and (git-here) (list-entry-at))))
+    (and (consp entry) entry)))
+
 (defun git-file-here (top)
   "The file of the repository at TOP to act on, relative to TOP: the one on
 point's line of a status, else the one the current buffer shows (SHOWN-FILE:
 the entry on the line in a list of a directory, the file visited); NIL when
 there is none."
-  (let ((entry (and (git-here) (list-entry-at))))
+  (let ((entry (git-entry-here)))
     (if (member (first entry) '(:file :hunk))
         (third entry)
         (let* ((file (shown-file (current-buffer)))
@@ -309,15 +341,42 @@ not beginning with - (an option to git) or /, and never going up with .."
   (let ((status (git-buffer-of top 'git-status-mode)))
     (when status (git-refresh-status status))))
 
-(defun git-run (doing top arguments done &key input environment then)
+(defun git-head-hash (job top)
+  "On JOB's thread: the hash of the commit HEAD is at in the repository at TOP, NIL when there is none yet."
+  (multiple-value-bind (text ok) (git-job-try job top (list "rev-parse" "--verify" "-q" "HEAD"))
+    (and ok (string-right-trim '(#\Newline) text))))
+
+(defun git-check-head (job top undone &key (branch nil branch-given-p) hash)
+  "On JOB's thread: end JOB, saying why and UNDONE (nothing was reset), when
+HEAD at TOP is not where it was as a question was asked or a text begun: when
+BRANCH, given, is no longer the one checked out (NIL for a detached HEAD), or
+HASH, given, no longer the commit HEAD is at."
+  (cond ((and branch-given-p (not (equal branch (git-current-branch job top))))
+         (throw 'git-failed (format nil "~:[HEAD is on a branch now~;~:*~a is no longer checked out~]: ~a"
+                                    branch undone)))
+        ((and hash (not (equal hash (git-head-hash job top))))
+         (throw 'git-failed (format nil "HEAD is at another commit now: ~a" undone)))))
+
+(defun git-branch-hashes (job top)
+  "On JOB's thread: the commit each branch of the repository at TOP is at, a
+list of (REF . HASH), REF the branch's full name (refs/heads/main).
+Complexity: O(branches)."
+  (mapcar (lambda (line)
+            (let ((space (position #\Space line)))
+              (cons (subseq line (1+ space)) (subseq line 0 space))))
+          (git-lines job top (list "for-each-ref" "--format=%(objectname) %(refname)" "refs/heads/"))))
+
+(defun git-run (doing top arguments done &key input environment then before)
   "Run git with ARGUMENTS for the repository at TOP as a job doing DOING,
 INPUT on its standard input and ENVIRONMENT added (as
 CALL-WITH-GIT-ENVIRONMENT takes it); once it has, say DONE (a string, or a
 function of what git printed giving one) and call THEN, when given, with what
-it printed; what went wrong is said when it failed. Its status is read again
-however it ended. Git runs as a job of the current buffer (START-GIT-JOB,
-GIT-JOB-OUTPUT)."
+it printed; what went wrong is said when it failed. BEFORE, a function of the
+job, is called on its thread first, and may end it (GIT-CHECK-HEAD). The
+status is read again however git ended. Git runs as a job of the current
+buffer (START-GIT-JOB, GIT-JOB-OUTPUT)."
   (start-git-job doing (lambda (job)
+                         (when before (funcall before job))
                          (call-with-git-environment environment top arguments
                                                     (lambda (environment)
                                                       (git-job-output job top arguments :environment environment
@@ -334,7 +393,7 @@ GIT-JOB-OUTPUT)."
 (defun git-entry-at (kind)
   "The second element of the entry of a status on point's line when the entry is
 of KIND (:stash, :submodule); NIL when point is elsewhere."
-  (let ((entry (and (git-here) (list-entry-at))))
+  (let ((entry (git-entry-here)))
     (and (eq (first entry) kind) (second entry))))
 
 (defun git-lines (job top arguments)
@@ -1071,10 +1130,9 @@ or a commit."
                       (funcall line (format nil "  ~a ~a" (column-text kind 16 :elide nil) (escape-controls path))
                                nil (list :submodule path))))
        (:stashes (destructuring-bind (name subject hash) member
-                   (declare (ignore hash))
                    (funcall line
                             (format nil "  ~a ~a" name (escape-controls subject))
-                            :git-status-commit (list :stash name))))
+                            :git-status-commit (list :stash name hash))))
        ((:unpushed :recent) (destructuring-bind (hash subject) member
                               (funcall line
                                        (format nil "  ~a ~a" hash (escape-controls subject))
@@ -1214,7 +1272,7 @@ Obsolete since 0.90.51, with nothing in its place; it goes at 1.0."
   "The directories PATHS (GIT-WATCHED-PATHS) are in, those there."
   (remove-duplicates
    (loop for path in paths
-         for directory = (directory-namestring path)
+         for directory = (tuatara.io:parent-path path)
          when (eq :directory (tuatara.io:path-kind directory))
            collect directory)
    :test #'string= :from-end t))
@@ -1250,8 +1308,7 @@ an earlier one end after it."
                       (1+ (tuatara.buffer:buffer-local buffer 'git-reading-number 0)))))
     (flet ((newest-p () (and (live-buffer-p buffer)
                              (eql number (tuatara.buffer:buffer-local buffer 'git-reading-number)))))
-      (setf (tuatara.buffer:buffer-local buffer 'git-reading) t
-            (tuatara.buffer:buffer-local buffer 'git-read-at) (get-internal-real-time))
+      (setf (tuatara.buffer:buffer-local buffer 'git-reading) t)
       (start-git-job "Reading the repository"
                      (lambda (job)
                        (when fresh (forget-git-shadow top))
@@ -1276,8 +1333,13 @@ an earlier one end after it."
                          (git-show-read-status buffer state diffs directory stamps watched elsewhere look-only)))
                      :after (lambda ()
                               (when (newest-p)
-                                (setf (tuatara.buffer:buffer-local buffer 'git-reading) nil)
-                                (git-read-ignored-when-open buffer)))
+                                ;; the time before it is read again counts from here, however long this took
+                                (setf (tuatara.buffer:buffer-local buffer 'git-reading) nil
+                                      (tuatara.buffer:buffer-local buffer 'git-read-at) (get-internal-real-time))
+                                (git-read-ignored-when-open buffer)
+                                ;; what changed on disk meanwhile is looked at now (GIT-WATCH-TICK)
+                                (when (and *editor* (tuatara.buffer:buffer-local buffer 'git-disk-changed))
+                                  (wake-editor *editor*))))
                      :quiet t :buffer buffer))))
 
 (defun git-show-read-status (buffer state diffs directory stamps watched elsewhere look-only)
@@ -1352,7 +1414,7 @@ looked at again, and look at them (GIT-WATCH-TICK)."
 (defun git-watch-tick (editor)
   "Tick function: read again each status shown whose repository changed on
 disk since it was read, as when git ran in a terminal (*GIT-WATCHED-FILES*),
-no sooner than *GIT-WATCH-SECONDS* after its last reading; a status shown
+no sooner than *GIT-WATCH-SECONDS* after its last reading ended; a status shown
 again is looked at once; one a waiting question is about, once it is answered
 \(BUFFER-HELD-BY-QUESTION-P)."
   (declare (ignore editor))
@@ -1397,15 +1459,24 @@ the name of the repository's directory, with <2>, <3>... after it when another
 repository's buffer has that name."
   (tuatara.buffer:unique-buffer-name (format nil control (tuatara.io:native-file-name (string-right-trim "/" top)))))
 
+(defun git-list-buffer (top mode control)
+  "The buffer in MODE kept for the repository at TOP (GIT-BUFFER-OF), and NIL;
+when there is none, one made and named by CONTROL (GIT-BUFFER-NAME), and true."
+  (let ((buffer (git-buffer-of top mode)))
+    (if buffer
+        (values buffer nil)
+        (let ((new (find-or-make-buffer (git-buffer-name control top) :mode mode)))
+          (git-set-top new top)
+          (values new t)))))
+
 (defun git-status-buffer (top)
   "The status of the repository at TOP, made when there is none, the files
 it ignores folded away."
-  (or (git-buffer-of top 'git-status-mode)
-      (let ((buffer (find-or-make-buffer (git-buffer-name "*git: ~a*" top) :mode 'git-status-mode)))
-        (setf (tuatara.buffer:buffer-local buffer 'git-shown) (make-hash-table :test 'equal)
-              (tuatara.buffer:buffer-local buffer 'list-folded) (list :ignored))
-        (git-set-top buffer top)
-        buffer)))
+  (multiple-value-bind (buffer new) (git-list-buffer top 'git-status-mode "*git: ~a*")
+    (when new
+      (setf (tuatara.buffer:buffer-local buffer 'git-shown) (make-hash-table :test 'equal)
+            (tuatara.buffer:buffer-local buffer 'list-folded) (list :ignored)))
+    buffer))
 
 (defun git-show-status (top)
   "Show the status of the repository or worktree at TOP, asking first
@@ -1572,7 +1643,7 @@ when it makes none."
                                          for hunk = (nth h (rest diff))
                                          for patch = (and hunk (git-hunk-patch hunk :lines lines :reverse reverse))
                                          when patch collect patch)
-                        when made collect (git-patch (first diff) made))))
+                        when made collect (git-patch (first diff) made :reverse reverse))))
     (and patches (format nil "~{~a~}" patches))))
 
 (defun git-say-in-conflict (path)
@@ -1626,7 +1697,7 @@ too."
 
 (defun git-unborn-p (job top)
   "On JOB's thread: true when the repository at TOP has no commit yet."
-  (not (nth-value 1 (git-job-try job top (list "rev-parse" "--verify" "-q" "HEAD")))))
+  (null (git-head-hash job top)))
 
 (defun git-unstage-paths (top paths done)
   "Take PATHS, files of the repository at TOP, out of what is staged, in the
@@ -1897,7 +1968,7 @@ fold or unfold the section, as in every list in sections."
                ((and (visit-path path) hunk)
                 (goto-shown (current-buffer) (git-line-start (current-buffer) (git-hunk-line hunk (fifth entry))))))))
       (:commit (git-show-commit top (second entry)))
-      (:stash (git-show-commit top (second entry) :stash t))
+      (:stash (git-show-commit top (third entry) :stash (second entry)))
       (:submodule (git-show-status (concatenate 'string top (string-right-trim "/" (second entry)) "/")))
       (:section (list-toggle-section (current-buffer) (second entry)))
       (t (message "No file or commit on this line")))))
@@ -1931,12 +2002,12 @@ line is first found in what is staged, past the changes not staged above it
 \(GIT-LINE-BEFORE-HUNKS)."
   (let* ((buffer (current-buffer))
          (file (tuatara.buffer:buffer-file buffer))
-         (top (and file (git-top-said buffer))))
+         (top nil))
     (cond ((null file) (message "No file here"))
-          ((null top))
+          ((null (git-top-said buffer)))
           ((tuatara.buffer:buffer-modified-p buffer)
            (message "Save it first: git takes the hunk from the file on disk"))
-          ((ask-project-trust top)
+          ((setf top (git-repository))
            (let ((line (git-line-of buffer (tuatara.buffer:buffer-point buffer))))
              (start-git-job (if (eq how :stage) "Staging" "Unstaging")
                             (lambda (job)
@@ -1953,7 +2024,8 @@ line is first found in what is staged, past the changes not staged above it
                                   (throw 'git-failed (git-whole-only-words (first name))))
                                 (when hunk
                                   (git-job-output job top (git-apply-arguments how)
-                                                  :input (git-patch (first diff) (list hunk))))
+                                                  :input (git-patch (first diff) (list hunk)
+                                                                    :reverse (not (eq how :stage)))))
                                 (and hunk t)))
                             (lambda (done)
                               (message (if done
@@ -2065,13 +2137,14 @@ else the work only reads."
                  :after after :quiet (null after)))
 
 (defun git-show-commit (top name &key stash (select t))
-  "Show the commit NAME of the repository at TOP, or with STASH true the
-stash NAME, in another window, selected unless SELECT is NIL: what a commit
-says, and the files it changes and its changes."
+  "Show the commit NAME of the repository at TOP in another window, selected
+unless SELECT is NIL: what it says, the files it changes and its changes. With
+STASH, a stash's name (stash@{0}), show the stash whose commit NAME is, its
+buffer named by STASH, which another stash may have by now."
   (git-show-output (if stash "Reading the stash" "Reading the commit") top
                    (append (if stash (list "stash" "show") (list "show"))
                            *git-show-options* (list "--stat" "--patch" "--end-of-options" name))
-                   (format nil (if stash "*git ~a*" "*git commit ~a*") (escape-controls name))
+                   (format nil (if stash "*git ~a*" "*git commit ~a*") (escape-controls (or stash name)))
                    :select select))
 
 ;;; Looked at only
@@ -2123,18 +2196,25 @@ phrase: that it is, why, and what that means."
     (and (eq (symbol-package command) (find-package '#:tuatara.git))
          (or (string= name "GIT") (uiop:string-prefix-p "GIT-" name)))))
 
+(defun git-changing-command-p (command)
+  "True when COMMAND is one of git's that changes a repository: not of *GIT-LOOK-ONLY-COMMANDS*, nor a menu."
+  (and (git-command-p command)
+       (not (member command *git-look-only-commands*))
+       (not (menu-named command))))
+
+(defun git-look-only-words (command top why)
+  "What is said when COMMAND, one that changes a repository, is asked for in the one at TOP, looked at only for WHY."
+  (escape-controls (format nil "~(~a~) is not run: ~a is looked at only (~a), and git only reads there"
+                           command (abbreviated-path top) why)))
+
 (defun git-look-only-refusal (command buffer)
   "What to say instead of running COMMAND in BUFFER when it is a git command
-that changes a repository (not of *GIT-LOOK-ONLY-COMMANDS*, nor a menu) and
+that changes a repository (GIT-CHANGING-COMMAND-P) and
 BUFFER is of a repository looked at only: a git buffer of one, or a file or
 directory in one; else NIL."
-  (when (and (git-command-p command)
-             (not (member command *git-look-only-commands*))
-             (not (menu-named command)))
+  (when (git-changing-command-p command)
     (multiple-value-bind (why top) (git-look-only-here buffer)
-      (and why
-           (escape-controls (format nil "~(~a~) is not run: ~a is looked at only (~a), and git only reads there"
-                                    command (abbreviated-path top) why))))))
+      (and why (git-look-only-words command top why)))))
 
 (defun git-look-only-here (buffer)
   "Why the repository BUFFER is of, a git buffer's (GIT-LOOK-ONLY-OF) or the
@@ -2209,7 +2289,6 @@ rimu's git column."
   (pushnew 'git-look-only-mode-line *mode-line-name-functions*)
   (pushnew 'git-look-only-refusal *command-refusal-functions*)
   (pushnew 'git-trust-changed *trust-changed-functions*)
-  (tuatara.runtime:make-guarded-thread #'forget-old-git-shadows :name "tuatara old git shadows")
   (pushnew 'git-watch-tick *tick-functions*)
   (follow-directories-for 'git-watched-directories 'git-directories-changed :tells t)
   (install-git-commits)

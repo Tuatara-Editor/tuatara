@@ -145,7 +145,9 @@
             (false shape))
           ;; AltGr held when the terminal was lent: not held when it comes back, its letting go unseen
           (multiple-value-bind (out calls kitty shape held)
-              (sent (lambda (f) (tuatara.frontend:frontend-lend-terminal f (lambda () (write-string "program")))))
+              (sent (lambda (f) (tuatara.frontend:frontend-lend-terminal f (lambda (given-up)
+                                                                              (declare (ignore given-up))
+                                                                              (write-string "program")))))
             (is string= (concatenate 'string given-back "program" esc "[>31u" esc "[?1004h"
                                      esc "[?1002h" esc "[?1006h" esc "[?2004h" esc "[8l")
                 out)
@@ -254,6 +256,70 @@
       (true (search "decrypting a^[]0;owned^G.gpg" text) "~s" text)
       (false (find #\Esc text)))))
 
+(define-test (tui lent-terminal-given-up-by-its-signals)
+  ;; the terminal lent to a program, C-c, C-\\ and a hang-up tell the work it is given up, and C-z does nothing:
+  ;; none ends or halts the editor, and the terminal is taken again as ever
+  (let ((f (tuatara.frontend.tui:make-tui-frontend)) (taken 0) (*standard-output* (make-broadcast-stream))
+        (signals (list sb-unix:sigterm sb-unix:sighup sb-unix:sigint))
+        (before (list tuatara.frontend:*ending-handler* tuatara.frontend:*ending-asked*)))
+    (setf (tuatara.frontend.tui::tui-window f) t)
+    (sb-int:encapsulate 'tuatara.frontend.tui::give-terminal-back 'lending-nothing
+                        (lambda (function f) (declare (ignore function f))))
+    (sb-int:encapsulate 'tuatara.frontend.tui::take-terminal-again 'lending-nothing
+                        (lambda (function &rest arguments) (declare (ignore function arguments)) (incf taken)))
+    (unwind-protect
+         (flet ((lent (signal seconds)
+                  (tuatara.frontend:frontend-lend-terminal
+                   f (lambda (given-up)
+                       (false (car given-up))
+                       (sb-posix:kill (sb-posix:getpid) signal)
+                       (tuatara.runtime:wait-until (lambda () (car given-up)) seconds)
+                       (car given-up)))))
+           (setf tuatara.frontend:*ending-handler* nil tuatara.frontend:*ending-asked* nil)
+           (false (lent sb-unix:sigtstp 0.3))
+           ;; a client, with no handler of its own: asked to end (SIGTERM), it is given up, and ends once the
+           ;; terminal is taken again
+           (let ((asked '()))
+             (sb-int:encapsulate 'tuatara.frontend.tui::ask-to-end-again 'noting
+                                 (lambda (function)
+                                   (declare (ignore function))
+                                   (false tuatara.frontend:*terminal-lent*)
+                                   (push taken asked)))
+             (unwind-protect (true (lent sb-unix:sigterm 10))
+               (sb-int:unencapsulate 'tuatara.frontend.tui::ask-to-end-again 'noting))
+             (is equal '(2) asked "ended once, after the terminal was taken again"))
+           (dolist (signal (list sb-unix:sigint sb-unix:sigquit))
+             (true (lent signal 10) "~d" signal))
+           (is = 4 taken)
+           ;; an editor, its signals its own: C-c gives the terminal up alone, the others end the editor too, and
+           ;; still do once the terminal is taken again
+           (let ((ended (list 0)))
+             (sb-int:encapsulate 'tuatara.defaults::ask-editor-to-end 'counting
+                                 (lambda (function end) (declare (ignore function end)) (incf (car ended))))
+             (unwind-protect
+                  (progn
+                    (tuatara.defaults::end-on-signals nil signals)
+                    (true (lent sb-unix:sigint 10))
+                    (is = 0 (car ended))
+                    (true (lent sb-unix:sigterm 10))
+                    (is = 1 (car ended))
+                    ;; asked to end already, nothing is asked there
+                    (true (tuatara.frontend:frontend-lend-terminal f #'car))
+                    (setf tuatara.frontend:*ending-asked* nil)
+                    (true (lent sb-unix:sighup 10))
+                    (is = 2 (car ended))
+                    (sb-posix:kill (sb-posix:getpid) sb-unix:sigterm)
+                    (true (wait-until (lambda () (= 3 (car ended))) 10) "SIGTERM after the loan"))
+               (sb-int:unencapsulate 'tuatara.defaults::ask-editor-to-end 'counting)))
+           (is = 8 taken)
+           (false tuatara.frontend:*terminal-lent*))
+      (sb-sys:enable-interrupt sb-unix:sighup :ignore)
+      (sb-sys:enable-interrupt sb-unix:sigterm #'sb-unix::sigterm-handler)
+      (sb-sys:enable-interrupt sb-unix:sigint #'sb-unix::sigint-handler)
+      (setf tuatara.frontend:*ending-handler* (first before) tuatara.frontend:*ending-asked* (second before))
+      (sb-int:unencapsulate 'tuatara.frontend.tui::give-terminal-back 'lending-nothing)
+      (sb-int:unencapsulate 'tuatara.frontend.tui::take-terminal-again 'lending-nothing))))
+
 (define-test (tui terminal-resize-wakes-the-wait)
   ;; a resize (SIGWINCH) wakes the wait for events, so that it needs no timeout to notice one
   (let ((f (tuatara.frontend.tui:make-tui-frontend))
@@ -268,25 +334,6 @@
            (true (car tuatara.frontend.tui::**terminal-resized**)))
       (sb-sys:enable-interrupt sb-unix:sigwinch :default)
       (setf (car tuatara.frontend.tui::**terminal-resized**) nil
-            (tuatara.frontend.tui::tui-wake f) nil)
-      (tuatara.io:close-wake-pipe wake))))
-
-(define-test (tui hang-up-ends-the-editor-as-the-terminal-gone)
-  ;; the terminal hanging up (SIGHUP) does not end the process at once: it wakes the wait for events, which
-  ;; gives :quit, so that the editor stops as when the terminal is gone, keeping what is not saved
-  (let ((f (tuatara.frontend.tui:make-tui-frontend))
-        (wake (tuatara.io:make-wake-pipe)))
-    (setf (tuatara.frontend.tui::tui-wake f) wake)
-    (setf (car tuatara.frontend.tui::**terminal-hung-up**) nil)
-    (unwind-protect
-         (progn
-           (tuatara.frontend.tui:end-on-hang-up f)
-           (sb-posix:kill (sb-posix:getpid) sb-unix:sighup)
-           (true (consp (tuatara.io:wait-for-fds (list (car wake)) 5)) "the wake pipe was written")
-           (true (car tuatara.frontend.tui::**terminal-hung-up**))
-           (is eq :quit (tuatara.frontend:event-kind (tui-next-event-reading "x"))))
-      (sb-sys:enable-interrupt sb-unix:sighup :ignore)
-      (setf (car tuatara.frontend.tui::**terminal-hung-up**) nil
             (tuatara.frontend.tui::tui-wake f) nil)
       (tuatara.io:close-wake-pipe wake))))
 
@@ -596,7 +643,9 @@ whether the kitty keyboard protocol is taken as on."
           (tuatara.frontend.tui::*shared-pictures* '()))
       (setf (tuatara.frontend.tui::tui-window f) :window)
       (let* ((out (with-output-to-string (*standard-output*)
-                    (tuatara.frontend:frontend-lend-terminal f (lambda () (write-string "<lent>")))))
+                    (tuatara.frontend:frontend-lend-terminal f (lambda (given-up)
+                                                                  (declare (ignore given-up))
+                                                                  (write-string "<lent>")))))
              (pop (search (format nil "~c[<u" #\Escape) out))
              (push (search (format nil "~c[>5u" #\Escape) out)))
         (true (and pop push) "~s" out)

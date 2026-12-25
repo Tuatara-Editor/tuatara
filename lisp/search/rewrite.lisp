@@ -211,14 +211,15 @@ split's, runs or waits."
   (multiple-value-bind (ranges cut)
       (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
         (let ((out '()) (size (tuatara.text:rope-octet-length rope)))
-          (loop for (start . end) in stretches
-                do (funcall finder
-                            (lambda (a z m g)
-                              (push (if keep
-                                        (funcall keep a z m g)
-                                        (list a (if (< a z) (min z end) (min size (1+ a)))))
-                                    out))
-                            start end))
+          (looking-for-a-frame ()
+            (loop for (start . end) in stretches
+                  do (funcall finder
+                              (lambda (a z m g)
+                                (push (if keep
+                                          (funcall keep a z m g)
+                                          (list a (if (< a z) (min z end) (min size (1+ a)))))
+                                      out))
+                              start end)))
           (nreverse out)))
     (if (eq cut :slow) (values nil :slow) (values ranges nil))))
 
@@ -256,7 +257,7 @@ what it will change in the text shown, as the text stands now
             (matcher-shading (tuatara.buffer:buffer-text buffer) matcher (list (cons start end))
                              :high high :block block)))))))
 
-(defun start-rewrite (buffer line regex low high words flags &key slow mapper joins report block)
+(defun start-rewrite (buffer line regex low high words flags &key slow mapper joins report standing block)
   "Start replacing, or with the n flag counting, LINE's matches between LOW and
 HIGH of BUFFER, every one, in the background, piece by piece as one scan would
 find them, the matches still to change shaded meanwhile, and say so, that the
@@ -268,10 +269,10 @@ already are left as they are (MAPPER-AFTER-SIGHT). It is made for the text as it
 is now, and for a job that waits its turn, for the text where it was given: when
 that text can no longer be told, the job finds every match in the text it begins
 on. With JOINS true the job's change joins the newest change of BUFFER where the
-job was given, one change for undo with it, and REPORT says how it ended (as
-REWRITE takes it). With BLOCK, a large rectangle's scope (BLOCK-SCOPE) whose
-rows are the lines from LOW below HIGH, the matches are those in its columns
-\(BLOCK-MAPPER). Returns the job, or :QUEUED when another job runs or waits in
+job was given, one change for undo with it, and REPORT says how it ended,
+STANDING what was replaced before it (as REWRITE takes them). With BLOCK, a
+large rectangle's scope (BLOCK-SCOPE) whose rows are the lines from LOW below
+HIGH, the matches are those in its columns (BLOCK-MAPPER). Returns the job, or :QUEUED when another job runs or waits in
 BUFFER: it then waits its turn (QUEUE-IF-BUSY), LOW and HIGH followed meanwhile.
 A replacement in a text whose lines are still being counted, a large file just
 opened or the result of a replacement before it, waits its turn the same way
@@ -280,7 +281,8 @@ until they are, the editor answering keys meanwhile."
                        (list (cons low :before) (cons high :after))
                        (lambda (low high)
                          (start-rewrite buffer line regex low high words flags
-                                        :slow slow :mapper mapper :joins joins :report report :block block))
+                                        :slow slow :mapper mapper :joins joins :report report :standing standing
+                                        :block block))
                        :shade (matches-shade buffer line regex flags block)
                        :counted (not (counting-flags-p flags)))
     (return-from start-rewrite :queued))
@@ -306,7 +308,7 @@ until they are, the editor answering keys meanwhile."
                                     (funcall mapper texts))
                                    (block (block-mapper rope matcher block texts))
                                    (t (rewrite-mapper-for rope matcher texts high)))
-                     :joins (and joins since) :report report
+                     :joins (and joins since) :report report :standing standing
                      :expand expand
                      :count-only count-only
                      :pieces (rewrite-pieces-for rope low high)

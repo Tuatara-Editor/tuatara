@@ -26,7 +26,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:host-matches-later #:host-command-state #:host-restore-command-state #:*command-running*
            #:sandbox-shown-paths #:host-run-command #:call-command #:once-at-cursors-p #:alias-target
            #:editor-host #:current-window
-           #:repeat-hint #:message #:say-with-command-messages #:*messages-gathered* #:*exit-functions* #:*exit-code*
+           #:repeat-hint #:message #:say-with-command-messages #:*messages-gathered* #:*said-at*
+           #:*exit-functions* #:*exit-code*
            #:cursor-look #:*cursor-colour-functions* #:echo #:*messages-kept* #:log-message #:add-to-log
            #:messages-buffer #:log-buffer #:host-messages-made #:read-string #:finish-minibuffer
            #:minibuffer-previous-history #:read-typed-answer
@@ -34,7 +35,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:*minibuffer-hidden* #:show-buffer #:run-editor #:visit-startup-files #:host-visit-file
            #:host-visit-standard-input #:command-loop #:redisplay #:redisplay-or-say
            #:quit-key-p #:*keys-as-typed* #:wait-interruptibly #:wait-until-interruptibly #:wait-while-interruptibly
-           #:run-and-wait-interruptibly #:wait-for-clipboard-text
+           #:run-and-wait-interruptibly #:wait-for-clipboard-text #:give-up-waiting #:*commands-reading-keys*
+           #:ending-p #:host-ending-asked-p #:*ending-commands* #:*ending-under-way*
            #:editor-unread #:editor-deferred #:running-editor #:defer-action #:call-with-editor-held
            #:away-from-editor-p #:on-editor-thread-p #:wake-editor #:later #:later-p #:take-answer
            #:editor-frontend #:editor-window #:editor-global-keymap #:editor-state-keymap #:editor-minibuffer-keymap
@@ -44,7 +46,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:editor-post-command-functions #:buffer-directory #:editor-minibuffer-active #:editor-pending
            #:editor-this-key #:editor-self-insert-command #:minibuffer-insert #:replace-minibuffer-text
            #:mark-minibuffer-deletion #:delete-marked-minibuffer-text #:drop-offered-text
-           #:*minibuffer-question-keymap* #:editor-collecting-prefix #:universal-argument
+           #:*minibuffer-question-keymap* #:editor-collecting-prefix #:universal-argument #:insert-pasted-text
            #:editor-fallback-keymap #:*mode-line-functions* #:*mode-line-lead-functions* #:*mode-line-name-functions*
            #:host-startup-buffer #:*line-highlight-functions*
            #:resize #:run-command #:handle-key #:default-mode-line
@@ -67,8 +69,9 @@ hooks, the minibuffer core, the modal state slot.")
            #:*view-change-functions* #:look-at-views-again #:*key-hint-focus-functions*
            #:*job-highlight-functions*
            #:*syntax-highlight-functions* #:*text-highlight-functions* #:window-highlights-for #:window-syntax
-           #:read-key #:read-key-choice #:read-event #:*tick-functions* #:*last-input-time*
+           #:read-key #:read-key-choice #:discard-typed-ahead #:read-event #:*tick-functions* #:*last-input-time*
            #:*after-tick-functions*
+           #:save-now-words
            #:*title-functions* #:*background-work* #:*tick-interval* #:run-tick-functions
            #:*gutter-providers* #:add-gutter-provider #:gutter-width #:gutter-width-except #:window-margin-for
            #:gutter-cells #:*gutter-separator* #:*ruler-functions*
@@ -103,7 +106,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:define-repeat-keys #:*repeat-maps* #:*not-repeatable* #:editor-repeatable #:editor-repeat-map
            ;; recorded keys
            #:start-keys-recording #:stop-keys-recording #:drop-command-keys #:keys-recording-p #:keys-playing-p
-           #:quit-while-playing-p #:pending-quit-p
+           #:quit-while-playing-p #:quit-play #:pending-quit-p #:*problem-noted*
            #:play-keys #:note-command-failed #:*keys-play-progress*
            #:*show-completion-count* #:*prompt-above-candidates* #:completion-count-prefix #:*panel-max-rows*
            #:define-menu #:open-menu #:keep-menu-open #:menu-named #:menu-entry-argument #:menu-entry-command

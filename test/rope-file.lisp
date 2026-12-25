@@ -189,3 +189,20 @@
                            (is eq nil tuatara.text::**closing-later**))
                  (setf tuatara.text::**closing-later** waiting))))
         (tuatara.text:close-mapping mapping)))))
+
+(define-test (rope-file copying-never-passes-the-end-of-a-vector)
+  ;; octets that do not fit are refused, nothing copied, from a mapped file as from memory: a copy past the end
+  ;; would write over whatever comes after (a small vector alone here, its room rounded up to 16 octets)
+  (with-temp-file (path (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 97))
+    (multiple-value-bind (mapped mapping) (tuatara.text:open-file-rope path)
+      (unwind-protect
+           (dolist (rope (list mapped (tuatara.text:octets->rope
+                                       (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 97))))
+             (let ((out (tuatara.text:make-octets 9)))
+               (fail (tuatara.text:rope-copy-into rope 0 4 out 6))
+               (fail (tuatara.text:rope-copy-into rope 0 10 out))
+               (true (every #'zerop out) "nothing copied")
+               (is = 4 (tuatara.text:rope-copy-into rope 0 4 out 5))
+               (is = 0 (tuatara.text:rope-copy-into rope 7 7 out 9))
+               (is equalp #(0 0 0 0 0 97 97 97 97) out)))
+        (tuatara.text:close-mapping mapping)))))

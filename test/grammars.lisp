@@ -32,6 +32,14 @@ afterwards."
 (defparameter *awk-in-markdown* (format nil "# Notes~%~%```awk~%BEGIN { print \"x\" }~%```~%")
   "A Markdown file holding a code block in AWK, whose grammar is not a common one.")
 
+(define-test (grammars-on sum-kept-is-a-sum)
+  ;; a line of the list of sums whose sum is none, 64 characters or not, is no entry
+  (flet ((entry (sum) (tuatara.defaults::parse-user-grammar-sum (format nil "mylang~c~a" #\Tab sum))))
+    (let ((sum (tuatara.defaults::octets-sha256 (tuatara.text:string-octets "x"))))
+      (is equal (cons "mylang" sum) (entry sum)))
+    (false (entry (make-string 64 :initial-element #\z)))
+    (false (entry "abc"))))
+
 (define-test (grammars-on text-inside-left-plain-when-off)
   ;; the AWK in a Markdown code block is coloured by AWK's grammar only once it is on
   (with-grammar-answers-forgotten ("awk")
@@ -441,3 +449,13 @@ a new session would."
       (sb-posix:rename aside path)
       (tuatara.defaults::user-grammar-allowed-p "testjson")
       (is eq :named (gethash "testjson" (tuatara.defaults::grammars-on-table))))))
+
+(define-test (grammars-on looked-for-without-making-directories)
+  ;; looking for a grammar as a file is opened makes no directory, where nothing may be written as anywhere
+  (with-test-directory (dir)
+    (let ((state (merge-pathnames "state/" dir)))
+      (with-environment-variable ("XDG_STATE_HOME" (string-right-trim "/" (namestring state)))
+        (let ((tuatara-user:*state-directory* nil))
+          (is eq nil (tuatara.syntax:user-grammar-store))
+          (false (probe-file state) "made")
+          (true (tuatara.syntax:user-grammar-store :make t)))))))

@@ -88,15 +88,17 @@ work with. You type ~C-u~, then the number, then the key or command. In NORMAL
 state ~C-u 5 j~ moves five lines down. ~C-u~ alone means 4 and ~C-u C-u~ means
 16, and a minus sign makes the count negative, which turns many commands
 around. Bound to another key, =universal-argument= multiplies the count by 4
-each time in the same way. Chapter 2 shows counts with moves, and the other chapters name what a
-count does for their commands, such as how many cursors to add or how many
-lines to kill. The count is always taken by the command that follows it.
+each time in the same way. Chapter 2 shows counts with moves, and the other
+chapters name what a count does for their commands, such as how many cursors to
+add or how many lines to kill. The count is always taken by the command that
+follows it.
 
 ~.~ (non-modal: ~C-x z~) runs the last command again, with the count it had. It
 is the quickest way to do the same small thing three times. After ~C-u 4 j~,
 pressing ~.~ goes four more lines down. A command started with ~M-x~ is
 repeated as well, with its count. Without the modal layer, each ~z~ pressed
-after ~C-x z~ repeats once more, until another key is pressed.
+after ~C-x z~ repeats once more, until another key is pressed. At several
+cursors, each does again what it did.
 
 Inside a question, ~C-u~ does something else. In the minibuffer it clears what
 you typed, and leaves the question as it is. That is useful when you started
@@ -222,8 +224,9 @@ of its own, the prefixes unfolded, so that you can read them at leisure:
 ~q~ closes that buffer.
 
 A panel of hints takes as many rows as the frame has room for. If you want it
-shorter, set =*key-hint-rows*= to the most rows it may take. The panel's
-colours are the faces below.
+shorter, set =*key-hint-rows*= to the most rows it may take. On a link, a
+table or the like, its keys come first, under a title of their own when there
+are rows enough for one. The panel's colours are the faces below.
 
 #+begin_try Try it, with the keys of a buffer you do not know
 1. Press ~C-x C-b~ to open the list of buffers. The cursor is in it.
@@ -393,9 +396,10 @@ fast to read. The buffer keeps the last =*messages-kept*= lines.
 
 ~C-h N~ shows =*Notifications*=: what was told to you during this session by
 the agenda, when an entry marked for a reminder came due, and by packages.
-Each one is a line with the date and time. Each notification is also sent to the
-desktop by the program that =*notify-program*= names, =notify-send= as Tuatara
-comes. Set it to =nil= to keep them in the buffer only.
+Each one is a line that begins with the time, written as in =*Messages*=. Each
+notification is also sent to the desktop by the program that =*notify-program*=
+names, =notify-send= as Tuatara comes. Set it to =nil= to keep them in the
+buffer only.
 
 #+table: commands view-echo-area-messages view-notifications
 
@@ -416,14 +420,14 @@ The system's own manual pages, the ones that explain programs such as =ls= or
 =grep= in a terminal, can be read in Tuatara. ~M-x man~ asks for a name, as in
 =ls=, =ls(1)= or =1 ls=, and lists the names of the pages the system has as you
 type. A section is a digit with letters after it if any (=3p=), or one of
-=n=, =l=, =o= and =p=, the older sections some systems keep. The page opens read-only in a window of its
-own, laid out for the width of the window, with its headings, bold text and
-underlined text drawn in faces.
-Every mention of another page, such as =chmod(1)=, is a link. ~RET~
-follows it, ~TAB~ goes to the next link, and ~B~ comes back to the page you
-came from. ~h~, ~j~, ~k~ and ~l~ move the cursor as in any text. ~n~ and ~p~
-go to the next and the previous section, ~r~ lays the page out again if you
-changed the size of the window, and ~q~ closes it.
+=n=, =l=, =o= and =p=, the older sections some systems keep. The page opens
+read-only in a window of its own, laid out for the width of the window, with its
+headings, bold text and underlined text drawn in faces. Every mention of another
+page, such as =chmod(1)=, is a link. ~RET~ follows it, ~TAB~ goes to the next
+link, and ~B~ comes back to the page you came from. ~h~, ~j~, ~k~ and ~l~ move
+the cursor as in any text. ~n~ and ~p~ go to the next and the previous section,
+~r~ lays the page out again if you changed the size of the window, and ~q~
+closes it.
 
 A page has one buffer, =*Man ls(1)*, however it was asked for (=ls(1)= or
 =1 ls=); asking for =ls= alone shows a page already open in any section.
@@ -478,18 +482,37 @@ client runs.
 In the report ~r~ checks again and ~q~ closes it. Run it first when something
 does not work, and send it with a report of a fault.
 
+When close to half of the memory Tuatara may use is taken, it writes your
+unsaved changes to their auto-saved copies at once. At half it does so again and
+tells you that memory is running short. Save with ~C-x s~, then kill buffers or
+stop jobs you can do without. Files you open do not count, however large: they
+are read from the disk as you look at them.
+
+If memory does run out, Tuatara gives up what took it, makes room and tells you
+to save, but it may also end without a word. The copies are there then: open the
+file again and ~M-x recover-file~ takes your changes back, but for what you
+typed after the last copy. Chapter 7 says which files have no copies, such as
+those larger than =*auto-save-size-limit*=. When it was a window that could not
+be drawn, the window says so, and ~C-x b~ shows another buffer in it.
+
 If a command fails and you want to see why, ~M-x debug-mode~ keeps a record of
 what the editor does: commands with their keys, background jobs, files parsed
-and errors. ~C-h E~ shows it in =*Debug*=. The same lines go to a file that
-survives a crash, so that it can be read afterwards. =Debug= in the mode line
-says it is on, and ~M-x debug-mode~ again turns it off. =*debug-mode*= set to
-=t= turns it on when Tuatara starts, and =*debug-log-limit*= is how many lines
-=*Debug*= keeps. While nothing shows them, as in a daemon no client looks at,
-about 5,000 lines wait for =*Debug*=; the oldest are then left out and a line
-says how many, while the file keeps them all. A line of the file that goes
-on from the one before begins with a tab, and a control character in a
-report, as in a file's name, is written as =*Debug*= shows it (=^[= for
-escape), so the file can be read in a terminal safely.
+and errors. ~C-h E~ shows it in =*Debug*=. Each line begins with the time of
+day to the thousandth of a second, then the seconds since Tuatara started:
+
+#+begin_example
+2026-12-24T10:11:35.408+01:00  23720.138  main thread  command    save-buffer (C-x C-s)
+#+end_example
+
+The same lines go to a file that survives a crash, so that it can be read
+afterwards. =Debug= in the mode line says it is on, and ~M-x debug-mode~ again
+turns it off. =*debug-mode*= set to =t= turns it on when Tuatara starts, and
+=*debug-log-limit*= is how many lines =*Debug*= keeps. While nothing shows them,
+as in a daemon no client looks at, about 5,000 lines wait for =*Debug*=; the
+oldest are then left out and a line says how many, while the file keeps them
+all. A line of the file that goes on from the one before begins with a tab, and
+a control character in a report, as in a file's name, is written as =*Debug*=
+shows it (=^[= for escape), so the file can be read in a terminal safely.
 
 #+table: commands self-check debug-mode view-debug-buffer
 

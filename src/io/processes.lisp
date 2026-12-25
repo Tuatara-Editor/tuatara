@@ -143,6 +143,23 @@ the SESSIONS, from /proc; BUFFER is read into (PROCESS-GROUP-AND-SESSION)."
   "The numbers of the processes in the session numbered SESSION, from /proc."
   (processes-in '() (list session)))
 
+(defun pipe-readers (fd)
+  "The numbers of the processes holding the reading end of the pipe whose
+writing end is open here as file descriptor (FD) FD, from /proc, this one left
+out; one whose descriptors may not be looked at is not among them."
+  (flet ((link (path) (handler-case (sb-posix:readlink path) (sb-posix:syscall-error () nil)))
+         (reading-end-p (path)
+           ;; a descriptor's link lets its owner read when it is open for reading
+           (handler-case (logtest #o400 (sb-posix:stat-mode (sb-posix:lstat path)))
+             (sb-posix:syscall-error () nil))))
+    (let ((pipe (link (format nil "/proc/self/fd/~d" fd))))
+      (loop for pid in (and pipe (remove (sb-posix:getpid) (process-numbers)))
+            when (loop for (name) in (handler-case (directory-entries (format nil "/proc/~d/fd/" pid))
+                                       (file-system-error () nil))
+                       for path = (format nil "/proc/~d/fd/~a" pid name)
+                       thereis (and (equal pipe (link path)) (reading-end-p path)))
+              collect pid))))
+
 (defun open-pidfd (pid)
   "A descriptor of its own holding the process with process id (PID)
 \(pidfd_open), or NIL with errno as a second value."

@@ -293,18 +293,18 @@ The shop finds that what it sold as kereru soft toys were kea all along.
    has gone.
 2. Press ~%~ to select the whole file, then ~r r~, type =kereru/kea= and press
    ~RET~. The lines on the
-   screen say =kea= at once. The echo area says the rest goes on in the background,
-   and P lights up at the front of the mode line. A fast computer may end the
-   job within a second. Then make the file ten times longer, with 60000000 in
-   place of 6000000 in the command, and start again.
+   screen say =kea= at once. The echo area says the rest goes on in the
+   background, and P lights up at the front of the mode line. A fast computer
+   may end the job within a second. Then make the file ten times longer, with
+   60000000 in place of 6000000 in the command, and start again.
 3. Press ~C-x j~ straight away. The list shows the replacement and how far it
    has got. Press ~q~.
 4. Press ~g e~ (non-modal: ~M->~), then ~g g~ (non-modal: ~M-<~). You move
    freely while the job works.
 5. When the echo area says how many it replaced, press ~u~. All six million
    lines say =kereru= again.
-6. Press ~%~, then ~r r~, type =kereru/kea= and ~RET~ once more, and this time press
-   ~C-x J~ and answer =y=. The job stops.
+6. Press ~%~, then ~r r~, type =kereru/kea= and ~RET~ once more, and this time
+   press ~C-x J~ and answer =y=. The job stops.
 7. Press ~C-x k~ and answer that the changes may go. Nothing was saved, so
    the file on disk is as you made it.
 #+end_try
@@ -512,8 +512,8 @@ that size, save with ~C-x C-s~ when you have made changes you want to keep.
 The undo history remembers every change so that ~u~ can take it back. A
 change to all of a large file is remembered in a compact way, but a long day
 of such changes adds up. As standard there is no limit. If memory runs
-short, =*undo-limit*= sets the most memory, in octets or words such as ="512M"=, that one buffer's
-history may hold.
+short, =*undo-limit*= sets the most memory, in octets or words such as ="512M"=,
+that one buffer's history may hold.
 
 *** Collecting garbage
 

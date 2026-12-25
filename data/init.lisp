@@ -1153,9 +1153,9 @@
   ;; RET on a link a new line. Not set: t: follows it; C-c C-o still does.
   ;; (setf *org-return-follows-link* nil)
 
-  ;; #+begin_src desktop coloured as INI; Org's names (emacs-lisp, sh) known
+  ;; #+begin_src kitty coloured as INI; Org's names (emacs-lisp, sh) known
   ;; already.
-  ;; (push '("desktop" . "ini") *org-src-languages*)
+  ;; (push '("kitty" . "ini") *org-src-languages*)
 
   ;; C-c C-v t makes missing directories for every block. Not set: nil: :mkdirp
   ;; yes ones.

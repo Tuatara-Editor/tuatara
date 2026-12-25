@@ -501,6 +501,39 @@ FACE)) in a job's face, as (ROW START END FACE)."
         (declare (ignore f))
         (is string= (format nil "~{f00 ~d~%~}" (loop for i below 20000 collect i)) (session-text editor))))))
 
+;; A replacement that stops halfway says how many stand replaced, that the rest was left, and why.
+(define-modal-test (rewrite stopped-halfway-said)
+  (let* ((long (make-string 600000 :initial-element #\a)) (pattern (key-string "(?:aa?)+c"))
+         (why "the pattern is too deep for this text")
+         (rows (format nil "~{~a~%~}" (make-list 5 :initial-element "aaac")))
+         (text (format nil "~a~ac~%~a" rows long rows)))
+    ;; in the background, after what was in sight
+    (let ((tuatara.defaults::*rewrite-threshold* 0)
+          (text (format nil "~{~a~%~}~ac~%" (make-list 20000 :initial-element "aaac") long)))
+      (multiple-value-bind (f editor)
+          (run-keys-in-turns (list (format nil "% r r ~a / X RET" pattern) "") :text text :width 120 :height 10)
+        (let ((stand (count #\X (session-text editor))))
+          (true (plusp stand))
+          (true (tuatara.frontend.fake:fake-frame-showing
+                 f (format nil "Stopped: ~:d replaced in sight, the rest left as it was: ~a" stand why))))))
+    ;; asked at each match, the next looked for or all the rest replaced
+    (loop for (answers stand) in '((("y" "y" "y" "y" "y") 5) (("n" "y" "!") 1) (("y" "n" "n" "n" "n") 1))
+          do (dolist (keys (list "% M-x q u e r y - r e p l a c e - r e g e x p RET ~a / X RET"
+                                 "% r q ~a / X RET"))
+               (multiple-value-bind (f editor)
+                   (run-keys (append (list (format nil keys pattern)) answers (list :tick)) :text text :width 120)
+                 (is = stand (count #\X (session-text editor)) "~a ~a" keys answers)
+                 (true (tuatara.frontend.fake:fake-frame-showing
+                        f (format nil "Stopped: ~d replaced, the rest left as it was: ~a" stand why))
+                       "~a ~a" keys answers))))
+    ;; nothing replaced yet: only why
+    (multiple-value-bind (f editor)
+        (run-keys-in-turns (list (format nil "% r r ~a / X RET" pattern) "")
+                           :text (format nil "~ac~%" long) :width 120)
+      (is = 0 (count #\X (session-text editor)))
+      (false (tuatara.frontend.fake:fake-frame-showing f "replaced, the rest"))
+      (true (tuatara.frontend.fake:fake-frame-showing f why)))))
+
 (define-modal-test (rewrite after)
   (with-background ()
     ;; one undo takes the whole replacement back, and point stays with its text
@@ -543,9 +576,28 @@ FACE)) in a job's face, as (ROW START END FACE)."
                         ;; deleted, numbered in and numbered over, as at once
                         "C-f C-x r SPC C-n C-n C-f C-f C-x r d" "C-f C-x r SPC C-n C-n C-f C-f C-x r N"
                         "C-f C-x r SPC C-n C-n C-f C-f M-x n u m b e r - r e c t a n g l e - l i n e s - r e p l a c e RET"
+                        ;; and with point on the first row, or between, the mark on the last
+                        "C-n C-n C-f C-x r SPC C-p C-p C-f C-f C-x r c"
+                        "C-n C-n C-f C-f C-f C-x r SPC C-p C-p C-b C-b C-x r c"
+                        "C-n C-n C-f C-x r SPC C-p C-p C-f C-f C-x r t Q RET"
+                        "C-n C-n C-f C-x r SPC C-p C-p C-f C-f C-x r N"
+                        "C-n C-n C-f C-x r SPC C-p C-p C-f C-f C-x r d"
+                        "C-n C-n C-f C-x r SPC C-p C-p C-f C-f M-x n u m b e r - r e c t a n g l e - l i n e s - r e p l a c e RET"
                         ;; joining, and a case change over CR LF
                         "% M-^" "C-f C-x r SPC C-n C-n C-f C-f M-x u p c a s e - r e g i o n RET"))
           (is equal (outcome keys text crlf nil) (outcome keys text crlf t) "~a~:[~; (CR LF)~] on ~s" keys crlf text))))))
+
+;; Point stays on its row when a large rectangle is cleared in the background, as when a small one is at once, also
+;; between the rows' ends.
+(define-test (rewrite cleared-rectangle-keeps-the-row-of-point)
+  (let ((text (format nil "~{~a~%~}" (loop repeat 6 collect "abcdefgh"))))
+    (loop for (keys point) in '(("C-n C-n C-n C-n C-f C-f C-x r SPC C-p C-p C-p C-f C-f C-x r c" 11)
+                                ("C-n C-f C-f C-x r SPC C-n C-n C-n C-f C-f C-x r c" 38))
+          do (dolist (background '(nil t))
+               (let ((tuatara.defaults::*rewrite-threshold* (if background 0 tuatara.defaults::*rewrite-threshold*)))
+                 (let ((editor (nth-value 1 (run-keys-in-turns (list keys "") :text text))))
+                   (is = 12 (count #\Space (session-text editor)) "~a" keys)
+                   (is = point (session-point editor) "~a~:[~; in the background~]" keys background)))))))
 
 (define-modal-test (rewrite split-typing-across-a-job)
   ;; typing at a split's places goes on when a job before it is taken in
@@ -751,3 +803,23 @@ FACE)) in a job's face, as (ROW START END FACE)."
               (setf least (if least (min least made) made))
               (when (= i 0) (is = 500 (tuatara.defaults::rewrite-totals job))))))
         (true (< least 1000000) "~:d octets made by a job over ~:d" least size)))))
+
+(define-test (rewrite lines-changed-counted-once)
+  ;; two edits in one line while its region's case is changed: the line kept as edited is taken off the count once
+  (let ((held t))
+    (with-background ()
+      (let ((tuatara.defaults::*rewrite-piece-hook* (lambda (&rest more)
+                                                      (declare (ignore more))
+                                                      (loop while held do (sleep 0.001)))))
+        (let ((editor (nth-value 1 (run-keys-in-turns
+                                    (list (lambda ()
+                                            (let ((b (tuatara.command:current-buffer)))
+                                              (tuatara.defaults::select-bounds b 0 (tuatara.buffer:buffer-size b))
+                                              (tuatara.defaults::upcase-region)
+                                              (tuatara.buffer:buffer-insert b 8 "Q")
+                                              (tuatara.buffer:buffer-insert b 2 "Q")
+                                              (setf held nil))))
+                                    :text (format nil "abcdefghij~%klmnop~%") :width 100))))
+          (is string= (format nil "abQcdefghQij~%KLMNOP~%") (session-text editor))
+          (true (search "1 line changed" (tuatara.command:editor-message editor)) "~a"
+                (tuatara.command:editor-message editor)))))))

@@ -396,6 +396,16 @@ as JSON; the buffer is killed afterwards."
       (is equal '(5 6) (node 4 10 :first-child))
       (is equal '(5 6) (node 5 6 :smallest)))))
 
+(define-test (syntax nodes-beside-a-missing-one)
+  ;; a name the parser put in where one is missing covers no text: the step before it goes to the node before
+  ;; it, not to one further out
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (format nil "x = a[];~%") 'c)
+    (unwind-protect
+         (flet ((node (how) (multiple-value-list (tuatara.syntax:select-node syntax 6 6 how))))
+           (is equal '(6 6) (node :smallest))
+           (is equal '(4 5) (node :previous)))
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (syntax deep-nests-moved-in)
   ;; in a nest deeper than a thousand the smallest node at a place is the innermost, and a step beside a
   ;; node takes time with the depth, not with its square
@@ -1441,6 +1451,96 @@ and its SYNTAX; the buffer is to be killed by the caller."
                (tuatara.syntax:detach-syntax buffer)
                (tuatara.buffer:kill-buffer buffer)))))))))
 
+(define-test (syntax parser-left-half-made-not-used-again)
+  ;; memory running out within an allocation leaves a parser half made. It is not used again, even when the
+  ;; reading of its text was given up as too slow in the same parse, and the program holding it refuses to
+  ;; parse with it or to make it ready for another
+  (call-with-misbehaving-grammar
+   (lambda (grammar directory)
+     (declare (ignore directory))
+     (call-with-own-helper
+      (lambda (helper)
+        (let ((parser (tuatara.syntax:make-parser grammar helper)))
+          (let ((tuatara.syntax::*read-back-times* 0) (tuatara.syntax::*read-back-more* 1))
+            (is equal '(nil :slow t)
+                (multiple-value-list
+                 ;; nothing after the h: the text is asked for once more before the memory is
+                 (tuatara.syntax:parse-rope parser (tuatara.text:string->rope "abc !h")))))
+          (false (tuatara.syntax:parse-rope parser (tuatara.text:string->rope "abc def")))
+          (tuatara.syntax::with-call (call helper tuatara.syntax::+op-reset+)
+            (tuatara.syntax::call-u32 call (tuatara.syntax::parser-number parser))
+            (is eql 1 (tuatara.syntax::call-send call)))
+          (tuatara.syntax:delete-parser parser)
+          (true (tuatara.syntax:helper-alive helper))
+          ;; another parser of the same program reads on
+          (let* ((other (tuatara.syntax:make-parser grammar helper))
+                 (tree (tuatara.syntax:parse-rope other (tuatara.text:string->rope "abc def"))))
+            (true tree)
+            (tuatara.syntax:free-tree tree)
+            (tuatara.syntax:delete-parser other))))))))
+
+(define-test (syntax stop-is-for-one-parse)
+  ;; the stop of a parse goes another way than the parse itself, so it may come before the parse has begun or
+  ;; once it is done: the first stops it all the same, and the second leaves the parser's next one alone
+  (let ((numbers (tuatara.text:string->rope
+                  (format nil "[~a1]" (let ((text (make-string 4000000)))
+                                        (dotimes (i 2000000 text)
+                                          (setf (char text (* 2 i)) #\0 (char text (1+ (* 2 i))) #\,))))))
+        (grammar (tuatara.syntax:find-grammar "json")))
+    (call-with-own-helper
+     (lambda (helper)
+       (let ((parser (tuatara.syntax:make-parser grammar helper)))
+         (flet ((stop (parse)
+                  (tuatara.syntax::send-cancel helper (tuatara.syntax::parser-number parser) parse)
+                  ;; read by the program before the parse is asked for
+                  (sleep 0.3))
+                (parsed-p (rope)
+                  (let ((tree (tuatara.syntax:parse-rope parser rope)))
+                    (when tree (tuatara.syntax:free-tree tree) t))))
+           (true (parsed-p (tuatara.text:string->rope "[1]")))
+           (stop (1+ (tuatara.syntax::parser-parses parser)))
+           (false (parsed-p numbers) "stopped before it began")
+           (stop (tuatara.syntax::parser-parses parser))
+           (true (parsed-p numbers) "a stop of the one before leaves it alone")
+           ;; one that comes while the next runs
+           (let* ((last (tuatara.syntax::parser-parses parser))
+                  (stopping (sb-thread:make-thread
+                             (lambda ()
+                               (loop repeat 100
+                                     do (tuatara.syntax::send-cancel helper (tuatara.syntax::parser-number parser)
+                                                                     last)
+                                        (sleep 0.002))))))
+             (true (parsed-p numbers) "and so does one that comes as it runs")
+             (sb-thread:join-thread stopping))
+           (tuatara.syntax:delete-parser parser)))))))
+
+(define-test (syntax parse-waited-for-as-long-days-on)
+  ;; the wait for a parse is as long once the editor has run for weeks as on its first day: its clock's
+  ;; figures are then too large for a single float
+  (let* ((here sb-thread:*current-thread*)
+         (ahead 0)
+         (buffer (tuatara.buffer:make-buffer "*days on*" :text "fn f() {}"))
+         (syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "rust"))))
+    (parse-done syntax)
+    (sb-ext:without-package-locks
+      (sb-int:encapsulate 'get-internal-real-time 'days-on
+                          (lambda (function)
+                            (+ (funcall function) (if (eq sb-thread:*current-thread* here) ahead 0)))))
+    (unwind-protect
+         (let ((job (tuatara.syntax::make-parse-job (tuatara.buffer:buffer-text buffer) nil
+                                                    (tuatara.syntax::null-pointer) nil))
+               (tuatara.syntax:*syntax-wait* 0.02))
+           ;; a parse that never ends, begun just now
+           (setf (tuatara.syntax:syntax-job syntax) job)
+           (dotimes (i 8)
+             (setf ahead (* internal-time-units-per-second (+ (* 40 24 3600) (* i 37/1000)))
+                   (tuatara.syntax::parse-job-started job) (get-internal-real-time))
+             (let ((waited (nth-value 1 (measuring (tuatara.syntax:wait-for-parse syntax)))))
+               (true (<= 0.019 waited 0.5) "waited ~,1f ms" (* 1000 waited)))))
+      (setf (tuatara.syntax:syntax-job syntax) nil)
+      (sb-ext:without-package-locks (sb-int:unencapsulate 'get-internal-real-time 'days-on))
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (syntax tight-memory-budget-tried-again)
   ;; the program parsing a buffer holds a parse to half of what it may still
   ;; take: a parse spending that is given up as memory running short, and
@@ -1471,6 +1571,45 @@ and its SYNTAX; the buffer is to be killed by the caller."
              (true (tuatara.syntax:syntax-tree syntax)))
         (tuatara.syntax:detach-syntax buffer)
         (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (syntax parse-given-up-said-once)
+  ;; memory short at each edit is said once, and again when it runs short after the text was parsed; a language
+  ;; tree-sitter refuses is said too, once
+  (let ((said '()) (answer :short) (parsing #'tuatara.syntax:parse-rope) (making #'tuatara.syntax:make-parser))
+    (with-functions-replaced ((tuatara.syntax:parse-rope
+                               (lambda (&rest arguments)
+                                 (if answer (values nil answer) (apply parsing arguments))))
+                              (tuatara.syntax:make-parser
+                               (lambda (&rest arguments)
+                                 (if (eq answer :refused)
+                                     (error "The json grammar cannot be used.")
+                                     (apply making arguments)))))
+      (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-say-syntax-slow
+                                                         (lambda (syntax)
+                                                           (push (tuatara.syntax:syntax-broken syntax) said))))
+            (grammar (tuatara.syntax:find-grammar "json")))
+        (flet ((edited (buffer syntax times)
+                 (dotimes (i times)
+                   (tuatara.buffer:buffer-insert buffer 0 " ")
+                   (parse-done syntax))))
+          (multiple-value-bind (buffer syntax) (parse-in-buffer grammar "[1, 2]")
+            (edited buffer syntax 3)
+            (is equal '(:short) said)
+            (setf answer nil)
+            (edited buffer syntax 1)
+            (true (tuatara.syntax:syntax-tree syntax))
+            (setf answer :short)
+            (edited buffer syntax 2)
+            (is equal '(:short :short) said)
+            (tuatara.buffer:kill-buffer buffer))
+          (setf said '() answer :refused)
+          (multiple-value-bind (buffer syntax) (parse-in-buffer grammar "[1, 2]")
+            (edited buffer syntax 2)
+            (is equal '(:refused) said)
+            (with-messages-said (words)
+              (tuatara.syntax:host-say-syntax-slow (make-instance 'tuatara.defaults::defaults-host) syntax)
+              (true (search "json grammar is not one" (words)) "~a" (words)))
+            (tuatara.buffer:kill-buffer buffer)))))))
 
 (define-test (syntax no-memory-for-one-request)
   ;; tree-sitter asked, in a parse, for more memory than can be had at once
@@ -1576,6 +1715,11 @@ has, ended after."
     (true (cl-ppcre:scan (regex "^/[*].*[*]/$") (format nil "/* a~% b */")))
     (false (cl-ppcre:scan (regex "^a$") (format nil "a~%")))
     (is string= "^\\-" (regex "^-"))
+    ;; in a set too, %n is the letter n and %t the letter t, no line end or tab
+    (dolist (letter '("b" "n" "t"))
+      (true (cl-ppcre:scan (regex (format nil "[%~a]" letter)) letter) "[%~a] finds its letter" letter))
+    (false (cl-ppcre:scan (regex "[%n]") (string #\Newline)))
+    (true (cl-ppcre:scan (regex "[%]%-]") "]"))
     (true (cl-ppcre:scan (regex "^-+$") "---"))))
 
 (define-test (syntax expression-moves-ask-a-bounded-number-of-places)

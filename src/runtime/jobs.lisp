@@ -147,13 +147,14 @@ JOB-STOPPED when it has been asked to stop. Elsewhere, nothing."
 (defun condition-words (condition &key headline)
   "CONDITION in words on one line, as an error is said: its report as ONE-LINE
 gives it, each run of spaces its printer laid out one space; a few words of its
-kind when it cannot be printed (a lack of memory may leave none to print with).
+kind when it cannot be printed. That memory ran out is said in those words alone.
 A reader's error says what was wrong, not the stream it read from.
 With HEADLINE, only its first words, up to its first stop, colon or
 parenthesis, begun in lower case: \"control stack exhausted\"; the rest is
 left as it was written, a name or a character's code (<202E>) among it."
   (let ((words (cl-ppcre:regex-replace-all
-                "  +" (one-line (or (ignoring-errors-reported ("printing ~(~a~)" (type-of condition))
+                "  +" (one-line (or (and (heap-exhausted-p condition) "memory ran out")
+                                    (ignoring-errors-reported ("printing ~(~a~)" (type-of condition))
                                       ;; a reader's error without the stream it read: its printed form says nothing
                                       (if (and (typep condition 'reader-error) (typep condition 'simple-condition))
                                           (apply #'format nil (simple-condition-format-control condition)
@@ -431,7 +432,9 @@ background work (CALL-AS-LONG-WORK)."
                        (call-as-long-work
                         (lambda ()
                           (if cancel (stoppable-work (cancel) (funcall function)) (funcall function))))
-                     (serious-condition (condition) (list :error (failure-words condition :said t))))))
+                     (serious-condition (condition)
+                       (make-room-after condition)
+                       (list :error (failure-words condition :said t))))))
            :name name)
         ;; no thread to be had (too many, no memory): failed at once
         (serious-condition (condition) (done (list :error (failure-words condition :said t))))))
@@ -469,7 +472,7 @@ once."
            (stop-work (background-work-cancel ,work))
            (let ((,(first stores) nil)) ,setter))))))
 
-(defun start-job-thread (job work &key (name "tuatara job") details)
+(defun start-job-thread (job work &key (name "tuatara job") details with)
   "Start JOB: keep it in *JOBS* and run WORK, a function of JOB, on a guarded
 thread called NAME, *JOB* bound to JOB there, its errors reported in the debug
 log; DETAILS, a string or NIL, are reported with its start. WORK keeps what it
@@ -481,47 +484,56 @@ signalled in WORK, a lack of memory or stack too, or no thread to be had for
 it, ends it :FAILED with the condition's words, JOB-STOPPED or anything once it
 was asked to stop ends it :STOPPED; and the editor is woken as it ends. WORK is
 the job's stoppable work (STOPPABLE-WORK): JOB-STOP ends it even inside a call
-that never looks, and background work (CALL-AS-LONG-WORK). Returns JOB."
-  (host-job-started *host* job)
-  (remember-job job)
-  (report-job job "started" details)
-  (flet ((run ()
-           (unwind-protect
-                (let ((*job* job)
-                      (*secret-at-hand* (job-secret-p job)))
-                  ;; forgotten before it began: what waited for it has let go of what the work would read
-                  (when (sb-ext:compare-and-swap (job-begun job) nil :begun)
-                    (publish (job-status job) :stopped)
-                    (return-from run))
-                  (handler-case
-                      (progn
-                        (reporting-errors ("~a in ~a" (job-description job) (job-buffer-name job))
-                          ;; M-x stop-job reaches into a call that never looks (STOP-WORK)
-                          (call-as-long-work
-                           (lambda ()
-                             (stoppable-work ((job-cancel job))
-                               (funcall work job)))))
-                        (when (job-running-p job)
-                          (publish (job-status job) (if (car (job-cancel job)) :stopped :done))))
-                    (job-stopped () (publish (job-status job) :stopped))
-                    (serious-condition (condition)
-                      (if (car (job-cancel job))
-                          (publish (job-status job) :stopped)
-                          (progn (setf (job-error job) (failure-words condition :said t))
-                                 (publish (job-status job) :failed))))))
-             ;; cut short, the thread ended from outside: never left running
-             (when (job-running-p job)
-               (publish (job-status job) (if (car (job-cancel job)) :stopped :failed)))
-             ;; a full barrier: what waits for the job sees all the work did once it sees :ENDED
-             (sb-ext:compare-and-swap (job-begun job) :begun :ended)
-             (job-wake-editor job))))
+that never looks, and background work (CALL-AS-LONG-WORK). WITH, a list, are
+jobs the same work is for, with JOB's cancel (JOB-CANCEL): kept in *JOBS* and
+on JOB's thread too, one WORK leaves running ends as JOB does. Returns JOB."
+  (dolist (job (cons job with))
+    (host-job-started *host* job)
+    (remember-job job)
+    (report-job job "started" details))
+  (labels ((end (status &optional words)
+             ;; the others the work is for first: once JOB is seen to have ended, they all have
+             (dolist (job (append with (list job)))
+               (when (job-running-p job)
+                 (when words (setf (job-error job) words))
+                 (publish (job-status job) status))))
+           (stopped-or (status) (if (car (job-cancel job)) :stopped status))
+           (run ()
+             (unwind-protect
+                  (let ((*job* job)
+                        (*secret-at-hand* (job-secret-p job)))
+                    ;; forgotten before it began: what waited for it has let go of what the work would read
+                    (when (sb-ext:compare-and-swap (job-begun job) nil :begun)
+                      (end :stopped)
+                      (return-from run))
+                    (dolist (job with) (sb-ext:compare-and-swap (job-begun job) nil :begun))
+                    (handler-case
+                        (progn
+                          (reporting-errors ("~a in ~a" (job-description job) (job-buffer-name job))
+                            ;; M-x stop-job reaches into a call that never looks (STOP-WORK)
+                            (call-as-long-work
+                             (lambda ()
+                               (stoppable-work ((job-cancel job))
+                                 (funcall work job)))))
+                          (end (stopped-or :done)))
+                      (job-stopped () (end :stopped))
+                      (serious-condition (condition)
+                        (make-room-after condition)
+                        (if (car (job-cancel job))
+                            (end :stopped)
+                            (end :failed (failure-words condition :said t))))))
+               ;; cut short, the thread ended from outside: never left running
+               (end (stopped-or :failed))
+               ;; a full barrier: what waits for the job sees all the work did once it sees :ENDED
+               (dolist (job (append with (list job)))
+                 (sb-ext:compare-and-swap (job-begun job) :begun :ended))
+               (job-wake-editor job))))
     (handling-errors-reported ("starting a thread for ~a" (job-description job))
-        (setf (job-thread job) (make-guarded-thread #'run :name name))
+        (let ((thread (make-guarded-thread #'run :name name)))
+          (dolist (job (cons job with)) (setf (job-thread job) thread)))
       ;; no thread to be had (too many, no memory): the job ends at once, failed
       (serious-condition (condition)
-        (setf (job-error job) (let ((*secret-at-hand* (job-secret-p job)))
-                                (failure-words condition :said t)))
-        (publish (job-status job) :failed)
+        (end :failed (let ((*secret-at-hand* (job-secret-p job))) (failure-words condition :said t)))
         (job-wake-editor job))))
   job)
 
@@ -539,14 +551,23 @@ that never looks, and background work (CALL-AS-LONG-WORK). Returns JOB."
 
 (defun run-job-endings (job)
   "Call the functions waiting for JOB to end (WHEN-JOB-TAKEN-IN), each once,
-the one given last first, an error in one reported and the others called
-still. Called on the editor's thread."
+the one given last first. An error in one is said where it is seen
+\(HOST-SAY-PROBLEM), each time, and reported in the debug log with the calls
+under way; the others are still called. Called on the editor's thread."
   ;; the work has returned or never began: what it did is seen whole from here
   (published (job-begun job))
   (loop for ending = (pop (job-endings job))
         while ending
-        do (reporting-errors ("~a, once taken in" (job-description job))
-             (funcall ending))))
+        ;; what each lets go of is let go of, whatever becomes of the others
+        do (let ((*secret-at-hand* (or *secret-at-hand* (job-secret-p job))))
+             (handling-errors-reported ("~a, once taken in" (job-description job))
+                 (funcall ending)
+               (error (condition)
+                 (unless (typep condition 'quit)
+                   (host-say-problem *host* (if (typep condition 'refusal)
+                                                (failure-words condition :said t)
+                                                (format nil "Error after ~a: ~a" (job-description job)
+                                                        (failure-words condition :said t))))))))))
 
 (defvar *forgotten-jobs* '()
   "Jobs whose work has not yet returned, forgotten (FORGET-JOB) or taken in

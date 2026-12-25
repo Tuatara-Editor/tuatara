@@ -16,10 +16,10 @@
 #   - what tools/appimage.sh uses: appimagetool, the AppImage runtime and the
 #     list of libraries left out;
 #   - the GitHub Actions of .github/workflows/, each pinned to a commit with its
-#     version in a comment: that the version's tag still points at the commit
-#     (a tag moved or gone is a sign of a takeover) and the newest release, asked of
-#     the repository by git ls-remote; one commented by a branch is compared
-#     with the branch's newest commit;
+#     version in a comment after it or on the line above: that the version's tag
+#     still points at the commit (a tag moved or gone is a sign of a takeover)
+#     and the newest release, asked of the repository by git ls-remote; one
+#     commented by a branch is compared with the branch's newest commit;
 #   - the Ubuntu, Fedora and Arch images of tools/containers.sh, whose digest
 #     changes with each rebuilt image (security updates), asked of the
 #     registry by skopeo.
@@ -27,8 +27,11 @@
 # colouring rules are checked against the new version and
 # tools/fuzz-grammars.sh passes for it. Only names and versions are asked of
 # the servers (git ls-remote, the Quicklisp release list, the image's
-# digest, the advisories). When the list of newer versions or advisories
-# differs from the last report, the desktop shows a notice.
+# digest, the advisories). What could not be asked is listed and counted apart,
+# never as newer; when no server answered at all, the last report is kept and
+# the exit status is 1, and once that report is more than three weeks old the
+# desktop shows a notice of it. When the list of newer versions or advisories
+# differs from the last report, the desktop shows a notice too.
 #
 # tools/check-updates.sh --install runs it once a week from now on: writes a
 # systemd user service and timer (tuatara-check-updates) under
@@ -94,6 +97,13 @@ newest_tag() {
 newest_date_tag() {
   sed -n 's|^[0-9a-f]*\trefs/tags/\([0-9]\{8\}\)$|\1|p' | sort | tail -1
 }
+# note that a server answered, whatever it said
+export work
+answered() { : > "$work/answered"; }
+# show the notice $1 with the text $2 on the desktop, where there is one
+notice() {
+  if command -v notify-send >/dev/null; then notify-send -a Tuatara "$1" "$2" || true; fi
+}
 # git as fetch.sh runs it, giving up after a minute
 export HTTPS_GIT_SECONDS=60
 # one line NAME<TAB>PINNED<TAB>NEWEST for repository $2 pinned at commit $3, or
@@ -105,6 +115,7 @@ check_repository() {
     printf '%s\t%s\t%s\n' "$name" "${commit:0:12}" "(not reachable)"
     return
   fi
+  answered
   head="$(awk '$2 == "HEAD" { print $1 }' <<<"$refs")"
   [ "$head" = "$commit" ] && return
   tag="$(newest_tag "${4:-}" <<<"$refs")"
@@ -113,7 +124,7 @@ check_repository() {
     sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2; exit }' <<<"$refs")"
   printf '%s\t%s\t%s\n' "$name" "${pinned:-${commit:0:12}}" "${head:0:12}${tag:+ (newest tag $tag)}"
 }
-export -f https_git check_repository newest_tag
+export -f https_git answered check_repository newest_tag
 
 # the grammars and tree-sitter, eight at a time; one line per repository and commit, several
 # grammars of one repository (typescript and tsx) one line
@@ -208,6 +219,7 @@ except Exception:
      ! advisories="$(github_advisories "$ghostty_slug")"; then
   none_read "GitHub did not answer: not reachable, or its hourly limit for asking without a token reached"
 else
+  answered
   # fields apart by the unit separator, which read does not run together as it does tabs
   python3 -I -c 'import json,re,sys
 for advisory in json.load(sys.stdin):
@@ -268,23 +280,37 @@ for image in "$ubuntu_image" "$fedora_image" "$arch_image"; do
   newest="$(timeout 60 skopeo inspect --raw "docker://${image%@*}" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)"
   if [ -z "$newest" ] || [ "$newest" = "$(printf '' | sha256sum | cut -d' ' -f1)" ]; then
     printf '%s\t%s\t%s\n' "${image%@*} image" "${pinned:0:12}" "(not reachable)"
-  elif [ "$newest" != "$pinned" ]; then
-    printf '%s\t%s\t%s\n' "${image%@*} image" "${pinned:0:12}" "${newest:0:12}"
+  else
+    answered
+    [ "$newest" = "$pinned" ] ||
+      printf '%s\t%s\t%s\n' "${image%@*} image" "${pinned:0:12}" "${newest:0:12}"
   fi
 done > "$work/images"
 
 # one line NAME<TAB>PINNED<TAB>NEWEST when NEWEST is a later version than PINNED
 version_line() {
-  if [ -z "$3" ]; then printf '%s\t%s\t%s\n' "$1" "${2:-?}" "(not reachable)"
-  elif [ "${2#v}" != "${3#v}" ] &&
+  if [ -z "$3" ]; then
+    printf '%s\t%s\t%s\n' "$1" "${2:-?}" "(not reachable)"
+    return
+  fi
+  answered
+  if [ "${2#v}" != "${3#v}" ] &&
     [ "$(printf '%s\n%s\n' "${2#v}" "${3#v}" | sort -V | tail -1)" = "${3#v}" ]; then
     printf '%s\t%s\t%s\n' "$1" "${2:-?}" "$3"
   fi
 }
 # the GitHub Actions the workflows use, a line as version_line writes for
 # each pinned to a tag that has moved or has a newer release, or to a commit
-# that is not the newest of its branch
-grep -rhoE 'uses: +[^ ]+@[0-9a-f]{40} +# .*' "$root/.github/workflows" | sed 's/^uses: *//' | sort -u |
+# that is not the newest of its branch, as its comment says, after it or on the
+# line above
+awk 'FNR == 1 { above = "" }
+     match($0, /uses: +[^ ]+@[0-9a-f]+/) && $0 !~ /^ *#/ {
+       pin = substr($0, RSTART, RLENGTH); own = substr($0, RSTART + RLENGTH)
+       sub(/^uses: +/, "", pin)
+       if (!sub(/^ +# */, "", own)) own = above
+       if (pin ~ /@[0-9a-f]{40}$/) print pin " # " own
+     }
+     { above = $0; if (!sub(/^ *# */, "", above)) above = "" }' "$root"/.github/workflows/*.yml | sort -u |
   while read -r reference _ comment; do
     slug="${reference%@*}"; commit="${reference#*@}"
     repository="https://github.com/$(cut -d/ -f1,2 <<<"$slug")"
@@ -319,8 +345,24 @@ grep -rhoE 'uses: +[^ ]+@[0-9a-f]{40} +# .*' "$root/.github/workflows" | sed 's/
   cat "$work/actions"
 } > "$work/tools"
 
+# the rows of $1 that tell of something newer or moved, and those of what could
+# not be asked, whose third field is in parentheses
+told() { awk -F'\t' '$3 !~ /^\(/' "$1"; }
+unasked() { awk -F'\t' '$3 ~ /^\(/' "$1"; }
 table() { awk -F'\t' '{ printf "|"; for (i = 1; i <= NF; i++) printf " %s |", $i; printf "\n" }' "$1"; }
-grammars_newer="$(wc -l < "$work/grammars")"
+grammars_newer="$(told "$work/grammars" | wc -l)"
+tools_newer="$(told "$work/tools" | wc -l)"
+not_asked="$(cat "$work/tools" "$work/grammars" | unasked /dev/stdin | wc -l)"
+if [ ! -e "$work/answered" ]; then
+  echo "tools/check-updates.sh: no server could be asked, nothing is known of newer versions" \
+       "$([ ! -f "$report" ] || echo "(the last report is kept: $report)")" >&2
+  # run by the timer, that is said in the journal alone
+  if [ -n "$(find "$report" -mtime +20 2>/dev/null)" ]; then
+    notice "Tuatara: dependencies not checked" \
+      "No server could be asked since $(date -r "$report" '+%Y-%m-%d'). Try tools/check-updates.sh by hand."
+  fi
+  exit 1
+fi
 {
   echo "#+title: Newer versions of Tuatara's dependencies"
   echo "#+date: $(date '+%Y-%m-%d %H:%M')"
@@ -337,33 +379,39 @@ grammars_newer="$(wc -l < "$work/grammars")"
   fi
   echo
   echo "* Libraries and programs"
-  if [ -s "$work/tools" ]; then
-    echo "| name | built with | newest |"; echo "|-"; table "$work/tools"
-  else
+  if [ "$tools_newer" -gt 0 ]; then
+    echo "| name | built with | newest |"; echo "|-"; told "$work/tools" | table /dev/stdin
+  elif [ -z "$(unasked "$work/tools")" ]; then
     echo "All are the newest."
+  else
+    echo "All that could be asked about are the newest."
   fi
   echo
   echo "* Grammars ($grammars_newer of $(wc -l < "$work/grammar-pins") repositories with newer commits)"
-  if [ -s "$work/grammars" ]; then
-    echo "| name | pinned | newest |"; echo "|-"; table "$work/grammars"
+  if [ "$grammars_newer" -gt 0 ]; then
+    echo "| name | pinned | newest |"; echo "|-"; told "$work/grammars" | table /dev/stdin
+  fi
+  if [ "$not_asked" -gt 0 ]; then
+    echo
+    echo "* Could not be asked ($not_asked)"
+    echo "| what | pinned | why |"; echo "|-"; cat "$work/tools" "$work/grammars" | unasked /dev/stdin | table /dev/stdin
   fi
 } > "$work/report"
 
-# a notice only when the newer versions are not those of the last report
-summary() { sed -n '/^| name |/d; /^| /p' "$1" 2>/dev/null | sha256sum; }
+# a notice only when the newer versions are not those of the last report, what could not be asked aside
+summary() { sed -n '/^\* Could not be asked/q; /^| name |/d; /^| /p' "$1" 2>/dev/null | sha256sum; }
 changed=1
 [ -f "$report" ] && [ "$(summary "$report")" = "$(summary "$work/report")" ] && changed=0
 mkdir -p "$(dirname "$report")"
 cp "$work/report" "$report"
-tools_newer="$(wc -l < "$work/tools")"
 advisories_open="$(awk -F'\t' '$3 == "not fixed"' "$work/advisories" | wc -l)"
 advisories_unchecked="$(awk -F'\t' '$3 == "not checked"' "$work/advisories" | wc -l)"
 message="$tools_newer libraries or programs and $grammars_newer grammars have newer versions"
 [ "$advisories_unchecked" -gt 0 ] &&
   message="$advisories_unchecked Ghostty security advisories not checked against the pin; $message"
 [ "$advisories_open" -gt 0 ] && message="$advisories_open Ghostty security advisories not fixed in the pin; $message"
+[ "$not_asked" -gt 0 ] && message="$message; $not_asked could not be asked"
 echo "$message; see $report"
-if [ "$changed" = 1 ] && [ $((tools_newer + grammars_newer + advisories_open + advisories_unchecked)) -gt 0 ] &&
-  command -v notify-send >/dev/null; then
-  notify-send -a Tuatara "Tuatara: newer dependencies" "$message. See build/bumpcheck.org." || true
+if [ "$changed" = 1 ] && [ $((tools_newer + grammars_newer + advisories_open + advisories_unchecked)) -gt 0 ]; then
+  notice "Tuatara: newer dependencies" "$message. See build/bumpcheck.org."
 fi

@@ -38,10 +38,10 @@ where \\[xref-go-back] goes back to; the newest *HISTORY-KEPT* of them.")
   "True when MARKER's buffer is still alive."
   (live-buffer-p (car marker)))
 
-(defun push-xref-marker ()
-  "Remember point as the place \\[xref-go-back] comes back to; the places to go
-forward to are forgotten."
-  (setf *xref-back* (pushed-and-kept (xref-here-marker) *xref-back*)
+(defun push-xref-marker (&optional (marker (xref-here-marker)))
+  "Remember MARKER, point unless given, as the place \\[xref-go-back] comes back
+to; the places to go forward to are forgotten."
+  (setf *xref-back* (pushed-and-kept marker *xref-back*)
         *xref-forward* '()))
 
 (define-command xref-go-back (:cursors :once)
@@ -105,12 +105,20 @@ after saying why, when it cannot be reached."
           (t (message "~a" position) nil))))
 
 (defun go-to-definition (definition &key other)
-  "Go to DEFINITION in the selected window, or with OTHER in another, or say
-why it cannot be reached."
+  "Go to DEFINITION in the selected window, or with OTHER in another, and give
+true, or say why it cannot be reached and give NIL."
   (multiple-value-bind (b position) (locate-definition definition)
     (when b
       (if other (pop-to-buffer b :other t) (show-buffer b))
-      (goto-shown b position))))
+      (goto-shown b position)
+      t)))
+
+(defun follow-definition (definition)
+  "Go to DEFINITION, the place left kept for \\[xref-go-back]; when it cannot be
+reached that is said, and the places kept stay as they were."
+  (let ((marker (xref-here-marker)))
+    (when (go-to-definition definition)
+      (push-xref-marker marker))))
 
 (define-command xref-find-definitions ()
   "Go to the definition of the name at point.
@@ -147,9 +155,7 @@ definitions, as xref-find-definitions does."
                    at-point)))
     (take-answer b (lambda (definitions)
                      (cond ((null definitions) (message "No definitions found for: ~a" name))
-                           ((null (rest definitions))
-                            (push-xref-marker)
-                            (go-to-definition (first definitions)))
+                           ((null (rest definitions)) (follow-definition (first definitions)))
                            (t
                             (push-xref-marker)
                             (show-definitions name definitions))))
@@ -176,7 +182,7 @@ file's line in :heading, point as RENDER-PIECES puts it."
       (unless (equal group (definition-group d))
         (setf group (definition-group d))
         (push nil entries)
-        (push (cons (format nil "~a" group) :heading) pieces)
+        (push (cons group :heading) pieces)
         (push (string #\Newline) pieces))
       (push d entries)
       (push (format nil "  ~a~%" (definition-summary d)) pieces))

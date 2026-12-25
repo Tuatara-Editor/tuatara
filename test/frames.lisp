@@ -452,11 +452,10 @@ first frontend."
 ;;; Frames taking turns on one terminal
 
 (defun shown-frame-name (f)
-  "The frame's name the mode line of F's last frame shows, F1 to F9, or NIL."
-  (loop for n from 1 to 9
-        for name = (format nil "F~d" n)
-        when (screen-showing f (format nil "] ~a " name))
-          return name))
+  "The frame's name the mode line of F's last frame shows, F1, F12, or NIL."
+  (loop for row across (tuatara.frontend.fake:fake-screen f)
+        do (let ((name (nth-value 1 (cl-ppcre:scan-to-strings "\\] (F[0-9]+) " row))))
+             (when name (return (aref name 0))))))
 
 (defun note-shown (seen)
   "A function for a test's keys, pushing onto the list in the cell SEEN the
@@ -484,18 +483,6 @@ position of the frame worked in among the editor's frames."
       (true (tuatara.frontend.fake:fake-frame-showing f "] F2 kiwi"))
       (true (tuatara.buffer:find-buffer "kiwi")))))
 
-(defclass naming-fake-frontend (tuatara.frontend.fake:fake-frontend)
-  ((frame :initform nil :accessor naming-frame
-          :documentation "The frame its events name (FRONTEND-FRAME)."))
-  (:documentation "A fake terminal that names a frame in the events it delivers, as a terminal
-reached from elsewhere does."))
-
-(defmethod tuatara.frontend:frontend-frame ((f naming-fake-frontend))
-  (naming-frame f))
-
-(defmethod (setf tuatara.frontend:frontend-frame) (frame (f naming-fake-frontend))
-  (setf (naming-frame f) frame))
-
 (defun type-in-named-frame (keys)
   "A function for a test's turn: KEYS typed on the display of the frame worked
 in, each event naming the frame that display names."
@@ -509,7 +496,7 @@ in, each event naming the frame that display names."
 (define-test (frames terminal-display-names-the-frame-shown)
   ;; a display whose events name their frame names the one shown: keys typed after C-x 5 o run
   ;; there, and after the frame it named is closed, in the one shown in its place
-  (let ((f (make-instance 'naming-fake-frontend)) (named '()))
+  (let ((f (tuatara.frontend.fake:make-fake-frontend)) (named '()))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (let ((left (tuatara.buffer:find-buffer "kiwi")))
@@ -530,6 +517,113 @@ in, each event naming the frame that display names."
         (true (search "kea" kiwi) "~s" kiwi)
         (true (search "tui" kiwi) "~s" kiwi))
       (is equal "" (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*scratch*"))))))
+
+(defun run-two-displays (turns)
+  "Run a session of an editor with the frame F1 on one fake display, 60 columns
+wide, and F2, shown, and F3, on the buffer kiwi, taking turns on another. TURNS,
+a function of the two frontends and a list of the three frames, queues what is
+done. Returns the three frames and the second frontend."
+  (let* ((a (tuatara.frontend.fake:make-fake-frontend :width 60))
+         (b (tuatara.frontend.fake:make-fake-frontend :width 60 :joining a))
+         (frames '()))
+    (dolist (name '("*scratch*" "kiwi"))
+      (let ((left (tuatara.buffer:find-buffer name)))
+        (when left (tuatara.buffer:kill-buffer left)))
+      (tuatara.buffer:make-buffer name :text ""))
+    (without-grammar-questions
+      (tuatara.command:run-editor
+       a :setup #'tuatara.defaults:install-defaults :buffer (tuatara.buffer:find-buffer "*scratch*")
+         :start (lambda (editor)
+                  (setf frames (list (tuatara.command::editor-frame editor)
+                                     (tuatara.command::add-frame editor b)
+                                     (tuatara.command::add-frame editor b (tuatara.buffer:find-buffer "kiwi"))))
+                  (funcall turns a b frames))))
+    (values frames b)))
+
+(defun frame-shown-on (frontend)
+  "The name of the frame FRONTEND names in its events, and the one its last frame painted shows."
+  (list (tuatara.command::frame-name (tuatara.frontend:frontend-frame frontend)) (shown-frame-name frontend)))
+
+(define-test (frames hidden-frame-of-another-display-never-painted)
+  ;; while one works on another display, a display its frames take turns on is painted with the one it
+  ;; shows alone, and work done in the one waiting neither shows it nor takes the keys typed there
+  (let ((tuatara.command::*frame-at-least-every* 0) (seen '()))
+    (multiple-value-bind (frames b)
+        (run-two-displays
+         (lambda (a b frames)
+           (destructuring-bind (f1 f2 f3) frames
+             (tuatara.frontend.fake:fake-queue-keys a "i x" :frame f2)
+             (tuatara.frontend.fake:fake-queue-keys a "i a b C-x b k i w i C-j i z z" :frame f1)
+             (tuatara.frontend.fake:fake-queue-event a (lambda () (push (frame-shown-on b) seen)))
+             (tuatara.frontend.fake:fake-queue-event
+              a (lambda ()
+                  (tuatara.command:call-in-frame tuatara.command:*editor* f3
+                                                 (lambda () (push (frame-shown-on b) seen)))))
+             (tuatara.frontend.fake:fake-queue-event a (lambda () (push (frame-shown-on b) seen))))))
+      (declare (ignore frames))
+      (is equal '(("F2" "F2") ("F2" "F2") ("F2" "F2")) seen)
+      (false (tuatara.frontend.fake:fake-frame-showing b "] F3 ")))))
+
+(define-test (frames going-to-a-waiting-frame-of-another-display)
+  ;; the display then shows it, names it for the keys typed there, and lays it out at its size now
+  (let ((seen '()))
+    (destructuring-bind (f1 f2 f3)
+        (run-two-displays
+         (lambda (a b frames)
+           (destructuring-bind (f1 f2 f3) frames
+             (flet ((note () (push (cons (tuatara.command::frame-width (tuatara.frontend:frontend-frame b))
+                                         (frame-shown-on b))
+                                   seen)))
+               (setf (tuatara.frontend.fake::fake-width b) 50)
+               (tuatara.frontend.fake:fake-queue-event a (tuatara.frontend:make-event :resize :width 50 :height 8
+                                                                                              :frame f2))
+               (tuatara.frontend.fake:fake-queue-keys a "C-x 5 o C-x 5 o" :frame f2)
+               ;; F1 is worked in, F3 shown on the other display
+               (tuatara.frontend.fake:fake-queue-event a #'note)
+               (setf (tuatara.frontend.fake::fake-width b) 50)
+               (tuatara.frontend.fake:fake-queue-event a (lambda () (setf (tuatara.frontend.fake::fake-width b) 44)))
+               (tuatara.frontend.fake:fake-queue-event a (tuatara.frontend:make-event :resize :width 44 :height 8
+                                                                                              :frame f3))
+               (tuatara.frontend.fake:fake-queue-keys a "C-x 5 o" :frame f1)
+               (tuatara.frontend.fake:fake-queue-event a #'note)))))
+      (is equal '((44 "F2" "F2") (50 "F3" "F3")) seen)
+      (is equal '(60 44 44) (mapcar #'tuatara.command::frame-width (list f1 f2 f3))))))
+
+(define-test (frames frame-left-shown-as-another-is-closed)
+  ;; the frame shown on a display closed while another display is worked in: the one that waited is
+  ;; shown there, at the display's size now, unnamed as it is alone there
+  (let ((tuatara.command::*frame-at-least-every* 0) (seen '()))
+    (run-two-displays
+     (lambda (a b frames)
+       (destructuring-bind (f1 f2 f3) frames
+         (tuatara.frontend.fake:fake-queue-keys a "i x" :frame f1)
+         (setf (tuatara.frontend.fake::fake-width b) 50)
+         (tuatara.frontend.fake:fake-queue-event a (tuatara.frontend:make-event :resize :width 50 :height 8 :frame f2))
+         (tuatara.frontend.fake:fake-queue-event
+          a (lambda () (tuatara.command::remove-frame tuatara.command:*editor* f2)))
+         (tuatara.frontend.fake:fake-queue-keys a "y" :frame f1)
+         (tuatara.frontend.fake:fake-queue-event
+          a (lambda () (push (cons (tuatara.command::frame-width f3) (frame-shown-on b)) seen))))))
+    (is equal '((50 "F3" nil)) seen)))
+
+(define-test (frames question-in-a-waiting-frame-shown-while-it-asks)
+  ;; work handed on to a frame waiting its turn on another display asks there: the display shows that
+  ;; frame while it asks, and the one it showed again after
+  (let ((seen '()))
+    (run-two-displays
+     (lambda (a b frames)
+       (destructuring-bind (f1 f2 f3) frames
+         (declare (ignore f2))
+         (tuatara.frontend.fake:fake-queue-keys a "i x" :frame f1)
+         (tuatara.frontend.fake:fake-queue-event
+          a (lambda ()
+              (setf (tuatara.command::frame-deferred f3)
+                    (list (lambda ()
+                            (tuatara.command:read-string "Bird: "))))))
+         (tuatara.frontend.fake:fake-queue-event a (lambda () (push (first (frame-shown-on b)) seen)))
+         (tuatara.frontend.fake:fake-queue-keys a "k e a RET" :frame f3)
+         (tuatara.frontend.fake:fake-queue-event a (lambda () (push (first (frame-shown-on b)) seen))))))
+    (is equal '("F2" "F3") seen)))
 
 (define-test (frames terminal-frames-share-the-one-display)
   ;; every frame of a terminal paints through its one frontend: none is started for them, none
@@ -1280,3 +1374,119 @@ second frame waiting its turn on it."
              (is eql 0 (search own (documentation editor-name 'function)) "~(~a~)" editor-name)))
   (is string= (documentation 'tuatara.command:editor-message 'function)
       (documentation '(setf tuatara.command:editor-message) 'function)))
+
+;;; Any order of work on several displays
+
+(defun frames-in-any-order (seed steps)
+  "Run a session of an editor with frames on two terminals and in a window for
+STEPS steps drawn from SEED: frames opened, gone to and closed, questions asked
+and given up, displays resized and gone, work handed to a frame, buffers killed.
+Before each step, note where a display names another frame than it shows, one
+gone or of another display, or one of another size, or does not show the frame
+worked in; return the notes, each a list of the step and what is wrong."
+  (let* ((random (sb-ext:seed-random-state seed)) (step 0) (wrong '())
+         (tuatara.command::*frame-at-least-every* 0)
+         (first (tuatara.frontend.fake:make-fake-frontend :width 70 :height 10 :keep-history nil))
+         (second (tuatara.frontend.fake:make-fake-frontend :width 80 :height 10 :joining first :keep-history nil))
+         (window (tuatara.frontend.fake:make-fake-frontend :width 90 :height 10 :joining first :font-steps 0
+                                                           :keep-history nil)))
+    (dolist (name '("*scratch*" "kiwi"))
+      (let ((left (tuatara.buffer:find-buffer name)))
+        (when left (tuatara.buffer:kill-buffer left)))
+      (tuatara.buffer:make-buffer name :text ""))
+    (labels ((frames () (tuatara.command:editor-frames tuatara.command:*editor*))
+             (named (display) (tuatara.frontend:frontend-frame display))
+             (displays () (remove-duplicates (mapcar #'tuatara.command::frame-frontend (frames))))
+             (one-of (list) (nth (random (length list) random) list))
+             (wrong (what display) (push (list step what (shown-frame-name display)) wrong))
+             (look ()
+               (dolist (display (displays))
+                 (let ((frame (named display)))
+                   (cond ((not (member frame (frames))) (wrong "names a frame gone" display))
+                         ((not (eq display (tuatara.command::frame-frontend frame)))
+                          (wrong "names another display's frame" display))
+                         ((/= (tuatara.command::frame-width frame) (tuatara.frontend.fake::fake-width display))
+                          (wrong "names a frame of another size" display))
+                         ((and (tuatara.command::frame-taking-turns-p tuatara.command:*editor* frame)
+                               (not (equal (shown-frame-name display) (tuatara.command::frame-name frame))))
+                          (wrong "shows another frame than it names" display)))))
+               (let ((frame (tuatara.command:editor-frame tuatara.command:*editor*)))
+                 (unless (or (tuatara.command::frame-deleted frame) (tuatara.command::frame-shown-p frame))
+                   (wrong "does not show the frame worked in" (tuatara.command::frame-frontend frame)))))
+             (next (events)
+               ;; before what waits in the queue the displays share
+               (let ((source (tuatara.frontend.fake::fake-source first)))
+                 (setf (car source) (append events (list #'turn) (car source))
+                       (cdr source) (last (car source)))))
+             (typed (display keys)
+               (next (rest (loop for spec in (tuatara.frontend:parse-key-sequence keys)
+                                 collect #'look
+                                 collect (tuatara.frontend:make-event :key :key (tuatara.frontend:spec-key spec)
+                                                                           :frame (named display))))))
+             (turn ()
+               (look)
+               (when (< (incf step) steps)
+                 (let ((display (one-of (displays))))
+                   (case (random 20 random)
+                     ((0 1) (typed display (if (< (length (frames)) 7) "C-x 5 2" "C-x 5 0")))
+                     ((2 3 4 5) (typed display "C-x 5 o"))
+                     (6 (typed display "C-x 5 0"))
+                     ((7 8) (typed display "M-x"))
+                     (9 (typed display "C-g"))
+                     (10 (typed display "x"))
+                     ((11 12)
+                      (setf (tuatara.frontend.fake::fake-width display) (+ 60 (random 40 random)))
+                      (next (list (tuatara.frontend:make-event :resize
+                                                               :width (tuatara.frontend.fake::fake-width display)
+                                                               :height 10 :frame (named display)))))
+                     ((13 14 15)
+                      (let ((frame (one-of (frames))))
+                        (setf (tuatara.command::frame-deferred frame)
+                              (append (tuatara.command::frame-deferred frame)
+                                      (list (if (zerop (random 2 random))
+                                                (lambda () (tuatara.command:read-string "Bird: "))
+                                                (lambda () (tuatara.command:message "done"))))))
+                        (next '())))
+                     (16 (next (and (rest (displays))
+                                    (list (tuatara.frontend:make-event :detached :frame (named display))))))
+                     (17 (typed display "C-x k RET"))
+                     (18 (typed display "RET"))
+                     (t (typed display "C-x 5 o C-x 5 2")))))))
+      (without-grammar-questions
+        (tuatara.command:run-editor
+         first :setup #'tuatara.defaults:install-defaults :buffer (tuatara.buffer:find-buffer "*scratch*")
+               :start (lambda (editor)
+                        (tuatara.command::add-frame editor second)
+                        (tuatara.command::add-frame editor second (tuatara.buffer:find-buffer "kiwi"))
+                        (tuatara.command::add-frame editor window)
+                        (tuatara.frontend.fake:fake-queue-event first #'turn)))))
+    (reverse wrong)))
+
+(define-test (frames keys-go-to-the-frame-seen-in-any-order)
+  ;; whatever is done on several displays, and in whatever order, each display names for its keys the frame it shows
+  (loop for seed from 1 to 60
+        for wrong = (frames-in-any-order seed 60)
+        do (is equal '() wrong "seed ~d: ~s" seed wrong)))
+
+(define-test (frames words-and-a-screen-gone-kept-while-a-question-works)
+  ;; while work goes on for a question, words from the frontend wait until it is done, and its screen gone ends it
+  (flet ((ended (event &rest keys)
+           (let ((answer nil) (deferred nil))
+             (run-keys (list (lambda ()
+                               (tuatara.command:defer-action
+                                (lambda ()
+                                  (setf answer
+                                        (handler-case (tuatara.command:read-string "Name: " :update (lambda () t))
+                                          (tuatara.command:quit () :given-up))
+                                        deferred (mapcar #'tuatara.frontend:event-kind
+                                                         (remove-if-not #'tuatara.frontend::event-p
+                                                                        (tuatara.command::editor-deferred
+                                                                         tuatara.command:*editor*)))))))
+                             :tick
+                             (lambda ()
+                               (push event (car (tuatara.frontend.fake::fake-source
+                                                 (tuatara.command:editor-frontend tuatara.command:*editor*)))))
+                             (first keys)))
+             (list answer deferred))))
+    (is equal '("tui" (:said)) (ended (tuatara.frontend:make-event :said :text "Kia ora") "t u i RET"))
+    (is equal '(:given-up (:detached)) (ended (tuatara.frontend:make-event :detached) "RET"))))

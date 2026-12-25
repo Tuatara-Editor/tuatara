@@ -22,23 +22,7 @@
 (when *compiler-warnings*
   (format t "~&~%Compiler warnings (~a):~%~{  ~a~%~}" (length *compiler-warnings*) *compiler-warnings*)
   (sb-ext:exit :code 2))
-(defclass lean-report (parachute:plain) ()
-  (:documentation "The plain report, keeping of each check that passed only what
-the summary counts: its value, what it was compared with, its words and the
-closure that ran it are let go once it is printed, so that a run of some
-hundred thousand checks holds no more than the tests themselves do."))
-
-(defmethod parachute:eval-in-context :around ((report lean-report) (result parachute:result))
-  (multiple-value-prog1 (call-next-method)
-    (when (eq (parachute:status result) :passed)
-      (setf (parachute:description result) nil)
-      (when (typep result 'parachute:value-result)
-        (setf (parachute:value result) nil
-              (parachute:body result) nil))
-      (when (typep result 'parachute:comparison-result)
-        (setf (parachute:expected result) nil))
-      (when (typep result 'parachute:group-result)
-        (setf (parachute:body result) nil)))))
+(load (merge-pathnames "lean-report.lisp" *load-truename*))
 
 (let ((report (parachute:test :tuatara.tests :report 'lean-report))
       (reached (reverse tuatara.tests::*real-home-reached*)))

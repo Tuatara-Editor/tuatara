@@ -209,6 +209,13 @@ background, are in; return the frontend and the editor."
                                            (null marks))))))
         (is equal nil marks)))))
 
+(define-test (gutter refresh-says-the-gutter-is-off)
+  ;; with the gutter off no marks are worked out, and none are said to be
+  (let ((tuatara.defaults::*vc-gutter-enabled* nil) (tuatara-user:*modal-editing* nil))
+    (let ((f (auto-save-session (list "M-x v c - g u t t e r - r e f r e s h RET") :width 120)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "The version-control gutter is off"))
+      (false (tuatara.frontend.fake:fake-frame-showing f "marks being worked out again")))))
+
 (define-test (gutter no-git-beside-a-file-opened-safely)
   ;; a file opened safely in a repository: git is never run for it, asked by vc-gutter-refresh or not
   (with-test-directory (dir)

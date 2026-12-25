@@ -292,6 +292,27 @@ buffer's text; its point; and the fake frontend."
     (true spans)
     (true (every (lambda (span) (<= span 65536)) spans) "~a" spans)))
 
+(define-test (csv-column long-record-read-once)
+  ;; a record longer than is read of one: a stretch reaching past that is read once, then held; one wholly past it is
+  ;; given nothing, and nothing is read; the record after it is read as any
+  (let* ((reach tuatara.defaults::+csv-column-reach+)
+         (line (format nil "~v@{~a~:*~}" (floor (* 2 reach) 10) "abcdefghi,"))
+         (buffer (tuatara.buffer:make-buffer "long.csv" :text (format nil "~a~%a,b~%" line)))
+         (past (+ 2 (length line))))
+    (tuatara.defaults::set-major-mode buffer 'tuatara.defaults::csv-mode)
+    (flet ((reads (start end)
+             (nth-value 1 (counting-calls (tuatara.defaults::csv-column-measure)
+                            (tuatara.defaults::csv-column-replacements buffer start end)))))
+      (reads 0 100)
+      (let ((first (reads (- reach 100) (+ reach 100))))
+        (true (<= first 1) "~a" first))
+      (is = 0 (reads (- reach 100) (+ reach 100)))
+      (is = 0 (reads (- reach 50) (+ reach 200)))
+      (is = 0 (reads (+ reach 5000) (+ reach 5400)))
+      (is eq '() (tuatara.defaults::csv-column-replacements buffer (+ reach 5000) (+ reach 5400)))
+      (is = 1 (reads (1- past) (+ past 2)))
+      (true (tuatara.defaults::csv-column-replacements buffer (1- past) (+ past 2))))))
+
 (define-modal-test (csv-column line-ending-read-again)
   ;; the line ending changed, the text as it was: read again, not answered from the reading before
   (with-test-directory (dir)

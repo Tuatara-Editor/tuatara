@@ -198,6 +198,16 @@ a check of the file saved may speak of later."
             (delete-if (lambda (then) (and (< (first then) oldest) (not (eq then (lsp-doc-saved doc)))))
                        (lsp-doc-kept doc))))))
 
+(defun doc-copy-as-sent (doc &optional (kept (list (lsp-doc-version doc) (lsp-doc-sent doc) (lsp-doc-rope doc)
+                                                   (lsp-doc-skipped doc))))
+  "A copy of DOC holding the text it was last sent, or the one KEPT, an entry
+of its KEPT: for reading positions of that text however much is sent later."
+  (destructuring-bind (version sent rope skipped) kept
+    (let ((copy (make-lsp-doc (lsp-doc-buffer doc) (lsp-doc-language doc) (lsp-doc-uri doc) (lsp-doc-shadow doc))))
+      (setf (lsp-doc-version copy) version (lsp-doc-sent copy) sent
+            (lsp-doc-rope copy) rope (lsp-doc-skipped copy) skipped)
+      copy)))
+
 (defun doc-as-sent (doc version)
   "DOC as it was when its text numbered VERSION was sent, for reading
 positions a server gave of that text: DOC itself for the text last sent or
@@ -206,13 +216,7 @@ kept (NOTE-SENT); NIL when it is not."
   (if (or (null version) (eql version (lsp-doc-version doc)))
       doc
       (let ((then (find version (lsp-doc-kept doc) :key #'first)))
-        (when then
-          (destructuring-bind (version sent rope skipped) then
-            (let ((copy (make-lsp-doc (lsp-doc-buffer doc) (lsp-doc-language doc) (lsp-doc-uri doc)
-                                      (lsp-doc-shadow doc))))
-              (setf (lsp-doc-version copy) version (lsp-doc-sent copy) sent
-                    (lsp-doc-rope copy) rope (lsp-doc-skipped copy) skipped)
-              copy))))))
+        (and then (doc-copy-as-sent doc then)))))
 
 (define-record (code-block (:constructor make-code-block (first last octets &optional name)) (:copier nil))
   "A stretch of a note's lines that is the code of a source block: the
@@ -312,6 +316,15 @@ line, at the start of a character."
               end
               (tuatara.text:utf16->byte rope unit))))))
 
+(defun shown-byte-in-note (rope shadow blocks byte)
+  "Where BYTE of SHADOW, what a document shows of a note's BLOCKS, is in ROPE, the
+note's text."
+  (let* ((shown (tuatara.text:byte->line shadow byte)) (line (min shown (tuatara.text:rope-lines rope))))
+    (min (line-end-byte rope line)
+         (+ (tuatara.text:line->byte rope line)
+            (or (skipped-octets blocks line) 0)
+            (- byte (tuatara.text:line->byte shadow shown))))))
+
 (defun sent-line-byte (encoding rope shadow skipped line character)
   "The byte of ROPE, a buffer's text as sent to a server counting characters
 in ENCODING, at the 0-based LINE and CHARACTER the server gave. For a note's
@@ -321,12 +334,7 @@ nothing but its arguments, so that any thread may call it with a document's
 texts as they were sent."
   (if (null shadow)
       (rope-line-byte encoding rope line character)
-      (let* ((at (rope-line-byte encoding shadow line character))
-             (line (tuatara.text:byte->line shadow at))
-             (column (- at (tuatara.text:line->byte shadow line)))
-             (line (min line (tuatara.text:rope-lines rope))))
-        (min (line-end-byte rope line)
-             (+ (tuatara.text:line->byte rope line) (or (skipped-octets skipped line) 0) column)))))
+      (shown-byte-in-note rope shadow skipped (rope-line-byte encoding shadow line character))))
 
 (defun lsp-range (server rope start end)
   "The range of ROPE from byte START to END, as SERVER counts it."
@@ -531,19 +539,35 @@ server does not work out answers that would be let go."
          (kind (if (hash-table-p sync) (tuatara.text:json-get sync "change") sync)))
     (if (typep kind '(integer 0 2)) kind 0)))
 
+(defun lsp-kept-back-p (buffer)
+  "True when BUFFER's text was decrypted in it (TUATARA.IO:BUFFER-PLAINTEXT-P),
+after it was opened in its servers or while they started: none is sent it,
+and those that have BUFFER are made to forget it (LSP-FORGET-BUFFER)."
+  (when (tuatara.io:buffer-plaintext-p buffer)
+    (lsp-forget-buffer buffer)
+    t))
+
 (defun lsp-open-document (server doc)
   "Tell SERVER that DOC is open, with its whole text; the changes not yet
 sent to DOC's other servers sent to them first, whenever DOC was last sent
 of another text than its buffer's, as what is sent from then on counts from
-the text as it is now. A server's failure there before is forgotten
-\(LSP-BUFFER-STATE)."
+the text as it is now. When that closes DOC, grown larger than
+*LSP-LARGEST-DOCUMENT* (LSP-CLOSE-TOO-LARGE), it is opened nowhere. A server's
+failure there before is forgotten (LSP-BUFFER-STATE). Nothing is sent of a
+buffer kept back (LSP-KEPT-BACK-P)."
+  (when (lsp-kept-back-p (lsp-doc-buffer doc))
+    (return-from lsp-open-document nil))
   (setf (tuatara.buffer:buffer-local (lsp-doc-buffer doc) 'lsp-failed) nil)
   (let ((servers (lsp-doc-servers doc))
         (sent (lsp-doc-sent doc)))
     (when (and sent (not (eq sent (tuatara.buffer:buffer-version (lsp-doc-buffer doc)))))
       (setf (lsp-doc-servers doc) (remove server servers))
       (unwind-protect (lsp-send-doc doc)
-        (setf (lsp-doc-servers doc) servers))))
+        (cond ((member doc (buffer-docs (lsp-doc-buffer doc)))
+               (setf (lsp-doc-servers doc) servers))
+              ;; closed as too large: SERVER, never told of it, has it no more either
+              (t (setf (lsp-server-documents server) (remove doc (lsp-server-documents server)))
+                 (return-from lsp-open-document nil))))))
   (let ((text (lsp-doc-text doc))
         (version (incf (lsp-doc-version doc))))
     (lsp-notify server "textDocument/didOpen"
@@ -762,10 +786,11 @@ sent (*TYPING-PAUSE* after it was made), or NIL when none waits."
   "Send what each of BUFFER's documents shows now to its servers that are
 ready and want changes (LSP-SEND-DOC); a note's source blocks looked at
 again first, a language's blocks added or gone opened or closed
-\(LSP-CONNECT)."
-  (when (lsp-doc-specs-change-p buffer)
-    (lsp-connect buffer :start t))
-  (mapc #'lsp-send-doc (copy-list (buffer-docs buffer))))
+\(LSP-CONNECT). Nothing is sent of a buffer kept back (LSP-KEPT-BACK-P)."
+  (unless (lsp-kept-back-p buffer)
+    (when (lsp-doc-specs-change-p buffer)
+      (lsp-connect buffer :start t))
+    (mapc #'lsp-send-doc (copy-list (buffer-docs buffer)))))
 
 (defun changes-growth (changes)
   "How many octets CHANGES (DOC-CHANGES) add to the text they are made in,
@@ -849,8 +874,9 @@ which is kept for what they say of it while there is room (SAVED)."
         (when (eq (lsp-server-status server) :ready)
           (lsp-notify server "textDocument/didSave" (tuatara.text:json-object "textDocument" (doc-identifier doc))))))))
 
-(defun lsp-killed (buffer)
-  "BUFFER is being killed: its servers forget it."
+(defun lsp-forget-buffer (buffer)
+  "Have BUFFER's servers forget it, as it is killed (a kill-buffer function) or
+its text is no longer for them (LSP-KEPT-BACK-P)."
   (dolist (doc (copy-list (buffer-docs buffer)))
     (dolist (server (copy-list (lsp-doc-servers doc)))
       (lsp-forget-document server doc))))

@@ -736,9 +736,9 @@ paragraph separator in it is drawn as a sign, never as the start of another."
   (cairo :pointer))
 
 (define-c-function ("cairo_set_antialias" cairo-set-antialias) :void
-  "Set how the edges of shapes CR draws are smoothed: ANTIALIAS 0 the default,
+  "Set how the edges of shapes CAIRO draws are smoothed: ANTIALIAS 0 the default,
 1 none (whole pixels). Text is smoothed as its font options say."
-  (cr :pointer) (antialias :int))
+  (cairo :pointer) (antialias :int))
 
 (define-c-function ("cairo_save" cairo-save) :void
   "Keep CAIRO's state (its origin, colour, clip) to come back to with CAIRO-RESTORE."

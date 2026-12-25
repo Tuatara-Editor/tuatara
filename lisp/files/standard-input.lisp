@@ -24,7 +24,8 @@ NIL until it is made.")
   :at-exit :quiet)
 
 (defmethod tuatara.runtime:job-take-in ((job standard-input-job))
-  "Show what was read from standard input in its buffer, read only, or why it could not be read."
+  "Show what was read from standard input in its buffer, read only, or why it
+could not be read."
   (let ((scratch (standard-input-job-scratch job)))
     (if (and scratch (not (live-buffer-p (tuatara.runtime:job-buffer job))))
         (ignoring-errors-reported ("closing the copy of standard input") (sb-posix:close scratch))

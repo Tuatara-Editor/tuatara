@@ -26,22 +26,23 @@
                                                    (seconds (symbol-value seconds-setting)))
   "Why a program run shut in (SANDBOX-RUN) gave nothing, as a sentence
 beginning with LABEL, from how it went, OUTCOME, and what it SAID, as
-SANDBOX-RUN gives them. For :UNAVAILABLE, there is no sandbox here, and SAID
-says why. For :TIMEOUT, it was stopped after SECONDS, the seconds
+SANDBOX-RUN gives them. For :UNAVAILABLE, it cannot be shut in here as asked,
+and SAID says why. For :TIMEOUT, it was stopped after SECONDS, the seconds
 SECONDS-SETTING (a setting's symbol) holds unless given, the setting named
-when they are its; for :CANCELLED, you stopped it. For :TOO-MUCH, it
-printed more than it may; for :FILE-LIMIT, it wrote a file larger than it
-may. For any other OUTCOME it failed, and the first line of SAID that is not
-blank is given.
-NIL for :DONE."
+when they are its; for :CANCELLED, you stopped it. For :TOO-MUCH, it printed
+more than it may; for :FILE-LIMIT, it wrote a file larger than it may; for
+:FULL, a drive it writes on has too little room left, which SAID names. For
+any other OUTCOME it failed, and the first line of SAID that is not blank is
+given. NIL for :DONE."
   (case outcome
     (:done nil)
-    (:unavailable (format nil "~a runs only shut in the sandbox, and there is none here: ~a" label said))
+    (:unavailable (format nil "~a is not run here: ~a" label said))
     (:timeout (format nil "~a was stopped after ~d second~:p~@[ (~(~a~))~]"
                       label seconds (and (eql seconds (symbol-value seconds-setting)) seconds-setting)))
     (:cancelled (format nil "~a was stopped" label))
     (:too-much (format nil "~a printed more than it may" label))
     (:file-limit (format nil "~a was stopped: it wrote a file larger than it may" label))
+    (:full (format nil "~a had too little room to write in~:[: ~a~;~]" label (string= said "") said))
     (t (let* ((blanks '(#\Space #\Tab #\Newline #\Return))
               (said (string-left-trim blanks (or said "")))
               (line (string-right-trim blanks (subseq said 0 (position #\Newline said)))))

@@ -3,10 +3,9 @@
 ;;;;
 ;;;; Two files or directories compared with GNU diff: M-x diff-files compares
 ;;;; the file shown with another, = in rimu the two entries marked, or those
-;;;; marked with a master. The
-;;;; differences are shown unified, as git shows them, in diff-mode;
-;;;; directories are compared with all in them. diff runs in the sandbox
-;;;; (TUATARA.IO:SANDBOX-RUN), seeing only the two, read only.
+;;;; marked with a master. The differences are shown unified, as git shows them,
+;;;; in diff-mode; directories are compared with all in them. diff runs in the
+;;;; sandbox (TUATARA.IO:SANDBOX-RUN), seeing only the two, read only.
 
 (in-package #:tuatara.defaults)
 
@@ -156,12 +155,12 @@ left out: the files are compared as they are on disk."
   "Compare the file shown with another asked for, navigating to it as
 \\[find-file] does, and show the differences in a buffer of their own, which
 \\`q' closes: the entry on the line in a list of a directory (there
-\\<rimu-mode>\\[rimu-diff] compares the two marked); with \\[universal-argument], or where
-there is none, both asked for. Unified, as git shows them: the lines of the
-first taken out after -, those of the other put in after +, three lines
-around each change. Two directories are compared with all in them; of files that
-are not text, only that they differ. diff does it in the background, shut in
-the sandbox."
+\\<rimu-mode>\\[rimu-diff] compares the two marked); with
+\\[universal-argument], or where there is none, both asked for. Unified, as git
+shows them: the lines of the first taken out after -, those of the other put in
+after +, three lines around each change. Two directories are compared with all
+in them; of files that are not text, only that they differ. diff does it in the
+background, shut in the sandbox."
   (let* ((old (shown-file-argument "Compare file: "))
          (new (read-native-path (format nil "Compare ~a with: " (tuatara.io:native-file-name old))
                                 :initial (abbreviated-path (tuatara.io:parent-path old)) :kind :any)))

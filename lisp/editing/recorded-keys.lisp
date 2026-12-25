@@ -17,6 +17,9 @@ what \\[play-recorded-keys] plays.")
 (defvar *keys-counter* 1
   "The number \\[insert-keys-counter] inserts next.")
 
+(defvar *keys-counter-inserted* nil
+  "The number \\[insert-keys-counter] inserted last, or NIL before the first.")
+
 (defvar *keys-counter-format* "%d"
   "How \\[insert-keys-counter] writes the counter: %d stands for the number,
 the rest as it is (\\[set-keys-counter-format]).")
@@ -137,21 +140,25 @@ recorded keys have gone on for more than a second, how many are done, Played
 (define-command insert-keys-counter ()
   "Insert the counter at point, written as \\[set-keys-counter-format] set
 \(the number alone as standard), and add 1 to it, or with a prefix argument N,
-add N. Recorded with other keys, each play inserts the next number: 1, 2, 3
-and on. It starts at 1 with each recording, or where \\[set-keys-counter] set
-it."
-  (let ((buffer (current-buffer))
-        (text (funcall (number-formatter *keys-counter-format*) *keys-counter*)))
+add N; with \\[universal-argument] alone, the number inserted last goes in
+again and the counter stays. Recorded with other keys, each play inserts the
+next number: 1, 2, 3 and on. It starts at 1 with each recording, or where
+\\[set-keys-counter] set it."
+  (let* ((buffer (current-buffer))
+         (again (and (prefix-argument) (not (prefix-count)) *keys-counter-inserted*))
+         (number (or again *keys-counter*)))
     (check-writable buffer)
-    (goto (tuatara.buffer:buffer-insert buffer (point) text))
-    (incf *keys-counter* (prefix 1))))
+    (goto (tuatara.buffer:buffer-insert buffer (point) (funcall (number-formatter *keys-counter-format*) number)))
+    (unless again
+      (setf *keys-counter-inserted* number)
+      (incf *keys-counter* (or (prefix-count) 1)))))
 
 (define-command set-keys-counter (:cursors :once)
   "Set the number \\[insert-keys-counter] inserts next, asked for, or the
-prefix argument when one is given. Set while no keys are recorded, the next
+number typed first when there is one. Set while no keys are recorded, the next
 recording begins with it, even when plays insert the counter before that
 recording begins."
-  (setf *keys-counter* (or (prefix-argument)
+  (setf *keys-counter* (or (prefix-count)
                            (read-whole-number "Counter (~d): " *keys-counter*
                                               :signed t :valid (constantly t) :refusal "Not a whole number."))
         *keys-counter-set* (and (not (keys-recording-p)) *keys-counter*))

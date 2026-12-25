@@ -421,7 +421,7 @@ TODAY and the time of day now NOW (1427), in an agenda of DAYS days, as
   "The line of the time grid's ITEM as pieces: its time and the grid's line, or the time now."
   (let ((face (if (org-item-type-in item "now") :org-agenda-current-time :org-time-grid)))
     (list (cons "  " nil)
-          (cons (concatenate 'string (spaces 12)
+          (cons (concatenate 'string (spaces *org-agenda-category-width*)
                              (org-agenda-time-column (org-item-time item) nil) (org-item-title item))
                 face))))
 
@@ -467,7 +467,8 @@ line up. O(length of KEYWORDS)."
   "The lines of the agenda VIEW (a plist, ORG-AGENDA-VIEW) WIDTH columns
 wide, as a list of (PIECES . WHAT): PIECES each (TEXT . FACE), WHAT the agenda
 item the line shows, (:DAY N) for a date's line, (:GRID TIME) for a line of
-the time grid, or NIL."
+the time grid, or NIL. The files left out for a fault of theirs are named
+under the first line, each with the reason (ORG-AGENDA-FILES-LEFT-OUT)."
   (let* ((lines '())
          (today (org-today))
          (now (org-agenda-now-time (org-now))))
@@ -528,7 +529,9 @@ the time grid, or NIL."
            (if items
                (dolist (item items) (line (org-agenda-item-pieces item width today :times nil) item))
                (line (list (cons "None: every entry's dates agree with what it is" nil))))))))
-    (nreverse lines)))
+    (destructuring-bind (title . rest) (nreverse lines)
+      (cons title (append (loop for why in (org-agenda-files-left-out) collect (list (list (cons why :warning))))
+                          rest)))))
 
 ;;; The buffer
 
@@ -670,7 +673,14 @@ them, narrowed again by the search filters on it (SHOW-LIST-TEXT). POINT
 :keep keeps it on its line, :today puts it on today's date (or the first
 date), (:day DAY) on DAY's date, :first on the first entry; a number puts it
 on that line. CHANGE is the universal time a line of it is next drawn
-otherwise, NIL for none (ORG-AGENDA-NEXT-CHANGE)."
+otherwise, NIL for none (ORG-AGENDA-NEXT-CHANGE). An agenda with entries of
+text decrypted in a buffer is kept from the disk and other programs as that
+buffer is (KEEP-FROM-DISK), until it is drawn without them."
+  (if (some (lambda (key)
+              (and (eq (first key) :buffer) (tuatara.io:buffer-plaintext-p (second key))))
+            sources)
+      (keep-from-disk buffer)
+      (allow-on-disk buffer))
   (let ((old-line (ignoring-errors-reported ("finding the line of point in ~a" (tuatara.buffer:buffer-name buffer))
                     (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)))))
     (show-list-text buffer text spans '() :entries whats :key sources :refill 'org-agenda-refill)
@@ -1141,45 +1151,63 @@ again, return. Moving to another span (\\<org-agenda-mode>\\[org-agenda-later], 
         (progn (org-agenda-set-view buffer (car previous))
                (org-agenda-redraw buffer :point (cdr previous))))))
 
-(defparameter *org-agenda-nearest-line-reach* 20000
-  "How many lines either side of where an agenda entry was ORG-AGENDA-NEAREST-LINE
-looks for it, so that a very long file is not read through on a key.")
+(defun org-agenda-entry-line-test (entry)
+  "Two values: a text every line of ENTRY's headline has in it, and a function
+of a line, true of one that is that headline whole, or for a checkbox's entry a
+list item with a checkbox and its title."
+  (if (eq (agenda-entry-kind entry) :checkbox)
+      (let ((scanner (cl-ppcre:create-scanner
+                      (format nil "^~a[ \\t]+~a\\[[ X-]\\][ \\t]*~a[ \\t]*$" *org-bullet-re*
+                              *org-item-counter-re*
+                              (cl-ppcre:quote-meta-chars (agenda-entry-title entry))))))
+        (values (agenda-entry-title entry) (lambda (line) (cl-ppcre:scan scanner line))))
+      (let ((heading (format nil "~a ~a" (make-string (or (agenda-entry-level entry) 1) :initial-element #\*)
+                             (agenda-entry-heading entry))))
+        (values heading (lambda (line) (string= line heading))))))
 
-(defun org-agenda-nearest-line (buffer line test)
-  "The start (an octet) of the line of BUFFER nearest LINE (from 0) whose
-text, its line end left out, TEST is true of: LINE itself, else the lines
-either side of it, the nearer first, up to *ORG-AGENDA-NEAREST-LINE-REACH* lines
-away; NIL when none is."
-  (let ((last (1- (tuatara.buffer:buffer-line-count buffer))))
-    (flet ((holds-p (n)
-             (and (<= 0 n last)
-                  (let ((start (tuatara.buffer:buffer-goto-line buffer n)))
-                    (and (funcall test (string-right-trim '(#\Return) (tuatara.buffer:buffer-line-text buffer start)))
-                         start)))))
-      (loop for distance from 0 to (min *org-agenda-nearest-line-reach* (max line (- last line)))
-            thereis (or (holds-p (- line distance)) (holds-p (+ line distance)))))))
-
-(defun org-agenda-entry-line (entry)
-  "The line ENTRY began on when the agenda read it, from 0."
-  (or (agenda-entry-line entry) (count #\Newline (agenda-entry-text entry) :end (agenda-entry-position entry))))
+(defun org-agenda-entry-places (entry text)
+  "Where the lines of TEXT that are ENTRY's headline, or its list item
+\(ORG-AGENDA-ENTRY-LINE-TEST), begin, in order. Complexity: O(the length of
+TEXT)."
+  (multiple-value-bind (words holds-p) (org-agenda-entry-line-test entry)
+    (loop with from = 0
+          for found = (search words text :start2 from)
+          while found
+          for start = (string-line-start text found)
+          for end = (string-line-end text found)
+          when (funcall holds-p (subseq text start end)) collect start
+          do (setf from (1+ end))
+          while (< from (length text)))))
 
 (defun org-agenda-entry-start (buffer entry)
   "Where ENTRY's headline, or its list item for a checkbox's, starts in BUFFER,
-visiting its file: on the line it was when the agenda read it, else, the file
-changed since, on the line nearest it holding that headline whole, or an item
-with a checkbox and that title (ORG-AGENDA-NEAREST-LINE); NIL when no line does
-\(it was changed or taken away)."
-  (org-agenda-nearest-line
-   buffer (org-agenda-entry-line entry)
-   (if (eq (agenda-entry-kind entry) :checkbox)
-       (let ((scanner (cl-ppcre:create-scanner
-                       (format nil "^~a[ \\t]+~a\\[[ X-]\\][ \\t]*~a[ \\t]*$" *org-bullet-re*
-                               *org-item-counter-re*
-                               (cl-ppcre:quote-meta-chars (agenda-entry-title entry))))))
-         (lambda (text) (cl-ppcre:scan scanner text)))
-       (let ((heading (format nil "~a ~a" (make-string (or (agenda-entry-level entry) 1) :initial-element #\*)
-                              (agenda-entry-heading entry))))
-         (lambda (text) (string= text heading))))))
+visiting its file: where it was when the agenda read it, or, the file changed
+since, the one there of as many entries with that headline and the very same
+text under it as there were; else, its text changed, of as many with that
+headline. NIL when that cannot be told (it was changed or taken away, or one of
+the same name was put in or taken out). Complexity: O(the length of the file)."
+  (let* ((was (agenda-entry-text entry))
+         (now (lf-newlines (tuatara.buffer:buffer-string buffer)))
+         (begin (agenda-entry-position entry))
+         (own (subseq was begin (agenda-entry-end entry)))
+         (checkbox (eq (agenda-entry-kind entry) :checkbox)))
+    (labels ((whole-p (text at)
+               ;; the entry's own text stands at AT, and nothing more under the headline
+               (let ((end (+ at (length own))))
+                 (and (<= end (length text))
+                      (string= own text :start2 at :end2 end)
+                      (or checkbox (= end (length text)) (char= (char text end) #\*)))))
+             (counterpart (before after)
+               (let ((n (position begin before)))
+                 (and n (= (length before) (length after)) (nth n after)))))
+      (let ((place (if (string= was now)
+                       begin
+                       (let ((before (org-agenda-entry-places entry was)) (after (org-agenda-entry-places entry now)))
+                         (or (counterpart (remove-if-not (lambda (at) (whole-p was at)) before)
+                                          (remove-if-not (lambda (at) (whole-p now at)) after))
+                             (counterpart before after))))))
+        ;; by its line: the buffer's lines may end in a return as well
+        (and place (tuatara.buffer:buffer-goto-line buffer (count #\Newline now :end place)))))))
 
 (defun org-agenda-visit-entry (item &key other)
   "Visit the file of ITEM's entry and put point on its headline, shown in the

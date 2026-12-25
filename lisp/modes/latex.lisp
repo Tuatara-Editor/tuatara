@@ -516,9 +516,11 @@ octets, else that far back, not before octet BODY."
         head-start)))
 
 (defun latex-formula-picture (text match-start after close preamble byte-at start end)
-  "The INLINE-PICTURE of the formula in TEXT from MATCH-START to AFTER, closed by CLOSE, drawn with PREAMBLE, if
-it begins from octet START below END, else NIL. BYTE-AT turns a character index of TEXT into an octet. A formula
-alone on its lines (any but $ and \\( ones) takes them whole and is centred; any other stands where it is."
+  "The INLINE-PICTURE of the formula in TEXT from MATCH-START to AFTER, closed by
+CLOSE, drawn with PREAMBLE, if it begins from octet START below END, else NIL.
+BYTE-AT turns a character index of TEXT into an octet. A formula alone on its
+lines (any but $ and \\( ones) takes them whole and is centred; any other
+stands where it is."
   (let* ((line (1+ (or (position #\Newline text :end match-start :from-end t) -1)))
          (line-end (or (position #\Newline text :start after) (length text)))
          (display (and (not (string= close "$")) (not (string= close "\\)"))

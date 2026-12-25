@@ -64,7 +64,6 @@ case "$processor" in
 esac
 
 . "$root/tools/fetch.sh"
-fetch() { checked_download "$@" || exit 1; }
 
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 
@@ -84,7 +83,7 @@ if [ "$tests" = 1 ]; then
   fi
 else
   echo "== SBCL"
-  fetch "$sbcl_url" "$work/sbcl.tar.bz2" "$sbcl_sha256"
+  checked_download "$sbcl_url" "$work/sbcl.tar.bz2" "$sbcl_sha256"
   tar -xjf "$work/sbcl.tar.bz2" -C "$work"
   as_root apt-get update -qq
   as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sbcl >/dev/null
@@ -99,7 +98,7 @@ else
 fi
 
 echo "== Zig"
-fetch "$zig_url" "$work/zig.tar.xz" "$zig_sha256"
+checked_download "$zig_url" "$work/zig.tar.xz" "$zig_sha256"
 as_root mkdir -p /opt/zig
 as_root tar -xJf "$work/zig.tar.xz" -C /opt/zig --strip-components=1
 [ -n "${GITHUB_PATH:-}" ] && echo /opt/zig >> "$GITHUB_PATH"

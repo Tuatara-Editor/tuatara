@@ -117,14 +117,14 @@ a pattern names are matched against (GLOB-MATCH), not a name."
   (find-if (lambda (c) (or (char= c #\*) (char= c #\?))) name))
 
 (defun glob-match (pattern name &key (test #'char=) braces (start 0))
-  "True when NAME, from START, is all a name or path that PATTERN stands for:
-* any characters but /, ** any characters, / too (**/ any number of directories,
-none too), ? any one character but /, [abc] one of those ([a-z] a range of
-them, [!abc] or [^abc] one not among them, GLOB-CLASS), never /, \\ the next character
+  "True when NAME, from START, is all a name or path that PATTERN stands for: *
+any characters but /, ** any characters, / too (**/ any number of directories,
+none too), ? any one character but /, [abc] one of those ([a-z] a range of them,
+[!abc] or [^abc] one not among them, GLOB-CLASS), never /, \\ the next character
 only itself, the rest as written, compared by TEST (CHAR-EQUAL for any case).
-With BRACES, {a,b} stands for either a or b (GLOB-ALTERNATIVES). It never
-steps back, so that its time grows with the length of PATTERN times that of
-NAME at most, whatever the two hold."
+With BRACES, {a,b} stands for either a or b (GLOB-ALTERNATIVES). It never steps
+back, so that its time grows with the length of PATTERN times that of NAME at
+most, whatever the two hold."
   (if braces
       (some (lambda (glob) (glob-match glob name :test test :start start))
             (glob-alternatives pattern))

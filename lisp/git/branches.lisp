@@ -95,9 +95,7 @@ nothing is done."
                      (when name
                        (start-git-job "Spinning off"
                                       (lambda (job)
-                                        (unless (equal (git-current-branch job top) current)
-                                          (throw 'git-failed (format nil "~a is no longer checked out: nothing ~
-                                                                          spun off" current)))
+                                        (git-check-head job top "nothing spun off" :branch current)
                                         (git-job-output job top (list "checkout" "-b" name "--"))
                                         ;; moved back only from where it was when asked, in one step, and
                                         ;; only when the new branch holds that commit
@@ -137,7 +135,8 @@ nothing is done."
 (define-command git-branch-reset (:cursors :once)
   "Move a branch, asked for, to a revision asked for, after asking: the
 branch checked out keeps the changes not committed (git refuses when they
-would be lost); its commits after the revision stay in git's reflog."
+would be lost); its commits after the revision stay in git's reflog. When
+another branch was checked out meanwhile, nothing is done."
   (with-git-repository (top)
     (git-ask-branch "Reset branch: " top
                     (lambda (branch current names)
@@ -147,7 +146,10 @@ would be lost); its commits after the revision stay in git's reflog."
                                    (if (equal branch current)
                                        (list "reset" "--keep" to "--")
                                        (list "branch" "-f" branch to))
-                                   (format nil "Moved ~a to ~a" branch to)))))
+                                   (format nil "Moved ~a to ~a" branch to)
+                                   :before (and (equal branch current)
+                                                (lambda (job)
+                                                  (git-check-head job top "nothing was reset" :branch branch)))))))
                     :default :current :next :all)))
 
 (defun git-delete-asking-again (doing top arguments refusal forced question details done kept)

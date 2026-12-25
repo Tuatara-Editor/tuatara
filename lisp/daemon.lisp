@@ -18,9 +18,6 @@
 
 ;;; The daemon this editor runs as, and its sign
 
-(defvar *daemon* nil
-  "The daemon this editor runs as, in the background (DAEMON), or NIL.")
-
 (define-setting *daemon-indicator* "D"
   "What the mode line shows for a daemon, last among its signs before [-].
 It is always in the same place: in :mode-line-sign while this editor runs as
@@ -171,10 +168,8 @@ its lock file (a descriptor). LISTENER is the socket it takes connections on
 taking connections. GREETING is how many are being greeted. ARRIVED is the
 remote frontends greeted and not yet given a frame, newest first, under MUTEX;
 each is a new client's or (:WINDOW REMOTE WHAT) for a window asked of a
-client. NAMESPACE is the mount namespace it runs in. ENDING is true once it
-was asked to end with no one to ask (ASK-DAEMON-TO-END). LEAVING is a
-semaphore signalled once it has ended while GUARD-DAEMON-LEAVING watches it,
-NIL before. STARTED is the universal time it started."
+client. NAMESPACE is the mount namespace it runs in. END is how far its ending
+is, and STARTED the universal time it started."
   (name nil :documentation "The name of DAEMON.")
   (lock nil :documentation "The descriptor of DAEMON's lock file, its lock held.")
   (listener nil :documentation "The socket DAEMON takes connections on.")
@@ -187,8 +182,7 @@ NIL before. STARTED is the universal time it started."
   (mutex (sb-thread:make-mutex :name "daemon") :documentation "Held while DAEMON's GREETING or ARRIVED change.")
   (namespace (tuatara.io:mount-namespace (sb-posix:getpid))
              :documentation "The mount namespace DAEMON runs in, as TUATARA.IO:MOUNT-NAMESPACE gives it.")
-  (ending nil :documentation "True once DAEMON was asked to end with no one to ask.")
-  (leaving nil :documentation "The semaphore signalled once DAEMON has ended, NIL before.")
+  (end (make-editor-end) :documentation "The EDITOR-END of DAEMON's editor.")
   (started (get-universal-time) :documentation "The universal time DAEMON started."))
 
 (defun open-daemon (name)
@@ -326,7 +320,8 @@ another machine may then be taken."
 (defun daemon-status (daemon editor)
   "How DAEMON, whose editor is EDITOR, stands, for tuatara --daemons, as
 TUATARA.FRONTEND:PUT-STATUS takes it: its process id, when it started, how
-many clients show it and how many buffers hold changes not saved (UNSAVED-P).
+many clients show it and how many buffers hold changes not saved
+\(LEAVING-LOSES-P).
 Read on the thread greeting a connection; it changes nothing."
   (list :pid (sb-posix:getpid) :started (daemon-started daemon) :clients (live-client-count editor)
         :unsaved (count-if #'leaving-loses-p tuatara.buffer:*buffers*)))
@@ -489,7 +484,8 @@ soon as the editor is free (START-CLIENT); a client that ends first has its
 standard input closed unread. The terminal it names is kept only when it
 may be lent (CHECKED-TERMINAL). A client on another machine is given the
 agent its ssh connection brings, for the programs of its frames alone
-\(FAR-CLIENT-AGENT), and what its connection said is shown in its frame."
+\(FAR-CLIENT-AGENT), and what its connection said is shown in its frame,
+as is what went wrong with the init file (INIT-FILE-TROUBLE-ECHOED)."
   (let* ((request (tuatara.frontend:remote-request remote))
          (named (tuatara.frontend:request-terminal request))
          (client nil))
@@ -508,6 +504,8 @@ agent its ssh connection brings, for the programs of its frames alone
     (let ((notes (tuatara.frontend:request-notes request)))
       (when notes
         (say-in-client-frame editor client (escape-controls (format nil "~{~a~^; ~}" notes)))))
+    (let ((trouble (init-file-trouble-echoed)))
+      (when trouble (say-in-client-frame editor client (escape-controls trouble))))
     (tuatara.runtime:debug-report :daemon "client ~d attached in ~a~@[ (~a)~]" (client-number client)
                                   (tuatara.frontend:shown-words (client-directory client))
                                   (tuatara.frontend:request-terminal request))
@@ -521,6 +519,14 @@ when the client has no frame or no daemon runs."
       (tuatara.frontend:queue-push (daemon-queue *daemon*)
                                    (tuatara.frontend:make-event :said :frame frame :text text)))))
 
+(defun take-arrived (daemon)
+  "The oldest of the remote frontends DAEMON has greeted and not yet given a frame
+\(DAEMON-ARRIVED), taken off them; NIL when there is none."
+  (sb-thread:with-mutex ((daemon-mutex daemon))
+    (let ((oldest (car (last (daemon-arrived daemon)))))
+      (setf (daemon-arrived daemon) (butlast (daemon-arrived daemon)))
+      oldest)))
+
 (defun take-in-clients (editor)
   "Tick function of a daemon (*TICK-FUNCTIONS*): give each client greeted
 since a frame of EDITOR (ATTACH-CLIENT), and each window a client opened as
@@ -533,16 +539,18 @@ for: what is greeted wakes the editor."
   (let ((daemon *daemon*))
     (when (and daemon (daemon-arrived daemon))
       (incf *display-generation*)
-      (dolist (item (reverse (sb-thread:with-mutex ((daemon-mutex daemon)) (shiftf (daemon-arrived daemon) '()))))
-        (let ((remote (if (consp item) (second item) item)))
-          (handler-case (if (consp item)
-                            (open-frame-asked-for editor remote (third item))
-                            (attach-client editor remote))
-            (error (condition)
-              (tuatara.runtime:debug-report :daemon "a client could not be attached: ~a"
-                                            (tuatara.runtime:failure-words condition))
-              (close-standard-input (tuatara.frontend:remote-request remote))
-              (ignoring-errors-reported ("letting a client go") (tuatara.frontend:frontend-stop remote)))))))
+      ;; the oldest first, one at a time: those left are seen as arrived while one is attached
+      (loop for item = (take-arrived daemon)
+            while item
+            do (let ((remote (if (consp item) (second item) item)))
+                 (handler-case (if (consp item)
+                                   (open-frame-asked-for editor remote (third item))
+                                   (attach-client editor remote))
+                   (error (condition)
+                     (tuatara.runtime:debug-report :daemon "a client could not be attached: ~a"
+                                                   (tuatara.runtime:failure-words condition))
+                     (close-standard-input (tuatara.frontend:remote-request remote))
+                     (ignoring-errors-reported ("letting a client go") (tuatara.frontend:frontend-stop remote)))))))
     (multiple-value-bind (late next) (tuatara.frontend:windows-not-come)
       ;; said in a frame of the client that asked, when it is still there
       (dolist (what late)
@@ -559,7 +567,8 @@ it takes up the group of the client that ended last, with its layouts, when
 the session is kept (TAKE-UP-ENDED-GROUP). Before its files are opened it is
 given the scratch buffers it lacks (MAKE-CLIENT-SCRATCHES). It may also ask to
 open the frames asked for, or to stop the editor. A file that cannot be opened
-is said, as when the editor starts with it."
+is said, as when the editor starts with it. The first client is shown what went
+wrong with the init file, if anything did (SHOW-INIT-FILE-REPORT)."
   (let* ((merge (tuatara.frontend:request-merge request))
          (entries (if merge
                       (list (fourth merge))
@@ -592,7 +601,9 @@ is said, as when the editor starts with it."
         (only-window (current-window))))
     (when merge (merge-files-into (first merge) (second merge) (third merge) (fourth merge)))
     (let ((frames (tuatara.frontend:request-frames request)))
-      (when (> frames 1) (open-start-frames editor frames)))))
+      (when (> frames 1) (open-start-frames editor frames)))
+    ;; in front of all that
+    (show-init-file-report)))
 
 ;;; A client closed
 
@@ -603,8 +614,10 @@ is said, as when the editor starts with it."
          (notany (lambda (other) (and (not (eq other client)) (not (client-ended other)))) clients))))
 
 (defun client-encrypted-buffers (client)
-  "The buffers of encrypted files that are CLIENT's alone (ONLY-CLIENTS-BUFFER-P)."
-  (remove-if-not (lambda (buffer) (and (encrypted-buffer-p buffer) (only-clients-buffer-p buffer client)))
+  "The buffers holding text decrypted in them (TUATARA.IO:BUFFER-PLAINTEXT-P),
+those of encrypted files among them, that are CLIENT's alone
+\(ONLY-CLIENTS-BUFFER-P)."
+  (remove-if-not (lambda (buffer) (and (tuatara.io:buffer-plaintext-p buffer) (only-clients-buffer-p buffer client)))
                  tuatara.buffer:*buffers*))
 
 (defun close-encrypted-with-client (client)
@@ -616,7 +629,7 @@ would be lost, and that is said."
   (dolist (buffer (client-encrypted-buffers client))
     (forget-plaintext-copies buffer)
     (if (tuatara.buffer:buffer-modified-p buffer)
-        (message "~a, encrypted, has changes not saved: kept, though its client ended"
+        (message "~a, decrypted, has changes not saved: kept, though its client ended"
                  (tuatara.buffer:buffer-name buffer))
         (tuatara.buffer:kill-buffer buffer))))
 
@@ -635,12 +648,12 @@ input CLIENT passed, which may never end; what was read stays in *stdin*."
 (defun close-client ()
   "Close the client working in the frame, as \\[save-buffers-kill-editor]
 does in a client: its frames close and it exits, the editor going on. Its
-encrypted buffers close with it; each with changes not saved is asked about
-first: s saves it, l closes it without saving, \\`C-g' keeps the client.
-A save refused keeps the client too; one that goes on in the background
-closes it once every such save is done. Its other buffers stay, unsaved ones
-too, in a group of their own in \\[buffer-manager], for another client to
-take up."
+buffers of decrypted text (CLIENT-ENCRYPTED-BUFFERS) close with it; each with
+changes not saved is asked about first: s saves it, l closes it without
+saving, \\`C-g' keeps the client. A save refused keeps the client too; one that
+goes on in the background closes it once every such save is done. Its other
+buffers stay, unsaved ones too, in a group of their own in \\[buffer-manager],
+for another client to take up."
   (let* ((editor *editor*)
          (client (current-client editor))
          (saving '())
@@ -653,10 +666,10 @@ take up."
       (dolist (buffer (client-encrypted-buffers client))
         (when (tuatara.buffer:buffer-modified-p buffer)
           (let ((*buffers-asked-about* (list buffer)))
-            (case (char (read-key-choice "Encrypted buffer has changes not saved"
+            (case (char (read-key-choice "Decrypted text has changes not saved"
                                          '(("s" . "saves it, then closes it") ("l" . "closes it without saving"))
                                          :fold-case t
-                                         :details (format nil "~a is encrypted. C-g keeps this client."
+                                         :details (format nil "~a holds decrypted text. C-g keeps this client."
                                                           (tuatara.buffer:buffer-name buffer)))
                         0)
               (#\s (push buffer saving)
@@ -665,7 +678,7 @@ take up."
               (#\l (tuatara.buffer:kill-buffer buffer))))))
       (setf asked-all t)
       (if saving
-          (message "The client closes once ~:[its encrypted buffer is~;its encrypted buffers are~] saved"
+          (message "The client closes once ~:[its decrypted text is~;its decrypted texts are~] saved"
                    (rest saving))
           (end-client editor client)))))
 
@@ -732,57 +745,14 @@ that is kept (CLIENT-KEPT-P); the daemon and the other clients go on."
 
 ;;; Stopping the daemon
 
-(defparameter *leaving-seconds* 60
-  "The seconds a daemon told to stop has to end. Everything it does as it
-stops takes less; one still at work then is ended, so that a daemon of its
-name can start again (GUARD-DAEMON-LEAVING).")
-
-(defvar *end-stuck-daemon* (lambda () (sb-ext:exit :code 1 :abort t))
-  "Called, with nothing, to end the process of a daemon that did not stop in
-time (GUARD-DAEMON-LEAVING).")
-
-(defun stuck-daemon-words (thread)
-  "What a daemon that did not stop in time writes in its log: the threads
-running, then the calls under way on THREAD, its editor's, innermost first,
-each by its function alone, never what it was given. THREAD gets two seconds
-to answer; one that cannot be asked is said so."
-  (let ((calls '()) (answered (sb-thread:make-semaphore :name "the calls of a stuck daemon")))
-    (tuatara.runtime:ignoring-errors-reported ("asking the editor's thread for its calls")
-      (sb-thread:interrupt-thread thread (lambda ()
-                                           (setf calls (let ((tuatara.runtime:*secret-at-hand* t))
-                                                         (tuatara.runtime:backtrace-lines)))
-                                           (sb-thread:signal-semaphore answered))))
-    (sb-thread:wait-on-semaphore answered :timeout 2)
-    (format nil "The daemon did not stop in time and is ended. Its threads: ~{~a~^, ~}~%~
-                 ~:[Its editor's thread did not say what it waits for~;Its editor's thread waits in:~:*~{~%  ~a~}~]"
-            (mapcar #'sb-thread:thread-name (sb-thread:list-all-threads))
-            calls)))
-
-(defun guard-daemon-leaving (daemon seconds)
-  "From now on DAEMON, whose editor runs on this thread, has SECONDS to end:
-when it has not (CLOSE-DAEMON's caller signals its LEAVING), what held it is
-written in its log (STUCK-DAEMON-WORDS) and the process ends, by
-*END-STUCK-DAEMON*. The first call counts; those after it change nothing."
-  (unless (daemon-leaving daemon)
-    (let ((left (sb-thread:make-semaphore :name "the daemon has ended"))
-          (editor-thread sb-thread:*current-thread*))
-      (setf (daemon-leaving daemon) left)
-      (tuatara.runtime:make-guarded-thread
-       (lambda ()
-         (unless (sb-thread:wait-on-semaphore left :timeout seconds)
-           (unwind-protect (progn (format *error-output* "~a~%" (stuck-daemon-words editor-thread))
-                                  (finish-output *error-output*))
-             (funcall *end-stuck-daemon*))))
-       :name "tuatara daemon leaving"))))
-
 (defun stop-daemon (editor &key (words (substitute-command-keys "The daemon was stopped (\\[daemon-quit])"))
                               (here (current-client editor)))
   "Stop EDITOR, a daemon's: every client but HERE, by default the one working
 in the frame, is told the daemon ends, with WORDS, by default that
 \\[daemon-quit] stopped it, and exits 1; HERE exits 0; then the editor ends,
 writing what it keeps as an editor does, at once wherever this is called from
-\(it is woken), within *LEAVING-SECONDS* (GUARD-DAEMON-LEAVING)."
-  (guard-daemon-leaving *daemon* *leaving-seconds*)
+\(it is woken), within *LEAVING-SECONDS* (GUARD-LEAVING)."
+  (when *editor-end* (guard-leaving *editor-end* *leaving-seconds*))
   (dolist (client (editor-clients editor))
     (unless (or (eq client here) (client-ended client) (not (client-remote client)))
       (setf (client-exit-code client) 1 (client-exit-words client) words)
@@ -795,7 +765,8 @@ writing what it keeps as an editor does, at once wherever this is called from
 its clients, asked first, once, about every change not saved in it, the
 clients that ended included, as \\[save-buffers-kill-editor] asks before
 leaving an editor of its own (SAVE-BEFORE-GOING): y saves them, n leaves them
-in auto-saved copies, \\`C-g' keeps the daemon running. Then every other
+in auto-saved copies, but loses those no copy keeps, as the question says;
+\\`C-g' keeps the daemon running. Then every other
 client is told the daemon ends, gives its terminal back and exits 1, and the
 daemon writes what it keeps (the files visited lately, the places) and ends.
 \\[save-buffers-kill-editor] in a client closes that client alone."
@@ -809,48 +780,10 @@ daemon writes what it keeps (the files visited lately, the places) and ends.
           (unless go
             (refuse "Not stopped: ~a" why)))
         (settle-quit answers)
+        (setf *changes-answered-for* t)
         (stop-daemon editor)))))
 
-(defparameter *no-one-to-ask-save-seconds* 30
-  "The seconds a daemon stopping with no one to ask (tuatara --stop with no
-terminal, SIGTERM at logout) waits for the saves running to end before it
-ends all the same: well within what the system gives a program asked to end.")
-
-(defun unsaved-not-kept ()
-  "The buffers with changes leaving the editor would lose (UNSAVED-P) that
-no auto-saved copy would keep (AUTO-SAVE-WANTED-P, as the settings stand):
-a new buffer with no file, an encrypted file's text, a file opened safely,
-or every one when auto-saving is off."
-  (remove-if (lambda (buffer) (and (tuatara.buffer:buffer-modified-p buffer) (auto-save-wanted-p buffer)))
-             (remove-if-not #'leaving-loses-p tuatara.buffer:*buffers*)))
-
-(defun say-in-daemon-log (control &rest arguments)
-  "Say what CONTROL and ARGUMENTS make, as FORMAT makes it, in *Messages* and
-on the standard error, which is a daemon's log
-\(~/.cache/tuatara/daemon-NAME.log): for what a daemon does where no one sees
-it."
-  (let ((words (apply #'format nil control arguments)))
-    (message "~a" words)
-    (format *error-output* "~a~%" words)
-    (finish-output *error-output*)))
-
-(defun auto-save-unsaved ()
-  "Write the changes not saved of the editor's buffers as auto-saved copies,
-for \\[recover-file] and \\[auto-saves-manager] to offer on the next visit
-\(AUTO-SAVE-EVERY-CHANGE). Said in *Messages* and the daemon's log
-\(SAY-IN-DAEMON-LOG)."
-  (say-in-daemon-log "The daemon stopped with no one to ask: ~d buffer~:p with changes auto-saved"
-                     (auto-save-every-change)))
-
-(defun lost-changes-count-words (lost)
-  "What LOST, buffers whose changes no auto-saved copy would keep, are, in
-words: how many, how many of them encrypted, and the names of the others
-alone, an encrypted file's name being kept to its client."
-  (let ((encrypted (count-if #'encrypted-buffer-p lost))
-        (named (mapcar #'tuatara.buffer:buffer-name (remove-if #'encrypted-buffer-p lost))))
-    (format nil "~d buffer~:*~p ~:*~[~;has~:;have~] changes no auto-saved copy would keep~
-                 ~[~:;, ~:*~d of them encrypted~]~@[: ~{~a~^, ~}~]"
-            (length lost) encrypted named)))
+(pushnew 'daemon-quit *ending-commands*)
 
 (defun lost-changes-words (lost)
   "Why the daemon is not stopped with no one to ask, LOST being the buffers
@@ -858,36 +791,6 @@ whose changes would be lost (LOST-CHANGES-COUNT-WORDS), and where it can be
 stopped instead."
   (format nil "The daemon goes on: ~a; stop it from a client (~a), where they are asked about"
           (lost-changes-count-words lost) (substitute-command-keys "\\[daemon-quit]")))
-
-(defun stop-with-no-one-to-ask (editor words &key keep-changes here)
-  "Stop EDITOR, a daemon's, where no one can be asked. First the changes not
-saved are written as auto-saved copies (AUTO-SAVE-UNSAVED), as the auto-saving
-settings allow and never of an encrypted file's text or a file opened safely,
-so that they are kept even if the process is killed while it waits. Then the
-saves running are waited for, at most *NO-ONE-TO-ASK-SAVE-SECONDS* (those still
-running then said in the log). Then every client but HERE is told WORDS and
-exits 1, HERE exiting 0 (STOP-DAEMON). Changes no copy would keep
-\(UNSAVED-NOT-KEPT) are lost, and this is said in the daemon's log
-\(SAY-IN-DAEMON-LOG). With KEEP-CHANGES nothing is stopped while there are such
-changes, and why is returned in words (LOST-CHANGES-WORDS). NIL once stopped.
-However it goes, the process ends in the time the saves are given and
-*LEAVING-SECONDS* (GUARD-DAEMON-LEAVING)."
-  (let ((lost (unsaved-not-kept)))
-    (if (and lost keep-changes)
-        (lost-changes-words lost)
-        (progn (guard-daemon-leaving *daemon* (+ *no-one-to-ask-save-seconds* *leaving-seconds*))
-               (auto-save-unsaved)
-               (unless (wait-for-saving (running-jobs) :seconds *no-one-to-ask-save-seconds*)
-                 (say-in-daemon-log "The daemon stopped with no one to ask while saves still ran, ~
-                                     cut short: ~{~a~^, ~}"
-                                    (loop for job in (running-jobs)
-                                          when (eq :wait (tuatara.runtime:job-at-exit job))
-                                            collect (tuatara.runtime:job-buffer-name job))))
-               (when lost
-                 (say-in-daemon-log "The daemon stopped with no one to ask, though ~a: they are lost"
-                                    (lost-changes-count-words lost)))
-               (stop-daemon editor :words words :here here)
-               nil))))
 
 (defun stop-from-client (editor client)
   "Stop EDITOR as CLIENT asked as it attached (tuatara --stop), asking
@@ -905,38 +808,22 @@ ends, with the daemon's process number (pid)."
       (setf (client-exit-code client) 1 (client-exit-words client) refused)
       (end-client editor client))))
 
-;;; Asked to end by the system
-
-(defun ask-daemon-to-end (daemon)
-  "Have DAEMON's editor end as soon as it can, with no one asked
-\(END-WHEN-ASKED): what SIGTERM does, as the desktop sends it at logout.
-Fit for a signal's handler: it only marks DAEMON and wakes its editor, from a
-thread of its own."
-  (setf (daemon-ending daemon) t)
-  (tuatara.runtime:make-guarded-thread
-   (lambda () (tuatara.frontend:queue-push (daemon-queue daemon) (tuatara.frontend:make-event :tick)))
-   :name "tuatara daemon asked to end"))
+(defun daemon-stop-waits-p (daemon editor)
+  "True when a client of DAEMON, whose editor is EDITOR, asked it to stop
+\(tuatara --stop) and has not been answered."
+  (flet ((stop-p (remote)
+           (let ((request (tuatara.frontend:remote-request remote)))
+             (and request (tuatara.frontend:request-stop request)))))
+    (and (or (some (lambda (item) (and (not (consp item)) (stop-p item))) (daemon-arrived daemon))
+             (some (lambda (client)
+                     (and (client-remote client) (not (client-ended client)) (client-frontend client)
+                          (stop-p (client-frontend client))))
+                   (editor-clients editor)))
+         t)))
 
 (defun end-daemon-on-terminate (daemon)
-  "Have SIGTERM end DAEMON, its editor in this process, as ASK-DAEMON-TO-END
-says, rather than end the process at once."
-  (sb-sys:enable-interrupt sb-unix:sigterm (lambda (signal info context)
-                                             (declare (ignore signal info context))
-                                             (ask-daemon-to-end daemon)))
-  nil)
-
-(defun end-when-asked (editor)
-  "Tick function of a daemon (*TICK-FUNCTIONS*). Once it was asked to end
-\(ASK-DAEMON-TO-END), it stops EDITOR as tuatara --stop with no terminal does
-\(STOP-WITH-NO-ONE-TO-ASK). Whatever changes would be lost, it is not asked
-whether it may: every change an auto-saved copy may keep is kept so. Those
-that cannot be kept are said in the log, every client exits 1, and the daemon
-writes what it keeps. It is also taken in inside a question, which is given
-up."
-  (let ((daemon *daemon*))
-    (when (and daemon (daemon-ending daemon) (editor-running editor))
-      (stop-with-no-one-to-ask editor "The daemon was asked to end (SIGTERM, as at logout)" :here nil)))
-  nil)
+  "Have SIGTERM end DAEMON, its editor in this process, as END-ON-SIGNALS says."
+  (end-on-signals (daemon-end daemon) (list sb-unix:sigterm)))
 
 ;;; Running a daemon's editor
 
@@ -949,10 +836,12 @@ asked to (END-WHEN-ASKED), its session kept in a file of its own
 init file read, the packages loaded), and READY, a function of none, once the
 editor runs and takes clients. DAEMON is closed once the editor has ended
 \(CLOSE-DAEMON), and told it need no longer be ended by force
-\(GUARD-DAEMON-LEAVING). Returns the editor."
+\(EDITOR-LEFT). Returns the editor."
   (let ((idle (tuatara.frontend:make-null-frontend (daemon-queue daemon)))
         (*session-name* (format nil "session-daemon-~a" (daemon-name daemon))))
-    (setf *daemon* daemon)
+    (setf *daemon* daemon
+          *editor-end* (daemon-end daemon)
+          *changes-answered-for* nil)
     (pushnew 'take-in-clients *tick-functions*)
     (pushnew 'end-when-asked *tick-functions*)
     (pushnew 'end-clients-without-buffers *tick-functions*)
@@ -968,6 +857,7 @@ editor runs and takes clients. DAEMON is closed once the editor has ended
       (setf *tick-functions*
             (remove-if (lambda (f) (member f '(take-in-clients end-when-asked end-clients-without-buffers)))
                        *tick-functions*)
-            *daemon* nil)
-      (close-daemon daemon)
-      (when (daemon-leaving daemon) (sb-thread:signal-semaphore (daemon-leaving daemon))))))
+            *daemon* nil *editor-end* nil)
+      ;; its socket is taken away without waiting long: one left is taken away as the next daemon starts
+      (let ((*ending-under-way* t)) (close-daemon daemon))
+      (editor-left (daemon-end daemon)))))

@@ -299,12 +299,15 @@ it runs."
                 (t t)))))))
 
 (defun org-show-id (path id &optional safe)
-  "Visit the Org file at PATH, with SAFE safely, and go to its headline whose ID is ID."
+  "Visit the Org file at PATH, with SAFE safely, and go to its headline whose ID
+is ID; said when it has none."
   (let ((other (visit-path path :safe safe)))
     (show-buffer other)
     (let* ((parse (org-parse-now other))
            (headline (org-headline-with-property (org-parse-tree parse) "ID" id)))
-      (when headline (org-goto-char parse (org-node-begin headline))))))
+      (if headline
+          (org-goto-char parse (org-node-begin headline))
+          (message "No match for id:~a in ~a" id (tuatara.buffer:buffer-name other))))))
 
 (defun org-follow-id (parse id)
   "Go to the headline whose ID is ID: in PARSE's buffer at once, else in the Org files
@@ -400,22 +403,45 @@ parse (ORG-WHOLE-PARSE)."
                (org-visit-linked file (nth-value 1 (org-split-link-place raw)) raw (tuatara.io:safe-visit-p buffer)))))
           ((string= type "id") (org-follow-id (org-whole-parse parse) path))
           ((and (string= type "denote") (uiop:string-prefix-p "query-filenames:" path))
-           (follow-denote-files-link (subseq path (length "query-filenames:"))))
-          ((string= type *formatted-files-link-type*) (follow-formatted-files-link path))
+           (follow-denote-files-link (subseq path (length "query-filenames:")) (tuatara.io:safe-visit-p buffer)))
+          ((string= type *formatted-files-link-type*)
+           (follow-formatted-files-link path (tuatara.io:safe-visit-p buffer)))
           ((and (string= type "denote") (uiop:string-prefix-p "query-contents:" path))
            (message "Links searching file contents are not followed yet: ~a" raw))
           ((string= type "denote") (org-follow-denote path (tuatara.io:safe-visit-p buffer)))
           ((org-link-address type path) (open-address (org-link-address type path)))
           (t (message "Links of type ~a are not followed yet: ~a" type raw)))))
 
+(defparameter *link-search-wait* 1/10
+  "The seconds following a link to a place in a text file waits for the place to
+be found; found later, point goes to it then.")
+
 (defmethod mode-link-search (mode buffer search)
   "Go to the first place SEARCH is written in BUFFER, from its top, as it is
-written: a link stored on a line of a file not in Org leads back to that line."
+written: a link stored on a line of a file not in Org leads back to that line.
+Looked for in the background, the editor free meanwhile; true at once, and none
+found is said then."
   (declare (ignore mode))
-  (let ((start (tuatara.syntax:search-forward (tuatara.buffer:buffer-text buffer) search :case-fold nil)))
-    (when start
-      (goto-shown buffer start)
-      t)))
+  (let ((text (tuatara.buffer:buffer-text buffer))
+        (version (tuatara.buffer:buffer-version buffer))
+        (point (tuatara.buffer:buffer-point buffer))
+        (words (format nil "looking for ~a" search)))
+    (take-in-soon
+     (work-later buffer words
+                 (lambda ()
+                   (let ((cancel (tuatara.runtime:current-job-cancel)))
+                     (values (tuatara.syntax:search-forward text search :case-fold nil
+                                                                        :stop (lambda () (car cancel))))))
+                 (lambda (start)
+                   (cond ((null start)
+                          (message "No match for file:~a::~a" (tuatara.buffer:buffer-name buffer) search))
+                         ;; point moved or the text changed while it was looked for: left where it is
+                         ((not (and (eql version (tuatara.buffer:buffer-version buffer))
+                                    (eql point (tuatara.buffer:buffer-point buffer))))
+                          (message "~a found, but point has moved or the text changed: follow the link again" search))
+                         (t (goto-shown buffer start)))))
+     *link-search-wait* (format nil "~@(~a~)" words))
+    t))
 
 (defmethod mode-link-search ((mode org-mode) buffer search)
   "Go to the headline, custom ID, target or name SEARCH names, as Org finds

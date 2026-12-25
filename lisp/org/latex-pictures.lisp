@@ -43,6 +43,9 @@ rows are put together once, in one array of their size."
           (replace out part :start1 at)
           (incf at (length part)))))))
 
+(defparameter *office-picture-kinds* '(:png :jpeg :gif :bmp :tiff :webp)
+  "The kinds of picture (TUATARA.IO:OCTETS-KIND) a template or a note made from an office file keeps.")
+
 (defparameter *note-picture-limit* (* 64 1024 1024)
   "The most octets a picture may have to be put in a Word document, or to be
 saved with the note made of a LaTeX document; a larger one is left a mention.")

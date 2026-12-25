@@ -12,7 +12,7 @@
   (:import-from #:tuatara.text #:name-char-p #:text-lines)
   (:import-from #:tuatara.defaults
                 #:buffer-in-mode #:*built-in-latex-templates* #:code-point-label
-                #:command-key-words #:commands-for-mode
+                #:command-key-words #:commands-for-mode #:decrypted-source-name #:decrypted-text-allowed-p
                 #:copy-chosen-own-file #:decode-pdf-page #:*decoding-carried-settings* #:decoding-job #:docx-import
                 #:docx-templates-directory #:odt-templates-directory #:odt-import #:drop-selection
                 #:end-safe-visit-words #:entry-lines #:entry-list-keys
@@ -21,14 +21,26 @@
                 #:*export-languages* #:export-trusted-path-p #:file-kind #:file-sha256 #:find-pdf-decoder
                 #:forget-old-copies #:forget-pictures-past #:formatted-template-text #:formula #:formula-inline
                 #:formula-key #:formula-preamble #:formula-text #:*inline-picture-uses*
-                #:keeping-list-selected #:*latex-blank-line* #:latex-import #:latex-mode #:*latex-org-accents*
-                #:latex-templates-directory
+                #:keeping-list-selected #:kept-pictures-logged #:*latex-blank-line* #:latex-import #:latex-mode
+                #:*latex-org-accents* #:latex-templates-directory
                 #:logos-directories #:map-org-hiding-calls #:mark-stopped #:mouse-key-cell #:mouse-select-word
                 #:new-empty-buffer
                 #:note-templates-directory #:octets-sha256 #:office-file-format #:open-externally-file
                 #:org-buffer-parse #:org-current-headline #:org-docx-document #:org-odt-document
                 #:org-export-file-name #:org-export-path
-                #:org-headline-property #:org-hidden-kinds #:org-hiding-kind #:org-macro-commas #:org-html-document
+                #:*org-export* #:map-org-hidden-texts #:org-export-read-options
+                #:org-headline-property #:org-hiding-kind
+                #:org-macro-commas #:org-html-document #:org-hides-words-p #:org-macro-body-text-p
+                #:org-macro-hiding-kinds #:org-export-option #:org-export-setups #:org-export-hidden #:org-now
+                #:org-entities-as-characters #:org-export-author #:org-export-file #:org-export-keyword
+                #:org-export-keywords #:org-export-macro-value #:org-html-stylesheet
+                #:macro #:org-node-children #:org-parse-line
+                #:org-plain-text #:org-template-name #:string-line-end #:string-line-start #:org-export-twin-setups
+                #:*org-now*
+                #:*org-export-twin* #:make-org-export-twin #:org-export-twin-note #:org-export-twin-export
+                #:org-export-twin-unhidden
+                #:*org-let-through* #:make-org-let-through #:org-let-through-texts #:org-let-through-standing
+                #:org-let-through-met #:*org-standing-word-scanner* #:*org-files-read*
                 #:org-insert-export-drawer #:org-latex-parts #:*org-macro-call-re* #:org-macro-definitions
                 #:org-mode #:org-node-begin #:org-node-end #:org-node-post-blank #:org-node-type #:org-parse-char
                 #:org-parse-point #:org-parse-text #:org-parse-tree #:org-property
@@ -42,8 +54,8 @@
                 #:synctex-line
                 #:synctex-octets #:synctex-path #:synctex-place #:take-in-soon #:text-digest-name #:title-slug
                 #:use-places #:visit-entry #:with-org-note-keywords
-                #:buffer-remote-name #:call-with-work-held #:remote-name-p #:new-private-directory #:delete-private-directory
-                #:read-directory-path #:remote-send-file)
+                #:buffer-remote-name #:call-with-work-held #:remote-name-p #:new-private-directory
+                #:delete-private-directory #:read-directory-path #:remote-send-file)
   (:documentation "Org notes and LaTeX files made into PDFs, Word documents and web pages in the
 background, with the templates, the redactions checked and the macros that
 mark them. The rest of the editor installs it and asks, for the self-check

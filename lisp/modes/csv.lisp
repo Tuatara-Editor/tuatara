@@ -85,8 +85,8 @@ is true when the octet before START, and after the whole the last one read,
 closed a quoted field, so that text may be read a part at a time. BODY leaves
 the whole with RETURN, whose value the form then has; else NIL."
   (let ((node (gensym "NODE")) (from (gensym "FROM")) (to (gensym "TO")) (at (gensym "AT"))
-        (i (gensym "I")) (visit (gensym "VISIT")) (q (gensym "QUOTE")) (d (gensym "DELIMITER"))
-        (before (gensym "BEFORE")) (doubled (gensym "DOUBLED"))
+        (sap (gensym "SAP")) (base (gensym "BASE")) (i (gensym "I")) (visit (gensym "VISIT"))
+        (q (gensym "QUOTE")) (d (gensym "DELIMITER")) (before (gensym "BEFORE")) (doubled (gensym "DOUBLED"))
         (shut (or closed (gensym "CLOSED"))))
     `(block nil
        (let* ((,at ,start) (,q ,quote) (,d ,delimiter)
@@ -98,21 +98,22 @@ the whole with RETURN, whose value the form then has; else NIL."
          (incf ,at (byte-order-mark-length ,rope ,at))
          (flet ((,visit (,node ,from ,to)
                   (declare (type fixnum ,from ,to))
-                  (loop for ,i of-type fixnum from ,from below ,to
-                        do (let* ((,octet (tuatara.text:piece-octet ,node ,i))
-                                  (,position (+ ,at (- ,i ,from)))
-                                  (,doubled (and ,d ,shut (= ,octet ,q))))
-                             (declare (type (unsigned-byte 8) ,octet) (type fixnum ,position) (ignorable ,position))
-                             (when ,doubled (setf ,quoted t))
-                             (setf ,shut nil)
-                             ,@body
-                             (cond ((or ,doubled (/= ,octet ,q)))
-                                   ((null ,d) (setf ,quoted (not ,quoted)))
-                                   (,quoted (setf ,quoted nil ,shut t))
-                                   ((or (null ,before) (if (consp ,d) (member ,before ,d) (= ,before ,d))
-                                        (= ,before 10) (= ,before 13))
-                                    (setf ,quoted t)))
-                             (setf ,before ,octet)))
+                  (tuatara.text:with-piece-sap (,sap ,base) ,node
+                    (loop for ,i of-type fixnum from ,from below ,to
+                          do (let* ((,octet (sb-sys:sap-ref-8 ,sap (+ ,base ,i)))
+                                    (,position (+ ,at (- ,i ,from)))
+                                    (,doubled (and ,d ,shut (= ,octet ,q))))
+                               (declare (type (unsigned-byte 8) ,octet) (type fixnum ,position) (ignorable ,position))
+                               (when ,doubled (setf ,quoted t))
+                               (setf ,shut nil)
+                               ,@body
+                               (cond ((or ,doubled (/= ,octet ,q)))
+                                     ((null ,d) (setf ,quoted (not ,quoted)))
+                                     (,quoted (setf ,quoted nil ,shut t))
+                                     ((or (null ,before) (if (consp ,d) (member ,before ,d) (= ,before ,d))
+                                          (= ,before 10) (= ,before 13))
+                                      (setf ,quoted t)))
+                               (setf ,before ,octet))))
                   (incf ,at (- ,to ,from))))
            (declare (dynamic-extent #',visit))
            (when (< ,at ,end)
@@ -394,58 +395,107 @@ up. Complexity: O(the octets read)."
       (setf (tuatara.buffer:buffer-local buffer 'csv-record-start) (list* version delimiter kept))
       start)))
 
-(defun rope-record-start (rope line-start &key (quote +quote-octet+) delimiter)
-  "Where the record of ROPE, CSV text, holding the line starting at
-LINE-START begins (as CSV-RECORD-START finds it, nothing kept): for work on a
-copy of a text, on any thread. QUOTE is the octet of the quote that encloses
-fields, a double quote unless given. Without DELIMITER every quote opens or
-closes a quoted field; with DELIMITER, the octet that separates fields, a
-quote opens one only where a field begins, and two quotes inside one stand
-for one."
-  (values (record-starts-between rope (record-scan-anchor rope line-start nil) line-start
-                                 :quote quote :delimiter delimiter)))
+(defun rope-record-start (rope line-start &key (quote +quote-octet+) delimiter known)
+  "Where the record of ROPE, CSV text, holding the line starting at LINE-START
+begins (as CSV-RECORD-START finds it, nothing kept): for work on a copy of a
+text, on any thread. QUOTE is the octet of the quote that encloses fields, a
+double quote unless given. Without DELIMITER every quote opens or closes a
+quoted field; with DELIMITER, the octet that separates fields, a quote opens one
+only where a field begins, and two quotes inside one stand for one. KNOWN, when
+given, is a record's start at or before LINE-START, read on from however far
+back it is. Up to the first quote no field is looked at."
+  (let* ((anchor (record-scan-anchor rope line-start known))
+         (first (tuatara.text:rope-find-octet rope quote :start anchor :end line-start)))
+    (if first
+        (values (record-starts-between rope (max anchor (tuatara.text:rope-line-start rope first)) line-start
+                                       :quote quote :delimiter delimiter))
+        line-start)))
 
-(defun csv-record-end (rope start &key (quote +quote-octet+) delimiter)
+(defun csv-record-end (rope start &key (quote +quote-octet+) delimiter limit)
   "Where the record of ROPE, CSV text, beginning at START ends: a quoted field
-may hold line breaks, so the first line end after START outside quotes. Two
-values: that line end (the end of the text when there is none), and the start
-of the line after it. No more than +CSV-SCAN-LIMIT+ octets are read: a record
-not ended within them ends with its first line. QUOTE and DELIMITER are as
-ROPE-RECORD-START takes them."
+may hold line breaks, so the first line end after START outside quotes. Three
+values: that line end (the end of the text when there is none), the start of
+the line after it, and true when a quoted field was still open where the
+reading ended. No more than +CSV-SCAN-LIMIT+ octets are read: a record not
+ended within them ends with its first line. With LIMIT, octets, it is read
+however long its lines are, and ends with its first line when a quoted field is
+still open at a line's end that many octets on, as MAP-PIECE-RECORDS tells it.
+QUOTE and DELIMITER are as ROPE-RECORD-START takes them."
   (declare (type fixnum start))
   (let* ((size (tuatara.text:rope-octet-length rope))
-         (stop (min size (+ start +csv-scan-limit+)))
-         (quoted nil)
+         (stop (if limit size (min size (+ start +csv-scan-limit+))))
+         ;; where a line may end at the latest with a quoted field open
+         (open-to (if limit (+ start limit) size))
+         (quoted nil) (cut nil)
          ;; a carriage return outside quotes just read: a line end unless a newline comes next
          (return-before nil))
+    (declare (type fixnum size stop open-to))
     (do-csv-octets (b at quoted) (rope start stop :quote quote :delimiter delimiter)
       (when (and return-before (/= b 10))
         (return-from csv-record-end (values (1- at) at)))
       (setf return-before (and (= b 13) (not quoted)))
-      (when (and (= b 10) (not quoted))
-        (return-from csv-record-end (values at (1+ at)))))
+      (when (= b 10)
+        (unless quoted (return-from csv-record-end (values at (1+ at)))))
+      (when (and quoted (>= at open-to) (or (= b 10) (= b 13)))
+        (setf cut t)
+        (return)))
     (when (and return-before (= stop size))
       (return-from csv-record-end (values (1- size) size)))
-    (if (= stop size)
-        (values size size)
+    (if (and (= stop size) (not cut))
+        (values size size quoted)
         (let ((line-end (tuatara.text:rope-line-end rope start)))
-          (values line-end (min size (1+ line-end)))))))
+          (values line-end (min size (1+ line-end)) quoted)))))
 
-(defun csv-record-ends (delimiter)
-  "A function telling where the records of a CSV text end, its fields
-separated by DELIMITER, an octet: given the text, a rope, and a record's
-start, it gives the end of the record's last line and the start of the line
-after it (CSV-RECORD-END); given a line's start and true as a third
-argument, the start of the record holding that line (ROPE-RECORD-START)."
+(defun csv-record-ends (delimiter &optional known limit)
+  "A function telling where the records of a CSV text end, its fields separated
+by DELIMITER, an octet: given the text, a rope, and a record's start, it gives
+the end of the record's last line, the start of the line after it and whether a
+quoted field was left open (CSV-RECORD-END); given a line's start and as a
+third argument a record's start known before it, or T for none, the start of
+the record holding that line (ROPE-RECORD-START). A start further back than
++CSV-SCAN-LIMIT+ octets is not gone back to, and a record is read no further.
+
+For work that changes the text, which may not guess, KNOWN is a cons. Its car,
+once a function of a line's start, gives a record's start at or before that line
+\(RECORDS-TOLD), or NIL when none is known; what lies between is then read,
+however much. A record is then read to its end, LIMIT as CSV-RECORD-END takes
+it."
   (lambda (rope at &optional record-start)
     (if record-start
-        (rope-record-start rope at :delimiter delimiter)
-        (csv-record-end rope at :delimiter delimiter))))
+        (rope-record-start rope at :delimiter delimiter
+                                   :known (let ((told (and (car known) (funcall (the function (car known)) at)))
+                                                (given (and (integerp record-start)
+                                                            (<= 0 (- at record-start) +csv-scan-limit+)
+                                                            record-start)))
+                                            (if (and told given) (max told given) (or told given))))
+        (csv-record-end rope at :delimiter delimiter :limit limit))))
+
+(defun csv-octets-open-p (octets start end delimiter open)
+  "True when a quoted field is open at END of OCTETS, the text of a line of a CSV
+from START, OPEN true when one is where the line starts: as CSV-RECORD-END reads
+quotes, DELIMITER the octet that separates fields. Makes nothing."
+  (declare (type tuatara.text:octets octets) (type fixnum start end) (type (unsigned-byte 8) delimiter)
+           (optimize speed))
+  (let ((from start))
+    (declare (type fixnum from))
+    (loop
+      (let ((at (and (< from end) (position +quote-octet+ octets :start from :end end))))
+        (cond
+          ((null at) (return (and open t)))
+          ((not open)
+           ;; a quote opens a field only where one begins
+           (setf open (or (= at start) (= (aref octets (1- at)) delimiter))
+                 from (1+ at)))
+          ;; two quotes in a quoted field stand for one
+          ((and (< (1+ at) end) (= (aref octets (1+ at)) +quote-octet+)) (setf from (+ at 2)))
+          (t (setf open nil from (1+ at))))))))
 
 (defun csv-comment-line-p (rope line-start)
-  "True when the line of ROPE starting at LINE-START starts with #."
-  (and (< line-start (tuatara.text:rope-octet-length rope))
-       (= (tuatara.text:rope-octet rope line-start) 35)))
+  "True when the line of ROPE starting at LINE-START starts with #, a byte-order
+mark before it passed over."
+  (let ((start (+ line-start (byte-order-mark-length rope line-start))))
+    (and (< start (tuatara.text:rope-octet-length rope))
+         (= (tuatara.text:rope-octet rope start) 35))))
 
 (defun csv-colours (buffer rows delimiter sparse)
   "The ranges (START END FACE) the fields ROWS of BUFFER show are coloured in,

@@ -103,7 +103,8 @@ asked for when it is NIL."
 ;;; Which entries a day has
 
 (defun journal-same-interval-p (one other)
-  "True when the day numbers ONE and OTHER fall in one journal entry's time (*JOURNAL-INTERVAL*)."
+  "True when the day numbers ONE and OTHER fall in one journal entry's time
+\(*JOURNAL-INTERVAL*)."
   (multiple-value-bind (y1 m1) (day-date one)
     (multiple-value-bind (y2 m2) (day-date other)
       (case *journal-interval*
@@ -247,7 +248,8 @@ command, the listing going on, kept for next time."
                               :message "Listing the journal..." :name "tuatara journal entries"))
 
 (defun journal-read-day ()
-  "Ask for a day as Org's date question asks one (ORG-ASK-DATE), the calendar below; its day number, or NIL."
+  "Ask for a day as Org's date question asks one (ORG-ASK-DATE), the calendar
+below; its day number, or NIL."
   (let ((ts (org-ask-date "Journal entry for: " #'identity :time nil :repeat nil)))
     (and ts (org-ts-day-number ts))))
 

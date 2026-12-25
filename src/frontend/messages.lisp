@@ -13,7 +13,7 @@
 
 ;;; Kinds and bounds
 
-(defconstant +protocol+ 11
+(defconstant +protocol+ 12
   "The number of the messages' format, said first both ways: a client and an
 editor of different numbers, or of different builds, do not talk.")
 
@@ -22,6 +22,7 @@ editor of different numbers, or of different builds, do not talk.")
     ;; from a client to the editor
     (:attach 2 1048576 nil) (:facts 3 65536 nil) (:event 4 65536 nil) (:answer 5 65536 nil) (:detach 6 64 nil)
     (:no-window 7 2048 nil) (:picture-taken 8 64 nil) (:status-asked 9 64 nil)
+    (:given-up 10 64 nil)
     ;; from the editor to a client
     (:frame 16 nil 16777216) (:names 17 nil 1048576) (:faces 18 nil 1048576) (:picture 19 nil 64)
     (:title 20 nil 65536) (:selection 21 nil 16777216) (:toggle 22 nil 64) (:raise 23 nil 64)
@@ -539,11 +540,15 @@ control character (FONT-NAME-P)."
       (malformed "a font named with a control character"))
     (and (plusp (length font)) font)))
 
+(defun setting-now (name)
+  "The value of the display setting NAME here, :UNSET when it has none."
+  (if (boundp name) (symbol-value name) :unset))
+
 (defun put-settings (box)
   "Put in BOX, as fields of a message, the values of *DISPLAY-SETTINGS* here;
 one unset, or of a value it may not take, is left as the client has it."
   (loop for (name kind) in *display-settings*
-        for value = (if (boundp name) (symbol-value name) :unset)
+        for value = (setting-now name)
         do (case kind
              (:font (let ((given (or (null value) (font-name-p value))))
                       (put-number box (if given 1 0) 1)

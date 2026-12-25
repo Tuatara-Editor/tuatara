@@ -99,10 +99,12 @@ for BUFFER, as three values, as it is drawn now: a file's from its header
 there is none to draw; a formula is then begun in the background, in a job
 of BUFFER's."))
 
-(defgeneric picture-source-image (buffer source width height)
+(defgeneric picture-source-image (buffer source width height &optional place)
   (:documentation "The picture SOURCE draws for BUFFER, WIDTH by HEIGHT pixels as
 INLINE-PICTURE-CELLS asks (a formula at its own size, the frontend fitting
-it), or NIL while it is drawn in the background or could not be."))
+it), or NIL while it is drawn in the background or could not be. PLACE is
+where it is to show, (WINDOW . START) of its line: a place asking for another
+size no longer wants the one it asked for before."))
 
 (defgeneric picture-source-words (buffer source)
   (:documentation "The line a frontend that shows no pictures shows for SOURCE's
@@ -668,9 +670,10 @@ the file PATH, drawn WIDTH by HEIGHT pixels, to be kept under KEY in
   (key nil :documentation "The key INLINE-PICTURE-JOB's picture is kept under in *INLINE-PICTURE-IMAGES*.")
   (width nil :documentation "The width in pixels INLINE-PICTURE-JOB draws its picture.")
   (height nil :documentation "The height in pixels INLINE-PICTURE-JOB draws its picture.")
+  (places '() :documentation "The places INLINE-PICTURE-JOB's picture is wanted at, (WINDOW . START) each.")
   (superseded nil
-              :documentation "True when INLINE-PICTURE-JOB was stopped for the same picture wanted at another
-size."))
+              :documentation "True when INLINE-PICTURE-JOB was stopped, every place its picture was wanted at
+wanting another size."))
 
 (defmethod tuatara.runtime:job-take-in ((job inline-picture-job))
   "Keep the picture drawn, or that none could be, and let go of those shown
@@ -721,43 +724,52 @@ to half of that."
           do (remhash key table)
              (decf total octets))))
 
-(defun inline-picture-image (buffer picture width height)
-  "PICTURE, BUFFER's, drawn WIDTH by HEIGHT pixels, or NIL while it is drawn
-in the background (begun now when it is not yet) or could not be
-\(PICTURE-SOURCE-IMAGE)."
-  (picture-source-image buffer (inline-picture-source picture) width height))
+(defun inline-picture-image (window picture width height)
+  "PICTURE, of WINDOW's buffer, drawn WIDTH by HEIGHT pixels to show in
+WINDOW, or NIL while it is drawn in the background (begun now when it is not
+yet) or could not be (PICTURE-SOURCE-IMAGE)."
+  (picture-source-image (tuatara.display:window-buffer window) (inline-picture-source picture) width height
+                        (cons window (inline-picture-start picture))))
 
-(defun stop-other-picture-sizes (buffer path key)
-  "Stop the drawing of the picture of the file at PATH for BUFFER at sizes
-other than the one KEY is kept by, as when its window is made wider and
-narrower: only the size asked last is drawn."
+(defun want-picture-size (buffer path key place)
+  "Note that PLACE, (WINDOW . START), wants the picture of the file at PATH for
+BUFFER at the size KEY is kept by and at no other: a drawing of it at another
+size that no place wants any more is stopped, as when a window is made wider
+and narrower. One picture shown at several sizes, by several links or in
+several windows, has each of them drawn."
   (dolist (job (tuatara.runtime:jobs-of buffer :running t))
-    (when (and (inline-picture-job-p job) (equal (drawing-job-path job) path)
-               (not (equal (inline-picture-job-key job) key)))
-      (setf (inline-picture-job-superseded job) t)
-      (tuatara.runtime:job-stop job))))
+    (when (and (inline-picture-job-p job) (equal (drawing-job-path job) path))
+      (if (equal (inline-picture-job-key job) key)
+          (pushnew place (inline-picture-job-places job) :test #'equal)
+          (let ((places (remove place (inline-picture-job-places job) :test #'equal)))
+            (setf (inline-picture-job-places job) places)
+            (unless places
+              (setf (inline-picture-job-superseded job) t)
+              (tuatara.runtime:job-stop job)))))))
 
-(defmethod picture-source-image (buffer (path string) width height)
+(defmethod picture-source-image (buffer (path string) width height &optional place)
   "The picture of the file at PATH drawn WIDTH by HEIGHT pixels by the image
 view's program, shut in, in a job of BUFFER's; kept by its file's stamp and
-size in *INLINE-PICTURE-IMAGES*. The same picture being drawn at another
-size for BUFFER is stopped. One whose drawing for BUFFER was stopped is not
-begun again while it stays so (STOPPED-FOR-P)."
+size in *INLINE-PICTURE-IMAGES*. The same picture being drawn for BUFFER at a
+size no PLACE wants any more is stopped (WANT-PICTURE-SIZE). One whose drawing
+for BUFFER was stopped is not begun again while it stays so (STOPPED-FOR-P)."
   (let* (;; the stamp kept with its size: the same object while the file is unchanged
          (key (list path (second (gethash path *inline-picture-sizes*)) width height))
          (entry (gethash key *inline-picture-images*)))
     (cond ((consp entry)
            (setf (cdr entry) (incf *inline-picture-uses*))
            (car entry))
-          ((or entry (stopped-for-p buffer :drawings-stopped key)) nil)
+          ((stopped-for-p buffer :drawings-stopped key) nil)
           (t
-           (setf (gethash key *inline-picture-images*) :pending)
-           (stop-other-picture-sizes buffer path key)
-           (let ((kind (inline-picture-size path buffer)))
-             (start-drawing-job (make-inline-picture-job buffer key path width height)
-                                (lambda (fd cancel)
-                                  (decode-image fd kind width height :enlarge t :cancel cancel))
-                                :name "tuatara inline picture"))
+           (unless entry
+             (setf (gethash key *inline-picture-images*) :pending)
+             (let ((kind (inline-picture-size path buffer)))
+               (start-drawing-job (make-inline-picture-job buffer key path width height)
+                                  (lambda (fd cancel)
+                                    (decode-image fd kind width height :enlarge t :cancel cancel))
+                                  :name "tuatara inline picture")))
+           (unless (integerp entry)
+             (want-picture-size buffer path key place))
            nil))))
 
 (defun inline-pictures-in-rows (window rows)
@@ -773,7 +785,7 @@ shows its start at. Those not drawn yet are begun in the background
     (when (inline-pictures-p buffer)
       (flet ((place (picture row skipped)
                (multiple-value-bind (width height columns tall left) (inline-picture-cells buffer picture window)
-                 (let ((image (and width (inline-picture-image buffer picture width height))))
+                 (let ((image (and width (inline-picture-image window picture width height))))
                    (and image (list (if (inline-picture-float picture)
                                         (list image row left columns (- tall skipped) skipped)
                                         (list image row left columns tall))))))))

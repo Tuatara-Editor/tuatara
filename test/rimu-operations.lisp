@@ -1359,6 +1359,13 @@ installed. Work in the background sees 7-Zip as installed either way."
                               (uiop:subdirectories "/tmp/"))
                "~a" program)))))
 
+(define-test (rimu-operations archive-of-a-long-name)
+  ;; an archive is made under a name as long as a name may be
+  (with-operations-tree (dir)
+    (let ((archive (format nil "~a~a.tar" (tuatara.io:native dir) (make-string 251 :initial-element #\n))))
+      (tuatara.defaults::write-archive (list (namestring (here dir "a.txt"))) archive)
+      (true (search "a.txt" (tuatara.defaults::archive-listing archive))))))
+
 (define-test (rimu-operations archive-of-a-link-in-the-home-directory)
   ;; a link lying directly in the home directory, a place no program shut in is shown, is packed as the link,
   ;; what it leads to not followed nor the home directory shown
@@ -2089,6 +2096,48 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
        (format nil "Listing archive: y.7z~%~%--~%Path = y.7z~%Type = 7z~%~%----------~%Path = docs~%Folder = +~%~
                     Size = 0~%Modified = 2026-11-03 21:33:46.1712538~%Attributes = ~%~%"))))
 
+(define-test (rimu-operations archives-fit-on-a-small-drive)
+  ;; a drive with 100 MB free takes an archive of 60 MB, and what one of 60 MB holds with no reserve kept; one with
+  ;; no room says how much is free, and names the reserve only where one is kept
+  (with-operations-tree (dir)
+    (let* ((drive (namestring (here dir "drive/"))) (zero (namestring (here dir "zero"))) (size (* 60 1000 1000))
+           (room (* 100 1000 1000)) (reserve tuatara.defaults::*archive-free-reserve*))
+      (ensure-directories-exist drive)
+      (with-open-file (out zero :direction :output :element-type '(unsigned-byte 8))
+        (loop with block = (make-array 1000000 :element-type '(unsigned-byte 8) :initial-element 0)
+              repeat 60 do (write-sequence block out)))
+      ;; set, not bound: the thread watching the room sees it too
+      (setf tuatara.defaults::*archive-free-reserve* 0)
+      (flet ((left ()
+               (max 0 (- room (loop for file in (directory (concatenate 'string drive "**/*.*") :resolve-symlinks nil)
+                                    for stamp = (tuatara.io:path-stamp (namestring file) :failure nil)
+                                    sum (if stamp (tuatara.io:stamp-size stamp) 0)))))
+             (unpack (archive)
+               (extract-failure archive (here dir "drive/out/"))))
+        (sb-int:encapsulate 'tuatara.io:free-octets 'small
+                            (lambda (original path) (declare (ignore original path)) (left)))
+        ;; quick enough to end between two looks, however busy the machine is
+        (sb-int:encapsulate 'tuatara.io::drives-full 'at-the-end
+                            (lambda (original drives &rest keys) (and keys (apply original drives keys))))
+        (unwind-protect
+             (let ((archive (concatenate 'string drive "zero.tar")))
+               (tuatara.defaults::write-archive (list zero) archive)
+               (true (<= size (tuatara.io:stamp-size (tuatara.io:path-stamp archive))))
+               (rename-file archive (here dir "zero.tar"))
+               (is equal nil (unpack (here dir "zero.tar")))
+               (is = size (tuatara.io:stamp-size (tuatara.io:path-stamp (concatenate 'string drive "out/zero"))))
+               (delete-file (concatenate 'string drive "out/zero"))
+               (setf room 0)
+               (let ((said (or (unpack (here dir "zero.tar")) "")))
+                 (true (search "too little room, 0 B free" said) "~a" said)
+                 (false (search "*archive-free-reserve*" said) "~a" said))
+               (setf room (* 100 1000 1000) tuatara.defaults::*archive-free-reserve* size)
+               (let ((said (or (unpack (here dir "zero.tar")) "")))
+                 (true (search " MB is kept (*archive-free-reserve*)" said) "~a" said)))
+          (setf tuatara.defaults::*archive-free-reserve* reserve)
+          (sb-int:unencapsulate 'tuatara.io::drives-full 'at-the-end)
+          (sb-int:unencapsulate 'tuatara.io:free-octets 'small))))))
+
 (define-test (rimu-operations archives-bomb-held)
   ;; a zip archive holding far more than it takes up stops before the drive is full, said so
   (with-operations-tree (dir)
@@ -2644,6 +2693,27 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       (declare (ignore f))
       (false (tuatara.defaults::list-table-columns (session-buffer editor))))))
 
+(define-test (rimu-operations list-read-again-meanwhile)
+  ;; a mark given while the list is read again still shows once that is over, and a list filtered by a column keeps
+  ;; the entries the filter leaves when it is read again
+  (with-operations-tree (dir)
+    (flet ((read-again (&optional (then (constantly nil)))
+             (lambda ()
+               (let ((list (tuatara.command:current-buffer)))
+                 (tuatara.defaults::rimu-update list :reread t :wait nil)
+                 (funcall then list))))
+           (mark (list)
+             (tuatara.defaults::rimu-set-mark
+              list (tuatara.buffer:buffer-line-number list (tuatara.buffer:buffer-point list)) #\>)))
+      (let ((editor (nth-value 1 (ops-session dir (list "g f a . t x t RET" (laid-out-again) (read-again #'mark)
+                                                        (laid-out-again) (laid-out-again) (laid-out-again))))))
+        (true (find-if (lambda (l) (and (uiop:string-prefix-p "> " l) (search "a.txt" l))) (rimu-lines editor))))
+      (let ((lines (rimu-lines (nth-value 1 (ops-session dir (list "I" (laid-out-again)
+                                                                   "C-x / f n a m e RET ^ b RET"
+                                                                   (read-again) (laid-out-again) (laid-out-again)))))))
+        (true (find-if (lambda (l) (search "b.txt" l)) lines))
+        (false (find-if (lambda (l) (search "a.txt" l)) lines))))))
+
 (define-test (rimu-operations marks-under-filters)
   ;; marks stay on the entries a filter hides, and the operations take them, their questions
   ;; saying how many the filter hides; a file marked in another directory is not one of them
@@ -2909,6 +2979,225 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       (true (and thread (not (eq thread editor-thread))))
       (true (probe-file (here dir "a3.txt")))
       (rename-file (here dir "a3.txt") (here dir "a.txt")))))
+
+(define-modal-test (rimu-operations names-as-text-stopped)
+  ;; a rename of names edited as text asked to stop as it begins renames nothing and shows the names again; asked in
+  ;; its second step it renames them all, and the list and the buffers follow
+  (flet ((stopped-at (dir count)
+           ;; the session, the job asked to stop at its rename COUNT
+           (let ((rename (fdefinition 'tuatara.io:rename-path)) (calls 0))
+             (sb-int:encapsulate 'tuatara.defaults::rimu-rename-in-two-steps 'stopping
+                                 (lambda (function directory changes)
+                                   (with-functions-replaced
+                                       ((tuatara.io:rename-path
+                                         (lambda (&rest arguments)
+                                           (when (= (incf calls) count)
+                                             (setf (car (tuatara.runtime:current-job-cancel)) t))
+                                           (apply rename arguments))))
+                                     (funcall function directory changes))))
+             (unwind-protect
+                  (ops-session dir
+                               (list "g f a . t x t RET C-x C-q i C-a C-k a 3 . t x t C-g j i C-a C-k b 3 . t x t C-g"
+                                     "C-c C-c"
+                                     (lambda ()
+                                       (tuatara.runtime:wait-until
+                                        (lambda () (notany (lambda (job)
+                                                             (and (tuatara.defaults::rimu-names-job-p job)
+                                                                  (tuatara.runtime:job-running-p job)))
+                                                           tuatara.runtime:*jobs*))
+                                        10))
+                                     :tick)
+                               :width 160)
+               (sb-int:unencapsulate 'tuatara.defaults::rimu-rename-in-two-steps 'stopping)
+               (dolist (buffer (copy-list tuatara.buffer:*buffers*))
+                 (when (uiop:string-prefix-p "*Rename: " (tuatara.buffer:buffer-name buffer))
+                   (tuatara.buffer:kill-buffer buffer)))))))
+    (with-operations-tree (dir)
+      (let ((f (stopped-at dir 1)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Nothing renamed: stopped"))
+        (true (probe-file (here dir "a.txt")))
+        (true (probe-file (here dir "b.txt")))
+        (false (probe-file (here dir "a3.txt")))))
+    (with-operations-tree (dir)
+      (let ((buffer (tuatara.io:visit-file (namestring (here dir "b.txt")))))
+        (unwind-protect
+             (let ((f (stopped-at dir 3)))
+               (true (tuatara.frontend.fake:fake-frame-showing f "Renamed 2"))
+               (true (tuatara.frontend.fake:fake-frame-showing f "b3.txt"))
+               (true (probe-file (here dir "a3.txt")))
+               (true (probe-file (here dir "b3.txt")))
+               (is string= "b3.txt" (tuatara.io:native-file-name (tuatara.buffer:buffer-file buffer))))
+          (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (rimu-operations rename-in-two-steps-says-what-it-leaves)
+  ;; what goes wrong in the second step, memory running out too, ends one file's rename and not the others'; one that
+  ;; cannot be put back either is said with both its names
+  (flet ((renamed (dir condition)
+           (let ((rename (fdefinition 'tuatara.io:rename-path)) (calls 0))
+             (with-functions-replaced ((tuatara.io:rename-path
+                                        (lambda (&rest arguments)
+                                          (when (= 3 (incf calls))
+                                            (put-file (here dir "a.txt") "another's")
+                                            (error condition))
+                                          (apply rename arguments))))
+               (multiple-value-list (handler-case (tuatara.defaults::rimu-rename-in-two-steps
+                                                   (tuatara.io:native dir) '(("a.txt" . "1.txt") ("b.txt" . "2.txt")))
+                                      (storage-condition () :unwound)))))))
+    (dolist (condition '(sb-kernel::heap-exhausted-error program-error))
+      (with-operations-tree (dir)
+        (destructuring-bind (done &optional failed why) (renamed dir condition)
+          (false why)
+          (is equal (list (cons (namestring (here dir "b.txt")) (namestring (here dir "2.txt")))) done)
+          (is = 1 (length failed))
+          (true (search "a.txt is left as .tuatara-rename-" (first failed)) "~s" failed)
+          (is string= "another's" (file-text (here dir "a.txt")))
+          (true (probe-file (here dir "2.txt")))
+          (is = 1 (count-if (lambda (name) (uiop:string-prefix-p ".tuatara-rename-" name))
+                            (tuatara.io:directory-names (tuatara.io:native dir)))))))))
+
+(define-test (rimu-operations rename-in-two-steps-failing-once-done)
+  ;; memory running out once the system has renamed a file is no rename that failed: the file is where it was to be
+  (dolist (at '(1 3))
+    (with-operations-tree (dir)
+      (let ((rename (fdefinition 'tuatara.io:rename-path)) (calls 0))
+        (with-functions-replaced ((tuatara.io:rename-path
+                                   (lambda (&rest arguments)
+                                     (apply rename arguments)
+                                     (when (= at (incf calls)) (error 'sb-kernel::heap-exhausted-error)))))
+          (multiple-value-bind (done failed why)
+              (tuatara.defaults::rimu-rename-in-two-steps (tuatara.io:native dir)
+                                                          '(("a.txt" . "1.txt") ("b.txt" . "2.txt")))
+            (is = 2 (length done))
+            (is equal '() failed)
+            (false why)
+            (true (probe-file (here dir "1.txt")))
+            (true (probe-file (here dir "2.txt")))))))))
+
+(define-test (rimu-operations link-to-a-closed-place-said-as-it-is)
+  ;; a link here leading into a directory closed to you is not said to lead nowhere, in a list of a directory and of
+  ;; files found
+  (with-test-directory (dir)
+    (let ((there (tuatara.io:native dir)))
+      (put-file (ensure-directories-exist (here dir "closed/x")) "x")
+      (sb-posix:symlink "closed/x" (concatenate 'string there "shut"))
+      (sb-posix:symlink "missing" (concatenate 'string there "lost"))
+      (sb-posix:chmod (concatenate 'string there "closed") 0)
+      (unwind-protect
+           (flet ((why (entry) (string-downcase (tuatara.defaults::rimu-unopenable-reason entry))))
+             (let ((entries (tuatara.io:list-directory there)))
+               (flet ((entry (name) (find name entries :key #'tuatara.io:listed-name :test #'string=)))
+                 (is equal "where shut leads could not be examined (permission denied): closed/x" (why (entry "shut")))
+                 (is equal "lost leads nowhere: missing" (why (entry "lost")))))
+             (is equal "where shut leads could not be examined (permission denied)"
+                 (why (tuatara.defaults::rimu-found-entry there "shut")))
+             (true (uiop:string-prefix-p "lost leads nowhere" (why (tuatara.defaults::rimu-found-entry there "lost")))))
+        (sb-posix:chmod (concatenate 'string there "closed") #o700)))))
+
+(defun trash-note (name &key (age 7200))
+  "Write in your trash the .trashinfo of NAME, written AGE seconds ago, with
+no file NAME there. Returns the file's name and the .trashinfo's."
+  (let* ((trash (tuatara.io:home-trash))
+         (info (format nil "~ainfo/~a.trashinfo" trash name)) (path (format nil "~afiles/~a" trash name))
+         (then (- (get-universal-time) tuatara.dates:+unix-epoch+ age)))
+    (ensure-directories-exist info)
+    (put-file info (format nil "[Trash Info]~%Path=/x/~a~%DeletionDate=2026-01-01T00:00:00~%" name))
+    (sb-posix:utimes info then then)
+    (values path info)))
+
+(defun trash-operated (verb pair info)
+  "Do VERB to PAIR, a thing in the trash whose .trashinfo is INFO, and take it
+in. Returns the operation and what was said."
+  (with-messages-said (said)
+    (let ((operation (tuatara.defaults::rimu-start-operation verb (list pair) nil :along (constantly info))))
+      (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p operation))) 20)
+      (tuatara.runtime:job-take-in operation)
+      (values operation (said)))))
+
+(define-test (rimu-operations trash-info-whose-file-is-gone)
+  ;; a thing in the trash whose file is gone has its .trashinfo deleted, and is not said to be deleted itself; put
+  ;; back, it is said to be gone
+  (with-operations-tree (dir)
+    (multiple-value-bind (path info) (trash-note "lost.txt")
+      (ensure-directories-exist path)
+      (let ((restored (trash-operated :restore (cons path (namestring (here dir "lost.txt"))) info)))
+        (true (search "it is no longer in the trash" (first (tuatara.defaults::rimu-operation-failed restored))))
+        (true (probe-file info)))
+      (multiple-value-bind (operation said) (trash-operated :delete (list path) info)
+        (is equal '() (tuatara.defaults::rimu-operation-failed operation))
+        (true (search "Deleted for good 0 files; 1 gone already" said) "~a" said)
+        (false (probe-file info))))))
+
+(define-test (rimu-operations trash-note-dated-later-than-now)
+  ;; a note dated years ahead, written while a clock was wrong, is judged by when it last changed, so it can go
+  (let ((settles tuatara.defaults::*trash-note-settles*))
+    (with-operations-tree (dir)
+      (multiple-value-bind (path info) (trash-note "ahead.txt" :age (- (* 10 365 86400)))
+        (ensure-directories-exist path)
+        (true (search "still be on its way" (nth-value 1 (trash-operated :delete (list path) info))))
+        (true (probe-file info))
+        (unwind-protect
+             (progn (setf tuatara.defaults::*trash-note-settles* 0)
+                    (sleep 1/10)
+                    (true (search "1 gone already" (nth-value 1 (trash-operated :delete (list path) info))))
+                    (false (probe-file info)))
+          (setf tuatara.defaults::*trash-note-settles* settles))))))
+
+(define-test (rimu-operations trash-info-kept-while-its-file-may-be-somewhere)
+  ;; a .trashinfo stays, and nothing is said to be deleted, when its file is only out of reach (files/ a link to a drive
+  ;; not mounted, the mount point there or not), when it was written a moment ago, its file perhaps still on its way,
+  ;; and when the whole trash went with its drive
+  (flet ((kept (path info words)
+           (multiple-value-bind (operation said) (trash-operated :delete (list path) info)
+             (is = 1 (length (tuatara.defaults::rimu-operation-failed operation)))
+             (is equal '() (tuatara.defaults::rimu-operation-done-pairs operation))
+             (true (search words said) "~a" said)
+             (true (search "eleted for good 0 files" said) "~a" said)
+             (false (search "gone already" said)))))
+    (with-operations-tree (dir)
+      (let ((drive (concatenate 'string (tuatara.io:native dir) "drive")))
+        (multiple-value-bind (path info) (trash-note "far.txt")
+          (sb-posix:symlink drive (concatenate 'string (tuatara.io:home-trash) "files"))
+          (kept path info "may be on a drive not mounted")
+          (sb-posix:mkdir drive #o700)
+          (kept path info "may be on a drive not mounted")
+          (true (probe-file info)))))
+    (with-operations-tree (dir)
+      (multiple-value-bind (path info) (trash-note "young.txt" :age 5)
+        (ensure-directories-exist path)
+        (kept path info "still be on its way")
+        (true (probe-file info))))
+    (with-operations-tree (dir)
+      (let ((away (concatenate 'string (tuatara.io:native dir) "pulled-out/")))
+        (kept (concatenate 'string away "files/x") (concatenate 'string away "info/x.trashinfo") "not done")))))
+
+(define-test (rimu-operations trash-left-alone-is-said)
+  ;; emptying the trash when what is shown is in a drive's trash that may not be used says so, not that it is empty,
+  ;; and beside others the question says how many are left
+  (with-messages-said (said)
+    (let ((details '()) (deleted nil)
+          (list (tuatara.buffer:make-buffer "*trash test*"))
+          (sound (tuatara.defaults::make-trashed "/x/" "a" nil "/a" "" nil))
+          (other (tuatara.defaults::make-trashed "/y/" "b" "/y/" "/b" "" nil)))
+      (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-read-at) 1)
+      (unwind-protect
+           (with-functions-replaced ((tuatara.command:current-buffer (lambda (&rest rest) (declare (ignore rest)) list))
+                                     (tuatara.io:drive-trash-sound-p (constantly nil))
+                                     (tuatara.command:yes-or-no-p* (lambda (prompt &key ((:details words))
+                                                                                   &allow-other-keys)
+                                                                     (declare (ignore prompt))
+                                                                     (push words details) t))
+                                     (tuatara.defaults::trash-delete-things (lambda (things list)
+                                                                              (declare (ignore list))
+                                                                              (setf deleted things))))
+             (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-things) (list other))
+             (tuatara.defaults::rimu-trash-empty)
+             (true (search "Not deleted: the trash on that drive has links in it" (said)))
+             (is equal '() deleted)
+             (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-things) (list sound other))
+             (tuatara.defaults::rimu-trash-empty)
+             (is equal (list sound) deleted)
+             (true (search "1 thing left as it is: the trash on that drive" (first (last details)))))
+        (tuatara.buffer:kill-buffer list)))))
 
 (define-test (rimu-operations keywords-taken-off-only-when-confirmed)
   ;; no keywords given for files renamed with other keywords asks before it takes theirs off; no renames none

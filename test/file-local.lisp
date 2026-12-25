@@ -117,6 +117,19 @@ tab width, whether tabs indent, fill column, and what the echo area said."
         (written (format nil "x~%# Local Variables:~%# fill-column: 60~%# End:~%")
                  'tuatara.defaults::org-mode "sentence-end-double-space" t))))
 
+(define-test (file-local last-of-a-repeated-setting-written)
+  ;; of two lines naming a setting the last counts when the file is opened: that one is changed
+  (let ((b (tuatara.buffer:make-buffer
+            "*file-local-twice*"
+            :text (format nil "x~%# Local Variables:~%# fill-column: 60~%# fill-column: 90~%# End:~%"))))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::set-major-mode b (tuatara.defaults::mode-named 'tuatara.defaults::org-mode))
+           (tuatara.defaults::set-file-local-setting b "fill-column" 72)
+           (is string= (format nil "x~%# Local Variables:~%# fill-column: 60~%# fill-column: 72~%# End:~%")
+               (tuatara.buffer:buffer-string b)))
+      (tuatara.buffer:kill-buffer b))))
+
 (define-test (file-local settings-written-into-any-block)
   (flet ((written (text name value &key crlf)
            (let ((b (tuatara.buffer:make-buffer "*file-local-written*" :text text)))

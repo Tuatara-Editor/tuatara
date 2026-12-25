@@ -148,10 +148,23 @@ user's own); each program is still held to *SANDBOX-MEMORY*.
 
 (defun total-memory-for (memory)
   "The memory all the programs of one run may take together
-\(*SANDBOX-TOTAL-MEMORY*) when one of them may take MEMORY: no less than
-MEMORY, so that the one is not held below its own limit; the setting as it
-is when MEMORY is NIL or the setting is."
-  (and *sandbox-total-memory* (max *sandbox-total-memory* (or memory 0))))
+\(*SANDBOX-TOTAL-MEMORY*) when one of them may take MEMORY, as SANDBOX-RUN
+has it: no less than MEMORY, so that the one is not held below its own limit;
+the setting as it is when MEMORY is no number of octets or the setting is NIL."
+  (and *sandbox-total-memory* (max *sandbox-total-memory* (if (integerp memory) memory 0))))
+
+(defparameter *sandbox-least-free* (expt 2 27)
+  "The octets each drive a program shut in writes on must keep free, unless its
+caller says (SANDBOX-RUN's LEAST-FREE), or half of what is free as it starts
+when that is less: it is stopped when there are fewer.")
+
+(defconstant +next-to-no-room+ (expt 2 20)
+  "The octets free on a drive under which a program that wrote there and ended
+well may have had a write fail all the same (DRIVES-FULL).")
+
+(defconstant +least-memory-together+ (expt 2 24)
+  "The fewest octets the programs of a run may be held to together
+\(SANDBOX-RUN's MEMORY): with fewer, not even the sandbox itself starts.")
 
 (defparameter *sandbox-path* "/usr/local/bin:/usr/bin:/bin"
   "Where a program in the sandbox is looked for: the system's own directories
@@ -381,8 +394,8 @@ MAJOR.MINOR or later, as it says it is."
      179 443 298 101 310 311 323
      ;; uselib lookup_dcookie open_by_handle_at name_to_handle_at fanotify_init
      134 212 304 303 300
-     ;; open_tree move_mount fsopen fsconfig fsmount fspick mount_setattr
-     428 429 430 431 432 433 442
+     ;; open_tree move_mount fsopen fsconfig fsmount fspick mount_setattr open_tree_attr
+     428 429 430 431 432 433 442 467
      ;; io_uring_setup io_uring_enter io_uring_register vhangup clock_adjtime clock_settime
      425 426 427 153 305 227
      ;; settimeofday adjtimex iopl ioperm nfsservctl pidfd_getfd
@@ -394,7 +407,7 @@ MAJOR.MINOR or later, as it says it is."
      105 273 106 104 294 142 224 225 116
      60 443 241 117 270 271 282
      18 265 264 262
-     428 429 430 431 432 433 442
+     428 429 430 431 432 433 442 467
      425 426 427 58 266 112
      170 171 42 438
      33))
@@ -854,8 +867,9 @@ the file it is open on (FD-REAL-PATH); NIL when that has no name."
     (if (integerp source) (fd-real-path source) source)))
 
 (defun sandbox-limit-command (program arguments seconds memory file-limit processes descriptors)
-  "The command that runs PROGRAM with ARGUMENTS under the limits SANDBOX-ARGUMENTS describes, each NIL for none:
-SECONDS of processor time, MEMORY octets, FILE-LIMIT octets a file, PROCESSES and DESCRIPTORS."
+  "The command that runs PROGRAM with ARGUMENTS under the limits
+SANDBOX-ARGUMENTS describes, each NIL for none: SECONDS of processor time,
+MEMORY octets, FILE-LIMIT octets a file, PROCESSES and DESCRIPTORS."
   (append (list "/bin/sh" "-c"
                ;; a number past the hard limit, or none, is held to it; any other failure stops the run.
                ;; dash has no -u and names the process limit -p; in bash -p is the pipe size,
@@ -1030,13 +1044,19 @@ leave a process behind."
 (defun forget-sandboxes ()
   "End every sandbox running, as a saved image is made, and forget the mark of
 this run's sandboxes, the owner its scopes are named for and what was found
-of setpriv and systemd-run for programs held by Landlock: each run of the
-image has its own."
+here of the sandbox: whether it works, in a scope too, what bwrap can do, and
+of setpriv and systemd-run for programs held by Landlock. Each run of the
+image finds its own."
   (end-sandboxes)
-  (setf **sandbox-mark** nil
+  (clrhash *bwrap-versions*)
+  (clrhash *bwrap-descriptor-binds*)
+  (setf **sandbox-state** nil
+        **sandbox-scope** nil
+        **sandbox-mark** nil
         **scope-owner** nil
         **landlock** nil
-        **held-scope** :untried))
+        **held-scope** :untried
+        **scope-holds-memory** :untried))
 
 (pushnew 'close-sandboxes sb-ext:*exit-hooks*)
 (pushnew 'forget-sandboxes sb-ext:*save-hooks*)
@@ -1268,18 +1288,19 @@ left open or made, on a processor the filter does not know."
         (when written (remove-shut-in-run written))))))
 
 (defun start-sandbox (bwrap program arguments stdin seconds memory
-                      &rest keys &key files (total *sandbox-total-memory*) (outputs :stream) started guarded held
-                                 (processes *sandbox-process-limit*)
-                                 &allow-other-keys)
-  "Start bwrap at the path BWRAP on PROGRAM with ARGUMENTS, STDIN its input,
-shown FILES as SANDBOX-RUN has them, KEYS the rest of SANDBOX-ARGUMENTS's;
-with GUARDED, STDIN being a copy on the drive, under the seccomp filter that
-also keeps it from being made writable (SECCOMP-PROGRAM); in a scope whose
-memory is held to TOTAL (*SANDBOX-TOTAL-MEMORY* unless given) when
-systemd-run can make one. Returns the process, counted among the sandboxes
-running until it is ended (END-SANDBOX). Its outputs are streams to read, or let go
-when OUTPUTS is NIL. STARTED, when given, is called with the process as soon
-as it is counted, before anything can stop this thread, to keep it where the
+                      &rest keys &key files (total *sandbox-total-memory*) scope drives (outputs :stream) started
+                                 guarded held (processes *sandbox-process-limit*) &allow-other-keys)
+  "Start bwrap at the path BWRAP on PROGRAM with ARGUMENTS, STDIN its input, shown
+FILES as SANDBOX-RUN has them, KEYS the rest of SANDBOX-ARGUMENTS's; with
+GUARDED, STDIN being a copy on the drive, under the seccomp filter that also
+keeps it from being made writable (SECCOMP-PROGRAM); in a scope whose memory is
+held to TOTAL (*SANDBOX-TOTAL-MEMORY* unless given) when systemd-run can make
+one, by the systemd-run at SCOPE when that is given (a path RUN-SCOPE gave),
+whatever is found of it meanwhile. DRIVES, those it writes on, are noted as it
+starts (BEGIN-DRIVES). Returns the process, counted among the sandboxes running
+until it is ended (END-SANDBOX). Its outputs are streams to read, or let go
+when OUTPUTS is NIL. STARTED, when given, is called with the process as soon as
+it is counted, before anything can stop this thread, to keep it where the
 caller ends it.
 With BWRAP NIL, in a process shut in already (MARK-SHUT-IN), or with HELD
 in any other, PROGRAM is started there directly (DIRECT-START-COMMAND), all
@@ -1290,7 +1311,8 @@ with a FILE-SYSTEM-ERROR: the filter guarding it cannot be added."
   (let ((seccomp nil) (data '()) (opened (list nil)) (written nil) (handed nil))
     (unwind-protect
          (multiple-value-bind (command environment directory keep)
-             (let ((keys (alexandria:remove-from-plist keys :files :total :outputs :started :guarded :held)))
+             (let ((keys (alexandria:remove-from-plist keys :files :total :scope :drives :outputs :started
+                                                       :guarded :held)))
                (cond (bwrap
                       (let ((program-octets (and *sandbox-seccomp* (seccomp-program :guarded guarded))))
                         (when program-octets (setf seccomp (memory-file "tuatara-seccomp" program-octets)))
@@ -1314,14 +1336,15 @@ with a FILE-SYSTEM-ERROR: the filter guarding it cannot be added."
                           (direct-start-command program arguments seconds memory files held keys)
                         (setf seccomp filter written run)
                         (values command environment directory (list filter))))))
-           (let* ((env (and held total (sandbox-find-program "env")))
-                  (scope (and total (if bwrap **sandbox-scope** (and env (held-scope)))))
+           (let* ((scope (and total (or scope (run-scope bwrap held))))
+                  (env (and scope held (sandbox-find-program "env")))
                   (unit (and scope (scope-name))))
+             (when drives (begin-drives drives (and held (first written))))
              ;; counted among those running before this thread can be ended
              (sb-sys:without-interrupts
                (let ((process
-                       ;; systemd-run moves itself into the scope and becomes bwrap, or env, which clears what it
-                       ;; was given to reach the service manager: still this one's child
+                       ;; systemd-run moves itself into the scope and becomes bwrap, or env, which clears what
+                       ;; it was given to reach the service manager: still this one's child
                        (start-program (if scope
                                           (append (list scope)
                                                   (scope-arguments total unit :tasks (and held processes))
@@ -1379,6 +1402,108 @@ it cannot."
         (setf **held-scope** (try-scope)))))
   **held-scope**)
 
+(defun run-scope (bwrap held)
+  "systemd-run's path when it puts what is started with BWRAP and HELD, as
+START-SANDBOX has them, in a scope of its own; NIL when it does not, as in a
+process shut in already."
+  (cond (bwrap **sandbox-scope**)
+        (held (and (sandbox-find-program "env") (held-scope)))))
+
+(defun sandbox-run-memory (memory bwrap held)
+  "How the memory of a run given MEMORY, as SANDBOX-RUN has it, is held, BWRAP
+and HELD as START-SANDBOX has them: four values. The first is the octets each
+process may take, or NIL; the second those they may take together, or NIL; the
+third, when they must be held together, the systemd-run that does it; the
+fourth why they cannot be, a sentence, or NIL."
+  (if (or (null memory) (integerp memory))
+      (values memory *sandbox-total-memory* nil nil)
+      (let ((total (cond ((eq memory :together) *sandbox-total-memory*)
+                         ((typep memory '(cons (eql :together) (cons (integer 0) null))) (second memory))
+                         (t (error "~s is no amount of memory: octets, NIL, :TOGETHER or (:TOGETHER OCTETS)" memory))))
+            (scope (run-scope bwrap held)))
+        (values nil total scope
+                (cond ((and total (< total +least-memory-together+))
+                       (format nil "~a is too little memory for its programs together: ~a at least"
+                               (tuatara.text:octets-words total :binary t)
+                               (tuatara.text:octets-words +least-memory-together+ :binary t)))
+                      ((null total) "no limit is set for the memory programs take together (*sandbox-total-memory*)")
+                      ((null scope) "its programs cannot be held together to a limit of memory here (systemd-run)")
+                      ((not (scope-holds-memory-p scope))
+                       "the limit of memory its programs are given is not kept here (systemd's memory control)"))))))
+
+(define-record (drives (:constructor make-drives (places least-free)) (:copier nil))
+  "The drives a program shut in writes on, looked at while it runs (DRIVES-FULL)."
+  (places '()
+          :documentation "The places it writes in, native names; once it is about to start (BEGIN-DRIVES), each
+as (PLACE . LEAST), LEAST the octets its drive must keep free.")
+  (least-free nil :read-only t
+              :documentation "The octets each drive must keep free as the caller gave them, or NIL.")
+  (began 0 :documentation "When the program was about to start, in nanoseconds (NOW-NANOSECONDS).")
+  (next 0 :documentation "When the drives are looked at again, an internal real time."))
+
+(defun begin-drives (drives home)
+  "Note, as a program is about to be started, what each of DRIVES must keep
+free: the figure its caller gave, or the smaller of *SANDBOX-LEAST-FREE* and
+half of what is free now, so that a program still runs on a drive nearly full
+and never fills it. HOME is the home made for it in the cache, or NIL."
+  (setf (drives-places drives)
+        (loop for place in (if home (cons home (drives-places drives)) (drives-places drives))
+              for free = (and (null (drives-least-free drives)) (free-octets-if-said place))
+              collect (cons place (or (drives-least-free drives)
+                                      (if free (min *sandbox-least-free* (floor free 2)) *sandbox-least-free*))))
+        (drives-began drives) (now-nanoseconds)))
+
+(defun free-octets-if-said (place)
+  "The octets free on the drive PLACE is on (FREE-OCTETS); NIL when that cannot be told."
+  (handler-case (free-octets place) (file-system-error () nil)))
+
+(defun written-since-p (place time)
+  "True when anything in the directory PLACE, or below it on its drive, was
+made, written or taken away after TIME (NOW-NANOSECONDS), told by the change
+times there, which no program can set; true too where that cannot be told, as
+on another machine's drive, whose clock is its own. Complexity: O(what PLACE
+holds). A PLACE that is a single file is judged by its own stamp."
+  (let ((own (path-stamp place :failure nil)))
+    (flet ((since-p (stamp) (or (null stamp) (>= (stamp-ctime stamp) time))))
+      (or (not (eq :local (handler-case (directory-class place) (file-system-error () nil))))
+          (since-p own)
+          (when (eq (stamp-kind own) :directory)
+            (walk-directory place
+                            (lambda (directory relative entry)
+                              (declare (ignore directory relative))
+                              (or (null entry) (not (since-p (fifth entry))) (return-from written-since-p t)))
+                            :list (lambda (directory)
+                                    (multiple-value-bind (entries why)
+                                        (directory-entries directory :stamps t :links nil)
+                                      (when why (return-from written-since-p t))
+                                      entries))
+                            :same-device t)
+            nil)))))
+
+(defun drives-full (drives &key ended)
+  "Why a program writing on DRIVES is to be ended, in words, or NIL: one has
+less free than it must keep (BEGIN-DRIVES), and, unless its caller gave the
+figure, the program wrote there itself, so that what others write there ends
+nothing. A drive that does not say how much is free ends nothing. Called at
+least once a second; looks twice a second at most. With ENDED, how a program
+that has ended went, it looks at once; for :DONE, and no figure of the
+caller's, only at whether next to nothing is free (+NEXT-TO-NO-ROOM+): what
+was written with more left is whole."
+  (when (or ended (>= (get-internal-real-time) (drives-next drives)))
+    (let ((start (get-internal-real-time))
+          (most (and (eq ended :done) (null (drives-least-free drives)) +next-to-no-room+)))
+      (prog1 (loop for (place . kept) in (drives-places drives)
+                   for least = (if most (min kept most) kept)
+                   for free = (free-octets-if-said place)
+                   when (and free (< free least)
+                             (or (drives-least-free drives) (written-since-p place (drives-began drives))))
+                     return (format nil "the drive of ~a has ~a free, less than the ~a it is to keep" place
+                                    (tuatara.text:octets-words free) (tuatara.text:octets-words least)))
+        ;; a large place gone through takes half of the time at most
+        (setf (drives-next drives)
+              (let ((end (get-internal-real-time)))
+                (+ end (max (floor internal-time-units-per-second 2) (- end start)))))))))
+
 (defun sandbox-memory-scope-p ()
   "True when what is started shut in is held, with all it starts, to its
 memory in a scope of its own (systemd-run); without one, each process is
@@ -1386,20 +1511,26 @@ held only to its own address space."
   (and (eq :ready (sandbox-status)) **sandbox-scope** t))
 
 (defun %sandbox-run (bwrap program arguments input seconds memory output-limit cancel ended-well kept
-                     &rest keys &key on-output watch &allow-other-keys)
+                     &rest keys &key on-output watch drives &allow-other-keys)
   "Run PROGRAM with ARGUMENTS in the sandbox bwrap at the path BWRAP makes,
 KEYS those of SANDBOX-ARGUMENTS but SECCOMP, FILES as SANDBOX-RUN has them; it
 ends well with an exit code among ENDED-WELL; what it prints is KEPT, or only
-counted, each piece given to ON-OUTPUT as it comes; WATCH may end it. Its
-values are SANDBOX-RUN's."
+counted, each piece given to ON-OUTPUT as it comes; WATCH may end it, and
+DRIVES (MAKE-DRIVES) too little room on one. Its values are SANDBOX-RUN's."
   (let ((keys (alexandria:remove-from-plist keys :on-output :watch))
+        (full nil)
         (stdin (and input (sb-sys:make-fd-stream input :input t :element-type '(unsigned-byte 8)
                                                         :buffering :none :auto-close nil)))
         (process nil) (outcome nil) (output nil) (said nil)
         (deadline (and seconds (tuatara.runtime:deadline-in seconds))))
     (unwind-protect
          (let ((started (apply #'start-sandbox bwrap program arguments stdin seconds memory
-                               :started (lambda (started) (setf process started)) keys)))
+                               :started (lambda (started) (setf process started)) keys))
+               (watch (if drives
+                          (lambda ()
+                            (cond ((setf full (drives-full drives)) :full)
+                                  (watch (funcall watch))))
+                          watch)))
            ;; what it prints, until both its outputs end
            (multiple-value-bind (outputs over late cancelled watched)
                (read-outputs (list (sb-sys:fd-stream-fd (sb-ext:process-output started))
@@ -1426,7 +1557,8 @@ values are SANDBOX-RUN's."
                                     (setf outcome :timeout))
                                    ((and watch (setf outcome (funcall watch))))
                                    (t (let* ((left (and deadline (max 0 (tuatara.runtime:seconds-left deadline))))
-                                             (wait (if (or cancel watch) (min 0.1 (or left 0.1)) left)))
+                                             (longest (cond (cancel 0.1) (watch 1)))
+                                             (wait (if (and left longest) (min left longest) (or left longest))))
                                         (if pidfd
                                             (wait-for-fds (list pidfd) wait)
                                             (sleep (min (or wait 0.1) 0.1)))))))
@@ -1439,10 +1571,13 @@ values are SANDBOX-RUN's."
                                    ((or (and (eq status :signaled) (eql code 25))
                                         (and (eq status :exited) (eql code 153)))
                                     :file-limit)
-                                   (t :failed))))))
+                                   (t :failed))))
+             ;; what it wrote after the last look, before what was made for it is taken away
+             (when (and drives (setf full (drives-full drives :ended outcome)))
+               (setf outcome :full))))
       (when process (end-sandbox process)))
     (values (or output (make-array 0 :element-type '(unsigned-byte 8))) outcome
-            (said-text (or said (make-array 0 :element-type '(unsigned-byte 8))))
+            (or full (said-text (or said (make-array 0 :element-type '(unsigned-byte 8)))))
             (and process (eq :exited (sb-ext:process-status process)) (sb-ext:process-exit-code process)))))
 
 (defun try-sandbox (program)
@@ -1469,7 +1604,8 @@ background (END-SCOPES-LEFT)."
                        (%sandbox-run path "true" '() nil 10 (* 64 1024 1024) 0 nil '(0) t)
                      (error (e) (values nil :failed (princ-to-string e))))
                  (declare (ignore output))
-                 (setf **sandbox-scope** (try-scope))
+                 (setf **sandbox-scope** (try-scope)
+                       **scope-holds-memory** :untried)
                  (when **sandbox-scope**
                    (tuatara.runtime:make-guarded-thread
                     (lambda ()
@@ -1888,12 +2024,45 @@ changes nothing."
       (multiple-value-bind (setpriv why) (landlock-program) (if setpriv (values :ready nil nil) (values nil why)))
       (sandbox-status)))
 
+(defun report-sandbox-run (program arguments outcome seconds octets said secret)
+  "Keep a report for *Debug* of PROGRAM, run shut in with ARGUMENTS: its
+OUTCOME, the SECONDS it took, how many OCTETS it printed and what it SAID.
+When SECRET is true, or a secret is at hand (TUATARA.RUNTIME:*SECRET-AT-HAND*),
+the arguments and what it said, which may repeat what it read, are given by
+their lengths alone."
+  (let ((shown (if (or secret tuatara.runtime:*secret-at-hand*) #'tuatara.runtime:secret-free #'identity)))
+    (tuatara.runtime:debug-report :job "sandbox: ~a ~{~a~^ ~}: ~(~a~) in ~,3f s, ~:d octets~@[: ~a~]"
+                                  program (funcall shown arguments) outcome seconds octets
+                                  (and (plusp (length said)) (funcall shown said)))))
+
+(defun sandbox-run-given (bwrap program arguments input secret seconds memory output-limit cancel ended-well kept
+                          &rest keys)
+  "SANDBOX-RUN's values for PROGRAM run with ARGUMENTS on INPUT or SECRET, as it
+has them, once it is known that it can be: given a sealed copy of the one or a
+pipe holding the other, let go of when it is done, a copy on the drive found
+changed then refused. The rest is as %SANDBOX-RUN has it."
+  (multiple-value-bind (copy second) (cond (secret (secret-pipe secret)) (input (sealed-for-program input)))
+    ;; decided once: the pipe's writing end, or the copy on the drive to check once the program is done
+    (let ((writer (and secret second)) (watched (and (not secret) second)))
+      (unwind-protect
+           (let ((start (get-internal-real-time)))
+             (multiple-value-bind (output outcome said code)
+                 (apply #'%sandbox-run bwrap program arguments copy seconds memory output-limit cancel ended-well kept
+                        :guarded (and watched t) keys)
+               (report-sandbox-run program arguments outcome (tuatara.runtime:seconds-since start)
+                                   (length output) said secret)
+               ;; a copy on the drive the program found a way to write is not trusted, nor what it said
+               (when watched (check-disk-copy watched))
+               (values output outcome said code)))
+        (when copy (close-sealed-copy copy))
+        (when writer (sb-posix:close writer))))))
+
 (defun sandbox-run (program arguments &key input secret (seconds *sandbox-seconds*) (memory *sandbox-memory*)
                                            (output-limit (* 256 1024 1024)) (output-kept t) cancel files
                                            environment directories
                                            writable overlays links (directory "/tmp") (file-limit *sandbox-file-limit*)
                                            (processes *sandbox-process-limit*)
-                                           (ended-well '(0)) on-output watch landlock)
+                                           (ended-well '(0)) on-output watch least-free landlock)
   "Run PROGRAM (a name looked for on the sandbox's PATH, /usr/bin:/bin, or a
 full path to one it is shown) with ARGUMENTS (strings, never through a shell)
 shut in. It sees the system's programs and libraries, read only, and nothing
@@ -1914,10 +2083,19 @@ Waits for it: call it from a thread doing work in the background. It is ended
 after SECONDS (NIL: no limit, by the clock or the processor), when it prints
 more than OUTPUT-LIMIT octets (NIL: what it prints is let go, never kept; with
 OUTPUT-KEPT NIL, counted against it but not kept), or when CANCEL, a cons, has
-a true car. It may take MEMORY octets (NIL: no limit), write files of
-FILE-LIMIT octets at most (NIL: no limit), and have PROCESSES processes and
-threads at once, it and all it starts counted together (64 unless given, NIL:
-no limit): more for a program that starts many, such as a web browser.
+a true car. Each of its processes may take MEMORY octets (NIL: no limit), and
+all together *SANDBOX-TOTAL-MEMORY* where systemd-run can hold them to it. With
+MEMORY :TOGETHER, or (:TOGETHER OCTETS) for a total of its own, no process is
+held alone, and all together are always held: nothing is made or started, and
+it is :UNAVAILABLE, where they cannot be, as in a process shut in already or
+with OCTETS under 16 MB. It may write files of FILE-LIMIT octets at most (NIL:
+no limit), and is ended when a drive it writes on (WRITABLE, OVERLAYS and a
+home in the cache) has fewer than LEAST-FREE octets free (0: never); unless
+given, 128 MB or half of what was free as it started, the smaller, and only
+once it wrote there. The drives are looked at each second and as it ends: one
+that ended well by then needs 1 MB free, LEAST-FREE not given. It may have
+PROCESSES processes and threads at once, it and all it starts counted together
+\(64 unless given, NIL: no limit): more for one starting many, as a browser.
 ON-OUTPUT, when given, is called with each piece of what it prints as it
 prints it: a vector of octets and how many of them are the piece (the vector
 is filled again after the call), for a program telling how far it has got.
@@ -1927,11 +2105,12 @@ that keyword is how it went.
 Returns four values. The first is the octets it printed. The second is how it
 went: :DONE (it ended well, with an exit code among ENDED-WELL, 0 alone unless
 given), :FAILED (it ended with an error, or ran out of memory), :TIMEOUT,
-:TOO-MUCH, :FILE-LIMIT (it was stopped writing a file past FILE-LIMIT),
-:CANCELLED, WATCH's keyword, or :UNAVAILABLE when there is no
-sandbox here \(SANDBOX-STATUS). The third is what it said on its error output,
-or why there is no sandbox. The fourth is its exit code, NIL when it did not
-end by itself.
+:TOO-MUCH, :FILE-LIMIT (it was stopped writing a file past FILE-LIMIT), :FULL
+\(a drive it writes on has too little room left, by what it wrote), :CANCELLED,
+WATCH's keyword, or :UNAVAILABLE when there is no sandbox here (SANDBOX-STATUS)
+or MEMORY cannot be held together. The third is what it said on its error
+output, or why it is unavailable, or which drive has too little room. The
+fourth is its exit code, NIL when it did not end by itself.
 FILES are files it is shown at PATH, read only, each (PATH . TEXT) or
 \(PATH . FD), a ~/ at the start of PATH standing for its home directory: FD
 the descriptor of an open file it is shown a sealed copy of, as of INPUT but
@@ -1969,29 +2148,21 @@ and with no LINKS.
 With LANDLOCK, in a process not shut in, it is held by Landlock in place of
 bwrap, which is less than a sandbox (SANDBOX-RUN-STATUS says to what).
 :UNAVAILABLE, and why, when Landlock cannot hold it here."
-  (multiple-value-bind (status detail bwrap) (sandbox-run-status landlock)
-    (if (eq status :ready)
-        (multiple-value-bind (copy second) (cond (secret (secret-pipe secret)) (input (sealed-for-program input)))
-          ;; decided once: the pipe's writing end, or the copy on the drive to check once the program is done
-          (let ((writer (and secret second)) (watched (and (not secret) second)))
-            (unwind-protect
-                 (let ((start (get-internal-real-time)))
-                   (multiple-value-bind (output outcome said code)
-                       (%sandbox-run bwrap program arguments copy seconds memory output-limit cancel ended-well
-                                     output-kept :files files :environment environment :directories directories
-                                     :writable writable :overlays overlays :links links :directory directory
-                                     :file-limit file-limit :processes processes
-                                     :guarded (and watched t) :on-output on-output
-                                     :watch watch :held (and landlock (not **shut-in**)))
-                     (tuatara.runtime:debug-report :job "sandbox: ~a ~{~a~^ ~}: ~(~a~) in ~,3f s, ~:d octets~@[: ~a~]"
-                                                   program arguments outcome (tuatara.runtime:seconds-since start)
-                                                   (length output) (and (plusp (length said)) said))
-                     ;; a copy on the drive the program found a way to write is not trusted, nor what it said
-                     (when watched (check-disk-copy watched))
-                     (values output outcome said code)))
-              (when copy (close-sealed-copy copy))
-              (when writer (sb-posix:close writer)))))
-        (values (make-array 0 :element-type '(unsigned-byte 8)) :unavailable detail))))
+  (let ((held (and landlock (not **shut-in**))))
+    (multiple-value-bind (status detail bwrap) (sandbox-run-status landlock)
+      (multiple-value-bind (memory total scope refusal)
+          (if (eq status :ready) (sandbox-run-memory memory bwrap held) (values nil nil nil detail))
+        (if (or refusal (not (eq status :ready)))
+            (values (make-array 0 :element-type '(unsigned-byte 8)) :unavailable refusal)
+            (sandbox-run-given
+             bwrap program arguments input secret seconds memory output-limit cancel ended-well output-kept
+             :total total :scope scope :files files :environment environment :directories directories
+             :writable writable :overlays overlays :links links :directory directory
+             :file-limit file-limit :processes processes :on-output on-output :held held
+             :watch watch :drives (and (or writable overlays held) (not (eql least-free 0))
+                                       (make-drives (append (mapcar #'alexandria:ensure-car writable)
+                                                            (mapcar #'second overlays))
+                                                    least-free))))))))
 
 (defun sandbox-run-on-file (path program arguments &rest keys)
   "Run PROGRAM with ARGUMENTS shut in, as SANDBOX-RUN does (KEYS are its own

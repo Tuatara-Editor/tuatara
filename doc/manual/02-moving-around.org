@@ -209,15 +209,17 @@ go to the start and end of the part shown. In the hex view, they go to the first
 and last byte.
 
 These two moves leave the mark behind at the place you left, so that you can go
-back (see below). They do not do it while a selection is showing, nor when
-you give a count.
+back (see below). They do not do it while a selection is showing, nor after
+~C-u~ alone. With a number they stop on the way: ~C-u 3 M-<~ goes to a line
+three tenths of the way through the text, and ~C-u 3 M->~ to one three tenths
+of the way back from its end.
 
 *** Commands
 
 | Modal | Non-modal | Command               | What it does           |
 |-------+-----------+-----------------------+------------------------|
-| ~g g~ | ~M-<~     | =beginning-of-buffer= | Moves to the start of the buffer. |
-| ~g e~ | ~M->~     | =end-of-buffer=       | Moves to the end of the buffer. |
+| ~g g~ | ~M-<~     | =beginning-of-buffer= | Moves to the start of the buffer. A number N moves to a line N tenths of the way through it. |
+| ~g e~ | ~M->~     | =end-of-buffer=       | Moves to the end of the buffer. A number N moves to a line N tenths of the way back from it. |
 
 ** To a line
 
@@ -339,7 +341,7 @@ its name.
 | none  | ~C-SPC~                 | =set-mark-command=        | Sets the mark at the cursor and shows the region. Pressed again at once, it hides the region, and once more shows it. With ~C-u~, goes back to the mark, as =pop-to-mark-command= does. |
 | none  | ~C-u C-SPC~             | =pop-to-mark-command=     | Goes to the mark and takes the mark before it from the ring, so the next press goes further back. |
 | none  | ~C-x C-SPC~             | =pop-global-mark=         | Goes to the newest mark of the global ring, in its buffer, and so back through the buffers where you set marks. |
-| none  | ~C-x C-x~               | =exchange-point-and-mark= | Swaps the cursor and the mark.    |
+| none  | ~C-x C-x~               | =exchange-point-and-mark= | Swaps the cursor and the mark, and shows the region between them. With ~C-u~, does not show it. |
 | none  | ~M-x push-mark-command~ | =push-mark-command=       | Sets the mark and shows the region. When the mark is at the cursor already, only shows the region. |
 | none  | ~C-x r p~               | =register-point=          | Asks for a character and keeps the cursor's place under it. |
 | none  | ~C-x r j~               | =register-jump=           | Asks for a character and goes to the place kept under it. |
@@ -385,8 +387,8 @@ work there too: ~h~, ~j~, ~k~, ~l~, ~w~, ~W~, ~b~, ~B~, ~g g~, ~g e~, ~g h~,
 A list that a command made, such as the list of buffers or of the files in a
 directory, may use some of these letters for its own purposes. In a list ~h~
 folds the heading of a section, goes back to where the list came from when it
-is a step into another view, or does nothing, and ~g~ starts a move, so the list is made again with ~r~.
-The chapter for each list says what its keys do. Wherever ~h~, ~j~, ~k~ or ~l~
-does something of its own (a list, git, rimu, a manual page, a PDF, the
-agenda, the date question), ~C-b~, ~C-n~, ~C-p~ and ~C-f~ do the same, with or
-without modal editing.
+is a step into another view, or does nothing, and ~g~ starts a move, so the list
+is made again with ~r~. The chapter for each list says what its keys do.
+Wherever ~h~, ~j~, ~k~ or ~l~ does something of its own (a list, git, rimu, a
+manual page, a PDF, the agenda, the date question), ~C-b~, ~C-n~, ~C-p~ and
+~C-f~ do the same, with or without modal editing.

@@ -156,9 +156,10 @@ fi
 rm -rf "$work"
 
 . tools/grammar-build.sh
-# the rest of the sources, each grammar exactly at its pinned commit (the
-# patches of syntax/patches/ go with Tuatara's sources, applied as the build
-# does); a grammar a grammar requires lives in its node_modules/
+# the rest of the sources, Ghostty and each grammar exactly at its pinned commit
+# (the patches of lisp/terminal/patches/ and syntax/patches/ go with Tuatara's
+# sources, applied as the build does); a grammar a grammar requires lives in its
+# node_modules/
 git archive --prefix=tuatara-sources/tuatara/ HEAD | tar -x -C "$pack"
 if [ "$(https_git -C build/terminal-sources rev-parse -q --verify HEAD)" != \
      "$(awk -F'\t' '$1 == "commit" { print $2 }' lisp/terminal/library.pin)" ] ||
@@ -188,8 +189,8 @@ Highway, Wuffs and uucode, which it compiles in too, are fetched by its
 build.zig.zon and are not in it, their licences in the release's
 terminal/licenses/), and grammars/, tree-sitter and each grammar at the
 commit tuatara/syntax/grammars.tsv names, under the licence it names there,
-which the build patches as tuatara/syntax/patches/ says. tuatara/HACKING.org
-says how to build it.
+which the build patches as tuatara/syntax/patches/ says. It patches ghostty/ as
+tuatara/lisp/terminal/patches/ says. tuatara/HACKING.org says how to build it.
 EOF
 # the sources are given to others too: nothing in them names this machine. The
 # terminal library and the grammars are archives of the commits they are pinned

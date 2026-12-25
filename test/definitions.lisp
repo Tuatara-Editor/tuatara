@@ -241,7 +241,7 @@ packages its package definition uses or imports from, and every PACKAGE:SYMBOL
 or PACKAGE::SYMBOL in its code; strings and comments are not read."
   (let* ((text (uiop:read-file-string file))
          (code (cl-ppcre:regex-replace-all
-                "(?s)\"(?:[^\"\\\\]|\\\\.)*\"|;[^\\n]*|#\\\\."
+                "(?s)\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"|;[^\\n]*|#\\\\."
                 text
                 (lambda (match &rest rest)
                   (declare (ignore rest))

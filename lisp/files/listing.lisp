@@ -27,20 +27,22 @@ one octet a character when every part is such a string already."
       (apply #'concatenate 'simple-base-string parts)
       (compact-name (apply #'concatenate 'string parts))))
 
-(define-record (index-directory (:constructor make-index-directory (path entries rules passed)) (:copier nil))
+(define-record (index-directory (:constructor make-index-directory (path entries rules passed stamp)) (:copier nil))
   "A directory as an index last listed it: PATH, its native name ending in /;
 ENTRIES, its files and directories in the order listed, each (NAME KIND
 STAMP), KIND :REGULAR or :DIRECTORY, hidden names, backups, symbolic links
 and the other kinds left out; RULES, those of its own .gitignore
 \(GITIGNORE-RULES); PASSED, how many of its entries were left out as hidden,
-as backups and as symbolic links, a list of three counts."
+as backups and as symbolic links, a list of three counts; STAMP, its own as
+its listing began, or NIL when it could not be read."
   (path nil :documentation "The native name of the directory of INDEX-DIRECTORY, ending in /.")
   (entries nil
            :documentation "The files and directories of INDEX-DIRECTORY in the order listed, each (NAME KIND STAMP).")
   (rules nil :documentation "The rules of the .gitignore file of INDEX-DIRECTORY, or NIL.")
   (passed '(0 0 0)
           :documentation "How many entries of INDEX-DIRECTORY were left out as hidden, as backups and as symbolic
-links."))
+links.")
+  (stamp nil :documentation "The stamp INDEX-DIRECTORY's directory had as its listing began, or NIL."))
 
 (defun list-index-directory (path &key (rules t) hidden)
   "The directory PATH (a native name ending in /) listed as an index lists it
@@ -50,7 +52,12 @@ backups, named pipes, sockets and devices, and symbolic links of every kind:
 a link in the directory to a file elsewhere is never read as one of its files.
 How many were left out as hidden, as backups and as links is counted. With
 RULES, those of its .gitignore are read, when that is a file."
-  (let* ((all (ignoring-errors-reported ("listing ~a" path) (tuatara.io:directory-entries path :stamps t)))
+  (let* ((stamp nil)
+         (all (ignoring-errors-reported ("listing ~a" path)
+                (multiple-value-bind (entries reason read-at) (tuatara.io:directory-entries path :stamps t)
+                  (declare (ignore reason))
+                  (setf stamp read-at)
+                  entries)))
          (hiddens 0) (backups 0) (links 0)
          (entries (loop for (name kind nil own stamp) in all
                         if (and (not hidden) (char= (char name 0) #\.)) do (incf hiddens)
@@ -63,7 +70,7 @@ RULES, those of its .gitignore are read, when that is a file."
          (rules (and rules
                      (find-if (lambda (e) (and (string= (first e) ".gitignore") (eq (fourth e) :regular))) all)
                      (gitignore-rules (concatenate 'string path ".gitignore") path))))
-    (make-index-directory (compact-name path) entries rules (list hiddens backups links))))
+    (make-index-directory (compact-name path) entries rules (list hiddens backups links) stamp)))
 
 (defvar *directory-listing-functions* '()
   "Functions of a directory's native name ending in /, each giving that

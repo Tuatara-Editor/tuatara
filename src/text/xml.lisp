@@ -58,6 +58,65 @@ NIL for is left as written."
                              (progn (write-char c out) (incf i))))
                        (progn (write-char c out) (incf i))))))))
 
+;;; What a page of HTML would fetch
+
+(defparameter *html-fetching-pattern*
+  (concatenate 'string
+               "(?i)(?:\\b(?:src|srcset|background|poster|data|ping)\\s*=\\s*"
+               "(?:\"(?!\\s*data:)(?:[^\">]*,)?\\s*|'(?!\\s*data:)(?:[^'>]*,)?\\s*|(?!data:)[^\\s\"'<>=]*,)?"
+               "|url\\(\\s*(?:[\"']\\s*)?|image-set\\(\\s*[\"']\\s*|@import\\s+[\"']\\s*"
+               "|<(?:link|image|use)\\b[^<>]*\\b(?:xlink:)?href\\s*=\\s*(?:[\"']\\s*)?)")
+  "What in HTML comes before the address of a picture, a style or the like
+fetched when the page is shown: src, srcset, background, poster, data or ping
+and its =, url( ), image-set( ), @import, or the href of link, and of image
+and use in SVG. A comma parts the addresses of srcset, but not what a data:
+address holds. Written so that looking through HTML takes time in proportion
+to it: no part of it looks past the quotation mark or the < that ends what it
+is in, or past the space or = that ends a value not quoted.")
+
+(defparameter *html-internet-address*
+  "(?:h[\\t\\n\\r]*t[\\t\\n\\r]*t[\\t\\n\\r]*p[\\t\\n\\r]*(?:s[\\t\\n\\r]*)?:|[/\\\\][\\t\\n\\r]*[/\\\\])"
+  "How an address on the internet begins as browsers read it: http: or https:
+whatever follows, tabs and line breaks in it passed over, or two slashes,
+either of them written as a backslash.")
+
+(defparameter *html-internet-scanner*
+  (cl-ppcre:create-scanner (concatenate 'string *html-fetching-pattern* *html-internet-address*))
+  "Finds what HTML would fetch from the internet (*HTML-FETCHING-PATTERN*).")
+
+(defparameter *html-beside-scanner*
+  (cl-ppcre:create-scanner (concatenate 'string *html-fetching-pattern* "(?!" *html-internet-address*
+                                        "|[a-z][a-z0-9+.-]*:|[#\\s\"'<>),]|\\z)"))
+  "Finds what HTML would fetch from beside it, its address naming neither a
+scheme nor a machine (*HTML-FETCHING-PATTERN*).")
+
+(defparameter *html-base-scanner*
+  (cl-ppcre:create-scanner (concatenate 'string "(?i)<base\\b[^<>]*\\bhref\\s*=\\s*(?:[\"']\\s*)?"
+                                        *html-internet-address*))
+  "Finds a base element that has the addresses naming no machine read as ones
+on the internet.")
+
+(defun html-address-entity (name)
+  "The text the entity NAME stands for in an address: XML-ENTITY's, and HTML's
+own names for a slash, a backslash and a colon."
+  (cond ((string= name "sol") "/") ((string= name "bsol") "\\") ((string= name "colon") ":") (t (xml-entity name))))
+
+(defun html-fetches (html)
+  "How many addresses of pictures, styles and the like that showing the text
+HTML would fetch are found in it, as two values: those on the internet, and
+those of files beside it. They are read as browsers read them: entities as the
+characters they stand for, a number's without its semicolon too, and all of
+them on the internet when a base element says so. Data written in the page
+itself is neither. For telling a person of what was left out, never for
+deciding what is safe: a page can name an address in ways not found here, and
+one in a comment is counted. Complexity: O(n) in HTML."
+  (let ((text (xml-text-value (cl-ppcre:regex-replace-all "(?i)&#(?:x[0-9a-f]{1,8}(?![0-9a-f;])|[0-9]{1,8}(?![0-9;]))"
+                                                          html "\\&;")
+                              #'html-address-entity)))
+    (flet ((found (scanner) (let ((count 0)) (cl-ppcre:do-matches (start end scanner text count) (incf count)))))
+      (let ((internet (found *html-internet-scanner*)) (beside (found *html-beside-scanner*)))
+        (if (cl-ppcre:scan *html-base-scanner* text) (values (+ internet beside) 0) (values internet beside))))))
+
 ;;; Walking a tree of XML, as the editor's XML reader makes it: each element
 ;;; (NAME ATTRIBUTES . CHILDREN), ATTRIBUTES an alist of (NAME . VALUE), its
 ;;; children elements and strings of text.
@@ -261,6 +320,26 @@ inside it are passed over whole, so that a > or ] in them ends nothing."
              (incf j))
     (min j n)))
 
+(defun map-xml-pieces (function text)
+  "Call FUNCTION with the kind, the start and the end of each piece of TEXT, XML
+taken apart as XML-PARSE does, in order and none left out: :COMMENT, :CDATA,
+:INSTRUCTION, :DECLARATION (a document type), :TAG, :END-TAG and :TEXT. One cut
+short goes to the end of TEXT. Complexity: O(TEXT)."
+  (let ((i 0) (n (length text)))
+    (flet ((begins-p (words)
+             (let ((end (+ i (length words)))) (and (<= end n) (string= words text :start2 i :end2 end)))))
+      (loop while (< i n)
+            do (multiple-value-bind (kind end)
+                   (cond ((char/= (char text i) #\<) (values :text (or (position #\< text :start i) n)))
+                         ((begins-p "<!--") (values :comment (xml-section-end text i "<!--" "-->")))
+                         ((begins-p "<![CDATA[") (values :cdata (xml-section-end text i "<![CDATA[" "]]>")))
+                         ((begins-p "<?") (values :instruction (xml-section-end text i "<?" "?>")))
+                         ((begins-p "<!") (values :declaration (min n (1+ (xml-declaration-end text i)))))
+                         (t (values (if (begins-p "</") :end-tag :tag)
+                                    (let ((end (xml-tag-end text i))) (if end (1+ end) n)))))
+                 (funcall function kind i end)
+                 (setf i end))))))
+
 (defun xml-parse (text &key (most *xml-most-elements*))
   "TEXT, an XML document, as a tree: each element (NAME ATTRIBUTES .
 CHILDREN), ATTRIBUTES an alist of (NAME . VALUE), its children elements and
@@ -269,11 +348,15 @@ passed over, a DTD with them: no entity it declares is known, so nothing is
 fetched or expanded. Signals an error for elements nested deeper than
 *XML-DEEPEST*, or more of them than MOST (*XML-MOST-ELEMENTS* unless given);
 a tag cut short at the end is left out. The number of elements read is the
-second value."
-  (let ((root (list "#document" '())) (stack '()) (depth 0) (i 0) (n (length text)) (elements 0)
+second value. The third, NIL for a document that is whole, says in words the
+first thing in it that was wrong and read past: an end tag of another name
+than its element, or of none, a tag or section cut short, an element left
+open."
+  (let ((root (list "#document" '())) (stack '()) (depth 0) (i 0) (n (length text)) (elements 0) (fault nil)
         ;; the few names of elements and attributes, each made once however often it is met
         (names (make-hash-table :test 'equal)))
-    (flet ((add (child) (let ((parent (or (first stack) root))) (setf (cddr parent) (cons child (cddr parent))))))
+    (flet ((add (child) (let ((parent (or (first stack) root))) (setf (cddr parent) (cons child (cddr parent)))))
+           (fault (words at) (unless fault (setf fault (format nil "~a at character ~:d" words at)))))
       (loop while (< i n)
             do (let ((lt (position #\< text :start i)))
                  (when (and stack (> (or lt n) i))
@@ -281,25 +364,34 @@ second value."
                  (unless lt (return))
                  (setf i lt)
                  (cond ((and (< (+ i 3) n) (string= "<!--" text :start2 i :end2 (+ i 4)))
-                        (setf i (xml-section-end text i "<!--" "-->")))
+                        (let ((e (xml-section-end text i "<!--" "-->")))
+                          (when (and (= e n) (not (string= "-->" text :start2 (max 0 (- n 3)))))
+                            (fault "a comment that has no end" i))
+                          (setf i e)))
                        ((and (< (+ i 8) n) (string= "<![CDATA[" text :start2 i :end2 (+ i 9)))
-                        (let ((e (or (search "]]>" text :start2 i) n)))
+                        (let ((e (or (search "]]>" text :start2 i)
+                                     (progn (fault "a CDATA section that has no end" i) n))))
                           (when stack (add (subseq text (+ i 9) e)))
                           (setf i (min n (+ e 3)))))
                        ((and (< (1+ i) n) (char= (char text (1+ i)) #\?))
                         ;; an instruction: passed over to its ?>, whatever is in it
-                        (setf i (let ((e (search "?>" text :start2 (+ i 2)))) (if e (+ e 2) n))))
+                        (setf i (let ((e (search "?>" text :start2 (+ i 2))))
+                                  (if e (+ e 2) (progn (fault "an instruction that has no end" i) n)))))
                        ((and (< (1+ i) n) (char= (char text (1+ i)) #\!))
                         (setf i (1+ (xml-declaration-end text i))))
                        ((and (< (1+ i) n) (char= (char text (1+ i)) #\/))
-                        (let ((e (or (xml-tag-end text i) n)))
+                        (let ((e (or (xml-tag-end text i) (progn (fault "a tag cut short" i) n))))
+                          (unless stack (fault "an end tag with no element" i))
                           (when stack
-                            (let ((element (pop stack)))
+                            (let* ((element (pop stack)) (name (first element)) (name-end (+ i 2 (length name))))
+                              (unless (and (<= name-end e) (string= name text :start2 (+ i 2) :end2 name-end)
+                                           (loop for j from name-end below e always (blank-char-p (char text j))))
+                                (fault (format nil "an end tag of another name than its element, ~a," name) i))
                               (decf depth)
                               (setf (cddr element) (nreverse (cddr element)))))
                           (setf i (1+ e))))
                        (t
-                        (let* ((e (or (xml-tag-end text i) (return)))
+                        (let* ((e (or (xml-tag-end text i) (progn (fault "a tag cut short" i) (return))))
                                (self (and (> e (1+ i)) (char= (char text (1- e)) #\/)))
                                (inside (subseq text (1+ i) (if self (1- e) e)))
                                (space (position-if #'blank-char-p inside))
@@ -322,10 +414,11 @@ second value."
                               (push element stack)
                               (incf depth)))
                           (setf i (1+ e))))))))
+    (when (and stack (null fault)) (setf fault (format nil "the element ~a left open" (first (first stack)))))
     ;; what was left open, closed
     (dolist (element stack) (setf (cddr element) (nreverse (cddr element))))
     (setf (cddr root) (nreverse (cddr root)))
-    (values root elements)))
+    (values root elements fault)))
 
 ;;; XML written
 

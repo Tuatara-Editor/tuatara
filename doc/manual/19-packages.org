@@ -135,13 +135,16 @@ Compile and load the package themes? (y, n or v)
 #+end_example
 
 Below the question it shows where the package comes from, who signed it and
-with which key, when it is signed, and what each answer does. You answer with one key, with no =RET=. ~y~ goes on. ~n~ leaves the package
-unloaded, and Tuatara asks again at the next start. ~v~ lists the package's
-directory so that you can read its source first, opened safely so that nothing
-in it runs. ~C-g~ means "not now" and also asks again next time. Any other key
-puts =Answer y, n or v.= before the question and asks again. Keys you typed
-before the question appeared are thrown away, so a key meant for your text can
-never answer it.
+with which key, when it is signed, and what each answer does. You answer with
+one key, with no =RET=. ~y~ goes on. ~n~ leaves the package unloaded, and
+Tuatara asks again at the next start. When it is an update of a package you let
+load before, ~n~ keeps the version you have, which goes on loading at each
+start, and ~M-x package-update~ offers the new one again. ~v~ lists the
+package's directory so that you can read its source first, opened safely so that
+nothing in it runs. ~C-g~ means "not now" and also asks again next time. Any
+other key puts =Answer y, n or v.= before the question and asks again. Keys you
+typed before the question appeared are thrown away, so a key meant for your text
+can never answer it.
 
 After ~y~ the compiling happens in a second copy of Tuatara that has no window
 and runs apart from your editor. You can keep working. ~C-x j~ lists the job
@@ -163,29 +166,31 @@ ones.
 #+begin_example
  M Name        Version  Commit   State     Signed by      Source
  - ----        -------  ------   -----     ---------      ------
-   themes      v0.3     4c1e9a0  loaded    Aroha Ngata    https://github.com/T…
- > kitty       v0.2     b07d332  loaded    Aroha Ngata    https://github.com/T…
+   themes      v0.3     4c1e9a0  loaded    A1C03F72D95E…  https://github.com/T…
+ > kitty       v0.2     b07d332  loaded    A1C03F72D95E…  https://github.com/T…
    hello       directory            loaded    unsigned       ~/Projects/my-pack…
-   outlook     v1.1     91ac7e5  unloaded  Aroha Ngata    https://github.com/T…
+   outlook     v1.1     91ac7e5  unloaded  A1C03F72D95E…  https://github.com/T…
 
    4 packages, 3 loaded
 #+end_example
 
 The columns are the mark, the name, the version (=directory= for a directory of
 your disk), the first letters of the commit, what became of the package this
-session, who signs its source's versions, and the source. The state is one of
-=loaded=, =restart=, =fetching=, =failed=, =refused=, =declined=, =kept=,
-=unloaded=, =removed= and =not fetched=. A package that is not loaded is drawn
-in the faint colour, as in the figure. =restart= means the package runs, and a
-newer version is fetched that loads when you next start Tuatara (see
-Updating). =declined= means you said no at the question.
-=refused= means its code uses a name this Tuatara does not have, because the
-package is newer than your Tuatara or a newer Tuatara renamed something, or
-that it defines a function, macro or variable of Tuatara's own, which would
-replace Tuatara's. A refused package is never run, and the reason shows beside
-the list where the README would be, naming the names and the file. The echo
-area says it as the package loads, and =M-x self-check= lists it under
-=Refused=:
+session, the key that signs its source's versions, and the source. The column
+shows the key and not a name, as the owner of a key gives it any name. The
+state is one of =loaded=, =restart=, =fetching=, =failed=, =refused=,
+=declined=, =kept=, =unloaded=, =removed= and =not fetched=. A package that is
+not loaded is drawn in the faint colour, as in the figure. =restart= means the
+package runs, and a newer version is fetched that loads when you next start
+Tuatara (see Updating). =declined= means you said no at the question. =refused=
+means its code uses a name this Tuatara does not have, because the package is
+newer than your Tuatara or a newer Tuatara renamed something, or that it
+defines a function, macro, variable, class or type of Tuatara's own, which
+would replace Tuatara's. That check is against accidents. A package that loads
+runs with all the rights Tuatara has, so take only those whose signer you
+trust. A refused package is never run, and the reason shows beside the list
+where the README would be, naming the names and the file. The echo area says it
+as the package loads, and =M-x self-check= lists it under =Refused=:
 
 #+begin_example
 The package themes is refused: ~/.local/share/tuatara/packages/.../colours.lisp
@@ -271,14 +276,15 @@ follows. As it may come while you are typing, it is answered by ~y~ and then
 A program may be released before its package names it. When the package says
 where its program is released from, as csvdt and facematch do,
 ~M-x package-update~ also looks there for a newer version, whether Tuatara
-fetched yours or you installed it, and says for instance that =csvdt 1.4.4 is out=
-and which one you have. This only tells you. Tuatara fetches a version once the
-package names it, as the sum it is checked against comes from the package. Until
-then you can install the new one yourself. A program too old for the package is refused, in the same words, by the
-command that needs it. To know its version Tuatara runs it with =--version=
-in the sandbox, in the background, once for each file it finds; an AppImage is
-first unpacked into the cache, as it is before it is used. For a package that
-loads its new version at the next start, look in ~M-x self-check~ after it.
+fetched yours or you installed it, and says for instance that
+=csvdt 1.4.4 is out= and which one you have. This only tells you. Tuatara
+fetches a version once the package names it, as the sum it is checked against
+comes from the package. Until then you can install the new one yourself. A
+program too old for the package is refused, in the same words, by the command
+that needs it. To know its version Tuatara runs it with =--version= in the
+sandbox, in the background, once for each file it finds; an AppImage is first
+unpacked into the cache, as it is before it is used. For a package that loads
+its new version at the next start, look in ~M-x self-check~ after it.
 
 ~M-x package-update-marked~, or ~f~ in the package manager, does the same for
 only the packages you marked, or for the one on the line.
@@ -344,7 +350,9 @@ The author signs a tag or a commit with a key, using GPG or SSH. Tuatara asks
 git who signed the one it fetched. Git does the checking, with =gpg= and your
 keyring for a GPG signature and with =ssh-keygen= for an SSH one, and nothing
 in the repository is run to do it. The question at the first load says who
-signed the version, and your ~y~ makes that signer the one Tuatara remembers
+signed the version. A GPG key's name is told as the signer's only when gpg holds
+that name valid; else the question says what the key calls itself, which anyone
+can choose. Your ~y~ makes that signer the one Tuatara remembers
 for the source. The memory is kept in a file called =package-trust= beside the
 packages, which you can read. This is called trust on first use: you decide
 once, and Tuatara holds the source to that decision.
@@ -527,8 +535,9 @@ Answer ~n~ and nothing is touched. Answer ~y~ and the directories are deleted in
 the background. Each is looked at again just before it goes, so a source you
 name in the meantime stays. Only Tuatara's own packages directory is searched. A
 directory of your own disk named as a source is never touched. If your init file
-stopped at an error when Tuatara started, the command does nothing until the
-file reads through, since everything after the error would look unused.
+was not read when Tuatara started, or not to its end, or a line of it failed,
+the command does nothing until that is mended and Tuatara started again, since
+a package named there would look unused.
 
 #+table: commands package-remove-unused
 
@@ -817,6 +826,17 @@ desktop's keyring. In Org files and the agenda its commands are under
 Its manual is at
 [[https://tuatara-editor.github.io/tuatara-caldav/][tuatara-editor.github.io/tuatara-caldav]].
 
+*** rowpaint
+
+rowpaint paints the lines of any file, or words in them, with a text colour and
+a ground of your own, as a reader marks a page. In any buffer of a file,
+~C-c P p~ paints the selection or the line, ~C-c P c~ clears it and ~C-c P l~
+lists what is painted. The colours are kept for you alone in Tuatara's state
+directory, by the file's contents, so the file is never written to and a copy
+of it shows the same colours. It needs nothing installed.
+Its manual is at
+[[https://tuatara-editor.github.io/tuatara-rowpaint/][tuatara-editor.github.io/tuatara-rowpaint]].
+
 *** themes
 
 themes adds fifteen colour themes, each a dark or light version of a palette
@@ -857,7 +877,9 @@ Its manual is at
 
 A package is a directory of Lisp files and can be small: one command in one file
 is enough. How to write one, which parts of Tuatara it may use, and how to
-publish it, is the subject of the developer handbook. To try a directory of your
+publish it, is in
+[[https://github.com/Tuatara-Editor/tuatara/blob/main/HACKING.org][HACKING.org]],
+"Writing a package", with Tuatara's source. To try a directory of your
 own on your disk, name it with =package-source= and load it as the lines near
 the start of this chapter show. Tuatara compiles it and asks about it like any
 other.
@@ -911,12 +933,12 @@ choose between. A job's work looks at =current-job-cancel= or calls
 =job-check-stop= between its pieces; so does a function of
 =*preview-text-functions*=, which the preview stops when the cursor moves on,
 and =read-fd-octets= given =:cancel= stops a long read there; given =:offset= it
-reads from that octet, not from where the descriptor happens to be. Files read with
-=local-copies-later= stay held while the job its function returns reads them;
-given a list of names, files here or on other machines, it gives their names
-here in step with it. A program run on those copies with =run-on-copies= is given
-each as (copy . name), and what it says then names the file where it is.
-=rimu-show-paths= lists such files by their own names. A column of its own
+reads from that octet, not from where the descriptor happens to be. Files read
+with =local-copies-later= stay held while the job its function returns reads
+them; given a list of names, files here or on other machines, it gives their
+names here in step with it. A program run on those copies with =run-on-copies=
+is given each as (copy . name), and what it says then names the file where it
+is. =rimu-show-paths= lists such files by their own names. A column of its own
 beside rimu's names is made with =rimu-set-column=, whose function takes three
 arguments, the directory, its entries and the list's buffer; one that cannot
 take three is refused when the column is set.
@@ -926,7 +948,7 @@ A sum over several parts of a file, as a PDF's signature covers two, is
 that the parts need not be joined first. =*pdf-string-limit*= is the most of a
 PDF string the reader keeps. A file written in pieces takes back what it wrote
 past a point with =truncate-fd=, and the next piece goes on from there. Words
-are filled into lines with =fill-words=, which changes nothing in them (with =:keep-spaces=, a text
-split at single spaces keeps its runs of spaces), and
+are filled into lines with =fill-words=, which changes nothing in them (with
+=:keep-spaces=, a text split at single spaces keeps its runs of spaces), and
 =abbreviation-ending-p= says whether a text, up to a place in it, ends in an
 abbreviation whose full stop ends no sentence.

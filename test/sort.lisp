@@ -84,6 +84,9 @@ are rewritten at once."
       ;; with C-u the last
       (is string= (lines-text "c" "b" "" "a")
           (sorted-text "C-u M-x d e l e t e - d u p l i c a t e - l i n e s RET" text :on-disk on-disk))
+      ;; a number typed is no C-u
+      (is string= (lines-text "a" "b" "" "c")
+          (sorted-text "C-u 4 M-x d e l e t e - d u p l i c a t e - l i n e s RET" text :on-disk on-disk))
       ;; with C-u C-u C-u blank lines are all kept
       (is string= (lines-text "a" "b" "" "c" "")
           (sorted-text "C-u C-u C-u M-x d e l e t e - d u p l i c a t e - l i n e s RET" text :on-disk on-disk)))
@@ -683,3 +686,8 @@ are rewritten at once."
                          "C-u C-u M-x d e l e t e - d u p l i c a t e - l i n e s RET"))
            (is string= text (sorted-text keys text :on-disk t) "~a" keys))
       (sb-int:unencapsulate 'tuatara.defaults::heap-budget 'small))))
+
+(define-test (sorting regexp-fields-fold-ascii-alone)
+  ;; as sorting lines ignores case, the case of ASCII letters alone, the others by their codes
+  (is string= "a B É é" (tuatara.defaults::sort-regexp-text "é É B a" "\\S+" "\\&" nil t))
+  (is string= "É é" (tuatara.defaults::sort-regexp-text "é É" "\\S+" "\\&" nil t)))

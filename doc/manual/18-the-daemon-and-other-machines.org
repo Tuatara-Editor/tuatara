@@ -39,6 +39,8 @@ reads what you type in a terminal.
 - =tuatara --daemon= starts the editor in the background and gives you your
   prompt back once it is ready. It reads your init file and loads your
   packages first, which can take a moment, and then says that the daemon runs.
+  If something went wrong with the init file, that is written in the terminal,
+  and the first client shows it in the buffer =*Init file*= (chapter 20).
 - =tuatara --client= shows the daemon in this terminal. With file names after
   it, those files are opened in the daemon. A client reads no init file of its
   own, because the daemon has already read yours.
@@ -126,9 +128,10 @@ killing it does.
 *** More than one window of a client
 
 ~C-x 5 2~ opens another frame of the same client, with the same buffers. In a
-terminal it takes turns with the first in that terminal. In a window of the
-desktop it is a second window. ~C-x 5 0~ closes the frame you are in. The
-client ends when its last frame closes.
+terminal it takes turns with the first in that terminal: going to a frame
+shows it on the terminal it is in, whichever terminal you type in. In a window
+of the desktop it is a second window. ~C-x 5 0~ closes the frame you are in.
+The client ends when its last frame closes.
 
 *** The D in the mode line
 
@@ -229,9 +232,10 @@ choose another, put the cursor in that client's section of the buffer list and
 press ~C-c K~. That client stays until it ends. With =:all= there is nothing to
 choose.
 
-The buffers of encrypted files are an exception. They close with their client,
-and what was copied from them goes too, so that their text does not outlive
-the person who opened them. One with changes not saved is asked about first:
+Buffers that hold decrypted text are an exception: those of encrypted files, and
+those with a block decrypted in place. They close with their client, and what
+was copied from them goes too, so that their text does not outlive the person
+who opened them. One with changes not saved is asked about first:
 ~s~ saves it, ~l~ closes it without saving, ~C-g~ keeps the client. When the
 save is refused, the client stays; when it goes on in the background, the
 client closes once it is done.
@@ -264,12 +268,14 @@ saved, in every client, those of ended clients included. The names of the
 buffers stand beside the question, as with ~C-x C-c~ in chapter 7:
 
 - ~y~ then ~RET~ saves them all, waits for the saves, then stops the daemon.
-  When a save is refused or fails, the daemon keeps running and says which
-  buffers are not saved.
-- ~n~ then ~RET~ stops the daemon without saving. Each change is first
-  written to its auto-saved copy, so ~M-x recover-file~ can take it back. A
-  buffer no copy keeps, such as a new buffer with no file, is named beside the
-  question as lost.
+  When a save is refused or fails, or a buffer is a file opened safely, which
+  is never saved, the daemon keeps running and says which buffers are not
+  saved.
+- ~n~ then ~RET~ stops the daemon without saving. Each change a copy may keep
+  is first written to its auto-saved copy, so ~M-x recover-file~ can take it
+  back. The changes no copy keeps, such as those of a new buffer with no file
+  or of a file opened safely, are lost; the buffers are named beside the
+  question.
 - ~C-g~ stops the question and keeps the daemon running.
 
 Every other client is told that the daemon ends, gives its terminal back and
@@ -277,19 +283,26 @@ exits with code 1. ~C-x C-c~ in a client still closes that client alone.
 
 =tuatara --stop=, typed in a terminal or not, asks nothing. It writes the
 changes not saved as auto-saved copies, as the auto-save setting of chapter 7
-allows, and then stops the daemon. When some change has no copy, such as a
-new buffer or an encrypted file, the daemon goes on. The terminal says which
-buffers hold such changes. Stop the daemon from a client with ~C-x C-d~ then.
+allows, and then stops the daemon. When some change has no copy, as in a new
+buffer, an encrypted file or a file opened safely, or because a copy could not
+be written, the daemon goes on. The terminal says which buffers hold such
+changes. Stop the daemon from a client with ~C-x C-d~ then.
 When the system itself asks the daemon to end, as at logout, there is also no
-one to ask. It writes its auto-saved copies first and waits up to thirty
-seconds for saves already begun.
+one to ask. It writes its auto-saved copies first, then waits for saves already
+begun, up to thirty seconds for both, or a little longer when the copies are
+slow to write.
 
-A daemon told to stop always ends. If it has not ended in 60 seconds, the
-daemon is ended all the same, so that a
-new daemon of that name can start. Before it goes, it writes in its log
+A command still waiting for something, such as a look for evidence (chapter 12),
+is given up in both cases: what it was to write is not written.
+
+A daemon told to stop always ends. If the system asked it and it is too busy to
+hear that, the auto-saved copies are written without waiting for it, as chapter
+7 tells. If it has not ended in 60 seconds, the daemon is ended all the same, so
+that a new daemon of that name can start. Before it goes, it writes in its log
 (=~/.cache/tuatara/daemon-NAME.log=) which threads were running and the calls
 its editor was waiting in. The log names functions only, never what they were
-given. Read it when a daemon seems to have stopped late.
+given. Read it when a daemon seems to have stopped late. What Tuatara writes
+there begins with the time, as in =*Messages*=.
 
 ** Sessions for each client
 

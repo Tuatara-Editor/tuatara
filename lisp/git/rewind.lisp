@@ -29,19 +29,21 @@ or HEAD; one that deleted it left out."
                                                     (and at (list "--end-of-options" at))
                                                     (list "--" path)))))
 
-(defun git-directory-history-page (job top path skip count)
+(defun git-directory-history-page (job top path skip count &optional (from (git-head-hash job top)))
   "On JOB's thread: the commits of PATH, a directory (from TOP, . for TOP
 itself), in the repository at TOP, the latest first, after the SKIP latest.
-COUNT of them at most are given, as a vector of GIT-COMMITs, and true as a
-second value when there are more."
+COUNT of them at most are given, as a vector of GIT-COMMITs, and, when there
+are more, FROM, the hash they are counted from, as a second value. The next
+page is to be read from that one, as a commit made meanwhile would shift them."
   (let ((revisions (coerce (parse-git-commits (git-job-output job top (list "log" "--date=short" *git-commit-format*
                                                                             (format nil "--skip=~d" skip)
                                                                             (format nil "-n~d" (1+ count))
+                                                                            "--end-of-options" (or from "HEAD")
                                                                             "--" path))
                                               :path path)
                            'simple-vector)))
     (if (> (length revisions) count)
-        (values (subseq revisions 0 count) t)
+        (values (subseq revisions 0 count) from)
         (values revisions nil))))
 
 (defun git-rewind-revision-octets (job top revision)
@@ -80,27 +82,35 @@ hash, date, author and subject."
               (git-commit-date revision)
               (escape-controls (git-commit-author revision)) (escape-controls (git-commit-subject revision))))))
 
-(defun git-rewind-buffer (top name mode)
-  "Show at once, in the current window, a new buffer NAME (one by that name
-before is killed) in MODE for a history in the repository at TOP, saying it
-is being read, read only, its keys *GIT-REWIND-KEYMAP*'s. Returns it."
+(defun git-rewind-buffer (top name mode &key safe (show #'show-buffer))
+  "Show at once with SHOW, a function of the buffer (in the current window by
+default), a new buffer NAME (one by that name before is killed) in MODE for a
+history in the repository at TOP, saying it is being read, read only, its keys
+*GIT-REWIND-KEYMAP*'s; one opened safely with SAFE. Returns it."
   (let ((buffer (fresh-made-buffer name mode (format nil "Reading the history...~%"))))
     (git-set-top buffer top)
     (setf (buffer-owned-keymap buffer 'git-rewind) *git-rewind-keymap*)
-    (show-buffer buffer)
+    (when safe (setf (tuatara.io:safe-visit-p buffer) t))
+    (funcall show buffer)
     buffer))
 
 ;;; A file
 
-(defun git-rewind-file (top path &key (line 0) at list)
+(defun git-rewind-file (top path &key (line 0) at list safe (show #'show-buffer))
   "Go through the history of PATH (from TOP) in the repository at TOP, in a
 buffer of its own shown at once, in the mode of the file (plain text for a
 file that opens safely, MODE-FOR-SHOWN-TEXT): the file as its latest commit
 left it, or with AT, a commit, as it was then; point at the start of LINE (0
-the first). LIST is the directory's history it was opened from, if any."
+the first). LIST is the directory's history it was opened from, if any. With
+SAFE it is opened safely, as plain text; SHOW, a function of the buffer, shows
+it, in the current window by default."
   (let ((buffer (git-rewind-buffer top (format nil "*git rewind: ~a*" (tuatara.io:native-file-name path))
-                                   (mode-for-shown-text (sb-ext:parse-native-namestring (concatenate 'string top path))
-                                                        (tuatara.text:string-octets "")))))
+                                   (if safe
+                                       'fundamental-mode
+                                       (mode-for-shown-text
+                                        (sb-ext:parse-native-namestring (concatenate 'string top path))
+                                        (tuatara.text:string-octets "")))
+                                   :safe safe :show show)))
     (setf (tuatara.buffer:buffer-local buffer 'git-rewind-path) path
           (tuatara.buffer:buffer-local buffer 'git-rewind-list) list)
     (start-git-job "Reading the file's history"
@@ -166,11 +176,11 @@ repository at TOP when it is renamed in what is staged; NIL when it is not."
 INDEX of REVISIONS (GIT-REWIND-FILE-LOG) left it, OCTETS, point at the start
 of LINE (0 the first, the last there is when it has fewer); a file whose name
 gives no mode takes the one its first line gives (#!/bin/sh), unless it opens
-safely (MODE-FOR-SHOWN-TEXT)."
+safely (MODE-FOR-SHOWN-TEXT) or BUFFER was asked for so."
   (setf (tuatara.buffer:buffer-local buffer 'git-rewind-revisions) revisions
         (tuatara.buffer:buffer-local buffer 'git-rewind-at) index
         (tuatara.buffer:buffer-local buffer 'git-rewind-wanted) index)
-  (when (eq (type-of (buffer-major-mode buffer)) 'fundamental-mode)
+  (when (and (eq (type-of (buffer-major-mode buffer)) 'fundamental-mode) (not (tuatara.io:safe-visit-p buffer)))
     (let ((mode (mode-for-shown-text (sb-ext:parse-native-namestring path) octets)))
       (unless (eq mode 'fundamental-mode)
         (set-major-mode buffer mode))))
@@ -227,22 +237,24 @@ latest) once they are read, or say the first is shown when there is none
 so old. Asked again while they are read, nothing more is done."
   (unless (tuatara.buffer:buffer-local buffer 'git-rewind-reading-more)
     (let ((top (git-here buffer))
-          (path (tuatara.buffer:buffer-local buffer 'git-rewind-more))
+          (more (tuatara.buffer:buffer-local buffer 'git-rewind-more))
           (skip (length (tuatara.buffer:buffer-local buffer 'git-rewind-revisions)))
           (count *git-log-length*))
       (setf (tuatara.buffer:buffer-local buffer 'git-rewind-reading-more) t)
       (message "Reading older commits...")
       (start-git-job "Reading older commits"
                      (lambda (job)
-                       (multiple-value-bind (revisions more) (git-directory-history-page job top path skip count)
-                         (values revisions more (git-rewind-candidates revisions skip))))
-                     (lambda (revisions more candidates)
+                       (destructuring-bind (path . from) more
+                         (multiple-value-bind (revisions older-p)
+                             (git-directory-history-page job top path skip count from)
+                           (values revisions older-p (git-rewind-candidates revisions skip)))))
+                     (lambda (revisions older-p candidates)
                        (let ((all (concatenate 'simple-vector
                                                (tuatara.buffer:buffer-local buffer 'git-rewind-revisions) revisions)))
                          (setf (tuatara.buffer:buffer-local buffer 'git-rewind-revisions) all
                                (tuatara.buffer:buffer-local buffer 'git-rewind-candidates)
                                (append (tuatara.buffer:buffer-local buffer 'git-rewind-candidates) candidates)
-                               (tuatara.buffer:buffer-local buffer 'git-rewind-more) (and more path))
+                               (tuatara.buffer:buffer-local buffer 'git-rewind-more) (and older-p more))
                          (if (< index (length all))
                              (git-rewind-show buffer index)
                              (message "This is the first commit of the directory"))))
@@ -304,21 +316,22 @@ history as it is shown."
 
 (defun git-rewind-leave (buffer)
   "End the history BUFFER shows, and a directory's it was opened from: show the
-file as it is now on the same line, or the directory now in rimu
-\(RIMU-REWIND-LEAVE); a file gone now, the nearest directory above it that is
-there, said so."
+file as it is now on the same line, safely when the history was opened so, or
+the directory now in rimu (RIMU-REWIND-LEAVE); a file gone now, the nearest
+directory above it that is there, said so."
   (if (rimu-source buffer)
       (rimu-rewind-leave buffer)
       (let* ((top (git-here buffer))
              (path (concatenate 'string top (tuatara.buffer:buffer-local buffer 'git-rewind-path)))
              (line (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)))
-             (list (tuatara.buffer:buffer-local buffer 'git-rewind-list)))
+             (list (tuatara.buffer:buffer-local buffer 'git-rewind-list))
+             (safe (tuatara.io:safe-visit-p buffer)))
         (tuatara.buffer:kill-buffer buffer)
         (if (eq :regular (tuatara.io:path-kind path))
             (progn
               (when (and list (live-buffer-p list))
                 (tuatara.buffer:kill-buffer list))
-              (let ((file (visit-path path)))
+              (let ((file (visit-path path :safe safe)))
                 (when file
                   (goto-shown file (tuatara.buffer:buffer-goto-line
                                     file (min line (max 0 (1- (tuatara.buffer:buffer-line-count file)))))))))
@@ -346,7 +359,8 @@ changes files or reads them as they are now is refused there. In either,
 its hash, and the mode line says which it is, Rewind and its hash lit up. Run
 again there, it goes back to the file or directory as it is now, on the same line
 or entry. A file is followed back across renames; changes not committed are not
-in it, nor is a file that is not text shown."
+in it, nor is a file that is not text shown. From a file opened safely, both
+ways open safely."
   (let ((buffer (current-buffer)))
     (cond ((or (rimu-source buffer) (tuatara.buffer:buffer-local buffer 'git-rewind-path))
            (git-rewind-leave buffer))
@@ -362,7 +376,7 @@ in it, nor is a file that is not text shown."
                      (eq :directory (tuatara.io:path-kind (concatenate 'string top path))))
                  (message "~a is a directory: rewind a file in it, or the directory from its list (\\[rimu])"
                           path)
-                 (git-rewind-file top path
+                 (git-rewind-file top path :safe (tuatara.io:safe-visit-p buffer)
                                   :line (if (tuatara.buffer:buffer-file buffer)
                                             (tuatara.buffer:buffer-line-number buffer
                                                                                (tuatara.buffer:buffer-point buffer))

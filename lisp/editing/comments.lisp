@@ -215,7 +215,8 @@ when the language has no comments (COMMENT-LINES-SAID says the last two)."
                         (when column
                           (comment-line-change function line marker marker-octets
                                                (and commenting insert-octets) column tab-width))))
-                     :prepare (lambda (rope low high halt)
+                     :prepare (lambda (rope low high halt ends)
+                                (declare (ignore ends))
                                 (multiple-value-setq (column commenting)
                                   (comment-lines-facts rope low high halt (buffer-crlf-p buffer) marker-octets
                                                        tab-width)))
@@ -232,11 +233,13 @@ when the language has no comments (COMMENT-LINES-SAID says the last two)."
 
 (defun comment-lines-said (result)
   "Say why nothing was done when RESULT, what COMMENT-OR-UNCOMMENT-LINES
-returned, says so: the mode has no comment syntax, or the lines no text. True
-when the lines were changed, or are being changed in the background."
+returned, says so: the mode has no comment syntax, or the lines no text (that
+they were too large to change was said when they were refused). True when the
+lines were changed, or are being changed in the background."
   (case result
     ((nil) (message "No comment syntax is defined") nil)
     (:blank (message "No line with text to comment") nil)
+    (:too-large nil)
     (t t)))
 
 (defun comment-region-lines (buffer start end)

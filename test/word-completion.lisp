@@ -12,7 +12,7 @@ is kept; only a stretch around point is read.")
   "Make BUFFER hold text of KIND, :SAFE or :ENCRYPTED, or leave it for NIL."
   (case kind
     (:safe (setf (tuatara.buffer:buffer-local buffer :safe-visit) t))
-    (:encrypted (setf (tuatara.buffer:buffer-local buffer :encrypted) (list :keys nil)))))
+    (:encrypted (setf (tuatara.io:buffer-plaintext-p buffer) t))))
 
 (defun word-keys (keys &key (text "") (width 80) other other-kind own-kind)
   "Run KEYS in a scratch buffer holding TEXT, point at its end, after making a buffer named \"other-words\"

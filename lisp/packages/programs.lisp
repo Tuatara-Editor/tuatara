@@ -222,7 +222,7 @@ its directory says it (NEED-FILE-PATH), else NIL."
 or of the system's (USER-PROGRAM-PATH), else NIL. One fetched for a package is
 none of these, though its directory may be on your PATH: what comes after it
 there is looked for."
-  (flet ((fetched-p (path) (tuatara.io:really-within-p path (tuatara.io:native (packages-directory)))))
+  (flet ((fetched-p (path) (tuatara.io:really-within-p path (packages-directory :name-only t))))
     (let ((path (user-program-path name :setting (getf need :setting))))
       (if (and path (not (find #\/ name)) (fetched-p path))
           (tuatara.io:find-program name (format nil "~{~a~^:~}"

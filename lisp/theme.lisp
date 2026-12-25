@@ -379,8 +379,9 @@ language server serves the buffer (*language-server-indicator*), T while its
 tree-sitter grammar parses it (*syntax-tree-indicator*); in the mode line's own
 colours.")
 (define-face :mode-line-state-failed "The mode line's L or T once the language server that served
-the buffer died, or its grammar went wrong on its text: in the theme's error
-colour, so that a failure never looks like none." :inherit :error)
+the buffer died, or its grammar went wrong on its text, and Init file when that
+was not read or a line of it failed: in the theme's error colour, so that a
+failure never looks like none." :inherit :error)
 (define-face :mode-line-recording "Rec in the mode line while keys are recorded (\\[start-recording-keys]),
 and how many plays are done while recorded keys play over and over (\\[play-recorded-keys]);
 as the signs of work, in the theme's warning colour." :inherit :mode-line-sign)
@@ -803,12 +804,15 @@ steel-blue mode line. From the Ao theme by the same author."
    (match-ground "#f3e8fd") (error-ground "#f8cfcb")
    (cursor blaze-orange-pure) (paren-ground docs-white)
    (line-number-current "#8a4e00") (line-number-current-ground docs-smoke-70)
-   (yellow-subtle "#fdf3e0") (blue-subtle "#e7f0fb") (teal-subtle "#e2f4f0")))
+   (yellow-subtle "#fdf3e0") (blue-subtle "#e7f0fb") (teal-subtle "#e2f4f0"))
+  ;; the cursor's orange is too light to read on white
+  (:paren-match :fg blaze-orange))
 
 (defparameter *web-page-roles*
   '(("bg" ground) ("panel" docs-smoke-70 ground-dim) ("fg" text) ("soft" text-dim) ("rule" whitespace) ("accent" link)
     ("key-bg" current-line) ("note" blue-subtle) ("ml" mode-line-ground) ("ml-fg" mode-line-text)
-    ("ml-faint" mode-line-directory) ("amber" cursor))
+    ("ml-faint" mode-line-directory) ("amber" cursor)
+    ("todo" orange))
   "Each (NAME ROLE [DARK-ROLE]): the variable a web page's stylesheet names NAME,
 the role giving it in the light Ao theme and in the dark one, ROLE again when
 DARK-ROLE is left out.")
@@ -889,8 +893,9 @@ frontend knows it, is not the one followed last; not while
 (defun choose-theme (name &key say)
   "Make theme NAME the one in force, as chosen: the desktop's light or dark
 style is not followed after it. With SAY, say which theme is in force now."
-  (setf *theme-chosen* t)
   (tuatara.display:apply-theme name)
+  ;; a name no theme has signals above, and nothing was chosen
+  (setf *theme-chosen* t)
   (when say (message "Theme ~(~a~)" tuatara.display:*current-theme*)))
 
 (defun install-theme ()

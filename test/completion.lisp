@@ -6,6 +6,27 @@
 (define-test completion
   :description "Matching in any order and sorting, completing reads through the fake frontend, the key-hint panel.")
 
+(define-test (completion word-start-by-a-capital)
+  ;; what is typed found at a word's start ranks and counts alike, the word begun by a separator or by a capital
+  (flet ((score (folded string) (multiple-value-list (tuatara.command::component-score folded string nil))))
+    (is equal '(104 0) (score "buffer" "killBuffer"))
+    (is equal '(105 0) (score "buffer" "kill-buffer"))
+    (is equal '(105 0) (score ".em" "conf/.emacs") "a separator after another")
+    (is equal '(155 1) (score "uffer" "kil-Buffer") "inside a word")))
+
+(define-test (completion hints-only-of-keys-that-can-be-typed)
+  ;; under a prefix that one keymap has and the next runs a command on, or takes away, the keymaps after are not
+  ;; reached by typing: their keys are not hinted
+  (flet ((keymap (keys binding)
+           (let ((map (tuatara.command:make-keymap :name "a test's")))
+             (tuatara.command:define-key map keys binding)
+             map))
+         (hints (&rest maps) (tuatara.command:prefix-entries maps (tuatara.frontend:parse-key-sequence "g"))))
+    (let ((first (keymap "g a" 'forward-char)) (last (keymap "g x" 'backward-char)))
+      (is equal '(("a" . "forward-char") ("x" . "backward-char")) (hints first last))
+      (is equal '(("a" . "forward-char")) (hints first (keymap "g" 'undo) last))
+      (is equal '(("a" . "forward-char")) (hints first (keymap "g" :undefined) last)))))
+
 (define-test (completion matching)
   (is eq :prefix (tuatara.command:component-match "for" "forward-char"))
   (is eq :substring (tuatara.command:component-match "ward" "forward-char"))
@@ -177,7 +198,7 @@
     (true (tuatara.frontend.fake:fake-frame-showing f "1/1    M-x end-of-buf")))
   (multiple-value-bind (f editor) (run-keys "M-x f o r w a r d - C-n" :text "abc" :width 80 :height 12)
     (declare (ignore editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "2/11   M-x forward-")))
+    (true (tuatara.frontend.fake:fake-frame-showing f "2/12   M-x forward-")))
   ;; nothing matches: ! where a match is needed, * where the text typed will do
   (multiple-value-bind (f editor) (run-keys "M-x z q x q z" :text "abc" :width 80 :height 12)
     (declare (ignore editor))
@@ -413,6 +434,72 @@
       (true (> usual 25))
       (is = 1 tall)
       (is = usual back))))
+
+(define-test (completion candidates-tall-in-a-lower-frame)
+  ;; a tall list of candidates open as the frame is made lower takes no more than the room there is now, the
+  ;; height counted and drawn alike; made higher again, it is as tall as it was
+  (let ((seen '()))
+    (flet ((note ()
+             (let ((editor tuatara.command:*editor*))
+               (push (list (tuatara.command:editor-height editor) (length (tuatara.command:panel-rows editor))
+                           (tuatara.command::panel-height editor))
+                     seen)))
+           (sized (height)
+             (lambda ()
+               (tuatara.command::resize tuatara.command:*editor* 100 height))))
+      (run-keys (list "M-x M-t" #'note (sized 12) #'note "a" #'note "DEL" (sized 40) #'note "C-g")
+                :text "" :width 100 :height 40))
+    (is equal '((40 38 38) (12 10 10) (12 10 10) (40 38 38)) (reverse seen))))
+
+(define-test (completion long-prompt-leaves-the-windows-their-rows)
+  ;; a question too long for its row takes several: the candidates have what is left of the frame, tall or not, a
+  ;; row of a window and its mode line kept, and the question is whole on the screen
+  (dolist (tall '(nil t))
+    (dolist (height '(8 12))
+      (let ((seen nil) 
+            (question "A question a good deal longer than the thirty columns of this frame, so that it breaks: "))
+        (run-keys (list (lambda ()
+                          (setf (tuatara.command:editor-deferred tuatara.command:*editor*)
+                                (list (lambda ()
+                                        (tuatara.command:completing-read
+                                         question (loop for i below 60 collect (format nil "c~d" i)))))))
+                        (if tall "M-t" "C-n")
+                        (lambda ()
+                          (tuatara.command::resize tuatara.command:*editor* 30 height)
+                          (setf seen (list (tuatara.command::panel-height tuatara.command:*editor*)
+                                           (length (tuatara.command:panel-rows tuatara.command:*editor*)))))
+                        "C-g")
+                  :text "one" :width 30 :height 40)
+        (is equal (list (- height 2) (- height 2)) seen "tall ~a, ~d rows" tall height)))))
+
+(define-test (completion selected-stays-among-the-same-names)
+  ;; more candidates come while the second of two that read the same is selected: it stays selected; in a table
+  ;; made anew, one that reads the same is
+  (let* ((one (tuatara.command:make-candidate "kea" :value 1)) (two (tuatara.command:make-candidate "kea" :value 2))
+         (table (list one two)) (seen '()))
+    (flet ((selected ()
+             (tuatara.command:candidate-value
+              (tuatara.command::selected-candidate (tuatara.command:editor-completion tuatara.command:*editor*))))
+           (now (new)
+             (let ((completion (tuatara.command:editor-completion tuatara.command:*editor*)))
+               (setf table new
+                     (tuatara.command::completion-stale completion) t)
+               (tuatara.command::update-candidates tuatara.command:*editor*))))
+      (run-keys (list (lambda ()
+                        (setf (tuatara.command:editor-deferred tuatara.command:*editor*)
+                              (list (lambda ()
+                                      (tuatara.command:completing-read
+                                       "Bird: " (lambda (input) (declare (ignore input)) table) :keep-order t)))))
+                      "C-n"
+                      (lambda () (push (selected) seen))
+                      (lambda ()
+                        (now (append table (list (tuatara.command:make-candidate "kiwi"))))
+                        (push (selected) seen))
+                      (lambda ()
+                        (now (list (tuatara.command:make-candidate "kea" :value 3)))
+                        (push (selected) seen))
+                      "C-g")))
+    (is equal '(2 2 3) (reverse seen))))
 
 (define-modal-test (completion narrow-panel)
   ;; in a frame 40 columns by 8 rows the panel leaves a window's row and its

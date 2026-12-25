@@ -6,7 +6,8 @@
   (:import-from #:tuatara-user #:*window-min-height* #:*window-min-width* #:*scroll-margin* #:*scroll-recenter*)
   (:import-from #:tuatara.runtime #:define-record #:define-setting #:control-char-display
                 #:*direction-controls* #:in-ranges-p #:line-separator-code-p #:invisible-code-display
-                #:publish #:published #:with-scratch-vectors)
+                #:*invisible-characters* #:hiding-code-p #:hiding-at-p #:raw-byte-display
+                #:escape-controls #:publish #:published #:with-scratch-vectors)
   (:import-from #:tuatara.buffer #:hex-view-p)
   (:documentation "The layout engine producing glyph rows from snapshots and window state; faces,
 fonts, rich cells, windows and frames.")

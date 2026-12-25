@@ -79,6 +79,21 @@ back and C-M-, goes forward again.")
   (true (showing (fresh-start (format nil "o ~a C-g M-." (key-string "(no-such-name-anywhere")) :width 120)
                  "No definitions found for: no-such-name-anywhere")))
 
+(define-test (xref places-kept-when-nothing-is-reached)
+  ;; a definition that cannot be reached: said, and the places to go back and forward to stay
+  (sb-int:encapsulate 'tuatara.defaults::mode-find-definitions 'nowhere
+                      (lambda (&rest arguments)
+                        (declare (ignore arguments))
+                        (list (tuatara.defaults::make-definition
+                               "gone" "gone.lisp" (lambda () (values nil "gone.lisp is not there"))))))
+  (unwind-protect
+       (let ((tuatara.defaults::*xref-back* '()) (tuatara.defaults::*xref-forward* (list :ahead)))
+         (true (showing (fresh-start (format nil "o ~a C-g M-." (key-string "(buffer-insert")) :width 120)
+                        "gone.lisp is not there"))
+         (is equal '() tuatara.defaults::*xref-back*)
+         (is equal '(:ahead) tuatara.defaults::*xref-forward*))
+    (sb-int:unencapsulate 'tuatara.defaults::mode-find-definitions 'nowhere)))
+
 (define-modal-test (xref evaluated-in-a-buffer)
   ;; a definition evaluated in *lisp-scratch* is found there
   (unwind-protect

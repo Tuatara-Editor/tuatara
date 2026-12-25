@@ -468,11 +468,10 @@ fast it draws, the sandbox, the decoders and the exporters."
              (self-check-put text face)
              (self-check-newline)))
       (fact "Init file" (format nil "~a, ~a" (abbreviated-path (config-file))
-                                (let ((outcome *init-file-outcome*))
-                                  (cond ((eq outcome :read) "read when the editor started")
-                                        ((eq outcome :none) "none there")
-                                        ((consp outcome) (format nil "stopped at an error: ~a" (cdr outcome)))
-                                        (t "not read")))))
+                                (case *init-file-outcome*
+                                  (:read "read when the editor started")
+                                  (:none "none there")
+                                  (t (or (init-file-trouble) "not read")))))
       (fact "Grammars" (format nil "~a: ~:[no program to run them~;the program that runs them and ~d of ~d grammars~]"
                                (self-check-grammar-places check)
                                (self-check-helper check) (count-if-not #'null grammars) (length grammars)))

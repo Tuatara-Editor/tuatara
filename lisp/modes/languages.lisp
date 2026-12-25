@@ -836,7 +836,8 @@ left alone be parsed afresh (SYNTAX-REFRESH-TICK)."
 (defun syntax-refresh-tick (editor)
   "Tick function: parse afresh, in the background, the text of each buffer
 left alone long enough since parses after its edits
-\(TUATARA.SYNTAX:REFRESH-SYNTAX), and start parsing a buffer whose grammar was
+\(TUATARA.SYNTAX:REFRESH-SYNTAX), have colours only moved with its latest edits
+worked out anew (TUATARA.SYNTAX:SETTLE-INJECTIONS), and start parsing a buffer whose grammar was
 not to be had before. Asks to be called when the next one is due, or when
 rules not answered for may be asked for again (*RULES-UNANSWERED*).
 Complexity: O(buffers), one look at each."
@@ -856,7 +857,9 @@ Complexity: O(buffers), one look at each."
       (dolist (buffer tuatara.buffer:*buffers*)
         (let ((syntax (tuatara.syntax:buffer-syntax buffer)))
           (if syntax
-              (let ((wait (tuatara.syntax:refresh-syntax syntax)))
+              (let ((settled (tuatara.syntax:settle-injections buffer))
+                    (wait (tuatara.syntax:refresh-syntax syntax)))
+                (when settled (want settled))
                 (when wait (want wait)))
               (let ((language (tuatara.buffer:buffer-local buffer :syntax-pending)))
                 (when language
@@ -880,7 +883,8 @@ half way keep what they took until it starts again.")
 
 (defmethod tuatara.syntax:host-say-syntax-slow ((host defaults-host) syntax)
   "Say that parsing the text of SYNTAX's buffer took too long, or too much
-memory, or that memory ran short, and it was given up."
+memory, or that memory ran short, and it was given up; or that its language is
+one tree-sitter refuses."
   (let ((bytes (tuatara.text:rope-octet-length (tuatara.syntax:syntax-rope syntax)))
         (grammar (tuatara.syntax:grammar-name (tuatara.syntax:syntax-grammar syntax)))
         (buffer (tuatara.buffer:buffer-name (tuatara.syntax:syntax-buffer syntax))))
@@ -895,6 +899,8 @@ memory, or that memory ran short, and it was given up."
                  took until Tuatara starts again.~]"
                 grammar buffer
                 (and (plusp (tuatara.syntax:parsers-let-go)) (not (shiftf *memory-low-said* t)))))
+      (:refused
+       (message "The ~a grammar is not one this version of Tuatara can use: ~a has no colours." grammar buffer))
       (t
        (message "The ~a grammar took too long to read ~a (over ~a): its colours are off in that buffer."
                 grammar buffer (tuatara.dates:duration-words (tuatara.syntax:parse-time-limit bytes)))))))

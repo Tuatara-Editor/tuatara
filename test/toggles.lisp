@@ -57,6 +57,12 @@ the buffer shown at the end."
       (true (tuatara.frontend.fake:fake-frame-showing f "The mode line's state alone"))))
   (let ((tuatara-user:*mode-line-tuatara* t))
     (true (uiop:string-prefix-p " TUATARA[N] " (mode-line-row (run-keys "C-x T t C-x T t" :width 60 :height 8)))))
+  ;; a count says which, as for every toggle: C-u 0 off however it stands, C-u on
+  (dolist (now '(t nil))
+    (let ((tuatara-user:*mode-line-tuatara* now))
+      (true (uiop:string-prefix-p " [N] " (mode-line-row (run-keys "C-u 0 C-x T t" :width 60 :height 8)))))
+    (let ((tuatara-user:*mode-line-tuatara* now))
+      (true (uiop:string-prefix-p " TUATARA[N] " (mode-line-row (run-keys "C-u C-x T t" :width 60 :height 8))))))
   ;; set in the init file: [I] while typing, [S] in a support buffer
   (let ((tuatara-user:*mode-line-tuatara* nil))
     (true (uiop:string-prefix-p " [I] " (mode-line-row (run-keys "i" :width 60 :height 8))))

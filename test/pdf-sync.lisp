@@ -704,6 +704,24 @@ opened again after."
                         (setf first (mapcar #'first tuatara.export::*pdf-sync-read*)))))
       (is equal (list second) first))))
 
+(define-test (pdf-sync read-lines-let-go-with-the-view)
+  ;; the SyncTeX files read are kept while a view shows their PDF, and let go of when the last is killed
+  (let* ((one (tuatara.buffer:make-buffer "one.pdf" :text "")) (two (tuatara.buffer:make-buffer "two.pdf" :text ""))
+         (tuatara.defaults::*pdf-views* (list one two))
+         (tuatara.export::*pdf-sync-read* (list (list "/a.synctex" nil nil "no" "/a.pdf")
+                                                (list "/b.synctex" nil nil "no" "/b.pdf"))))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.defaults::pdf-view-of
+                                    (lambda (buffer)
+                                      (tuatara.defaults::make-pdf-view (if (eq buffer one) "/a.pdf" "/b.pdf")))))
+           (tuatara.export::forget-pdf-sync one)
+           (is equal '("/b.synctex") (mapcar #'first tuatara.export::*pdf-sync-read*))
+           (setf tuatara.defaults::*pdf-views* (list two))
+           (tuatara.export::forget-pdf-sync two)
+           (is equal '() tuatara.export::*pdf-sync-read*))
+      (setf tuatara.defaults::*pdf-views* '())
+      (mapc #'tuatara.buffer:kill-buffer (list one two)))))
+
 (define-test (pdf-sync mark-ends-without-the-fitted-page)
   ;; a mark first shown on a page drawn for another width still ends; shown on the right one it begins again
   (let* ((view (tuatara.defaults::make-pdf-view "/tmp/none.pdf"))
@@ -782,13 +800,14 @@ opened again after."
 (define-test (pdf-sync comment-walk-counted)
   ;; a comment with no line end is read as far as a walk may read, and counted against what the PDF may walk
   (let ((octets (tuatara.text:string-octets (format nil "% ~a" (make-string 100000 :initial-element #\a))))
-        (tuatara.defaults::*pdf-objects-found* (make-hash-table :test 'equal)))
+        (tuatara.defaults::*pdf-reading* (tuatara.defaults::make-pdf-reading)))
     (is = (length octets) (tuatara.defaults::pdf-skip-space octets 0))
-    (is = (length octets) (gethash :walked tuatara.defaults::*pdf-objects-found*))
+    (is = (length octets) (tuatara.defaults::pdf-reading-walked tuatara.defaults::*pdf-reading*))
     ;; its share walked, a comment after is read for 256 octets
-    (setf (gethash :walked tuatara.defaults::*pdf-objects-found*)
+    (setf (tuatara.defaults::pdf-reading-walked tuatara.defaults::*pdf-reading*)
           (+ (* 9 (length octets)) tuatara.defaults::*pdf-walk-reach*))
-    (is = 256 (tuatara.defaults::pdf-skip-space octets 0))))
+    (is = 256 (tuatara.defaults::pdf-skip-space octets 0))
+    (true (search "followed only 256 octets" (tuatara.defaults::pdf-read-in-part-words)))))
 
 (define-test (pdf-sync org-line-through-a-linked-directory)
   ;; a note in a directory reached through a link: the LaTeX line SyncTeX names leads to the Org file

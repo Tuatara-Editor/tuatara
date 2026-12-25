@@ -182,7 +182,10 @@ to the end of what is under TARGET (:olp FILE TITLE ...; of several with
 those titles, the one beginning at the character TARGET-AT), its levels put
 one below; a running clock in it goes with it. The target is found before
 anything is taken away, and what was taken away is put back when it cannot
-be filed. Both files saved as filing saves them."
+be filed. Both files saved as filing saves them, BUFFER only once the other,
+looked at as it is on disk, holds the entry (ORG-NOTE-REFILING), so that it is
+always in one of them. Returns what is left for you to save, in words, or NIL. Text
+decrypted in BUFFER goes into a file not encrypted only when you say so (CHECK-DECRYPTED-TEXT)."
   (check-writable buffer)
   (let* ((parse (org-parse-now buffer))
          (chars (org-parse-text parse))
@@ -193,8 +196,13 @@ be filed. Both files saved as filing saves them."
          (clock-line (org-clock-line-within buffer (org-parse-octet parse begin) (org-parse-octet parse end)))
          (into (tuatara.io:visit-file (second target)))
          (was-modified (tuatara.io:changes-unsaved-p buffer))
+         (before (tuatara.buffer:buffer-version buffer))
+         (into-before (tuatara.buffer:buffer-version into))
+         (into-rope (tuatara.buffer:buffer-text into))
+         (entry nil)
          (into-was-modified (tuatara.io:changes-unsaved-p into)))
     (check-writable into)
+    (check-decrypted-text (decrypted-source-name buffer) into)
     (let* ((into-parse (org-parse-now into))
            (under (org-refile-target-headline into-parse target target-at))
            ;; where the target is, held while the entry is taken out above it
@@ -208,13 +216,22 @@ be filed. Both files saved as filing saves them."
                                             (tuatara.text:anchor-position anchor (tuatara.buffer:buffer-version into))))
                   (under (org-refile-target-headline into-parse target under-at)))
              (multiple-value-bind (at to) (org-insert-entry into-parse text :headline under)
-               (declare (ignore to))
-               (setf filed t)
+               (setf filed t
+                     entry (tuatara.text:rope-string (tuatara.buffer:buffer-text into) :start at :end to))
                (when clock-line (org-clock-follow into at clock-line))))
         (unless filed
           (org-replace-chars parse begin begin (subseq chars begin end)))))
-    (org-save-changed buffer was-modified)
-    (unless (eq into buffer) (org-save-changed into into-was-modified))))
+    (unless (eq into buffer)
+      (org-refilings-changed into into-before)
+      (org-note-refiling buffer into entry
+                         :was-modified was-modified :version before :rope into-rope))
+    (org-save-changed into into-was-modified)
+    ;; the target had changes of its own, or its save failed: it waits for you
+    (and (not (eq into buffer))
+         (tuatara.buffer:buffer-modified-p into)
+         (null (tuatara.io:save-of into))
+         (format nil "~a is not saved, so ~a is not either" (tuatara.buffer:buffer-name into)
+                 (tuatara.buffer:buffer-name buffer)))))
 
 (define-command org-refile ()
   "Move the heading point is under, with all under it, to another heading:
@@ -226,10 +243,8 @@ agenda saves its files. With \\[universal-argument], go to the heading chosen in
     (if (prefix-argument)
         (multiple-value-bind (target at) (org-read-refile-target "Go to heading: " buffer)
           (let ((into (visit-path (second target))))
-            (let* ((into-parse (org-parse-now into))
-                   (under (org-headline-at-path (org-parse-tree into-parse) (cddr target) at)))
-              (when under
-                (org-goto-char into-parse (org-node-begin under))))))
+            (let ((into-parse (org-parse-now into)))
+              (org-goto-char into-parse (org-node-begin (org-refile-target-headline into-parse target at))))))
         (let* ((parse (org-parse-now buffer))
                (headline (org-current-headline (org-parse-tree parse) (org-parse-point parse))))
           (unless headline (refuse "Not under a headline: nothing to refile"))
@@ -245,8 +260,8 @@ agenda saves its files. With \\[universal-argument], go to the heading chosen in
                "The headline is no longer there: nothing refiled")
             (declare (ignore parse))
             (destructuring-bind (target at) answer
-              (org-refile-subtree buffer headline target at)
-              (message "Refiled to ~a" (org-olp-text target))))))))
+              (let ((left (org-refile-subtree buffer headline target at)))
+                (message "Refiled to ~a~@[: ~a~]" (org-olp-text target) left))))))))
 
 (define-command org-agenda-refile (:cursors :once)
   "Move the entry on the agenda's line under another heading, as

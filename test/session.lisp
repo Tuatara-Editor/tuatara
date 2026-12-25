@@ -279,8 +279,42 @@ A session file not of its own kind is left alone, nothing in it evaluated. Off, 
   ;; with nothing done since the last look, the session is not looked at and no wake is asked for
   (let ((tuatara-user:*keep-session* t)
         (tuatara.defaults::*session-looked* (get-internal-real-time))
+        (tuatara.defaults::*session-written* '("tuatara session 1" "end"))
         (tuatara.command:*last-input-time* (- (get-internal-real-time) internal-time-units-per-second)))
     (false (tuatara.defaults::session-tick nil))))
+
+(define-test (session writing-that-failed-tried-again)
+  ;; a session that could not be written is written at the next look, though nothing was done meanwhile
+  (let ((tuatara-user:*keep-session* t)
+        (tuatara-user:*keep-session-interval* 1)
+        (tuatara.command:*last-input-time* (get-internal-real-time))
+        (path (tuatara.defaults::session-path))
+        (failed 0))
+    (setf tuatara.defaults::*session-looked* nil tuatara.defaults::*session-written* nil)
+    (tuatara.io:ensure-private-directory (tuatara.io:parent-path (tuatara.io:native path)))
+    (ignore-errors (delete-file path))
+    (sb-int:encapsulate 'tuatara.defaults::session-lines 'lines-test
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (list "tuatara session 1" "end")))
+    (sb-int:encapsulate 'tuatara.io:write-private-file 'full-test
+                        (lambda (function file &rest arguments)
+                          (if (and (equal (tuatara.io:native file) (tuatara.io:native path)) (zerop failed))
+                              (progn (incf failed) (error "no space left"))
+                              (apply function file arguments))))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::session-tick nil)
+           (true (wait-until (lambda () (and (= 1 failed) (null tuatara.defaults::*session-written*))) 10))
+           (false (probe-file path))
+           (setf tuatara.command:*last-input-time* 0
+                 tuatara.defaults::*session-looked* (- (get-internal-real-time)
+                                                       (* 2 internal-time-units-per-second)))
+           (tuatara.defaults::session-tick nil)
+           (true (wait-until (lambda () (probe-file path)) 10) "tried again"))
+      (sb-int:unencapsulate 'tuatara.defaults::session-lines 'lines-test)
+      (sb-int:unencapsulate 'tuatara.io:write-private-file 'full-test)
+      (setf tuatara.defaults::*session-looked* nil tuatara.defaults::*session-written* nil))))
 
 (define-test (session interval-below-one-second-acts-as-one)
   ;; with the interval 0, two looks within a second at changed sessions write the session once

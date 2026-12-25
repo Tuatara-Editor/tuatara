@@ -564,18 +564,18 @@ are shown beside the question while it is asked, a directory gone into included
 (defun read-file-path (prompt &key new-file preview (note t) writing keep details)
   "Ask for a file with PROMPT, completing its name against the directory being
 typed, from the directory of the path chosen last in such a question, else the
-directory the current buffer stands in (BUFFER-DIRECTORY): that of its file,
-the one it lists, or *NO-FILE-DIRECTORY*, your home directory written ~
-\(READ-PATH, PATH-QUESTION-START). The file chosen is remembered as the
-latest (NOTE-CHOSEN-PATH) unless NOTE is NIL. A / or ~/ typed after it starts the path
+directory the current buffer stands in (BUFFER-DIRECTORY): that of its file, the
+one it lists, or *NO-FILE-DIRECTORY*, your home directory written ~ (READ-PATH,
+PATH-QUESTION-START). The file chosen is remembered as the latest
+\(NOTE-CHOSEN-PATH) unless NOTE is NIL. A / or ~/ typed after it starts the path
 again (SUBSTITUTE-FILE-INPUT). The first file selected, or the line typed when
-it names a directory or nothing matches; a directory candidate descends into
-it. Returns the path typed or chosen, or NIL (said) when nothing was named; a
+it names a directory or nothing matches; a directory candidate descends into it.
+Returns the path typed or chosen, or NIL (said) when nothing was named; a
 directory typed and taken comes with :DIRECTORY as a second value, or with
-NEW-FILE :NEW, for a new file there. With PREVIEW, the file selected is
-shown meanwhile (CALL-WITH-WINDOW-PREVIEW). WRITING, for a question whose
-answer is written to, KEEP, what tells the entries offered, and DETAILS, shown
-beside the question, as READ-PATH has them."
+NEW-FILE :NEW, for a new file there. With PREVIEW, the file selected is shown
+meanwhile (CALL-WITH-WINDOW-PREVIEW). WRITING, for a question whose answer is
+written to, KEEP, what tells the entries offered, and DETAILS, shown beside the
+question, as READ-PATH has them."
   (let ((path (read-path prompt :preview preview :writing writing :keep keep :details details)))
     (cond ((zerop (length path))
            (if new-file
@@ -997,11 +997,18 @@ made."
          (directory (and path (tuatara.io:parent-path path))))
     (when (and directory (null (tuatara.io:path-stamp path)) (null (tuatara.io:path-stamp directory)))
       (let ((above (tuatara.io:nearest-directory path)))
-        (if (tuatara.io:writable-p above)
+        (if (tuatara.io:writable-p above :wait nil)
             (message "(New file; its directory ~a is not there yet: saving asks to make it)"
                      (abbreviated-path directory))
             (message "(New file, read-only: its directory ~a is not there, and ~a may not be written)"
                      (abbreviated-path directory) (abbreviated-path above)))))))
+
+(defun say-not-opened-safely (buffer)
+  "Say that BUFFER, shown for a visit asked to be safe, was open already as
+usual, unless it is opened safely."
+  (unless (tuatara.io:safe-visit-p buffer)
+    (message "~a is open already, with its mode; kill that buffer to open the file safely"
+             (tuatara.buffer:buffer-name buffer))))
 
 (defun visit-path-as-text (path safe show)
   "Visit the file at PATH as its text (or octets), as VISIT-PATH-ONCE does
@@ -1017,7 +1024,8 @@ up."
   ;; none before the editor has a window (a file named as it starts)
   (let ((from (and *editor* (editor-window *editor*) (current-buffer))))
     (multiple-value-bind (buffer existing) (tuatara.io:visit-file path :safe safe)
-      (unless existing (show-binary-in-hex buffer))
+      (unless existing
+        (tuatara.io:forgetting-visit-unless-done (buffer) (show-binary-in-hex buffer)))
       (when (and existing (not safe) (not (tuatara.io:safe-visit-p buffer)) (not (tuatara.io:saving-p buffer))
                  (not (eq (tuatara.buffer:buffer-local buffer :file-class) :remote))
                  (member (tuatara.io:check-file buffer) '(:changed :stale :deleted)))
@@ -1025,9 +1033,7 @@ up."
       (funcall show buffer)
       (when (and existing (not (eq buffer from)))
         (run-hook *shown-again-functions* buffer))
-      (when (and safe existing (not (tuatara.io:safe-visit-p buffer)))
-        (message "~a is open already, with its mode; kill that buffer to open the file safely"
-                 (tuatara.buffer:buffer-name buffer)))
+      (when (and safe existing) (say-not-opened-safely buffer))
       (when (and (not safe) existing (tuatara.io:safe-visit-p buffer))
         (if (equal (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path path))
             (message "~a is open safely; ~a" (tuatara.buffer:buffer-name buffer) (end-safe-visit-words buffer))
@@ -1150,11 +1156,11 @@ files): what it writes would land at the old name once moved."
         (refuse "~a is being saved: try again once it is" (tuatara.buffer:buffer-name buffer))))))
 
 (defun rename-path-following (from to &key (on-disk t) (tell t))
-  "Rename the file or directory FROM to TO, native names, the buffers visiting it
-or a file in it following it (FOLLOW-MOVED-PATHS), and with TELL say so to the
-lists showing them (PATHS-CHANGED). An error, nothing renamed, while a buffer is being saved
-into it. With ON-DISK NIL, only the buffers follow: a file not written yet,
-or one another program renamed."
+  "Rename the file or directory FROM to TO, native names, the buffers visiting
+it or a file in it following it (FOLLOW-MOVED-PATHS), and with TELL say so to
+the lists showing them (PATHS-CHANGED). An error, nothing renamed, while a
+buffer is being saved into it. With ON-DISK NIL, only the buffers follow: a file
+not written yet, or one another program renamed."
   (when on-disk
     (check-not-saving (list from))
     ;; one moved out of a directory of untrusted files is not trusted for it
@@ -1336,7 +1342,12 @@ one reported and the others called still.")
 (defvar *before-save-functions* '()
   "Functions called with the buffer just before it is saved; what they change
 is saved with it. One that returns :LATER stops the save: it saves the buffer
-itself once ready (SAVE-BUFFER-WITH-CARE).")
+itself once ready (SAVE-BUFFER-WITH-CARE), or says that it never will be
+\(SAVE-GIVEN-UP). One that returns :REFUSED stops it for good, having said why.")
+
+(defvar *save-given-up-functions* '()
+  "Functions called with a buffer when a save of it that was asked for is not made after
+all: it failed, was stopped, or was put off and then given up (SAVE-GIVEN-UP).")
 
 (define-command save-buffer (:cursors :once)
   "Save the current buffer to its file, asking for one if it has none, as

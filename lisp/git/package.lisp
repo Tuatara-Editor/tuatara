@@ -20,12 +20,13 @@
                 #:goto-shown #:kill-text #:killed-job-buffer-p #:list-entry-at #:list-entry-noun #:list-folded
                 #:list-section-at #:list-step-entry #:list-toggle-all-folds #:list-toggle-fold #:list-toggle-section
                 #:list-visit #:*made-text-keymap* #:make-owned-directory #:make-rimu-listing #:marked-directory
-                #:mode-for-shown-text #:new-private-directory #:open-externally #:paths-changed #:plain-path-p
-                #:private-cache-directory #:project-look-only-reason #:project-trusted-p
+                #:mode-for-shown-text #:names-shown #:new-private-directory #:open-externally #:paths-changed
+                #:plain-path-p #:private-cache-directory #:project-look-only-reason #:project-trusted-p
                 #:quit-window #:read-native-path #:read-new-native-path #:read-whole-number #:real-directory
                 #:remote-name-p #:rename-path-following #:render-made-table-list #:render-pieces #:rimu-archive-list
                 #:rimu-buffer-name #:rimu-column-allowed-p #:rimu-column-in-background #:rimu-diff #:rimu-directory-p
-                #:*rimu-disk-commands* #:rimu-duplicates #:rimu-enter #:rimu-find #:rimu-find-text #:rimu-git
+                #:rimu-display-show #:*rimu-disk-commands* #:rimu-duplicates #:rimu-enter #:rimu-find #:rimu-find-text
+                #:rimu-git
                 #:rimu-goto-file #:rimu-home #:*rimu-keymap* #:rimu-last-directory #:rimu-list-directory #:rimu-list-p
                 #:rimu-make-list #:rimu-path #:rimu-quick-edit #:rimu-reading-layout #:rimu-rewound #:rimu-set-column
                 #:rimu-show-directory #:rimu-show-layout #:rimu-show-nearest #:rimu-source #:rimu-source-buffer-name
@@ -33,7 +34,9 @@
                 #:rimu-source-shown #:rimu-source-taken #:rimu-source-top #:rimu-toggle #:rimu-toggle-picture
                 #:rimu-update #:sandbox-time-zone #:save-buffer-with-care #:save-buffers-kill-editor #:say-in-background
                 #:section-entry-p #:sectioned-pieces #:set-made-text #:show-file-metadata #:show-list-text #:shown-file
-                #:special-mode #:ssh-askpass-window-p #:ssh-refusal-words #:system-ssh #:table-list-rows #:text-columns
+                #:special-mode #:ssh-window-askpass #:ssh-asking-script-path #:ssh-error-path
+                #:ssh-log-arguments #:ssh-log-lines #:ssh-refusal-words #:ssh-said-words #:ssh-written #:system-ssh
+                #:table-list-rows #:text-columns
                 #:trash-changed #:*trust-changed-functions* #:trusted-project-key #:trusted-project-key-current-p
                 #:view-made-text #:visit-entry #:visit-path)
   (:documentation "Git from the editor. Every git command is run, never
@@ -42,8 +45,8 @@ trusted from running anything of its own. It has the status, log, commits,
 branches, history and the rest of the git command, as git users expect them,
 and rimu's git column and its lists of a directory as a commit left it. Other
 parts of the editor run git through what is exported here.")
-  (:export #:install-git
+  (:export #:install-git #:forget-old-git-shadows-later
            ;; running git, for the change gutter, rimu, trust and packages
-           #:run-git #:run-git-program #:*git-safety* #:git-network-environment #:git-failure-words #:git-hash-p
-           #:git-address-p
+           #:run-git #:run-git-program #:*git-safety* #:*git-ssh-directory* #:git-network-environment
+           #:git-failure-words #:git-hash-p #:git-address-p
            #:repository-top #:git-stamps #:*git-look-seconds* #:git-blob-octets #:git-object-name))

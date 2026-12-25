@@ -180,7 +180,8 @@ place of the one it names. Nothing is made."
           (:last (and (= count 1) first))))))
 
 (defun client-kept-p (editor client)
-  "True when CLIENT, running in EDITOR, stays when its last buffer is closed (CLIENT-KEPT)."
+  "True when CLIENT, running in EDITOR, stays when its last buffer is closed
+\(CLIENT-KEPT)."
   (and (client-remote client) (not (client-ended client))
        (member (client-kept editor) (list :all client))
        t))
@@ -267,9 +268,9 @@ buffer killed meanwhile is dropped."
   "What *Buffers* LIST-BUFFER is made from: the buffer order, the buffers
 \(*BUFFER-ORDER*, TUATARA.BUFFER:*BUFFERS*) and the buffer wheel as they stand,
 the client the list is drawn for and the one kept (CLIENT-KEPT) before each
-client with whether it ended, when the list shows a group for each, then each live buffer in its order,
-with its name, whether it is modified and read-only, its size, its mode, its
-file, the group it lists and its clients."
+client with whether it ended, when the list shows a group for each, then each
+live buffer in its order, with its name, whether it is modified and read-only,
+its size, its mode, its file, the group it lists and its clients."
   (list* *buffer-order* tuatara.buffer:*buffers* (buffer-wheel)
          (and (client-groups-p) (current-client))
          (and (client-groups-p)

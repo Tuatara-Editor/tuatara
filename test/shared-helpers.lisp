@@ -305,7 +305,7 @@ to every part that asks.")
   (true (tuatara:luhn-p "4539578763621486"))
   (false (tuatara:luhn-p "4539578763621487"))
   ;; countries a shorter table of the registry once missed
-  (dolist (iban '("RU0304452522540817810538091310419" "YE15CBYE0001018861234567891234"))
+  (dolist (iban '("RU0304452522540817810538091310419" "YE15CBYE0001018861234567891234" "HN88CABF00000000000250005469"))
     (true (tuatara:iban-check-p iban) iban)
     (is eql (length iban) (tuatara:iban-length (subseq iban 0 2)) iban))
   (false (tuatara:iban-check-p "RU0304452522540817810538091310418"))

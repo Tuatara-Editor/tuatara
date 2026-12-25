@@ -408,12 +408,18 @@ O(edits x log^2 parts + parts), and the lines read again."
     todo))
 
 (defun org-parts-keywords (parts rope)
-  "The TODO keywords the #+TODO: lines of the parts of PARTS set, in ROPE their text."
+  "The TODO keywords the #+TODO: lines of the parts of PARTS set, in ROPE
+their text, those in blocks passed over: the lines that begin and end the blocks
+of a part with such lines are read with them."
   (let ((lines (with-output-to-string (out)
                  (loop for i below (org-parts-count parts)
                        for part = (org-part-at parts i)
                        for start = (org-part-start parts i)
-                       do (dolist (offset (org-part-todo-lines part))
+                       when (org-part-todo-lines part)
+                       ;; a headline ends a block
+                       do (write-line "* " out)
+                          (dolist (offset (merge 'list (copy-list (org-part-todo-lines part))
+                                                 (copy-list (org-part-code-lines part)) #'<))
                             (let* ((line (+ start offset))
                                    (end (or (tuatara.text:rope-find-line-end rope :start line)
                                             (tuatara.text:rope-octet-length rope)))

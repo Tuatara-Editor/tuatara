@@ -76,12 +76,17 @@ last defined or forgotten.")
   "The names of all major modes, sorted."
   (sort (hash-table-keys *modes*) #'string< :key #'symbol-name))
 
+(defun mode-short-name (name)
+  "The name of the major mode NAME, a symbol or a string, in lower case and
+without the -mode it ends in: org for org-mode."
+  (let* ((text (string-downcase (string name)))
+         (end (- (length text) (length "-mode"))))
+    (if (and (plusp end) (string= "-mode" text :start2 end)) (subseq text 0 end) text)))
+
 (defun mode-names-near (given)
   "The names of the major modes a letter or two from GIVEN, a string, as written
 or without their -mode: three at most, in lower case."
-  (let ((names (mapcar (lambda (mode) (string-downcase (symbol-name mode))) (mode-names))))
-    (names-near given names
-                :also (lambda (name) (and (uiop:string-suffix-p name "-mode") (subseq name 0 (- (length name) 5)))))))
+  (names-near given (mapcar (lambda (mode) (string-downcase (symbol-name mode))) (mode-names)) :also #'mode-short-name))
 
 (defun mode-named (name)
   "The major mode NAME stands for, matched by name from any package: the mode
@@ -108,10 +113,7 @@ whole path."
 
 (defun default-lighter (name)
   "The mode-line name derived from mode NAME: python-mode gives \"Python\"."
-  (let ((s (string-downcase (symbol-name name))))
-    (when (and (> (length s) 5) (string= "-mode" s :start2 (- (length s) 5)))
-      (setf s (subseq s 0 (- (length s) 5))))
-    (string-capitalize s)))
+  (string-capitalize (mode-short-name name)))
 
 (defun drop-auto-mode-rules (name)
   "Take away every rule that opens files in major mode NAME."
@@ -418,9 +420,10 @@ when given, MADE (a function of the buffer) called on it to set it up."
         buffer)))
 
 (defun shebang-interpreter (line)
-  "The interpreter named by LINE if it is a #! line (#!/usr/bin/env python3 gives \"python3\"), else NIL.
-After env, its options, the value of -u and -C, and settings NAME=VALUE are
-passed over (#!/usr/bin/env -u HOME LANG=C python3 gives \"python3\")."
+  "The interpreter named by LINE if it is a #! line (#!/usr/bin/env python3
+gives \"python3\"), else NIL. After env, its options, the value of -u and -C,
+and settings NAME=VALUE are passed over (#!/usr/bin/env -u HOME LANG=C python3
+gives \"python3\")."
   (when (and (> (length line) 2) (string= "#!" line :end2 2))
     (let* ((words (tuatara.text:split-words (subseq line 2) '(#\Space #\Tab)))
            (program (first words)))

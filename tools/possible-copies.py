@@ -69,7 +69,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meaning
 from lisp_text import QUOTES, is_comment, split_form, tokens as read_tokens
-from repositories import lisp_files, package_roots
+from repositories import lisp_files, package_roots, packages_directory
 
 INDEX = "test/api/reuse-index.txt"
 DEFINERS = ("defun", "defmacro", "defgeneric", "defmethod", "defvar", "defparameter")
@@ -307,7 +307,7 @@ def source_files(packages):
         if name.split("/")[0] in DIRECTORIES and kept(name):
             yield name
     if packages:
-        base = "../tuatara-packages"
+        base = packages_directory()
         if not os.path.isdir(base):
             print(f"{base}/ is not there: the package repositories are left out", file=sys.stderr)
         for root in package_roots():
@@ -589,8 +589,8 @@ def pass_throughs(packages):
         words = [t.lower() for t in call[1:-1]]
         arguments = [p.lower() for p in parts if p.lower() not in ("&optional", "&rest")]
         if len(words) > 1 and words[0] == "apply" and "&rest" in [p.lower() for p in parts]:
-            words = words[1:]
-            words[0] = words[0].lstrip("#'")
+            # the function's quote marks are a token of their own
+            words = [w for i, w in enumerate(words[1:]) if i or w not in ("#'", "'")]
         if words and words[1:] == arguments and words[0] != name and not words[0].startswith(("'", "#")):
             found.append((path, name, words[0]))
     return found

@@ -274,7 +274,8 @@ version."
   "Tick function: about once a minute, while *ORG-NOTIFY-TAG* is set, work out
 on a thread of its own which entries tagged with it are due to be told
 \(ORG-NOTIFY-WORK), the agenda files open taken here and those on disk
-looked at there; only when an Org file open changed, a notification has come
+looked at there, a file with text decrypted in its buffer as it is on disk;
+only when an Org file open changed, a notification has come
 due, or *ORG-NOTIFY-DISK-CHECK* seconds have gone by. The seconds until it
 looks again; NIL with no tag set."
   (declare (ignore editor))
@@ -295,7 +296,8 @@ looks again; NIL with no tag set."
                                 (setf next (org-notify-work snapshot (or *org-now* (get-universal-time))))
                              ;; the next time set before the thread ends, when the tick may start again
                              (setf (fourth **org-notify-state**) (or next 0)))))
-                       :settings *org-notify-carried-settings*)))
+                       ;; what is told is seen by other programs, and kept by the desktop
+                       :settings *org-notify-carried-settings* :decrypted nil)))
               (setf (second **org-notify-state**) (+ now 60))))))
     (and *org-notify-tag* (max 1 (- (second **org-notify-state**) now)))))
 

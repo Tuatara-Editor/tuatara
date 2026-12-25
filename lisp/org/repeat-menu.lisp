@@ -75,6 +75,14 @@ its every= says it (every=2 weeks), or week."
   "True when the repeat of ARGUMENTS is custom, its unit chosen."
   (equal (repeat-argument arguments "repeats") "custom"))
 
+(defun repeat-repeater (arguments)
+  "The kind of repeater the menu was opened on, as its ARGUMENTS keep it
+\(repeater=.+, a habit's limit after it, repeater=.+/2w), and that limit, as two
+values: :CUMULATE and NIL when they have none."
+  (destructuring-bind (&optional mark limit)
+      (cl-ppcre:split "/" (or (repeat-argument arguments "repeater") ""))
+    (values (or (car (rassoc mark *repeater-marks* :test #'equal)) :cumulate) limit)))
+
 (defun repeat-kind (arguments)
   "How the repeat of ARGUMENTS goes, a key of REPEAT-KINDS: its own, or
 none; a custom one goes as its unit's (*REPEAT-UNITS*)."
@@ -125,11 +133,16 @@ or NIL when it cannot be written; and the words saying why not."
                    (setf (org-ts-hour ts) hour (org-ts-minute ts) minute
                          (org-ts-end-hour ts) end-hour (org-ts-end-minute ts) end-minute))
                  (when value
-                   (setf (org-ts-repeater ts) :cumulate (org-ts-repeat-value ts) value (org-ts-repeat-unit ts) unit))
+                   (setf (values (org-ts-repeater ts) (org-ts-repeat-limit ts)) (repeat-repeater arguments)
+                         (org-ts-repeat-value ts) value
+                         (org-ts-repeat-unit ts) unit))
                  ts))
              (rule (kind &rest arguments) (make-org-rule :kind kind :arguments arguments)))
         (cond
           ((string= kind "none") (repeater nil nil))
+          ((string= kind "hourly")
+           (values nil (format nil "A repeat every so many hours is not one this menu sets: write it in the timestamp, ~
+                        or choose another")))
           ((string= kind "daily")
            ;; the days of the week switched on are the only ones it comes on
            (let ((days (repeat-weekdays-on arguments)))
@@ -145,9 +158,15 @@ or NIL when it cannot be written; and the words saying why not."
           ((string= kind "weekdays") (rule :weekdays (list 1 2 3 4 5)))
           ((string= kind "weekly")
            (let ((days (repeat-weekdays arguments start)))
-             (flet ((cyclic (d)
-                      ;; the day every so many weeks, from its first at or after the start
-                      (rule :cyclic (* 7 every) (+ start (mod (- d (weekday start)) 7)))))
+             (labels ((from-monday (d) (mod (1- d) 7))
+                      (before-p (d) (< (from-monday d) (from-monday (weekday start))))
+                      (cyclic (d)
+                        ;; the day every so many weeks, from its first at or after the start; one earlier in the
+                        ;; week than the start waits for the next week the others come in, when some come in the first
+                        (rule :cyclic (* 7 every) (+ start (mod (- d (weekday start)) 7)
+                                                     (if (and (before-p d) (notevery #'before-p days))
+                                                         (* 7 (1- every))
+                                                         0)))))
                (cond ((and (null (rest days)) (null end))
                       (repeater every #\w (+ start (mod (- (first days) (weekday start)) 7))))
                      ((null (rest days)) (cyclic (first days)))
@@ -422,15 +441,20 @@ before what was set is lost. It is opened from the date prompt of \\[org-schedul
 (defun repeat-arguments-of (value day)
   "The repeat menu's arguments for VALUE, what the date prompt read (an ORG-TS,
 or the text of a timestamp by rule, or NIL), or for the day number DAY when
-it read none: its start and time, and how an ORG-TS repeats; a rule starts
-the menu from its next day."
+it read none: its start and time, and how an ORG-TS repeats, its kind of
+repeater kept (REPEAT-REPEATER); a rule starts the menu from its next day."
   (cond ((org-ts-p value)
          (let ((n (org-ts-repeat-value value)) (unit (org-ts-repeat-unit value)))
            (append (list (format nil "start=~a" (format-day "%F" (org-ts-day-number value))))
                    (and (org-ts-hour value) (list (format nil "time=~a" (org-ts-time-text value))))
-                   (and (org-repeating-ts-p value) (member unit '(#\d #\w #\m #\y))
+                   (and (org-repeating-ts-p value)
                         (list (format nil "repeats=~a"
-                                      (ecase unit (#\d "daily") (#\w "weekly") (#\m "monthly-day") (#\y "yearly")))))
+                                      (ecase unit
+                                        (#\h "hourly") (#\d "daily") (#\w "weekly") (#\m "monthly-day")
+                                        (#\y "yearly")))
+                              (format nil "repeater=~a~@[/~a~]"
+                                      (cdr (assoc (org-ts-repeater value) *repeater-marks*))
+                                      (org-ts-repeat-limit value))))
                    (and (org-repeating-ts-p value) (> n 1) (list (format nil "every=~d" n))))))
         ((stringp value)
          (let* ((rule (org-read-rule value)) (next (and rule (org-rule-next rule (org-today)))))

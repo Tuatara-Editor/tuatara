@@ -90,7 +90,7 @@ in place of the variable of its name."
   (apply #'tuatara.io:restricted-environment *ssh-variables* (format nil "PATH=~a" tuatara.io:*sandbox-path*)
          settings))
 
-(defun ssh-askpass-window-p ()
+(defun ssh-window-askpass ()
   "The program ssh can ask for a passphrase in a window with, when a desktop
 is running (TUATARA.IO:DESKTOP-P): the one SSH_ASKPASS names, as
 gnome-ssh-askpass or ksshaskpass, else OpenSSH's own
@@ -119,7 +119,8 @@ TUATARA.IO:*PROGRAM-SAID-LIMIT* octets of each, never to be shown raw."
 
 (defun openssh-version (program)
   "The version of OpenSSH whose ssh is PROGRAM, as a list of numbers, 10.2
-as (10 2) (TUATARA.IO:SOFTWARE-VERSION-NUMBERS); NIL when it does not say one."
+as (10 2) (TUATARA.TEXT:SOFTWARE-VERSION-NUMBERS); NIL when it does not say
+one."
   (tuatara.text:software-version-numbers (nth-value 2 (run-bounded program '("-V") :seconds 10)) "OpenSSH_"))
 
 (defun ssh-settings (program host)
@@ -148,10 +149,222 @@ asking: not for the editor's own thread."
   (let ((kept (gethash host **ssh-host-settings**)) (now (get-internal-real-time)))
     (if (and kept (< (- now (cdr kept)) (* *ssh-settings-seconds* internal-time-units-per-second)))
         (car kept)
-        (let* ((program (and (not (host-refusal host)) (system-ssh)))
-               (settings (and program (ssh-settings program host))))
+        (let ((settings (ssh-own-settings host)))
           (setf (gethash host **ssh-host-settings**) (cons settings now))
           settings))))
+
+(defun ssh-own-settings (host)
+  "What ssh makes of its configuration for HOST ([user@]machine, or an alias of
+it) now, as SSH-SETTINGS gives it, asked anew each time and kept nowhere; NIL as
+SSH-HOST-SETTINGS gives it. Not for the editor's own thread."
+  (let ((program (and (not (host-refusal host)) (system-ssh))))
+    (and program (ssh-settings program host))))
+
+(defun ssh-known-name (host &optional (settings (ssh-own-settings host)))
+  "The name ssh keeps the key of HOST ([user@]machine, or an alias of its
+configuration) under in its known hosts, from what ssh makes of its
+configuration, SETTINGS as SSH-SETTINGS gives them, asked of ssh unless given
+\(SSH-OWN-SETTINGS), which is not for the editor's own thread: the machine's,
+[machine]:port for a port of its own, or the one HostKeyAlias gives; HOST's
+machine when ssh says none."
+  (let* ((alias (cdr (assoc "hostkeyalias" settings :test #'string=)))
+         (name (or (cdr (assoc "hostname" settings :test #'string=)) (subseq host (1+ (or (position #\@ host) -1)))))
+         (port (or (cdr (assoc "port" settings :test #'string=)) "22")))
+    (cond ((and alias (string/= alias "none")) alias)
+          ((string= port "22") name)
+          (t (format nil "[~a]:~a" name port)))))
+
+(defun ssh-jump (host)
+  "The machines ssh goes through to reach HOST (ProxyJump), as its
+configuration has them, with commas between, their signs %h, %n, %p, %r and %%
+written out as ssh does; or NIL. Not for the editor's own thread
+\(SSH-OWN-SETTINGS)."
+  (let* ((settings (ssh-own-settings host))
+         (jump (cdr (assoc "proxyjump" settings :test #'string=))))
+    (flet ((setting (key) (or (cdr (assoc key settings :test #'string=)) "")))
+      (and jump
+           (string/= jump "none")
+           (cl-ppcre:regex-replace-all "%[hnpr%]" jump
+                                       (lambda (sign)
+                                         (ecase (char sign 1)
+                                           (#\h (setting "hostname"))
+                                           (#\n (subseq host (1+ (or (position #\@ host) -1))))
+                                           (#\p (setting "port"))
+                                           (#\r (setting "user"))
+                                           (#\% "%")))
+                                       :simple-calls t)))))
+
+;;; What ssh writes: its own log apart from a server's words
+
+(defun ssh-log-path (directory &optional part)
+  "Where the ssh whose private directory is DIRECTORY keeps its own log
+\(SSH-LOG-ARGUMENTS); with PART, a string, that of one ssh of several."
+  (tuatara.io:path-join directory (format nil "log~@[.~a~]" part)))
+
+(defun ssh-error-path (directory &optional part)
+  "Where what the ssh whose private directory is DIRECTORY writes on its error
+output is kept: a server's banner, and what programs there and a jump host's
+ssh say. PART is as SSH-LOG-PATH takes it."
+  (tuatara.io:path-join directory (format nil "e~@[.~a~]" part)))
+
+(defun ssh-log-arguments (directory)
+  "The arguments having ssh write its own messages to a log in DIRECTORY, a
+private directory, so that a server's banner, which goes to its error output
+all the same, is never taken for them; how much it writes is told here, so that
+a LogLevel of its configuration changes nothing. The ssh that ssh itself runs to
+a machine on the way (ProxyJump) writes on the error output."
+  (list "-E" (ssh-log-path directory) "-o" "LogLevel=INFO"))
+
+(defun ssh-written-octets (path)
+  "What ssh wrote in the file at PATH, the first
+TUATARA.IO:*PROGRAM-SAID-LIMIT* octets at most; NIL when there is none or it
+cannot be read."
+  (ignoring-errors-reported ("reading what ssh said")
+                            (and (tuatara.io:path-kind path :follow nil)
+                                 (tuatara.io:file-octets path :limit tuatara.io:*program-said-limit*))))
+
+(defun ssh-parts (directory)
+  "The parts of what was written in DIRECTORY, a private directory of ssh's: NIL
+for the one ssh's (SSH-LOG-PATH), or a string for each of several."
+  (or (remove-duplicates (loop for name in (tuatara.io:directory-names directory)
+                               for dot = (position #\. name)
+                               when (member (subseq name 0 dot) '("log" "e") :test #'string=)
+                                 collect (and dot (subseq name (1+ dot))))
+                         :test #'equal)
+      (list nil)))
+
+(defun ssh-written (directory)
+  "What each ssh whose private directory is DIRECTORY wrote, a list of (PART
+LOG SAID): PART as SSH-PARTS gives it, and as text its log and its error
+output, each \"\" when there is nothing."
+  (flet ((text (path) (tuatara.text:lenient-string (or (ssh-written-octets path) (tuatara.text:make-octets 0)))))
+    (loop for part in (ssh-parts directory)
+          collect (list part (text (ssh-log-path directory part)) (text (ssh-error-path directory part))))))
+
+(defun ssh-log-lines (log)
+  "The lines of LOG, ssh's log, that are not empty, the spaces at their ends taken off."
+  (remove "" (mapcar (lambda (line) (string-trim '(#\Space #\Tab #\Return) line))
+                     (uiop:split-string log :separator '(#\Newline)))
+          :test #'string=))
+
+(defun ssh-key-trouble (log)
+  "What LOG, one ssh's own log, says of a host key: :CHANGED, not the one known,
+:REVOKED, marked so in the known hosts, :UNKNOWN, not known yet and not
+accepted; NIL for nothing.
+A server can write lines of its own there: ssh quotes its parting message and
+its lists of what it offers, and cuts a long one short, so that the last line of
+all may be the server's. It never writes the first, as ssh begins each of
+those with words of its own. So the first line counts, after those ssh writes
+before it has met the server (of its configuration's lines, and of an address
+that did not answer), and with it the last and the one before it."
+  (let* ((lines (member-if-not (lambda (line)
+                                 (cl-ppcre:scan (concatenate 'string "\\A(?:(?:(?!: ).)+ line \\d+: "
+                                                             "|connect to address [\\w.:%]+ port \\d+: [A-Za-z ]+\\z)")
+                                                line))
+                               (ssh-log-lines log)))
+         (boxed (cl-ppcre:scan "\\A@{20,}\\z" (or (first lines) "")))
+         (before-last (or (car (last lines 2)) "")))
+    (when (equal (car (last lines)) "Host key verification failed.")
+      (cond ((and boxed (cl-ppcre:scan "\\AHost key for .* has changed and you have requested strict checking\\.\\z"
+                                       before-last))
+             :changed)
+            ((and boxed (cl-ppcre:scan "\\A\\S+ host key for .* was revoked and you have requested strict checking"
+                                       before-last))
+             :revoked)
+            ((or (null (rest lines)) (cl-ppcre:scan "\\ANo \\S+ host key is known for " (first lines)))
+             :unknown)))))
+
+(defun ssh-refusal-words (written &key host script)
+  "What WRITTEN, what ssh wrote (SSH-WRITTEN), tells of a server it would not
+reach, in plain words, and its kind as a second value: :CHANGED, the host key
+differs from the one known for it, which may be an attack and is never offered
+for trust; :REVOKED, the key is marked as not to be trusted; :UNKNOWN, a key ssh
+does not know yet, not accepted (SSH-KEY-TROUBLE); :HELPER, ssh could not run
+SCRIPT, the path of the program asking its questions, a path no server knows.
+NIL for anything else, a key of a machine on the way among it, as those words
+come where a server's do (SSH-SAID-WORDS). HOST is the host as you named it, or
+NIL: the words name it, and the command that takes away an old key is made from
+that name alone."
+  (loop for (nil log) in written
+        for trouble = (ssh-key-trouble log)
+        do (when (and script (find (format nil "ssh_askpass: exec(~a)" script) (ssh-log-lines log)
+                                   :test #'uiop:string-prefix-p))
+             (return (values (format nil "ssh could not run the small program that asks its questions, in the cache ~
+                                          directory here (a directory programs may not be run from, mounted noexec?)")
+                             :helper)))
+           (when trouble
+             (return
+               (values
+                (ecase trouble
+                  (:changed
+                   (format nil "the host key of ~:[the server~;~:*~a~] differs from the one ssh knows, which may ~
+                                be an attack (someone between you and the server): nothing was changed and nothing ~
+                                connected; check with the machine's owner before removing the old key with ~
+                                ssh-keygen -R ~:[and the server's name~;~:*~a~]"
+                           host (and host (tuatara.text:shell-quoted (ssh-known-name host)))))
+                  (:revoked
+                   (format nil "the host key of ~:[the server~;~:*~a~] is marked as revoked in known_hosts: do not ~
+                                connect; the key may be stolen, and the machine another (nothing connected)"
+                           host))
+                  (:unknown
+                   (if host
+                       (format nil "ssh does not know the key of ~a yet (Host key verification failed)" host)
+                       (concatenate 'string "the server's key was not accepted, so ssh does not know it yet "
+                                    "(Host key verification failed)"))))
+                trouble)))))
+
+(defun ssh-way-words (written host)
+  "Words saying that ssh got no way through the machine it goes through to HOST
+\(SSH-JUMP), and the command that shows why, when one of the logs of WRITTEN
+\(SSH-WRITTEN) ends as ssh ends it then; NIL when none does, or HOST is reached
+through no other machine. With HOST NIL, a server not known by name here, the
+words name no machine. Not for the editor's own thread."
+  (when (some (lambda (part)
+                (equal (car (last (ssh-log-lines (second part)))) "Connection closed by UNKNOWN port 65535"))
+              written)
+    (if (null host)
+        (concatenate 'string "if you go through another machine (ProxyJump), it was not reached, or did not reach the "
+                     "server: ssh to it in a terminal shows why")
+        (let* ((jump (ssh-jump host))
+               (comma (position #\, jump :from-end t))
+               (last (and jump (subseq jump (if comma (1+ comma) 0)))))
+          (and jump
+               (tuatara.frontend:shown-words
+                (format nil "~a, the machine on the way, was not reached, or did not reach ~a: ssh~@[ -J ~a~] ~a in a ~
+                             terminal shows why"
+                        last host (and comma (tuatara.text:shell-quoted (subseq jump 0 comma)))
+                        ;; a port is taken only in this form
+                        (tuatara.text:shell-quoted
+                         (format nil "~:[~;ssh://~]~a" (cl-ppcre:scan "[^:]:\\d+\\z" last) last)))))))))
+
+(defparameter *ssh-said-shown* 1200
+  "The most columns of ssh's logs, and as many of a server's words, shown in a
+refusal: enough for the longest of ssh's own warnings, whole.")
+
+(defun ssh-said-words (written &optional host)
+  "What ssh wrote, WRITTEN (SSH-WRITTEN), as a refusal shows it: its logs and
+then its error output, each cleaned, on one line, the rows of @ of its warnings
+left out and the middle of a long one, and said to be, or to quote, what may be
+the server's: a warning about the key of a machine on the way is there too. Then
+that the machine on the way to HOST, the host as you named it, was not reached
+\(SSH-WAY-WORDS). NIL when there is none of these."
+  (flet ((shown (field)
+           (let* ((lines (remove-if (lambda (line) (cl-ppcre:scan "\\A@{20,}\\z" line))
+                                    (loop for part in written append (ssh-log-lines (funcall field part)))))
+                  (text (tuatara.frontend:shown-words (tuatara.text:one-line (format nil "~{~a~^ ~}" lines))))
+                  (start (floor *ssh-said-shown* 3)))
+             (cond ((string= text "") nil)
+                   ((> (length text) *ssh-said-shown*)
+                    (format nil "~a…~a" (subseq text 0 start)
+                            (subseq text (- (length text) (- *ssh-said-shown* start 1)))))
+                   (t text)))))
+    (let ((parts (append (let ((log (shown #'second)))
+                           (and log (list (format nil "ssh's log, which may quote the server: ~a" log))))
+                         (let ((said (shown #'third)))
+                           (and said (list (format nil "said while connecting, perhaps by the server: ~a" said))))
+                         (let ((way (ssh-way-words written host)))
+                           (and way (list way))))))
+      (and parts (format nil "~{~a~^; ~}" parts)))))
 
 (defun ssh-machine (host)
   "The machine ssh reaches for HOST ([user@]machine, or an alias of its
@@ -314,8 +527,7 @@ trusted, and the tuatara to run there.")
                  (or program "")))))
      :marked-by (lambda (entry section) (declare (ignore section)) (server-field entry :host))
      :after (list (if entries
-                      (format nil "~%   ~[No servers~;1 server~:;~:*~d servers~] trusted; a machine not listed is ~
-                                   given nothing~%" (length entries))
+                      (format nil "~%   ~d server~:p trusted; a machine not listed is given nothing~%" (length entries))
                       (substitute-command-keys
                        (format nil "~%   No server is trusted: a daemon on another machine is given nothing of this ~
                                     one. \\<servers-mode>\\[server-trust] trusts one.~%"))))
@@ -507,16 +719,25 @@ what the servers marked are given, \\`C-c T' the tuatara run there."
 (defun run-on-server (host arguments &key input (seconds 60))
   "Run the command ARGUMENTS, words the shell there reads, on HOST through ssh,
 nothing asked (BatchMode), nothing forwarded and no shared connection, SECONDS
-at most: as RUN-BOUNDED, its exit code, what it wrote and what it said, the
-first *PROGRAM-SAID-LIMIT* octets of each, never to be shown raw. Refused
+at most: as RUN-BOUNDED, its exit code, what it wrote and what was said on the
+error output, the first *PROGRAM-SAID-LIMIT* octets of each, never to be shown
+raw; and, a fourth value, what ssh wrote (SSH-WRITTEN). Refused
 when HOST cannot name a machine (HOST-REFUSAL) or ssh is not in the system's
 directories of programs."
   (let ((program (or (let ((why (host-refusal host))) (and why (refuse "~a" why)))
                      (system-ssh)
                      (refuse "ssh is not installed in the system's directories of programs"))))
-    (run-bounded program (append '("-T" "-o" "BatchMode=yes" "-o" "ControlMaster=no" "-o" "ControlPath=none")
-                                 (ssh-option-arguments) (list "--" host) arguments)
-                 :input input :seconds seconds)))
+    (call-with-ssh-directory
+     (lambda (directory)
+       (multiple-value-bind (code output said)
+           (run-bounded program (append '("-T" "-o" "BatchMode=yes" "-o" "ControlMaster=no" "-o" "ControlPath=none")
+                                        (ssh-log-arguments directory) (ssh-option-arguments)
+                                        (list "--" host) arguments)
+                        :input input :seconds seconds)
+         ;; its error output came by the pipe, not to a file
+         (let ((written (ssh-written directory)))
+           (setf (third (first written)) said)
+           (values code output said written)))))))
 
 (defun server-said-shown (said)
   "SAID, what a server's program wrote, on one line and at most 200
@@ -524,11 +745,14 @@ characters, as it may be shown."
   (let ((line (escape-controls (tuatara.text:one-line (string-trim '(#\Newline) said)))))
     (subseq line 0 (min 200 (length line)))))
 
-(defun server-unreached-words (host code said seconds)
-  "Why ssh's run of a command on HOST, with exit code CODE and SAID on its
-error output, reached nothing there within SECONDS, in words; NIL when it did."
+(defun server-unreached-words (host code written seconds)
+  "Why ssh's run of a command on HOST, with exit code CODE and WRITTEN what ssh
+wrote (SSH-WRITTEN), reached nothing there within SECONDS, in words; NIL when
+it did."
   (cond ((null code) (format nil "~a did not answer within ~d second~:p" host seconds))
-        ((eql code 255) (format nil "ssh could not reach ~a without asking: ~a" host (server-said-shown said)))))
+        ((eql code 255)
+         (format nil "ssh could not reach ~a without asking~@[: ~a~]" host
+                 (or (values (ssh-refusal-words written :host host)) (ssh-said-words written host))))))
 
 (defun server-sum (host path)
   "The SHA-256 sum of the file at PATH on HOST as sha256sum there says it, in
@@ -538,11 +762,11 @@ not a sum. PATH reaches sha256sum through xargs, from its input, and never
 through the shell there, so a name of any characters is summed as it is; the
 \\ sha256sum puts before the sum of a name holding a \\ or a line break is
 passed over."
-  (multiple-value-bind (code output said)
+  (multiple-value-bind (code output said written)
       (run-on-server host '("xargs -0 sha256sum --") :seconds 300
                      :input (concatenate 'tuatara.text:octets (tuatara.text:string-octets path) #(0)))
     (let* ((line (if (uiop:string-prefix-p "\\" output) (subseq output 1) output))
-           (why (or (server-unreached-words host code said 300)
+           (why (or (server-unreached-words host code written 300)
                     (and (not (eql code 0)) (format nil "sha256sum on ~a says: ~a" host (server-said-shown said)))
                     (and (not (and (<= 66 (length line))
                                    (tuatara.text:lowercase-hex-p (subseq line 0 64) 64)
@@ -555,11 +779,11 @@ passed over."
 through ssh with no question asked (BatchMode) and nothing forwarded: words
 saying what was done (IMPORT-WORDS), as gpg there said it."
   (let ((seconds 60))
-    (multiple-value-bind (code output complained)
+    (multiple-value-bind (code output complained written)
         (run-on-server host '("gpg" "--batch" "--status-fd" "1" "--import") :input octets :seconds seconds)
       (let ((statuses (loop for line in (uiop:split-string output :separator '(#\Newline))
                             when (uiop:string-prefix-p "[GNUPG:] " line) collect (subseq line 9))))
-        (or (server-unreached-words host code complained seconds)
+        (or (server-unreached-words host code written seconds)
             (format nil "On ~a: ~a" host (import-words statuses (server-said-shown complained))))))))
 
 (define-command server-copy-keys (:cursors :once)

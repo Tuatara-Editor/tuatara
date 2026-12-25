@@ -107,7 +107,8 @@ at the newest commit of the branch each follows instead."
 
 (define-command git-submodule-remove (:cursors :once)
   "Remove a submodule, asked for, after asking: its directory and its entry in
-.gitmodules go, the removal staged."
+.gitmodules go, the removal staged. While .gitmodules has changes not staged
+git refuses, and nothing is removed."
   (with-git-repository (top)
     (git-ask-submodule "Remove submodule: " top
                        (lambda (path)
@@ -116,6 +117,9 @@ at the newest commit of the branch each follows instead."
                                              :details "Changes in it are lost.")
                            (start-git-job "Removing a submodule"
                                           (lambda (job)
+                                            ;; asked first whether it would: git refuses while .gitmodules has
+                                            ;; changes not staged, and by then the directory would be empty
+                                            (git-job-output job top (list "rm" "-f" "--dry-run" "--" path))
                                             (git-job-output job top (list "submodule" "deinit" "-f" "--" path))
                                             (git-job-output job top (list "rm" "-f" "--" path)))
                                           (lambda (text)
@@ -200,7 +204,12 @@ in the background: FILE a native path, or a function of the job and TOP that
 finds it there. Says what was done; the status of the repository at TOP is
 read again once the file is written."
   (start-git-job "Ignoring a pattern"
-                 (lambda (job) (git-write-ignore-pattern (if (functionp file) (funcall file job top) file) pattern))
+                 (lambda (job)
+                   ;; written by the editor, not by git, which refuses this itself
+                   (when (git-reads-only-p top)
+                     (throw 'git-failed (format nil "~a is looked at only: nothing written"
+                                                (abbreviated-path top))))
+                   (git-write-ignore-pattern (if (functionp file) (funcall file job top) file) pattern))
                  (lambda (words written)
                    (message "~a" words)
                    (when written (git-refresh-repository top)))))

@@ -242,7 +242,9 @@ class Screen:
             return None
         if private:
             return None
-        self.wrap_pending = False
+        # a sequence that neither moves the cursor nor changes the row leaves the wrap waiting at the right edge
+        if final in "HfABeCaDEFG`dIZJKX@PLMu":
+            self.wrap_pending = False
         if final in "Hf":
             self.row = min(self.rows - 1, number(0) - 1)
             self.column = min(self.columns - 1, number(1) - 1)
@@ -307,6 +309,7 @@ class Screen:
             if 0 <= top < bottom < self.rows:
                 self.top, self.bottom = top, bottom
                 self.row, self.column = 0, 0
+                self.wrap_pending = False
         elif final == "s":
             self.saved = (self.row, self.column)
         elif final == "u":

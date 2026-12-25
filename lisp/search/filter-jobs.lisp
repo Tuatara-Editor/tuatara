@@ -66,7 +66,8 @@ there are."))
 (defmethod tuatara.runtime:job-take-in ((job search-filter-job))
   "Show the list or the records narrowed, when the filters are still those
 worked out; when the job was stopped, or failed, take away the filters it
-did not work out, showing what those before them leave."
+did not work out, showing what those before them leave, and say why it
+failed."
   (let* ((buffer (tuatara.runtime:job-buffer job))
          (filtering (search-filter-job-filtering job))
          (source (search-filter-job-source job))
@@ -77,8 +78,8 @@ did not work out, showing what those before them leave."
     (when (and current (live-buffer-p buffer) (eq (list-filtering-source filtering) source))
       (cond ((eq (tuatara.runtime:job-status job) :done)
              (let ((results (reverse (search-filter-job-results job))))
-               (loop for (filter kept count nil cut alone own) in results
-                     do (keep-worked-out filter source kept count alone own (or cut 0)))
+               (loop for (filter kept count nil cut alone own short) in results
+                     do (keep-worked-out filter source kept count alone own (or cut 0) short))
                (when (and (search-filter-job-whole job) results)
                  (setf (list-filtering-total filtering) (fourth (first results))))))
             (t (setf (list-filtering-filters filtering)
@@ -86,7 +87,10 @@ did not work out, showing what those before them leave."
                                     (list-filtering-filters filtering)))
                (let ((typing (list-filtering-typing filtering)))
                  (when (and typing (not (eq (search-filter-source typing) source)))
-                   (setf (list-filtering-typing filtering) nil)))))
+                   (setf (list-filtering-typing filtering) nil)))
+               (when (eq (tuatara.runtime:job-status job) :failed)
+                 (setf (list-filtering-failed filtering) (tuatara.runtime:job-error job))
+                 (message "~a; ~a" (tuatara.runtime:job-ending-words job) (tuatara.runtime:job-left-words job)))))
       (shown-as-last-filter filtering)
       (show-filtered buffer))))
 
@@ -96,6 +100,12 @@ the background because a pattern was too slow on its text for the editor's
 thread."
   (let ((filtering (list-filtering buffer)))
     (and filtering (list-filtering-slow filtering) (list-filtering-job filtering) t)))
+
+(defun filtering-problem (buffer)
+  "Why the filter typed last on BUFFER, a list or a file of records, could not be
+worked out, in words, or NIL: a pattern that goes too deep into its text."
+  (let ((filtering (list-filtering buffer)))
+    (and filtering (list-filtering-failed filtering))))
 
 (defun take-in-filter-jobs (buffer)
   "Take in the jobs filtering BUFFER, a list or a file of records, that have
@@ -151,6 +161,7 @@ PREVIOUS leaves: its entries' bits, or for records its runs of lines, kept
 in it (KEEP-WORKED-OUT), and returned."
   (if (list-filtering-lines filtering)
       (let* ((rope (tuatara.text:version-rope source)) (*lines-cut* (list 0))
+             (tuatara.syntax:*scan-cut-short* (list nil))
              (ends (record-ends buffer)) (apart (list-filtering-apart filtering))
              (all (or (null previous) apart)))
         (multiple-value-bind (runs count looked)
@@ -159,13 +170,25 @@ in it (KEEP-WORKED-OUT), and returned."
                             (buffer-crlf-p buffer) :ends ends :within (and (not all) previous))
           (when all (setf (list-filtering-total filtering) looked))
           (multiple-value-bind (runs count alone) (records-left rope runs previous apart ends count)
-            (keep-worked-out filter source runs count alone nil (car *lines-cut*)))))
+            (keep-worked-out filter source runs count alone nil (car *lines-cut*)
+                             (car tuatara.syntax:*scan-cut-short*)))))
       (multiple-value-call #'keep-worked-out filter source (work-out-filter filtering filter source previous))))
 
 (defvar *filter-as-typed* nil
   "True while a filter is worked out for what is typed at its prompt, its job
 then waiting for typing to pause.")
 (pushnew '*filter-as-typed* *question-variables*)
+
+(defun show-nothing-yet (filtering)
+  "Have FILTERING's list or file of records show no entry and no count, as its
+filters begin to be worked out: whatever ends that, nothing earlier filters left
+is taken for what these leave."
+  (setf (list-filtering-shown filtering)
+        (if (list-filtering-lines filtering)
+            (make-array 0 :element-type 'fixnum)
+            (make-array (length (list-source-entries (list-filtering-source filtering)))
+                        :element-type 'bit :initial-element 0))
+        (list-filtering-shown-count filtering) nil))
 
 (defun work-out-in-background (buffer filtering left previous &optional from)
   "Start the job working out the filters LEFT of FILTERING, BUFFER's, from
@@ -178,14 +201,12 @@ from the top of the window is shown (LIST-ON-SCREEN, LINES-ON-SCREEN)."
          (lines (list-filtering-lines filtering)))
     (multiple-value-bind (shown count)
         (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
-          (if lines (lines-on-screen buffer chain) (list-on-screen buffer filtering source chain)))
+          (looking-for-a-frame ()
+            (if lines (lines-on-screen buffer chain) (list-on-screen buffer filtering source chain))))
       (when (eq count :slow)
         ;; a pattern slow on the lines from the window's top: nothing shown till the job has done
         (setf (list-filtering-slow filtering) t
-              shown (if lines
-                        (make-array 0 :element-type 'fixnum)
-                        (make-array (length (list-source-entries source)) :element-type 'bit :initial-element 0))
-              count 0))
+              shown (list-filtering-shown filtering) count 0))
       (setf (list-filtering-shown filtering) shown (list-filtering-shown-count filtering) count))
     (if (and *filter-as-typed* (filter-pause-left filtering))
         (setf (list-filtering-due filtering) (list left previous from))
@@ -215,7 +236,7 @@ drawn again (FILTERS-HELD-FOR): carried over to the list now
                        (cancel (tuatara.runtime:job-cancel job)))
                    (dolist (filter left)
                      (let ((ranges (if (or apart (null left-before)) (all-records rope header ends) left-before))
-                           (*lines-cut* (list 0)))
+                           (*lines-cut* (list 0)) (tuatara.syntax:*scan-cut-short* (list nil)))
                        (setf (search-filter-job-progress job) (cons 0 (max 1 (runs-octets ranges))))
                        (multiple-value-bind (runs count looked)
                            (lines-matching-everywhere filter rope ranges crlf (search-filter-job-progress job)
@@ -223,7 +244,8 @@ drawn again (FILTERS-HELD-FOR): carried over to the list now
                                                       (and (not apart) left-before))
                          (tuatara.runtime:job-check-stop)
                          (multiple-value-bind (runs count alone) (records-left rope runs left-before apart ends count)
-                           (push (list filter runs count looked (car *lines-cut*) alone)
+                           (push (list filter runs count looked (car *lines-cut*) alone nil
+                                       (car tuatara.syntax:*scan-cut-short*))
                                  (search-filter-job-results job))
                            (incf (search-filter-job-pass job))
                            (setf left-before runs)))))))
@@ -231,6 +253,7 @@ drawn again (FILTERS-HELD-FOR): carried over to the list now
         (progn
           ;; the lines worked out here, so that the job only reads them
           (list-source-entry-lines source)
+          (when from (list-source-entry-lines (car from)))
           (setf (search-filter-job-total job)
                 (* (length left) (max 1 (if (and previous (not (list-filtering-apart filtering)))
                                             (count 1 previous)
@@ -261,17 +284,22 @@ longer list has them carried over in the background.")
 FILTERS-HELD-FOR gives it, over to SOURCE, the list drawn again, at once,
 nothing matched again (CARRIED-FILTERS), when SOURCE has no more entries than
 *FILTERS-CARRIED-AT-ONCE*. True when they were carried over, each filter then
-worked out for SOURCE; NIL when SOURCE is too long or has an entry the list
-before had not. O(entries), within that bound."
+worked out for SOURCE; NIL when SOURCE is too long, or has an entry the list
+before had not or a line that says something else now, or when a line that changed
+goes too deep for a pattern or holds it up (STOPPABLE-WORK): the filters are
+worked out afresh then, as for any list. O(size of the text), within that
+bound."
   (let ((carried (and (<= (length (list-source-entries source)) *filters-carried-at-once*)
-                      (carried-filters filtering (car from) source (cdr from)))))
+                      (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
+                        (carried-filters filtering (car from) source (cdr from))))))
     (loop for (filter kept count alone own) in carried
           do (keep-worked-out filter source kept count alone own))
     (and carried t)))
 
 (defun work-out-filters (buffer filtering &optional from)
   "Work out the filters of FILTERING, BUFFER's, not yet worked out for its whole
-list or its text: at once when that is quick (FILTER-QUICKLY-P), else in the
+list or its text: at once when that is quick (FILTER-QUICKLY-P) and no pattern
+looks ahead over any number of lines (MATCHER-LOOKS-FAR-P), else in the
 background, what the filters match from the window's top shown meanwhile, and
 the whole shown narrowed again once they are done. When FROM holds what they
 left of the list before (FILTERS-HELD-FOR), that is carried over, at once for a
@@ -281,10 +309,18 @@ they are all worked out now. Work on the editor's thread held up by one line
 longer than TUATARA.RUNTIME:*SLOW-CALL-SECONDS*, a slow pattern, goes on in the
 background (SLOW in FILTERING then)."
   (stop-filtering-job filtering)
-  (setf (list-filtering-slow filtering) nil)
+  (setf (list-filtering-slow filtering) nil
+        (list-filtering-failed filtering) nil)
+  (show-nothing-yet filtering)
   (multiple-value-bind (left previous) (filters-to-work-out filtering)
     (let ((source (list-filtering-source filtering)))
-      (let ((quick (filter-quickly-p filtering previous)))
+      ;; a lookahead that may read the whole text at each place is never quick
+      (let ((quick (and (filter-quickly-p filtering previous)
+                        (notany (lambda (filter)
+                                  ;; records chosen by hand have no pattern
+                                  (let ((matcher (search-filter-matcher filter)))
+                                    (and matcher (matcher-looks-far-p matcher))))
+                                left))))
         (cond ((null left))
               ((and from (carry-filters-now filtering from source)))
               ((and quick

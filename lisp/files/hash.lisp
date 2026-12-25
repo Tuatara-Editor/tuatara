@@ -33,7 +33,8 @@ SHA-256 sum in hex.")
 they are on the editor's when it starts (TUATARA.RUNTIME:CARRY-SETTINGS).")
 
 (defvar *hash-wait* 1/2
-  "Seconds sha256-sum waits for a sum before letting the work go on in the background.")
+  "Seconds sha256-sum waits for a sum before letting the work go on in the
+background.")
 
 (define-record (hash-job (:include tuatara.runtime:job) (:constructor %make-hash-job) (:copier nil))
   "A SHA-256 sum computed for BUFFER, a job (TUATARA.RUNTIME:JOB): WHAT is
@@ -53,7 +54,8 @@ summed so far; SUM, once done."
   :left-words "nothing summed")
 
 (defun hash-library-p ()
-  "True when *HASH-LIBRARY* is loaded, loading it for the first sum (FOREIGN-LIBRARY-P)."
+  "True when *HASH-LIBRARY* is loaded, loading it for the first sum
+\(FOREIGN-LIBRARY-P)."
   (some #'foreign-library-p (alexandria:ensure-list *hash-library*)))
 
 (defun hash-progress (job)
@@ -241,30 +243,53 @@ for a file on another machine the copy here of it."
         (format nil "the copy here of ~a" remote)
         (format nil "~a on disk" (abbreviated-path (tuatara.buffer:buffer-file buffer))))))
 
+(defun open-to-sum (path)
+  "The file at PATH opened to be summed, a list: its file descriptor (FD), its
+stamp, whether the kernel makes it up as it is read, and the source of its
+octets (FILE-SOURCE), NIL for what is no regular file. Reads the disk."
+  (let ((fd (tuatara.io:open-for-reading path t)) (opened nil))
+    (unwind-protect
+         (let ((stamp (tuatara.io:fd-stamp fd path)))
+           (setf opened (list fd stamp
+                              (eq :pseudo (tuatara.io:file-system-class (tuatara.io:fd-file-system fd)))
+                              (and (eq (tuatara.io:stamp-kind stamp) :regular) (file-source fd path)))))
+      (unless opened (sb-posix:close fd)))))
+
 (defun hash-file (buffer path called)
   "Start summing the file at PATH as it is on disk, for BUFFER, CALLED so in
-what is said; or say why not and return NIL. A file that changes while it is
-summed has no one sum: that is said instead, except for the files the kernel
-makes up as they are read."
-  (let ((fd (tuatara.io:open-for-reading path t)) (started nil) (source nil))
-    (unwind-protect
-         (let ((stamp (tuatara.io:fd-stamp fd path))
-               (made-up (eq :pseudo (tuatara.io:file-system-class (tuatara.io:fd-file-system fd)))))
-           (if (not (eq (tuatara.io:stamp-kind stamp) :regular))
-               (message "~a is not a regular file: nothing summed" called)
-               (setf started
-                     (start-hash buffer (format nil "~a~:[~;, not the buffer's unsaved changes~]"
-                                                called (and buffer (tuatara.buffer:buffer-modified-p buffer)))
-                                 (tuatara.io:stamp-size stamp) (setf source (file-source fd path))
-                                 (lambda (sum)
-                                   (if sum
-                                       (unless (or made-up
-                                                   (tuatara.io:same-content-p stamp (tuatara.io:fd-stamp fd path)))
-                                         (refuse "~a changed while being summed; sum it again" called))
-                                       (sb-posix:close fd)))))))
-      (unless started
-        (when source (close-source source))
-        (sb-posix:close fd)))
+what is said; or say why not and return NIL. It is opened in the background and
+waited for, the editor reading keys (WAIT-FOR-LOOK). A file that changes while
+it is summed has no one sum: that is said instead, except for the files the
+kernel makes up as they are read."
+  (let ((cell (list nil)) (started nil))
+    (flet ((let-go (opened)
+             (destructuring-bind (fd stamp made-up source) opened
+               (declare (ignore stamp made-up))
+               (when source (close-source source))
+               (sb-posix:close fd))))
+      (unwind-protect
+           (progn
+             (wait-for-look (lambda ()
+                              ;; opened once the waiting was given up: closed here
+                              (let ((opened (open-to-sum path)))
+                                (when (sb-ext:compare-and-swap (car cell) nil opened) (let-go opened))))
+                            (format nil "Opening ~a" called))
+             (destructuring-bind (fd stamp made-up source) (car cell)
+               (if (null source)
+                   (message "~a is not a regular file: nothing summed" called)
+                   (setf started
+                         (start-hash buffer (format nil "~a~:[~;, not the buffer's unsaved changes~]"
+                                                    called (and buffer (tuatara.buffer:buffer-modified-p buffer)))
+                                     (tuatara.io:stamp-size stamp) source
+                                     (lambda (sum)
+                                       (if sum
+                                           (unless (or made-up
+                                                       (tuatara.io:same-content-p stamp (tuatara.io:fd-stamp fd path)))
+                                             (refuse "~a changed while being summed; sum it again" called))
+                                           (sb-posix:close fd))))))))
+        (unless started
+          (let ((opened (sb-ext:compare-and-swap (car cell) nil :given-up)))
+            (when opened (let-go opened))))))
     started))
 
 (defun file-piece (size)

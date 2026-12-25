@@ -256,7 +256,7 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
                                            (typed "gpg-verify-file")
                                            (settle)))
                 (declare (ignore editor))
-                (true (tuatara.frontend.fake:fake-frame-showing f "Good signature by Kea Taranaki"))
+                (true (tuatara.frontend.fake:fake-frame-showing f "Good signature by \"Kea Taranaki"))
                 (let ((buffer (tuatara.buffer:find-buffer "report.txt.sig")))
                   (when buffer (tuatara.buffer:kill-buffer buffer))))
               ;; the file changed after it was signed: said
@@ -301,7 +301,7 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
               (true (and buffer (tuatara.buffer:buffer-local buffer :plaintext)))
               (when buffer (tuatara.buffer:kill-buffer buffer)))
             ;; a line among others: the selection ends with the text it held, and the
-            ;; block is decrypted from a line away from it
+            ;; block point is in is decrypted
             (let ((tuatara.defaults::*modal-editing* t))
               (tuatara.buffer:make-buffer "scratch-region" :text (format nil "before~%secret~%after~%"))
               (auto-save-session (list "C-x b s c r a t c h - r e g i o n RET"
@@ -310,7 +310,7 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
                 (false (tuatara.buffer:buffer-mark-active-p buffer))
                 (false (search "after" (tuatara.buffer:buffer-string buffer))))
               (auto-save-session (list "C-x b s c r a t c h - r e g i o n RET"
-                                       "g g"
+                                       "g g j j"
                                        (typed "gpg-decrypt-region")
                                        (settle)
                                        "RET"
@@ -376,6 +376,48 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
         (save "y")
         (is string= "on disk clear clear" (alexandria:read-file-into-string file))
         (let ((buffer (tuatara.buffer:find-buffer "mail.txt"))) (when buffer (tuatara.buffer:kill-buffer buffer)))))))
+
+(define-test (encrypted saved-together)
+  ;; an encrypted file and a plain one written all or none: only encrypted octets beside the file too; one that gpg
+  ;; will not encrypt leaves both as they were
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (let* ((key (gpg-test-key))
+               (secret (gpg-test-file (merge-pathnames "secret.org.gpg" dir) (format nil "* Secret~%") :key key))
+               (plain (namestring (put-file (merge-pathnames "plain.org" dir) (format nil "* Plain~%"))))
+               (before (alexandria:read-file-into-byte-vector secret))
+               (beside '())
+               (tuatara-user:*gpg-passphrase-from* :minibuffer)
+               ;; what is encrypted holds an octet 0 now and then, and would open safely
+               (tuatara-user:*open-binary-files-safely* nil))
+          (with-visited (a secret)
+            (with-visited (b plain)
+              (flet ((saved (keys)
+                       (setf (tuatara.buffer:buffer-local a :encrypted) (list :keys keys :symmetric nil))
+                       (dolist (buffer (list a b))
+                         (tuatara.buffer:buffer-delete buffer 0 (tuatara.buffer:buffer-size buffer))
+                         (tuatara.buffer:buffer-insert buffer 0 (format nil "* Moved words~%")))
+                       (let ((jobs (tuatara.io:start-saves (list a b))))
+                         (dolist (job jobs) (sb-thread:join-thread (tuatara.io:save-job-thread job) :default nil))
+                         (tuatara.io:finish-saves)
+                         (mapcar #'tuatara.io:save-job-status jobs))))
+                (is equal '(:failed :failed) (saved (list "0000000000000000000000000000000000000000")))
+                (is equalp before (alexandria:read-file-into-byte-vector secret))
+                (is string= (format nil "* Plain~%") (alexandria:read-file-into-string plain))
+                (true (and (tuatara.buffer:buffer-modified-p a) (tuatara.buffer:buffer-modified-p b)))
+                (with-renames ((lambda (rename target)
+                                 (when (search "secret" target)
+                                   (push (alexandria:read-file-into-string (tuatara.io:new-text-left target)
+                                                                           :external-format :latin-1)
+                                         beside))
+                                 (funcall rename)))
+                  (is equal '(:done :done) (saved (list key))))
+                (is = 1 (length beside))
+                (false (search "Moved" (first beside)))
+                (is string= (format nil "* Moved words~%") (gpg-test-plain secret))
+                (is string= (format nil "* Moved words~%") (alexandria:read-file-into-string plain))
+                (is = 2 (length (directory (merge-pathnames "*.*" dir) :resolve-symlinks nil))))))))))
 
 (define-test (encrypted passphrase-asked-only-when-waited-for)
   ;; M-x gpg-decrypt-with-passphrase in a decrypted buffer with edits not saved leaves them be; the file is
@@ -492,32 +534,33 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
         (false (find-if (lambda (c) (< (char-code c) 32)) name) "~s" name)))))
 
 (define-test (encrypted block-near-point)
-  ;; with nothing selected, the armoured block point is in, else the nearest one
+  ;; with nothing selected, the armoured block point is in, and no other
   (let* ((one (format nil "-----BEGIN PGP MESSAGE-----~%x~%-----END PGP MESSAGE-----~%"))
          (two (format nil "-----BEGIN PGP MESSAGE-----~%y~%-----END PGP MESSAGE-----~%"))
          (text (format nil "A~%~aB~%C~%D~%~aE" one two))
          (buffer (tuatara.buffer:make-buffer "armoured-blocks" :text text)))
     (unwind-protect
          (flet ((found-at (point)
-                  (multiple-value-bind (start end)
-                      (tuatara.defaults::armoured-block (tuatara.buffer:buffer-text buffer) "MESSAGE" point)
-                    (and start (subseq text start end)))))
-           (is string= one (found-at 0))
-           (is string= two (found-at (+ (search two text) 5)))
-           (is string= two (found-at (1+ (search (format nil "~%D~%") text))))
-           (is string= one (found-at (1+ (search (format nil "~%B~%") text))))
-           (is string= two (found-at (length text))))
+                  (multiple-value-bind (block around why)
+                      (tuatara.defaults::armoured-block-around (tuatara.buffer:buffer-text buffer) "MESSAGE" point
+                                                               (constantly nil))
+                    (if block (list (subseq text (car block) (cdr block)) around) why))))
+           (is equal (list two '(:before :after)) (found-at (+ (search two text) 5)))
+           (is equal (list one '(:before :after)) (found-at (search one text)))
+           (dolist (point (list 0 (1+ (search (format nil "~%D~%") text)) (1+ (search (format nil "~%B~%") text))
+                                (length text)))
+             (true (uiop:string-prefix-p "point is in no encrypted block; one begins on line " (found-at point)))))
       (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (encrypted block-looked-for-in-background)
   ;; the armoured block is looked for on a job, never on the editor's thread
   (let ((threads '()) (here sb-thread:*current-thread*))
-    (sb-int:encapsulate 'tuatara.defaults::armoured-block 'thread
+    (sb-int:encapsulate 'tuatara.defaults::armour-line 'thread
                         (lambda (function &rest arguments)
                           (push sb-thread:*current-thread* threads)
                           (apply function arguments)))
     (unwind-protect (run-keys (list* (typed "gpg-verify-region") (after-jobs)) :text "no block here")
-      (sb-int:unencapsulate 'tuatara.defaults::armoured-block 'thread))
+      (sb-int:unencapsulate 'tuatara.defaults::armour-line 'thread))
     (true threads)
     (false (member here threads))))
 
@@ -580,7 +623,9 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
                                                                          (make-string size :initial-element #\a))))
                   (start (monotonic-seconds)))
              (unwind-protect
-                  (progn (dotimes (k 4) (tuatara.defaults::armoured-block (tuatara.buffer:buffer-text buffer) "MESSAGE" 0))
+                  (progn (dotimes (k 4)
+                           (tuatara.defaults::armoured-block-around (tuatara.buffer:buffer-text buffer) "MESSAGE" 0
+                                                                    (constantly nil)))
                          (- (monotonic-seconds) start))
                (tuatara.buffer:kill-buffer buffer)))))
     (let ((small (seconds (* 1024 1024))) (large (seconds (* 32 1024 1024))))
@@ -949,17 +994,18 @@ nothing more."
   (let* ((fingerprint "D647C771761F736B31ED8A2E42C0A0291C34DD19")
          (good (list "NEWSIG ana@example.org" "GOODSIG 42C0A0291C34DD19 Ana Kowhai <ana@example.org>"
                      (format nil "VALIDSIG ~a 2026-11-20 1795651200 0 4 0 22 10 01 ~a" fingerprint fingerprint)
-                     "TRUST_FULLY 0 pgp"))
+                     "TRUST_FULLY 0 pgp"
+                     (format nil "VOUCHED ~a FULLY Ana Kowhai <ana@example.org>" fingerprint)))
          (bad '("NEWSIG" "BADSIG 1C34DD1942C0A029 Bo Tawa <bo@example.org>"))
          (signatures (tuatara.defaults::gpg-signatures (append good bad))))
     (is equal '(:good :bad) (mapcar (lambda (s) (getf s :status)) signatures))
     (is eq :fully (getf (first signatures) :trust))
     (is string= "Bo Tawa <bo@example.org>" (getf (second signatures) :name))
     (let ((words (tuatara.defaults::signature-words (append good bad) "" nil)))
-      (true (uiop:string-prefix-p "2 signatures: good signature by Ana Kowhai" words) "~a" words)
-      (true (search "; BAD signature by Bo Tawa" words) "~a" words))
+      (true (uiop:string-prefix-p "2 signatures: BAD signature by \"Bo Tawa" words) "~a" words)
+      (true (search "; good signature by \"Ana Kowhai" words) "~a" words))
     (let ((words (tuatara.defaults::signature-words good "" t)))
-      (true (uiop:string-prefix-p "Good signature by Ana Kowhai" words) "~a" words)
+      (true (uiop:string-prefix-p "Good signature by \"Ana Kowhai" words) "~a" words)
       (true (search (format nil ", made ~a," (tuatara.dates:time-words (+ 1795651200 tuatara.dates:+unix-epoch+)))
                     words)
             "~a" words)
@@ -994,8 +1040,8 @@ nothing more."
       (let* ((text (messages-text))
              (said (subseq text (search "post-signed-twice.asc: " text))))
         (false (search "Good" said :end2 (or (position #\Newline said) (length said))) "~a" said)
-        (true (search "2 signatures: good signature by Ana Kowhai" said) "~a" said)
-        (true (search "BAD signature by Bo Tawa" said) "~a" said))
+        (true (search "2 signatures: BAD signature by \"Bo Tawa" said) "~a" said)
+        (true (search "good signature by \"Ana Kowhai" said) "~a" said))
       (let ((buffer (tuatara.buffer:find-buffer "post-signed-twice.asc")))
         (when buffer (tuatara.buffer:kill-buffer buffer))))))
 
@@ -1021,7 +1067,7 @@ nothing more."
           (let* ((text (messages-text))
                  (said (subseq text (search "post-forged.asc: " text))))
             (true (uiop:string-prefix-p "post-forged.asc: Not verified, gpg failed" said) "~a" said)
-            (true (search "good signature by Kea Taranaki" said) "~a" said))
+            (true (search "good signature by \"Kea Taranaki" said) "~a" said))
           (let ((buffer (tuatara.buffer:find-buffer "post-forged.asc")))
             (when buffer (tuatara.buffer:kill-buffer buffer)))))))
 
@@ -1933,20 +1979,22 @@ what it said) without running gpg."
               (declare (ignore function arguments))
               (if (and bad (search "b" words :start2 (length "verifying ")))
                   (funcall then (octets-of "") '("BADSIG 42C0A0291C34DD19 Kea") nil "")
-                  (funcall then (octets-of "") '("GOODSIG 42C0A0291C34DD19 Kea" "TRUST_ULTIMATE 0 pgp") t ""))
+                  (funcall then (octets-of "") '("GOODSIG 42C0A0291C34DD19 Kea" "VALIDSIG AB x" "TRUST_ULTIMATE 0 pgp"
+                                                  "VOUCHED AB ULTIMATE Kea")
+                           t ""))
               (funcall after t))))
     (unwind-protect
          (progn
            (with-messages-said (said)
              (tuatara.defaults::gpg-verify-file)
-             (true (search "3 of 3 files have a good signature" (said)))
+             (true (search "3 good of 3 files" (said)))
              (is equal '() shown))
            (setf bad t)
            (with-messages-said (said)
              (tuatara.defaults::gpg-verify-file)
-             (true (search "2 of 3 files have a good signature; not good: b" (said)))
+             (true (search "1 NOT good, 2 good of 3 files. NOT good: b" (said)))
              (is = 1 (length shown))
-             (true (search "b: BAD signature by Kea" (first shown)))))
+             (true (search "BAD signature. b: BAD signature by \"Kea" (first shown)))))
       (dolist (name '(tuatara.defaults::gpg-files-argument tuatara.defaults::show-help tuatara.defaults::run-gpg-work))
         (sb-int:unencapsulate name 'several)))))
 
@@ -1968,3 +2016,1589 @@ what it said) without running gpg."
       (sb-int:unencapsulate 'tuatara.io::wipe-octet-pieces 'kept))
     (true (and buffer (every #'zerop buffer)))
     (is = 1 (length pieces))))
+
+;;; Text decrypted in a buffer stays in it
+
+(defmacro with-decrypted-text ((buffer name text) &body body)
+  "Run BODY with BUFFER a buffer NAME, visiting a file of that name in no
+directory there is, that held text in clear, then TEXT decrypted in it as
+\\[gpg-decrypt-region] puts it there; killed afterwards."
+  `(let ((,buffer (tuatara.buffer:make-buffer ,name :text "in clear" :file (concatenate 'string "/nowhere/" ,name))))
+     (unwind-protect
+          (progn (tuatara.defaults::keep-from-disk ,buffer)
+                 (tuatara.buffer:buffer-insert ,buffer 0 ,text)
+                 ,@body)
+       (tuatara.buffer:kill-buffer ,buffer))))
+
+(define-test (encrypted decrypted-text-not-sent-to-a-language-server)
+  ;; a buffer open in a server, then with text decrypted in it: the server is told it is closed and never sent the
+  ;; text; nor is a server that was still starting when the text was decrypted
+  (flet ((session (status)
+           (let* ((buffer (tuatara.buffer:make-buffer "kea.py" :text (format nil "x = 1~%")))
+                  (server (server-taking-changes :utf-16))
+                  (doc (tuatara.lsp::make-lsp-doc buffer 'python "file:///nowhere/kea.py")))
+             (unwind-protect
+                  (progn
+                    (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-docs) (list doc)
+                          (tuatara.lsp::lsp-server-status server) status)
+                    (tuatara.lsp::lsp-attach server doc)
+                    (tuatara.defaults::keep-from-disk buffer)
+                    (tuatara.buffer:buffer-insert buffer 0 (format nil "SECRETKOKAKO~%"))
+                    (if (eq status :ready)
+                        (tuatara.lsp::lsp-in-step buffer)
+                        (progn (setf (tuatara.lsp::lsp-server-status server) :ready)
+                               (tuatara.lsp::lsp-open-document server doc)))
+                    (tuatara.buffer:buffer-insert buffer 0 "more ")
+                    (tuatara.lsp::lsp-send-text buffer)
+                    (messages-written server))
+               (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-docs) nil)
+               (tuatara.buffer:kill-buffer buffer)))))
+    (dolist (status '(:ready :starting))
+      (let ((sent (session status)))
+        (false (find-if (lambda (message) (search "SECRETKOKAKO" (tuatara.text:json-write message))) sent)
+               "sent to a server ~(~a~)" status)
+        (when (eq status :ready)
+          (is equal '("textDocument/didOpen" "textDocument/didClose")
+              (remove-if-not (lambda (method) (search "/did" method))
+                             (mapcar (lambda (message) (tuatara.text:json-get message "method")) sent))))))))
+
+(define-test (encrypted decrypted-formulas-not-written-to-the-cache)
+  ;; a formula in decrypted text is shown as written: no job writes it into a file for LaTeX; one of a buffer in
+  ;; clear is still drawn
+  (let ((asked '()))
+    (sb-int:encapsulate 'tuatara.export::formula-lookup-key 'known
+                        (lambda (f source)
+                          (declare (ignore f))
+                          (list "" (tuatara.export::formula-text source) t 20 nil)))
+    (sb-int:encapsulate 'tuatara.export::start-formula-job 'noted
+                        (lambda (f buffer)
+                          (declare (ignore f buffer))
+                          (setf asked (append asked (mapcar #'second tuatara.export::*formula-waiting*)))))
+    (unwind-protect
+         (flet ((ask (buffer text)
+                  (let ((tuatara.export::*formulas-undrawable* nil)
+                        (tuatara.export::*formula-images* (make-hash-table :test 'equal))
+                        (tuatara.export::*formula-waiting* '()))
+                    (tuatara.export::formula-entry buffer (tuatara.defaults::make-formula text "" :inline t)))))
+           (with-decrypted-text (buffer "sums.org" "$SECRETKOKAKO$")
+             (false (ask buffer "$SECRETKOKAKO$")))
+           (is equal '() asked)
+           (with-test-buffer (buffer "*sums in clear*" :text "$y$")
+             (ask buffer "$y$"))
+           (is equal '("$y$") asked))
+      (sb-int:unencapsulate 'tuatara.export::formula-lookup-key 'known)
+      (sb-int:unencapsulate 'tuatara.export::start-formula-job 'noted))))
+
+(define-test (encrypted decrypted-headings-not-told-on-the-desktop)
+  ;; of a note with a heading decrypted in its buffer, the desktop is told what the file holds in clear alone; the
+  ;; agenda, which shows both, is kept from the clipboard as the note is, until it is drawn without it
+  (with-test-directory (dir)
+    (let* ((file (namestring (put-file (merge-pathnames "tasks.org" dir)
+                                       (format nil "* Dentist :notify:~%<2026-10-23 Fri 16:00>~%"))))
+           (now (encode-universal-time 0 0 16 23 10 2026))
+           (tuatara.defaults::*org-now* now)
+           (tuatara.defaults::*org-notify-tag* "notify")
+           (tuatara.defaults::*notify-program* nil)
+           (tuatara-user:*org-agenda-files* (list file))
+           (kept (copy-list tuatara.defaults::**org-notify-state**))
+           (told '()))
+      (with-visited (buffer file)
+        (tuatara.defaults::keep-from-disk buffer)
+        (tuatara.buffer:buffer-insert buffer 0 (format nil "* SECRETKOKAKO :notify:~%<2026-10-23 Fri 16:00>~%"))
+        (clrhash tuatara.defaults::**org-notify-sent**)
+        (sb-int:encapsulate 'tuatara.defaults::notify 'noted
+                            (lambda (f title &rest more) (declare (ignore f more)) (push title told)))
+        (unwind-protect
+             (progn
+               (setf tuatara.defaults::**org-notify-state** (list nil 0))
+               (tuatara.defaults::org-notify-tick nil)
+               (let ((thread (first tuatara.defaults::**org-notify-state**)))
+                 (when (typep thread 'sb-thread:thread) (sb-thread:join-thread thread :default nil :timeout 20)))
+               (is equal '("Dentist") told))
+          (sb-int:unencapsulate 'tuatara.defaults::notify 'noted)
+          (clrhash tuatara.defaults::**org-notify-sent**)
+          (setf tuatara.defaults::**org-notify-state** kept))
+        (with-test-buffer (agenda "*agenda of a secret*")
+          (flet ((drawn (sources)
+                   (tuatara.defaults::org-agenda-apply agenda nil "SECRETKOKAKO" '() #() sources 0)
+                   (tuatara.io:buffer-plaintext-p agenda)))
+            (true (drawn (list '(:file 1 2) (list :buffer buffer (tuatara.buffer:buffer-version buffer)))))
+            (false (tuatara.defaults::clipboard-allowed-p agenda 5))
+            (false (drawn (list '(:file 1 2) nil)))))))))
+
+(define-test (encrypted secret-programs-not-quoted-in-the-debug-log)
+  ;; a program run shut in with a secret at hand: the debug log says how it went, never its arguments nor what it
+  ;; said; with none, both
+  (if (not (eq (tuatara.io:sandbox-status) :ready))
+      (skip "no sandbox here" (true nil))
+      (flet ((reported (secret)
+               (drain-debug-reports)
+               (tuatara.runtime:set-debug t)
+               (unwind-protect
+                    (progn
+                      (let ((tuatara.runtime:*secret-at-hand* secret))
+                        (tuatara.io:sandbox-run "sh" (list "-c" "echo SECRETKOKAKO >&2")))
+                      (find-if (lambda (text) (search "sandbox: sh" text))
+                               (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
+                                     while report collect (princ-to-string (fourth report)))))
+                 (drain-debug-reports))))
+        (let ((secret (reported t)) (clear (reported nil)))
+          (true secret)
+          (false (search "SECRETKOKAKO" secret) "~a" secret)
+          (is = 2 (count-matches "SECRETKOKAKO" clear) "~a" clear)))))
+
+(define-test (encrypted decrypted-in-place-closes-with-its-client)
+  ;; a buffer with text decrypted in place, not an encrypted file's, is one of those a client's end closes
+  (let ((client (tuatara.command::make-client)))
+    (with-decrypted-text (buffer "note.txt" "SECRETKOKAKO")
+      (setf (tuatara.buffer:buffer-local buffer :clients) (list client))
+      (is equal (list buffer) (tuatara.defaults::client-encrypted-buffers client))
+      (tuatara.buffer:buffer-mark-saved buffer)
+      (tuatara.defaults::close-encrypted-with-client client)
+      (false (tuatara.command:live-buffer-p buffer)))))
+
+;;; What a signature says of a file
+
+(defun signed-as-found (path)
+  "What \\[gpg-verify-file] finds of the file at PATH, as a list: its words and
+what they come to."
+  (let ((found nil))
+    (auto-save-session
+     (list (lambda ()
+             (tuatara.defaults::verify-file-at path :then (lambda (words state &rest more)
+                                                             (declare (ignore more))
+                                                             (setf found (list words state)))))
+           (list :until (lambda () found))))
+    found))
+
+(define-test (encrypted good-signature-only-for-the-file-checked)
+  ;; report.pdf.sig that is no detached signature but a signed text of its own says nothing of report.pdf, and the
+  ;; words say so before all else; so do clear-signed and signed files beside the file they are named after
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (gpg-test-key)
+        (let ((tuatara-user:*gpg-passphrase-from* :minibuffer))
+          (flet ((path (name) (namestring (merge-pathnames name dir)))
+                 (signed (text kind)
+                   (tuatara.defaults::gpg-run (list kind "--output" "-")
+                                              :input (tuatara.text:string-octets text) :passphrase "")))
+            (put-file (path "report.pdf") "tampered report")
+            (dolist (case '(("report.pdf.sig" "--sign") ("report.pdf.asc" "--clearsign") ("report.pdf.gpg" "--sign")))
+              (destructuring-bind (name kind) case
+                (alexandria:write-byte-vector-into-file (signed "another text" kind) (path name))
+                (destructuring-bind (words state) (signed-as-found (path name))
+                  (true (uiop:string-prefix-p
+                         (format nil "the file named NOT checked. ~a: report.pdf was NOT checked" name) words)
+                        "~a" words)
+                  (true (search "Good signature by \"Kea Taranaki" words) "~a" words)
+                  (is eq :own state))
+                (delete-file (path name))))
+            ;; with no file it is named after, its own text is all there is
+            (alexandria:write-byte-vector-into-file (signed "another text" "--clearsign") (path "post.asc"))
+            (destructuring-bind (words state) (signed-as-found (path "post.asc"))
+              (true (uiop:string-prefix-p "post.asc: Good signature" words) "~a" words)
+              (false (search "signed part" words) "~a" words)
+              (is eq :trusted state))
+            ;; a detached one is of the file
+            (alexandria:write-byte-vector-into-file (signed "tampered report" "--detach-sign") (path "report.pdf.sig"))
+            (dolist (name '("report.pdf" "report.pdf.sig"))
+              (destructuring-bind (words state) (signed-as-found (path name))
+                (true (uiop:string-prefix-p "report.pdf (by report.pdf.sig): Good signature" words) "~a" words)
+                (is eq :trusted state))))))))
+
+(define-test (encrypted signatures-of-their-own-counted-apart)
+  ;; of several, one good for its own text alone is neither counted good nor named as bad
+  (with-messages-said (said)
+    (sb-int:encapsulate 'tuatara.defaults::show-help 'kept (lambda (f &rest more) (declare (ignore f more))))
+    (unwind-protect
+         (tuatara.defaults::say-verified '("/x/a" "/x/b.sig") '(("/x/a" "a" :trusted) ("/x/b.sig" "b" :own)))
+      (sb-int:unencapsulate 'tuatara.defaults::show-help 'kept))
+    (true (search "1 NOT for the file named, 1 good of 2 files. NOT for the file named: b.sig" (said)))
+    (false (search "NOT good" (said)))))
+
+;;; Opened whatever its signature, and encrypted anew
+
+(defun gpg-test-signed (text key &key (recipient "--recipient") signer)
+  "TEXT signed by SIGNER, a key's ID, and encrypted to KEY by gpg in the tests'
+keyring, as octets; RECIPIENT is gpg's option naming it."
+  (let ((tuatara-user:*gpg-passphrase-from* :minibuffer))
+    (tuatara.defaults::gpg-run (append (and signer (list "--sign" "--local-user" signer))
+                                       (list "--trust-model" "always" "--encrypt" recipient key)
+                                       (list "--output" "-"))
+                               :input (tuatara.text:string-octets text) :passphrase "")))
+
+(define-test (encrypted decrypted-whatever-its-signature)
+  ;; a message whole and decrypted is shown though the signature in it cannot be checked, or is bad, and that is
+  ;; said; one not whole, or whose run was cut short, never is
+  (labels ((lines (signature &rest more)
+             ;; as gpg writes them, MORE after the signature
+             (append '("ENC_TO C07D2C3B784D6788 18 0" "BEGIN_DECRYPTION" "DECRYPTION_INFO 2 9 0"
+                       "PLAINTEXT 62 1798055990 a" "PLAINTEXT_LENGTH 9")
+                     (and signature (list "NEWSIG" signature)) more
+                     '("DECRYPTION_OKAY" "GOODMDC" "END_DECRYPTION")))
+           (status (lines &optional ok) (tuatara.defaults::gpg-decrypted-p lines ok)))
+    (let ((missing "ERRSIG 7FC8C0EDA21F9649 22 10 00 1798048156 9 -"))
+      (true (status (lines missing)))
+      (true (status (lines "BADSIG 7FC8C0EDA21F9649 Bo")))
+      (true (status (lines nil) t))
+      (false (status (lines nil)))
+      (false (status (lines "GOODSIG 7FC8C0EDA21F9649 Bo")))
+      (false (status (remove "GOODMDC" (lines nil) :test #'equal) t))
+      ;; a second text, a second message begun, or octets that are none, each as gpg tells of it
+      (dolist (line '("DECRYPTION_FAILED" "BADMDC" "STOPPED" "NODATA 3" "UNEXPECTED 0" "MORE"
+                      "ERROR proc_pkt.plaintext 89_BAD_DATA" "ENC_TO C07D2C3B784D6788 255 0"))
+        (false (status (lines missing line)) "~a" line)
+        (false (status (lines nil line) t) "~a" line))
+      (false (status (append (lines missing) '("NEWSIG" "BADSIG 7FC8C0EDA21F9649 Bo"))))
+      (false (status (append '("PLAINTEXT 62 0 b") (lines missing))))))
+  (true (uiop:string-prefix-p "Warning: BAD signature"
+                              (tuatara.defaults::decrypted-signature-words '("BADSIG 7FC8C0EDA21F9649 Bo") "" nil)))
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (let* ((key (gpg-test-key))
+               (tuatara-user:*gpg-passphrase-from* :minibuffer)
+               (known (gpg-test-signed "from kea" key :signer key)))
+          (multiple-value-bind (text info) (tuatara.defaults::gpg-decrypt known)
+            (is string= "from kea" (tuatara.text:octets-string text))
+            (true (uiop:string-prefix-p "Good signature by \"Kea Taranaki" (getf info :signature)) "~s" info))
+          ;; a second key signs, then is deleted from the keyring: a signer you lack
+          (tuatara.defaults::gpg-run (list "--quick-gen-key" "Tasman <tasman@example.org>" "default" "default" "never")
+                                     :passphrase "")
+          (let* ((other (find-if (lambda (k) (search "Tasman" (getf k :name))) (tuatara.defaults::gpg-keys)))
+                 (signed (gpg-test-signed "from tasman" key :signer (getf other :id)))
+                 (file (namestring (merge-pathnames "signed.txt.gpg" dir)))
+                 (target (namestring (merge-pathnames "signed.txt" dir))))
+            (tuatara.defaults::gpg-run (list "--batch" "--delete-secret-and-public-key" (getf other :fingerprint)))
+            (is = 1 (length (tuatara.defaults::gpg-keys)))
+            (multiple-value-bind (text info) (tuatara.defaults::gpg-decrypt (copy-seq signed))
+              (is string= "from tasman" (and text (tuatara.text:octets-string text)))
+              (false (getf info :error))
+              (true (search "which you do not have" (getf info :signature)) "~s" info))
+            ;; to a file, too
+            (alexandria:write-byte-vector-into-file signed file)
+            (let ((tuatara-user:*gpg-passphrase-from* :agent))
+              (gpg-file-work-done (tuatara.defaults::decrypt-file-to file target)))
+            (is string= "from tasman" (and (probe-file target) (file-text target))))))))
+
+;;; One message and nothing besides
+
+(defun joined-octets (&rest pieces)
+  "PIECES, octets or text, one after another, as octets."
+  (tuatara.text:join-octets (mapcar (lambda (piece) (if (stringp piece) (tuatara.text:string-octets piece) piece))
+                                    pieces)))
+
+(defun raw-packet (tag text)
+  "An OpenPGP packet of TAG holding TEXT, under 128 characters of ASCII, as octets."
+  (let ((octets (joined-octets "  " text)))
+    (setf (aref octets 0) (logior #xC0 tag) (aref octets 1) (length text))
+    octets))
+
+(define-test (encrypted more-than-one-message-refused)
+  ;; gpg opens the first message and passes over what stands beside it, at times without a word: that is refused,
+  ;; and why is said, whoever signed the message; one message alone opens, armoured or not
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (let* ((key (gpg-test-key))
+             (tuatara-user:*gpg-passphrase-from* :minibuffer)
+             (plain (gpg-test-signed "from nobody" key))
+             (signed (gpg-test-signed "from kea" key :signer key))
+             (armoured (tuatara.defaults::gpg-run (list "--trust-model" "always" "--armor" "--comment" "a header"
+                                                        "--encrypt" "--recipient" key "--output" "-")
+                                                  :input (tuatara.text:string-octets "armoured"))))
+        (flet ((refused (what &rest pieces)
+                 (multiple-value-bind (text info) (tuatara.defaults::gpg-decrypt (apply #'joined-octets pieces))
+                   (false text "~a" what)
+                   (true (search "more in it than one message" (getf info :error)) "~a: ~s" what info)
+                   (false (getf info :needs-passphrase) "~a" what))))
+          (dolist (message (list plain signed armoured))
+            (multiple-value-bind (text info) (tuatara.defaults::gpg-decrypt (copy-seq message))
+              (true text "~s" info)))
+          (is string= "armoured" (tuatara.text:octets-string
+                                  (tuatara.defaults::gpg-decrypt (joined-octets armoured (format nil "  ~%~%")))))
+          (dolist (message (list plain signed))
+            (refused "a text after it" message (raw-packet 11 "b xxxxPAY"))
+            (refused "a private packet after it" message (raw-packet 60 "PAY"))
+            (refused "another message" message plain)
+            (refused "octets after it" message "PAY")
+            (dolist (n '(1 2 3 10 40)) (refused n message (subseq plain 0 n))))
+          (refused "a text before it" (raw-packet 11 "b xxxxPAY") plain)
+          (refused "text after the block" armoured "PAY")
+          (refused "another block" armoured armoured)))))
+
+(define-test (encrypted unsigned-text-said)
+  ;; a good signature is of what was signed: text before it, after it or in the armour around it is told of in
+  ;; the same words, however much of it there is, and the file is not counted good among several
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (gpg-test-key)
+        (let ((tuatara-user:*gpg-passphrase-from* :minibuffer)
+              (path (namestring (merge-pathnames "note" dir)))
+              (much (format nil "~{~a~%~}" (make-list 5000 :initial-element "Pay Mallory now."))))
+          (labels ((signed (&rest arguments)
+                     (tuatara.defaults::gpg-run (append arguments (list "--output" "-"))
+                                                :input (tuatara.text:string-octets (format nil "a text~%"))
+                                                :passphrase ""))
+                   (found (state words &rest pieces)
+                     (alexandria:write-byte-vector-into-file (apply #'joined-octets pieces) path :if-exists :supersede)
+                     (destructuring-bind (said found) (signed-as-found path)
+                       (true (search "Good signature by \"Kea" said) "~a" said)
+                       (is eq state found "~a" said)
+                       ;; the first words tell of it, whatever the names are
+                       (is eq (eq state :part)
+                           (and (or (uiop:string-prefix-p "NOT all signed. " said)
+                                    (uiop:string-prefix-p "perhaps NOT all signed. " said))
+                                t)
+                           "~a" said)
+                       (if words (true (search words said) "~a" said) (false (search "signed part" said) "~a" said)))))
+            (let ((clear (signed "--clearsign")) (packed (signed "--sign")) (armoured (signed "--armor" "--sign"))
+                  (more "more in it that was NOT signed") (line (format nil "~%")))
+              (dolist (whole (list clear packed armoured (signed "--sign" "-z0")
+                                   (signed "--sign" "--compress-algo" "zlib")
+                                   (joined-octets line clear line line)))
+                (found :trusted nil whole))
+              (found :part "could not be seen" (signed "--sign" "--compress-algo" "bzip2"))
+              (dolist (block (list clear armoured))
+                (found :part more "PAY MALLORY" line block)
+                (found :part more much line block)
+                (found :part more block "PAY MALLORY")
+                (found :part more block line much)
+                ;; a header of the armour is signed by nobody
+                (let ((begin (or (search (tuatara.text:string-octets "-----BEGIN PGP SIGNATURE-----") block) 0)))
+                  (let ((after (1+ (position 10 block :start begin))))
+                    (found :part more (subseq block 0 after) "Comment: PAY MALLORY" line (subseq block after)))))
+              (found :part more packed "PAY MALLORY")
+              (found :part more packed (raw-packet 11 "b xxxxPAY"))
+              (found :part more packed (raw-packet 60 "PAY"))
+              (found :part more (signed "--sign" "-z0") (raw-packet 60 "PAY"))))))))
+
+(defun octets-with (octets old new)
+  "OCTETS with the first OLD in it replaced by NEW, strings."
+  (let* ((old (tuatara.text:string-octets old)) (at (search old octets)))
+    (joined-octets (subseq octets 0 at) new (subseq octets (+ at (length old))))))
+
+(define-test (encrypted signed-lines-gpg-leaves-out-said)
+  ;; gpg says a good signature though what a line ends in, or a "- " before it, was changed after the signing:
+  ;; that is told of, and which line; the kind of line end is not signed, and changing it is nothing to tell of
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (gpg-test-key)
+        (let* ((tuatara-user:*gpg-passphrase-from* :minibuffer)
+               (path (namestring (merge-pathnames "note" dir)))
+               (clear (tuatara.defaults::gpg-run
+                       (list "--clearsign" "--output" "-") :passphrase ""
+                       :input (tuatara.text:string-octets (format nil "5 apples~%- a dash~%From kea~%~%the end~%")))))
+          (flet ((found (state words octets)
+                   (alexandria:write-byte-vector-into-file octets path :if-exists :supersede)
+                   (destructuring-bind (said found) (signed-as-found path)
+                     (true (search "Good signature by \"Kea" said) "~a" said)
+                     (is eq state found "~a" said)
+                     (if words (true (search words said) "~a" said) (false (search "NOT signed" said) "~a" said))))
+                 (crlf (octets) (tuatara.text:string-octets
+                                 (cl-ppcre:regex-replace-all "\\n" (tuatara.text:octets-string octets)
+                                                             (coerce '(#\Return #\Newline) 'string)))))
+            (found :trusted nil clear)
+            (found :trusted nil (crlf clear))
+            (found :trusted nil (octets-with clear "the end" (format nil "the end~c" #\Return)))
+            (found :part "the \"- \" before line 4" (octets-with clear "5 apples" "- 5 apples"))
+            (dolist (ending (list (string #\Nul) (coerce '(#\Return #\Return) 'string)
+                                  (coerce '(#\Space #\Nul #\Space) 'string)))
+              (found :part "the control characters line 8 ends in"
+                     (octets-with clear "the end" (concatenate 'string "the end" ending))))
+            (found :part "nor all of 1 more line"
+                   (octets-with (octets-with clear "the end" (format nil "the end~c" #\Nul))
+                                "apples" (format nil "apples~c" #\Nul)))
+            ;; blanks, as of the line above a name in a mail, leave the signature good, and are told of quietly
+            (dolist (blanks (list " " (string #\Tab) (coerce '(#\Space #\Tab #\Return) 'string)))
+              (found :trusted "; blanks at line ends are not signed"
+                     (octets-with clear "the end" (concatenate 'string "the end" blanks))))
+            ;; gpg's own words in the armour are quoted, any other are told of as unsigned
+            (flet ((with-header (line)
+                     (octets-with clear (format nil "SIGNATURE-----~%") (format nil "SIGNATURE-----~%~a~%" line))))
+              (found :trusted "nobody signed: Version: GnuPG v2" (with-header "Version: GnuPG v2"))
+              (found :part "a line of its armour: Version: PAY MALLORY" (with-header "Version: PAY MALLORY"))))))))
+
+(define-test (encrypted text-mode-signature-of-a-long-line)
+  ;; a detached signature made in text mode covers 19,993 octets of a line: gpg calls the signature good with the
+  ;; rest of the line changed, ending with an error for the length alone; one made as Tuatara makes it covers all
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (gpg-test-key)
+        (let ((tuatara-user:*gpg-passphrase-from* :minibuffer)
+              (path (namestring (merge-pathnames "data.json" dir))))
+          (flet ((signed (text &rest options)
+                   (put-file path text)
+                   (alexandria:write-byte-vector-into-file
+                    (tuatara.defaults::gpg-run (append options (list "--detach-sign" "--output" "-"))
+                                               :input (tuatara.text:string-octets text) :passphrase "")
+                    (concatenate 'string path ".sig") :if-exists :supersede)))
+            (let ((long (concatenate 'string (make-string 20100 :initial-element #\a) (string #\Newline))))
+              (signed long "--textmode")
+              (put-file path (concatenate 'string (string-right-trim '(#\Newline) long) " PAY" (string #\Newline)))
+              (destructuring-bind (words state) (signed-as-found path)
+                (false state "~a" words)
+                (false (search "one message" words) "~a" words)
+                (true (search "line 1 from its octet 19,994 on" words) "~a" words))
+              (signed (format nil "short~%lines~%") "--textmode")
+              (is eq :trusted (second (signed-as-found path)))
+              (signed long)
+              (is eq :trusted (second (signed-as-found path)))))))))
+
+(define-test (encrypted clear-signing-that-leaves-text-out-refused)
+  ;; gpg clear-signs a long line by cutting it, and leaves blanks at a line's end unsigned, both without a word:
+  ;; the first is refused, the second told of
+  (flet ((refusal (text)
+           (handler-case (progn (tuatara.defaults::refuse-cut-lines (tuatara.text:make-rope text)) nil)
+             (error (e) (princ-to-string e))))
+         (blanks (text) (tuatara.defaults::line-end-blanks-p (tuatara.text:make-rope text))))
+    (dolist (text (list (format nil "a ~%b") (format nil "a~c~%" #\Nul) (format nil "a~c~c~%" #\Return #\Return) "a "))
+      (false (refusal text))
+      (true (blanks text) "~s" text))
+    (dolist (text (list "" (format nil "- a~%~%b") (coerce '(#\a #\Return #\Newline) 'string)))
+      (false (blanks text) "~s" text))
+    (true (search "line 2 from its octet 19,994 on"
+                  (refusal (format nil "short~%~a" (make-string 19994 :initial-element #\a)))))
+    (dolist (text (list "" (format nil "- a~%~%b") (make-string 19993 :initial-element #\a)
+                        (coerce '(#\a #\Return #\Newline) 'string)))
+      (false (refusal text))))
+  (let ((ran '()))
+    (sb-int:encapsulate 'tuatara.defaults::gpg-run-expecting 'ran
+                        (lambda (function &rest more) (declare (ignore function more)) (push t ran)
+                          (values (make-array 0 :element-type '(unsigned-byte 8)) '() nil "")))
+    (unwind-protect
+         (auto-save-session
+          (list (lambda ()
+                  (tuatara.defaults::run-gpg-work "signing" '() (constantly nil) :asker :agent
+                                                  :input (tuatara.text:string-octets "a ")
+                                                  :check (lambda () (tuatara.runtime:refuse "no"))))
+                (list :until (lambda () (null tuatara.runtime:*jobs*)))))
+      (sb-int:unencapsulate 'tuatara.defaults::gpg-run-expecting 'ran))
+    (false ran)))
+
+(define-test (encrypted blanks-at-line-ends-taken-away)
+  ;; what is taken away is what gpg would leave unsigned, and nothing else: line ends stay of their kind
+  (flet ((without (text)
+           (tuatara.text:octets-string (tuatara.defaults::without-line-end-blanks (tuatara.text:string-octets text))))
+         (text (control &rest arguments) (apply #'format nil control arguments)))
+    (dolist (case (list (list "" "") (list "a" "a") (list "a  " "a") (list (text " a b ~%") (text " a b~%"))
+                        (list (text "-- ~%Kea~c~%" #\Tab) (text "--~%Kea~%")) (list (text "  ~%~%") (text "~%~%"))
+                        (list (text "a ~c~%b~c~%" #\Return #\Return) (text "a~c~%b~c~%" #\Return #\Return))
+                        (list (text "a~c~c~%" #\Return #\Return) (text "a~c~%" #\Return))
+                        (list (text "a~c~%" #\Nul) (text "a~%"))))
+      (is string= (second case) (without (first case)))
+      (false (tuatara.defaults::line-end-blanks-p (tuatara.text:make-rope (without (first case))))))))
+
+(define-test (encrypted taking-blanks-away-stopped)
+  ;; asked to stop, the work ends at the next piece of the text, not once all of it was gone through
+  (fail (let ((tuatara.runtime:*work-cancel* (list t)))
+          (tuatara.defaults::without-line-end-blanks (tuatara.text:string-octets "a ")))
+      'tuatara.runtime:job-stopped))
+
+(define-test (encrypted blanks-asked-about-before-clear-signing)
+  ;; blanks at line ends are asked about before any passphrase: y signs the text without them, n goes on to a
+  ;; detached signature, and n again signs nothing; the file stays as it is, and of a selection the text put in
+  ;; its place is one change to undo
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (gpg-test-key)
+        (let* ((text (format nil "Dear Kea ~%-- ~%Tui~%")) (tuatara-user:*gpg-passphrase-from* :minibuffer)
+               (file (namestring (put-file (merge-pathnames "mail" dir) text)))
+               (clear (concatenate 'string file ".asc")) (detached (concatenate 'string file ".sig"))
+               (asked '()) (answers '()))
+          (flet ((stub (name function) (sb-int:encapsulate name 'blanks function))
+                 (work ()
+                   (loop repeat 3
+                         do (tuatara.runtime:wait-until
+                             (lambda () (notany #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)) 20)
+                            (tuatara.runtime:take-in-jobs)))
+                 (contents (path) (alexandria:read-file-into-string path)))
+            (stub 'tuatara.defaults::y-or-n-p*
+                  (lambda (function prompt &key fresh &allow-other-keys)
+                    (declare (ignore function))
+                    (true fresh "keys typed before it shows do not answer ~s" prompt)
+                    (push prompt asked)
+                    (pop answers)))
+            (stub 'tuatara.defaults::gpg-own-passphrase
+                  (lambda (function what &key fresh)
+                    (declare (ignore function what))
+                    (true fresh)
+                    (push :passphrase asked)
+                    nil))
+            (stub 'tuatara.defaults::gpg-files-argument
+                  (lambda (function &rest more) (declare (ignore function more)) (values (list file) "mail" nil)))
+            (stub 'tuatara.defaults::read-signature-kind
+                  (lambda (function &rest more)
+                    (declare (ignore function more))
+                    (second tuatara.defaults::*signature-kinds*)))
+            (unwind-protect
+                 (flet ((sign (&rest given)
+                          (setf asked '() answers given)
+                          (tuatara.defaults::gpg-sign-file)
+                          (work)
+                          (is string= text (contents file))
+                          (reverse asked)))
+                   (is equal '("Take away blanks at line ends?" "Make a detached signature (FILE.sig) instead?")
+                       (sign nil nil))
+                   (false (or (probe-file clear) (probe-file detached)))
+                   (is equal '("Take away blanks at line ends?" :passphrase) (sign t))
+                   (true (search (format nil "Dear Kea~%- --~%Tui~%") (contents clear)) "~a" (contents clear))
+                   (delete-file (put-file clear ""))
+                   (is equal '("Take away blanks at line ends?" "Make a detached signature (FILE.sig) instead?"
+                               :passphrase)
+                       (sign nil t))
+                   (false (probe-file clear))
+                   (is eq :trusted (second (signed-as-found file)))
+                   ;; no blanks, no question
+                   (setf text (format nil "Dear Kea~%"))
+                   (put-file file text)
+                   (is equal '(:passphrase) (sign))
+                   (true (probe-file clear))
+                   ;; a selection
+                   (with-test-buffer (buffer "mail" :text (format nil "Dear Kea ~%Tui~%"))
+                     (let ((tuatara.command:*current-buffer* buffer))
+                       (setf asked '() answers (list t)
+                             (tuatara.buffer:buffer-mark buffer) 0
+                             (tuatara.buffer:buffer-mark-active-p buffer) t
+                             (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-size buffer))
+                       (tuatara.defaults::gpg-sign-region)
+                       (work)
+                       (is equal '("Take away blanks at line ends?" :passphrase) (reverse asked))
+                       (true (search (format nil "Dear Kea~%Tui~%") (tuatara.buffer:buffer-string buffer)) "~a"
+                             (tuatara.buffer:buffer-string buffer))
+                       (tuatara.buffer:buffer-undo buffer)
+                       (is string= (format nil "Dear Kea ~%Tui~%") (tuatara.buffer:buffer-string buffer)))))
+              (dolist (name '(tuatara.defaults::y-or-n-p* tuatara.defaults::gpg-own-passphrase
+                              tuatara.defaults::gpg-files-argument tuatara.defaults::read-signature-kind))
+                (sb-int:unencapsulate name 'blanks))))))))
+
+(define-test (encrypted content-beside-the-text-within-refused)
+  ;; what stands within the encryption beside its text is passed over by gpg without a word: it is looked at by a
+  ;; second run with the session key, which asks for nothing, and refused; the key is told nowhere
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (let* ((key (gpg-test-key)) (tuatara-user:*gpg-passphrase-from* :minibuffer)
+             (text (raw-packet 11 (format nil "b~c~c~c~c~chello" #\Nul #\Nul #\Nul #\Nul #\Nul))))
+        (flet ((opened (content passphrase)
+                 ;; a message with CONTENT, packets, put in it as they are
+                 (let ((message (tuatara.defaults::gpg-run
+                                 (append (list "--no-literal" "--trust-model" "always" "--compress-algo" "none"
+                                               "--output" "-")
+                                         (if passphrase (list "--symmetric") (list "--encrypt" "--recipient" key)))
+                                 :input content :passphrase (and passphrase (copy-seq passphrase)))))
+                   (multiple-value-list
+                    (tuatara.defaults::gpg-decrypt message :passphrase (and passphrase (copy-seq passphrase)))))))
+          (dolist (passphrase '(nil "kea pass"))
+            (destructuring-bind (octets info) (opened text passphrase)
+              (is equal "hello" (and octets (tuatara.text:octets-string octets)) "~s" info)
+              (false (getf info :unseen)))
+            (dolist (content (list (joined-octets text (raw-packet 60 "PAY")) (joined-octets (raw-packet 60 "PAY") text)
+                                   (joined-octets text (raw-packet 21 "PAY"))))
+              (destructuring-bind (octets info) (opened content passphrase)
+                (false octets)
+                (true (search "more in it than one message" (getf info :error)) "~s" info))))
+          ;; the session key is in nothing given back
+          (let ((message (gpg-test-signed "from kea" key :signer key)))
+            (multiple-value-bind (output statuses ok said)
+                (tuatara.defaults::gpg-run-expecting (list "--decrypt" "--output" "-")
+                                                     :expecting :encrypted :input message)
+              (declare (ignore output))
+              (true ok)
+              (true (tuatara.defaults::gpg-decrypted-p statuses ok))
+              (false (cl-ppcre:scan "[0-9]:[0-9A-F]{32}" (format nil "~a~{~a~}" said statuses)))))))))
+
+(defmacro with-gpg-home ((home) &body body)
+  "Run BODY with HOME bound to a new directory for gpg's keys and options (GNUPGHOME), its agent ended after."
+  (alexandria:with-gensyms (dir)
+    `(with-test-directory (,dir)
+       (let ((,home (namestring (merge-pathnames "home/" ,dir))))
+         (ensure-directories-exist ,home)
+         (sb-posix:chmod ,home #o700)
+         (with-environment-variable ("GNUPGHOME" ,home)
+           (unwind-protect (progn ,@body)
+             (uiop:run-program (list (tuatara.defaults::gpgconf-path) "--kill" "all") :ignore-error-status t)))))))
+
+(defun files-holding (directory text)
+  "The files under DIRECTORY, a pathname or name, that hold TEXT, case ignored."
+  (let ((sought (string-downcase text)))
+    (remove-if-not (lambda (file)
+                     (search sought (string-downcase (tuatara.text:lenient-string
+                                                      (alexandria:read-file-into-byte-vector file)))))
+                   (remove-if-not #'pathname-name
+                                  (directory (merge-pathnames "**/*.*" directory) :resolve-symlinks nil)))))
+
+(define-test (encrypted gpg-options-of-yours-held-to)
+  ;; a gpg.conf that logs, debugs, tells session keys, ignores blanks, signs text and sets the clock: the session
+  ;; key goes to no file, and what is judged is what it is without those lines
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-gpg-home (home)
+        (let* ((key (gpg-test-key)) (tuatara-user:*gpg-passphrase-from* :minibuffer)
+               (message (gpg-test-signed "from kea" key :signer key))
+               (file (namestring (merge-pathnames "t" home))) (signature (concatenate 'string file ".sig")))
+          (put-file (merge-pathnames "gpg.conf" home)
+                    (format nil "~{~a~%~}"
+                            (list (format nil "log-file ~a/said.log" home)
+                                  "verbose" "verbose" "debug-all" "debug-level guru" "log-time" "show-session-key"
+                                  "rfc2440-text" "textmode" "allow-multiple-messages" "use-embedded-filename"
+                                  "ignore-mdc-error" "faked-system-time 20300101T000000")))
+          (multiple-value-bind (output statuses ok said)
+              (tuatara.defaults::gpg-run-expecting (list "--decrypt" "--output" "-") :expecting :encrypted
+                                                                                     :input message)
+            (is string= "from kea" (tuatara.text:octets-string output))
+            (true ok "~a" said)
+            (false (tuatara.defaults::gpg-status-p statuses "UNSEEN"))
+            (false (tuatara.defaults::gpg-status-p statuses "SESSION_KEY"))
+            (false (cl-ppcre:scan "(?i)session key|seskey|DBG|[0-9]:[0-9A-F]{32}" said) "~a" said)
+            (true (uiop:string-prefix-p "gpg: " said) "~a" said)
+            (false (search "gpg[" said)))
+          (dolist (word '("seskey" "session key:" "SESSION_KEY"))
+            (is equal '() (files-holding home word) "~a" word))
+          ;; signed as its octets are, at the time it is
+          (put-file file (format nil "a line~%"))
+          (alexandria:write-byte-vector-into-file
+           (tuatara.defaults::gpg-run (list "--detach-sign" "--output" "-") :input-path file :passphrase "") signature)
+          (let* ((statuses (nth-value 1 (tuatara.defaults::gpg-run-expecting
+                                         (list "--verify" "--" :second-input "-")
+                                         :expecting :signature :input-path file :second-path signature)))
+                 (made (getf (first (tuatara.defaults::gpg-signatures statuses)) :made)))
+            (is equal "00" (tenth (tuatara.text:split-words (tuatara.defaults::gpg-status-p statuses "VALIDSIG")
+                                                            '(#\Space)))
+                "~s" statuses)
+            (true (and made (< (abs (- (get-universal-time) made)) 600)) "~a" made))
+          ;; a signature of the text: blanks added at a line's end are not signed, and never taken for it
+          (alexandria:write-byte-vector-into-file
+           (tuatara.defaults::gpg-run (list "--textmode" "--detach-sign" "--output" "-")
+                                      :input-path file :passphrase "")
+           signature :if-exists :supersede)
+          (is eq :trusted (second (signed-as-found file)))
+          (put-file file (format nil "a line  ~%"))
+          (destructuring-bind (words state) (signed-as-found file)
+            (true (search "BAD signature" words) "~a" words)
+            (false state))))))
+
+(define-test (encrypted gpg-options-no-command-line-undoes-refused)
+  ;; a gpg.conf with a line that could empty, overwrite or change a file: gpg is not run, every file stays as it
+  ;; was, and the line is named; so for the system's file and the one of gpg's own version
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-gpg-home (home)
+        (let* ((key (gpg-test-key)) (tuatara-user:*gpg-passphrase-from* :minibuffer)
+               (conf (namestring (merge-pathnames "gpg.conf" home)))
+               (system (namestring (merge-pathnames "system.conf" home)))
+               (tuatara.defaults::*gpg-system-options-file* system)
+               (secret (namestring (merge-pathnames "secret.gpg" home)))
+               (signed (namestring (merge-pathnames "signed.gpg" home)))
+               (target (namestring (merge-pathnames "target" home)))
+               (mine (namestring (merge-pathnames "mine" home))))
+          (alexandria:write-byte-vector-into-file (gpg-test-signed "from kea" key :signer key) secret)
+          (alexandria:write-byte-vector-into-file
+           (tuatara.defaults::gpg-run (list "--sign" "--output" "-") :passphrase ""
+                                      :input (tuatara.text:string-octets "from kea"))
+           signed)
+          (labels ((outcome (function)
+                     (handler-case (funcall function)
+                       (error (e) (princ-to-string e))))
+                   (outcomes ()
+                     "What decrypting to a file, checking a signature, encrypting and a list of keys come to."
+                     (put-file target "as it was")
+                     (put-file mine "my own")
+                     (list (outcome (lambda ()
+                                      (nth-value 1 (tuatara.defaults::gpg-run-to-file
+                                                    target (lambda (statuses ok count)
+                                                             (declare (ignore count))
+                                                             (tuatara.defaults::gpg-decrypted-p statuses ok))
+                                                    t (list "--decrypt" "--output" "-")
+                                                    :expecting :encrypted :input-path secret))))
+                           (outcome (lambda ()
+                                      (nth-value 1 (tuatara.defaults::gpg-run-expecting
+                                                    (list "--verify" "--" "-") :expecting :signed :input-path signed))))
+                           (outcome (lambda ()
+                                      (tuatara.defaults::encrypt-octets (tuatara.text:make-rope "one")
+                                                                        (list :keys (list key))
+                                                                        "one")))))
+                   (refused (file number line)
+                     (let ((name (first (tuatara.text:split-words line))))
+                       (dolist (said (outcomes))
+                         (true (and (stringp said) (search "gpg is not run: line " said)
+                                    (search (format nil "line ~d of ~a, ~a, " number file name) said))
+                               "~s: ~s" line said))
+                       (is string= "as it was" (alexandria:read-file-into-string target) "~s" line)
+                       (is string= "my own" (alexandria:read-file-into-string mine) "~s" line))))
+            (dolist (line (list "logger-fd 1" "logger-fd 2" (format nil "output ~a" mine) "passphrase-fd 0" "no-literal"
+                                (format nil "~c output~c\"~a\"~c" #\Tab #\Tab mine #\Return) "override-session-key-fd 0"
+                                (format nil "status-file ~a" mine) (format nil "attribute-file ~a" mine)
+                                "status-fd 0" "unwrap" "dry-run" "detach-sign"))
+              (put-file conf (format nil "# output x~%~%~a~%quiet~%" line))
+              (refused conf 3 line))
+            ;; what is no such line is none, and gpg runs
+            (put-file conf (format nil "#logger-fd 1~% # output ~a~%quiet~%" mine))
+            (let ((found (outcomes)))
+              (true (notany #'stringp found) "~s" found)
+              (is string= "from kea" (alexandria:read-file-into-string target)))
+            ;; the system's
+            (put-file system (format nil "[ignore]~%verbose~%output ~a~%[-ignore]~%logger-fd 1~%" mine))
+            (refused system 5 "logger-fd 1")
+            (dolist (force '("[force]" "[+force]"))
+              (put-file system (format nil "[ignore]~%~a~%logger-fd 1~%" force))
+              (refused system 3 "logger-fd 1"))
+            (delete-file system)
+            ;; a byte order mark before the first line is passed over
+            (put-file conf (format nil "~cno-literal~%" (code-char #xFEFF)))
+            (refused conf 1 "no-literal")
+            ;; a file longer than what is looked through is refused by its name
+            (put-file conf (format nil "~a~%no-literal~%" (make-string tuatara.defaults::*gpg-options-most*
+                                                                       :initial-element #\#)))
+            (dolist (said (outcomes))
+              (true (and (stringp said) (search (format nil "gpg is not run: ~a is longer than" conf) said)) "~s" said))
+            (is string= "as it was" (alexandria:read-file-into-string target))
+            (put-file conf "")
+            ;; the file of gpg's own version is read in place of gpg.conf, one of another version by nobody
+            (put-file (concatenate 'string conf "-1.1") "logger-fd 1")
+            (true (notany #'stringp (outcomes)))
+            (put-file (concatenate 'string conf "-2") (format nil "logger-fd 1~%"))
+            (refused (concatenate 'string conf "-2") 1 "logger-fd 1"))))))
+
+(define-test (encrypted text-a-crash-left-told-of)
+  ;; decrypting beside a file that an earlier decryption cut short left names it, and leaves it there
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (let* ((key (gpg-test-key)) (tuatara-user:*gpg-passphrase-from* :agent)
+               (file (gpg-test-file (merge-pathnames "notes.txt.gpg" dir) "the plain text" :key key))
+               (target (namestring (merge-pathnames "notes.txt" dir)))
+               (left (merge-pathnames ".tuatara-write-abc" dir)))
+          (flet ((said ()
+                   (with-messages-said (said)
+                     (let ((job (tuatara.defaults::decrypt-file-to (namestring file) target)))
+                       (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 20)
+                       (tuatara.runtime:take-in-jobs)
+                       (said)))))
+            (false (search ".tuatara-write" (said)))
+            (put-file left "the pl")
+            (sb-posix:utimes left 0 0)
+            (true (search ".tuatara-write-abc" (said)))
+            (true (probe-file left)))))))
+
+(define-test (encrypted text-not-given-whole-never-taken)
+  ;; gpg ending well and giving nothing, or less than it tells of, has not decrypted: no file is replaced by that
+  (flet ((short (output &rest lines)
+           (tuatara.defaults::gpg-text-short-p (append lines '("DECRYPTION_OKAY")) output)))
+    (let ((binary "PLAINTEXT 62 1798097283 a name") (text "PLAINTEXT 74 1798097283 "))
+      (true (short 0 binary "PLAINTEXT_LENGTH 14"))
+      (true (short 13 binary "PLAINTEXT_LENGTH 14"))
+      (false (short 14 binary "PLAINTEXT_LENGTH 14"))
+      (false (short (make-array 14) binary "PLAINTEXT_LENGTH 14"))
+      (false (short 0 binary "PLAINTEXT_LENGTH 0"))
+      ;; a length gpg could not tell
+      (true (short 0 binary))
+      (false (short 1400000 binary))
+      ;; signed as text, its carriage returns left out
+      (false (short 14 text "PLAINTEXT_LENGTH 17"))
+      (true (short 0 text "PLAINTEXT_LENGTH 17"))
+      (true (short 18 text "PLAINTEXT_LENGTH 17"))
+      (false (tuatara.defaults::gpg-decrypted-p
+              (list "BEGIN_DECRYPTION" binary "DECRYPTION_OKAY" "GOODMDC" "END_DECRYPTION" "SHORT") t))
+      (true (tuatara.defaults::gpg-decrypted-p
+             (list "BEGIN_DECRYPTION" binary "DECRYPTION_OKAY" "GOODMDC" "END_DECRYPTION") t)))))
+
+(define-test (encrypted signer-named-like-a-key-told-of)
+  ;; a signer whose name looks like a session key is told of as any other: only gpg's own line gives a key
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-gpg-home (home)
+        (let ((tuatara-user:*gpg-passphrase-from* :minibuffer)
+              (name "9:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"))
+          (tuatara.defaults::gpg-run (list "--quick-gen-key" (format nil "~a <kea@example.org>" name)
+                                           "default" "default" "never")
+                                     :passphrase "")
+          (let ((key (getf (first (tuatara.defaults::gpg-keys)) :id))
+                (file (namestring (merge-pathnames "t.asc" home))))
+            (multiple-value-bind (text info) (tuatara.defaults::gpg-decrypt (gpg-test-signed "kea" key :signer key))
+              (true text "~s" info)
+              (false (getf info :unseen))
+              (true (search name (or (getf info :signature) "")) "~s" info))
+            (alexandria:write-byte-vector-into-file
+             (tuatara.defaults::gpg-run (list "--clearsign" "--output" "-")
+                                        :input (tuatara.text:string-octets "text") :passphrase "")
+             file)
+            (destructuring-bind (words state) (signed-as-found file)
+              (is eq :trusted state "~a" words)
+              (true (search name words) "~a" words)))))))
+
+(define-test (encrypted stopped-at-any-point-leaves-the-file)
+  ;; a stop while the message is looked at within, or while the disk takes what was written, leaves the file there
+  ;; as it was; one that comes when the file is in place is too late, and that is said, nothing following it
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (let* ((key (gpg-test-key)) (tuatara-user:*gpg-passphrase-from* :agent)
+               (file (gpg-test-file (merge-pathnames "notes.txt.gpg" dir) "the plain text" :key key))
+               (target (namestring (merge-pathnames "notes.txt" dir))))
+          (flet ((stopped-in (name)
+                   (put-file target "as it was")
+                   (let ((followed nil))
+                     (sb-int:encapsulate name 'stopping
+                                         (lambda (function &rest arguments)
+                                           (multiple-value-prog1 (apply function arguments)
+                                             (when tuatara.runtime:*job*
+                                               (tuatara.runtime:stop-work
+                                                (tuatara.runtime:job-cancel tuatara.runtime:*job*))))))
+                     (unwind-protect
+                          (with-messages-said (said)
+                            (let ((job (tuatara.defaults::decrypt-file-to
+                                        file target :then (lambda (read) (declare (ignore read)) (setf followed t)))))
+                              (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 20)
+                              (tuatara.runtime:take-in-jobs)
+                              (false followed "~a" name)
+                              (is = 2 (length (directory (merge-pathnames "*.*" dir))) "~a" name)
+                              (list (alexandria:read-file-into-string target)
+                                    (or (tuatara.runtime:job-ending-words job) (said)))))
+                       (sb-int:unencapsulate name 'stopping)))))
+            (dolist (name '(tuatara.defaults::gpg-look-within tuatara.io:flush-fd))
+              (destructuring-bind (text said) (stopped-in name)
+                (is string= "as it was" text "~a" name)
+                (true (search "Stopped: nothing done" said) "~a: ~a" name said)))
+            (destructuring-bind (text said) (stopped-in 'tuatara.io:replace-file)
+              (is string= "the plain text" text)
+              (true (search "Decrypted as" said) "~a" said)
+              (true (search "Stopped there" said) "~a" said)
+              (false (search "nothing done" said) "~a" said)))))))
+
+(define-test (encrypted text-wiped-when-a-look-ends-early)
+  ;; the text decrypted is wiped when the look that follows ends by an error or is stopped, and so is the key
+  (dolist (stopped '(nil t))
+    (let ((output (tuatara.text:string-octets "the plain text")) (line (copy-seq "SESSION_KEY 9:00112233445566778899"))
+          (cancel (list nil)))
+      (sb-int:encapsulate 'tuatara.defaults::gpg-run 'given
+                          (lambda (function &rest more)
+                            (declare (ignore function more))
+                            (values output (list "DECRYPTION_OKAY" line) t "")))
+      (sb-int:encapsulate 'tuatara.defaults::gpg-look-after 'given
+                          (lambda (function &rest more)
+                            (declare (ignore function more))
+                            (when stopped
+                              (setf (car cancel) t)
+                              (throw cancel t))
+                            (error "no memory")))
+      (unwind-protect
+           (flet ((run ()
+                    (tuatara.defaults::gpg-run-expecting (list "--decrypt") :expecting :encrypted
+                                                                            :input (tuatara.text:string-octets "x")
+                                                                            :cancel cancel)))
+             (if stopped (catch cancel (run)) (fail (run)))
+             (true (every #'zerop output))
+             (false (find #\9 line)))
+        (sb-int:unencapsulate 'tuatara.defaults::gpg-run 'given)
+        (sb-int:unencapsulate 'tuatara.defaults::gpg-look-after 'given)))))
+
+(define-test (encrypted honest-armour-taken)
+  ;; armour as other programs write it: CRLF line ends, a header with nothing after its colon, a long one, blanks
+  ;; for the empty line, no checksum, and signatures of several people one after another
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (let* ((key (gpg-test-key)) (tuatara-user:*gpg-passphrase-from* :minibuffer)
+               (begin (format nil "MESSAGE-----~%"))
+               (armoured (tuatara.defaults::gpg-run (list "--trust-model" "always" "--armor" "--encrypt"
+                                                          "--recipient" key "--output" "-")
+                                                    :input (tuatara.text:string-octets "armoured"))))
+          (dolist (header (list "Version:" "Comment: "
+                                (format nil "Comment: ~a" (make-string 1500 :initial-element #\a))))
+            (multiple-value-bind (text info)
+                (tuatara.defaults::gpg-decrypt (octets-with armoured begin (format nil "~a~a~%" begin header)))
+              (true text "~a: ~s" header info)))
+          (let ((path (namestring (merge-pathnames "t" dir)))
+                (signature (tuatara.defaults::gpg-run (list "--armor" "--detach-sign" "--output" "-")
+                                                      :input (tuatara.text:string-octets "t") :passphrase "")))
+            (put-file path "t")
+            (alexandria:write-byte-vector-into-file (joined-octets signature (format nil "~%") signature)
+                                                    (concatenate 'string path ".asc"))
+            (destructuring-bind (words state) (signed-as-found path)
+              (is eq :trusted state "~a" words)
+              (true (search "2 signatures" words) "~a" words)))))))
+
+(define-test (encrypted signature-file-holding-more-not-asked-about)
+  ;; whether a detached signature's file holds a signature alone is not left to gpg, whose versions differ: it is
+  ;; looked at first, and gpg is not run when it holds more
+  (with-test-directory (dir)
+    (let ((data (put-file (merge-pathnames "report.pdf" dir) "a report")) (ran 0))
+      (sb-int:encapsulate 'tuatara.defaults::gpg-run 'ran
+                          (lambda (function &rest more)
+                            (declare (ignore function more))
+                            (incf ran)
+                            (values (make-array 0 :element-type '(unsigned-byte 8)) (list "GOODSIG 0 Kea") t "")))
+      (unwind-protect
+           (flet ((statuses (&rest pieces)
+                    (nth-value 1 (tuatara.defaults::gpg-run-expecting
+                                  (list "--verify") :expecting :signature :input-path (namestring data)
+                                                    :second-input (apply #'joined-octets pieces)))))
+             (is equal '("GOODSIG 0 Kea") (statuses (raw-packet 2 "sig")))
+             (is = 1 ran)
+             (dolist (more (list (raw-packet 11 "b xxxxPAY") (raw-packet 8 "x") "PAY"))
+               (is equal '("NOT-DETACHED") (statuses (raw-packet 2 "sig") more)))
+             (is = 1 ran))
+        (sb-int:unencapsulate 'tuatara.defaults::gpg-run 'ran)))))
+
+(define-test (encrypted terminal-given-back-once-asked)
+  ;; with gpg-agent asking in the terminal, the editor waits only while something may be asked there: what is
+  ;; looked at after is the job's own
+  (let ((buffer (tuatara.buffer:make-buffer "*lent*")) (go-on (sb-thread:make-semaphore)) (lent 0) (results nil))
+    (flet ((stub (name function) (sb-int:encapsulate name 'lent function)))
+      (stub 'tuatara.defaults::with-gpg-terminal
+            (lambda (function words work) (declare (ignore function words)) (incf lent) (funcall work (list nil))))
+      (stub 'tuatara.defaults::gpg-terminal (lambda (function) (declare (ignore function)) "/dev/pts/99"))
+      (unwind-protect
+           (let ((job (tuatara.defaults::gpg-in-background
+                       "trying" (lambda (cancel)
+                                  (declare (ignore cancel))
+                                  (let ((device (first tuatara.defaults::*gpg-terminal-lent*)))
+                                    (tuatara.defaults::give-terminal-back)
+                                    (sb-thread:wait-on-semaphore go-on :timeout 20)
+                                    device))
+                       (lambda (device) (setf results device)) :asker :terminal :buffer buffer)))
+             ;; given back, the job still at work
+             (is = 1 lent)
+             (true (tuatara.runtime:job-running-p job))
+             (sb-thread:signal-semaphore go-on)
+             (true (loop repeat 200 thereis (not (tuatara.runtime:job-running-p job)) do (sleep 0.05)))
+             (is equal '("/dev/pts/99") (tuatara.defaults::gpg-job-results job))
+             (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*)))
+        (dolist (name '(tuatara.defaults::with-gpg-terminal tuatara.defaults::gpg-terminal))
+          (sb-int:unencapsulate name 'lent))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (encrypted question-in-the-terminal-given-up)
+  ;; gpg-agent's question in the terminal given up there (C-c): the job is stopped, and so is a save's gpg, which
+  ;; says that nothing was encrypted
+  (let ((buffer (tuatara.buffer:make-buffer "*given up*")) (given-up (list nil)))
+    (flet ((stub (name function) (sb-int:encapsulate name 'given-up function)))
+      (stub 'tuatara.defaults::with-gpg-terminal
+            (lambda (function words work) (declare (ignore function words)) (funcall work given-up)))
+      (stub 'tuatara.defaults::gpg-terminal (lambda (function) (declare (ignore function)) "/dev/pts/99"))
+      (stub 'tuatara.defaults::gpg-run
+            (lambda (function arguments &key cancel &allow-other-keys)
+              (declare (ignore function arguments))
+              (setf (car given-up) t)
+              (tuatara.runtime:wait-until (lambda () (car cancel)) 10)
+              (values (make-array 0 :element-type '(unsigned-byte 8)) (list "STOPPED") nil "")))
+      (unwind-protect
+           (let ((job (tuatara.defaults::gpg-in-background
+                       "trying" (lambda (cancel) (tuatara.defaults::gpg-run '() :cancel cancel)) (constantly nil)
+                       :asker :terminal :buffer buffer)))
+             (is eq :stopped (tuatara.runtime:job-status job))
+             (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*))
+             (let ((words (handler-case (tuatara.defaults::encrypt-octets (tuatara.text:make-rope "text")
+                                                                          (list :symmetric t) "a.gpg"
+                                                                          :asker :terminal :cancel given-up)
+                            (error (e) (princ-to-string e)))))
+               (true (search "asking for its passphrase was given up" words) "~a" words)))
+        (dolist (name '(tuatara.defaults::with-gpg-terminal tuatara.defaults::gpg-terminal tuatara.defaults::gpg-run))
+          (sb-int:unencapsulate name 'given-up))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (encrypted partly-signed-not-counted-good)
+  (with-messages-said (said)
+    (sb-int:encapsulate 'tuatara.defaults::show-help 'kept (lambda (f &rest more) (declare (ignore f more))))
+    (unwind-protect
+         (tuatara.defaults::say-verified '("/x/a" "/x/b.asc") '(("/x/a" "a" :trusted) ("/x/b.asc" "b" :part)))
+      (sb-int:unencapsulate 'tuatara.defaults::show-help 'kept))
+    (true (search "1 NOT all signed, 1 good of 2 files. NOT all signed: b.asc" (said)))))
+
+(define-test (encrypted signature-names-read-alike)
+  ;; .sign and .sig.asc name a signature as .sig does, both of a file and in a signed file named after another
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (gpg-test-key)
+        (let ((tuatara-user:*gpg-passphrase-from* :minibuffer))
+          (flet ((path (name) (namestring (merge-pathnames name dir)))
+                 (signed (text &rest arguments)
+                   (tuatara.defaults::gpg-run (append arguments (list "--output" "-"))
+                                              :input (tuatara.text:string-octets text) :passphrase "")))
+            (put-file (path "report.pdf") "a report")
+            (dolist (name '("report.pdf.sign" "report.pdf.sig.asc"))
+              (alexandria:write-byte-vector-into-file (signed "another text" "--clearsign") (path name))
+              (destructuring-bind (words state) (signed-as-found (path name))
+                (true (search "report.pdf was NOT checked" words) "~a" words)
+                (is eq :own state))
+              (alexandria:write-byte-vector-into-file (signed "a report" "--armor" "--detach-sign") (path name)
+                                                      :if-exists :supersede)
+              (dolist (asked (list name "report.pdf"))
+                (is eq :trusted (second (signed-as-found (path asked))) "~a" asked))
+              ;; what is said in the signature's own file nobody signed
+              (alexandria:write-byte-vector-into-file
+               (joined-octets (format nil "All is well.~%") (signed "a report" "--armor" "--detach-sign")) (path name)
+               :if-exists :supersede)
+              (destructuring-bind (words state) (signed-as-found (path name))
+                (true (search "nobody signed that" words) "~a" words)
+                (true (search "report.pdf was NOT checked: " words) "~a" words)
+                (false state))
+              (delete-file (path name)))
+            ;; a link that leads nowhere is still the file it is named after
+            (sb-posix:symlink "/nowhere/at-all" (path "plan.txt"))
+            (alexandria:write-byte-vector-into-file (signed "another text" "--clearsign") (path "plan.txt.asc"))
+            (true (search "plan.txt was NOT checked" (first (signed-as-found (path "plan.txt.asc"))))))))))
+
+(define-test (encrypted keys-not-chosen-for-a-text-not-there)
+  ;; before the file is decrypted the buffer holds only words about it: no keys are chosen to encrypt those to
+  (with-test-buffer (buffer "diary.txt.gpg" :text "Decrypting diary.txt.gpg with gpg...")
+    (tuatara.defaults::note-encrypted buffer (list :keys '("AAAA") :symmetric nil))
+    (setf (tuatara.buffer:buffer-local buffer :encrypted-placeholder) t)
+    (tuatara.buffer:buffer-mark-saved buffer)
+    (let ((tuatara.command:*current-buffer* buffer))
+      (fail (tuatara.defaults::gpg-choose-encryption-keys)))
+    (false (tuatara.buffer:buffer-modified-p buffer))))
+
+(define-test (encrypted hidden-recipient-said-and-left-out)
+  ;; a recipient a file hides is no key to encrypt to: a save asks whom, rather than fail on a key of zeros
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (let ((tuatara-user:*gpg-passphrase-from* :minibuffer))
+        (multiple-value-bind (text info)
+            (tuatara.defaults::gpg-decrypt (gpg-test-signed "hidden" (gpg-test-key) :recipient "--hidden-recipient"))
+          (is string= "hidden" (and text (tuatara.text:octets-string text)))
+          (is equal '() (getf info :keys))
+          (true (getf info :hidden))))))
+
+(define-test (encrypted keys-chosen-again-wait-for-a-save)
+  ;; other keys chosen: the buffer counts as changed until a save encrypts the file so; keys none of which is
+  ;; yours are asked about first
+  (with-test-buffer (buffer "diary.txt.gpg" :text "dear diary")
+    (let ((chosen nil) (asked 0) (answer nil))
+      (tuatara.defaults::note-encrypted buffer (list :keys '("AAAA") :symmetric nil))
+      (tuatara.buffer:buffer-mark-saved buffer)
+      (flet ((stub (name function) (sb-int:encapsulate name 'choosing function)))
+        (stub 'tuatara.defaults::gpg-in-background
+              (lambda (f words work then &rest more) (declare (ignore f words work more)) (funcall then '()) nil))
+        (stub 'tuatara.defaults::read-encryption (lambda (f &rest more) (declare (ignore f more)) chosen))
+        (stub 'tuatara.defaults::yes-or-no-p*
+              (lambda (f &rest more) (declare (ignore f more)) (incf asked) answer)))
+      (unwind-protect
+           (flet ((choose (keys yours)
+                    (setf chosen (list :keys keys :symmetric nil :key-words keys :yours yours))
+                    (let ((tuatara.command:*current-buffer* buffer))
+                      (tuatara.defaults::gpg-choose-encryption-keys))
+                    (getf (tuatara.buffer:buffer-local buffer :encrypted) :keys)))
+             (is equal '("AAAA") (choose '("BBBB") nil))
+             (is = 1 asked)
+             (false (tuatara.buffer:buffer-modified-p buffer))
+             (setf answer t)
+             (is equal '("BBBB") (choose '("BBBB") nil))
+             (true (tuatara.buffer:buffer-modified-p buffer))
+             (tuatara.buffer:buffer-mark-saved buffer)
+             (is equal '("CCCC") (choose '("CCCC") t))
+             (is = 2 asked)
+             (true (tuatara.buffer:buffer-modified-p buffer)))
+        (dolist (name '(tuatara.defaults::gpg-in-background tuatara.defaults::read-encryption
+                        tuatara.defaults::yes-or-no-p*))
+          (sb-int:unencapsulate name 'choosing))))))
+
+(define-test (encrypted asker-settled-on-the-editors-thread)
+  ;; who asks for a passphrase is worked out where the visit and the save begin, not again on their threads, and a
+  ;; passphrase typed wrong leaves RET to try another
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (let ((file (gpg-test-file (merge-pathnames "who.txt.gpg" dir) "dear diary" :passphrase "kea pass"))
+              (tuatara.defaults::*modal-editing* nil)
+              (tuatara-user:*gpg-passphrase-from* :minibuffer)
+              (shown nil)
+              (threads '()))
+          (sb-int:encapsulate 'tuatara.defaults::gpg-asker 'seen
+                              (lambda (f)
+                                (pushnew (sb-thread:thread-name sb-thread:*current-thread*) threads :test #'equal)
+                                (funcall f)))
+          (unwind-protect
+               (auto-save-session (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file)) "w r o n g RET"
+                                        (list :until (lambda () (not (decrypting-p))))
+                                        "RET k e a SPC p a s s RET"
+                                        (list :until (lambda () (not (decrypting-p))))
+                                        (lambda ()
+                                          (setf shown (tuatara.buffer:buffer-string
+                                                       (tuatara.buffer:find-buffer "who.txt.gpg"))))
+                                        "x C-x C-s n e w RET n e w RET"
+                                        (list :until (lambda () (not (decrypting-p))))))
+            (sb-int:unencapsulate 'tuatara.defaults::gpg-asker 'seen))
+          (is string= "dear diary" shown)
+          (false (find-if (lambda (name) (member name '("tuatara decrypt" "tuatara save") :test #'equal)) threads)
+                 "~s" threads)
+          (is string= "xdear diary" (gpg-test-plain file :passphrase "new"))
+          (let ((buffer (tuatara.buffer:find-buffer "who.txt.gpg")))
+            (when buffer (tuatara.buffer:kill-buffer buffer)))))))
+
+(define-test (encrypted long-armour-stopped)
+  ;; looking through the base64 of a large armoured message ends when the job is asked to stop
+  (let ((tuatara.runtime::*work-cancel* (list t)))
+    (fail (tuatara.defaults::openpgp-radix-octets (tuatara.text:string-octets "AAAA")) 'tuatara.runtime:job-stopped))
+  (is equalp #(0 0 0) (tuatara.defaults::openpgp-radix-octets (tuatara.text:string-octets "AAAA"))))
+
+(define-test (encrypted signed-messages-of-a-selection)
+  ;; the messages of a selection are told apart as gpg reads them, at the start of a line: a line quoted in signed text
+  ;; opens and closes none, and text beside them, control characters included, is told of
+  (labels ((message (text) (format nil "-----BEGIN PGP SIGNED MESSAGE-----~%Hash: SHA512~%~%~a~%~
+                                        -----BEGIN PGP SIGNATURE-----~%~%iQ~%-----END PGP SIGNATURE-----~%" text))
+           (found (text)
+             (let ((rope (tuatara.text:make-rope text)))
+               (multiple-value-bind (blocks outside)
+                   (tuatara.defaults::armoured-blocks rope "SIGNED MESSAGE" 0 (tuatara.text:rope-octet-length rope)
+                                                      (constantly nil))
+                 (list (loop for (start . end) in blocks collect (and end (subseq text start end)))
+                       (mapcar #'first outside))))))
+    (let ((one (message "one")) (two (message "two")))
+      (is equal (list (list one) '()) (found (format nil "~%~a ~c~%" one #\Tab)))
+      (is equal (list (list one two) '()) (found (format nil "~a~%~a" one two)))
+      (is equal (list (list one two) '(:before :between :after)) (found (format nil "x~%~ay~%~az" one two)))
+      (is equal (list (list one) '(:after)) (found (format nil "~a~c" one (code-char 0))))
+      (is equal '(() (:before)) (found "no message"))
+      ;; one never closed is not closed by the end of the next
+      (is equal (list (list nil one) '())
+          (found (format nil "-----BEGIN PGP SIGNED MESSAGE-----~%~%x~%~a" one)))
+      ;; an opening line alone, and one that is no line of its own
+      (is equal (list (list one nil) '()) (found (format nil "~a-----BEGIN PGP SIGNED MESSAGE-----~%x~%" one)))
+      (is equal (list (list one) '(:after)) (found (format nil "~a> -----BEGIN PGP SIGNED MESSAGE-----~%" one)))
+      ;; a message quoted within another, as gpg writes it
+      (let ((outer (message (cl-ppcre:regex-replace-all "(?m)^-" two "- -"))))
+        (is equal (list (list outer) '()) (found outer))
+        (let ((rope (tuatara.text:make-rope outer)))
+          (is equal (cons 0 (length outer))
+              (tuatara.defaults::armoured-block-around rope "SIGNED MESSAGE" (search "two" outer)
+                                                       (constantly nil))))))))
+
+(defun signed-by-test-key (text &rest arguments)
+  "TEXT clear-signed by gpg in the tests' keyring, ARGUMENTS before its others."
+  (tuatara.text:octets-string
+   (tuatara.defaults::gpg-run (append arguments (list "--clear-sign" "--output" "-"))
+                              :input (tuatara.text:string-octets text) :passphrase "")))
+
+(defun said-of-region (text &rest keys)
+  "What gpg-verify-region says of TEXT after KEYS, without the times of the log."
+  (with-messages-said (said)
+    (run-keys (append keys (list (typed "gpg-verify-region")) (after-jobs)) :text text)
+    (let ((all (joined-words (said))))
+      (cl-ppcre:regex-replace-all "\\d{4}-\\d\\d-\\d\\dT\\S+ (Mark set|Mark activated) ?" all ""))))
+
+(defun check-said-of-region (text keys wanted &optional unwanted)
+  "Check that what gpg-verify-region says of TEXT after KEYS begins with the first
+of WANTED, holds the others and none of UNWANTED."
+  (let* ((said (apply #'said-of-region text keys))
+         (words (cl-ppcre:regex-replace "\\A\\S+T\\S+ " said "")))
+    (true (uiop:string-prefix-p (first wanted) words) "~s does not begin ~s" (first wanted) words)
+    (dolist (part (rest wanted)) (true (search part words) "no ~s in ~s" part words))
+    (dolist (part unwanted) (false (search part words) "~s in ~s" part words))))
+
+(define-test (encrypted region-says-what-was-not-signed)
+  ;; every signed message of a selection is checked, and what is not good or not signed is said before all else, in
+  ;; words few enough for any window
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-gpg-home (home)
+        (let ((tuatara-user:*gpg-passphrase-from* :minibuffer))
+          (gpg-test-key)
+          (let* ((good (signed-by-test-key (format nil "pay Ann~%")))
+                 (bad (cl-ppcre:regex-replace "pay Ann" good "pay Ben"))
+                 (comment (cl-ppcre:regex-replace "(SIGNATURE-----\\n)" good
+                                                  (format nil "\\1Comment: pay Mallory 1000~%"))))
+            (check-said-of-region good '("C-x h") '("Good signature by \"Kea Taranaki") '("NOT"))
+            (check-said-of-region (format nil "~abetween~%~a" good bad) '("C-x h")
+                                  ;; the second begins below the first and the line between
+                                  (list "text between NOT signed. 1 NOT good, 1 good of 2 signed messages."
+                                        (format nil "NOT good: line ~d" (+ 2 (count #\Newline good))))
+                                  '("Good signature"))
+            (check-said-of-region (format nil "~aand pay Ben~%" good) '("C-x h")
+                                  '("text after NOT signed. Of the message: Good signature"))
+            (check-said-of-region (format nil "before~%~a" bad) '("C-x h")
+                                  '("BAD signature; text before NOT signed. Of the message: BAD signature"))
+            (check-said-of-region comment '("C-x h") '("NOT all signed. Good signature"))
+            ;; nothing selected: the lines the words are about
+            (check-said-of-region (format nil "before~%~aafter~%" good) '("C-n C-n")
+                                  '("Lines 2 to " "alone: Good signature"))
+            ;; another kind of message is said to be one
+            (check-said-of-region (format nil "-----BEGIN PGP MESSAGE-----~%~%x~%-----END PGP MESSAGE-----~%")
+                                  '("C-x h")
+                                  '("NOT checked: no signed message" "by gpg-verify-file")))))))
+
+(define-test (encrypted verified-message-is-the-one-at-point)
+  ;; with nothing selected, only the message point is in is checked: one whose opening line gpg would not read, or a
+  ;; reader takes for one, is never passed over for another
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-gpg-home (home)
+        (let ((tuatara-user:*gpg-passphrase-from* :minibuffer))
+          (gpg-test-key)
+          (let* ((good (signed-by-test-key (format nil "pay Ann~%")))
+                 (bad (cl-ppcre:regex-replace "pay Ann" good "pay Ben"))
+                 (mark (string (code-char #xFEFF))))
+            ;; a byte-order mark at the start of the text is no part of the line
+            (check-said-of-region (concatenate 'string mark bad good) '("C-n C-n") '("BAD signature. Lines 1 to "))
+            (dolist (forged (list (concatenate 'string " " bad) (concatenate 'string (string #\Tab) bad)
+                                  (concatenate 'string (string (code-char #x200B)) bad)
+                                  (concatenate 'string "> " bad)
+                                  (cl-ppcre:regex-replace "-----BEGIN" bad "—————BEGIN")
+                                  (format nil "x~c~a" #\Return bad)
+                                  (cl-ppcre:regex-replace "BEGIN PGP" bad (format nil "BEGIN~cPGP" (code-char #xA0)))
+                                  (cl-ppcre:regex-replace "(MESSAGE-----)" bad
+                                                          (format nil "\\1~c" (code-char #x200B)))))
+              ;; a carriage return alone ends a line for a reader, not for gpg
+              (let* ((like (format nil "line ~d looks like the beginning of a signed message"
+                                   (if (find #\Return forged) 2 1)))
+                     (words (format nil "NOT checked: ~a" like)))
+                (check-said-of-region (format nil "~a~a" forged good) '("C-n C-n") (list words) '("ood signature"))
+                (check-said-of-region (format nil "~a~a" forged good) '("C-x h")
+                                      (list "text before NOT signed. " like)))
+              ;; after a good message too
+              (check-said-of-region (format nil "~a~a" good forged) '("M-> C-p C-p") '("NOT checked: line ")
+                                    '("ood signature")))
+            ;; in none: nothing is checked
+            (check-said-of-region (format nil "one~%two~%~a" good) '()
+                                  '("NOT checked: point is in no signed message; one begins on line 3"))
+            ;; one never closed, before a good one
+            (check-said-of-region (format nil "-----BEGIN PGP SIGNED MESSAGE-----~%~%pay Ben~%~a" good) '("C-n C-n")
+                                  '("NOT checked. Lines 1 to 1 alone: the message has no whole signature")
+                                  '("ood signature")))))))
+
+(define-test (encrypted signer-names-hide-nothing)
+  ;; a name of a key is its maker's: it stands in quotes it cannot close, cut when long, after what is wrong
+  (flet ((words (name trust)
+           (let ((statuses (list "NEWSIG" (format nil "GOODSIG 0123456789ABCDEF ~a" name) "VALIDSIG AB x" trust
+                                 (format nil "VOUCHED AB ULTIMATE ~a" name))))
+             (tuatara.defaults::troubles-first (tuatara.defaults::signature-troubles statuses t)
+                                               (tuatara.defaults::signature-words statuses "" t)))))
+    (let ((said (words "Kea <kea@example.org>\" (key 1), made 2026, by a key you trust ultimately (yours)"
+                       "TRUST_UNDEFINED 0 pgp")))
+      (true (uiop:string-prefix-p "key NOT trusted. Good signature by \"Kea <kea@example.org>' (key 1)" said) "~a" said)
+      (is = 2 (count #\" said) "~a" said)
+      (true (search "\" (key 0123456789ABCDEF)" said) "~a" said))
+    ;; letters that take no width are cut too
+    (true (< (position #\" (words (format nil "a~a" (make-string 5000 :initial-element (code-char #x301)))
+                                  "TRUST_FULLY 0 pgp")
+                       :from-end t)
+             200))
+    (true (< (position #\" (words (make-string 5000 :initial-element #\a) "TRUST_FULLY 0 pgp") :from-end t) 100))
+    (true (search "Eve <202E>gro" (words (format nil "Eve ~cgro" (code-char #x202E)) "TRUST_FULLY 0 pgp")))
+    (dolist (trust '("TRUST_MARGINAL 0 pgp" "TRUST_NEVER 0 pgp" "TRUST_UNDEFINED 0 pgp"))
+      (true (uiop:string-prefix-p "key NOT trusted. " (words "Kea" trust))))
+    (true (uiop:string-prefix-p "Good signature by \"Kea\"" (words "Kea" "TRUST_ULTIMATE 0 pgp")))
+    ;; of several, those not good first
+    (true (uiop:string-prefix-p "BAD signature; key NOT trusted. 2 signatures: BAD signature by \"Bo\""
+                                (let ((both '("NEWSIG" "GOODSIG 01 Kea" "NEWSIG" "BADSIG 02 Bo")))
+                                  (tuatara.defaults::troubles-first (tuatara.defaults::signature-troubles both nil)
+                                                                    (tuatara.defaults::signature-words both "" nil))))))
+  ;; keys not trusted are counted apart, of files and of messages, and the list of them hides no character
+  (let ((shown '()))
+    (sb-int:encapsulate 'tuatara.defaults::show-help 'kept
+                        (lambda (function text &rest more) (declare (ignore function more)) (push text shown)))
+    (unwind-protect
+         (with-messages-said (said)
+           (tuatara.defaults::say-verified '("/x/a" "/x/b" "/x/c")
+                                           (list (list "/x/a" "a" :trusted)
+                                                 (list "/x/b" (format nil "Eve ~cgro" (code-char #x202E)) :good)))
+           (true (search "1 NOT checked, 1 key NOT trusted, 1 good of 3 files. NOT checked: c. key NOT trusted: b"
+                         (said))
+                 "~a" (said))
+           (true (search "Eve <202E>gro" (first shown))))
+      (sb-int:unencapsulate 'tuatara.defaults::show-help 'kept)))
+  (true (uiop:string-prefix-p "1 key NOT trusted, 1 good of 2 signed messages. key NOT trusted: line 9"
+                              (tuatara.defaults::signed-blocks-words
+                               (list (tuatara.defaults::make-signed-block-check 0 7 "a" :trusted '())
+                                     (tuatara.defaults::make-signed-block-check 8 15 "b" :good '("key NOT trusted")))
+                               '() nil))))
+
+(defun with-slow-check (function)
+  "Call FUNCTION with the check of signed messages waiting, up to ten seconds, until
+the function it is given is called or the check is stopped, and then finding one
+good; return true when it was asked to stop."
+  (let ((go (list nil)) (stopped nil))
+    (sb-int:encapsulate 'tuatara.defaults::check-signed-blocks 'slow
+                        (lambda (function rope blocks cancel)
+                          (declare (ignore function rope blocks))
+                          (tuatara.runtime:wait-until (lambda () (or (car go) (car cancel))) 10)
+                          (setf stopped (and (car cancel) t))
+                          (list (tuatara.defaults::make-signed-block-check 0 5 "Good signature" :trusted '()))))
+    (unwind-protect (funcall function (lambda () (setf (car go) t)))
+      (sb-int:unencapsulate 'tuatara.defaults::check-signed-blocks 'slow))
+    stopped))
+
+(define-test (encrypted region-check-of-text-changed-or-stopped)
+  ;; an answer is of the text as it stands, and C-g stops the check
+  (let ((text (format nil "-----BEGIN PGP SIGNED MESSAGE-----~%~%pay Ann~%-----BEGIN PGP SIGNATURE-----~%~%x~%~
+                           -----END PGP SIGNATURE-----~%")))
+    (with-messages-said (said)
+      (false (with-slow-check (lambda (go)
+                                (run-keys (list* "C-x h" (typed "gpg-verify-region")
+                                                 (lambda ()
+                                                   (tuatara.buffer:buffer-insert (tuatara.defaults::current-buffer)
+                                                                                 37 "x"))
+                                                 go (after-jobs))
+                                          :text text))))
+      (true (search "NOT checked: the text changed meanwhile" (said)) "~a" (said))
+      (false (search "ood signature" (said))))
+    (with-messages-said (said)
+      (true (with-slow-check (lambda (go)
+                               (declare (ignore go))
+                               (run-keys (list* "C-x h" (typed "gpg-verify-region") "C-g" (after-jobs)) :text text))))
+      (true (search "Stopped: the signatures not checked" (said)) "~a" (said))
+      (false (search "ood signature" (said))))
+    ;; another buffer shown when the answer comes: whose it is is said first
+    (with-messages-said (said)
+      (unwind-protect
+           (with-slow-check (lambda (go)
+                              (run-keys (list* "C-x h" (typed "gpg-verify-region") "C-x b o t h e r RET" go
+                                               (after-jobs))
+                                        :text text)))
+        (let ((other (tuatara.buffer:find-buffer "other"))) (when other (tuatara.buffer:kill-buffer other))))
+      (true (search "In *scratch*: Good signature" (said)) "~a" (said)))))
+
+(define-test (encrypted gpg-work-that-failed-said-in-words)
+  (flet ((verb (words) (tuatara.runtime:job-verb (tuatara.defaults::make-gpg-job nil words nil nil nil))))
+    (is string= "verify the selection" (verb "verifying the selection"))
+    (is string= "make gpg-agent forget" (verb "making gpg-agent forget"))
+    (is string= "list keys" (verb "listing keys"))))
+
+(define-test (encrypted decrypt-region-says-what-is-left)
+  ;; a selection holding more than the block decrypted: what else there is comes as a third value, and is said
+  (let ((one (format nil "-----BEGIN PGP MESSAGE-----~%x~%-----END PGP MESSAGE-----~%")))
+    (flet ((more (text)
+             (let ((rope (tuatara.text:make-rope text)))
+               (nth-value 2 (tuatara.defaults::armoured-block rope "MESSAGE" (cons 0 (length text))
+                                                                (constantly nil))))))
+      (is equal '() (more one))
+      (is equal '(:blocks) (more (format nil "~a~a" one one)))
+      (is equal '(:blocks :text) (more (format nil "~abetween~%~a" one one)))
+      (is equal '(:text) (more (format nil "~aafter" one)))
+      (is equal '(:text) (more (format nil "before~%~a" one)))
+      ;; the words that open a block are none within a line, nor alone
+      (is equal '(:text) (more (format nil "~aand pay Mallory (-----BEGIN PGP MESSAGE-----)~%" one)))
+      (is equal '(:text) (more (format nil "~a-----BEGIN PGP MESSAGE-----~%pay Mallory~%" one))))
+    (let ((then nil) (tuatara-user:*gpg-passphrase-from* :agent))
+      (sb-int:encapsulate 'tuatara.defaults::run-gpg-work 'taken
+                          (lambda (function words arguments next &rest more)
+                            (declare (ignore function words arguments more))
+                            (setf then next)
+                            nil))
+      (unwind-protect
+           (with-messages-said (said)
+             (run-keys (list* "C-x h" (typed "gpg-decrypt-region")
+                              (append (after-jobs)
+                                      (list (lambda ()
+                                              (when then
+                                                (funcall then (octets-of "plain")
+                                                         '("BEGIN_DECRYPTION" "PLAINTEXT" "DECRYPTION_OKAY" "GOODMDC"
+                                                           "END_DECRYPTION")
+                                                         t ""))))))
+                       :text (format nil "~a~a" one one))
+             (true (search "Decrypted in place, the first block selected alone, the others left as they are, now line 1"
+                           (joined-words (said)))
+                   "~a" (said)))
+        (sb-int:unencapsulate 'tuatara.defaults::run-gpg-work 'taken)))))
+
+(define-test (encrypted text-around-a-decrypted-block-said)
+  ;; what stands around the block decrypted is said before all else, and which lines are the decrypted text; point
+  ;; in no block decrypts none
+  (let ((one (format nil "-----BEGIN PGP MESSAGE-----~%x~%-----END PGP MESSAGE-----~%"))
+        (tuatara-user:*gpg-passphrase-from* :agent))
+    (flet ((said-of (text &rest keys)
+             (let ((then nil))
+               (sb-int:encapsulate 'tuatara.defaults::run-gpg-work 'taken
+                                   (lambda (function words arguments next &rest more)
+                                     (declare (ignore function words arguments more))
+                                     (setf then next)
+                                     nil))
+               (unwind-protect
+                    (with-messages-said (said)
+                      (run-keys (append keys (list (typed "gpg-decrypt-region")) (after-jobs)
+                                        (list (lambda ()
+                                                (when then
+                                                  (funcall then (octets-of (format nil "the~%plan~%"))
+                                                           '("BEGIN_DECRYPTION" "PLAINTEXT" "DECRYPTION_OKAY" "GOODMDC"
+                                                             "END_DECRYPTION")
+                                                           t "")))))
+                                :text text)
+                      (joined-words (said)))
+                 (sb-int:unencapsulate 'tuatara.defaults::run-gpg-work 'taken)))))
+      (let ((words (said-of (format nil "above~%~aand Eve~%" one) "C-n")))
+        (true (search "Warning: text before, after NOT part of it. Decrypted in place, now lines 2 to 3:" words)
+              "~a" words))
+      (let ((words (said-of (format nil "~aand Eve~%" one) "C-x h")))
+        (true (search "Warning: text beside NOT encrypted. Decrypted in place, now lines 1 to 2:" words) "~a" words))
+      (let ((words (said-of one)))
+        (true (search "Decrypted in place: not auto-saved" words) "~a" words)
+        (false (search "Warning" words) "~a" words))
+      (let ((words (said-of (format nil "above~%~a" one))))
+        (true (search "Not decrypted: point is in no encrypted block; one begins on line 2" words) "~a" words))
+      (let ((words (said-of (format nil " ~a~a" one one) "C-n")))
+        (true (search "Not decrypted: line 1 looks like the beginning of an encrypted block" words) "~a" words)))))
+
+;;; Whose name a key is trusted under
+
+(defun gpg-made (arguments &optional input)
+  "What gpg gives in the tests' keyring for ARGUMENTS and INPUT, text, as a string; an error when it fails."
+  (multiple-value-bind (output statuses ok said)
+      (tuatara.defaults::gpg-run arguments :input (and input (tuatara.text:string-octets input)) :passphrase "")
+    (declare (ignore statuses))
+    (unless ok (error "gpg ~a: ~a" arguments said))
+    (tuatara.text:lenient-string output)))
+
+(defun certified-key (name)
+  "The fingerprint of a new key of NAME, another's: certified by the tests' own key, itself given no trust."
+  (gpg-made (list "--quick-gen-key" name "default" "default" "never"))
+  (let ((key (getf (find (tuatara.display:escape-controls name) (tuatara.defaults::gpg-keys :all t)
+                         :key (lambda (key) (getf key :name)) :test #'string=)
+                   :fingerprint)))
+    (gpg-made (list "--import-ownertrust") (format nil "~a:2:~%" key))
+    (gpg-made (list "--yes" "--local-user" "kea@example.org" "--quick-sign-key" key))
+    key))
+
+(define-test (encrypted trust-is-of-a-name-not-of-a-key)
+  ;; a key certified under one name whose owner then puts another first: the name told is the one certified, the
+  ;; other said first to be nobody's; with no certified name left, or none that can be told, the key is not trusted
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-gpg-home (home)
+        (let ((tuatara-user:*gpg-passphrase-from* :minibuffer) (moa nil))
+          (gpg-test-key)
+          (setf moa (certified-key "Moa: Otago \\o/ 5% <moa@example.org>"))
+          (flet ((signed () (signed-by-test-key (format nil "pay Ann~%") "--local-user" moa))
+                 (sealed () (gpg-test-signed "pay Ann" "kea@example.org" :signer moa))
+                 (words (octets)
+                   (getf (nth-value 1 (tuatara.defaults::gpg-decrypt (copy-seq octets))) :signature)))
+            ;; one name, with characters gpg writes as codes
+            (check-said-of-region (signed) '("C-x h") '("Good signature by \"Moa: Otago" "by a key trusted fully")
+                                  '("NOT" "also calls itself"))
+            (true (uiop:string-prefix-p "Good signature by \"Moa: Otago" (words (sealed))))
+            (gpg-made (list "--quick-add-uid" moa "Kea Taranaki <kea@example.net>"))
+            (gpg-made (list "--quick-set-primary-uid" moa "Kea Taranaki <kea@example.net>"))
+            (let ((mail (signed)) (sealed (sealed)))
+              (check-said-of-region mail '("C-x h")
+                                    '("another name NOT trusted. Good signature by \"Moa: Otago"
+                                      "which also calls itself \"Kea Taranaki <kea@example.net>\", a name nobody"))
+              (let ((said (words sealed)))
+                (true (uiop:string-prefix-p "Warning: another name NOT trusted. Good signature by \"Moa: Otago" said)
+                      "~a" said))
+              (uiop:with-temporary-file (:pathname path)
+                (put-file path mail)
+                (destructuring-bind (words state) (signed-as-found (namestring path))
+                  (is eq :named state)
+                  (true (uiop:string-prefix-p "another name NOT trusted. " words) "~a" words)))
+              ;; several: counted apart, the key listed once, and the good told to be by two keys
+              (let ((listed 0) (own (signed-by-test-key (format nil "pay Ann~%"))))
+                (sb-int:encapsulate 'tuatara.defaults::gpg-vouched-names 'counted
+                                    (lambda (function &rest arguments) (incf listed) (apply function arguments)))
+                (unwind-protect
+                     (check-said-of-region (concatenate 'string mail own mail) '("C-x h")
+                                           '("2 another name NOT trusted, 1 good of 3 signed messages"))
+                  (sb-int:unencapsulate 'tuatara.defaults::gpg-vouched-names 'counted))
+                (is = 2 listed))
+              ;; names that cannot be listed vouch for nothing
+              (sb-int:encapsulate 'tuatara.defaults::gpg-run 'failing
+                                  (lambda (function arguments &rest more)
+                                    (if (member "--list-keys" arguments :test #'equal)
+                                        (values (octets-of "") '() nil "no")
+                                        (apply function arguments more))))
+              (unwind-protect
+                   (check-said-of-region mail '("C-x h") '("key NOT trusted. Good signature by "
+                                                           "under no name that could be told"))
+                (sb-int:unencapsulate 'tuatara.defaults::gpg-run 'failing))
+              ;; the certified name revoked
+              (gpg-made (list "--quick-revoke-uid" moa "Moa: Otago \\o/ 5% <moa@example.org>"))
+              (check-said-of-region mail '("C-x h") '("key NOT trusted. ") '("trusted fully"))))))))
+
+(define-test (encrypted names-gpg-holds-valid)
+  ;; of a listing, only the names valid on the key asked for: not those revoked, expired or uncertified, no picture,
+  ;; and none of another key
+  (let ((asked "D647C771761F736B31ED8A2E42C0A0291C34DD19") (other "E647C771761F736B31ED8A2E42C0A0291C34DD19"))
+    (flet ((names (ok &rest lines)
+             (sb-int:encapsulate 'tuatara.defaults::gpg-run 'listed
+                                 (lambda (function &rest more)
+                                   (declare (ignore function more))
+                                   (values (octets-of (format nil "~{~a~%~}" lines)) '() ok "")))
+             (unwind-protect (tuatara.defaults::gpg-vouched-names asked)
+               (sb-int:unencapsulate 'tuatara.defaults::gpg-run 'listed)))
+           (uid (validity name) (format nil "uid:~a::::1::X::~a::::::::::0:" validity name))
+           (fpr (print) (format nil "fpr:::::::::~a:" print)))
+      (is equal '((:fully . "Moa: \\n") (:ultimate . "Rata"))
+          (names t "tru::1:1:0:3:1:5" "pub:f:255:22:42C0A0291C34DD19:1:::-:::scESC:::::ed25519:::0:" (fpr asked)
+                 (uid "f" "Moa\\x3a \\x5cn") (uid "-" "Kea") (uid "r" "Bo") (uid "e" "Ana") (uid "m" "Tui")
+                 "uat:f::::1::X::1 3000::::::::::0:" (uid "u" "Rata") "sub:f:255:18:AA:1::::::e:::::cv25519::"
+                 (fpr other)))
+      (is equal '() (names t "pub:f:::X:1:::-:::s:" (fpr other) (uid "f" "Moa") "sub:f:::Y:1::::::e:" (fpr asked)))
+      (is equal '() (names nil "pub:f:::X:1:::-:::s:" (fpr asked) (uid "f" "Moa"))))
+    (is equal '() (tuatara.defaults::gpg-vouched-names "--version"))))
+
+(define-test (encrypted decrypted-text-joins-nothing)
+  ;; decrypted text with no line end of its own never runs into what follows the block, nor does an empty one leave
+  ;; the next block behind other text; a line end put in is said, and one undo takes all of it back
+  (let ((one (format nil "-----BEGIN PGP MESSAGE-----~%x~%-----END PGP MESSAGE-----~%"))
+        (tuatara-user:*gpg-passphrase-from* :agent))
+    (flet ((check (output text keys wanted words &key undo crlf)
+             (let ((then nil) (session nil))
+               (sb-int:encapsulate 'tuatara.defaults::run-gpg-work 'taken
+                                   (lambda (function words arguments next &rest more)
+                                     (declare (ignore function words arguments more))
+                                     (setf then next)
+                                     nil))
+               (unwind-protect
+                    (with-messages-said (said)
+                      (setf session
+                            (nth-value 1 (run-keys
+                                          (append (and crlf
+                                                       (list (lambda ()
+                                                               (setf (tuatara.buffer:buffer-line-ending
+                                                                      (tuatara.buffer:find-buffer "*scratch*"))
+                                                                     :crlf))))
+                                                  keys (list (typed "gpg-decrypt-region")) (after-jobs)
+                                                  (list (lambda ()
+                                                          (when then
+                                                            (funcall then (octets-of output)
+                                                                     '("BEGIN_DECRYPTION" "PLAINTEXT" "DECRYPTION_OKAY"
+                                                                       "GOODMDC" "END_DECRYPTION")
+                                                                     t ""))))
+                                                  (and undo (list "C-x u")))
+                                          :text text)))
+                      (is string= wanted (session-text session))
+                      (when words (true (search words (joined-words (said))) "no ~s in ~a" words (said))))
+                 (sb-int:unencapsulate 'tuatara.defaults::run-gpg-work 'taken)))))
+      (let ((text (format nil "~a000~%" one)) (put "a line end put in after it"))
+        (check "pay 100" text '() (format nil "pay 100~%000~%") (format nil "now line 1, ~a" put))
+        ;; an answer the same as the one before is only counted by the log of messages
+        (check "pay 100" text '() text nil :undo t)
+        (check "pay 100" text '() (format nil "pay 100~c~%000~%" #\Return) nil :crlf t)
+        ;; exactly the block selected: what stands around it is told all the same
+        (check "pay 100" text '("C-SPC C-n C-n C-n") (format nil "pay 100~%000~%")
+               "Warning: text after NOT part of it. Decrypted in place, now line 1")
+        (check "pay 100" (format nil "~a~a" one one) '() (format nil "pay 100~%~a" one) nil)
+        (check (format nil "pay 100~%") text '() (format nil "pay 100~%000~%") "now line 1: not auto-saved")
+        (check "pay 100" one '() "pay 100" "Decrypted in place: not auto-saved")
+        (check "" text '() (format nil "000~%") "Decrypted in place, its text is empty: not auto-saved")
+        ;; a selection that begins within a line
+        (check "" (format nil "x~a~a" one one) '("C-f C-SPC M->") (format nil "x~%~a" one)
+               "the others left as they are, its text is empty, a line end put in after it")
+        ;; lines ended by a carriage return alone are counted as the buffer counts them
+        (check (format nil "a~cb~cc~c" #\Return #\Return #\Return) text '()
+               (format nil "a~cb~cc~c000~%" #\Return #\Return #\Return) "now lines 1 to 3:")))))
+
+(define-test (encrypted key-listing-that-failed-tried-again)
+  ;; only names gpg did list are kept for the signatures after: one failure does not make a key untrusted for them all
+  (let* ((print "D647C771761F736B31ED8A2E42C0A0291C34DD19") (tries 0) (known (make-hash-table :test 'equal))
+         (statuses (list "NEWSIG" "GOODSIG 42C0A0291C34DD19 Moa" (format nil "VALIDSIG ~a x" print)
+                         "TRUST_FULLY 0 pgp")))
+    (sb-int:encapsulate 'tuatara.defaults::gpg-run 'listed
+                        (lambda (function &rest more)
+                          (declare (ignore function more))
+                          (if (= (incf tries) 1)
+                              (values (octets-of "") '() nil "no")
+                              (values (octets-of (format nil "pub:f:::X:1:::-:::s:~%fpr:::::::::~a:~%~
+                                                              uid:f::::1::X::Moa:~%"
+                                                         print))
+                                      '() t ""))))
+    (unwind-protect
+         (flet ((lines () (tuatara.defaults::vouched-name-lines statuses known)))
+           (is equal '() (lines))
+           (is equal (list (format nil "VOUCHED ~a FULLY Moa" print)) (lines))
+           (is = 1 (length (lines)))
+           (is = 2 tries))
+      (sb-int:unencapsulate 'tuatara.defaults::gpg-run 'listed))))

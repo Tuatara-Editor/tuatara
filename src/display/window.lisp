@@ -518,28 +518,27 @@ lines may be taller than a row (LINE-SCALE-FUNCTION); else NIL."
 as LAYOUT's FLOATING takes it, (SIDE COLUMNS ROWS), ROWS the rows' height of
 it left from START; NIL when nothing does. The line it began beside is the
 one its buffer's :float-before-function (of the buffer, START and the window)
-gives, laid out from there. Its start as a second value. Kept while the
-buffer, its point, START and the window's width are as they were."
+gives, laid out from there. Its start as a second value. What that line has
+beside it is asked each time, so that a picture whose size comes to be known,
+or changes, is seen at once; the laying out is kept while that, the buffer,
+its point, START and the window's width and height are as they were."
   (let* ((buffer (window-buffer window))
          (function (and (window-float-function window) (tuatara.buffer:buffer-local buffer :float-before-function)))
          (line (and function (funcall function buffer start window))))
     (when line
-      (let ((key (list buffer (tuatara.buffer:buffer-version buffer) (tuatara.buffer:buffer-point buffer) start
-                       (window-text-width window)))
-            (kept (window-float-kept window)))
-        (unless (equal key (car kept))
-          (setf kept (cons key
-                           (multiple-value-bind (side columns tall)
-                               (funcall (window-float-function window) buffer line window)
-                             (when side
-                               (let* ((rows (window-layout-rows window line (max 1 (ceiling tall)) :end (1- start)
-                                                                                                    :floating nil))
-                                      (left (- tall (loop for row across rows
-                                                          while (< (row-start row) start)
-                                                          sum (row-scale row)))))
-                                 (and (plusp left) (list side columns left))))))
-                (window-float-kept window) kept))
-        (values (cdr kept) (and (cdr kept) line))))))
+      (multiple-value-bind (side columns tall) (funcall (window-float-function window) buffer line window)
+        (when side
+          (let ((key (list buffer (tuatara.buffer:buffer-version buffer) (tuatara.buffer:buffer-point buffer) start
+                           (window-text-width window) (window-height window) line side columns tall))
+                (kept (window-float-kept window)))
+            (unless (equal key (car kept))
+              (let* ((rows (window-layout-rows window line (max 1 (ceiling tall)) :end (1- start) :floating nil))
+                     (left (- tall (loop for row across rows
+                                         while (< (row-start row) start)
+                                         sum (row-scale row)))))
+                (setf kept (cons key (and (plusp left) (list side columns left)))
+                      (window-float-kept window) kept)))
+            (values (cdr kept) (and (cdr kept) line))))))))
 
 (defun line-scale-function (buffer)
   "The function saying how many rows tall BUFFER's lines are drawn (its

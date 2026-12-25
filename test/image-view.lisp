@@ -354,6 +354,11 @@ jxlp boxes, their sizes in the long form with LONG."
     (is equal '("JPEG XL image, 5000 × 3000" :jxl) (kind (jxl-octets 5000 3000)))
     (is equal '("JPEG XL image, 5000 × 3000" :jxl) (kind (jxl-boxed (jxl-octets 5000 3000))))
     (is equal '("JPEG XL image, 5000 × 3000" :jxl) (kind (jxl-boxed (jxl-octets 5000 3000) :parts 2)))
+    ;; its one part without a length, going on to the end of the file
+    (let* ((octets (jxl-boxed (jxl-octets 5000 3000) :parts 1))
+           (at (search (kind-octets "jxlp") octets)))
+      (fill octets 0 :start (- at 4) :end at)
+      (is equal '("JPEG XL image, 5000 × 3000" :jxl) (kind octets)))
     (is equal '(:width 300 :height 200 :components 4 :precision 16 :tiles 247)
         (tuatara.io:j2k-header (j2k-octets 300 200 :components 4 :precision 16 :tile-width 16 :tile-height 16)))
     (false (tuatara.io:kind-name-disagrees-p :jp2 "scan.jpx"))
@@ -960,8 +965,10 @@ index, a larger preview (32 × 24 green) after its picture."
            (photoshop (coerce (jpeg "16x12" "#ff0000") 'list))
            (preview (coerce (jpeg "32x24" "#00ff00") 'list))
            (exif (segment #xE1 (append (map 'list #'char-code "Exif") '(0 0)
-                                       '(73 73 42 0) (le 8 4) (le 0 2) (le 14 4)
-                                       (le 2 2) (le #x201 2) (le 4 2) (le 1 4) (le 44 4)
+                                       '(73 73 42 0) (le 8 4)
+                                       ;; upright
+                                       (le 1 2) (le #x112 2) (le 3 2) (le 1 4) (le 1 4) (le 26 4)
+                                       (le 2 2) (le #x201 2) (le 4 2) (le 1 4) (le 56 4)
                                        (le #x202 2) (le 4 2) (le 1 4) (le (length thumbnail) 4) (le 0 4)
                                        thumbnail)))
            (resources (append (map 'list #'char-code "Photoshop 3.0") '(0)
@@ -1198,3 +1205,65 @@ data taken: the first frame is the file's picture data, or with HIDDEN,
                (true (tuatara.frontend.fake:fake-frame-showing f "pictures are not shown here"))
                (tuatara.buffer:kill-buffer buffer)))
         (image-forget)))))
+
+(define-test (image-view pictures-inside-not-read-keep-the-picture)
+  ;; the pictures inside asked for and their reading stopped: the picture shown stays, the reason said, and the
+  ;; next n asks again; it never takes "not read yet" for a list
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "pages.tif" dir)))
+      (three-page-tiff file)
+      (dolist (wanted '((:step . 1) 2))
+        (image-forget)
+        (multiple-value-bind (f editor)
+            (image-session file nil :cell-pixels '(10 20) :width 160
+                                    :settle (lambda (buffer)
+                                              (let* ((view (tuatara.defaults::image-view-of buffer))
+                                                     (job (tuatara.defaults::make-image-draw-job
+                                                           buffer view (tuatara.defaults::image-view-path view))))
+                                                (setf (tuatara.defaults::image-view-pictures view) :unread
+                                                      (tuatara.defaults::image-view-wanted view) wanted
+                                                      (tuatara.defaults::image-view-job view) job
+                                                      (tuatara.runtime:job-status job) :stopped)
+                                                (tuatara.runtime:job-take-in job))))
+          (let ((buffer (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
+            (true (tuatara.buffer:buffer-local buffer :image))
+            (is eq :unasked (tuatara.defaults::image-view-pictures (tuatara.defaults::image-view-of buffer)))
+            (true (tuatara.frontend.fake:fake-frame-showing f "were not read: stopped")))))
+      (image-forget))))
+
+(define-test (image-view pictures-left-out-in-the-header)
+  (let ((view (tuatara.defaults::make-image-view "a.tif" :tiff "TIFF image")))
+    (setf (tuatara.defaults::image-view-pictures view) '()
+          (tuatara.defaults::image-view-left view) "at least 3 more not listed")
+    (is string= "TIFF image; at least 3 more not listed" (tuatara.defaults::image-view-header-words view))))
+
+(define-test (image-view damage-named-without-the-program)
+  ;; what a program says of a damaged picture, its own name before it left out, whichever program it is
+  (dolist (program '("magick" "convert-im6.q16" "convert-im6.q16hdri" "gm convert"))
+    (is string= "Premature end of JPEG file"
+        (tuatara.defaults::picture-damage-words
+         (format nil "~a: Premature end of JPEG file `-' @ warning/jpeg.c/x/1.~%" program)))))
+
+(define-test (image-view camera-jpeg-of-a-raw-as-large-as-asked-and-named)
+  ;; a Fujifilm raw no program develops: the camera's own JPEG of it, as large as asked, and said to be that
+  (let ((enlarged '()))
+    (with-test-directory (dir)
+      (let ((file (write-test-octets-file (merge-pathnames "a.raf" dir)
+                                          (octets-of "FUJIFILMCCD-RAW " (make-array 200 :initial-element 0)))))
+        (with-functions-replaced ((tuatara.defaults::raf-preview (constantly (octets-of #xFF #xD8)))
+                                  (tuatara.defaults::run-picture-decoder
+                                   (lambda (&rest arguments)
+                                     (declare (ignore arguments))
+                                     (values (tuatara.text:make-octets 0) :failed "cannot develop it")))
+                                  (tuatara.defaults::decode-picture
+                                   (lambda (octets kind width height &key enlarge &allow-other-keys)
+                                     (declare (ignore octets kind width height))
+                                     (push enlarge enlarged)
+                                     (values :image nil))))
+          (tuatara.io:call-with-file
+           file (lambda (fd native size)
+                  (declare (ignore native size))
+                  (multiple-value-bind (image notes) (tuatara.defaults::decode-image fd :raw 100 100 :enlarge t)
+                    (is eq :image image)
+                    (is equal '(t) enlarged)
+                    (true (search "the camera kept" (car (first notes))))))))))))

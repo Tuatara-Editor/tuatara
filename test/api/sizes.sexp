@@ -1,8 +1,7 @@
 ;; The files over 3000 lines and the functions over 80, pinned by tools/pin-sizes.sh:
 ;; (:file PATH LINES) and (:function PATH NAME LINES). A new one fails the test, and so does
 ;; one grown by more than a tenth.
-(:FUNCTION "frontends/gtk/paint.lisp" "paint-row" 88)
-(:FUNCTION "src/program/main.lisp" "read-options" 147)
+(:FUNCTION "src/program/main.lisp" "read-options" 107)
 (:FUNCTION "lisp/files/files.lisp" "save-buffer-with-care" 98)
 (:FUNCTION "lisp/gpg/encrypted.lisp" "gpg-run" 102)
 (:FUNCTION "lisp/modes/lisp-indent.lisp" "advance-scan" 121)
@@ -24,7 +23,7 @@
 (:FUNCTION "src/display/layout.lisp" "reorder-row" 90)
 (:FUNCTION "src/io/deflate.lisp" "inflate" 105)
 (:FUNCTION "src/io/in-place.lisp" "write-changes-in-place" 101)
-(:FUNCTION "src/io/kinds.lisp" "octets-kind" 116)
+(:FUNCTION "src/io/kinds.lisp" "%octets-kind" 88)
 (:FUNCTION "src/io/sandbox.lisp" "sandbox-run" 97)
 (:FUNCTION "src/io/save.lisp" "write-in-place" 90)
 (:FUNCTION "src/syntax/highlight.lisp" "local-highlights" 118)

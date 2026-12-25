@@ -52,8 +52,9 @@ enum {
   OP_GRAMMAR = 1,     /* name -> version, count, then per symbol: named (0/1), length, octets */
   OP_PARSER,          /* grammar name -> parser */
   OP_PARSER_DELETE,   /* parser -> */
-  OP_PARSE,           /* parser, old tree or 0, limit ms, budget (64 bits) -> tree or 0, why */
-  OP_CANCEL,          /* parser, on the first connection -> (no reply) */
+  OP_PARSE,           /* parser, old tree or 0, limit ms, budget (64 bits), the parse's number (from 1)
+                         -> tree or 0, why */
+  OP_CANCEL,          /* parser, the number of the parse to stop, on the first connection -> (no reply) */
   OP_COPY = 7,        /* tree -> tree (6 is not used) */
   OP_TREE_DELETE,     /* tree -> (its nodes deleted after the reply) */
   OP_QUERY,           /* query, grammar name, source -> 0, captures, patterns, ... or 1, offset, kind */
@@ -98,7 +99,7 @@ enum { DONE = 0, REFUSED = 1, TOO_LARGE = 2, TOO_MANY = 3, PARTIAL = 4 };
    request or reply, and the editor's +HELPER-PROTOCOL+
    (src/syntax/helper.lisp) with it: the editor uses no helper that gives
    another. */
-#define PROTOCOL 5
+#define PROTOCOL 6
 
 /* The octets given for a part's matches in place of them when there are
    more than the request allows (TOO_MANY). */
@@ -165,21 +166,33 @@ static bool read_all(int fd, void *data, size_t size) {
   return true;
 }
 
-/* The next message of connection C: its header in HEADER, its body in
-   C->body; false when the connection has ended. */
-static bool read_into(int fd, uint32_t header[3], char **body, uint32_t *room) {
-  if (!read_all(fd, header, 12) || header[0] > (256u << 20)) return false;
-  if (header[0] + 1 > *room) {
-    char *grown = realloc(*body, header[0] + 1);
+/* The most octets a message's body may hold, as the editor sends them. */
+#define BODY_MOST (256u << 20)
+
+/* Read from FD the SIZE octets of a message's body, a zero after them, into
+   *BODY, grown when its *ROOM is too little; false when there are too many
+   or the connection has ended. */
+static bool read_body(int fd, uint32_t size, char **body, uint32_t *room) {
+  if (size > BODY_MOST) return false;
+  if (size + 1 > *room) {
+    char *grown = realloc(*body, size + 1);
     if (!grown) _exit(3);
     *body = grown;
-    *room = header[0] + 1;
+    *room = size + 1;
   }
-  if (!read_all(fd, *body, header[0])) return false;
-  (*body)[header[0]] = 0;
+  if (!read_all(fd, *body, size)) return false;
+  (*body)[size] = 0;
   return true;
 }
 
+/* Read the next message from FD: its header into HEADER, its body into
+   *BODY, which has *ROOM octets; false when the connection has ended. */
+static bool read_into(int fd, uint32_t header[3], char **body, uint32_t *room) {
+  return read_all(fd, header, 12) && read_body(fd, header[0], body, room);
+}
+
+/* The next message of connection C: its header in HEADER, its body in
+   C->body; false when the connection has ended. */
 static bool read_message(Connection *c, uint32_t header[3]) {
   return read_into(c->fd, header, &c->body, &c->room);
 }
@@ -531,9 +544,14 @@ typedef struct {
   uint32_t number;
   pthread_mutex_t lock;
   /* BUSY while a parse runs; ENDING when the parser is to be deleted once
-     it is done */
-  bool busy, ending;
+     it is done; SPOILED once memory ran out within a parse, which left its
+     tree-sitter parser half made, not to be used again nor deleted */
+  bool busy, ending, spoiled;
   _Atomic int32_t cancel;
+  /* the number of its latest parse, and of the one last asked to stop, which
+     may be asked before that parse has begun or after it has ended; under
+     the table's lock */
+  uint32_t parse, stopped;
   /* the connection the parse was asked on, which its text is read over;
      or the text it was given with the request, GIVEN octets of it from
      octet GIVEN_FROM, at GIVEN_TEXT */
@@ -544,12 +562,12 @@ typedef struct {
 
 static void parser_delete(Parser *p) {
   table_take(&parsers, p->number);
-  ts_parser_delete(p->parser);
+  if (!p->spoiled) ts_parser_delete(p->parser);
   free(p);
 }
 
 /* The parser NUMBER, made busy for the caller alone, or NULL when there is
-   none, another uses it or it is being deleted. Looked up and claimed
+   none, another uses it, it is spoiled or it is being deleted. Looked up and claimed
    under the table's lock, which deleting it takes first, so that it is not
    freed meanwhile. */
 static Parser *parser_claim(uint32_t number) {
@@ -557,7 +575,7 @@ static Parser *parser_claim(uint32_t number) {
   Parser *p = number >= 1 && number <= parsers.count ? parsers.items[number - 1] : NULL;
   if (p) {
     pthread_mutex_lock(&p->lock);
-    bool free_to_use = !p->busy && !p->ending;
+    bool free_to_use = !p->busy && !p->ending && !p->spoiled;
     if (free_to_use) p->busy = true;
     pthread_mutex_unlock(&p->lock);
     if (!free_to_use) p = NULL;
@@ -573,6 +591,28 @@ static void parser_release(Parser *p) {
   bool ending = p->ending;
   pthread_mutex_unlock(&p->lock);
   if (ending) parser_delete(p);
+}
+
+/* Begin parse NUMBER of P, claimed by PARSER_CLAIM: stopped at once when that was asked already. */
+static void parse_begin(Parser *p, uint32_t number) {
+  pthread_mutex_lock(&table_lock);
+  p->parse = number;
+  p->cancel = number != 0 && p->stopped == number;
+  pthread_mutex_unlock(&table_lock);
+}
+
+/* Stop parse NUMBER of the parser PARSER, under way or not begun yet; no other parse of it. */
+static void parse_stop(uint32_t parser, uint32_t number) {
+  /* under the table's lock, which deleting the parser takes first */
+  pthread_mutex_lock(&table_lock);
+  Parser *p = parser >= 1 && parser <= parsers.count ? parsers.items[parser - 1] : NULL;
+  if (p) {
+    p->stopped = number;
+    /* a parse stopped for a reason of its own keeps that one */
+    int32_t none = 0;
+    if (p->parse == number) atomic_compare_exchange_strong(&p->cancel, &none, 1);
+  }
+  pthread_mutex_unlock(&table_lock);
 }
 
 /* The text from octet BYTE on of the text the parse of PARSER reads, asked
@@ -759,7 +799,11 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
     const TSLanguage *language = find_language(body, size);
     pthread_mutex_unlock(&grammar_lock);
     TSParser *parser = language ? ts_parser_new() : NULL;
-    if (!parser || !ts_parser_set_language(parser, language)) { status = REFUSED; break; }
+    if (!parser || !ts_parser_set_language(parser, language)) {
+      if (parser) ts_parser_delete(parser);
+      status = REFUSED;
+      break;
+    }
     Parser *p = calloc(1, sizeof *p);
     if (!p) _exit(3);
     p->parser = parser;
@@ -786,7 +830,7 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
   }
   case OP_PARSE: {
     /* parsed here, the text read over this connection */
-    if (size < 20) { status = REFUSED; break; }
+    if (size < 24) { status = REFUSED; break; }
     Parser *p = parser_claim(W(0));
     if (!p) { status = REFUSED; break; }
     Held *old_held = W(1) ? hold(&trees, W(1), false) : NULL;
@@ -801,7 +845,7 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
     uint32_t limit = W(2);
     uint64_t budget;
     memcpy(&budget, body + 12, 8);
-    p->cancel = 0;
+    parse_begin(p, W(5));
     p->connection = c;
     /* the budget is held to half of what this program may still take, the
        figure kept read again when it is what holds the parse down: memory
@@ -820,7 +864,8 @@ static bool answer(Connection *c, Answering *a, uint32_t id, uint32_t how, char 
     out_u32(&out, tree ? shared_put(&trees, tree) : 0);
     out_u32(&out, (uint32_t)p->cancel);
     /* a parser left half way when memory ran out is not used again */
-    if (!tree && p->cancel != 7) ts_parser_reset(p->parser);
+    if (!tree && p->cancel == 7) p->spoiled = true;
+    else if (!tree) ts_parser_reset(p->parser);
     parser_release(p);
     break;
   }
@@ -1190,14 +1235,7 @@ static bool read_first(Connection *c, uint32_t header[3], int *fd) {
   for (struct cmsghdr *m = CMSG_FIRSTHDR(&message); m; m = CMSG_NXTHDR(&message, m))
     if (m->cmsg_level == SOL_SOCKET && m->cmsg_type == SCM_RIGHTS) memcpy(fd, CMSG_DATA(m), sizeof(int));
   if (n < 12 && !read_all(c->fd, (char *)header + n, 12 - (size_t)n)) return false;
-  if (header[0] > (256u << 20)) return false;
-  if (header[0] + 1 > c->room) {
-    char *body = realloc(c->body, header[0] + 1);
-    if (!body) _exit(3);
-    c->body = body;
-    c->room = header[0] + 1;
-  }
-  return read_all(c->fd, c->body, header[0]);
+  return read_body(c->fd, header[0], &c->body, &c->room);
 }
 
 int main(int argc, char **argv) {
@@ -1235,14 +1273,7 @@ int main(int argc, char **argv) {
       if (pthread_create(&thread, &attributes, serve, c) != 0) _exit(3);
     } else {
       if (fd >= 0) close(fd);
-      if (header[2] == OP_CANCEL) {
-        /* under the table's lock, which deleting the parser takes first */
-        uint32_t number = word(first.body, header[0], 0);
-        pthread_mutex_lock(&table_lock);
-        Parser *p = number >= 1 && number <= parsers.count ? parsers.items[number - 1] : NULL;
-        if (p) p->cancel = 1;
-        pthread_mutex_unlock(&table_lock);
-      }
+      if (header[2] == OP_CANCEL) parse_stop(word(first.body, header[0], 0), word(first.body, header[0], 1));
     }
   }
 }

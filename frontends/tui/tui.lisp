@@ -7,7 +7,7 @@
   (:import-from #:tuatara-user #:*tui-padding* #:*tui-pictures* #:*tui-mouse* #:*tui-colours* #:*kitty-keyboard*
                 #:*altgr-as-meta* #:*mouse*)
   (:documentation "The ncurses frontend: paints rows into the terminal and turns key presses into events.")
-  (:export #:tui-frontend #:make-tui-frontend #:end-on-hang-up))
+  (:export #:tui-frontend #:make-tui-frontend #:terminal-unfit-words))
 
 (in-package #:tuatara.frontend.tui)
 
@@ -72,9 +72,14 @@ C-m.
 - nil: never."
   :values (member :auto t nil))
 
+(defun ncurses-loaded-p ()
+  "True when ncurses, the library the terminal is drawn with, is loaded, loading
+it the first time."
+  (some #'tuatara.runtime:foreign-library-p '("libncursesw.so.6" "libncursesw.so")))
+
 (defun load-ncurses ()
   "Load ncurses, the library the terminal is drawn with, once; signals when it is missing."
-  (unless (some #'tuatara.runtime:foreign-library-p '("libncursesw.so.6" "libncursesw.so"))
+  (unless (ncurses-loaded-p)
     (error "The library libncursesw.so.6 is not installed")))
 
 ;; setlocale comes from the C library already linked into the SBCL runtime;
@@ -143,10 +148,6 @@ C-m.
 (define-c-function ("nodelay" %nodelay) :int
   "With ENABLE, have reading WINDOW give no key at once rather than wait."
   (window :pointer) (enable :bool))
-
-(define-c-function ("wtimeout" %wtimeout) :void
-  "Have reading WINDOW wait DELAY milliseconds at most (-1: as long as it takes)."
-  (window :pointer) (delay :int))
 
 (define-c-function ("set_escdelay" %set-escdelay) :int
   "Wait MS milliseconds after an escape for the rest of a sequence."
@@ -384,6 +385,19 @@ when it has none."
     (unless (or (zerop address) (= address (ldb (byte 64 0) -1)))
       (tuatara.runtime:sap-string (sb-sys:int-sap address)))))
 
+(defun terminal-unfit-words (&optional (term (tuatara.runtime:own-variable "TERM")))
+  "Why Tuatara cannot be shown in a terminal of type TERM (the environment's), as
+a sentence without its end: TERM is not set, no description of it is installed,
+or by it the terminal cannot move its cursor, as with dumb; NIL when it can, or
+when ncurses, which reads the descriptions, is missing."
+  (if (zerop (length term))
+      "TERM is not set, so what this terminal can do is not known"
+      (when (ncurses-loaded-p)
+        (ecase (call-with-terminal-description term (lambda () (if (capability-string "cup") :moves :stays)))
+          (:moves nil)
+          (:stays (format nil "this terminal cannot move its cursor (TERM is ~a)" term))
+          ((nil) (format nil "no description of this terminal is installed (TERM is ~a)" term))))))
+
 (defun terminal-key-strings (term)
   "What the terminal TERM sends for each of its keys, by its installed
 description: a list of (NAME . STRING), NAME a key capability's name; NIL when
@@ -606,6 +620,8 @@ same is not sent again. NIL when the next must be sent whatever it shows.")
    (wake :initform nil :accessor tui-wake
          :documentation "The wake pipe (TUATARA.IO:MAKE-WAKE-PIPE) reading keys waits on besides the
 terminal, while started.")
+   (frame :initform nil :accessor tui-frame
+          :documentation "The editor's frame the terminal shows, of those that take turns on it.")
    (mouse :initform nil :accessor tui-mouse :documentation "True while the terminal reports the mouse.")
    (clicks :initform nil :accessor tui-clicks
            :documentation "The first button's last press: (COLUMN ROW TIME COUNT), to tell a second
@@ -657,10 +673,14 @@ sessions before are kept beside it (TUATARA.IO:SESSION-LOG)."
           (tuatara.runtime:close-fd-quietly saved "the terminal's standard error")))))
 
 (defun restore-stderr ()
-  "Give standard error back to the terminal (DIVERT-STDERR)."
+  "Give standard error back to the terminal (DIVERT-STDERR), and write there what
+the log holds when that is in memory alone (TUATARA.IO:HELD-SESSION-LOG-TEXT)."
   (when *saved-stderr*
     (tuatara.runtime:ignoring-errors-reported ("giving standard error back to the terminal")
-      (sb-posix:dup2 *saved-stderr* 2))
+      (sb-posix:dup2 *saved-stderr* 2)
+      (dolist (line (tuatara.text:text-lines (tuatara.io:held-session-log-text)))
+        (write-line (tuatara.display:escape-controls line) *error-output*))
+      (finish-output *error-output*))
     (tuatara.runtime:close-fd-quietly *saved-stderr* "the saved standard error")
     (setf *saved-stderr* nil)))
 
@@ -705,6 +725,12 @@ sends such a terminal its text in the order it is stored.")
                 *reordering-terminals*)
        t))
 
+(defmethod tuatara.frontend:frontend-frame ((f tui-frontend))
+  (tui-frame f))
+
+(defmethod (setf tuatara.frontend:frontend-frame) (frame (f tui-frontend))
+  (setf (tui-frame f) frame))
+
 (defmethod tuatara.frontend:frontend-start ((f tui-frontend))
   (load-ncurses)
   (%setlocale 6 "")                     ; LC_ALL: let ncurses handle UTF-8
@@ -720,21 +746,50 @@ sends such a terminal its text in the order it is stored.")
   (setf (tui-wake f) (tuatara.io:make-wake-pipe))
   (watch-terminal-size f))
 
-(sb-ext:defglobal **terminal-hung-up** (list nil)
-  "A cell holding true once the terminal hung up (SIGHUP), as END-ON-HANG-UP
-has it noted.")
+(defun give-up-lending (&optional signal info context)
+  "Note that the terminal lent to a program is given up; elsewhere, nothing. It
+takes what a handler of a signal is given."
+  (declare (ignore signal info context))
+  (let ((given-up tuatara.frontend:*terminal-lent*))
+    (when given-up (setf (car given-up) t))))
 
-(defun end-on-hang-up (f)
-  "Have the terminal hanging up (SIGHUP, as when its window is closed) stop
-the editor whose frontend is F as the terminal gone does, rather than end the
-process at once: F's next wait for an event gives :QUIT, and the editor stops
-as it does then, its changes not saved kept in auto-saved copies."
-  (sb-sys:enable-interrupt sb-unix:sighup
-                           (lambda (signal info context)
-                             (declare (ignore signal info context))
-                             (setf (car **terminal-hung-up**) t)
-                             (let ((wake (tui-wake f)))
-                               (when wake (tuatara.io:wake wake))))))
+(defun ask-to-end-again ()
+  "Send this process the SIGTERM it was sent while the terminal was lent, now that it is not."
+  (sb-posix:kill (sb-posix:getpid) sb-unix:sigterm))
+
+(defun holding-terminal-signals (function)
+  "Call FUNCTION, the terminal lent to a program in it, with a cons whose car
+turns true once C-c or C-\\ is typed there, the terminal hangs up or the editor
+is asked to end (SIGTERM, as at logout), which then happens as at any other time
+once FUNCTION has returned (FRONTEND-LEND-TERMINAL). The keys of a terminal that is not the editor's own
+make signals, sent to the editor and not to the program, which gpg-agent runs
+apart from the terminal: by their standard they would end the editor (SIGINT,
+SIGQUIT) or halt it (SIGTSTP, C-z)."
+  (let ((given-up (list nil)) (ending nil)
+        ;; the editor's own, which gives the terminal up and ends it; a client has none
+        (handler tuatara.frontend:*ending-handler*))
+    (unwind-protect
+         (progn
+           (setf tuatara.frontend:*terminal-lent* given-up)
+           (unless handler
+             (sb-sys:enable-interrupt sb-unix:sigterm (lambda (signal info context)
+                                                        (declare (ignore signal info context))
+                                                        (setf ending t)
+                                                        (give-up-lending)))
+             (sb-sys:enable-interrupt sb-unix:sigint #'give-up-lending))
+           (sb-sys:enable-interrupt sb-unix:sigquit #'give-up-lending)
+           ;; a function that does nothing: a signal ignored would be ignored in the programs started too
+           (sb-sys:enable-interrupt sb-unix:sigtstp (lambda (signal info context)
+                                                      (declare (ignore signal info context))))
+           (when tuatara.frontend:*ending-asked* (give-up-lending))
+           (funcall function given-up))
+      (unless handler
+        (sb-sys:enable-interrupt sb-unix:sigint #'sb-unix::sigint-handler)
+        (sb-sys:enable-interrupt sb-unix:sigterm #'sb-unix::sigterm-handler))
+      (sb-sys:enable-interrupt sb-unix:sigquit :default)
+      (sb-sys:enable-interrupt sb-unix:sigtstp :default)
+      (setf tuatara.frontend:*terminal-lent* nil)
+      (when ending (ask-to-end-again)))))
 
 (sb-ext:defglobal **terminal-resized** (list nil)
   "A cell holding true from when the terminal's size changed (SIGWINCH) until
@@ -893,14 +948,16 @@ for once the editor's screen is back."
 
 (defmethod tuatara.frontend:frontend-lend-terminal ((f tui-frontend) function &key words)
   (if (null (tui-window f))
-      (funcall function)
-      (let ((kitty *kitty-keyboard-on*) (mouse (tui-mouse f)))
-        (give-terminal-back f)
-        (when words
-          (format t "~%~a~%" (tuatara.display:escape-controls words))
-          (finish-output))
-        (unwind-protect (funcall function)
-          (take-terminal-again f kitty mouse)))))
+      (funcall function (list nil))
+      (holding-terminal-signals
+       (lambda (given-up)
+         (let ((kitty *kitty-keyboard-on*) (mouse (tui-mouse f)))
+           (give-terminal-back f)
+           (when words
+             (format t "~%~a~%" (tuatara.display:escape-controls words))
+             (finish-output))
+           (unwind-protect (funcall function given-up)
+             (take-terminal-again f kitty mouse)))))))
 
 (defmethod tuatara.frontend:frontend-colour-count ((f tui-frontend))
   (if *colours* *terminal-colours* 0))
@@ -1111,7 +1168,9 @@ process's number, and a random part no one can guess, new at every start."
 user alone; NIL when none could be made."
   (let* ((name (shared-picture-name))
          (path (shared-picture-path name))
-         (fd (handler-case (sb-posix:open path (logior sb-posix:o-creat sb-posix:o-excl sb-posix:o-rdwr) #o600)
+         (fd (handler-case (sb-posix:open path (logior sb-posix:o-creat sb-posix:o-excl sb-posix:o-rdwr
+                                                     tuatara.runtime:+o-cloexec+)
+                                        #o600)
                (sb-posix:syscall-error () nil))))
     (when fd
       (unwind-protect
@@ -1603,10 +1662,9 @@ as it takes): a key, a resize, or a :TICK when the time ran out or another
 thread called FRONTEND-WAKE; :QUIT once the terminal is gone. What ncurses has
 read ahead, and a resize it was told of, come first; then the terminal and the
 wake pipe are waited on together, for as long as it takes: the signal of a
-resize wakes the pipe (WATCH-TERMINAL-SIZE), so the wait costs nothing at rest,
-and so does a hang-up (END-ON-HANG-UP), which gives :QUIT. A key of no use (a
-key let go) is no event: the wait goes on, once the keys handed back
-\(GIVE-BACK-KEYS) are read."
+resize wakes the pipe (WATCH-TERMINAL-SIZE), so the wait costs nothing at rest.
+A key of no use (a key let go) is no event: the wait goes on, once the keys
+handed back (GIVE-BACK-KEYS) are read."
   (let ((pending (pop (tui-pending f))))
     (when pending (return-from next-event pending)))
   (decide-kitty-keyboard)
@@ -1618,8 +1676,6 @@ key let go) is no event: the wait goes on, once the keys handed back
          (empty 0))                    ; times in a row the terminal said it had input, and nothing was read
     (declare (dynamic-extent fds))
     (loop
-      (when (car **terminal-hung-up**)
-        (return (tuatara.frontend:make-event :quit)))
       (follow-terminal-size f)
       (multiple-value-bind (status value)
           (progn (%nodelay window t)

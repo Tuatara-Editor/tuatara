@@ -174,8 +174,8 @@ escape), which no file name typed or shown would hold."
 (defun input-event-p (item)
   "True when ITEM, an event a frontend has queued, is something you did and
 wait to see answered: a key or a mouse button, text pasted, files dropped, the
-window asked to close; not a wake, nor a change of the window's size."
-  (and (event-p item) (member (event-kind item) '(:key :paste :drop :close)) t))
+window asked to close, or gone; not a wake, nor a change of the window's size."
+  (and (event-p item) (member (event-kind item) '(:key :paste :drop :close :detached)) t))
 
 ;;; A queue of events, for frontends that deliver them from threads of their
 ;;; own; the frames that share a source of events share one
@@ -388,14 +388,29 @@ a client and its editor name it, WORDS as you read it.")
 a frontend that is no terminal.")
   (:method (frontend) (declare (ignore frontend)) nil))
 
+(defvar *terminal-lent* nil
+  "While the terminal this process shows the editor in is lent to a program
+\(FRONTEND-LEND-TERMINAL), the cons whose car turns true when that is given up;
+NIL otherwise.")
+
+(defvar *ending-handler* nil
+  "The handler of the signals that end the editor of this process, set by what
+handles them; NIL when nothing does.")
+
+(defvar *ending-asked* nil
+  "True once a signal asked the editor of this process to end.")
+
 (defgeneric frontend-lend-terminal (frontend function &key words)
   (:documentation "Call FUNCTION with the terminal FRONTEND shows the editor
 in given back to it as the terminal was before the editor took it, WORDS
 shown on it first, so that a program FUNCTION runs (gpg-agent's pinentry
 asking for a passphrase) can use it; then take it again and paint it whole.
-Returns what FUNCTION returns. A frontend that is no terminal just calls
-FUNCTION.")
-  (:method (frontend function &key words) (declare (ignore frontend words)) (funcall function)))
+Returns what FUNCTION returns. FUNCTION is called with a cons whose car turns
+true once whoever sits there gives up: C-c or C-\\ typed, or the terminal
+closed. It is then to end its program and return; none of these, nor C-z, ends
+or halts the editor meanwhile. A frontend that is no terminal just calls
+FUNCTION, whose cons stays as it is.")
+  (:method (frontend function &key words) (declare (ignore frontend words)) (funcall function (list nil))))
 
 (defgeneric frontend-set-clipboard (frontend text)
   (:documentation "Put TEXT on the system clipboard, where other programs paste it
@@ -699,4 +714,5 @@ may be let go of. Only called when FRONTEND-IMAGES-P; the default does nothing."
   "The marks that give the row or column of a cell of a picture, the Nth for N:
 297 of them, so a picture takes at most 297 rows and columns.")
 
-(defconstant +kitty-placeholder+ #x10EEEE "The code of the character of a cell of a picture, in kitty's pictures in text.")
+(defconstant +kitty-placeholder+ #x10EEEE
+  "The code of the character of a cell of a picture, in kitty's pictures in text.")

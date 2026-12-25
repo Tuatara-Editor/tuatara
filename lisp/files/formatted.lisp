@@ -213,14 +213,22 @@ says, in local time; NIL when it says no time there is."
       (and (valid-date-p year month day) hour minute second (<= 0 hour 23) (<= 0 minute 59) (<= 0 second 59)
            (day-universal-time (day-number year month day) hour minute second)))))
 
-(defun formatted-file-name (identifier title keywords extension)
+(defun formatted-file-name (identifier title keywords extension &key (most 255))
   "The formatted name of a file: IDENTIFIER, then -- and TITLE's slug, then __
 and the KEYWORDS joined by _, then EXTENSION (with its dot), each part left out
-when empty, as in 20260927T213446--my-notes__garden_project.org."
+when empty, as in 20260927T213446--my-notes__garden_project.org. A title too
+long for the name to take MOST octets, as many as a file's name may, is cut at
+its end."
   (let ((title (title-slug title))
         (keywords (name-keywords keywords)))
-    (format nil "~a~:[--~a~;~*~]~:[__~{~a~^_~}~;~*~]~a"
-            identifier (zerop (length title)) title (null keywords) keywords extension)))
+    (flet ((name (title)
+             (format nil "~a~:[--~a~;~*~]~:[__~{~a~^_~}~;~*~]~a"
+                     identifier (zerop (length title)) title (null keywords) keywords extension)))
+      (let ((over (- (tuatara.text:string-octet-length (name title)) most)))
+        (name (if (plusp over)
+                  (let ((room (max 0 (- (tuatara.text:string-octet-length title) over))))
+                    (string-right-trim "-" (tuatara.io:fit-name title :most room)))
+                  title))))))
 
 (defun name-extension (name)
   "The end of file NAME that says its kind: .org, or .org.gpg for an encrypted

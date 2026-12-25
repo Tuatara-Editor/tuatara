@@ -192,8 +192,8 @@ then :ANSWERED once the answer came.")
 
 (defvar *completion-origins* (make-hash-table :test 'eq :weakness :key)
   "The completions servers offered, each kept only while the completion is,
-with what it was offered for: (DOC SERVER VERSION), VERSION the number of
-DOC's text it was asked of.")
+with what it was offered for: (DOC SERVER THEN POSITION), THEN a copy of DOC
+with the text it was asked of (DOC-COPY-AS-SENT), POSITION the byte asked at.")
 
 (defun server-resolves-p (server provider)
   "True when SERVER gives what it leaves out of what PROVIDER, a capability
@@ -243,21 +243,74 @@ it puts in; for a snippet (put in by LSP-COMPLETION-INSERTED), its label."
 \(an import of the name), as one change: placed in the text it was offered
 for (*COMPLETION-ORIGINS*), moved with what was typed since; true when they
 were made."
-  (let* ((origin (gethash item *completion-origins*))
-         (doc (first origin))
-         (then (and doc (member doc (buffer-docs buffer)) (doc-as-sent doc (third origin))))
-         (edits (and then (doc-text-edits then (second origin) (tuatara.text:json-get item "additionalTextEdits")))))
-    (and edits (plusp (put-in-edits buffer edits)))))
+  (destructuring-bind (&optional doc server then position) (gethash item *completion-origins*)
+    (declare (ignore position))
+    (let ((edits (and doc (member doc (buffer-docs buffer))
+                      (doc-text-edits then server (tuatara.text:json-get item "additionalTextEdits")))))
+      (and edits (plusp (put-in-edits buffer edits))))))
+
+(defun completion-item-range (item)
+  "The range of text ITEM, a completion a server offers, is to replace, as the server sent it; NIL when it names none."
+  (or (tuatara.text:json-get item "textEdit" "range") (tuatara.text:json-get item "textEdit" "insert")))
+
+(defun completion-place-edits (buffer item start end)
+  "The edits that make ITEM, a server's completion just put in BUFFER from
+START below END, replace the text it names and no other: what it names before
+START and after END taken out, and what is before its range there again; and
+where the completion then starts and ends. Three values, the edits an empty
+vector when it replaced just that, or when the line is not as it was when the
+completion was asked for."
+  (destructuring-bind (&optional doc server then position) (gethash item *completion-origins*)
+    (declare (ignore doc))
+    (let* ((range (and then (completion-item-range item)))
+           (sent (and range (lsp-doc-sent-rope then)))
+           (now (tuatara.buffer:buffer-text buffer))
+           (line-start (tuatara.text:line->byte now (tuatara.text:byte->line now start))))
+      (flet ((sent-byte (key)
+               (multiple-value-bind (line character) (position-line-character (tuatara.text:json-get range key))
+                 (and line (sent-line-byte (lsp-server-encoding server) sent
+                                           (and (lsp-doc-shadow then) (lsp-doc-rope then)) (lsp-doc-skipped then)
+                                           line character))))
+             (same-p (from to at)
+               ;; the text sent from FROM to TO is BUFFER's text now from AT
+               (and (<= from to) (<= 0 at (+ at (- to from)) (tuatara.text:rope-octet-length now))
+                    (tuatara.text:char-boundary-p now at) (tuatara.text:char-boundary-p now (+ at (- to from)))
+                    (string= (tuatara.text:rope-string sent :start from :end to)
+                             (tuatara.text:rope-string now :start at :end (+ at (- to from)))))))
+        (let* ((from (and range (sent-byte "start")))
+               (to (and range (sent-byte "end")))
+               (sent-start (and from (tuatara.text:line->byte sent (tuatara.text:byte->line sent from))))
+               ;; where the text put in begins, in the text sent
+               (word (and from (+ sent-start (- start line-start)))))
+          (if (and from to (<= from position to) (<= word position) (same-p sent-start word line-start)
+                   (same-p position to end))
+              (let ((kept (if (< word from) (tuatara.text:rope-octets sent :start word :end from) nil))
+                    (before (max 0 (- word from))))
+                (values (coerce (append (and (or kept (plusp before))
+                                             (list (tuatara.text:make-edit (- start before) start kept)))
+                                        (and (< position to)
+                                             (list (tuatara.text:make-edit end (+ end (- to position))))))
+                                'vector)
+                        (+ (- start before) (length kept))
+                        (+ (- end before) (length kept))))
+              (values #() start end)))))))
 
 (defun lsp-completion-inserted (buffer candidate start end)
   "After CANDIDATE was put in BUFFER from START below END: when it is a
-server's snippet, the snippet in its place, its fields to fill in; then the
-other edits the completion makes (an import of the name), in the same step
-of undo. Those its server gives only when asked are put in once it answers,
-while nothing else has changed the text, joined to that step."
+server's that names the text it replaces, that text replaced and no other
+\(COMPLETION-PLACE-EDITS); when it is a snippet, the snippet in its place, its
+fields to fill in; then the other edits the completion makes (an import of the
+name), in the same step of undo. Those its server gives only when asked are put
+in once it answers, while nothing else has changed the text, joined to that
+step."
   (let ((item (candidate-value candidate))
         ;; the undo history before the candidate went in, which may be put in outside a command
         (since (cdr (tuatara.buffer:buffer-undo-stack buffer))))
+    (when (hash-table-p item)
+      (multiple-value-bind (edits from to) (completion-place-edits buffer item start end)
+        (when (plusp (put-in-edits buffer edits))
+          (setf start from end to)
+          (tuatara.buffer:merge-undo-groups buffer since))))
     (when (snippet-item-p item)
       (put-snippet buffer start end
                    (make-snippet (tuatara.text:json-text item "label") nil (completion-item-insert item))))
@@ -286,14 +339,18 @@ items, or an array of them; any that is no object left out."
                              (tuatara.text:json-items result)) 'list)))
 
 (defun lsp-completion-start (buffer doc server items position)
-  "Where the text completed at POSITION of BUFFER begins: where the first of
-ITEMS, SERVER's completions for DOC, that says so has its edit begin, or the
-start of the name there, whichever comes first."
-  (let ((edit-start (loop for item in items
-                          for range = (or (tuatara.text:json-get item "textEdit" "range")
-                                          (tuatara.text:json-get item "textEdit" "insert"))
-                          for at = (and range (doc-byte doc server (tuatara.text:json-get range "start")))
-                          when at return at)))
+  "Where the text completed at POSITION of BUFFER begins: where ITEMS,
+SERVER's completions for DOC, say their edits begin, when those that say so
+agree, or the start of the name there, whichever comes first; the start of the
+name when they differ, each put in its own place once chosen
+\(COMPLETION-PLACE-EDITS)."
+  (let* ((starts (loop for item in items
+                       for range = (completion-item-range item)
+                       for start = (and range (multiple-value-list
+                                               (position-line-character (tuatara.text:json-get range "start"))))
+                       when (first start) collect start))
+         (edit-start (and starts (every (lambda (start) (equal start (first starts))) (rest starts))
+                          (doc-line-byte doc server (first (first starts)) (second (first starts))))))
     (min position (or edit-start position) (lsp-word-bounds buffer position))))
 
 (defun lsp-completion-annotation (candidate)
@@ -316,7 +373,7 @@ gives."
     (lsp-later doc server "textDocument/completion" (doc-params doc server position) "complete"
                (lambda (result)
                  (let ((items (completion-items result))
-                       (origin (list doc server (lsp-doc-version doc))))
+                       (origin (list doc server (doc-copy-as-sent doc) position)))
                    (dolist (item items)
                      (setf (gethash item *completion-origins*) origin))
                    (when items
@@ -530,7 +587,7 @@ else, or when it names none, as the mode finds them."
 AGAIN a function giving them anew; with ONE-AT-ONCE, go to the only one at
 once. NOTHING is said when there are none."
   (cond ((null found) (message "~a" nothing))
-        ((and one-at-once (null (rest found))) (push-xref-marker) (go-to-definition (first found)))
+        ((and one-at-once (null (rest found))) (follow-definition (first found)))
         (t (push-xref-marker)
            (show-definitions title found :again again))))
 
@@ -570,7 +627,7 @@ a function's result), as its language server finds it."
   (lsp-go-to-locations "textDocument/typeDefinition" "typeDefinitionProvider" "goto-type-definition" "type definitions"
                        :one-at-once t))
 
-(define-command lsp-find-references ()
+(define-command lsp-find-references (:cursors :once)
   "List where the thing at point is used, as its language server finds it, in
 *xref*: RET goes to one."
   (lsp-go-to-locations "textDocument/references" "referencesProvider" "goto-reference" "uses"
@@ -579,7 +636,7 @@ a function's result), as its language server finds it."
 
 ;;; What the server knows of a thing
 
-(define-command lsp-describe-thing-at-point ()
+(define-command lsp-describe-thing-at-point (:cursors :once)
   "Show what the language server knows of the thing at point (its type, its
 documentation) in *Help*, once it answers."
   (let ((buffer (current-buffer)))
@@ -790,10 +847,18 @@ goes, or two overlap."
       (and (loop for (a b) on sorted while b always (<= (tuatara.text:edit-end a) (tuatara.text:edit-start b)))
            (coerce sorted 'vector)))))
 
+(defparameter *edits-of-no-place* "changes that say not where they go"
+  "What is said of a server's TextEdits TEXT-EDITS cannot place.")
+
 (defun doc-text-edits (doc server edits)
   "EDITS, SERVER's TextEdits for DOC, as TEXT-EDITS gives them, of DOC's
-buffer: each where the text as it was sent has it, moved with the text typed since."
-  (text-edits edits (lambda (range) (doc-range-bytes doc server range))))
+buffer: each where the text as it was sent has it, moved with the text typed
+since; in a note's source blocks written as the blocks have their lines
+\(CODE-TEXT-EDITS). NIL, and words saying why, when they cannot be made."
+  (if (lsp-doc-shadow doc)
+      (code-text-edits doc server edits)
+      (or (text-edits edits (lambda (range) (doc-range-bytes doc server range)))
+          (values nil *edits-of-no-place*))))
 
 (defun put-in-edits (buffer edits)
   "Make EDITS, a vector of TUATARA.TEXT:EDIT, in BUFFER as one change undo
@@ -810,7 +875,8 @@ EDITS VERSION) with the file's uniform resource identifier (URI) first, and
 the number of the text they were worked out for, or NIL when they name none;
 and as a second value how many files it would make, rename or delete. Of
 the two ways a server may give them, the documentChanges win when there are
-any, as they do for a client that announces them."
+any, as they do for a client that announces them. What it gives for one text
+in several parts is one, as every part is of that text before any is made."
   (let ((changes '()) (others 0)
         (by-document (tuatara.text:json-items edit "documentChanges")))
     (let ((by-uri (and (zerop (length by-document)) (tuatara.text:json-get edit "changes"))))
@@ -819,10 +885,14 @@ any, as they do for a client that announces them."
     (loop for change across by-document
           do (if (tuatara.text:json-get change "kind")
                  (incf others)
-                 (push (list (tuatara.text:json-text change "textDocument" "uri")
-                             (tuatara.text:json-get change "edits")
-                             (tuatara.text:json-integer change "textDocument" "version"))
-                       changes)))
+                 (let* ((uri (tuatara.text:json-text change "textDocument" "uri"))
+                        (version (tuatara.text:json-integer change "textDocument" "version"))
+                        (edits (tuatara.text:json-items change "edits"))
+                        (same (find-if (lambda (other) (and (equal (first other) uri) (eql (third other) version)))
+                                       changes)))
+                   (if same
+                       (setf (second same) (concatenate 'vector (second same) edits))
+                       (push (list uri edits version) changes)))))
     (values (nreverse changes) others)))
 
 (defun lsp-apply-file-edits (server uri edits &optional version)
@@ -856,13 +926,13 @@ changed once it is no longer kept."
                               "~a is ~:[read only~;opened safely~]"
                               (tuatara.buffer:buffer-name buffer)
                               (tuatara.io:safe-visit-p buffer)))
-                     (t (let ((made (if doc
-                                        (doc-text-edits doc server edits)
-                                        (let ((rope (tuatara.buffer:buffer-text buffer)))
-                                          (text-edits edits (lambda (range) (lsp-range-bytes server rope range)))))))
-                          (cond ((null made) (format nil
-                                                     "~a: changes that say not where they go"
-                                                     (tuatara.buffer:buffer-name buffer)))
+                     (t (multiple-value-bind (made why)
+                            (if doc
+                                (doc-text-edits doc server edits)
+                                (let ((rope (tuatara.buffer:buffer-text buffer)))
+                                  (text-edits edits (lambda (range) (lsp-range-bytes server rope range)))))
+                          (cond ((null made) (format nil "~a: ~a" (tuatara.buffer:buffer-name buffer)
+                                                     (or why *edits-of-no-place*)))
                                 ((zerop (length made)) nil)
                                 (t (put-in-edits buffer made) t))))))))))
 
@@ -882,13 +952,20 @@ project first."
                     (loop for (where files) in (list (list "Outside" outside) (list "In" inside))
                           when files collect (list where (abbreviated-path root) (mapcar #'abbreviated-path files)))))))
 
-(defun lsp-apply-workspace-edit (server edit &key asked)
+(defun lsp-texts-sent (server)
+  "The number of the text last sent of each document SERVER has, each (URI .
+VERSION): what a change SERVER sends now is of where it names no version."
+  (mapcar (lambda (doc) (cons (lsp-doc-uri doc) (lsp-doc-version doc))) (lsp-server-documents server)))
+
+(defun lsp-apply-workspace-edit (server edit &key asked texts)
   "Make EDIT, a server's WorkspaceEdit, in the buffers of its files, those not
 open opened first: each file's changes one change undo takes back whole,
 nothing saved. Asked first when it would change a file outside the server's
 project, or always when the server ASKED for it of itself. Never made: files
 to make, rename or delete, files not there, in *untrusted-directories*, read only
-or opened safely, and changes that say not where they go. Returns how many
+or opened safely, and changes that say not where they go. TEXTS, what
+LSP-TEXTS-SENT gave as EDIT came, says which text the changes that name none
+are of, for one made only once something was chosen or asked. Returns how many
 files changed, NIL when it was not made, and as a second value words saying
 what was left alone, or NIL."
   (multiple-value-bind (changes others) (workspace-edit-changes edit)
@@ -899,7 +976,8 @@ what was left alone, or NIL."
                   (y-or-n-p* prompt :fresh asked :details details)))
         (let ((done 0) (left '()))
           (loop for (uri edits version) in changes
-                do (let ((outcome (lsp-apply-file-edits server uri edits version)))
+                do (let ((outcome (lsp-apply-file-edits server uri edits
+                                                          (or version (cdr (assoc uri texts :test #'equal))))))
                      (cond ((stringp outcome) (push outcome left))
                            (outcome (incf done)))))
           (when (plusp others)
@@ -909,11 +987,12 @@ what was left alone, or NIL."
 (define-lsp-request "workspace/applyEdit" (server params)
   ;; asked as the next command; the server answered once that is done
   (let ((answer *lsp-answer*)
-        (asked (not (lsp-acting-p server))))
+        (asked (not (lsp-acting-p server)))
+        (texts (lsp-texts-sent server)))
     (defer-action
         (lambda ()
           (multiple-value-bind (files left)
-              (lsp-apply-workspace-edit server (tuatara.text:json-get params "edit") :asked asked)
+              (lsp-apply-workspace-edit server (tuatara.text:json-get params "edit") :asked asked :texts texts)
             (cond ((null files) (message "~a's change not made" (lsp-server-name server)))
                   ((or (plusp files) left)
                    (message "~a changed ~d file~:p~@[ (~a)~]~@[; ~a~]"
@@ -923,7 +1002,7 @@ what was left alone, or NIL."
                                 (tuatara.text:json-object "applied" :false "failureReason" (or left "not made")))))))
     :later))
 
-(define-command lsp-rename ()
+(define-command lsp-rename (:cursors :once)
   "Rename the thing at point everywhere the language server knows it is used,
 the new name asked for: each file's changes one change undo takes back,
 nothing saved (\\[save-some-buffers] saves them). Asked first when it would
@@ -945,12 +1024,14 @@ change files outside the project."
                              (if (not (hash-table-p result))
                                  (message "Nothing to rename here")
                                  ;; it may ask first, as a command of its own
-                                 (defer-action
-                                     (lambda ()
-                                       (multiple-value-bind (files left) (lsp-apply-workspace-edit server result)
-                                         (if files
-                                             (message "Renamed in ~d file~:p; not saved~@[; ~a~]" files left)
-                                             (message "Not renamed"))))))))))))))
+                                 (let ((texts (lsp-texts-sent server)))
+                                   (defer-action
+                                       (lambda ()
+                                         (multiple-value-bind (files left)
+                                             (lsp-apply-workspace-edit server result :texts texts)
+                                           (if files
+                                               (message "Renamed in ~d file~:p; not saved~@[; ~a~]" files left)
+                                               (message "Not renamed")))))))))))))))
 
 (defun code-action-params (doc server start end diagnostics &optional only)
   "What a server is asked for the changes it offers for DOC from START to END
@@ -970,7 +1051,7 @@ vector of the kinds wanted, or NIL for all."
                                  (remove server diagnostics :key #'diagnostic-server :test-not #'eq))
               "only" (or only :omit))))
 
-(define-command lsp-code-actions ()
+(define-command lsp-code-actions (:cursors :once)
   "Offer the language server's fixes and changes for the selection, or for
 point: those for what it found wrong there first; the one chosen is made."
   (let ((buffer (current-buffer)))
@@ -982,7 +1063,8 @@ point: those for what it found wrong there first; the one chosen is made."
                      "offer changes"
                      (lambda (result)
                        (let ((actions (remove-if-not (lambda (a) (tuatara.text:json-text a "title"))
-                                                     (coerce (tuatara.text:json-items result) 'list))))
+                                                     (coerce (tuatara.text:json-items result) 'list)))
+                             (texts (lsp-texts-sent server)))
                          (if (null actions)
                              (message "~a offers nothing here" (lsp-server-name server))
                              ;; chosen as a command of its own, which asks
@@ -995,7 +1077,7 @@ point: those for what it found wrong there first; the one chosen is made."
                                                           actions)
                                                   :require-match t :keep-order t)))
                                      (when (hash-table-p action)
-                                       (lsp-do-action server action)))))))))))))
+                                       (lsp-do-action server action :texts texts)))))))))))))
 
 (defun title-in-a-sentence (title)
   "TITLE, a server's name for an action (Import `HashMap`), as it reads
@@ -1011,18 +1093,19 @@ too (an abbreviation, as in CSS)."
 a code lens's, which may run tests) is waited for before it is given up, its
 changes after that asked about as those it makes of itself.")
 
-(defun lsp-do-action (server action)
+(defun lsp-do-action (server action &key texts)
   "Make ACTION, one of SERVER's CodeActions (its edit, then its command) or a
 Command alone, and say its title: a command the editor runs itself
 \(*LSP-CLIENT-COMMANDS*) run here, any other by the server. Its edit is asked
-about first as LSP-APPLY-WORKSPACE-EDIT asks; not made (declined, or every file
-of it left alone), its command is not run and it is said so."
+about first as LSP-APPLY-WORKSPACE-EDIT asks, TEXTS as it takes them; not made
+\(declined, or every file of it left alone), its command is not run and it is
+said so."
   (let ((edit (tuatara.text:json-get action "edit"))
         (command (let ((c (tuatara.text:json-get action "command")))
                    (cond ((hash-table-p c) c) ((stringp c) action))))
         (left nil))
     (when edit
-      (multiple-value-bind (files why) (lsp-apply-workspace-edit server edit)
+      (multiple-value-bind (files why) (lsp-apply-workspace-edit server edit :texts texts)
         (setf left why)
         ;; an edit of nothing, as some servers send with their command, is made
         (when (or (null files) (and (zerop files) why))
@@ -1073,7 +1156,8 @@ answers, when the file is still as it was asked of."
                                             (tuatara.text:json-items result))))
                        (if action
                            ;; made as a command of its own, which may ask first
-                           (defer-action (lambda () (lsp-do-action server action)))
+                           (let ((texts (lsp-texts-sent server)))
+                             (defer-action (lambda () (lsp-do-action server action :texts texts))))
                            (message "~a has nothing to put in order here" (lsp-server-name server)))))))))
 
 (defun lsp-formatting-options (buffer)
@@ -1081,33 +1165,55 @@ answers, when the file is still as it was asked of."
   (tuatara.text:json-object "tabSize" (buffer-tab-width buffer)
                             "insertSpaces" (if (buffer-indent-tabs-p buffer) :false t)))
 
+(defun take-in-server-format (buffer doc server version result error &key whole then)
+  "Put in what SERVER answered, RESULT or ERROR, when asked to lay out DOC's
+text in BUFFER at VERSION, or say why not; WHOLE and THEN as FINISH-FORMATTING
+takes them."
+  (multiple-value-bind (made refused)
+      (and (null error)
+           (handling-errors-reported ("reading what ~a laid out" (lsp-server-name server))
+               (doc-text-edits doc server result)
+             (error (e) (values nil (failure-words e :said t)))))
+    (finish-formatting buffer (lsp-server-name server) version
+                       (cond (error (lsp-error-words error :seconds *format-seconds* :setting '*format-seconds*))
+                             ((null made) refused))
+                       (lambda () (put-in-edits buffer made))
+                       :whole whole :then then)))
+
 (defun lsp-format (buffer &key start end then)
   "Have BUFFER's server lay out its text, or that from START to END, and make
 its changes once it answers, when the buffer is as it was asked of; THEN, a
 function of the buffer and whether its text was laid out, called once it is
-over. What came of it is said (FINISH-FORMATTING), the places changed, that
-it was laid out already, or why nothing changed: the server's own words when
-it failed, no answer within *FORMAT-SECONDS*, its changes not saying where
-they go, or the buffer changed meanwhile. NIL when no server lays it out."
+over, and then the saves that waited for it are made. What came of it is said
+\(FINISH-FORMATTING), the places changed, that it was laid out already, or why
+nothing changed: the server's own words when it failed, no answer within
+*FORMAT-SECONDS*, its changes not saying where they go, or the buffer changed
+meanwhile. NIL when no server lays it out."
   (let ((range (and start end)))
     (with-lsp-server (doc server) (buffer (if range "documentRangeFormattingProvider" "documentFormattingProvider")
                                           "format")
-      (let ((version (tuatara.buffer:buffer-version buffer)))
-        (lsp-request server (if range "textDocument/rangeFormatting" "textDocument/formatting")
-                     (tuatara.text:json-object "textDocument" (doc-identifier doc)
-                                               "options" (lsp-formatting-options buffer)
-                                               "range" (if range (doc-range doc server start end) :omit))
-                     (lambda (result error)
-                       (when (live-buffer-p buffer)
-                         (let* ((made (and (null error) (doc-text-edits doc server result)))
-                                (why (cond (error (lsp-error-words error :seconds *format-seconds*
-                                                                   :setting '*format-seconds*))
-                                           ((null made) "its changes say not where they go")))
-                                (formatted (finish-formatting buffer (lsp-server-name server) version why
-                                                              (lambda () (put-in-edits buffer made)))))
-                           (when then (funcall then buffer formatted)))))
-                     :seconds *format-seconds*)
-        server))))
+      (let ((version (tuatara.buffer:buffer-version buffer)) (awaited t) (asked nil))
+        (labels ((note-asked (by)
+                   (setf (tuatara.buffer:buffer-local buffer 'formats-asked)
+                         (+ by (tuatara.buffer:buffer-local buffer 'formats-asked 0))))
+                 (over () (when (shiftf awaited nil) (note-asked -1))))
+          (note-asked 1)
+          (unwind-protect
+               (progn
+                 (lsp-request server (if range "textDocument/rangeFormatting" "textDocument/formatting")
+                              (tuatara.text:json-object "textDocument" (doc-identifier doc)
+                                                        "options" (lsp-formatting-options buffer)
+                                                        "range" (if range (doc-range doc server start end) :omit))
+                              (lambda (result error)
+                                (over)
+                                (when (live-buffer-p buffer)
+                                  (take-in-server-format buffer doc server version result error
+                                                         :whole (not range) :then then)))
+                              :seconds *format-seconds*)
+                 (setf asked t))
+            ;; no answer comes to a question that could not be asked
+            (unless asked (over)))
+          server)))))
 
 (defun servers-not-formatting-words (buffer &optional part)
   "Why no language server lays out BUFFER's code, or with PART the part of

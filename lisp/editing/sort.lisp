@@ -116,11 +116,14 @@ prefix argument."
 
 (defmacro with-selected-lines ((buffer start end command &key columns) &body body)
   "Run BODY with START and END bound to the whole lines the current buffer's
-selection touches and BUFFER to the buffer; without a selection, say that
-COMMAND was not run. Refused when the buffer is read-only (CHECK-WRITABLE) or
+selection touches and BUFFER to the buffer, START after a byte-order mark the
+text begins with, which stays first; without a selection, say that COMMAND was
+not run. Refused when the buffer is read-only (CHECK-WRITABLE) or
 search filters hide any of those lines (CHECK-HIDDEN-LINES)."
   `(let ((,buffer (current-buffer)))
      (multiple-value-bind (,start ,end) (selected-lines ,buffer :columns ,columns)
+       (when ,start
+         (incf ,start (byte-order-mark-length (tuatara.buffer:buffer-text ,buffer) ,start)))
        (if (null ,start)
            (say-not-run (sort-command-name ,command))
            (progn (check-writable ,buffer)
@@ -526,17 +529,21 @@ none). Empty matches are passed over."
                (setf pos (if (= ms me) (1+ me) me))))
     (nreverse records)))
 
+(defun ascii-folded (text)
+  "TEXT with its ASCII capital letters made small, as a sort that ignores case compares (FOLD-OCTET)."
+  (map 'string (lambda (c) (if (< (char-code c) 128) (code-char (fold-octet (char-code c))) c)) text))
+
 (defun sort-regexp-text (text record-regexp key reverse fold)
   "TEXT with the matches of RECORD-REGEXP sorted stably by KEY (REGEXP-RECORDS),
-the text between them staying where it was; with REVERSE descending. Returns the
+the text between them staying where it was; with REVERSE descending, with
+FOLD the case of ASCII letters ignored, as sorting lines does. Returns the
 new text and the number of records."
   (let* ((records (coerce (regexp-records text record-regexp key) 'simple-vector))
          (n (length records))
+         (keys (map 'simple-vector (lambda (record) (if fold (ascii-folded (third record)) (third record))) records))
          (order (make-array n :element-type 'fixnum)))
     (dotimes (i n) (setf (aref order i) i))
-    (setf order (stable-sort order (lambda (i j)
-                                     (let ((a (third (aref records i))) (b (third (aref records j))))
-                                       (if fold (string-lessp a b) (string< a b))))))
+    (setf order (stable-sort order (lambda (i j) (string< (aref keys i) (aref keys j)))))
     (when reverse (setf order (nreverse order)))
     (values (with-output-to-string (out)
               (let ((at 0))
@@ -1003,9 +1010,14 @@ swapped."
 
 (defun lines-done-words (words buffer start end)
   "WORDS (\"Sorting\") followed by what they are done to: the whole buffer
-when START and END take in all of BUFFER, else the selection's lines."
-  (format nil "~a ~:[the selection's lines~;the whole buffer~]" words
-          (and (zerop start) (= end (tuatara.buffer:buffer-size buffer)))))
+when START and END take in all of BUFFER, a byte-order mark it begins with
+aside, the selection's lines while there is a selection, else lines, as when a
+file's header is left out."
+  (format nil "~a ~a" words
+          (cond ((and (<= start (byte-order-mark-length (tuatara.buffer:buffer-text buffer) 0))
+                      (= end (tuatara.buffer:buffer-size buffer))) "the whole buffer")
+                ((selected-lines buffer) "the selection's lines")
+                (t "lines"))))
 
 (defun start-sort (buffer start end words work)
   "Run WORK, a function of the job, BUFFER's rope, START and END returning the
@@ -1184,25 +1196,31 @@ a record without the field taking an empty value: two values, the records as
 
 (defun sort-records-by-field (buffer start end command numeric descending)
   "Sort the records of BUFFER, a file of records, that the lines from START
-below END touch, its header aside, by a field asked for (READ-RECORD-FIELD), as
+below END touch, its header and a byte-order mark aside, by a field asked for (READ-RECORD-FIELD), as
 text, or with NUMERIC by number, in descending order when DESCENDING: each
 record whole, though it holds line breaks (RECORD-ENDS). Worked in memory
-\(SORT-IN-MEMORY-ONLY). COMMAND names the command in messages."
+\(SORT-IN-MEMORY-ONLY). The records are told from the text's start, waited for
+\(RECORDS-TOLD-WAITING); from one that is not told on, nothing moves, which is
+said. COMMAND names the command in messages."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
-         (ends (record-ends buffer))
+         (ends (record-ends buffer (list nil)))
          (crlf (buffer-crlf-p buffer))
          (fields (mode-record-fields (buffer-major-mode buffer) buffer))
          (reverse descending) (fold *sort-ignores-case*)
          (newline (tuatara.text:string-octets (tuatara.buffer:buffer-newline buffer)))
-         (memo (make-record-memo))
-         (first (if (list-header-p buffer) (records-start rope 1 ends) 0))
+         (first (if (list-header-p buffer) (records-start rope 1 ends) (byte-order-mark-length rope 0)))
          ;; the whole records the lines touch
-         (low (max first
-                   (line-record memo rope start (min (tuatara.text:rope-octet-length rope)
-                                                     (1+ (tuatara.text:rope-line-end rope start))) ends)))
-         (high (max low (nth-value 2 (line-record memo rope (tuatara.text:rope-line-start rope (max start (1- end)))
-                                                  end ends)))))
-    (cond ((>= low high) (say-not-run (sort-command-name command) "No records to sort but the header"))
+         (told (if ends
+                   (records-told-waiting rope start end crlf (record-goes-on buffer) t)
+                   (list start end nil)))
+         (low (max first (or (first told) 0)))
+         (high (max low (or (second told) 0)))
+         (untold (and (third told) (untold-records-words rope (third told)))))
+    (cond ((null told))
+          ((>= low high)
+           (say-not-run (sort-command-name command) (if untold
+                                                        "A quoted field is left open"
+                                                        "No records to sort but the header")))
           ((sort-too-large-p buffer low high command))
           (t (let ((field (and fields (read-record-field buffer fields "Sort by the column: ")))
                    (each (and fields (record-fields-each fields))))
@@ -1211,7 +1229,8 @@ record whole, though it holds line breaks (RECORD-ENDS). Worked in memory
                                       (multiple-value-bind (records order)
                                           (record-field-order octets ends crlf each field numeric reverse fold)
                                         (values (arrange-records octets records order newline)
-                                                (format nil "Sorted ~:d record~:p" (length records)))))))))))
+                                                (format nil "~@[~a~]Sorted ~:d record~:p" untold
+                                                        (length records)))))))))))
 
 (define-command sort-fields ()
   "Sort the lines the selection touches by one field of each, as text: fields
@@ -1221,7 +1240,8 @@ too few fields stops the sort. In a file of records, a CSV, a log, JSON Lines
 and the others \\[search-filter-show-records] names, the records are sorted
 instead by the column asked for, as \\[search-filter-show-records] asks for it,
 each record whole and the header line staying first; a record without the column
-sorts as empty. Without a selection, does nothing and says so."
+sorts as empty, and from a CSV record whose quoted field is never closed on,
+nothing moves, which is said. Without a selection, does nothing and says so."
   (let ((field (field-argument)))
     (with-selected-lines (b start end 'sort-fields)
       (if (records-file-p b)
@@ -1381,7 +1401,7 @@ before it goes, which is quicker for sorted text; with
 \\[universal-argument] \\[universal-argument] \\[universal-argument] blank lines
 are all kept. Says how many were deleted. Without a selection, does nothing and
 says so; a large selection is handled in the background."
-  (let* ((arg (prefix-argument))
+  (let* ((arg (and (not (prefix-count)) (prefix-argument)))
          (reverse (eql arg 4)) (adjacent (eql arg 16)) (keep-blanks (eql arg 64)))
     (with-selected-lines (b start end 'delete-duplicate-lines)
       (let ((crlf (buffer-crlf-p b))

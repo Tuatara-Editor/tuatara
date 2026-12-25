@@ -16,17 +16,12 @@
   "The most directories one DIRECTORY-CHANGES watches by inotify; those past
 it are told by their stamps.")
 
-(defconstant +changes-watched-events+ (logior #x100 #x80 #x400 #x800 #x1000000)
+(defconstant +changes-watched-events+ (logior +in-made+ +in-directory-itself+ +in-only-directory+)
   "The inotify events DIRECTORY-CHANGES asks for: an entry made (IN_CREATE) or
 moved in (IN_MOVED_TO), the directory itself deleted or moved (IN_DELETE_SELF,
 IN_MOVE_SELF); directories only (IN_ONLYDIR).")
 
-(defconstant +in-made+ (logior #x100 #x80)
-  "The inotify events of an entry made or moved into a directory, IN_CREATE and IN_MOVED_TO.")
-
-(defconstant +in-is-directory+ #x40000000 "The inotify flag of an event about a directory, IN_ISDIR.")
-
-(define-record (directory-changes (:constructor %make-directory-changes ()) (:copier nil))
+(define-record (directory-changes (:constructor make-directory-changes ()) (:copier nil))
   "The directories some looks went through, each look an owner (any object),
 and what has changed in them since: see DIRECTORY-CHANGES-NOTE. Any thread may
 use it; each call holds its lock for the time it takes."
@@ -44,14 +39,10 @@ use it; each call holds its lock for the time it takes."
           :documentation "How many of each owner's directories are told by their stamps.")
   (marks 0 :documentation "How many times a directory was marked changed, for DIRECTORY-CHANGES-COUNT.")
   (round '() :documentation "The directories told by their stamps still to be examined in this round of
-DIRECTORY-CHANGES-SWEEP, each (OWNER . DIRECTORY).")
+DIRECTORY-CHANGES-SWEEP, each (OWNER DIRECTORY HOW) as %CHANGES-POLLED-NOTES gives them.")
   (swept 0 :documentation "How many rounds of DIRECTORY-CHANGES-SWEEP have been completed."))
 
-(setf (documentation '%make-directory-changes 'function) "Return a new, empty DIRECTORY-CHANGES.")
-
-(defun make-directory-changes ()
-  "A new DIRECTORY-CHANGES, watching nothing yet."
-  (%make-directory-changes))
+(setf (documentation 'make-directory-changes 'function) "A new DIRECTORY-CHANGES, watching nothing yet.")
 
 (defmacro with-changes-lock ((changes &optional busy) &body body)
   "Run BODY holding the lock of CHANGES. Where the host asks for short waits
@@ -66,15 +57,18 @@ enough."
                ,busy)
            (sb-thread:with-mutex (,lock) ,@body)))))
 
+(defun stamp-when-settled (stamp)
+  "STAMP, a directory's just taken or NIL, when it can tell later whether
+anything in the directory was made, taken away or renamed since; NIL when it
+changed within the last tenth of a second: a change within the same tick of
+its file system's clock would not show."
+  (and stamp (< (stamp-ctime stamp) (- (now-nanoseconds) 100000000)) stamp))
+
 (defun settled-stamp (directory)
   "The stamp of DIRECTORY to tell later by whether anything in it was made, taken
 away or renamed since (UNCHANGED-SINCE-P), taken before it is read; NIL when it
-is not there, or changed within the last tenth of a second: a change within the
-same tick of its file system's clock would not show."
-  (let ((stamp (path-stamp directory :failure nil)))
-    (and stamp
-         (< (stamp-ctime stamp) (- (now-nanoseconds) 100000000))
-         stamp)))
+is not there, or changed only just before (STAMP-WHEN-SETTLED)."
+  (stamp-when-settled (path-stamp directory :failure nil)))
 
 (defun unchanged-since-p (directory stamp)
   "True when DIRECTORY is as it was when STAMP, its SETTLED-STAMP then or NIL,
@@ -90,14 +84,27 @@ was taken: one examination of it."
       (setf (gethash owner (directory-changes-changed changes)) (adjoin directory now :test #'string=)))))
 
 (defun %changes-forget-wd (changes wd)
-  "End the watch WD of CHANGES, its directories marked changed for their owners."
+  "End the watch WD of CHANGES, its directories marked changed for their owners.
+The system ends the watch of a directory deleted, but keeps that of one moved:
+it is ended here."
   (dolist (noted (gethash wd (directory-changes-wds changes)))
     (destructuring-bind (directory owner what) noted
       (declare (ignore what))
       (%changes-mark changes owner directory)
       (let ((table (gethash owner (directory-changes-owners changes))))
         (when table (remhash directory table)))))
-  (remhash wd (directory-changes-wds changes)))
+  (when (remhash wd (directory-changes-wds changes))
+    (inotify-unwatch (directory-changes-fd changes) wd)))
+
+(defun %changes-release (changes wd directory owner)
+  "Forget that OWNER noted DIRECTORY under the watch WD of CHANGES, the watch
+ended when nothing else is noted under it. Nothing is marked changed."
+  (let* ((wds (directory-changes-wds changes))
+         (left (remove-if (lambda (one) (and (eq (second one) owner) (string= (first one) directory)))
+                          (gethash wd wds))))
+    (cond (left (setf (gethash wd wds) left))
+          ((and (remhash wd wds) (directory-changes-fd changes))
+           (inotify-unwatch (directory-changes-fd changes) wd)))))
 
 (defun %changes-drain (changes)
   "Read the events waiting for CHANGES, marking the directories they show changed
@@ -123,9 +130,9 @@ directory :PLACES only when it is a directory or a link, or cannot be told."
                                    (when (eq place :unknown)
                                      (setf place (and name
                                                       (ignore-errors
+                                                       ;; a name that is not UTF-8 is asked of by its own octets
                                                        (path-kind (concatenate 'string (slash-ended directory)
-                                                                              (tuatara.text:octets-string
-                                                                               name :replacement #\?))
+                                                                              (tuatara.text:octets-string name))
                                                                  :follow nil)))))
                                    (member place '(nil :symlink :directory))))
                          (%changes-mark changes owner directory))))))))))))
@@ -135,9 +142,9 @@ directory :PLACES only when it is a directory or a link, or cannot be told."
 (a native name) from now on: called before DIRECTORY is read, so that nothing
 made after it was read goes untold. WHAT says which entries count: :PLACES,
 directories and links; :ANY, every one. Noting a directory again for the same
-owner, as when it is read again, keeps one watch. The directory's own deletion
-or move counts too. Watched by inotify where it can be, else told by its stamp
-\(SETTLED-STAMP), taken without holding the lock of CHANGES.
+owner, as when it is read again, keeps one watch, and :ANY asked once stands.
+The directory's own deletion or move counts too. Watched by inotify where it can
+be, else told by its stamp (SETTLED-STAMP).
 Complexity: constant, and a look at its file system the first time."
   (let* ((directory (without-end-slash directory))
          ;; what may wait on a drive of another machine is asked before the lock is taken
@@ -152,16 +159,20 @@ Complexity: constant, and a look at its file system the first time."
           (setf (directory-changes-opened changes) t
                 (directory-changes-fd changes) (inotify-open)))
         (let* ((fd (directory-changes-fd changes))
+               (before (gethash directory table))
                (wd (and fd
-                        (< (hash-table-count wds) *directory-changes-most*)
+                        ;; one watched already takes no more room
+                        (or (integerp before) (< (hash-table-count wds) *directory-changes-most*))
                         (not remote)
                         (inotify-watch fd directory +changes-watched-events+))))
-          (when (consp (gethash directory table))
-            (decf (gethash owner (directory-changes-polled changes))))
+          (cond ((consp before) (decf (gethash owner (directory-changes-polled changes))))
+                ;; another directory of its name now, or no watch to be had: the one before is let go of
+                ((and before (not (eql before wd))) (%changes-release changes before directory owner)))
           (if wd
-              (let ((noted (gethash wd wds)))
-                (unless (find-if (lambda (one) (and (eq (second one) owner) (string= (first one) directory))) noted)
-                  (push (list directory owner what) (gethash wd wds)))
+              (let ((noted (find-if (lambda (one) (and (eq (second one) owner) (string= (first one) directory)))
+                                    (gethash wd wds))))
+                (cond ((null noted) (push (list directory owner what) (gethash wd wds)))
+                      ((eq what :any) (setf (third noted) :any)))
                 (setf (gethash directory table) wd))
               (progn (incf (gethash owner (directory-changes-polled changes) 0))
                      (setf (gethash directory table)
@@ -196,9 +207,9 @@ HOW), taken while the lock is held."
   "Examine, for SECONDS at most, the directories noted in CHANGES that are told
 by their stamps, going on where the last call stopped: each changed is marked
 for its owner, its note dropped, as DIRECTORY-CHANGES-TAKE would, once round
-all of them at most. They are
-examined without holding the lock of CHANGES (%CHANGES-EXAMINE). Return how
-many rounds through all of them have been completed so far.
+all of them at most. They are examined without holding the lock of CHANGES
+\(%CHANGES-EXAMINE). Return how many rounds through all of them have been
+completed so far.
 Complexity: at most SECONDS, but for a directory slow to answer, and one walk
 through the notes at the start of each round."
   (let ((end (+ (get-internal-real-time) (ceiling (* seconds internal-time-units-per-second)))) (done nil))
@@ -224,17 +235,13 @@ through the notes at the start of each round."
         (%changes-examine changes batch))
       ;; once round them all, the next round waits for the next call
       (when (or done (>= (get-internal-real-time) end))
-        (return (directory-changes-rounds changes))))))
-
-(defun directory-changes-rounds (changes)
-  "How many rounds through the directories CHANGES tells by their stamps
-DIRECTORY-CHANGES-SWEEP has completed. Complexity: constant."
-  (directory-changes-swept changes))
+        (return (directory-changes-swept changes))))))
 
 (defun directory-changes-polled-p (changes owner)
   "True when some directory OWNER noted in CHANGES is told by its stamp, not by
-inotify: asking whether it changed then examines it; true too when that cannot
-be told at once (WITH-CHANGES-LOCK). Complexity: constant."
+inotify, so that asking whether it changed examines it. True too when that
+cannot be told at once (WITH-CHANGES-LOCK).
+Complexity: constant."
   (with-changes-lock (changes t)
     (plusp (gethash owner (directory-changes-polled changes) 0))))
 
@@ -291,18 +298,10 @@ nothing was."
   "Forget OWNER's directories in CHANGES; a watch no other owner needs is ended.
 Complexity: one step for each directory OWNER noted."
   (sb-thread:with-mutex ((directory-changes-lock changes))
-    (let ((table (gethash owner (directory-changes-owners changes)))
-          (wds (directory-changes-wds changes)))
+    (let ((table (gethash owner (directory-changes-owners changes))))
       (when table
         (loop for directory being the hash-keys of table using (hash-value how)
-              when (integerp how)
-                do (let ((left (remove-if (lambda (one) (and (eq (second one) owner) (string= (first one) directory)))
-                                          (gethash how wds))))
-                     (if left
-                         (setf (gethash how wds) left)
-                         (progn (remhash how wds)
-                                (when (directory-changes-fd changes)
-                                  (inotify-unwatch (directory-changes-fd changes) how)))))))
+              when (integerp how) do (%changes-release changes how directory owner)))
       (remhash owner (directory-changes-owners changes))
       (remhash owner (directory-changes-polled changes))
       (remhash owner (directory-changes-changed changes)))))

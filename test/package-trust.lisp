@@ -460,6 +460,57 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
             (true (fourth entry))
             (is equal one (fifth entry))))))))
 
+(define-test (package-trust declined-update-keeps-the-version-let-load)
+  ;; n to an update keeps the version let load before, said, and it loads at the next start with no question; n at
+  ;; a start to an update left unanswered loads it too
+  (with-trust-repository (dir where)
+    (let ((one (trust-version dir "one")))
+      (flet ((start (&rest steps)
+               (setf tuatara.packages::*loaded-packages* '())
+               (makunbound 'tuatara-user::*package-trust-version*)
+               (auto-save-session
+                (list* (list :until (lambda () (tuatara-user:load-package "pkgv" :source where :version "latest") t))
+                       steps)
+                :width 240))
+             (update (&rest steps)
+               (auto-save-session
+                (list* (list :until (lambda () (tuatara.packages::update-packages (list "pkgv")) t))
+                       (list :until #'package-question-shown)
+                       steps)
+                :width 240))
+             (state () (tuatara.packages::package-state "pkgv" where "latest"))
+             (loaded () (list :until (lambda () (equal "one" (trust-version-loaded))))))
+        (let ((tuatara-user:*package-ask-before-loading* t))
+          (start (list :until #'package-question-shown) "y" (loaded))
+          (trust-version dir "two")
+          (update "n" (list :until (lambda () (echo-says "is kept at"))))
+          (is equal one (second (state)))
+          (true (fourth (state)))
+          (start (loaded))
+          (is equal "one" (trust-version-loaded))
+          ;; left unanswered: asked at the next start, where n loads the version before it
+          (update "C-g" (list :until (lambda () (echo-says "asks again"))))
+          (false (fourth (state)))
+          (start (list :until #'package-question-shown) "n" (loaded))
+          (is equal "one" (trust-version-loaded))
+          (is equal one (second (state)))
+          (true (fourth (state))))))))
+
+(define-test (package-trust tag-taken-before-a-branch-of-its-name)
+  ;; a plain tag and a branch called the same: the tag is the version asked for, whichever git lists first
+  (with-trust-repository (dir where)
+    (let ((one (trust-version dir "one"))
+          (scratch (ensure-directories-exist (merge-pathnames "work/" dir))))
+      (trust-git dir "tag" "v1")
+      (let ((two (trust-version dir "two")))
+        (trust-git dir "branch" "v1")
+        (trust-git dir "branch" "topic")
+        (trust-git scratch "init" "-q")
+        (flet ((found (version)
+                 (multiple-value-list (tuatara.packages::package-commit (tuatara.io:native scratch) where version))))
+          (is equal (list one "v1") (found "v1"))
+          (is equal (list two nil) (found "topic")))))))
+
 (define-test (package-trust never-walks-below-what-is-taken)
   ;; an unsigned newest version needing a newer Tuatara, from a source signed before: nothing
   ;; older is looked for
@@ -1009,3 +1060,40 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
       (true (tuatara.packages::fetched-by-tag-p directory "v1"))
       (false (tuatara.packages::fetched-by-tag-p directory "v2"))
       (false (tuatara.packages::fetched-by-tag-p (concatenate 'string (tuatara.io:native dir) "none*/") "v1")))))
+
+(define-test (package-trust signer-named-as-vouched-for)
+  ;; the name of a key is its owner's choice: one gpg holds valid is told, another only as what the key calls itself
+  (flet ((words (&rest names)
+           (sb-int:encapsulate 'tuatara.defaults::gpg-vouched-names 'known
+                               (lambda (function &rest more) (declare (ignore function more)) names))
+           (unwind-protect
+                (tuatara.packages::signer-words
+                 (tuatara.packages::signature-with-vouched-name (list :status :good :fingerprint "AB" :name "Kea")))
+             (sb-int:unencapsulate 'tuatara.defaults::gpg-vouched-names 'known))))
+    (is string= "signed by Kea (key AB)" (words '(:fully . "Moa") '(:fully . "Kea")))
+    (is string= "signed by Moa (key AB)" (words '(:fully . "Moa")))
+    (is string= "signed by a key that calls itself Kea, a name nobody vouches for (key AB)" (words))))
+
+(define-test (package-trust remembered-name-told-only-when-vouched-for)
+  ;; a name kept with the key trusted for a source is told as the signer's only while gpg holds it valid
+  (let ((where "https://example.org/remembered.git") (old (make-string 40 :initial-element #\A))
+        (new (make-string 40 :initial-element #\B)))
+    (flet ((words (&rest names)
+             (sb-int:encapsulate 'tuatara.defaults::gpg-vouched-names 'known
+                                 (lambda (function fingerprint &rest more)
+                                   (declare (ignore function more))
+                                   (and (string= fingerprint old) names)))
+             (unwind-protect
+                  (let ((trusted (list where old "Kea" nil)))
+                    (tuatara.defaults::state-list-put tuatara.packages::*package-trust* (list trusted))
+                    (false (search "Kea" (tuatara.packages::package-signed-words where)))
+                    (nth-value 1 (tuatara.packages::package-trust-verdict
+                                  where (tuatara.packages::signature-with-vouched-name
+                                         (list :status :good :fingerprint new :name "Bo") trusted))))
+               (sb-int:unencapsulate 'tuatara.defaults::gpg-vouched-names 'known)
+               (tuatara.defaults::state-list-drop tuatara.packages::*package-trust* (list where)))))
+      (let ((said (words)))
+        (false (search "Kea" said) "~a" said)
+        (true (search (format nil "taken before were signed by the key ~a" old) said) "~a" said))
+      (let ((said (words '(:fully . "Kea"))))
+        (true (search (format nil "taken before were signed by Kea (key ~a)" old) said) "~a" said)))))

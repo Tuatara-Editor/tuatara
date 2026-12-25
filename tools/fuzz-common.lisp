@@ -2,7 +2,8 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Loaded first by tools/fuzz-lisp.sh, which sets the environment the limits are read from, and then the
-;;;; fuzzer of the kind (tools/fuzz-pdf.lisp, fuzz-remote.lisp, fuzz-sftp.lisp).
+;;;; fuzzer of the kind (tools/fuzz-pdf.lisp, fuzz-remote.lisp, fuzz-sftp.lisp,
+;;;; fuzz-terminal.lisp).
 
 (defpackage #:tuatara.fuzz
   (:use #:cl)
@@ -17,7 +18,7 @@
   "The Tuatara source tree fuzzed, as tools/fuzz-lisp.sh gives it.")
 
 (defvar *kind* (sb-ext:posix-getenv "FUZZ_KIND")
-  "What is fuzzed (pdf, remote or sftp): the first word of the files a failure keeps.")
+  "What is fuzzed (pdf, remote, sftp or terminal): the first word of the files a failure keeps.")
 
 (defvar *kept-type* "bin"
   "The type of the file that keeps what made a run fail.")

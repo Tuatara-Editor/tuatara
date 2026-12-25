@@ -21,9 +21,9 @@
 
 (in-package #:tuatara.defaults)
 
-(defparameter *docx-largest-file* (* 256 1024 1024)
-  "The most octets a Word document, an Excel workbook or a PowerPoint
-presentation read as text may have.")
+(defparameter *office-largest-file* (* 256 1024 1024)
+  "The most octets an Office document of any kind (*OFFICE-FORMATS*) read as
+text may have.")
 
 (define-setting *office-view-pages* t
   "Whether a Word document, an Excel workbook or a PowerPoint presentation (and
@@ -171,12 +171,11 @@ drawing PDFs in it."
        (tuatara.frontend:frontend-images-p (editor-frontend *editor*))
        (null (office-no-pages-words))))
 
-(defun office-show-reading (pages)
-  "Show, in PAGES' place, the Office document PAGES shows read as text."
-  (let* ((native (pdf-view-path (pdf-view-of pages)))
-         (reading (office-reading-buffer native (office-file-format native) pages)))
-    (show-buffer reading)
-    (message "Read as text; \\[office-view-pages] shows its pages")))
+(defun office-show-reading (pages office)
+  "Show, in PAGES' place, the Office document PAGES shows, of the kind OFFICE
+\(*OFFICE-FORMATS*), read as text."
+  (show-buffer (office-reading-buffer (pdf-view-path (pdf-view-of pages)) office pages))
+  (message "Read as text; \\[office-view-pages] shows its pages"))
 
 (defun office-page-words ()
   "What shows Office documents here, as M-x self-check says it."
@@ -202,7 +201,7 @@ its car turns true. Waits for the programs: call it from a thread working in the
 background."
   (let ((text (let ((reader (and read (getf office :read))))
                 (and reader
-                     (funcall reader path :octets (fd-octets fd path size *docx-largest-file*) :cancel cancel))))
+                     (funcall reader path :octets (fd-octets fd path size *office-largest-file*) :cancel cancel))))
         (notes '()) (image nil))
     (when (and pixels *office-view-pages* (not (car cancel))
                (tuatara.io:sandbox-find-program *office-page-program*) (find-pdf-decoder))
@@ -264,7 +263,7 @@ judged (PAGES' :VIEWED-STAMP, else FILE-VIEW-STAMP)."
                                 (office-read-job-path job)
                                 (lambda (fd path size)
                                   (funcall (getf (office-read-job-office job) :read) path
-                                           :octets (fd-octets fd path size *docx-largest-file*)
+                                           :octets (fd-octets fd path size *office-largest-file*)
                                            :cancel (tuatara.runtime:job-cancel job)))
                                 :same-as same-as)))
                        :name "tuatara office reading")))))
@@ -308,7 +307,8 @@ show."
                                       (buffer (pdf-view-make native
                                                              :make (lambda (fd) (office-pdf-copy fd ending))
                                                              :reading (and (getf office :read) (not withheld)
-                                                                           #'office-show-reading)
+                                                                           (lambda (pages)
+                                                                             (office-show-reading pages office)))
                                                              :words (format nil "~a, its pages drawn by LibreOffice"
                                                                             (getf office :words)))))
                                  ;; its own reader works outside the sandbox: not for a file from outside

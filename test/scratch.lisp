@@ -113,6 +113,9 @@ the editor is busy, so that C-g can stop work and keys typed meanwhile are kept.
   (with-test-directory (dir)
     (let* ((name (format nil "a~cb c~cd.txt" (code-char #xFDD0) (code-char #xFDD1)))
            (path (namestring (merge-pathnames name dir)))
+           ;; the changes have a copy, so that the details name the key that takes them back
+           (tuatara-user:*auto-save* t)
+           (tuatara-user:*auto-save-directory* (namestring (merge-pathnames "copies/" dir)))
            (seen nil))
       (alexandria:write-string-into-file "a" path)
       (run-keys (list "i x C-g C-x C-c" (lambda () (setf seen (question-details-faces))) "C-g") :file path :width 80)
@@ -472,7 +475,7 @@ then type THEN; return the frontend and the editor."
     (true (search "HELLO" (messages-text))))
   (let ((f (evaluating "(format t \"one~%two~%\")")))
     (true (showing f "=> NIL" "printed 2 lines"))
-    (true (search (format nil "one~%two") (messages-text))))
+    (true (cl-ppcre:scan "  one\\n\\S+  two" (messages-text))))
   ;; warnings counted, their text kept
   (let ((f (evaluating "(warn \"careful\")")))
     (true (showing f "=> NIL" "1 warning, printed 1 line"))

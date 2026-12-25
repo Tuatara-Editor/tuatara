@@ -232,6 +232,15 @@ to compare with another batch's."
                             (multiple-value-call #'copied-octets (tuatara.text:batch-edit-insert batch k))
                             (multiple-value-call #'copied-octets (tuatara.text:batch-edit-deleted batch k))))))
 
+(defun taken-back-readings (batch)
+  "What the batch taking BATCH back is to give for each of its edits, as
+BATCH-READINGS has them: BATCH's own edits the other way round, no wider."
+  (loop with growth = 0
+        for (start end nil insert deleted) in (rest (batch-readings batch))
+        for from = (+ start growth)
+        collect (list from (+ from (length insert)) end deleted insert)
+        do (incf growth (- (length insert) (- end start)))))
+
 (define-test (version batch-columns-hold-the-edits)
   ;; what a batch gives back for each edit is what the edit was, and its edits taken back and made again
   ;; lead to the texts before and after, for edits at many places with one insert and with their own
@@ -256,14 +265,12 @@ to compare with another batch's."
                      (is equalp (and (< (tuatara.text:edit-start e) (tuatara.text:edit-end e))
                                      (subseq (to-octets s) (tuatara.text:edit-start e) (tuatara.text:edit-end e)))
                          (multiple-value-call #'copied-octets (tuatara.text:batch-edit-deleted batch k))))
-            (let* ((undo (tuatara.text::batch-undo-edits batch))
-                   (v2 (tuatara.text:text-before-batch v1 batch))
+            (let* ((v2 (tuatara.text:text-before-batch v1 batch))
                    (v3 (tuatara.text:text-after-batch v2 batch)))
               (is string= s (tuatara.text:rope-string (tuatara.text:version-rope v2)))
               (is string= expected (tuatara.text:rope-string (tuatara.text:version-rope v3)))
-              ;; the batches made from BATCH's own vectors read as those made from the edits alone
-              (is equalp (batch-readings (nth-value 1 (tuatara.text:edits-batch (tuatara.text:version-rope v1) undo)))
-                  (batch-readings (tuatara.text:version-batch v2)))
+              ;; the batches made from BATCH's own vectors read as BATCH does, there and back
+              (is equalp (taken-back-readings batch) (rest (batch-readings (tuatara.text:version-batch v2))))
               (is equalp (batch-readings batch) (batch-readings (tuatara.text:version-batch v3)))
               ;; taken back again from the batch the redo made
               (is string= s (tuatara.text:rope-string
@@ -398,8 +405,7 @@ vector shared by the batch, or a part of one longer vector."
   ;; batches over raw bytes, putting in nothing, their own octets, a shared vector or parts of a longer
   ;; one: each taken back, made again, taken back again, its undo taken back, and carried; every text
   ;; and its counts as a plain reading has them, and the batches made from another batch's vectors read
-  ;; as those made from the edits alone (the memory they hold aside: edits kept as applied share their
-  ;; octets with the columns or not)
+  ;; as that one does, there or back, also where its edits were applied wider (the memory they hold aside)
   (let ((*random-state* (sb-ext:seed-random-state 1306)))
     (dotimes (seed 40)
       (let* ((octets (random-octets (+ 5 (random 40))))
@@ -411,9 +417,7 @@ vector shared by the batch, or a part of one longer vector."
               (check-against-reference after expected)
               (multiple-value-bind (before back) (tuatara.text:text-before-batch after batch)
                 (check-against-reference before octets)
-                (is equalp (rest (batch-readings (nth-value 1 (tuatara.text:edits-batch
-                                                               after (tuatara.text::batch-undo-edits batch)))))
-                    (rest (batch-readings back)))
+                (is equalp (taken-back-readings batch) (rest (batch-readings back)))
                 (multiple-value-bind (again redo) (tuatara.text:text-after-batch before batch)
                   (check-against-reference again expected)
                   (is equalp (rest (batch-readings batch)) (rest (batch-readings redo)))

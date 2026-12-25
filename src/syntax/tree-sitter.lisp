@@ -237,7 +237,8 @@ may be had."
   "A tree-sitter parser for GRAMMAR, held by HELPER as its parser NUMBER."
   (helper nil :read-only t :documentation "The helper holding the parser.")
   (number 0 :type fixnum :read-only t :documentation "The parser's number in its helper.")
-  (grammar nil :read-only t :documentation "The grammar the parser parses with."))
+  (grammar nil :read-only t :documentation "The grammar the parser parses with.")
+  (parses 0 :type (unsigned-byte 32) :documentation "The number of its latest parse, by which it is stopped."))
 
 (define-record (tree (:constructor %make-tree (helper number)) (:copier nil))
   "A syntax tree, held by HELPER as its tree NUMBER; RELEASED once let go."
@@ -434,7 +435,9 @@ soon after it becomes nonzero. LIMIT is how many seconds the parse may take,
 BUDGET how many octets of memory more than the parsing program held before it;
 NIL for no limit."
   (let ((helper (parser-helper parser))
-        (input (make-parse-input rope (tuatara.text:rope-octet-length rope) (parser-number parser))))
+        (input (make-parse-input rope (tuatara.text:rope-octet-length rope) (parser-number parser)))
+        ;; from 1: 0 numbers no parse
+        (parse (setf (parser-parses parser) (1+ (mod (parser-parses parser) #xffffffff)))))
     (unless (helper-alive helper)
       (return-from parse-rope (values nil (helper-gone-why helper) t)))
     (flet ((give-up-tree (number)
@@ -448,6 +451,7 @@ NIL for no limit."
                 (call-u32 call (parser-number parser))
                 (call-u32 call (if old (tree-number old) 0))
                 (call-limit-and-budget call limit budget)
+                (call-u32 call parse)
                 (multiple-value-list
                  (let* ((asked-to-stop nil)
                         (status (while-parsing (helper)
@@ -458,7 +462,7 @@ NIL for no limit."
                                                        (when (and cancel (not asked-to-stop)
                                                                   (/= 0 (sb-sys:signed-sap-ref-32 cancel 0)))
                                                          (setf asked-to-stop t)
-                                                         (send-cancel helper (parser-number parser))))))))
+                                                         (send-cancel helper (parser-number parser) parse)))))))
                    (cond ((eq status :dead)
                           (values nil (helper-gone-why helper) t))
                          ((/= 0 status) (values nil nil nil))
@@ -471,7 +475,7 @@ NIL for no limit."
                                    ;; read without end: given up as too slow
                                    (give-up-tree number)
                                    (values nil :slow))
-                                  ((parse-input-over input) (values nil :slow))
+                                  ((parse-input-over input) (values nil :slow (= code 7)))
                                   ((and (/= number 0) (parse-input-failed input))
                                    (give-up-tree number)
                                    nil)
@@ -639,7 +643,7 @@ set, which no regular expression here stands for, or one not ended."
                                                           ((and (class e) (upper-case-p e))
                                                            (return-from lua-pattern-regex nil))
                                                           ((class e) (write-string (class e) out))
-                                                          (t (write-char #\\ out) (write-char e out)))
+                                                          (t (quoted e out)))
                                                     (incf i 2)))
                                                  ((find d "\\[]^") (write-char #\\ out) (write-char d out) (incf i))
                                                  (t (write-char d out) (incf i)))))
@@ -1655,9 +1659,8 @@ a list of (TREE WHY) as PARSE-ROPE gives them, and the entries of
 NIL when the reply cannot be right, which ends HELPER."
   (let* ((sap (call-in call)) (size (call-in-size call)) (at 0)
          (entries (make-array (* 6 (loop for queries in asked sum (length queries)))))
-         (e 0) (made '()))
+         (e 0))
     (flet ((malformed ()
-             (dolist (tree made) (free-tree tree))
              (return-from read-text-parses (reply-malformed helper))))
       (values
        (loop for parse in parses
@@ -1671,7 +1674,7 @@ NIL when the reply cannot be right, which ends HELPER."
                                           (given (if (= number (tree-number given)) given (malformed)))
                                           ((or (parse-input-failed input) (parse-input-over input))
                                            (free-tree (%make-tree helper number)) nil)
-                                          (t (first (push (%make-tree helper number) made))))))
+                                          (t (%make-tree helper number)))))
                          (incf at 8)
                          (loop for (query start end) in queries
                                do (let ((length (if (<= (+ at 4) size) (sb-sys:sap-ref-32 sap at) (malformed))))

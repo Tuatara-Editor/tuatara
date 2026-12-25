@@ -7,7 +7,8 @@
 # edit, and the tree compared with the one the corpus expects once the edits are
 # undone. A crash, a hang or a tree that differs is a failure; a case whose
 # first parse already differs (a corpus written for another version of
-# tree-sitter) is counted apart, not fuzzed. The samples of a grammar's
+# tree-sitter) is counted apart, not fuzzed, and a grammar left with no case to
+# fuzz fails, as nothing is known of it. The samples of a grammar's
 # languages in test/languages.lisp are cases too, each expecting the tree the
 # grammar gives it now: a grammar without a corpus of its own is fuzzed on them
 # alone. The grammar is compiled as tools/grammars.sh compiles it
@@ -54,6 +55,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -n "$hostile" ] && [ -z "$counted" ]; then iterations=300; fi
+# no round at all would pass
+[[ "$iterations" =~ ^[1-9][0-9]*$ ]] || usage
 grammars_listed_or_stop tools/fuzz-grammars.sh "$@"
 tools/grammars.sh
 mkdir -p build/fuzz/cases build/tools/fuzz-lib
@@ -68,6 +71,10 @@ if [ ${#names[@]} -eq 0 ]; then
       ls "build/grammar-sources/$name${subpath:+/$subpath}"/src/scanner.c* >/dev/null 2>&1 && echo "$name"
     done)
   fi
+fi
+if [ ${#names[@]} -eq 0 ]; then
+  echo "tools/fuzz-grammars.sh: no grammar to fuzz: nothing done." >&2
+  exit 1
 fi
 # the samples of test/languages.lisp, by grammar: build/fuzz/samples/GRAMMAR/LANGUAGE.txt
 rm -rf build/fuzz/samples
@@ -118,9 +125,11 @@ if [ -n "$hostile" ]; then
     log="build/fuzz/$name.hostile.log"
     start=$(date +%s)
     # the texts the grammar is tried on besides the made ones: its samples and corpus
+    corpus=$(grammar_corpus "$PWD" "$name")
     texts=()
-    for text in "$PWD"/build/fuzz/samples/"$name"/*.txt "$src"/../test/corpus/*.txt "$src"/../corpus/*.txt; do
-      [ -f "$text" ] && texts+=("$text")
+    for from in "$PWD/build/fuzz/samples/$name" ${corpus:+"$corpus"}; do
+      [ -d "$from" ] || continue
+      mapfile -d '' -t -O ${#texts[@]} texts < <(find "$from" -type f -print0 | LC_ALL=C sort -z)
     done
     if inside bash -euo pipefail tools/fuzz-grammars-inside.sh hostile "$src" "$work/$name.so" "${name//-/_}" \
        "$iterations" "$work/grammar-hostile" "$PWD" "$name" "$subpath" "$seed" \
@@ -140,17 +149,12 @@ for name in "${names[@]}"; do
   # a grammar in a directory of its repository (the manifest's fifth column)
   subpath=$(grammar_subpath "$name")
   dir="build/grammar-sources/$name${subpath:+/$subpath}"
-  # its corpus in test/corpus, tests/corpus or corpus, in its directory or at
-  # the top of its repository; and the samples
-  corpus="" samples=""
-  for candidate in "$dir/test/corpus" "$dir/tests/corpus" "$dir/corpus" \
-                   "build/grammar-sources/$name/test/corpus" "build/grammar-sources/$name/tests/corpus" \
-                   "build/grammar-sources/$name/corpus"; do
-    if [ -d "$candidate" ]; then corpus="$candidate"; break; fi
-  done
+  corpus=$(grammar_corpus "$PWD" "$name")
+  samples=""
   if [ -d "build/fuzz/samples/$name" ]; then samples="$PWD/build/fuzz/samples/$name"; fi
   if [ -z "$corpus" ] && [ -z "$samples" ]; then
-    echo "$name: no test corpus or sample to fuzz"
+    echo "$name: NOTHING FUZZED, it has no test corpus or sample"
+    failed=1
     continue
   fi
   start=$(date +%s)
@@ -180,6 +184,9 @@ for name in "${names[@]}"; do
     failed=1
   elif [ "$edited" -gt 0 ]; then
     echo "$name: FAILED, $edited of $total cases parsed wrongly after edits$aside, see $log"
+    failed=1
+  elif [ "$total" -le "$first" ]; then
+    echo "$name: NOTHING FUZZED, $total cases found$aside, see $log"
     failed=1
   else
     echo "$name: passed, $iterations rounds of edits on each of $((total - first)) cases$aside," \

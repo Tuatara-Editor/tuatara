@@ -86,7 +86,8 @@ reports not yet shown."
            (let ((text (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Debug*"))))
              (true (search "debug mode on" text))
              ;; the line's time, thread and topic before the text
-             (true (cl-ppcre:scan "(?m)^ +[0-9]+\\.[0-9]{3}  \\S.* debug +debug mode on: Tuatara " text) "~a" text)))
+             (true (cl-ppcre:scan "(?m)^\\S+ +[0-9]+\\.[0-9]{3}  \\S.* debug +debug mode on: Tuatara " text)
+                   "~a" text)))
          ;; again: off, said too
          (drain-debug-reports)
          (multiple-value-bind (f editor)
@@ -420,17 +421,17 @@ reports not yet shown."
 (define-test (debug-reports report-text-written-safe-for-a-terminal)
   ;; a report naming a file with an escape sequence and a line end in its name moves no cursor and makes no line
   ;; that reads as a report of its own: every line after a report's first begins with a tab
-  (flet ((line (text) (tuatara.runtime:debug-report-line (list tuatara.runtime::*debug-start* "editor" :file text))))
+  (flet ((line (text) (tuatara.runtime:debug-report-line (list tuatara.runtime::*debug-start* "editor" :file text 0))))
     (let ((written (line (format nil "opened ~c[2Jx~c    12.000  editor     error      forged~ctab"
                                  (code-char 27) #\Newline #\Tab))))
       (false (find (code-char 27) written))
       (true (search "^[[2Jx" written))
       (true (search (format nil "~%~c    12.000" #\Tab) written))
       (true (search (format nil "forged~ctab" #\Tab) written)))
-    (is string= (format nil "first~%~c    second" #\Tab) (subseq (line (format nil "first~%    second")) 36))
-    (is string= "plain" (subseq (line "plain") 36))
+    (is string= (format nil "first~%~c    second" #\Tab) (subseq (line (format nil "first~%    second")) 66))
+    (is string= "plain" (subseq (line "plain") 66))
     ;; nor does a line separator break the line, or a direction control turn the rest round
-    (is string= "a<2028>b<202E>c" (subseq (line (format nil "a~cb~cc" (code-char #x2028) (code-char #x202E))) 36))))
+    (is string= "a<2028>b<202E>c" (subseq (line (format nil "a~cb~cc" (code-char #x2028) (code-char #x202E))) 66))))
 
 (define-test (debug-reports one-line-keeps-the-order-written)
   ;; text kept to one line for a file or a log has its line separators and direction controls written as their codes
@@ -445,7 +446,7 @@ reports not yet shown."
   (let ((start tuatara.runtime::*debug-start*))
     (flet ((at (seconds)
              (let ((time (+ start (round (* seconds internal-time-units-per-second)))))
-               (subseq (tuatara.runtime:debug-report-line (list time "editor" :error "x")) 0 10))))
+               (subseq (tuatara.runtime:debug-report-line (list time "editor" :error "x" 0)) 30 40))))
       (is string= "100000.123" (string-trim " " (at 100000.123d0)))
       (is string= "300000.127" (string-trim " " (at 300000.127d0))))))
 
@@ -528,7 +529,7 @@ reports not yet shown."
 (define-test (debug-reports long-thread-name-keeps-columns)
   (let* ((start tuatara.runtime::*debug-start*)
          (column (lambda (thread)
-                   (search " error " (tuatara.runtime:debug-report-line (list start thread :error "text"))))))
+                   (search " error " (tuatara.runtime:debug-report-line (list start thread :error "text" 0))))))
     (is = (funcall column "editor") (funcall column "tuatara syntax helpers starting"))
     (is = (funcall column "editor") (funcall column "syntax helper starting in the background"))
     (is = (funcall column "editor") (funcall column nil))))
@@ -544,7 +545,7 @@ reports not yet shown."
       (unwind-protect
            (progn
              (tuatara.runtime:set-debug t)
-             (tuatara.defaults::delete-auto-save-of file)
+             (delete-copy-of file)
              (false (probe-file copy))
              (let ((texts (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
                                 while report collect (princ-to-string (fourth report)))))

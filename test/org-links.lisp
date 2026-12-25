@@ -537,6 +537,12 @@
       (tuatara.defaults::mail-address-kept-safe "mailto:a@b?subject=Hi&Attachment=/etc/passwd&cc=c@d"))
   (is string= "mailto:a@b?subject=Hi" (tuatara.defaults::mail-address-kept-safe "mailto:a@b?subject=Hi"))
   (is string= "https://x.org/?attach=1" (tuatara.defaults::mail-address-kept-safe "https://x.org/?attach=1"))
+  ;; the question mark itself written %3F: what follows left out when it gives such a field, else kept
+  (dolist (address '("mailto:a@b%3Fattach=/etc/passwd" "mailto:a@b%3fcc=c@d%26attach%3D/etc/passwd"
+                     "mailto:a@b%3Fattach=/etc/passwd?attach=/etc/passwd"))
+    (is string= "mailto:a@b" (tuatara.defaults::mail-address-kept-safe address)))
+  (is string= "mailto:who%3Fme@b?subject=Hi" (tuatara.defaults::mail-address-kept-safe "mailto:who%3Fme@b?subject=Hi"))
+  (is string= "https://x.org/%3Fattach=1" (tuatara.defaults::mail-address-kept-safe "https://x.org/%3Fattach=1"))
   ;; a name written in %XX, in any case, is the name the mail program reads
   (is string= "mailto:a@b" (tuatara.defaults::mail-address-kept-safe "mailto:a@b?%61ttach=~/.ssh/id_rsa"))
   (is string= "mailto:a@b?subject=Hi"

@@ -570,6 +570,21 @@ Adwaita Mono 11 on ao-dark."
         (false (equalp (painted-pixels f (frame :block) width height)
                        (painted-pixels f (frame :hidden) width height)))))))
 
+(define-test (gtk cursor-as-wide-as-its-character)
+  ;; the cursor's own drawing area is as wide as the character it is on: two cells for a wide one, on a part
+  ;; drawn large too
+  (with-painting-window (f)
+    (let ((cw (tuatara.frontend.gtk::cell-width f)))
+      (flet ((width (column &optional parts)
+               (let ((frame (tuatara.frontend.gtk:make-frame (vector (list "漢a" nil '() parts)))))
+                 (setf (tuatara.frontend.gtk::frame-cursor-row frame) 0
+                       (tuatara.frontend.gtk::frame-cursor-column frame) column)
+                 (multiple-value-list (tuatara.frontend.gtk::frame-cursor-pixels f frame)))))
+        (is equal (list 0 (* 2 cw)) (list (first (width 0)) (third (width 0))))
+        (is equal (list (* 2 cw) cw) (list (first (width 2)) (third (width 2))))
+        (is equal (list (* 3 cw) cw) (list (first (width 3)) (third (width 3))))
+        (is equal (list 0 (* 4 cw)) (let ((at (width 0 '((0 6 2 0 2))))) (list (first at) (third at))))))))
+
 (define-test (gtk cursor-character-in-its-face)
   ;; the character under a block cursor keeps the shape of its face (bold here) while the cursor is on it
   (let ((row (list "ab" nil '((1 2 :completion-key)))))
@@ -758,7 +773,8 @@ own (test/gtk/window-drawn.lisp, with its state in DIR), and what it found:
 the textures drawn and the octets the window drawn by the graphics card and
 painted whole differ in; NIL when it wrote nothing. PICTURES is \"picture\"
 to wait for the file's picture, \"pictures-beside\" for it shown in two
-windows side by side, \"floated\" for an Org note's two pictures."
+windows side by side, \"floated\" for an Org note's two pictures, \"grown\" to
+have the window grow by less than a cell after."
   (apply #'run-on-broadway dir "window-drawn.lisp" (namestring file) :out (and pictures (list pictures))))
 
 (define-test (gtk window-drawn-as-painted)
@@ -844,6 +860,29 @@ windows side by side, \"floated\" for an Org note's two pictures."
             (true (< (getf drawn :differing-much) (/ (getf drawn :octets) 200))
                   "~:d of ~:d octets far from painted whole"
                   (getf drawn :differing-much) (getf drawn :octets)))))))
+
+(define-test (gtk window-grown-less-than-a-cell)
+  ;; a real window, on a display of its own, its cursor on a wide character: drawn by the graphics card as painted
+  ;; whole, the cursor as wide as the character. Grown by less than a cell, which gives the editor nothing to
+  ;; paint, it shows the ground's colour to its new edges; on a screen of another scale it is painted again at once
+  (if (null (tuatara.io:find-program "gtk4-broadwayd"))
+      (skip "gtk4-broadwayd is not installed here" (true nil))
+      (with-test-directory (dir :in-cache t)
+        (let ((sample (merge-pathnames "sample.txt" dir)))
+          (with-open-file (o sample :direction :output :if-exists :supersede :external-format :utf-8)
+            (format o "漢字 the quick brown fox jumps over the lazy dog~%"))
+          (let ((drawn (window-drawn dir sample "grown")))
+            (true drawn "the window wrote nothing")
+            (false (getf drawn :error) "~a" (getf drawn :error))
+            (false (getf drawn :timed-out) "the window gave up waiting")
+            (when (getf drawn :octets)
+              (is = 2 (getf drawn :cursor-cells))
+              (is = 0 (getf drawn :differing))
+              (true (<= 1 (getf drawn :grown) 5))
+              (is equal (getf drawn :grid) (getf drawn :grid-after))
+              (is equal (getf drawn :ground) (getf drawn :right-edge))
+              (is equal (getf drawn :ground) (getf drawn :bottom-edge))
+              (is = 1 (getf drawn :painted-for-scale))))))))
 
 (define-test (gtk two-windows)
   ;; two frames in two real windows on a display of their own: each shows its file, typing in one
@@ -1620,6 +1659,33 @@ windows side by side, \"floated\" for an Org note's two pictures."
            (is equal "made-up" (uiop:getenv "GSK_RENDERER"))
            (true (tuatara.frontend.gtk::gtk-renderer-checked f)))
       (if before (sb-posix:setenv "GSK_RENDERER" before 1) (sb-posix:unsetenv "GSK_RENDERER")))))
+
+(define-test (gtk renderer-left-to-gtk-is-followed)
+  ;; *gui-renderer* nil in the init file, the window opened with GL: Tuatara is started again with no
+  ;; GSK_RENDERER; set later, it is said, once, to be taken from the next start
+  (let ((again '()) (said '()))
+    (sb-int:encapsulate 'tuatara.io:run-program-again 'noting
+                        (lambda (function &rest arguments) (declare (ignore function)) (push arguments again)))
+    (sb-int:encapsulate 'tuatara.command:message 'noting
+                        (lambda (function &rest arguments)
+                          (declare (ignore function))
+                          (push (apply #'format nil arguments) said)))
+    (unwind-protect
+         (let ((tuatara.io:*saved-program* "/nonexistent/tuatara")
+               (tuatara.frontend.gtk::*window-renderer* "gl")
+               (tuatara-user:*gui-renderer* nil))
+           (tuatara.frontend.gtk::follow-renderer-setting (tuatara.frontend.gtk::make-gtk-frontend))
+           (is = 1 (length again))
+           (false (find-if (lambda (pair) (uiop:string-prefix-p "GSK_RENDERER=" pair))
+                           (getf (rest (first again)) :environment)))
+           (let ((f (tuatara.frontend.gtk::make-gtk-frontend)))
+             (setf (tuatara.frontend.gtk::gtk-renderer-checked f) t)
+             (tuatara.frontend.gtk::follow-renderer-setting f)
+             (tuatara.frontend.gtk::follow-renderer-setting f))
+           (is = 1 (length again))
+           (is equal '("The window is drawn with GTK's choice from the next start") said))
+      (sb-int:unencapsulate 'tuatara.io:run-program-again 'noting)
+      (sb-int:unencapsulate 'tuatara.command:message 'noting))))
 
 (define-test (gtk modifiers-read-one-way)
   ;; keys and the mouse take Control, Meta and Shift from GDK's state alike

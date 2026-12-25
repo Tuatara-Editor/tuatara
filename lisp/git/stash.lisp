@@ -10,17 +10,17 @@
 (in-package #:tuatara.git)
 
 (defun git-stash-at-point ()
-  "The stash on point's line of a status, or NIL."
-  (git-entry-at :stash))
+  "The hash of the stash on point's line of a status, or NIL."
+  (let ((entry (git-entry-here)))
+    (and (eq (first entry) :stash) (third entry))))
 
 (defun git-ask-stash (prompt top then)
   "Ask with PROMPT for a stash of the repository at TOP, offered with their
 subjects (the one on point's line first, else the latest), then call THEN
 with its name (stash@{0}) and its hash; said so when there is none."
-  (let* ((state (tuatara.buffer:buffer-local (current-buffer) 'git-state))
-         ;; by its hash: another may have its name by now
-         (at (third (assoc (git-stash-at-point) (and state (git-state-stashes state)) :test #'equal)))
-         (read '()))
+  (let (;; by its hash: another may have its name by now
+        (at (git-stash-at-point))
+        (read '()))
     (flet ((shown (stash) (format nil "~a ~a" (first stash) (escape-controls (second stash)))))
       (git-ask-one-of "Reading the stashes" top #'git-stashes prompt "No stash"
                       (lambda (name)
@@ -114,9 +114,7 @@ commit the stash was made on, its changes brought back, the stash dropped."
 (define-command git-stash-show (:cursors :once)
   "Show a stash, asked for: the files it changes and its changes."
   (with-git-repository (top)
-    (git-ask-stash "Show stash: " top (lambda (name hash)
-                                         (declare (ignore hash))
-                                         (git-show-commit top name :stash t)))))
+    (git-ask-stash "Show stash: " top (lambda (name hash) (git-show-commit top hash :stash name)))))
 
 (define-menu git-stash-menu (:title "Stash" :show git-menu-shows-p :note git-menu-note)
   "Open the stash menu: put changes aside (all, only what is staged, or

@@ -116,7 +116,9 @@ signal DONE when the last task of the batch finishes."
           do (unwind-protect
                   ;; a lack of memory too: the batch must end, and say so where it is waited for
                   (handler-case (setf (aref (batch-results batch) i) (funcall (aref tasks i)))
-                    (serious-condition (e) (setf (aref (batch-errors batch) i) e)))
+                    (serious-condition (e)
+                      (make-room-after e)
+                      (setf (aref (batch-errors batch) i) e)))
                ;; ATOMIC-DECF also returns the value before: 1 means this was the last task
                (when (= 1 (sb-ext:atomic-decf (car (batch-remaining batch))))
                  (sb-thread:signal-semaphore (batch-done batch)))))))

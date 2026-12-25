@@ -258,6 +258,15 @@ version)."
     ("Zig and LLVM's libc++" "the compiler the terminal library is built with, whose standard"
      "library and C++ library are compiled into it; their licences go"
      "with every release")
+    ("GTK, with GLib, Pango, Cairo, HarfBuzz and GStreamer" "the window of tuatara --gui and what is drawn in it")
+    ("ncurses and OpenSSL" "the screen in a terminal, and the sums of files")
+    ("Ubuntu and the authors of its packages" "the libraries the AppImage brings, those above and the ones they"
+     "need, each named with its licence in the AppImage's"
+     "licenses/bundled-libraries.txt; their sources go with every"
+     "release")
+    ("The AppImage runtime, with libfuse, squashfuse, zstd, zlib, musl and mimalloc"
+     "the small program an AppImage begins with, which opens the rest of it; the licences go in the"
+     "AppImage, the sources with every release")
     ("The Unicode Character Database" "the characters' properties the terminal library knows them by,"
      "through uucode; its licence goes with every release")
     ("kitty, by Kovid Goyal" "the graphics and keyboard protocols")

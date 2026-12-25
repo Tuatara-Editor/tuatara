@@ -67,6 +67,37 @@ PARENT's own. A slot whose reader is PARENT's own is left out."
           when (and parent-reader (not (eq reader parent-reader)))
             collect (list reader parent-reader))))
 
+(defun structure-function-names (form)
+  "The names of the functions FORM, a DEFSTRUCT form, defines, as symbols
+there already in the current package: the constructors, the copier, the
+predicate and the readers, those of the slots of an included structure too
+when it is known. A name not there yet is left out; nothing is interned."
+  (let* ((name-and-options (second form))
+         (name (if (consp name-and-options) (first name-and-options) name-and-options))
+         (options (if (consp name-and-options) (rest name-and-options) '()))
+         (conc-name (record-conc-name name options))
+         (include (record-option options :include))
+         (parent (and (consp include) (sb-kernel:find-defstruct-description (second include) nil)))
+         (constructors (remove :constructor options :key #'record-option-key :test-not #'eq)))
+    (flet ((there (&rest parts)
+             (find-symbol (format nil "~{~a~}" parts)))
+           (default (option prefix suffix)
+             (record-default-name option (find-symbol (format nil "~a~a~a" prefix name suffix)))))
+      (remove nil
+              (append (if constructors
+                          (mapcar (lambda (option) (default option "MAKE-" "")) constructors)
+                          (list (default nil "MAKE-" "")))
+                      (list (default (record-option options :copier) "COPY-" "")
+                            (default (record-option options :predicate) "" "-P"))
+                      (loop for slot in (cddr form)
+                            unless (stringp slot)
+                              collect (there conc-name (if (consp slot) (first slot) slot)))
+                      (loop for slot in (and parent (sb-kernel:dd-slots parent))
+                            for reader = (there conc-name (sb-kernel:dsd-name slot))
+                            ;; the parent's own reader is kept, not made again
+                            unless (eq reader (sb-kernel:dsd-accessor-name slot))
+                              collect reader))))))
+
 (defmacro define-record (name-and-options documentation &rest slots)
   "Define a structure as DEFSTRUCT does, with every slot documented where it is
 written. NAME-AND-OPTIONS and DOCUMENTATION are DEFSTRUCT's, the

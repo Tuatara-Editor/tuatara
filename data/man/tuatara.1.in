@@ -19,7 +19,7 @@ and tried without making a file.
 It reads the init file when it starts, and it starts at once: the program is
 one executable.
 Everything it does is done inside it and documented there: \fBC\-h\fR shows
-the help commands, and the handbooks teach each area.
+the help commands.
 This page covers what is done from the terminal.
 .PP
 With
@@ -40,6 +40,8 @@ copies (never an encrypted file\(aqs text, nor a file opened safely), and ends;
 .B \-\-stop
 leaves the daemon running, and names the buffers, when a change can have no
 copy.
+An editor in a terminal or a window of its own does the same on SIGTERM, or when
+its terminal goes away.
 .B tuatara \-\-daemons
 lists the daemons running, each with its clients and the buffers holding
 changes not saved.
@@ -231,8 +233,7 @@ tuatara \-\-client notes.org
 .SH SEE ALSO
 .BR tuatara\-init (5)
 .PP
-The handbooks teach each area of the editor; they are the files
-tuatara\-NAME\-handbook in the documentation that comes with the release.
+The manual is at https://tuatara\-editor.github.io/tuatara/.
 In the editor,
 .B C\-h C\-a
 opens the introduction and

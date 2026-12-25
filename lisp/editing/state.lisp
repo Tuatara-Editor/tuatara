@@ -195,14 +195,16 @@ needed. With KNOWN, the name worked out last is given again while
 \(FORGET-STATE-PATHS), nothing looked at on the disk and nothing made: for
 reading LIST, which an edit may ask for each key. Never while the state
 directory set is kept in memory for want of its drive (CHOSEN-DIRECTORY):
-it is looked for each time, to be used once there."
+it is looked for each time, to be used once there. Nor before the init file has
+been read, when a file of a name it had before cannot be renamed yet."
   (let ((place tuatara-user:*state-directory*)
-        (keep (and known (not (tuatara.io:directory-in-memory-p 'tuatara-user:*state-directory*)))))
+        (keep (and known (not tuatara.io:*own-directories-held-back*)
+                   (not (tuatara.io:directory-in-memory-p 'tuatara-user:*state-directory*)))))
     (if (and keep (state-list-known-path list) (eq place (state-list-place list)))
         (state-list-known-path list)
         (let* ((directory (tuatara.io:state-directory))
                (path (tuatara.io:native (merge-pathnames (state-list-name list) directory))))
-          (when (state-list-formerly list)
+          (when (and (state-list-formerly list) (not tuatara.io:*own-directories-held-back*))
             (move-former-state-file list path directory))
           (when keep
             (setf (state-list-place list) place
@@ -219,6 +221,22 @@ back in today's format."
                (tuatara.io:path-stamp old :follow nil :failure nil))
       (ignoring-errors-reported ("moving ~a to ~a" old path)
         (tuatara.io:rename-path old path)))))
+
+(defun former-directories-notice (editor)
+  "Tick function: say once, as the editor starts, which directories hold
+settings, state or a trash written by a version that got their names wrong
+\(TUATARA.IO:FORMER-DIRECTORIES), each with the one used now. Nothing is moved:
+there may be files in both."
+  (declare (ignore editor))
+  (setf *tick-functions* (remove 'former-directories-notice *tick-functions*))
+  (let ((former (ignoring-errors-reported ("looking for directories of an earlier version")
+                  (tuatara.io:former-directories))))
+    (when former
+      ;; where to read it whole comes first, as two names are longer than most echo areas
+      (message "An earlier version kept files elsewhere (\\[view-echo-area-messages] says where): ~
+                ~{~a instead of ~a~^, ~}. Nothing was moved"
+               (loop for (old . new) in former collect old collect new))))
+  nil)
 
 (defun forget-state-paths ()
   "Work out the files of the lists kept between sessions anew the next time
@@ -489,7 +507,7 @@ native name, is given and is not LIST's file now. True when it was made."
         (incf (state-list-noted list))
         (incf (state-list-changes list))
         (setf (state-list-shown list) nil))
-      (start-state-writer)
+      (tuatara.io:when-own-directories-free 'state-writer #'start-state-writer)
       t)))
 
 (defun state-list-put (list entries)
@@ -763,5 +781,7 @@ LIST is empty in memory then, and FILE is emptied when it can be."
 
 (defun install-state-lists ()
   "Write what is left of the lists kept between sessions as the editor stops,
-after every other function then (*EXIT-FUNCTIONS*)."
+after every other function then (*EXIT-FUNCTIONS*), and say as it starts where
+an earlier version kept files of them elsewhere (FORMER-DIRECTORIES-NOTICE)."
+  (pushnew 'former-directories-notice *tick-functions*)
   (setf *exit-functions* (append (remove 'finish-state-writes *exit-functions*) (list 'finish-state-writes))))

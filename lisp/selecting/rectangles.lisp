@@ -1355,14 +1355,15 @@ line where text goes at its end, until the result is taken in."
          (min to (second (car (last pieces)))) left right (rows-job-slice-keys spec))))
     (nreverse ranges)))
 
-(defun rows-job-goal (buffer kind top bottom left &key source (repeat 1) text open)
+(defun rows-job-goal (buffer kind top bottom left &key source (repeat 1) text open numbering)
   "Where point goes when a rows job of KIND over BUFFER's lines from TOP to
 BOTTOM is taken in, as the same command done at once leaves it, a function of
 the buffer with the job's text in it. It is after the text written on the last
-row (TEXT for a change, SOURCE's last row REPEAT times across for a paste). It
-is at the column LEFT of the last row cleared. It is after OPEN on the first
-row wrapped. It is where OPEN stood on the first row unwrapped. It is NIL for
-the others. TEXT and OPEN are strings or their octets."
+row (TEXT for a change, SOURCE's last row REPEAT times across for a paste, for
+numbers written over what NUMBERING, a function of a row, gives of it). It is at
+the column LEFT of the row point is on, once cleared. It is after OPEN on the
+first row wrapped. It is where OPEN stood on the first row unwrapped. It is NIL
+for the others. TEXT and OPEN are strings or their octets."
   (let* ((top-line (tuatara.buffer:buffer-line-number buffer top))
          (rows (if (and (eq kind :paste) source)
                    (rectangle-source-rows source)
@@ -1378,7 +1379,11 @@ the others. TEXT and OPEN are strings or their octets."
                   octets))))
       (case kind
         (:change (after (1- rows) (octets-length text)))
-        (:clear (after (1- rows) 0))
+        (:clear (after (max 0 (min (1- rows) (- (tuatara.buffer:buffer-line-number
+                                                 buffer (tuatara.buffer:buffer-point buffer))
+                                                top-line)))
+                       0))
+        (:number (after (1- rows) (length (funcall numbering (1- rows)))))
         (:wrap (after 0 (octets-length open)))
         (:unwrap (lambda (b) (line-screen-column-position b top-line (max 0 (1- left)))))
         (:paste (and last-row (after (1- rows) last-row)))))))
@@ -1436,7 +1441,8 @@ job's joins (REWRITE). Returns the job."
                :leaves (or leaves "the rectangle is as it was")
                :goal (rows-job-goal buffer kind top (rows-job-bottom spec) (rows-job-left spec)
                                     :source source :repeat (rows-job-repeat spec)
-                                    :text (rows-job-text spec) :open (rows-job-open spec))
+                                    :text (rows-job-text spec) :open (rows-job-open spec)
+                                    :numbering (rows-job-numbering spec))
                :point (tuatara.buffer:buffer-point buffer)
                :mapper (rectangle-mapper spec)
                :doing (job-words kind :doing)

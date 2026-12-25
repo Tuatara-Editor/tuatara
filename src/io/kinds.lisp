@@ -58,24 +58,54 @@ holds values no PNG has."
                                 (t "RGBA"))))
         "damaged PNG image: its image header is missing or wrong")))
 
-(defun jpeg-segments (octets function)
+(defparameter *jpeg-segments-most* 2000
+  "The most segments of a JPEG looked at before its picture data
+\(JPEG-SEGMENTS).")
+
+(defun jpeg-segments (octets function &key (start 2) (end (length octets)))
   "Call FUNCTION with the marker, where the data begins and where it ends of
 each segment of the JPEG in OCTETS before its picture data (its SOS or EOI
 marker), passing over fill octets and the markers that stand alone (RSTn,
-TEM); return the first true value FUNCTION returns, or NIL. At most 2,000
-markers are looked at."
-  (let ((at 2))
-    (loop repeat 2000
-          while (and (< (+ at 4) (length octets)) (= (aref octets at) #xFF))
-          do (let ((marker (aref octets (1+ at))))
-               (cond ((= marker #xFF) (incf at))
-                     ((or (<= #xD0 marker #xD7) (= marker #x01)) (incf at 2))
-                     ((member marker '(#xDA #xD9)) (return nil))
-                     (t (let ((length (octets-integer octets (+ at 2) 2 :big-endian t)))
-                          (unless (and length (>= length 2)) (return nil))
-                          (let ((result (funcall function marker (+ at 4) (min (length octets) (+ at 2 length)))))
-                            (when result (return result)))
-                          (incf at (+ 2 length)))))))))
+TEM); return the first true value FUNCTION returns, or NIL. The walk begins at
+START, after the picture's mark, or where picture data ends to go on after it
+\(JPEG-SCAN-END), and nothing from END on is read. FUNCTION is
+called for *JPEG-SEGMENTS-MOST* segments at most, 2,000. A second value says
+how the walk ended: :WHOLE at the picture data, :FOUND at FUNCTION's true
+value, :LIMIT with more segments than the most, :OUTSIDE when a segment, or
+the segments, run past the end of OCTETS, :DAMAGED where no segment begins; a
+third the index in OCTETS where it ended. O(length of OCTETS)."
+  (let ((at start) (called 0))
+    (loop
+      (cond ((>= (1+ at) end) (return (values nil :outside at)))
+            ((/= (aref octets at) #xFF) (return (values nil :damaged at)))
+            (t (let ((marker (aref octets (1+ at))))
+                 (cond ((= marker #xFF) (incf at))
+                       ((or (<= #xD0 marker #xD7) (= marker #x01)) (incf at 2))
+                       ((member marker '(#xDA #xD9)) (return (values nil :whole at)))
+                       ((= called *jpeg-segments-most*) (return (values nil :limit at)))
+                       ((> (+ at 4) end) (return (values nil :outside at)))
+                       (t (let ((length (octets-integer octets (+ at 2) 2 :big-endian t)))
+                            (when (< length 2) (return (values nil :damaged at)))
+                            (incf called)
+                            (let ((result (funcall function marker (+ at 4) (min end (+ at 2 length)))))
+                              (when result (return (values result :found at))))
+                            (when (> (+ at 2 length) end) (return (values nil :outside at)))
+                            (incf at (+ 2 length)))))))))))
+
+(defun jpeg-scan-end (octets start &optional (end (length octets)))
+  "Where the picture data of a JPEG that begins at START in OCTETS ends, before
+END: at the first marker that is none of its own (RSTn, and FF 00, which stands
+for FF); NIL when it runs to END. O(the octets walked)."
+  (declare (type tuatara.text:octets octets) (type fixnum start end) (optimize speed))
+  (let ((at start))
+    (declare (type fixnum at))
+    (loop
+      (let ((next (position #xFF octets :start (min at end) :end end)))
+        (when (or (null next) (>= (1+ (the fixnum next)) end)) (return nil))
+        (let ((marker (aref octets (1+ (the fixnum next)))))
+          (cond ((= marker #xFF) (setf at (1+ (the fixnum next))))
+                ((or (zerop marker) (<= #xD0 marker #xD7)) (setf at (+ 2 (the fixnum next))))
+                (t (return next))))))))
 
 (defun jpeg-frame-marker-p (marker)
   "True when MARKER, the octet after #xFF that names a JPEG segment, begins a
@@ -286,11 +316,14 @@ boxes is read with READ (BOX-CONTENTS-START), its codestream perhaps past O."
               ;; a codestream in parts, each after an index of four octets: its first fields may span two
               (t (let ((joined (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
                    (loop repeat 64
-                         while (and type (equal type "jxlp") end (< (length joined) 1024))
-                         do (let ((part (and (< (+ start 4) end)
-                                             (funcall read (+ start 4) (min 1024 (- end start 4))))))
+                         while (and (equal type "jxlp") (< (length joined) 1024))
+                         do (let ((part (and (or (null end) (< (+ start 4) end))
+                                             (funcall read (+ start 4) (if end (min 1024 (- end start 4)) 1024)))))
                               (loop for octet across (or part #()) do (vector-push-extend octet joined))
-                              (multiple-value-setq (type start end) (box-header-at read end))))
+                              ;; one with no end goes on to the end of the file
+                              (if end
+                                  (multiple-value-setq (type start end) (box-header-at read end))
+                                  (setf type nil))))
                    (jxl-header joined)))))
       (jxl-header o)))
 
@@ -311,16 +344,18 @@ O, as two values (JXL-FILE-HEADER); NIL when they are not among O."
 significant first, or MM0*, most significant first."
   (or (octets-at-p octets '(73 73 42 0)) (octets-at-p octets '(77 77 0 42))))
 
-(defun tiff-entries (octets &key (start 0) ifd (most 512) (little (eql (octet-at octets start) 73)))
+(defun tiff-entries (octets &key (start 0) ifd (most 65535) tags (little (eql (octet-at octets start) 73)))
   "The entries of a directory of the TIFF structure in OCTETS from START (a
 TIFF-shaped file, or a picture's EXIF): the one at IFD, an offset from START,
 or else the first. Each is (TAG TYPE COUNT VALUE WHERE): VALUE the number a
 SHORT or LONG holds, or the offset of what does not fit in four octets, and
-WHERE the offset of those four octets. At most MOST entries; numbers read
-LITTLE-endian (as standard, when the structure begins II) or not. As a second
-value a function of an offset from START and a length reading a number that
-way, and as a third the offset of the next directory. NIL when the directory
-is not among OCTETS."
+WHERE the offset of those four octets. At most MOST entries, all a directory
+can have unless given, and with TAGS, a list of numbers, those of these tags
+alone; numbers read LITTLE-endian (as standard, when the structure begins II)
+or not. As a second value a function of an offset from START and a length
+reading a number that way, as a third the offset of the next directory, and as
+a fourth how many entries the directory says it has, more than are among
+OCTETS when it is cut short. NIL when the directory is not among OCTETS."
   (let* ((int (lambda (at n) (octets-integer octets (+ start at) n :big-endian (not little))))
          (ifd (or ifd (funcall int 4 4)))
          (count (and ifd (funcall int ifd 2))))
@@ -328,20 +363,26 @@ is not among OCTETS."
                  (loop for i below (min count most)
                        for entry = (+ ifd 2 (* 12 i))
                        for tag = (funcall int entry 2)
-                       for type = (funcall int (+ entry 2) 2)
-                       for n = (funcall int (+ entry 4) 4)
-                       for value = (case type (3 (funcall int (+ entry 8) 2)) (t (funcall int (+ entry 8) 4)))
-                       while (and tag type n value)
-                       collect (list tag type n value (+ entry 8))))
+                       while (and tag (<= (+ start entry 12) (length octets)))
+                       when (or (null tags) (member tag tags))
+                         collect (let ((type (funcall int (+ entry 2) 2)))
+                                   (list tag type (funcall int (+ entry 4) 4)
+                                         (funcall int (+ entry 8) (if (= type 3) 2 4)) (+ entry 8)))))
             int
-            (and count (funcall int (+ ifd 2 (* 12 count)) 4)))))
+            (and count (funcall int (+ ifd 2 (* 12 count)) 4))
+            count)))
 
-(defun tiff-size (o)
+(defun tiff-kind-entries (octets)
+  "The entries, as TIFF-ENTRIES gives them, that tell what the TIFF whose first
+octets are OCTETS is (TIFF-SIZE, TIFF-RAW-WORDS), the directory walked once."
+  (tiff-entries octets :tags '(256 257 271 34665 50706)))
+
+(defun tiff-size (o &optional (entries (tiff-kind-entries o)))
   "The width and height of the first image of the TIFF (or TIFF-shaped raw)
 file whose first octets are O, as two values: its first directory's tags 256
-and 257; NIL when they are not among O."
-  (let ((entries (tiff-entries o)))
-    (values (fourth (assoc 256 entries)) (fourth (assoc 257 entries)))))
+and 257, looked for among ENTRIES (TIFF-KIND-ENTRIES); NIL when they are not
+among O."
+  (values (fourth (assoc 256 entries)) (fourth (assoc 257 entries))))
 
 (defparameter *raw-camera-makers*
   '(("NIKON" . "Nikon NEF") ("SONY" . "Sony ARW") ("PENTAX" . "Pentax PEF") ("RICOH" . "Pentax PEF")
@@ -352,22 +393,22 @@ and 257; NIL when they are not among O."
 raw is called, as a TIFF file's Make tag begins: a TIFF from such a maker,
 not one of its scanners (whose files have no camera's maker note), is its raw.")
 
-(defun tiff-raw-words (o)
+(defun tiff-raw-words (o &optional (entries (tiff-kind-entries o)))
   "What the TIFF-shaped file whose first octets are O is when it is a
 camera's raw rather than a TIFF image: Canon CR2 (CR at 8), a DNG (its
 DNGVersion tag), or the raw of a maker of *RAW-CAMERA-MAKERS* (its Make tag,
-with an EXIF directory); NIL for a TIFF image."
-  (let ((entries (tiff-entries o)))
-    (cond ((octets-at-p o "CR" 8) "Canon CR2")
-          ((assoc 50706 entries) "DNG")
-          (t (let* ((make (assoc 271 entries))
-                    (count (and make (third make)))
-                    (at (and make (if (<= count 4) nil (fourth make))))
-                    (name (and at (<= (+ at count) (length o)) (octets-ascii o at (+ at (min count 64)))))
-                    (maker (and name
-                                (find-if (lambda (m) (uiop:string-prefix-p (car m) (string-trim '(#\Nul #\Space) name)))
-                                         *raw-camera-makers*))))
-               (and maker (assoc 34665 entries) (cdr maker)))))))
+with an EXIF directory), looked for among ENTRIES (TIFF-KIND-ENTRIES); NIL for
+a TIFF image."
+  (cond ((octets-at-p o "CR" 8) "Canon CR2")
+        ((assoc 50706 entries) "DNG")
+        (t (let* ((make (assoc 271 entries))
+                  (count (and make (third make)))
+                  (at (and make (if (<= count 4) nil (fourth make))))
+                  (name (and at (<= (+ at count) (length o)) (octets-ascii o at (+ at (min count 64)))))
+                  (maker (and name
+                              (find-if (lambda (m) (uiop:string-prefix-p (car m) (string-trim '(#\Nul #\Space) name)))
+                                       *raw-camera-makers*))))
+             (and maker (assoc 34665 entries) (cdr maker))))))
 
 (defun raw-words (o)
   "What camera's raw the file whose first octets are O is, when it is one of
@@ -425,21 +466,30 @@ is, the processor it is for."
 (defun box-children (octets start end)
   "The boxes (atoms) in OCTETS from START below END, each (TYPE DATA-START
 DATA-END), as MP4, QuickTime and HEIF files keep their parts; at most 10,000,
-one whose size does not fit ending the list. O(boxes)."
-  (let ((boxes '()) (count 0) (at start))
+one whose size does not fit ending the list. A second value says how the list
+ended: :WHOLE at END (zeros too few for a box may come before it), :LIMIT with
+more boxes than the most, :OUTSIDE at a box that runs past END, :DAMAGED at
+one smaller than its own header or with zeros for its type; a third the index where it ended. O(boxes)."
+  (let ((boxes '()) (count 0) (at start) (how nil))
     (declare (type fixnum count))
-    (loop while (and (<= (+ at 8) end) (< count 10000))
-          do (let ((size (octets-integer octets at 4 :big-endian t))
-                   (type (octets-ascii octets (+ at 4) (+ at 8)))
-                   (header 8))
-               (case size
-                 (1 (setf size (octets-integer octets (+ at 8) 8 :big-endian t) header 16))
-                 (0 (setf size (- end at))))
-               (when (or (null size) (< size header) (> (+ at size) end)) (return))
-               (push (list type (+ at header) (+ at size)) boxes)
-               (incf count)
-               (incf at size)))
-    (nreverse boxes)))
+    (loop (cond ((< (- end at) 8)
+                 (setf how (if (loop for i from at below end always (zerop (aref octets i))) :whole :outside))
+                 (return))
+                ((= count 10000) (setf how :limit) (return)))
+          (let ((size (octets-integer octets at 4 :big-endian t))
+                (type (octets-ascii octets (+ at 4) (+ at 8)))
+                (header 8))
+            (case size
+              (1 (setf size (octets-integer octets (+ at 8) 8 :big-endian t) header 16))
+              (0 (setf size (- end at))))
+            (when (or (null size) (< size header) (eql 0 (octets-integer octets (+ at 4) 4)))
+              (setf how :damaged)
+              (return))
+            (when (> (+ at size) end) (setf how :outside) (return))
+            (push (list type (+ at header) (+ at size)) boxes)
+            (incf count)
+            (incf at size)))
+    (values (nreverse boxes) how at)))
 
 (defun box-find (octets start end &rest path)
   "The box at PATH (types, the first among those from START below END, then
@@ -560,10 +610,12 @@ them. HEAD has a character for each octet (Latin-1). Makes nothing."
 
 (defun text-words (o)
   "What a file of text is when its first octets tell: a script, a desktop
-launcher, a key or certificate, SVG, HTML or XML, PostScript or RTF; NIL for
-plain text, and as a second value its kind."
+launcher, a key or certificate, SVG, HTML or XML (after a byte order mark
+too), PostScript or RTF; NIL for plain text, and as a second value its kind."
   (let* ((head (octets-ascii o 0 (min (length o) 1024)))
-         (start (and head (string-left-trim '(#\Space #\Tab #\Return #\Newline #\Page) head))))
+         (mark (tuatara.text:utf-8-mark-length (lambda (i) (aref o i)) (length o)))
+         (start (and head (string-left-trim '(#\Space #\Tab #\Return #\Newline #\Page)
+                                            (if (plusp mark) (subseq head mark) head)))))
     (cond ((null head) nil)
           ((octets-at-p o "#!")
            (values (format nil "script, run by ~a"
@@ -596,8 +648,9 @@ A search through files reads those and leaves out the rest."
 
 (defparameter *kind-extensions*
   '((:png "png") (:jpeg "jpg" "jpeg" "jpe" "jfif") (:gif "gif") (:webp "webp") (:bmp "bmp" "dib")
-    (:tiff "tif" "tiff") (:raw "dng" "nef" "nrw" "cr2" "cr3" "crw" "arw" "orf" "rw2" "rwl" "pef" "srw" "raf" "mrw"
-                                "3fr" "fff" "iiq" "mos" "mef" "erf" "kdc" "dcr" "x3f")
+    (:tiff "tif" "tiff") (:bigtiff "tif" "tiff" "btf" "tf8" "dng")
+    (:raw "dng" "nef" "nrw" "cr2" "cr3" "crw" "arw" "orf" "rw2" "rwl" "pef" "srw" "raf" "mrw" "3fr" "fff"
+          "iiq" "mos" "mef" "erf" "kdc" "dcr" "x3f")
     (:ico "ico" "cur") (:heif "heic" "heif")
     (:avif "avif") (:jp2 "jp2" "jpx" "jpf" "jph") (:j2k "j2k" "j2c" "jpc" "jhc") (:jxl "jxl")
     (:psd "psd" "psb") (:xcf "xcf") (:svg "svg") (:pdf "pdf") (:postscript "ps" "eps" "ai")
@@ -676,6 +729,18 @@ at HEADER: PDF document, version 1.7."
   (joined-words "PDF document"
                 (let ((v (octets-ascii octets (+ header 5) (+ header 8)))) (and v (format nil "version ~a" v)))))
 
+(defun id3-words (o)
+  "What the sound whose first octets, O, are an ID3 tag is, told by what comes
+after the tag, as OCTETS-KIND tells it: MP3, as a rule, or a FLAC some program
+gave such a tag."
+  (let* ((size (and (loop for at from 6 to 9 always (< (or (octet-at o at) 255) 128))
+                    (loop for at from 6 to 9 sum (ash (aref o at) (* 7 (- 9 at))))))
+         ;; a tag of version 2.4 may have a footer as long as its header
+         (sound (and size (+ 10 size (if (logtest #x10 (aref o 5)) 10 0)))))
+    (cond ((and sound (octets-at-p o "fLaC" sound)) (values "FLAC audio behind an ID3 tag" :flac))
+          ((and sound (eql (octet-at o sound) #xFF) (<= #xE0 (or (octet-at o (1+ sound)) 0))) (values "MP3 audio" :mp3))
+          (t (values "MP3 audio, by its ID3 tag alone" :mp3)))))
+
 (defun letter-mark-kind (o)
   "What the file whose first octets are O is when they hold a mark made of
 letters and digits alone (MZ, ID3, GIF89a, 070701, ustar, ftyp and the like),
@@ -706,7 +771,7 @@ same letters in the same place."
           ((is "vhdxfile") (values "Hyper-V disk image" :vhdx))
           ((is "MZ") (values (pe-words o) :pe))
           ((is "# FASL") (values "compiled Lisp (SBCL)" :fasl))
-          ((is "ID3") (values "MP3 audio" :mp3))
+          ((is "ID3") (id3-words o))
           ((is "OggS")
            (values (cond ((octets-find o "OpusHead" :end 64) "Opus audio")
                          ((octets-find o "vorbis" :end 64) "Ogg Vorbis audio")
@@ -731,7 +796,14 @@ keyword (:PNG); NIL for a file of plain text or of a kind not told. The more
 octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in).
 A mark made of letters and digits alone (MZ, ID3, GIF89a, 070701, ustar and
 the like) tells its kind only when the octets hold a null (BINARY-HEAD-P), so
-that a text with those letters there stays text (TEXT-KIND-P)."
+that a text with those letters there stays text (TEXT-KIND-P). The words may
+quote the file (what runs a script, the name a gzip file had), no character
+of it hidden (TUATARA.RUNTIME:ESCAPE-CONTROLS)."
+  (multiple-value-bind (words kind) (%octets-kind octets)
+    (values (and words (tuatara.runtime:escape-controls words)) kind)))
+
+(defun %octets-kind (octets)
+  "OCTETS-KIND's two values for OCTETS, the words as the file has them."
   (let ((o octets) (pdf-at nil) (words nil) (kind nil))
     (flet ((is (prefix &optional (at 0)) (octets-at-p o prefix at)))
       (cond
@@ -745,10 +817,13 @@ that a text with those letters there stays text (TEXT-KIND-P)."
         ((and (is "BM") (member (octets-integer o 14 4) '(12 40 52 56 64 108 124)))
          (values (joined-words "BMP image" (multiple-value-call #'size-words (bmp-size o))) :bmp))
         ((tiff-octets-p o)
-         (let ((camera (tiff-raw-words o)))
+         (let* ((entries (tiff-kind-entries o))
+                (camera (tiff-raw-words o entries)))
            (if camera
                (values (format nil "Camera raw, ~a" camera) :raw)
-               (values (joined-words "TIFF image" (multiple-value-call #'size-words (tiff-size o))) :tiff))))
+               (values (joined-words "TIFF image" (multiple-value-call #'size-words (tiff-size o entries))) :tiff))))
+        ((or (is '(73 73 43 0 8 0 0 0)) (is '(77 77 0 43 0 8 0 0)))
+         (values "BigTIFF image" :bigtiff))
         ((and (is '(0 0 1 0)) (octets-integer o 4 2) (< 0 (octets-integer o 4 2) 256))
          (values (format nil "Windows icon, ~d image~:p" (octets-integer o 4 2)) :ico))
         ;; documents

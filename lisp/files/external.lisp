@@ -43,7 +43,7 @@ example: '((\"application/pdf\" . \"zathura\") (\"video/*\" \"mpv\" \"--fs\")).
 
 (defparameter *kind-mime-types*
   '((:png "image/png") (:jpeg "image/jpeg") (:gif "image/gif") (:webp "image/webp") (:bmp "image/bmp")
-    (:tiff "image/tiff")
+    (:tiff "image/tiff") (:bigtiff "image/tiff")
     (:raw "image/x-dcraw")
     (:ico "image/vnd.microsoft.icon")
     (:heif "image/heif")
@@ -384,15 +384,34 @@ said and NIL returned."
            (if refusal (progn (message "~a" refusal) nil) #\y))
           (refusal
            (read-typed-answer prompt '((#\n "no") (#\e "execute"))
+                              :fresh t
                               :details (format nil "~a is untrusted, ~a, and opened outside the sandbox.~%~a.~%~%~
                                                     n: nothing is opened.~%e: ~a.~%"
                                                name words refusal e-words)))
           (t
            (read-typed-answer prompt '((#\y "yes") (#\n "no") (#\e "execute"))
+                              :fresh t
                               :details (format nil "~a is untrusted, ~a, and opened outside the sandbox.~%~%~
                                                     y: a copy, read only and yours alone.~%~
                                                     n: nothing is opened.~%e: ~a.~%"
                                                name words e-words))))))
+
+(defun looked-at-to-open (native also)
+  "What OPEN-EXTERNALLY-FILE has to know of the file at NATIVE before it asks, a
+list: whether it is untrusted, whether it may be evidence, its stamp, why it is
+not opened, or NIL, its kind in words, NIL when it cannot be read, and its kind;
+ALSO as OPEN-EXTERNALLY-REFUSAL has it. Reads the disk."
+  (let* ((untrusted (or (untrusted-path-p native) (program-file-p native)))
+         (evidence (and untrusted (may-be-evidence-p native)))
+         (stamp (tuatara.io:path-stamp native :failure nil)))
+    (multiple-value-bind (refusal words kind)
+        (if untrusted
+            (open-externally-refusal native :also also)
+            (multiple-value-bind (words kind why) (file-kind native)
+              (values (and why (format nil "~a cannot be read: ~a" (tuatara.io:native-file-name native) why))
+                      (or words (and (not why) "unknown"))
+                      kind)))
+      (list untrusted evidence stamp refusal words kind))))
 
 (defun open-externally-file (path &key also)
   "Open the file at PATH in the desktop's own program for its kind, or the one
@@ -406,18 +425,15 @@ written, :docx), and its name agrees: the program can change nothing of the
 file, not even when it was read, and a file changed after it was looked at is
 not opened. Answered e, the untrusted file itself is opened whatever its
 kind, or for evidence a private copy of it, its path and SHA-256 written to
-the debug log. Why not is said otherwise. True when the opening was started."
+the debug log. The file is looked at in the background and waited for, the
+editor reading keys (WAIT-FOR-LOOK). Why not is said otherwise. True when the
+opening was started."
   (let* ((native (tuatara.io:native (tuatara.io:expand-path path)))
-         (name (tuatara.io:native-file-name native))
-         (untrusted (or (untrusted-path-p native) (program-file-p native)))
-         (evidence (and untrusted (may-be-evidence-p native)))
-         (stamp (tuatara.io:path-stamp native :failure nil)))
-    (multiple-value-bind (refusal words kind)
-        (if untrusted
-            (open-externally-refusal native :also also)
-            (multiple-value-bind (words kind why) (file-kind native)
-              (values (and why (format nil "~a cannot be read: ~a" name why)) (or words (and (not why) "unknown"))
-                      kind)))
+         (name (tuatara.io:native-file-name native)))
+    (destructuring-bind (untrusted evidence stamp refusal words kind)
+        (wait-for-look (tuatara.runtime:carry-settings '(*untrusted-directories* *open-externally-kinds*)
+                                                       (lambda () (looked-at-to-open native also)))
+                       (format nil "Looking at ~a" name))
       (if (and refusal (null words))
           (progn (message "~a" refusal) nil)
           (let ((type (and kind (file-mime-type kind name))))
@@ -483,7 +499,8 @@ answered e, the file itself, whatever its kind, which may run what it holds."
             (mapcar #'car *open-externally-programs*))))
 
 (defun install-open-externally ()
-  "Bind \\`O' in lists of directories and PDFs' views to open the file in the desktop's program."
+  "Bind \\`O' in lists of directories and PDFs' views to open the file in the
+desktop's program."
   (define-key (symbol-value '*rimu-keymap*) "O" 'open-externally)
   (define-key (symbol-value '*pdf-view-keymap*) "O" 'open-externally)
   (pushnew 'openings-tick *tick-functions*))
@@ -498,10 +515,13 @@ other, attach= or a program's own insert= among them, is left out.")
 have the mail program attach or take in any file of yours (attach=, insert=). A
 part of the query is left out when, its %XX read, any piece of it between & and
 ; gives a value to a name not in that list, as a mail program that reads the
-escapes before it splits the query would take it. Any other address is given
-back as it is."
-  (let ((query (position #\? address)))
-    (if (or (null query) (not (uiop:string-prefix-p "mailto:" (string-downcase address))))
+escapes before it splits the query would take it; so is all from a question
+mark written %3F on, when what follows it would be such a part. Any other
+address is given back as it is."
+  (let* ((query (position #\? address))
+         (to (subseq address 0 query))
+         (escaped (search "%3f" to :test #'char-equal)))
+    (if (or (not (or query escaped)) (not (uiop:string-prefix-p "mailto:" (string-downcase address))))
         address
         (flet ((allowed-p (part)
                  (every (lambda (piece)
@@ -510,8 +530,11 @@ back as it is."
                                 (member (string-trim '(#\Space #\Tab) (string-downcase (subseq piece 0 equals)))
                                         *mail-address-fields* :test #'string=))))
                         (uiop:split-string (tuatara.io:percent-decoded part) :separator "&;"))))
-          (let ((kept (remove-if-not #'allowed-p (uiop:split-string (subseq address (1+ query)) :separator "&"))))
-            (format nil "~a~@[?~{~a~^&~}~]" (subseq address 0 query) kept))))))
+          (let ((kept (and query (remove-if-not #'allowed-p (uiop:split-string (subseq address (1+ query))
+                                                                               :separator "&")))))
+            (format nil "~a~@[?~{~a~^&~}~]"
+                    (if (and escaped (not (allowed-p (subseq to (+ escaped 3))))) (subseq to 0 escaped) to)
+                    kept))))))
 
 (defparameter *open-address-schemes* '("http" "https" "ftp" "mailto")
   "The kinds of address, by the scheme they begin with, that OPEN-ADDRESS hands
@@ -528,14 +551,35 @@ empty string when it has none."
   (and (member (address-scheme address) *open-address-schemes* :test #'string=) t))
 
 (defun address-shown (address)
-  "ADDRESS short, for a question: its scheme and host when it has them
-\(https://example.org), else what comes before a question mark, cut to take
-60 columns at most."
-  (let* ((slashes (search "://" address))
-         (host-end (and slashes (or (position-if (lambda (c) (find c "/?#")) address :start (+ slashes 3))
-                                    (length address))))
-         (short (subseq address 0 (or host-end (position #\? address) (length address)))))
-    (tuatara.display:shorten-string short 60)))
+  "ADDRESS short, for a question: its scheme and the host a browser would go to
+\(https://example.org), what stands before an @ there left out, as it may be
+written to look like another host; for any other kind what comes before a
+question mark. It takes 60 columns at most, cut at its start, for a host's
+end says whose it is."
+  (let* ((address (remove-if (lambda (c) (find c '(#\Tab #\Newline #\Return))) address))
+         (scheme (address-scheme address))
+         (short (if (member scheme '("http" "https" "ftp") :test #'string=)
+                    ;; as a browser reads it: any / and \ after the colon passed over, a \ ending the host as / does
+                    (let* ((after (1+ (length scheme)))
+                           (start (or (position-if-not (lambda (c) (find c "/\\")) address :start after)
+                                      (length address)))
+                           (end (or (position-if (lambda (c) (find c "/\\?#")) address :start start)
+                                    (length address)))
+                           (at (position #\@ address :start start :end end :from-end t)))
+                      (format nil "~a://~a" (subseq address 0 (length scheme))
+                              (subseq address (if at (1+ at) start) end)))
+                    (subseq address 0 (position #\? address)))))
+    (if (<= (tuatara.display:string-columns short) 60)
+        short
+        ;; the last characters that fit after the …
+        (let ((from (length short)) (used 1))
+          (loop while (plusp from)
+                do (let* ((start (tuatara.text:string-cluster-start short from))
+                          (more (tuatara.display:string-columns short :start start :end from)))
+                     (when (> (+ used more) 60) (return))
+                     (incf used more)
+                     (setf from start)))
+          (concatenate 'string "…" (subseq short from))))))
 
 (defun open-address (address)
   "Hand ADDRESS, a web or mail address, to the desktop's program after asking

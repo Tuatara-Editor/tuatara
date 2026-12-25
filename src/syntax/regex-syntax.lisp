@@ -114,19 +114,28 @@ included; else NIL. A name is small letters, then digits too."
                    (char= (char string (1+ to)) #\]))
           (values (+ to 2) (subseq string (+ i 2) to)))))))
 
+(defun quoted-end (string i)
+  "The index after the quoted text, \\Q...\\E, opening at index I of STRING (a
+regular expression): the length of STRING when no \\E ends it."
+  (let ((close (search "\\E" string :start2 (+ i 2))))
+    (if close (+ close 2) (length string))))
+
 (defun bracket-end (string i)
   "The index after the set opening at index I of STRING (a regular
 expression), or the length of STRING when it is not closed. A ] right after
-[ or [^ is a member, as are escaped characters and POSIX classes such as
-[:alpha:]. Two more values: true when the set is closed by its ], and the
-index of its first member, after the [ and any ^ and leading ]."
+[ or [^ is a member, as are escaped characters, quoted text (\\Q...\\E) and
+POSIX classes such as [:alpha:]. Two more values: true when the set is closed
+by its ], and the index of its first member, after the [ and any ^ and
+leading ]."
   (let* ((n (length string))
          (j (1+ i))
          (members (progn (when (and (< j n) (char= (char string j) #\^)) (incf j))
                          (when (and (< j n) (char= (char string j) #\])) (incf j))
                          j)))
     (loop while (and (< j n) (char/= (char string j) #\]))
-          do (cond ((char= (char string j) #\\) (incf j 2))
+          do (cond ((and (char= (char string j) #\\) (< (1+ j) n) (char= (char string (1+ j)) #\Q))
+                    (setf j (quoted-end string j)))
+                   ((char= (char string j) #\\) (incf j 2))
                    ((posix-class-at string j) (setf j (posix-class-at string j)))
                    (t (incf j))))
     (values (min n (1+ j)) (< j n) members)))
@@ -272,10 +281,58 @@ cl-ppcre to say so. Signals PATTERN-REFUSED for a name no class has."
                    "x"))
           (refuse-pattern "invalid: no POSIX class [:~a:]" name))))
 
+(defparameter *extended-mode-blanks* '(#\Space #\Tab #\Newline #\Return #\Page)
+  "The characters that stand for nothing in extended mode, (?x), outside a set.")
+
+(defun group-flags-end (regex i)
+  "For the ( at index I of REGEX, when flags alone follow it, (?i) or (?-x),
+or flags and a group's text, (?i:...): the index of the ) or : after them, as a
+second value true when they turn extended mode on or off, and as a third
+whether it is on after them. NIL when no flags follow."
+  (let* ((n (length regex))
+         (end (and (< (+ i 2) n) (char= (char regex (1+ i)) #\?)
+                   (position-if-not (lambda (c) (find c "-imsx")) regex :start (+ i 2)))))
+    (when (and end (> end (+ i 2)) (find (char regex end) "):"))
+      (let ((x (position #\x regex :start (+ i 2) :end end :from-end t)))
+        (values end (and x t) (and x (not (find #\- regex :start (+ i 2) :end x))))))))
+
+(defun named-piece-at (regex i)
+  "For the [ at index I of REGEX, when it opens a date, with its bounds or not
+\([[:date<2026-07-01:]], DATE-PATTERN-AT), or a named pattern alone in its
+brackets ([[:ipv4:]], *NAMED-PATTERNS*): the index after it and the regular
+expression it stands for, as two values. NIL when it opens a set."
+  (destructuring-bind (&optional after pattern) (multiple-value-list (date-pattern-at regex i))
+    (if after
+        (values after pattern)
+        (multiple-value-bind (after name) (posix-class-at regex (1+ i))
+          (and after name (< after (length regex)) (char= (char regex after) #\]) (named-pattern-p name)
+               (values (1+ after) (named-pattern name)))))))
+
+(defun nothing-end (regex i extended)
+  "The index after what stands for nothing at index I of REGEX, outside a set:
+a comment, (?#...), and with EXTENDED mode on a blank or a note from # to the
+end of its line. NIL when what is there stands for something."
+  (let ((n (length regex)) (c (char regex i)))
+    (flet ((after (end) (min n (1+ (or (position end regex :start i) n)))))
+      (cond ((and (char= c #\() (< (+ i 2) n) (string= "?#" regex :start2 (1+ i) :end2 (+ i 3))) (after #\)))
+            ((not extended) nil)
+            ((member c *extended-mode-blanks*) (1+ i))
+            ((char= c #\#) (after #\Newline))))))
+
+(defun past-nothing (regex i extended)
+  "The index of the first thing at or after index I of REGEX, outside a set,
+that stands for something, comments, and with EXTENDED mode on blanks and
+notes, passed over (NOTHING-END); REGEX's length when nothing does."
+  (loop while (< i (length regex))
+        do (let ((end (nothing-end regex i extended)))
+             (if end (setf i end) (return))))
+  i)
+
 (defun engine-pattern (regex)
   "REGEX as cl-ppcre is given it. A named pattern alone in its brackets
 \([[:ipv4:]], *NAMED-PATTERNS*) becomes the group it stands for, and a date
-with its bounds ([[:date<2026-07-01:]], DATE-PATTERN-AT) likewise. POSIX
+with its bounds ([[:date<2026-07-01:]], DATE-PATTERN-AT) likewise; extended
+mode does not reach into it. POSIX
 classes in a set ([[:alpha:]]) become the ASCII characters PCRE gives them.
 \\Q...\\E becomes that text quoted. \\h and \\H, \\v and \\V become sets of
 horizontal and vertical space. \\R becomes a line break of any kind. \\pL
@@ -283,7 +340,10 @@ becomes \\p{L}. A stray \\E becomes nothing. Each \\xNN whose NN is 80 to FF
 becomes the octet NN standing on its own, not inside a character (the raw byte
 the display shows as \\xNN). Each \\x{H...} becomes the character of that code.
 A possessive quantifier (a++, a*+, a?+, a{2,5}+) becomes the atomic group it
-stands for ((?>a+)). The rest is as it is.
+stands for ((?>a+)), its + and the ? of a lazy one also when blanks or a
+comment stand before them. A group with the flag x, (?x:a b), becomes one with that
+flag inside, (?:(?x)a b), as cl-ppcre would take the first to turn extended
+mode on after the group too. The rest is as it is.
 Signals PATTERN-REFUSED for an escape PCRE gives a meaning cl-ppcre does not
 know (\\K, \\G, \\X), for one that cannot go in a set (\\R there), for \\x{...}
 naming no character, for a POSIX class it has no name for, for [:alpha:]
@@ -291,16 +351,16 @@ outside a set, and for a named pattern in a set with other members or turned
 round."
   (let ((n (length regex)) (i 0) (set-end -1) (set-closed nil)
         (out-text (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
-        ;; where the output of what a quantifier would repeat begins, and of each group open
-        (repeat-from nil) (groups '())
-        ;; what DATE-PATTERN-AT gave for the set opening here, when one does
-        (date nil))
+        ;; where the output of what a quantifier would repeat begins; whether extended mode is on; and of each
+        ;; group open, (START . EXTENDED), where its output begins and whether that mode was on before it
+        (repeat-from nil) (extended nil) (groups '()))
     (with-output-to-string (out out-text)
       (loop while (< i n)
             do (let ((c (char regex i)) (in-set (< i set-end)) (start (fill-pointer out-text)))
                  (cond
                    ((and (char= c #\\) (< (1+ i) n))
-                    (let ((d (char regex (1+ i))) (quoted (quoted-last-length regex i)))
+                    (let ((d (char regex (1+ i)))
+                          (quoted (and (char= (char regex (1+ i)) #\Q) (quoted-last-length regex i))))
                       (setf i (escape-for-engine regex i out in-set))
                       (unless (or in-set (char= d #\E))
                         (setf repeat-from (if (char= d #\Q)
@@ -312,21 +372,12 @@ round."
                           (progn (write-char c out) (incf i))
                           (progn (write-string (set-class-members name set-closed) out)
                                  (setf i after)))))
-                   ((and (char= c #\[) (not in-set) (setf date (multiple-value-list (date-pattern-at regex i)))
-                         (first date))
-                    ;; a date, with its bounds or not: what it stands for, as a group
-                    (destructuring-bind (after pattern) date
-                      (format out "(?:~a)" pattern)
+                   ((and (char= c #\[) (named-piece-at regex i))
+                    ;; what it stands for, as a group, its blanks its own in extended mode too
+                    (multiple-value-bind (after pattern) (named-piece-at regex i)
+                      (format out "(?:~:[~;(?-x)~]~a)" extended pattern)
                       (setf repeat-from start
                             i after)))
-                   ((and (char= c #\[) (not in-set)
-                         (multiple-value-bind (after name) (posix-class-at regex (1+ i))
-                           (and after name (< after n) (char= (char regex after) #\]) (named-pattern-p name))))
-                    ;; a named pattern alone in its brackets: what it stands for, as a group
-                    (multiple-value-bind (after name) (posix-class-at regex (1+ i))
-                      (format out "(?:~a)" (named-pattern name))
-                      (setf repeat-from start
-                            i (1+ after))))
                    ((char= c #\[)
                     (let ((after (posix-class-at regex i)))
                       (when after
@@ -342,6 +393,8 @@ round."
                    ((and repeat-from (quantifier-end regex i))
                     (let ((end (quantifier-end regex i)))
                       (write-string regex out :start i :end end)
+                      ;; the + or ? after it may stand apart from it
+                      (setf end (past-nothing regex end extended))
                       (cond ((and (< end n) (char= (char regex end) #\+))
                              ;; possessive: what it repeats, as often as it can, never given back
                              (let ((repeated (subseq out-text repeat-from)))
@@ -353,25 +406,33 @@ round."
                              (setf i (1+ end)))
                             (t (setf i end)))
                       (setf repeat-from nil)))
-                   ((and (char= c #\() (< (+ i 2) n) (string= "?#" regex :start2 (1+ i) :end2 (+ i 3)))
-                    ;; a comment, as it is
-                    (let ((end (min n (1+ (or (position #\) regex :start i) n)))))
+                   ((nothing-end regex i extended)
+                    ;; as it is, also between what is repeated and its quantifier
+                    (let ((end (nothing-end regex i extended)))
                       (write-string regex out :start i :end end)
                       (setf i end)))
                    ((char= c #\()
-                    (push start groups)
-                    (setf repeat-from nil)
-                    (write-char c out)
-                    (incf i))
+                    (multiple-value-bind (end extends on) (group-flags-end regex i)
+                      (cond ((and end (char= (char regex end) #\)))
+                             (write-string regex out :start i :end (1+ end))
+                             (setf repeat-from start
+                                   i (1+ end)))
+                            (t
+                             (push (cons start extended) groups)
+                             (setf repeat-from nil)
+                             (cond (extends
+                                    (format out "(?:(~a)" (subseq regex (1+ i) end))
+                                    (setf i (1+ end)))
+                                   (t (write-char c out)
+                                      (incf i)))))
+                      (when extends (setf extended on))))
                    ((char= c #\))
-                    (setf repeat-from (pop groups))
+                    (let ((group (pop groups)))
+                      (setf repeat-from (car group))
+                      (when group (setf extended (cdr group))))
                     (write-char c out)
                     (incf i))
-                   ((char= c #\|)
-                    (setf repeat-from nil)
-                    (write-char c out)
-                    (incf i))
-                   (t (setf repeat-from start)
+                   (t (setf repeat-from (if (char= c #\|) nil start))
                       (write-char c out)
                       (incf i))))))
     (coerce out-text 'simple-string)))

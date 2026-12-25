@@ -669,26 +669,21 @@ after."
   ;; the core packages are compiled apart from loads the libraries Quicklisp has, never asking it
   ;; to fetch one; when that fails, the words say how the libraries are brought
   (with-test-directory (dir)
-    (let ((command nil) (said '()))
-      (sb-int:encapsulate 'tuatara.packages::package-cache 'never-fetches
-                          (lambda (function) (declare (ignore function)) (namestring dir)))
-      (sb-int:encapsulate 'tuatara.io:program-output 'never-fetches
-                          (lambda (function arguments &rest keys)
-                            (declare (ignore function keys))
-                            (setf command arguments)
-                            (values "System \"kea\" not found" nil)))
-      (sb-int:encapsulate 'tuatara.command:defer-action 'never-fetches
-                          (lambda (function action &rest keys)
-                            (declare (ignore function keys))
-                            (let ((tuatara.command:*messages-kept* most-positive-fixnum))
-                              (funcall action)
-                              (push (tuatara.buffer:buffer-string (tuatara.command::messages-buffer)) said))))
-      (unwind-protect (false (tuatara.packages::compiler-core))
-        (dolist (name '(tuatara.packages::package-cache tuatara.io:program-output tuatara.command:defer-action))
-          (sb-int:unencapsulate name 'never-fetches)))
-      (false (find-if (lambda (argument) (search "QUICKLOAD" (string-upcase argument))) command))
-      (true (find-if (lambda (argument) (search "asdf:load-system" argument)) command))
-      (true (search "tools/lisp-archives.sh fetch" (first said))))))
+    (with-messages-said (said)
+      (let ((command nil))
+        (sb-int:encapsulate 'tuatara.packages::package-cache 'never-fetches
+                            (lambda (function) (declare (ignore function)) (namestring dir)))
+        (sb-int:encapsulate 'tuatara.io:program-output 'never-fetches
+                            (lambda (function arguments &rest keys)
+                              (declare (ignore function keys))
+                              (setf command arguments)
+                              (values "System \"kea\" not found" nil)))
+        (unwind-protect (false (tuatara.packages::compiler-core))
+          (dolist (name '(tuatara.packages::package-cache tuatara.io:program-output))
+            (sb-int:unencapsulate name 'never-fetches)))
+        (false (find-if (lambda (argument) (search "QUICKLOAD" (string-upcase argument))) command))
+        (true (find-if (lambda (argument) (search "asdf:load-system" argument)) command))
+        (true (search "tools/lisp-archives.sh fetch" (said)))))))
 
 (define-test (packages compiler-core-made-in-a-directory-made)
   ;; the core is saved into the directory of compiled packages though nothing has made that directory yet
@@ -701,10 +696,8 @@ after."
                             (declare (ignore function arguments keys))
                             (setf there (and (probe-file cache) t))
                             (values "stopped here" nil)))
-      (sb-int:encapsulate 'tuatara.command:defer-action 'directory-made
-                          (lambda (function action &rest keys) (declare (ignore function action keys)) nil))
       (unwind-protect (false (tuatara.packages::compiler-core))
-        (dolist (name '(tuatara.packages::package-cache tuatara.io:program-output tuatara.command:defer-action))
+        (dolist (name '(tuatara.packages::package-cache tuatara.io:program-output))
           (sb-int:unencapsulate name 'directory-made)))
       (true there))))
 
@@ -1207,6 +1200,43 @@ before loading it again."
               (macro-function 'tuatara:define-display-toggle) macro
               tuatara:*file-views* views)))))
 
+(define-test (packages core-classes-and-types-defined-refused)
+  ;; a class, condition, structure, type or place of SETF of Tuatara's, and a structure of a package's own whose
+  ;; reader or constructor would be one of Tuatara's functions, are found; names of the package's own are not
+  (let ((class (find-class 'tuatara.defaults::csv-mode))
+        (supers (sb-mop:class-direct-superclasses (find-class 'tuatara.defaults::csv-mode))))
+    (flet ((names (text)
+             (let ((*package* (find-package :cl-user)))
+               (mapcar #'third (tuatara.packages::core-names-defined (read-from-string text))))))
+      (is equal '("CSV-MODE") (names "(defclass tuatara.defaults::csv-mode () ())"))
+      (is equal '("REFUSAL") (names "(define-condition tuatara.runtime:refusal (error) ())"))
+      (is equal '("OCTETS") (names "(deftype tuatara.text:octets () 'string)"))
+      (is equal '("BUFFER-POINT") (names "(defsetf tuatara.buffer:buffer-point set-it)"))
+      (true (find "BUFFER" (names "(defstruct (tuatara.buffer:buffer (:copier nil)) a)") :test #'string=))
+      (let ((*package* (find-package :tuatara.buffer)))
+        (flet ((made (text)
+                 (sort (mapcar #'third (tuatara.packages::core-names-defined (read-from-string text))) #'string<)))
+          (is equal '("BUFFER-POINT") (made "(defstruct (cl-user::kea (:conc-name buffer-) (:constructor nil)
+                                                       (:copier nil) (:predicate nil)) point (nest 1))"))
+          (is equal '("MAKE-BUFFER") (made "(defstruct (cl-user::kea (:constructor make-buffer (nest))
+                                                      (:copier nil) (:predicate nil)) nest)"))))
+      (is equal '() (names "(defstruct kea-nest eggs)"))
+      (is equal '() (names "(defclass kea-class (tuatara.defaults::csv-mode) ())"))
+      (is equal '() (names "(defstruct)")))
+    (with-directory-packages (dir)
+      (aged-package dir "reclasser"
+                    "(defpackage #:reclasser (:use #:cl))
+(in-package #:reclasser)
+(defclass tuatara.defaults::csv-mode () ())
+(deftype tuatara.text:octets () 'string)")
+      (false (tuatara-user:load-package "reclasser" :source (namestring dir)))
+      (let ((why (package-failure "reclasser")))
+        (true (search "csv-mode" why) "~s" why)
+        (true (search "tuatara.text:octets" why) "~s" why)))
+    (true (eq class (find-class 'tuatara.defaults::csv-mode)))
+    (is equal supers (sb-mop:class-direct-superclasses class))
+    (false (typep "text" 'tuatara.text:octets))))
+
 (define-test (packages own-names-and-core-methods-loaded)
   ;; names of its own, one Tuatara has under another package among them, a setting, a
   ;; setting of Tuatara's set and methods of Tuatara's generic functions load as before
@@ -1653,13 +1683,25 @@ entry file of a package of a source nothing names, kept in it."
 (define-test (packages unused-sources-init-file-read-through)
   ;; an init file not read to its end: nothing looked for, nothing deleted, said why
   (with-unused-source (top gone)
-    (let ((tuatara.defaults::*init-file-stop* (cons 12 "end of file")) (said nil))
-      (auto-save-session
-       (list "M-x p a c k a g e - r e m o v e - u n u s e d RET"
-             (list :until (lambda () (setf said (echo-says "The init file was not read to its end (line 12: end of file); nothing is deleted until it is")))))
-       :width 200)
-      (true said)
-      (true (probe-file gone)))))
+    (loop for (outcome stop words)
+            in '((:stopped (12 . "end of file") "was not read to its end (line 12: end of file)")
+                 (:unread (1 . "Permission denied") "was not read: Permission denied")
+                 (:error (3 . "no such package") "went wrong on line 3: no such package"))
+          do (let ((tuatara.defaults::*init-file-stop* stop)
+                   (tuatara.defaults::*init-file-outcome* nil)
+                   (said nil))
+               (auto-save-session
+                (list (list :until (lambda ()
+                                     ;; the start of the session found no init file
+                                     (setf tuatara.defaults::*init-file-outcome* (cons outcome (cdr stop)))))
+                      "M-x p a c k a g e - r e m o v e - u n u s e d RET"
+                      (list :until (lambda ()
+                                     (setf said (echo-says
+                                                 (format nil "The init file ~a; nothing is deleted until that is mended"
+                                                         words))))))
+                :width 200)
+               (true said "~a" outcome)
+               (true (probe-file gone))))))
 
 (define-test (packages unused-sources-failure-said)
   ;; looking failing is said, in plain words

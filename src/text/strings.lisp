@@ -198,6 +198,19 @@ the order of the octets and is left out."
 script; NIL for NIL."
   (and char (alphanumericp char)))
 
+(declaim (inline combining-mark-p word-goes-on-p))
+(defun combining-mark-p (char)
+  "True for a mark joined to the character before it, as the accent of a
+decomposed é or a vowel sign of Devanagari."
+  (and (>= (char-code char) #x300)
+       (member (sb-unicode:general-category char) '(:mn :mc :me))
+       t))
+
+(defun word-goes-on-p (char in-word)
+  "True when CHAR belongs to a word, IN-WORD true when the character before it
+does: a character of a word (WORD-CHAR-P), or a mark joined to one."
+  (or (word-char-p char) (and in-word (combining-mark-p char))))
+
 (defun apostrophe-p (c)
   "True for an apostrophe, which a word may hold between its letters (don't, it’s)."
   (or (char= c #\') (char= c #\RIGHT_SINGLE_QUOTATION_MARK)))
@@ -225,7 +238,7 @@ what it stands for; any other backslash is itself."
   "True for a character words of a language are made of: a letter, or a mark
 joined to one (the accent of a decomposed é, the vowel signs of Devanagari);
 never a digit, as WORD-CHAR-P takes."
-  (or (alpha-char-p char) (and (member (sb-unicode:general-category char) '(:mn :mc :me)) t)))
+  (or (alpha-char-p char) (combining-mark-p char)))
 
 (defun name-char-p (char)
   "True for characters that make up a name, a word with _ in it as well:

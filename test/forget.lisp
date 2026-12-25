@@ -161,6 +161,24 @@ entries go by themselves when their directories are not there."
           (tuatara.buffer:buffer-mark-saved buffer)
           (tuatara.buffer:kill-buffer buffer))))))
 
+(define-test (forget auto-save-changed-again-stays)
+  ;; a buffer undone to its saved text as the copies are looked at, its change made again before the yes: its copy
+  ;; stays; once a copy is deleted, the change it held counts as not copied
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (with-changed-buffer (b dir)
+        (is = 1 (tuatara.defaults::auto-save-every-change))
+        (let ((copy (tuatara.defaults::auto-save-path (tuatara.io:native (tuatara.buffer:buffer-file b))))
+              (thing (with-functions-replaced ((tuatara.buffer:buffer-modified-p (constantly nil)))
+                       (first (tuatara.defaults::kept-auto-saves)))))
+          (false (tuatara.defaults::kept-thing-stays thing))
+          (false (funcall (tuatara.defaults::kept-thing-forget thing)))
+          (true (probe-file copy))
+          (tuatara.defaults::delete-auto-save-files copy)
+          (tuatara.defaults::forget-copy-written copy)
+          (is = 1 (tuatara.defaults::auto-save-every-change))
+          (true (probe-file copy)))))))
+
 (define-test (forget auto-save-written-since-stays)
   ;; a copy another session wrote again after it was looked at is not deleted
   (with-forget-answer (t)
@@ -312,6 +330,33 @@ entries go by themselves when their directories are not there."
         (put-file page "yours")
         (false (funcall (tuatara.defaults::kept-thing-forget thing)))
         (is equal "yours" (alexandria:read-file-into-string page))))))
+
+(define-test (forget a-directory-that-cannot-be-told-stays)
+  ;; in a cache directory of your choosing, what a directory not told from another one holds stays
+  (with-forget-answer (t)
+    (let ((page (concatenate 'string (tuatara.defaults::private-cache-directory "latex/") "page.tex")))
+      (put-file page "x")
+      (let ((known-p (tuatara.defaults::known-cache-tops)))
+        (with-functions-replaced ((tuatara.defaults::directory-identity (constantly nil))
+                                  (tuatara.defaults::known-cache-tops (constantly known-p)))
+          (let ((thing (first (tuatara.defaults::kept-cache))))
+            (false (funcall (tuatara.defaults::kept-thing-forget thing))))))
+      (true (probe-file page)))))
+
+(define-test (forget moved-aside-noted-under-its-own-name)
+  ;; a directory moved aside to be deleted is noted by its place, ending in one /
+  (with-cache-kind ("test" "cache-test/")
+    (let ((directory (tuatara.defaults::make-cache-entry "test" "aside" "Aside")) (noted '()))
+      (sb-int:encapsulate 'tuatara.defaults::note-made-directory 'noting
+                          (lambda (function base path name)
+                            (push name noted)
+                            (funcall function base path name)))
+      (unwind-protect
+           (with-functions-replaced ((tuatara.defaults::cache-top-known-made-p (constantly nil)))
+             (true (tuatara.defaults::clear-cache-path directory)))
+        (sb-int:unencapsulate 'tuatara.defaults::note-made-directory 'noting))
+      (is = 1 (length noted))
+      (true (cl-ppcre:scan "^cache-test/[^/]+/$" (first noted)) "~s" noted))))
 
 (define-test (forget old-files-of-yours-are-not-swept)
   ;; what is old goes from a directory Tuatara made in a cache directory of your choosing, and from no other
@@ -592,7 +637,7 @@ entries go by themselves when their directories are not there."
     (with-test-directory (other)
       (let ((list tuatara.defaults::*bookmarks*))
         (fill-kept-lists)
-        (let ((thing (first (tuatara.defaults::kept-bookmarks)))
+        (let ((thing (first (tuatara.defaults::kept-lists :bookmarks)))
               (here (entries-of list)))
           (let ((tuatara-user:*state-directory* (namestring other)))
             (fill-kept-lists)
@@ -683,6 +728,63 @@ entries go by themselves when their directories are not there."
       (put-file session "kept")
       (forget-with "forget-core-state" "Forgot the places and the session")
       (false (probe-file session)))))
+
+(define-test (forget session-kept-through-a-link-loses-the-link)
+  ;; a session file that is a link, into a directory of your own: the link goes, the file it led to is kept, and
+  ;; where it is is said
+  (with-forget-answer (t)
+    (with-test-directory (elsewhere)
+      (let ((session (tuatara.io:native (tuatara.defaults::session-path)))
+            (target (namestring (merge-pathnames "session" elsewhere))))
+        (tuatara.io:ensure-private-directory (tuatara.io:parent-path session))
+        (put-file target "tuatara session 1")
+        (sb-posix:symlink target session)
+        (forget-with "forget-core-state" "session was a link: the file it led to is kept, ")
+        (is string= "tuatara session 1" (file-text target))
+        (false (tuatara.io:path-kind session :follow nil))
+        (false (tuatara.defaults::kept-sessions) "nothing left to forget")))))
+
+(define-test (forget thing-with-no-journals-passed-over)
+  ;; a package naming a thing with no journals has the rest forgotten, and nothing said to be left
+  (with-forget-answer (t)
+    (let ((free (concatenate 'string (tuatara.defaults::private-state-directory "kea/") "free")))
+      (put-file free "x")
+      (auto-save-session
+       (list (list :until (lambda ()
+                            (tuatara:forget-kept-files "what kea keeps"
+                                                       :journals (lambda () (list (list "none") (list "free" free))))
+                            t))
+             (list :until (lambda ()
+                            (search "Forgot what kea keeps"
+                                    (tuatara.buffer:buffer-string (tuatara.command::messages-buffer))))
+                   20)))
+      (false (probe-file free)))))
+
+(define-test (forget directory-with-no-entry-goes-with-the-cache)
+  ;; a directory of a kind of entry whose entry was lost is listed under the kind and goes with the rest; in a
+  ;; directory of your choosing only when Tuatara made the kind's own
+  (tuatara.defaults::define-cache-kind "kea" "kea-test/" "Kea's things")
+  (unwind-protect
+       (with-forget-answer (t)
+         (let ((lost (tuatara.defaults::make-cache-entry "kea" "one" "One")))
+           (tuatara.defaults::drop-cache-entry (tuatara.defaults::cache-place lost))
+           (flet ((listed ()
+                    (loop for (nil . items) in (tuatara.defaults::cache-listing)
+                          append (mapcar (lambda (item) (getf item :path)) items))))
+             (false (member lost (listed) :test #'string=) "too young to tell from one being made")
+             (sb-posix:utimes (string-right-trim "/" lost) 1000 1000)
+             (true (member lost (listed) :test #'string=)))
+           (forget-with "forget-core-cache" "Forgot the cache")
+           (false (probe-file lost)))
+         (let ((yours (concatenate 'string (tuatara.defaults::cache-root) "kea-test/")))
+           (tuatara.io:delete-tree yours)
+           (tuatara.io:ensure-directories (concatenate 'string yours "mine/"))
+           (put-file (concatenate 'string yours "mine/letter.txt") "x")
+           (sb-posix:utimes (concatenate 'string yours "mine") 1000 1000)
+           (let ((thing (find "kea-test/" (tuatara.defaults::kept-cache)
+                              :key #'tuatara.defaults::kept-thing-name :test #'string=)))
+             (is eq :unknown (and thing (tuatara.defaults::kept-thing-stays thing))))))
+    (remhash "kea" tuatara.defaults::*cache-kinds*)))
 
 (define-test (forget what-could-not-be-deleted-is-counted)
   ;; a journal another session holds is left, its later ones with it, and counted; a look that fails deletes nothing,

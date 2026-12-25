@@ -286,9 +286,9 @@ their own and the rest as text."
   (office-words (org-export-written node)))
 
 (defun office-string (string)
-  "STRING, a line of Org text such as a keyword's value, written (ORG-PARSE-LINE)."
+  "STRING, a line of Org text such as a keyword's value, written (ORG-EXPORT-LINE)."
   (let ((*org-export-text* string))
-    (office-objects (org-parse-line string))))
+    (office-objects (org-export-line string))))
 
 (defun office-plain-object (node out)
   "Write the words the object NODE of a title shows to OUT, without its markup:
@@ -445,6 +445,7 @@ own template ASKED the note for ({{{logo:path}}}) shows from wherever the note
 names it, as the PDF export's does."
   (let* ((full (org-export-found-path (org-property link :path)))
          (picture (office-picture-file full asked)))
+    (when picture (export-note-kept-picture picture full *office-picture-kinds*))
     (if (null picture)
         (office-words (tuatara.io:native-file-name full))
         (multiple-value-bind (pw ph) (tuatara.io:file-picture-size picture)
@@ -923,11 +924,35 @@ gives a style's.")
 note's #+LANGUAGE: says (en, de-CH) when it is a language's code, else British
 English (en-GB)."
   (let ((language (string-trim " " (or (and *org-export* (org-export-keyword "LANGUAGE")) ""))))
-    (if (cl-ppcre:scan "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$" language) language *docx-default-language*)))
+    (if (cl-ppcre:scan "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,8}$" language) language *docx-default-language*)))
 
 (defparameter *office-body-mark* (format nil "~c~cBODY~c" (code-char #xD800) (code-char #xD801) (code-char #xD800))
   "What stands for the note's text in a template's XML until the rest is
 filled: lone surrogates around a word, which no text read from a file holds.")
+
+(defun office-around-body (xml)
+  "XML, a template's text filled, without the mark where the note's text goes
+\(*OFFICE-BODY-MARK*), as two strings: what stands before it and what after. With
+no such mark NIL, and it is said that the text is left out (EXPORT-NOTE); a second
+mark is taken away, and said too."
+  (let ((at (search *office-body-mark* xml)))
+    (if at
+        (let ((after (subseq xml (+ at (length *office-body-mark*)))))
+          (values (subseq xml 0 at)
+                  (office-without-body
+                   after "The template has {{{body}}} more than once: the text is at the first of them alone")))
+        (export-note "The template has no {{{body}}} alone in a paragraph: the text is left out"))))
+
+(defun office-without-body (xml words)
+  "XML, a template's part filled, with no mark of where the note's text goes
+\(*OFFICE-BODY-MARK*); WORDS said of one there was (EXPORT-NOTE)."
+  (cond ((search *office-body-mark* xml)
+         (export-note "~a" words)
+         (cl-ppcre:regex-replace-all *office-body-mark* xml ""))
+        (t xml)))
+
+(defparameter *office-body-in-header* "The template has {{{body}}} in a header or footer, where the text is not put"
+  "What is said of a template with the note's text in a header or a footer.")
 
 (defun template-condition-of (text)
   "The condition TEXT, a paragraph's or a row's text, opens alone or holds
@@ -949,25 +974,80 @@ with its {{{/NAME}}}, kept when it holds or taken away."
                 (eq (second condition) (office-has-value-p (first condition))))
             row-xml)))))
 
-(defun office-keep-blocks (xml paragraph text-of)
-  "XML, a template's part, with each run of paragraphs (elements called
-PARAGRAPH, their words as TEXT-OF, a function of their XML, gives them) between a paragraph holding only
-{{{#NAME}}} (or {{{^NAME}}}) and one holding only {{{/NAME}}} kept when
-it holds or taken away, the two marks' paragraphs taken away."
-  (let* ((paragraphs (xml-elements xml paragraph))
-         (texts (mapcar (lambda (p) (string-trim '(#\Space #\Tab) (funcall text-of (subseq xml (car p) (cdr p)))))
-                        paragraphs))
-         (all (coerce paragraphs 'vector))
-         ;; the numbers of the paragraphs that end each condition, those already passed taken off
+(defun office-without-empty-tables (xml table row)
+  "XML, a template's part, without the elements called TABLE that hold none called
+ROW, as no office program opens one: a condition may have taken all of them. O(XML)."
+  (let* ((opening (cl-ppcre:create-scanner (format nil "<~a[\\s>]" table))) (closing (format nil "</~a>" table))
+         (row (cl-ppcre:create-scanner (format nil "<~a[\\s>/]" row)))
+         (next-row (cl-ppcre:scan row xml)) (from 0) (kept '()))
+    (loop for open = (cl-ppcre:scan opening xml) then (cl-ppcre:scan opening xml :start (1+ open))
+          while open
+          do (when (and next-row (< next-row open)) (setf next-row (cl-ppcre:scan row xml :start open)))
+             (let ((close (search closing xml :start2 open)))
+               (when (and close (or (null next-row) (< close next-row)))
+                 (push (subseq xml from open) kept)
+                 (setf from (+ close (length closing))))))
+    (if kept (format nil "~{~a~}" (reverse (cons (subseq xml from) kept))) xml)))
+
+(defun office-outermost-elements (xml names)
+  "The elements of XML called one of NAMES that stand in no other of them, in order, each (BEGIN . END)."
+  (let ((past 0))
+    (loop for element in (sort (loop for name in names append (xml-elements xml name)) #'< :key #'car)
+          when (>= (car element) past)
+            collect element and do (setf past (cdr element)))))
+
+(defun office-element-parents (xml elements)
+  "Where the element around each of ELEMENTS of XML, conses of where one begins
+and ends in order, itself begins: a table by where the element begins, with NIL
+for one that stands in no other."
+  (let ((parents (make-hash-table)) (open '()) (left elements))
+    (block passed
+      (office-map-tokens
+       xml
+       (lambda (start end kind)
+         (declare (ignore end))
+         (when (null left) (return-from passed))
+         (when (member kind '(:open :empty))
+           (when (= start (car (first left)))
+             (setf (gethash start parents) (first open))
+             (pop left)))
+         (case kind
+           (:open (push start open))
+           (:close (pop open))))))
+    parents))
+
+(defun office-keep-blocks (xml paragraphs words-of)
+  "XML, a template's part, with each run of paragraphs between a paragraph
+holding only {{{#NAME}}} (or {{{^NAME}}}) and one holding only {{{/NAME}}} kept
+when it holds or taken away, the two marks' paragraphs taken away; so too those
+of a text box within a paragraph, by themselves. PARAGRAPHS names their elements,
+and WORDS-OF, a function of the XML of one, gives its own words. Two marks go
+together only where they stand side by side, in one cell, box or control: taking
+away what is between others would break the document, so it is kept, and that is
+said (EXPORT-NOTE)."
+  (let* ((elements (office-outermost-elements xml paragraphs))
+         (texts (mapcar (lambda (e) (string-trim *blank-characters* (funcall words-of (subseq xml (car e) (cdr e)))))
+                        elements))
+         (all (coerce elements 'vector))
+         (parents (if (some (lambda (text) (uiop:string-prefix-p "{{{/" text)) texts)
+                      (office-element-parents xml elements)
+                      (make-hash-table)))
+         ;; the numbers of the paragraphs that end each condition within one element, and anywhere, those
+         ;; already passed taken off
          (ends (let ((table (make-hash-table :test 'equalp)))
                  (loop for text in texts
+                       for (begin) in elements
                        for i from 0
-                       when (uiop:string-prefix-p "{{{/" text) do (push i (gethash text table)))
-                 (loop for text being the hash-keys of table using (hash-value numbers)
-                       do (setf (gethash text table) (reverse numbers)))
+                       when (uiop:string-prefix-p "{{{/" text)
+                         do (push i (gethash (cons (gethash begin parents) text) table))
+                            (push i (gethash text table)))
+                 (loop for key being the hash-keys of table using (hash-value numbers)
+                       do (setf (gethash key table) (reverse numbers)))
                  table))
-         (drop '()))
-    (loop for p in paragraphs
+         (openings (mapcar (lambda (name) (concatenate 'string "<" name)) paragraphs))
+         ;; what is written in place of the paragraphs from one position to another, each (BEGIN END . XML)
+         (changes '()))
+    (loop for (begin . end) in elements
           for text in texts
           for i from 0
           do (multiple-value-bind (match groups)
@@ -975,22 +1055,35 @@ it holds or taken away, the two marks' paragraphs taken away."
                (when match
                  (let* ((name (string-downcase (aref groups 1)))
                         (closing (format nil "{{{/~a}}}" name))
-                        (end (progn (loop while (and (gethash closing ends) (<= (first (gethash closing ends)) i))
-                                          do (pop (gethash closing ends)))
-                                    (first (gethash closing ends)))))
-                   (when end
-                     (let ((keep (eq (string= (aref groups 0) "#") (office-has-value-p name))))
-                       (if keep
-                           (progn (push p drop) (push (aref all end) drop))
+                        (last (flet ((next (key)
+                                       (loop while (and (gethash key ends) (<= (first (gethash key ends)) i))
+                                             do (pop (gethash key ends)))
+                                       (first (gethash key ends))))
+                                (or (next (cons (gethash begin parents) closing))
+                                    (when (next closing)
+                                      (export-note "The template's condition ~a ends in another cell, box or control ~
+than it begins in: all that stands between is in the document"
+                                                   text)
+                                      nil)))))
+                   (when last
+                     (let ((closed (aref all last)))
+                       (if (eq (string= (aref groups 0) "#") (office-has-value-p name))
+                           (progn (push (list* begin end "") changes)
+                                  (push (list* (car closed) (cdr closed) "") changes))
                            ;; all from the opening mark's paragraph to the closing one's
-                           (push (cons (car p) (cdr (aref all end))) drop))))))))
-    (let ((out (make-string-output-stream)) (p 0))
-      (dolist (span (sort (remove-duplicates drop :test #'equal) #'< :key #'car))
-        (when (>= (car span) p)
-          (write-string (subseq xml p (car span)) out)
-          (setf p (cdr span))))
-      (write-string (subseq xml p) out)
-      (get-output-stream-string out))))
+                           (push (list* begin (cdr closed) "") changes)))))))
+             (multiple-value-bind (inner inner-end) (xml-element-inner xml (cons begin end))
+               (when (some (lambda (opening) (search opening xml :start2 inner :end2 inner-end)) openings)
+                 (push (list* inner inner-end (office-keep-blocks (subseq xml inner inner-end) paragraphs words-of))
+                       changes))))
+    (with-output-to-string (out)
+      (let ((p 0))
+        (loop for (begin end . new) in (stable-sort (nreverse changes) #'< :key #'car)
+              when (>= begin p)
+                do (write-string xml out :start p :end begin)
+                   (write-string new out)
+                   (setf p end))
+        (write-string xml out :start p)))))
 
 (defun office-field (name way &key height width)
   "What the place NAME (read WAY, :TEXT, :RAW or :PATH) of a template stands for
@@ -1053,10 +1146,37 @@ that is no such place."
 text: nothing printed, so a hidden name in it is no matter)."
   (and (office-field name :text) t))
 
+(defun office-template-edits (words &optional (date-format-at (constantly nil)))
+  "What stands for the places and conditions in WORDS, a paragraph's of a template,
+as OFFICE-MAP-EDITS takes it. DATE-FORMAT-AT, a function of a position in WORDS,
+gives the format a date written there takes when its place names none, or NIL. A
+condition whose end is elsewhere, kept or not by its row or run of paragraphs
+already (OFFICE-KEEP-ROWS), has its mark alone dropped."
+  (let ((edits '()) (p 0))
+    (flet ((up-to (start) (when (< p start) (push (list p start "") edits))))
+      (map-template-spans words
+                          (lambda (start end)
+                            (up-to start)
+                            (setf p end))
+                          (lambda (place start)
+                            (up-to start)
+                            (let ((*template-date-format* (or (getf place :date) (funcall date-format-at start)))
+                                  (size (getf place :size)))
+                              (setf p (+ start (getf place :end)))
+                              (push (list start p
+                                          (or (apply #'office-field (getf place :name) (getf place :way)
+                                                     (and size (list (first size) (office-length (second size)))))
+                                              ""))
+                                    edits)))
+                          #'office-has-value-p :unclosed :skip)
+      (up-to (length words)))
+    (nreverse edits)))
+
 (defun org-office-document (document text file writer)
   "TEXT, an Org document from FILE (or NIL), written as DOCUMENT, a new
 OFFICE-DOCUMENT: read as the enhanced PDF export reads it (its macros expanded,
-what redact and protect hide never in it, its :EXPORT: drawers' settings), then
+what redact hides, and protect with #+OPTIONS: protect:t, never in it, its
+:EXPORT: drawers' settings), then
 WRITER called with its parse and its directory to write it. Returns what WRITER
 returns, the file's octets; as a second value where #+EXPORT_FILE_NAME says to
 write it, a full name ending in the export's type, or NIL; as a third what else

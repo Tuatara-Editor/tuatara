@@ -15,6 +15,12 @@
 LOWEST, kept from the programs started (F_DUPFD_CLOEXEC)."
   (sb-posix:fcntl fd 1030 lowest))
 
+(defun keep-from-programs (fd)
+  "Have file descriptor (FD) FD closed in the programs started from now on, for
+one made by a call that cannot be told to (FD_CLOEXEC). Returns FD."
+  (sb-posix:fcntl fd sb-posix:f-setfd 1)
+  fd)
+
 (defun close-fd-quietly (fd &optional control &rest arguments)
   "Close the file descriptor (FD) FD, letting an error in closing it go, for use
 where another error is already being handled or nothing is left to tell. With
@@ -34,7 +40,7 @@ NIL is left alone. Returns NIL."
 (defmacro with-fd-closed-on-error ((fd &optional control &rest arguments) &body body)
   "Run BODY and return what it returns; when BODY is left in any other way (an
 error, a job's stop, a throw), the file descriptor FD, a form evaluated after
-BODY has begun, is closed on the way out \(CLOSE-FD-QUIETLY with CONTROL and
+BODY has begun, is closed on the way out (CLOSE-FD-QUIETLY with CONTROL and
 ARGUMENTS), and whatever left BODY goes on. For a descriptor that BODY hands
 on when it returns."
   (let ((done (gensym "DONE")))
@@ -44,12 +50,16 @@ on when it returns."
            (close-fd-quietly ,fd ,@(when control `(,control ,@arguments))))))))
 
 (defun fd-for-program (fd)
-  "File descriptor (FD) FD to be handed to a program started (PRESERVE-FDS of
-START-PROGRAM), or, when it is 3, a new one for what it is open on, the lowest
-free one from 4, kept open in programs started, FD closed: SBCL's RUN-PROGRAM
-never hands a program descriptor 3, whatever it is told to keep. Make every
-descriptor a program is given through it as soon as it is opened."
+  "File descriptor (FD) FD made ready to be handed to a program started
+\(PRESERVE-FDS of START-PROGRAM): no longer closed as a program starts, or,
+when it is 3, a new one for what it is open on, the lowest free one from 4, FD
+closed, since SBCL's RUN-PROGRAM never hands a program descriptor 3, whatever
+it is told to keep. Every descriptor a program is given goes through it. From
+then until the editor's own is closed, a program that a C library starts on
+another thread is given it too: call it just before the start. SBCL's
+RUN-PROGRAM runs nothing of the editor's in the child, where it could be done
+for the one program alone."
   (if (/= fd 3)
-      fd
+      (progn (sb-posix:fcntl fd sb-posix:f-setfd 0) fd)
       (prog1 (with-fd-closed-on-error (fd) (sb-posix:fcntl fd sb-posix:f-dupfd 4))
         (close-fd-quietly fd))))

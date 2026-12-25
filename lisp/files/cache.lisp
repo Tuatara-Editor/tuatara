@@ -11,9 +11,10 @@
 ;;;; use is never deleted. One neither in use nor pinned is cleared
 ;;;; *CACHE-KEEP* after its last use, the moment it stopped being in use. The
 ;;;; entries of the kinds, the pins and the times of last use are kept between
-;;;; sessions in the state directory, in the list "cache"; nothing outside the
-;;;; cache directory is ever named there or cleared from it. M-x cache-manager
-;;;; lists what the cache holds.
+;;;; sessions in the state directory, in the list "cache", each with the cache
+;;;; directory it belongs to, as another may be named later or by another
+;;;; session; nothing outside the cache directory is ever named there or cleared
+;;;; from it. M-x cache-manager lists what the cache holds.
 
 (in-package #:tuatara.defaults)
 
@@ -39,7 +40,8 @@ again when next visited.
                             (:constructor make-cache-entry-record (place kind key name made used pinned facts))
                             (:copier nil))
   "An entry of the cache as the list kept between sessions holds it, compared
-whole by EQUAL: (PLACE KIND KEY NAME MADE USED PINNED FACTS)."
+whole by EQUAL: (PLACE KIND KEY NAME MADE USED PINNED FACTS), then the cache
+directory it is in when known (CACHE-ENTRY-ROOT)."
   (place nil :documentation "The path of CACHE-ENTRY's directory within the cache directory, ending in /
 \(remote/x8Fq2/).")
   (kind nil :documentation "The kind that made CACHE-ENTRY (DEFINE-CACHE-KIND), \"\" for a directory only pinned.")
@@ -49,6 +51,11 @@ whole by EQUAL: (PLACE KIND KEY NAME MADE USED PINNED FACTS)."
   (used 0 :documentation "When CACHE-ENTRY was last used, in universal time, 0 when not known.")
   (pinned nil :documentation "T when CACHE-ENTRY is never cleared by itself, else NIL.")
   (facts nil :documentation "What CACHE-ENTRY's kind noted of it (NOTE-CACHE-ENTRY), or \"\"."))
+
+(defun cache-entry-root (entry)
+  "The cache directory ENTRY of the cache is in, where it really is
+\(CACHE-REAL-ROOT); NIL when not known."
+  (nth 8 entry))
 
 (defparameter *cache-entries-kept* 10000
   "The most entries of the cache the list kept between sessions holds, those
@@ -70,48 +77,70 @@ cache directory (CACHE-PLACE-P) is none."
   (let ((fields (mapcar #'unescape-path (state-line-fields line))))
     (when (>= (length fields) 8)
       (destructuring-bind (place kind key name made used pinned facts &rest later) fields
-        (declare (ignore later))
         (and (cache-place-p place) (digits-word-p made) (digits-word-p used)
-             (make-cache-entry-record place kind key name (parse-integer made) (parse-integer used)
-                                      (string= pinned "pinned") facts))))))
+             (list* place kind key name (parse-integer made) (parse-integer used) (string= pinned "pinned") facts
+                    (and (plusp (length (first later))) (list (first later)))))))))
 
 (defun cache-entry-line (entry)
   "The line of the list \"cache\" writing ENTRY: its place, kind, key, name,
-when made and last used, pinned or not and its facts, parted by tabs."
+when made and last used, pinned or not, its facts and the cache directory it is
+in when known, parted by tabs."
   (state-fields-line
    (mapcar #'escape-path
-           (list (cache-entry-place entry) (cache-entry-kind entry) (cache-entry-key entry)
-                 (cache-entry-name entry) (princ-to-string (cache-entry-made entry))
-                 (princ-to-string (cache-entry-used entry)) (if (cache-entry-pinned entry) "pinned" "")
-                 (cache-entry-facts entry)))))
+           (list* (cache-entry-place entry) (cache-entry-kind entry) (cache-entry-key entry)
+                  (cache-entry-name entry) (princ-to-string (cache-entry-made entry))
+                  (princ-to-string (cache-entry-used entry)) (if (cache-entry-pinned entry) "pinned" "")
+                  (cache-entry-facts entry)
+                  (and (cache-entry-root entry) (list (cache-entry-root entry)))))))
+
+(defun cache-entry-path (entry)
+  "What ENTRY is known by in the list \"cache\": its directory's whole path, or
+its place alone when the cache directory it is in is not known."
+  (concatenate 'string (cache-entry-root entry) (cache-entry-place entry)))
+
+(defun cache-line-path (line)
+  "What the entry LINE of the list \"cache\" writes is known by (CACHE-ENTRY-PATH),
+or NIL when it writes none."
+  (let ((entry (parse-cache-entry-line line)))
+    (and entry (cache-entry-path entry))))
 
 (define-state-list *cache-entries* "cache" 'parse-cache-entry-line 'cache-entry-line '*cache-entries-kept*
   :header (format nil "# What the cache directory keeps to be used again, a line each. A tab ends~%~
                        # each field: its directory there, its kind, key and name, when it was made~%~
-                       # and last used, pinned or not, and what its kind noted of it (\\\\, \\n and~%~
-                       # \\r stand for \\, a newline and a return).~%")
-  :path-of #'cache-entry-place :fields 8 :line-key (field-line-key 8 0))
+                       # and last used, pinned or not, what its kind noted of it, and the cache~%~
+                       # directory it is in (\\\\, \\n and \\r stand for \\, a newline and a return).~%")
+  :path-of #'cache-entry-path :fields 9 :line-key #'cache-line-path)
 
 (defvar *cache-root-seen* nil
-  "The cache directory as CACHE-ROOT last worked it out: (KEY . ROOT), KEY
+  "The cache directory as CACHE-ROOT last worked it out: (KEY ROOT . REAL), KEY
 what it was worked out from, so that it is worked out again only when that
-changes.")
+changes, and REAL where ROOT really is, or NIL until it is asked for.")
 
 (defun cache-root ()
   "The cache directory, a native name ending in /; worked out again only when
-*CACHE-DIRECTORY*, $XDG_CACHE_HOME, $HOME or $XDG_RUNTIME_DIR changes, or the
+*CACHE-DIRECTORY*, $XDG_CACHE_HOME, $HOME or $XDG_RUNTIME_DIR changes, the
 directory stops or starts being kept in memory for want of its drive (looked
-at as the cache is looked through, CLEAR-OLD-CACHE), so that asking costs next
-to nothing."
+at as the cache is looked through, CLEAR-OLD-CACHE), or something may first be
+written there, so that asking costs next to nothing."
   (let ((key (list tuatara-user:*cache-directory* (tuatara.runtime:own-variable "XDG_CACHE_HOME")
                    (tuatara.runtime:own-variable "HOME") (tuatara.runtime:own-variable "XDG_RUNTIME_DIR")
-                   (tuatara.io:directory-in-memory-p 'tuatara-user:*cache-directory*)))
+                   (tuatara.io:directory-in-memory-p 'tuatara-user:*cache-directory*)
+                   tuatara.io:*own-directories-held-back*))
         (seen *cache-root-seen*))
     (if (equal key (car seen))
-        (cdr seen)
+        (cadr seen)
         (let ((root (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:cache-directory)))))
-          (setf *cache-root-seen* (cons key root))
+          (setf *cache-root-seen* (list* key root nil))
           root))))
+
+(defun cache-real-root ()
+  "Where the cache directory (CACHE-ROOT) really is, links followed, a native
+name ending in /: what an entry keeps of it, the same however it is written."
+  (let* ((root (cache-root)) (seen *cache-root-seen*))
+    (flet ((real () (tuatara.io:slash-ended (or (tuatara.io:real-path-or-parent root) root))))
+      (cond ((not (equal root (cadr seen))) (real))
+            ((cddr seen))
+            (t (setf (cddr seen) (real)))))))
 
 (defun cache-place (path)
   "The place within the cache directory of PATH, a directory there (ending in
@@ -134,20 +163,61 @@ NIL for anything else."
 in /; NIL when PLACE could name something outside it."
   (and (cache-place-p place) (concatenate 'string (cache-root) place)))
 
+(defun cache-entry-of (place)
+  "The entry of the cache kept for PLACE in the cache directory (CACHE-PLACE), or
+NIL: one known to be of this cache directory before one that is not known of
+which it is."
+  (or (state-list-find *cache-entries* (concatenate 'string (cache-real-root) place))
+      (state-list-find *cache-entries* place)))
+
 (defun cache-entry-at (directory)
   "The entry of the cache kept for DIRECTORY, a directory in the cache directory, or NIL."
   (let ((place (cache-place directory)))
-    (and place (state-list-find *cache-entries* place))))
+    (and place (cache-entry-of place))))
+
+(defun cache-entries-here ()
+  "The entries of the cache that are of the cache directory in force, or may be:
+those of another one, as *CACHE-DIRECTORY* named before or names in another
+session, left out."
+  (let ((root (cache-real-root)))
+    (remove-if-not (lambda (entry)
+                     (if (cache-entry-root entry)
+                         (string= root (cache-entry-root entry))
+                         ;; one of the same place known to be here stands for it
+                         (null (cache-entry-root (cache-entry-of (cache-entry-place entry))))))
+                   (state-list-entries *cache-entries*))))
+
+(defun standard-cache-p ()
+  "True when the cache directory in force is the standard one, which the entries
+written before they named their cache directory count as being of. While
+*CACHE-DIRECTORY* names another, such an entry is found there too, but stays as
+it is, for the standard one."
+  (null *cache-directory*))
+
+(defun drop-cache-entry (place)
+  "Forget the entry of the cache kept for PLACE in the cache directory; one not
+known of which cache directory it is only in the standard one
+\(STANDARD-CACHE-P)."
+  (state-list-drop *cache-entries* (cons (concatenate 'string (cache-real-root) place)
+                                         (and (standard-cache-p) (list place)))))
 
 (defun changed-cache-entry (entry &key (kind (cache-entry-kind entry)) (key (cache-entry-key entry))
                                        (name (cache-entry-name entry)) (used (cache-entry-used entry))
                                        (pinned (cache-entry-pinned entry)) (facts (cache-entry-facts entry)))
   "ENTRY, an entry of the cache, with KIND, KEY, NAME, USED, PINNED or FACTS changed, a new list."
-  (make-cache-entry-record (cache-entry-place entry) kind key name (cache-entry-made entry) used (and pinned t) facts))
+  (append (make-cache-entry-record (cache-entry-place entry) kind key name (cache-entry-made entry) used (and pinned t)
+                                   facts)
+          (nthcdr 8 entry)))
 
 (defun put-cache-entry (entry)
-  "Keep ENTRY in the list kept between sessions, in place of the one of its place."
-  (state-list-put *cache-entries* (list entry)))
+  "Keep ENTRY in the list kept between sessions, in place of the one of its
+place. One not known of which cache directory it is is kept as of the one in
+force, in its place only in the standard one (STANDARD-CACHE-P)."
+  (if (cache-entry-root entry)
+      (state-list-put *cache-entries* (list entry))
+      (let ((place (cache-entry-place entry)))
+        (state-list-put *cache-entries* (list (append entry (list (cache-real-root)))))
+        (when (standard-cache-p) (state-list-drop *cache-entries* (list place))))))
 
 ;;; Kinds
 
@@ -365,21 +435,34 @@ marked as used (KEEP-PRIVATE-DIRECTORIES-FRESH): a third of *CACHE-KEEP*, at
 least a minute and at most six hours."
   (max 60 (min (* 6 3600) (floor *cache-keep* 3))))
 
+(defvar *private-directories-touching* nil
+  "The thread marking the private directories this session holds as used
+\(KEEP-PRIVATE-DIRECTORIES-FRESH), or NIL.")
+
 (defun keep-private-directories-fresh (editor)
   "Tick function: every PRIVATE-DIRECTORIES-TOUCH-SECONDS, mark the private
 directories this session holds (*PRIVATE-DIRECTORIES-HELD*) as used now, so
 that another session's sweep of old copies (FORGET-OLD-COPIES) leaves them be,
-and the entries of the cache it uses as last used now (TOUCH-CACHE-USES).
+and the entries of the cache it uses as last used now (TOUCH-CACHE-USES); on a
+thread of its own, for a drive that does not answer never holds the editor up.
 Returns the seconds until it is next wanted."
   (declare (ignore editor))
   (let* ((every (private-directories-touch-seconds))
          (due (+ *private-directories-touched* every))
          (now (get-universal-time)))
-    (when (>= now due)
-      (setf *private-directories-touched* now)
-      (touch-cache-uses)
-      (loop for (directory) in (locked-table-entries *private-directories-held*)
-            do (ignoring-errors-reported ("marking ~a as used" directory) (tuatara.io:touch-path directory))))
+    (when (and (>= now due)
+               (not (and *private-directories-touching* (sb-thread:thread-alive-p *private-directories-touching*))))
+      (setf *private-directories-touched* now
+            *private-directories-touching*
+            (tuatara.runtime:make-guarded-thread
+             (tuatara.runtime:carry-settings
+              '(*cache-directory*)
+              (lambda ()
+                (touch-cache-uses)
+                (loop for (directory) in (locked-table-entries *private-directories-held*)
+                      do (ignoring-errors-reported ("marking ~a as used" directory)
+                           (tuatara.io:touch-path directory)))))
+             :name "tuatara private directories marked")))
     (max 60 (- (+ *private-directories-touched* every) now))))
 
 (defun cache-at-exit (editor)
@@ -413,7 +496,7 @@ not cleared until USER is killed, its last use then; NIL when it cannot be
 \(another session is clearing it)."
   (let ((entry (find-if (lambda (entry) (and (string= kind (cache-entry-kind entry))
                                              (string= key (cache-entry-key entry))))
-                        (state-list-entries *cache-entries*))))
+                        (cache-entries-here))))
     (when entry
       (let ((directory (cache-place-directory (cache-entry-place entry)))
             (known (gethash kind *cache-kinds*)))
@@ -427,7 +510,7 @@ not cleared until USER is killed, its last use then; NIL when it cannot be
 (defun forget-cache-key (kind key)
   "Clear the entries of the cache of KIND that KEY finds: each deleted when not
 in use, else left to be cleared by its age, no longer found by KEY."
-  (dolist (entry (state-list-entries *cache-entries*))
+  (dolist (entry (cache-entries-here))
     (when (and (string= kind (cache-entry-kind entry)) (string= key (cache-entry-key entry)))
       (let ((directory (cache-place-directory (cache-entry-place entry))))
         (unless (and directory (clear-cache-path directory))
@@ -458,7 +541,7 @@ cache, *CACHE-KEEP* after its last use. True when it is an entry; NIL, nothing
 kept, for a directory outside the cache directory."
   (let ((place (cache-place directory)))
     (when place
-      (unless (state-list-find *cache-entries* place)
+      (unless (cache-entry-of place)
         (let ((now (get-universal-time)))
           (put-cache-entry (make-cache-entry-record place kind key name now now nil ""))))
       t)))
@@ -480,10 +563,12 @@ cleared by itself, or with PINNED NIL let it be cleared again once unused for
 the cache directory."
   (let ((place (cache-place directory)))
     (when place
-      (let ((entry (state-list-find *cache-entries* place)))
+      (let ((entry (cache-entry-of place)))
         (cond (entry
-               (if (and (not pinned) (string= "" (cache-entry-kind entry)))
-                   (state-list-drop *cache-entries* (list place))
+               (if (and (not pinned) (string= "" (cache-entry-kind entry))
+                        ;; one left for the standard cache directory would be found again, pinned
+                        (or (standard-cache-p) (null (state-list-find *cache-entries* place))))
+                   (drop-cache-entry place)
                    (put-cache-entry (changed-cache-entry entry :pinned pinned))))
               (pinned
                (put-cache-entry (make-cache-entry-record place "" "" "" 0 (get-universal-time) t ""))))
@@ -519,7 +604,7 @@ session uses it; a file a buffer visits is not deleted."
                            (concatenate 'string parent name)))))
          (kind (and place (tuatara.io:path-kind bare :follow nil))))
     (cond ((null place) (values nil "it is not in the cache directory"))
-          ((null kind) (when directory-p (state-list-drop *cache-entries* (list place))) t)
+          ((null kind) (when directory-p (drop-cache-entry place)) t)
           ((not (tuatara.io:really-within-p (tuatara.io:parent-path bare) (cache-root)))
            (values nil "it leads out of the cache directory"))
           ((not (eq kind :directory))
@@ -542,12 +627,12 @@ session uses it; a file a buffer visits is not deleted."
                                                    (tuatara.io:random-name))))
                            (unless made
                              (ignoring-errors-reported ("noting ~a" gone)
-                               (note-made-directory (cache-root) bare (concatenate 'string (cache-place gone) "/"))))
+                               (note-made-directory (cache-root) bare (cache-place gone))))
                            (tuatara.io:rename-path bare gone)
                            ;; closed first: a network file system keeps a file deleted while it is open, and its
                            ;; directory
                            (tuatara.runtime:close-fd-quietly (shiftf fd nil) "~a" native)
-                           (state-list-drop *cache-entries* (list place))
+                           (drop-cache-entry place)
                            (tuatara.io:delete-tree gone :locked-too made)
                            t))
                         ((eq why :unlocked)
@@ -625,8 +710,8 @@ universal time, or :SWEEPING while that sweep goes on.")
 
 (defvar *old-copies-roots* (make-hash-table :test 'equal :synchronized t)
   "The cache directory each of *OLD-COPIES-SWEPT* was in when it was put there,
-by name; NIL for one outside it, from which nothing goes. One of another cache directory than now is left
-alone: whose it is was asked of that one.")
+by name; NIL for one outside it, from which nothing goes. One of another cache
+directory than now is left alone: whose it is was asked of that one.")
 
 (defun sweep-old-copies (directory)
   "Delete what DIRECTORY holds that was last used more than *CACHE-KEEP* ago
@@ -651,9 +736,12 @@ pinned nor in use; an entry whose directory is gone is forgotten, and what a
 deleting that did not end left goes (CLEAR-LEFTOVERS). The cache
 directory is looked for first, so that a drive lost or found meanwhile is
 noticed (CACHE-ROOT); the directories of another one, before *CACHE-DIRECTORY*
-was changed, are left alone (*OLD-COPIES-ROOTS*). While the directory *CACHE-DIRECTORY* names is away
-and the cache kept in memory meanwhile, the entries kept between sessions
-are left as they are: their directories are on the drive."
+was changed, are left alone (*OLD-COPIES-ROOTS*), and so are their entries
+\(CACHE-ENTRIES-HERE). An entry not known of which cache directory it is stays
+when its directory is not in this one, and is of the standard one once found
+there (STANDARD-CACHE-P). While the directory *CACHE-DIRECTORY*
+names is away and the cache kept in memory meanwhile, the entries kept between
+sessions are left as they are: their directories are on the drive."
   (ignoring-errors-reported ("looking for the cache directory") (tuatara.io:cache-directory))
   (clear-leftovers :now now)
   ;; a directory whose first sweep goes on is left to it
@@ -662,11 +750,13 @@ are left as they are: their directories are on the drive."
         unless (or (eq swept :sweeping) (and root (not (equal root (cache-root)))))
           do (forget-old-copies directory :now now))
   (dolist (entry (and (not (tuatara.io:directory-in-memory-p 'tuatara-user:*cache-directory*))
-                      (state-list-entries *cache-entries*)))
+                      (cache-entries-here)))
     (let* ((directory (cache-place-directory (cache-entry-place entry)))
            (stamp (and directory (tuatara.io:path-stamp directory :follow nil :failure nil))))
-      (cond ((null stamp) (state-list-drop *cache-entries* (list (cache-entry-place entry))))
+      (cond ((null stamp)
+             (when (cache-entry-root entry) (state-list-drop *cache-entries* (list (cache-entry-path entry)))))
             ((eq (tuatara.io:stamp-kind stamp) :directory)
+             (unless (or (cache-entry-root entry) (not (standard-cache-p))) (put-cache-entry entry))
              (let ((clears (cache-clears-at entry stamp)))
                (when (and clears (< clears now))
                  (ignoring-errors-reported ("clearing ~a" directory) (clear-cache-path directory)))))))))
@@ -754,15 +844,20 @@ is cleared (SWEPT, true when its directory is looked through for what is old;
 CACHE-ITEM makes them: the entries of each kind (DEFINE-CACHE-KIND) first,
 then what each other directory of the cache directory holds but those of
 *CACHE-LEFT-OUT*; the files directly in the cache directory (the logs) are
-left out. WANTED, a function of none, is asked as sizes are summed whether
-they are still wanted. Reads the disk: for a thread of its own."
+left out. A directory where a kind's entries are made that is no entry, the
+list of them lost, is shown under the kind by its own name, once it is a minute
+old: a younger one may be an entry being made. WANTED, a function of none, is
+asked as sizes are summed whether they are still wanted. Reads the disk: for a
+thread of its own."
   (let* ((root (cache-root))
          (kept (make-hash-table :test 'equal))
          (swept (loop for (directory) in (locked-table-entries *old-copies-swept*)
                       for place = (cache-place directory)
                       when place collect place))
          (sections '()))
-    (dolist (entry (state-list-entries *cache-entries*))
+    ;; one known to be of this directory last, over one not known of which
+    (dolist (entry (stable-sort (copy-list (cache-entries-here)) (lambda (a b) (and (null a) b))
+                                :key #'cache-entry-root))
       (setf (gethash (cache-entry-place entry) kept) entry))
     (dolist (top (ignoring-errors-reported ("listing ~a" root) (tuatara.io:directory-entries root)))
       (let ((name (concatenate 'string (first top) "/")))
@@ -779,9 +874,13 @@ they are still wanted. Reads the disk: for a thread of its own."
                 (when (and stamp (member (fourth child) '(:directory :regular))
                            (not (member (first child) (list "in-use.lock" "writing.lock" +made-mark+) :test #'string=))
                            (not (leftover-name-p (first child)))
-                           (or (null kind) (and entry (string= (cache-entry-kind entry) (cache-kind-name kind)))))
+                           (or (null kind) entry
+                               (and directory-p
+                                    (< (+ 60 (mtime-universal-time (tuatara.io:stamp-mtime stamp)))
+                                       (get-universal-time)))))
                   (push (cache-item (concatenate 'string root place) title entry stamp
-                                    :swept (or kind (some (lambda (s) (uiop:string-prefix-p s place)) swept))
+                                    :swept (or (and kind entry)
+                                               (some (lambda (s) (uiop:string-prefix-p s place)) swept))
                                     :wanted wanted)
                         items))))
             (when items
@@ -910,16 +1009,18 @@ those in use are not deleted, and said."
                                                                              (length busy)))))
            (unmark-list list)
            (tuatara.runtime:make-guarded-thread
-            (lambda ()
-              (let ((refused 0))
-                (dolist (item free)
-                  (unless (ignoring-errors-reported ("deleting ~a" (getf item :path))
-                            (clear-cache-path (getf item :path)))
-                    (incf refused)))
-                (defer-action (lambda ()
-                                (message "Deleted ~d entr~:@p of the cache~[~:;; ~:*~d in use or not deletable~]"
-                                         (- (length free) refused) refused)
-                                (when (live-buffer-p list) (refill-list list))))))
+            (tuatara.runtime:carry-settings
+             '(*cache-keep* *cache-directory*)
+             (lambda ()
+               (let ((refused 0))
+                 (dolist (item free)
+                   (unless (ignoring-errors-reported ("deleting ~a" (getf item :path))
+                             (clear-cache-path (getf item :path)))
+                     (incf refused)))
+                 (defer-action (lambda ()
+                                 (message "Deleted ~d entr~:@p of the cache~[~:;; ~:*~d in use or not deletable~]"
+                                          (- (length free) refused) refused)
+                                 (when (live-buffer-p list) (refill-list list)))))))
             :name "tuatara cache deleted"))
           (t (message "Kept")))))
 

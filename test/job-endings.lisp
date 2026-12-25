@@ -48,6 +48,55 @@
     (tuatara.runtime:when-job-taken-in job (lambda () (push :after said)))
     (is eq :after (first said) "at once once taken in")))
 
+(define-test (job-endings failing-ending-keeps-none-from-being-called)
+  ;; an error in one function waiting for a job leaves the others called, those of the job and those of the jobs
+  ;; that ended with it
+  (flet ((job (go-on)
+           (let ((job (tuatara.defaults::work-later nil "waiting" (lambda () (sb-thread:wait-on-semaphore go-on))
+                                                    #'identity)))
+             (true (tuatara.runtime:wait-until (lambda () (tuatara.runtime::job-working-p job)) 10) "its work begun")
+             job)))
+    (let* ((said '()) (go-on (sb-thread:make-semaphore)) (job (job go-on)))
+      (tuatara.runtime:when-job-taken-in job (lambda () (push :first said)))
+      (tuatara.runtime:when-job-taken-in job (lambda () (error "an ending that fails")))
+      (sb-thread:signal-semaphore go-on)
+      (true (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime::job-working-p job))) 10))
+      (finish (tuatara.runtime:take-in-jobs (lambda (other) (eq other job))))
+      (is equal '(:first) said "the other function of the same job"))
+    (let* ((said '()) (go-on (sb-thread:make-semaphore)) (jobs (loop repeat 3 collect (job go-on))))
+      (loop for job in jobs for i from 0
+            do (let ((i i))
+                 (tuatara.runtime:when-job-taken-in job (lambda () (push i said) (error "an ending that fails"))))
+               (tuatara.runtime:forget-job job))
+      (sb-thread:signal-semaphore go-on 3)
+      (true (tuatara.runtime:wait-until (lambda () (notany #'tuatara.runtime::job-working-p jobs)) 10))
+      (finish (tuatara.runtime:take-in-jobs (constantly nil)))
+      (is equal '(0 1 2) (sort said #'<) "every forgotten job's"))))
+
+(define-test (job-endings failing-ending-is-said)
+  ;; an error in a function waiting for a job is said where it is seen, once for each, and is in the debug log
+  ;; with the calls under way
+  (let* ((said '()) (log '()) (go-on (sb-thread:make-semaphore))
+         (job (tuatara.defaults::work-later nil "waiting" (lambda () (sb-thread:wait-on-semaphore go-on)) #'identity)))
+    (tuatara.runtime:when-job-taken-in job (lambda () (error "the second fails")))
+    (tuatara.runtime:when-job-taken-in job (lambda () (tuatara.runtime:refuse "the first is refused")))
+    (sb-thread:signal-semaphore go-on)
+    (isnt eq :running (wait-for-status (lambda () (tuatara.runtime:job-status job))))
+    (sb-int:encapsulate 'tuatara.runtime::report-error 'noting
+                        (lambda (original control arguments condition)
+                          (declare (ignore original))
+                          (push (list (apply #'format nil control arguments) (princ-to-string condition)) log)))
+    (unwind-protect
+         (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.runtime:host-say-problem
+                                                            (lambda (text) (push text said))))
+               (tuatara.runtime:*debug-on* t))
+           (tuatara.runtime:take-in-jobs (lambda (other) (eq other job))))
+      (sb-int:unencapsulate 'tuatara.runtime::report-error 'noting))
+    (is = 2 (length said))
+    (is equal "the first is refused" (second said))
+    (true (search "the second fails" (first said)) "~a" said)
+    (true (find "the second fails" log :key #'second :test #'equal) "~a" log)))
+
 (define-test (job-endings forgotten-running-job-ends-its-waiting-once-ended)
   ;; a job forgotten while it runs calls what waits for it only once it has ended, and a function given meanwhile
   ;; waits too

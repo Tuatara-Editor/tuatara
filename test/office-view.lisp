@@ -294,12 +294,11 @@ workbook, Impress for a presentation)."
             (let ((metadata (tuatara.buffer:find-buffer "*Metadata: birds.xlsx*")))
               (when metadata (tuatara.buffer:kill-buffer metadata)))
             ;; i shows the metadata in the window: a first
-            ;; what was said in this session only, not by the tests before it
-            (let* ((before (let ((messages (tuatara.buffer:find-buffer "*Messages*")))
-                             (if messages (length (tuatara.buffer:buffer-string messages)) 0)))
-                   (f (docx-session path '("a" "i") :cell-pixels '(10 20)))
-                   (said (let ((text (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
-                           (subseq text (min before (length text))))))
+            ;; what is said in this session only, not by the tests before it
+            (let ((messages (tuatara.buffer:find-buffer "*Messages*")))
+              (when messages (tuatara.buffer:kill-buffer messages)))
+            (let* ((f (docx-session path '("a" "i") :cell-pixels '(10 20)))
+                   (said (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
               (true (tuatara.buffer:find-buffer "*Metadata: birds.xlsx*"))
               (false (tuatara.frontend.fake:fake-frame-showing f "says of itself, read in the sandbox"))
               (false (search "has no embedded files" said))
@@ -745,8 +744,8 @@ manifest's entries for its text when given."
                                    (format nil "<text:tracked-changes><text:changed-region text:id='c1'><text:insertion><office:change-info><dc:creator>Bo</dc:creator></office:change-info></text:insertion></text:changed-region></text:tracked-changes><text:p>Was <text:change-start text:change-id='c1'/>new</text:p>~{<text:p>~a</text:p>~}"
                                            (make-list 50 :initial-element "more words after the change began")))))
              (note (let ((tuatara.defaults::*office-value-length-limit* 40)) (tuatara.defaults::odf-read-note odt))))
-        (note-has note "- Inserted by Bo :: new more words after the change")
-        (false (cl-ppcre:scan "Inserted by Bo :: [^\\n]{60}" note))))))
+        (note-has note "- Inserted by Bo, no time given :: new more words after the change")
+        (false (cl-ppcre:scan "Inserted by Bo, no time given :: [^\\n]{60}" note))))))
 
 (define-test (office-view office-command-takes-no-text-in)
   ;; LibreOffice is started with its name and the document's ending given as arguments,
@@ -960,8 +959,8 @@ manifest's entries for its text when given."
                                 (loop for i below 5
                                       collect (format nil "<w:ins w:author=\"Ana\"><w:r><w:t>kea ~d </w:t></w:r></w:ins>" i)))))))
            (note (let ((tuatara.defaults::*office-most-listed* 2)) (tuatara.defaults::docx-read-note docx))))
-      (note-has note "- Inserted by Ana :: kea 0")
-      (note-has note "- Inserted by Ana :: kea 1")
+      (note-has note "- Inserted by Ana, no time given :: kea 0")
+      (note-has note "- Inserted by Ana, no time given :: kea 1")
       (false (search ":: kea 2" note) "~a" note)
       (note-has note "- And 3 more (*office-most-listed*)"))))
 

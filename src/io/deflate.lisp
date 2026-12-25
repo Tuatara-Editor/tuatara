@@ -126,9 +126,10 @@ Signals ZIP-ERROR when the two differ or the data ends first."
 
 (defun inflate (octets &key (start 0) (end (length octets)) (limit *zip-largest-entry*) size prefix)
   "The octets the deflated data OCTETS from START below END stand for, at most
-LIMIT of them, SIZE of them when that is known. Signals ZIP-ERROR for data
-that is damaged or would unpack to more; with PREFIX, data that would unpack
-to more gives its first LIMIT octets instead."
+LIMIT of them, SIZE of them when that is known, and as a second value where
+the data ends in OCTETS. Signals ZIP-ERROR for data that is damaged or would
+unpack to more; with PREFIX, data that would unpack to more gives its first
+LIMIT octets instead, and no second value."
   (let ((octets (coerce octets 'tuatara.text:octets))
         (out (tuatara.text:make-octets (min limit (or size (max 1024 (* 4 (- end start)))))))
         (fill 0) (at start) (bit-buffer 0) (bit-count 0))
@@ -228,7 +229,8 @@ to more gives its first LIMIT octets instead."
                    (codes (inflate-huffman-table (subseq all 0 nlen)) (inflate-huffman-table (subseq all nlen))))))
             (t (zip-fail "damaged packed data: a block of no kind")))
           (when (= last 1) (return)))))
-    (if (= fill (length out)) out (subseq out 0 fill))))
+    ;; whole octets read ahead are no part of the data
+    (values (if (= fill (length out)) out (subseq out 0 fill)) (- at (ash bit-count -3)))))
 
 ;;; Packing: deflated data (RFC 1951), one dynamic Huffman block per stretch
 

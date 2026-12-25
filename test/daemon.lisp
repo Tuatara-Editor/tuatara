@@ -431,14 +431,14 @@ ended have: the frames shown, the one with no screen left out."
           (true (shows local "the secret"))
           (let ((buffer (in-daemon (lambda ()
                                      (let ((buffer (tuatara.defaults::buffer-visiting file)))
-                                       (setf (tuatara.buffer:buffer-local buffer :encrypted) (list :symmetric t))
+                                       (tuatara.defaults::note-encrypted buffer (list :symmetric t))
                                        buffer)))))
             (type-keys local "i x")
             (true (wait-until (lambda () (tuatara.buffer:buffer-modified-p buffer)) 10))
             (type-keys local "C-x C-c")
-            (true (shows local "Encrypted buffer has changes not saved"))
+            (true (shows local "Decrypted text has changes not saved"))
             (type-keys local "C-g")
-            (true (wait-until (lambda () (not (showing-now local "Encrypted buffer has"))) 10))
+            (true (wait-until (lambda () (not (showing-now local "Decrypted text has"))) 10))
             (is eq :late (client-ends runner 1/2) "kept by C-g")
             (true (tuatara.command:live-buffer-p buffer))
             (type-keys local "C-x C-c l")
@@ -457,7 +457,7 @@ ended have: the frames shown, the one with no screen left out."
           (true (shows local "the secret"))
           (let ((buffer (in-daemon (lambda ()
                                      (let ((buffer (tuatara.defaults::buffer-visiting file)))
-                                       (setf (tuatara.buffer:buffer-local buffer :encrypted) (list :symmetric t))
+                                       (tuatara.defaults::note-encrypted buffer (list :symmetric t))
                                        buffer)))))
             (type-keys local "i x")
             (true (wait-until (lambda () (tuatara.buffer:buffer-modified-p buffer)) 10))
@@ -529,6 +529,33 @@ ended have: the frames shown, the one with no screen left out."
                  (unwind-protect (is string= "ykept" (file-text copy))
                    (ignore-errors (delete-file copy))))))
         (setf tuatara-user:*auto-save* was)))))
+
+(define-test (daemon not-stopped-when-a-copy-cannot-be-written)
+  ;; a change whose auto-saved copy cannot be written: tuatara --stop stops nothing, naming the buffer; SIGTERM ends
+  ;; the daemon, saying in its log what is lost
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "blocker" dir) "a file, no directory")
+    (let ((tuatara-user:*auto-save* t)
+          (tuatara-user:*auto-save-directory* (namestring (merge-pathnames "blocker/copies/" dir)))
+          (tuatara.defaults::*daemon* t)
+          (stopped 0))
+      (with-visited (b (put-file (namestring (merge-pathnames "toroa.txt" dir)) "text"))
+        (tuatara.buffer:buffer-insert b 0 "changed ")
+        (with-functions-replaced ((tuatara.defaults::stop-daemon
+                                   (lambda (&rest arguments) (declare (ignore arguments)) (incf stopped)))
+                                  (tuatara.defaults::guard-leaving (constantly nil)))
+          (flet ((stop (keep)
+                   (let ((words nil))
+                     (values (with-output-to-string (*error-output*)
+                               (setf words (tuatara.defaults::stop-with-no-one-to-ask nil "ended" :keep-changes keep)))
+                             words))))
+            (multiple-value-bind (log words) (stop t)
+              (declare (ignore log))
+              (true (and words (search "toroa.txt" words)) "~s" words))
+            (is = 0 stopped)
+            (true (search "toroa.txt: they are lost" (stop nil)))
+            (is = 1 stopped)))
+        (tuatara.buffer:buffer-mark-saved b)))))
 
 (define-modal-test (daemon stopped-from-a-terminal-asks-nothing)
   ;; tuatara --stop from a terminal asks nothing: the changes not saved are written as auto-saved copies and
@@ -641,12 +668,14 @@ ended have: the frames shown, the one with no screen left out."
 
 (defclass lending-fake-frontend (queued-fake-frontend)
   ((lent :initform '() :accessor lending-lent
-         :documentation "The words shown each time the terminal was lent, newest first."))
+         :documentation "The words shown each time the terminal was lent, newest first.")
+   (given-up :initform (list nil) :accessor lending-given-up
+             :documentation "The cons whose car turns true when the terminal lent is given up."))
   (:documentation "A client's fake screen that notes the terminal lent from it."))
 
 (defmethod tuatara.frontend:frontend-lend-terminal ((f lending-fake-frontend) function &key words)
   (push words (lending-lent f))
-  (funcall function))
+  (funcall function (lending-given-up f)))
 
 (define-test (daemon lends-a-clients-terminal)
   ;; a program is lent a client's terminal: the client gives it back, shows the words, and takes it again
@@ -661,9 +690,21 @@ ended have: the frames shown, the one with no screen left out."
            (runner (sb-thread:make-thread (lambda () (tuatara.frontend:run-remote-client client))))
            (inside nil))
       (is string= "/dev/pts/99" (tuatara.frontend:frontend-terminal-device remote))
-      (is eq :done (tuatara.frontend:frontend-lend-terminal remote (lambda () (setf inside (lending-lent local)) :done)
+      (is eq :done (tuatara.frontend:frontend-lend-terminal remote (lambda (given-up)
+                                                                      (setf inside (lending-lent local))
+                                                                      (if (car given-up) :given-up :done))
                                                              :words "gpg asks here"))
       (is equal '("gpg asks here") inside "given back before the program ran")
+      ;; given up where the client runs, the editor is told; and so when the client goes meanwhile
+      (flet ((lent (act)
+               (tuatara.frontend:frontend-lend-terminal
+                remote (lambda (given-up)
+                         (false (car given-up))
+                         (funcall act)
+                         (tuatara.runtime:wait-until (lambda () (car given-up)) 10)))))
+        (true (lent (lambda () (setf (car (lending-given-up local)) t))))
+        (setf (lending-given-up local) (list nil))
+        (true (lent (lambda () (tuatara.frontend::end-connection remote nil)))))
       (tuatara.frontend:frontend-stop remote)
       (client-done runner))))
 
@@ -1291,6 +1332,130 @@ after, as it does by itself."
                (is string= "secret" (file-text secret))))
         (setf tuatara-user:*auto-save* was)))))
 
+(defun ended-while-a-write-waits (seconds end)
+  "Have a test daemon make a directory while a look for links to evidence goes on
+for SECONDS (NIL: without end), a file changed in it, and call END with its name,
+the daemon, its thread, the client's fake screen and the thread running the
+client once that is waited for. Four values: how many seconds END took, what it
+returned, what became of the write (:MADE, or why it was given up), and the text
+of the file's auto-saved copy, or NIL."
+  (with-test-directory (dir)
+    (let* ((root (namestring dir)) (file (namestring (put-file (merge-pathnames "kept.txt" dir) "kept")))
+           (made (concatenate 'string root "made")) (go-on (sb-thread:make-semaphore)) (held nil)
+           (outcome nil) (took nil) (value nil) (copy nil) (was tuatara-user:*auto-save*))
+      (ensure-directories-exist (concatenate 'string root "cases/a/"))
+      (setf tuatara-user:*auto-save* t)
+      (sb-int:encapsulate 'tuatara.defaults::look-for-new-links 'held
+                          (lambda (function &rest arguments)
+                            (when held (sb-thread:wait-on-semaphore go-on :timeout seconds))
+                            (apply function arguments)))
+      (unwind-protect
+           (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+             (wait-for-evidence-links)
+             (with-test-daemon (name thread daemon)
+               (multiple-value-bind (local runner) (attach-test-client name :directory dir :files (list file))
+                 (true (shows local "kept"))
+                 (type-keys local "i y")
+                 (true (shows local "ykept"))
+                 (type-keys local "ESC")
+                 (setf held t copy (tuatara.defaults::auto-save-path file))
+                 (ensure-directories-exist (concatenate 'string root "cases/b/"))
+                 (tuatara.command:defer-action
+                  (lambda ()
+                    (setf outcome (handler-case (progn (tuatara.io:make-directory made) :made)
+                                    (tuatara.command:quit (condition)
+                                      (or (tuatara.command::quit-words condition) :quit))
+                                    (error (condition) (princ-to-string condition)))))
+                  :without-screen t)
+                 (true (shows local "Looking for links"))
+                 (let ((start (get-internal-real-time)))
+                   (setf value (funcall end name daemon thread local runner)
+                         took (tuatara.runtime:seconds-since start)))
+                 (setf held nil)
+                 (sb-thread:signal-semaphore go-on 1000)))
+             (false (probe-file (concatenate 'string made "/")))
+             (values took value outcome (and (probe-file copy) (file-text copy))))
+        (setf tuatara-user:*auto-save* was)
+        (sb-int:unencapsulate 'tuatara.defaults::look-for-new-links 'held)
+        (sb-thread:signal-semaphore go-on 1000)
+        (when copy (ignore-errors (delete-file copy)))))))
+
+(define-modal-test (daemon told-to-end-while-a-write-waits)
+  ;; SIGTERM, or tuatara --stop, while a write waits for a look that takes 20 s or never ends: the write is given
+  ;; up, saying so, the changes are copied and the daemon ends as when nothing waits
+  (dolist (seconds '(20 nil))
+    (dolist (end (list (lambda (name daemon thread local runner)
+                         (declare (ignore name local runner))
+                         (daemon-terminated daemon thread))
+                       (lambda (name daemon thread local runner)
+                         (declare (ignore daemon local runner))
+                         (multiple-value-bind (stopper stopping) (attach-test-client name :stop t)
+                           (declare (ignore stopper))
+                           (and (eql 0 (first (client-ends stopping)))
+                                (not (eq :late (sb-thread:join-thread thread :timeout 30 :default :late))))))))
+      (multiple-value-bind (took ended outcome copied) (ended-while-a-write-waits seconds end)
+        (true ended)
+        (true (< took 10) "~,1f s" took)
+        (true (and (stringp outcome) (search "asked to end" outcome)) "~s" outcome)
+        (is equal "ykept" copied)))))
+
+(define-modal-test (daemon only-window-closed)
+  ;; the window of the only client closed: the client ends and the daemon goes on, its buffers there
+  (with-test-directory (dir)
+    (let ((file (namestring (put-file (merge-pathnames "kept.txt" dir) "kept"))))
+      (with-test-daemon (name)
+        (multiple-value-bind (local runner) (attach-test-client name :directory dir :files (list file))
+          (true (shows local "kept"))
+          (type-at local (tuatara.frontend:make-event :close))
+          (is eql 0 (let ((ended (client-ends runner))) (and (listp ended) (first ended)))))
+        (true (shows (attach-test-client name :directory dir :files (list file)) "kept"))))))
+
+(define-modal-test (daemon exit-typed-while-a-write-waits)
+  ;; C-x C-c typed, or the window closed, while a write waits for a look that never ends: the write is given up
+  ;; and what was asked is done
+  (dolist (ask (list (lambda (local) (type-keys local "C-x C-c"))
+                     (lambda (local) (type-at local (tuatara.frontend:make-event :close)))))
+    (multiple-value-bind (took ended outcome)
+        (ended-while-a-write-waits nil (lambda (name daemon thread local runner)
+                                         (declare (ignore name daemon thread))
+                                         (funcall ask local)
+                                         (client-ends runner)))
+      (is eql 0 (and (listp ended) (first ended)))
+      (true (< took 10) "~,1f s" took)
+      (true (and (stringp outcome) (search "asked to end" outcome)) "~s" outcome))))
+
+(define-test (daemon told-to-end-with-its-editor-stuck)
+  ;; SIGTERM while the editor's thread waits where nothing is heard: the text typed is in its auto-saved copy, the log
+  ;; says so, and the process ends all the same, in the time it is given
+  (with-test-directory (dir)
+    (let ((stuck (sb-thread:make-semaphore)) (ended (sb-thread:make-semaphore))
+          (file (namestring (put-file (merge-pathnames "stuck.txt" dir) "text"))) (was tuatara-user:*auto-save*)
+          (given-unheard tuatara.defaults::*unheard-seconds*) (given-leaving tuatara.defaults::*leaving-seconds*)
+          (given-end tuatara.defaults::*end-stuck-editor*))
+      (unwind-protect
+           (with-test-daemon (name thread daemon)
+             (setf tuatara.defaults::*unheard-seconds* 1/5
+                   tuatara.defaults::*leaving-seconds* 3
+                   tuatara.defaults::*end-stuck-editor* (lambda () (sb-thread:signal-semaphore ended))
+                   tuatara-user:*auto-save* t)
+             (with-visited (b file)
+               (tuatara.buffer:buffer-insert b 0 "typed ")
+               (tuatara.command:defer-action (lambda () (sb-thread:wait-on-semaphore stuck :timeout 30))
+                                             :without-screen t)
+               (sleep 1/5)
+               (tuatara.defaults::ask-editor-to-end (tuatara.defaults::daemon-end daemon))
+               (true (sb-thread:wait-on-semaphore ended :timeout 20) "ended by force")
+               (is equal "typed text" (auto-saved-text b))
+               (true (search "could not be heard: 1 buffer with changes auto-saved"
+                             (first (tuatara.defaults::editor-end-words (tuatara.defaults::daemon-end daemon)))))
+               (tuatara.buffer:buffer-mark-saved b)
+               (delete-copy-of file))
+             (sb-thread:signal-semaphore stuck))
+        (setf tuatara.defaults::*unheard-seconds* given-unheard
+              tuatara.defaults::*leaving-seconds* given-leaving
+              tuatara.defaults::*end-stuck-editor* given-end
+              tuatara-user:*auto-save* was)))))
+
 (define-test (daemon stopping-wakes-its-loop)
   ;; a daemon stopped by work taken in on a wake, as SIGTERM's is, is woken to end at once, never left
   ;; waiting for an event that may not come
@@ -1316,7 +1481,7 @@ return WORDS."
     (unwind-protect
          (progn
            (sleep 0.3)
-           (let ((words (tuatara.defaults::stuck-daemon-words thread)))
+           (let ((words (tuatara.defaults::stuck-editor-words thread)))
              (true (search "HOLD-WITH-WORDS" words) "the call")
              (true (search "held" words) "the thread's name")
              (false (search "Kākāpō" words) "nothing it was given")))
@@ -1329,11 +1494,11 @@ the work of its stopping when not NIL, while the process is not really ended:
 returns true when it would have been. The function is left out again after."
   (let ((ended (sb-thread:make-semaphore))
         (given-seconds tuatara.defaults::*leaving-seconds*)
-        (given-end tuatara.defaults::*end-stuck-daemon*))
+        (given-end tuatara.defaults::*end-stuck-editor*))
     (unwind-protect
          (with-test-daemon (name thread)
            (setf tuatara.defaults::*leaving-seconds* seconds
-                 tuatara.defaults::*end-stuck-daemon* (lambda () (sb-thread:signal-semaphore ended)))
+                 tuatara.defaults::*end-stuck-editor* (lambda () (sb-thread:signal-semaphore ended)))
            (when exit-function (push exit-function tuatara.command:*exit-functions*))
            ;; the editor, stopped, may end before the call that held it is told it is done
            (handler-case (in-daemon (lambda () (tuatara.defaults::stop-daemon (daemon-editor) :here nil)))
@@ -1344,7 +1509,7 @@ returns true when it would have been. The function is left out again after."
                         do (sleep 1/20))
              (sb-thread:join-thread thread :timeout 30 :default nil)))
       (setf tuatara.defaults::*leaving-seconds* given-seconds
-            tuatara.defaults::*end-stuck-daemon* given-end
+            tuatara.defaults::*end-stuck-editor* given-end
             tuatara.command:*exit-functions* (remove exit-function tuatara.command:*exit-functions*)))))
 
 (define-test (daemon stopping-cannot-stay)
@@ -1457,7 +1622,10 @@ returns true when it would have been. The function is left out again after."
   (let ((was (sb-ext:bytes-consed-between-gcs)))
     (unwind-protect
          (progn
-           (tuatara.program::fit-heap (list "--client" "--gui"))
+           ;; the arguments are looked for as files where the program was started: a directory of the test's own
+           (with-test-directory (dir)
+             (uiop:with-current-directory (dir)
+               (tuatara.program::fit-heap (list "--client" "--gui"))))
            (is = tuatara.defaults::*client-nursery-octets* (sb-ext:bytes-consed-between-gcs))
            (true (<= (sb-ext:bytes-consed-between-gcs) (* 64 1024 1024))))
       (setf (sb-ext:bytes-consed-between-gcs) was))))
@@ -1663,6 +1831,39 @@ returns true when it would have been. The function is left out again after."
                    (client-ends runner)))))
         (setf tuatara.defaults::*keep-session* was)
         (ignore-errors (delete-file (daemon-session-path name)))))))
+
+(define-test (daemon terminated-while-a-terminal-is-lent)
+  ;; SIGTERM while a client's terminal is lent to a program and the editor waits: that is given up at once, and the
+  ;; daemon ends
+  (sb-int:encapsulate 'tuatara.defaults::checked-terminal 'any (lambda (function device &rest more)
+                                                                 (declare (ignore function more))
+                                                                 device))
+  (unwind-protect
+       (with-test-daemon (name thread daemon)
+         (multiple-value-bind (local runner) (attach-test-client name :terminal "/dev/pts/99")
+           (declare (ignore local))
+           (let* ((lent nil) (given-up nil)
+                  (remote (wait-until
+                           (lambda ()
+                             (find-if (lambda (frontend) (typep frontend 'tuatara.frontend:remote-frontend))
+                                      (mapcar #'tuatara.command:frame-frontend
+                                              (tuatara.command:editor-frames (daemon-editor)))))
+                           10))
+                  (waiting (sb-thread:make-thread
+                            (lambda ()
+                              (in-daemon
+                               (lambda ()
+                                 (tuatara.frontend:frontend-lend-terminal
+                                  remote (lambda (cell)
+                                           (setf lent t
+                                                 given-up (wait-until (lambda () (car cell)) 20))))))))))
+             (is string= "/dev/pts/99" (tuatara.frontend:frontend-terminal-device remote))
+             (true (wait-until (lambda () lent) 10))
+             (true (daemon-terminated daemon thread))
+             (true given-up)
+             (sb-thread:join-thread waiting :default nil :timeout 10)
+             (client-ends runner))))
+    (sb-int:unencapsulate 'tuatara.defaults::checked-terminal 'any)))
 
 (define-test (daemon terminated-auto-saves-before-waiting)
   ;; SIGTERM while a save runs: the other changes are auto-saved before the daemon waits for the save, so
@@ -2264,3 +2465,28 @@ alpha.txt and gamma.txt, so that both have alpha.txt and show it."
       (let ((words (get-output-stream-string said)))
         (true (search "loading" words))
         (true (search "did not say it was ready" words))))))
+
+(define-test (daemon init-file-trouble-said-to-each-client)
+  ;; what went wrong with the init file as the daemon started is said to each client that comes, reason first, and
+  ;; the buffer telling of it is shown to the first
+  (with-test-daemon (daemon-name)
+    (let ((outcome tuatara.defaults::*init-file-outcome*) (stop tuatara.defaults::*init-file-stop*))
+      (unwind-protect
+           (progn
+             (in-daemon (lambda ()
+                          (setf tuatara.defaults::*init-file-outcome* '(:unread . "Permission denied")
+                                tuatara.defaults::*init-file-stop* '(1 . "Permission denied")
+                                tuatara.defaults::*init-file-report* (list "Kea report")
+                                tuatara.defaults::*init-file-report-due* t)))
+             (dotimes (i 2)
+               (multiple-value-bind (local runner) (attach-test-client daemon-name)
+                 (true (shows local "Init file not read (C-h e): Permission denied"))
+                 (if (zerop i)
+                     (true (shows local "Kea report"))
+                     (false (tuatara.frontend.fake:fake-frame-showing local "Kea report")))
+                 (type-keys local "C-x C-c")
+                 (client-ends runner))))
+        (setf tuatara.defaults::*init-file-outcome* outcome
+              tuatara.defaults::*init-file-stop* stop
+              tuatara.defaults::*init-file-report* '()
+              tuatara.defaults::*init-file-report-due* nil)))))

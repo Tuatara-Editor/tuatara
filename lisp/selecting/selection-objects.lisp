@@ -464,21 +464,22 @@ closes alike, each level one more of it on either side."
 
 (defun select-pair-around (inner)
   "Select within the pair of delimiters around point (INNER) or with it."
-  (let* ((b (current-buffer))
-         (state (and (selection-extending-p) (tuatara.buffer:buffer-local b 'select-pair-state)))
-         (anchor (if state (first state) (point)))
-         (spec (if state (rest state) (read-pair-delimiter)))
-         (level (+ (if state (fourth spec) 0) (max 1 (object-count)))))
-    (destructuring-bind (open close on-opener &rest ignore) spec
-      (declare (ignore ignore))
-      (let* ((span (pair-around-level b anchor open close on-opener level))
-             (start (if inner (tuatara.buffer:buffer-forward-char b (car span)) (car span)))
-             (end (if inner (tuatara.buffer:buffer-forward-char b (cdr span) -1) (cdr span))))
-        (when (>= start end)
-          (refuse "Empty selection between ~a and ~a" open close))
-        (select-bounds b start end)
-        (setf (tuatara.buffer:buffer-local b 'select-pair-state) (list anchor open close on-opener level))
-        (message (if inner "Selected content for '~a'" "Selected the pair '~a' and what it holds") open)))))
+  (let ((b (current-buffer)))
+    (with-last-run (kept b (editor-this-command *editor*))
+      (let* ((state (and (selection-extending-p) kept))
+             (anchor (if state (first state) (point)))
+             (spec (if state (rest state) (read-pair-delimiter)))
+             (level (+ (if state (fourth spec) 0) (max 1 (object-count)))))
+        (destructuring-bind (open close on-opener &rest ignore) spec
+          (declare (ignore ignore))
+          (let* ((span (pair-around-level b anchor open close on-opener level))
+                 (start (if inner (tuatara.buffer:buffer-forward-char b (car span)) (car span)))
+                 (end (if inner (tuatara.buffer:buffer-forward-char b (cdr span) -1) (cdr span))))
+            (when (>= start end)
+              (refuse "Empty selection between ~a and ~a" open close))
+            (select-bounds b start end)
+            (message (if inner "Selected content for '~a'" "Selected the pair '~a' and what it holds") open)
+            (list anchor open close on-opener level)))))))
 
 (define-command select-inside-pair ()
   "Select what is inside a pair of delimiters, the delimiters left out: the

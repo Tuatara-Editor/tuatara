@@ -14,19 +14,24 @@
 
 (in-package #:tuatara.text)
 
-(define-record (swap (:constructor make-swap (before after forward backward)) (:copier nil))
+(define-record (swap (:constructor make-swap (before after forward backward &optional shape)) (:copier nil))
   "A change of a whole text too large to describe edit by edit: the rope BEFORE
 and the rope AFTER, with FORWARD mapping a byte position and a bias from the
 one to the other and BACKWARD mapping back. A replacement across a file of many
-gigabytes arrives this way."
+gigabytes arrives this way. SHAPE, when the places changed are known, as those
+of a splice are, says where they stand."
   (before nil :type rope :read-only t :documentation "The rope a SWAP replaced.")
   (after nil :type rope :read-only t :documentation "The rope a SWAP put in its place.")
   (forward nil :type function :read-only t
            :documentation "SWAP's map of (POSITION BIAS) from the rope before to the rope after.")
   (backward nil :type function :read-only t
-            :documentation "SWAP's map of (POSITION BIAS) from the rope after to the rope before."))
+            :documentation "SWAP's map of (POSITION BIAS) from the rope after to the rope before.")
+  (shape nil :type (or null fixvec) :read-only t
+         :documentation "The EDIT-SHAPE of the places SWAP changed, or NIL when they are not known."))
 
-(setf (documentation 'make-swap 'function) "Return a swap from rope BEFORE to rope AFTER with the two position maps.")
+(setf (documentation 'make-swap 'function)
+      "Return a swap from rope BEFORE to rope AFTER with the two position maps, and SHAPE, the EDIT-SHAPE of the
+places it changes, when they are known.")
 
 (deftype edit-shape ()
   "Where the edits of a batch begin and end and how far each moves what follows,
@@ -372,6 +377,28 @@ holds no rope."
   "True when nothing has replaced VERSION yet."
   (null (link-next (version-link version))))
 
+(defun taken-back-batch (source applied positions deleted rope)
+  "The batch that took back SOURCE, a batch kept as applied (BATCH-APPLIED), and
+so made ROPE: APPLIED are the edits that did it, whole characters each
+\(BATCH-UNDO-EDITS), POSITIONS and DELETED what APPLY-EDITS gave for them. Its
+own edits are SOURCE's the other way round, no wider, so that a position
+beside them stays where it is. Complexity: O(edits + octets taken away)."
+  (declare (type simple-vector applied))
+  (let* ((n (batch-edit-count source))
+         (own (make-array n)) (starts (make-array n :element-type 'fixnum))
+         ;; the edit of APPLIED that holds edit K, and where what it took away begins in DELETED
+         (j 0) (at 0))
+    (declare (type fixnum j at))
+    (dotimes (k n)
+      (let ((start (+ (batch-edit-start source k) (batch-growth-before source k))))
+        (loop while (> start (edit-end (svref applied j)))
+              do (incf at (edit-delete-length (svref applied j)))
+                 (incf j))
+        (setf (aref starts k) (+ at (- start (edit-start (svref applied j))))
+              (svref own k) (multiple-value-call #'make-edit start (+ start (batch-edit-insert-length source k))
+                              (batch-edit-deleted source k)))))
+    (columns-batch own deleted :applied applied :applied-positions positions :deleted-starts starts :rope rope)))
+
 (defun edits-batch (rope edits &optional how source)
   "Apply EDITS (a sequence of EDIT, sorted and non-overlapping) to ROPE, which is
 left unchanged: the new rope, the batch that made it, as an undo step takes
@@ -389,15 +416,18 @@ Complexity: that of APPLY-EDITS plus O(edits)."
         (apply-edits rope edits :deleted (not known))
       (let ((widened (and (not (eq applied edits)) applied)))
         (values new
-                (if (eq how :made-again)
-                    ;; what they take away is SOURCE's, or as cut out again when it was kept as applied
-                    (finished-batch (batch-shape source) (batch-inserts source) (batch-insert-ends source)
-                                    (if (and known (not widened)) (batch-deleted source) deleted)
-                                    widened applied-positions (and widened deleted-starts) new)
-                    (columns-batch edits deleted
-                                   :taken-back (and known source) :carried (and (eq how :carried) source)
-                                   :applied widened :applied-positions applied-positions
-                                   :deleted-starts deleted-starts :rope new))
+                (cond
+                  ((eq how :made-again)
+                   ;; what they take away is SOURCE's, or as cut out again when it was kept as applied
+                   (finished-batch (batch-shape source) (batch-inserts source) (batch-insert-ends source)
+                                   (if (and known (not widened)) (batch-deleted source) deleted)
+                                   widened applied-positions (and widened deleted-starts) new))
+                  ((and (eq how :taken-back) (batch-applied source))
+                   (taken-back-batch source applied applied-positions deleted new))
+                  (t (columns-batch edits deleted
+                                    :taken-back (and known source) :carried (and (eq how :carried) source)
+                                    :applied widened :applied-positions applied-positions
+                                    :deleted-starts deleted-starts :rope new)))
                 positions)))))
 
 (defun text-before-batch (text batch &optional before)
@@ -479,11 +509,12 @@ ends. Complexity: O(log joins)."
         (aref joins (if (eq bias :before) (* 2 k) (1+ (* 2 k))))
         position)))
 
-(defun swap-batch (before after forward backward)
+(defun swap-batch (before after forward backward &optional shape)
   "The batch of a swap of the whole text BEFORE for AFTER, FORWARD mapping a
 byte position and a bias from the one to the other and BACKWARD back, as an
-undo step takes it back."
-  (%make-swap-batch (make-swap before after forward backward)))
+undo step takes it back. SHAPE is the EDIT-SHAPE of the places it changes,
+when they are known."
+  (%make-swap-batch (make-swap before after forward backward shape)))
 
 (defun advance-version (version rope batch what)
   "The version after VERSION, which must be current, holding ROPE, made by
@@ -514,6 +545,60 @@ the new version, linked after VERSION, and its batch, whose SWAP maps
 positions with FORWARD and back with BACKWARD (functions of a byte position and
 a bias). Complexity: O(1)."
   (advance-version version rope (swap-batch (version-rope version) rope forward backward) "a swap"))
+
+(define-record (anchor (:constructor %make-anchor (link cached bias)) (:copier nil))
+  "A byte position that follows the text through edits. CACHED is the position
+in the version of LINK; ANCHOR-POSITION maps it forward on demand and caches
+the result. BIAS is :BEFORE (stays before text inserted at it) or :AFTER
+\(moves after it)."
+  (link nil :type link :documentation "The link of the version ANCHOR's cached position is valid in.")
+  (cached 0 :type fixnum :documentation "ANCHOR's position in the version of ANCHOR-LINK,
+possibly stale; use ANCHOR-POSITION.")
+  (bias :before :type (member :before :after) :documentation "ANCHOR's bias, :BEFORE or :AFTER."))
+
+(defvar *anchors-noted* :none
+  "While changes are made that may be taken back whole
+\(CALL-WITH-ANCHORS-NOTED), a list of (ANCHOR LINK . POSITION), an entry for
+each time an anchor was resolved or moved, saying where it stood before, the
+latest first; :NONE else.")
+
+(defun call-with-anchors-noted (function)
+  "Call FUNCTION, of no arguments, noting where each anchor stands before it is
+resolved or moved meanwhile, for REJOIN-VERSION, which sees the notes made since
+the latest such call began; as it ends they are added to those of the call
+around it. Returns what FUNCTION does."
+  (let ((own '()))
+    (unwind-protect (let ((*anchors-noted* '()))
+                      (unwind-protect (funcall function)
+                        (setf own *anchors-noted*)))
+      (when (listp *anchors-noted*)
+        (setf *anchors-noted* (nconc own *anchors-noted*))))))
+
+(declaim (inline note-anchor))
+(defun note-anchor (anchor)
+  "Note where ANCHOR stands before it changes, when that is asked for
+\(CALL-WITH-ANCHORS-NOTED)."
+  (when (listp *anchors-noted*)
+    (push (list* anchor (anchor-link anchor) (anchor-cached anchor)) *anchors-noted*)))
+
+(defun rejoin-version (version later)
+  "Have positions kept in VERSION pass at once to LATER, a version after it
+holding the same text and made by VERSION-ADOPT, as they are, and not through
+the changes made between and taken back, which moved them out of what went and
+came back. An anchor resolved or moved in a version between is put back too,
+when that was noted (CALL-WITH-ANCHORS-NOTED); one made there stays where the
+changes since take it. Complexity: O(versions between + anchors noted)."
+  (let ((between (make-hash-table :test 'eq)))
+    (loop for link = (link-next (version-link version)) then (link-next link)
+          until (eq link (version-link later))
+          do (setf (gethash link between) t))
+    (setf (link-next (version-link version)) (version-link later))
+    (when (listp *anchors-noted*)
+      ;; the first note of each is where it stood; an anchor of another text is in no version between
+      (loop for (anchor link . position) in (reverse *anchors-noted*)
+            when (and (gethash (anchor-link anchor) between) (not (gethash link between)))
+              do (setf (anchor-link anchor) link
+                       (anchor-cached anchor) position)))))
 
 (defun version-adopt (version rope)
   "Make ROPE, the same octets as VERSION's text with more known of them (their
@@ -547,6 +632,14 @@ O(log edits)."
               (+ start before
                  (if (eq bias :after) (+ (- (aref shape (+ i 2)) before) (- end start)) 0)))))))
 
+(declaim (inline position-through))
+(defun position-through (position map joins bias)
+  "Byte POSITION moved with BIAS through one change: MAP its EDIT-SHAPE, or a
+function of a position and a bias; JOINS the characters it made by joining
+octets (EDITS-JOINS), or NIL."
+  (let ((moved (if (functionp map) (funcall map position bias) (shape-position position map bias))))
+    (if joins (joined-position moved joins bias) moved)))
+
 (defun map-position (position batch bias)
   "Map byte POSITION in the text before BATCH to the text after it. BIAS is
 :BEFORE or :AFTER: a position at an insertion point, or inside deleted text,
@@ -554,11 +647,7 @@ lands before or after the inserted text respectively, and one that would land
 inside a character the edits made by joining octets, before or after it
 \(JOINED-POSITION). Complexity: O(log edits)."
   (declare (type fixnum position))
-  (let ((swap (batch-swap batch))
-        (joins (batch-joins batch)))
-    (cond (swap (funcall (swap-forward swap) position bias))
-          (joins (joined-position (shape-position position (batch-shape batch) bias) joins bias))
-          (t (shape-position position (batch-shape batch) bias)))))
+  (position-through position (batch-link-map batch) (batch-joins batch) bias))
 
 (defun map-forward (position from to bias)
   "Map byte POSITION in version FROM to version TO, which must be FROM or one of
@@ -571,13 +660,59 @@ their links. Complexity: O(versions between × log edits)."
           do (let ((next (link-next link)))
                (unless next
                  (error "A version is not a successor of the one a position was given in."))
-               (let ((map (link-map next))
-                     (joins (link-joins next)))
-                 (setf position (if (functionp map) (funcall map position bias) (shape-position position map bias)))
-                 (when joins
-                   (setf position (joined-position position joins bias)))
-                 (setf link next))))
+               (setf position (position-through position (link-map next) (link-joins next) bias)
+                     link next)))
     position))
+
+;;; A splice, and the places a change is at
+
+(defun inverse-shape (shape)
+  "The EDIT-SHAPE of the edits that take those of SHAPE back, in the text SHAPE's
+edits made. Complexity: O(edits)."
+  (declare (type fixvec shape))
+  (let ((out (make-array (length shape) :element-type 'fixnum)))
+    (loop for i of-type fixnum from 0 below (length shape) by 3
+          do (setf (aref out i) (+ (aref shape i) (if (zerop i) 0 (aref shape (1- i))))
+                   (aref out (+ i 1)) (+ (aref shape (+ i 1)) (aref shape (+ i 2)))
+                   (aref out (+ i 2)) (- (aref shape (+ i 2)))))
+    out))
+
+(defun splice-batch (before after spans inserted)
+  "The batch of a splice, which made the rope AFTER of BEFORE by taking away
+SPANS, a vector of (START . END) in order and apart, and putting INSERTED
+octets in place of the first, as an undo step takes it back: a swap of the
+whole text, both texts kept and nothing copied, that moves positions either
+way as the same change made by edits does (MAP-POSITION). Complexity:
+O(spans × log n)."
+  (let ((shape (make-array (* 3 (length spans)) :element-type 'fixnum)) (growth inserted))
+    (loop for (start . end) across spans
+          for i from 0 by 3
+          do (setf growth (- growth (- end start))
+                   (aref shape i) start (aref shape (+ i 1)) end (aref shape (+ i 2)) growth))
+    (flet ((through (shape joins)
+             (lambda (position bias) (position-through position shape joins bias))))
+      (let ((back (inverse-shape shape)))
+        (swap-batch before after (through shape (edits-joins after shape)) (through back (edits-joins before back))
+                    shape)))))
+
+(defun batch-taken-back (batch before)
+  "The batch that takes BATCH, a change of the whole text (its SWAP), back from
+the rope BEFORE, the text it made. O(1), and O(edits) for a splice."
+  (let* ((swap (batch-swap batch)) (shape (swap-shape swap)))
+    (swap-batch before (swap-before swap) (swap-backward swap) (swap-forward swap) (and shape (inverse-shape shape)))))
+
+(defun batch-first-place (batch)
+  "Where the first change BATCH made begins in the text after it; NIL for a
+change of the whole text whose places are not known. O(1)."
+  (let ((shape (if (batch-swap batch) (swap-shape (batch-swap batch)) (batch-shape batch))))
+    (and shape (plusp (length shape)) (aref shape 0))))
+
+(defun batch-last-place (batch)
+  "Where the last change BATCH made ends in the text after it; NIL for a change
+of the whole text whose places are not known. Complexity: O(log edits)."
+  (let* ((swap (batch-swap batch)) (shape (and swap (swap-shape swap))) (count (batch-edit-count batch)))
+    (cond (shape (map-position (aref shape (- (length shape) 2)) batch :after))
+          ((plusp count) (batch-edit-position batch (1- count))))))
 
 ;;; What changed between two versions
 
@@ -590,7 +725,7 @@ Complexity: O(edits + stretches)."
   (declare (type fixvec shape))
   (let* ((n (floor (length shape) 3))
          (k 0) (out '()) (spare '())
-         ;; between stretches, the text before BATCH less the first version's; after it less before
+         ;; between stretches, the text before SHAPE less the first version's; after it less before
          (shift 0) (delta 0))
     (declare (type fixnum n k shift delta))
     (loop
@@ -963,16 +1098,6 @@ its start, and the offset there; NIL when the edits since cannot be carried."
 
 ;;; Anchors
 
-(define-record (anchor (:constructor %make-anchor (link cached bias)) (:copier nil))
-  "A byte position that follows the text through edits. CACHED is the position
-in the version of LINK; ANCHOR-POSITION maps it forward on demand and caches
-the result. BIAS is :BEFORE (stays before text inserted at it) or :AFTER
-\(moves after it)."
-  (link nil :type link :documentation "The link of the version ANCHOR's cached position is valid in.")
-  (cached 0 :type fixnum :documentation "ANCHOR's position in the version of ANCHOR-LINK,
-possibly stale; use ANCHOR-POSITION.")
-  (bias :before :type (member :before :after) :documentation "ANCHOR's bias, :BEFORE or :AFTER."))
-
 (defun check-anchor-position (version position)
   "Signal an error unless byte POSITION is within VERSION's text."
   (declare (type fixnum position))
@@ -992,6 +1117,7 @@ it was last resolved in and caching the result. VERSION must be that version or
 a successor of it."
   (let ((link (version-link version)))
     (unless (eq (anchor-link anchor) link)
+      (note-anchor anchor)
       (setf (anchor-cached anchor)
             (map-forward (anchor-cached anchor) (anchor-link anchor) link (anchor-bias anchor))
             (anchor-link anchor) link)))
@@ -1001,6 +1127,7 @@ a successor of it."
   "Set ANCHOR to byte POSITION of VERSION."
   (declare (type fixnum position))
   (check-anchor-position version position)
+  (note-anchor anchor)
   (setf (anchor-cached anchor) position
         (anchor-link anchor) (version-link version))
   anchor)

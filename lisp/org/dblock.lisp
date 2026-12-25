@@ -105,22 +105,92 @@ passed over. NIL for what cannot be read."
 
 ;;; Finding and updating blocks
 
-(defun dblock-of-node (node text)
-  "The dynamic block NODE, a node of TEXT's parse, as DBLOCK-BLOCKS gives each."
-  (let* ((begin (or (org-node-post-affiliated node) (org-node-begin node)))
-         (content (min (length text) (1+ (string-line-end text begin)))))
-    (list begin content (or (org-node-contents-end node) content)
-          (org-property node :block-name) (or (org-property node :arguments) ""))))
+(defparameter *dblock-line-scanner*
+  (cl-ppcre:create-scanner
+   "(?im)^(?:[ \\t]*#\\+(?:BEGIN:[ \\t]*(\\S+)(?:[ \\t]+(.*))?|END:?[ \\t]*)$|(\\*+[ \\t]))")
+  "The first or the last line of a dynamic block, the first's name and arguments
+groups, or a headline's stars, a third group.")
+
+(defparameter *dblock-made-scanner* (cl-ppcre:create-scanner "[ \\t]+:made[ \\t]+\"(\\d{1,12})-([0-9a-f]{12})\"")
+  "What a #+BEGIN: line says of the text its writer made (DBLOCK-MADE-LINE): its
+length in characters and the start of its digest.")
+
+(defun dblock-made-line (line made)
+  "LINE, the #+BEGIN: line of a dynamic block, saying after its parameters how long
+MADE, the text just made for it, is, and its digest, when that holds a heading:
+the block's end is found by them when it is made again (DBLOCK-MADE-END). For any
+other text LINE says nothing of the kind. Complexity: O(length of MADE)."
+  (let* ((line (cl-ppcre:regex-replace-all *dblock-made-scanner* line ""))
+         (end (or (position-if-not (lambda (c) (find c '(#\Space #\Tab #\Return #\Newline))) line :from-end t) -1)))
+    (if (cl-ppcre:scan "(?m)^\\*+[ \\t]" made)
+        (format nil "~a :made \"~d-~a\"~a" (subseq line 0 (1+ end)) (length made) (subseq (text-digest-name made) 0 12)
+                (subseq line (1+ end)))
+        line)))
+
+(defun dblock-made-end (text begin content)
+  "Where the #+END: line begins of the dynamic block of TEXT whose #+BEGIN: line
+begins at BEGIN and whose text begins at CONTENT, when that line says how long the
+text is (DBLOCK-MADE-LINE) and it is still as it was made; else NIL."
+  (multiple-value-bind (start e starts ends) (cl-ppcre:scan *dblock-made-scanner* text :start begin :end content)
+    (declare (ignore e))
+    (let ((end (and start (+ content (parse-integer text :start (aref starts 0) :end (aref ends 0))))))
+      (and end
+           (<= end (length text))
+           (char= #\Newline (char text (1- end)))
+           (cl-ppcre:scan "(?i)\\A[ \\t]*#\\+END:?[ \\t]*$" text :start end :end (string-line-end text end))
+           (string= (subseq text (aref starts 1) (aref ends 1))
+                    (subseq (text-digest-name (subseq text content end)) 0 12))
+           end))))
 
 (defun dblock-blocks (tree text)
-  "The dynamic blocks of TREE, the parse of TEXT, in order: each (BEGIN-LINE
+  "The dynamic blocks of TEXT, whose parse is TREE, in order: each (BEGIN-LINE
 CONTENT-START CONTENT-END NAME PARAMS), characters of TEXT, CONTENT-START the
-start of the line after #+BEGIN:, CONTENT-END the start of the #+END: line."
-  (let ((found '()))
-    (org-walk-tree tree (lambda (node)
-                          (when (eq (org-node-type node) 'dynamic-block)
-                            (push (dblock-of-node node text) found))))
-    (nreverse found)))
+start of the line after #+BEGIN:, CONTENT-END the start of its own #+END: line,
+that of a block inside it passed over; a block inside another is part of that one.
+Lines in code and examples are none (ORG-AS-WRITTEN-P). A block ends before the
+next headline or never, but for one whose text was made with headings in it and is
+as it was made (DBLOCK-MADE-END). Those to be left alone are the second value: the
+ones never ended, each so with the headline's place, or the end of TEXT, as
+CONTENT-END, and the ones made with headings and changed since, unless their text was
+deleted."
+  (let ((found '()) (open '()) (unended '())
+        ;; past the last block made with headings
+        (past 0))
+    (flet ((give-up (at)
+             (loop for (begin content name params) in (shiftf open '())
+                   do (push (list begin content at name params) unended))))
+      (cl-ppcre:do-scans (s e starts ends *dblock-line-scanner* text)
+        (flet ((group (i)
+                 (if (aref starts i) (string-trim *org-blanks* (subseq text (aref starts i) (aref ends i))) "")))
+          (cond ((< s past))
+                ((aref starts 2) (give-up s))
+                ((org-as-written-p tree (position #\# text :start s)))
+                ((aref starts 0)
+                 (let* ((content (min (length text) (1+ e))) (end (dblock-made-end text s content))
+                        (params (cl-ppcre:regex-replace-all *dblock-made-scanner* (group 1) "")))
+                   (cond (end (give-up content)
+                              (push (list s content end (group 0) params) found)
+                              (setf past (string-line-end text end)))
+                         (t (push (list s content (group 0) params) open)))))
+                (open
+                 (destructuring-bind (begin content name params) (pop open)
+                   ;; those inside it go with it
+                   (loop while (and found (> (first (first found)) begin)) do (pop found))
+                   ;; made by a writer and not as it was made: changed by hand, headings left in it or not
+                   (if (and (cl-ppcre:scan *dblock-made-scanner* text :start begin :end content)
+                            (find-if-not #'org-space-p text :start content :end s))
+                       (push (list begin content s name params) unended)
+                       (push (list begin content s name params) found)))))))
+      (give-up (length text)))
+    (values (nreverse found) (sort unended #'< :key #'first))))
+
+(defun dblock-unended-words (block text)
+  "What is said of BLOCK, a dynamic block of TEXT never ended, or changed since it was
+made with headings in it (DBLOCK-BLOCKS)."
+  (format nil "The dynamic block ~a on line ~d ~:[has no #+END: before the next heading: not made again~;was ~
+               changed since it was made: not made again until you delete its text~]"
+          (fourth block) (user-count-number (count #\Newline text :end (first block)) :line)
+          (cl-ppcre:scan *dblock-made-scanner* text :start (first block) :end (second block))))
 
 (defvar *dblock-position* nil
   "While a dynamic block is made again, where it begins, a character of its
@@ -229,10 +299,24 @@ mapped from disk. Any other file mapped from disk is read from disk, as saved."
       (typep (buffer-major-mode buffer) 'org-mode)
       (some #'identity (multiple-value-list (name-parts (tuatara.io:native-file-name path))))))
 
+(defun dblock-left-out-p (buffer)
+  "True when a dynamic block of the current buffer leaves out what BUFFER holds:
+decrypted text, which its file would be given in clear (DECRYPTED-TEXT-KEPT-P)."
+  (and (tuatara.io:buffer-plaintext-p buffer) (not (decrypted-text-kept-p (current-buffer)))))
+
+(defun dblock-say-left-out (name)
+  "Say that the dynamic block being made leaves the file of the buffer NAME out, once
+however many blocks read it; NIL."
+  (let ((words (format nil "~a is left out: its text was decrypted, and this file is not encrypted" name)))
+    (unless (and *dblock-job* (member words (car (dblock-job-messages *dblock-job*)) :key #'cdr :test #'equal))
+      (message "~a" words)))
+  nil)
+
 (defun dblock-snapshot-sources ()
   "The text of each file open in a buffer now that a dynamic block reads as
 edited (DBLOCK-READS-EDITS-P), by its native path, for *DBLOCK-SOURCES*, as
-ORG-OPEN-TEXT gives it; one to be read from disk is left out. A large file
+ORG-OPEN-TEXT gives it; one to be read from disk is left out. A buffer whose text
+the block may not take (DBLOCK-LEFT-OUT-P) is in it as (:LEFT-OUT NAME). A large file
 mapped from disk and edited, a data file say, is not copied.
 Complexity: O(the buffers, and the text of each Org or formatted-name one
 mapped from disk and edited)."
@@ -240,7 +324,9 @@ mapped from disk and edited)."
     (dolist (buffer tuatara.buffer:*buffers* sources)
       (let* ((file (tuatara.buffer:buffer-file buffer))
              (path (and file (tuatara.io:native file)))
-             (text (and path (dblock-reads-edits-p buffer path) (org-open-text buffer))))
+             (text (cond ((null path) nil)
+                         ((dblock-left-out-p buffer) (list :left-out (tuatara.buffer:buffer-name buffer)))
+                         ((dblock-reads-edits-p buffer path) (org-open-text buffer)))))
         (when text
           (setf (gethash path sources) text))))))
 
@@ -248,11 +334,15 @@ mapped from disk and edited)."
   "Where a dynamic block reads the file at PATH, a native path, from: on the
 thread that makes it, its buffer's text as it was when the block was asked
 for, else :DISK; else a buffer showing it now or :DISK (ORG-AGENDA-FILE-SOURCE);
-NIL when it is neither open nor on disk."
-  (if *dblock-sources*
-      (multiple-value-bind (source found) (gethash path *dblock-sources*)
-        (if found source :disk))
-      (org-agenda-file-source path)))
+NIL when it is neither open nor on disk, and for one whose text was decrypted and
+may not go into the block's file, which is said (DBLOCK-LEFT-OUT-P)."
+  (let ((source (if *dblock-sources*
+                    (gethash path *dblock-sources* :disk)
+                    (org-agenda-file-source path))))
+    (cond ((and (consp source) (eq (first source) :left-out)) (dblock-say-left-out (second source)))
+          ((and (typep source 'tuatara.buffer:buffer) (dblock-left-out-p source))
+           (dblock-say-left-out (tuatara.buffer:buffer-name source)))
+          (t source))))
 
 (defun dblock-source-text (path)
   "The text of the file at PATH, a native path, for a dynamic block, from where
@@ -357,7 +447,7 @@ it is now."
   (let ((*current-buffer* buffer))
     (with-org-structure (parse buffer tree text position)
       (let ((blocks (if count
-                        (dblock-blocks tree text)
+                        (values (dblock-blocks tree text))
                         (let ((block (dblock-at tree text (org-parse-char parse offset))))
                           (and block (list block))))))
         (cond ((null blocks) (message "The dynamic block is no longer there"))
@@ -366,7 +456,7 @@ it is now."
 
 (defun dblock-piece-place (buffer piece)
   "Where the text of PIECE, a block of a job of BUFFER, stands in BUFFER now,
-as two octets, its start and end; NIL when its #+BEGIN: line, as it was, its
+as three octets, its start, its end and the start of its #+BEGIN: line; NIL when its #+BEGIN: line, as it was, its
 text, as it was, or its #+END: line is no longer there."
   (destructuring-bind (begin start end first writer params &rest more) piece
     (declare (ignore writer more))
@@ -383,7 +473,7 @@ text, as it was, or its #+END: line is no longer there."
            (cl-ppcre:scan (org-re *org-dynamic-block-end-re*)
                           (remove #\Return
                                   (tuatara.text:rope-string rope :start e :end (tuatara.text:rope-line-end rope e))))
-           (values s e)))))
+           (values s e b)))))
 
 (defmethod tuatara.runtime:job-take-in ((job dblock-job))
   "Show what the writers of JOB said, and put the texts JOB made in their
@@ -392,8 +482,9 @@ or #+END: line changed meanwhile is left as it is, and said to be; point moved
 past the changes before it. Nothing is put in once the job was stopped, or its
 buffer killed, or when it may no longer take them (RESULT-REFUSED-P)."
   (let ((buffer (dblock-job-buffer job)))
-    (dolist (said (reverse (car (dblock-job-messages job))))
-      (message "~a" said))
+    (loop for (at . said) in (reverse (car (dblock-job-messages job)))
+          do (let ((*said-at* at))
+               (message "~a" said)))
     (cond ((not (live-buffer-p buffer)) nil)
           ((member (dblock-job-status job) '(:stopped :failed))
            (message "~a" (tuatara.runtime:job-ending-words job)))
@@ -404,14 +495,25 @@ buffer killed, or when it may no longer take them (RESULT-REFUSED-P)."
              (loop for piece in (dblock-job-pieces job)
                    for new in (dblock-job-texts job)
                    when new
-                     do (multiple-value-bind (s e) (dblock-piece-place buffer piece)
+                     do (multiple-value-bind (s e b) (dblock-piece-place buffer piece)
                           (if (null s)
                               (progn (incf moved)
                                      (message "A dynamic block changed while it was made: ~
                                                \\[org-dblock-update] makes it again"))
-                              (let ((new (text-for-buffer new buffer)))
-                                (unless (string= new (tuatara.text:rope-string rope :start s :end e))
-                                  (push (list s e (tuatara.text:string-octets new)) edits))))))
+                              (flet ((put (start end new)
+                                       (let ((new (text-for-buffer new buffer)))
+                                         (unless (string= new (tuatara.text:rope-string rope :start start :end end))
+                                           (push (list start end (tuatara.text:string-octets new)) edits)))))
+                                ;; from where the line differs, so that point before it stays, and without its end
+                                (let* ((line (string-right-trim '(#\Return #\Newline)
+                                                                (tuatara.text:rope-string rope :start b :end s)))
+                                       (made (string-right-trim '(#\Newline) (dblock-made-line (fourth piece) new)))
+                                       (same (mismatch line made)))
+                                  (when same
+                                    (put (+ b (tuatara.text:string-octet-length (subseq line 0 same)))
+                                         (+ b (tuatara.text:string-octet-length line))
+                                         (subseq made same))))
+                                (put s e new)))))
              (setf edits (sort edits #'< :key #'first))
              (when (and edits (result-refused-p buffer "the update of the dynamic blocks"
                                                 (loop for (s e octets) in edits sum (- (length octets) (- e s)))))
@@ -443,12 +545,21 @@ again by its writer, in the background (DBLOCK-START)."
   (dblock-start parse (list block)))
 
 (defun dblock-at (tree text position)
-  "The dynamic block of TREE, the parse of TEXT, the character POSITION is in
+  "The dynamic block of TEXT, whose parse is TREE, the character POSITION is in
 \(on its #+BEGIN: or #+END: line, or between), as DBLOCK-BLOCKS gives each, or
-NIL."
-  (let* ((node (org-node-at tree position (lambda (n) (eq (org-node-type n) 'dynamic-block))))
-         (block (and node (dblock-of-node node text))))
-    (and block (<= (first block) position (string-line-end text (third block))) block)))
+NIL. Refused, with its line, when POSITION is in one never ended."
+  (multiple-value-bind (blocks unended) (dblock-blocks tree text)
+    (flet ((in-p (block end) (<= (first block) position end)))
+      (or (find-if (lambda (block) (in-p block (string-line-end text (third block)))) blocks)
+          (let ((block (find-if (lambda (block) (in-p block (max (first block) (1- (third block)))))
+                                unended :from-end t)))
+            (and block (refuse "~a" (dblock-unended-words block text))))))))
+
+(defun dblock-first-line-p (text position)
+  "True when the line of TEXT holding the character POSITION is written as the
+first line of a dynamic block, #+BEGIN: and a name."
+  (let ((*org-text* text))
+    (org-looking-at *org-dynamic-block-re* (string-line-start text position))))
 
 (define-command org-dblock-update ()
   "Make the dynamic block point is in again (\\`C-c C-x C-u'): the text
@@ -469,10 +580,12 @@ the text as it is now, in the background, the editor free meanwhile, and put in
 together, in one step to undo."
   (with-org-structure (parse buffer tree text position)
     (check-writable buffer)
-    (let ((blocks (dblock-blocks tree text)))
-      (if blocks
-          (dblock-start parse blocks :count (length blocks))
-          (message "No dynamic block here")))))
+    (multiple-value-bind (blocks unended) (dblock-blocks tree text)
+      ;; the others are made; one never ended is left, and said
+      (cond (blocks (when unended (message "~a" (dblock-unended-words (first unended) text)))
+                    (dblock-start parse blocks :count (length blocks)))
+            (unended (refuse "~a" (dblock-unended-words (first unended) text)))
+            (t (message "No dynamic block here"))))))
 
 ;;; New blocks
 
@@ -990,10 +1103,13 @@ share."
 (defun clocktable-cut-headline (headline width)
   "HEADLINE shortened to WIDTH columns with ... at its end; the label of a link
 shortened, the link kept."
-  (let ((groups (nth-value 1 (cl-ppcre:scan-to-strings "^\\[\\[((?:[^]\\\\]|\\\\.)*)\\]\\[(.*)\\]\\]$" headline))))
+  (let ((label (and (uiop:string-prefix-p "[[" headline) (uiop:string-suffix-p headline "]]")
+                    (let ((stop (org-link-target-stop headline 2)))
+                      (and (< (+ stop 3) (length headline)) (string= "][" headline :start2 stop :end2 (+ stop 2))
+                           (+ stop 2))))))
     (flet ((shortened (text) (tuatara.display:shorten-string text width :ellipsis "...")))
-      (if groups
-          (format nil "[[~a][~a]]" (aref groups 0) (shortened (aref groups 1)))
+      (if label
+          (format nil "~a~a]]" (subseq headline 0 label) (shortened (subseq headline label (- (length headline) 2))))
           (shortened headline)))))
 
 (defun clocktable-file-rows (layout params file minutes entries total cut narrow)
@@ -1215,7 +1331,7 @@ its buffer when it is open, else from the disk, read once for a table
                    (if *dblock-sources*
                        ;; made on a thread of its own: the text its buffer had, parsed here
                        (parsed (dblock-source-text path))
-                       (let ((source (org-agenda-file-source path)))
+                       (let ((source (dblock-source path)))
                          (if (typep source 'tuatara.buffer:buffer)
                              (let ((parse (org-parse-now source)))
                                (and parse (values (org-parse-tree parse) (org-parse-text parse))))

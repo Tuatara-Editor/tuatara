@@ -1,0 +1,267 @@
+A small compressed picture took up to 400 MB before it was found to be past
+the most octets of pictures the terminal keeps.
+
+Ghostty's commit 859e12586a9aabf7935b7f1a34d67032932d7122 ("terminal/kitty:
+check the storage limit before decoding images", by Fredrik Fornwall), without
+its tests and its check of a PNG picture's size: Tuatara decodes those itself, a
+large one scaled down. It is on Ghostty's main branch, in no vt- tag yet: remove
+this file when lisp/terminal/library.pin moves to a commit that holds it.
+
+diff --git a/src/terminal/kitty/graphics_exec.zig b/src/terminal/kitty/graphics_exec.zig
+index f008d333f..484609d68 100644
+--- a/src/terminal/kitty/graphics_exec.zig
++++ b/src/terminal/kitty/graphics_exec.zig
+@@ -179,7 +179,7 @@ fn query(
+     // changing image storage.
+     // https://sw.kovidgoyal.net/kitty/graphics-protocol/#querying-support-and-available-transmission-mediums
+     const storage = &terminal.screens.active.kitty_images;
+-    var loading = LoadingImage.init(io, alloc, cmd, storage.image_limits) catch |err| {
++    var loading = LoadingImage.init(io, alloc, cmd, storage.image_limits, storage.total_limit) catch |err| {
+         encodeError(&result, err);
+         return result;
+     };
+@@ -534,6 +534,7 @@ fn transmitAnimationFrame(
+         alloc,
+         cmd,
+         storage.image_limits,
++        storage.total_limit,
+     ) catch |err| {
+         encodeError(&result, err);
+         return result;
+@@ -548,11 +549,6 @@ fn transmitAnimationFrame(
+     // frame parameters above are saved with it; continuation chunks
+     // contribute only payload bytes.
+     if (t.more_chunks) {
+-        if (loading.data.items.len > storage.total_limit) {
+-            loading.deinit(alloc);
+-            encodeError(&result, error.OutOfMemory);
+-            return result;
+-        }
+         const loading_ptr = alloc.create(LoadingImage) catch |err| {
+             loading.deinit(alloc);
+             encodeError(&result, err);
+@@ -1070,10 +1066,7 @@ fn abandonLoad(
+ }
+ 
+ /// Abandon the load in progress if adding `data` would take it past the
+-/// storage limit. The limit is otherwise only checked when the image is
+-/// complete, so a chunked transmission that never sends its final chunk
+-/// could hold up to max_size bytes regardless of the limit. The first
+-/// chunk is checked where the load starts.
++/// storage limit. LoadingImage.init checks the first chunk.
+ fn checkLoadLimit(
+     io: std.Io,
+     alloc: Allocator,
+@@ -1156,7 +1149,7 @@ fn loadAndAddImage(
+             deleteReplacedImage(io, alloc, terminal, t.image_id);
+         };
+ 
+-        break :loading try .init(io, alloc, cmd, storage.image_limits);
++        break :loading try .init(io, alloc, cmd, storage.image_limits, storage.total_limit);
+     };
+ 
+     // We only want to deinit on error. If we're chunking, then we don't
+@@ -1183,8 +1176,6 @@ fn loadAndAddImage(
+     // If this is chunked, this is the beginning of a new chunked transmission.
+     // (We checked for an in-progress chunk above.)
+     if (t.more_chunks) {
+-        if (loading.data.items.len > storage.total_limit) return error.OutOfMemory;
+-
+         // We allocate the pointer on the heap because its rare and we
+         // don't want to always pay the memory cost to keep it around.
+         const loading_ptr = try alloc.create(LoadingImage);
+diff --git a/src/terminal/kitty/graphics_image.zig b/src/terminal/kitty/graphics_image.zig
+index d25afa6ec..9a7ed5ae0 100644
+--- a/src/terminal/kitty/graphics_image.zig
++++ b/src/terminal/kitty/graphics_image.zig
+@@ -56,6 +56,9 @@ pub const LoadingImage = struct {
+     /// temporary directory transmission is disabled).
+     temporary_directory: ?[]const u8,
+ 
++    /// A copy of `ImageStorage.total_limit`, kept current by `setLimit`.
++    storage_limit: usize,
++
+     pub const FrameContext = struct {
+         /// The frame parameters from the initial a=f command. Chunked
+         /// continuations only contribute payload bytes; all parameters
+@@ -113,6 +116,7 @@ pub const LoadingImage = struct {
+         alloc: Allocator,
+         cmd: *const command.Command,
+         limits: Limits,
++        storage_limit: usize,
+     ) !LoadingImage {
+         // Build our initial image from the properties sent via the control.
+         // These can be overwritten by the data loading process. For example,
+@@ -144,10 +148,12 @@ pub const LoadingImage = struct {
+                 .enabled => |d| d.directory,
+                 .disabled => null,
+             },
++            .storage_limit = storage_limit,
+         };
+ 
+         // Special case for the direct medium, we just add the chunk directly.
+         if (t.medium == .direct) {
++            if (cmd.data.len > storage_limit) return error.OutOfMemory;
+             try result.addData(alloc, cmd.data);
+             return result;
+         }
+@@ -291,27 +297,12 @@ pub const LoadingImage = struct {
+         t: command.Transmission,
+         stat_size: usize,
+     ) error{
++        OutOfMemory,
+         InvalidData,
++        DimensionsRequired,
+         DimensionsTooLarge,
+     }!SharedMemoryRange {
+-        const expected_size: ?usize = switch (self.image.format) {
+-            // PNG dimensions come from the decoded data.
+-            .png => null,
+-
+-            // Validate before multiplying because protocol dimensions are
+-            // u32 values and may otherwise overflow in safe builds.
+-            .gray, .gray_alpha, .rgb, .rgba => size: {
+-                if (self.image.width > max_dimension or
+-                    self.image.height > max_dimension)
+-                {
+-                    return error.DimensionsTooLarge;
+-                }
+-
+-                const bpp: usize = command.Transmission.formatBpp(self.image.format);
+-                break :size @as(usize, self.image.width) *
+-                    @as(usize, self.image.height) * bpp;
+-            },
+-        };
++        const expected_size: ?usize = if (self.image.format == .png) null else try self.expectedLen();
+ 
+         // Get our start offset and validate its within the range of
+         // the statted data.
+@@ -330,6 +321,7 @@ pub const LoadingImage = struct {
+         if (data_size > max_size or data_size > available) {
+             return error.InvalidData;
+         }
++        if (data_size > self.storage_limit) return error.OutOfMemory;
+ 
+         // data_size <= available guarantees this addition cannot overflow.
+         return .{ .start = start, .end = start + data_size };
+@@ -452,6 +444,7 @@ pub const LoadingImage = struct {
+             const size = std.math.cast(usize, t.size) orelse
+                 return error.InvalidData;
+             if (size > max_size) return error.InvalidData;
++            if (size > self.storage_limit) return error.OutOfMemory;
+ 
+             // Read exact size
+             const data = reader.readAlloc(alloc, size) catch |err| {
+@@ -463,10 +456,15 @@ pub const LoadingImage = struct {
+             };
+             managed = .fromOwnedSlice(data);
+         } else {
+-            reader.appendRemaining(alloc, &managed, .limited(max_size)) catch {
+-                log.warn("failed to read image file: {?}", .{buf_reader.err});
+-                return error.InvalidData;
++            const limit = @min(max_size, self.storage_limit);
++            const data = reader.allocRemaining(alloc, .limited(limit)) catch |err| switch (err) {
++                error.OutOfMemory, error.StreamTooLong => return error.OutOfMemory,
++                error.ReadFailed => {
++                    log.warn("failed to read image file: {?}", .{buf_reader.err});
++                    return error.InvalidData;
++                },
+             };
++            managed = .fromOwnedSlice(data);
+         }
+ 
+         // Set our data
+@@ -569,13 +567,9 @@ pub const LoadingImage = struct {
+         // Decode the png if we have to
+         if (img.format == .png) try self.decodePng(alloc);
+ 
+-        // Validate our dimensions.
+-        if (img.width == 0 or img.height == 0) return error.DimensionsRequired;
+-        if (img.width > max_dimension or img.height > max_dimension) return error.DimensionsTooLarge;
+-
+         // Data length must be what we expect.
+         const bpp = command.Transmission.formatBpp(img.format);
+-        const expected_len = img.width * img.height * bpp;
++        const expected_len = try self.expectedLen();
+         const actual_len = self.data.items.len;
+         if (self.frame != null) {
+             // Kitty allows animation frames to exceed their expected length
+@@ -605,6 +599,17 @@ pub const LoadingImage = struct {
+         return result;
+     }
+ 
++    fn expectedLen(self: *const LoadingImage) !usize {
++        const img = &self.image;
++        if (img.width == 0 or img.height == 0) return error.DimensionsRequired;
++        if (img.width > max_dimension or img.height > max_dimension) return error.DimensionsTooLarge;
++
++        const bpp = command.Transmission.formatBpp(img.format);
++        const len = @as(usize, img.width) * img.height * bpp;
++        if (len > self.storage_limit) return error.OutOfMemory;
++        return len;
++    }
++
+     /// Debug function to write the data to a file. This is useful for
+     /// capturing some test data for unit tests.
+     pub fn debugDump(io: std.Io, self: LoadingImage) !void {
+@@ -639,32 +644,15 @@ pub const LoadingImage = struct {
+     }
+ 
+     fn decompressZlib(self: *LoadingImage, alloc: Allocator) !void {
+-        // Provide a bounded size hint based on image metadata for the initial allocation
+-        const size_hint: ?usize = hint: {
+-            if (self.image.format == .png or
+-                self.image.width == 0 or self.image.height == 0 or
+-                self.image.width > max_dimension or self.image.height > max_dimension)
+-                break :hint null;
+-            const pixels = std.math.mul(
+-                usize,
+-                self.image.width,
+-                self.image.height,
+-            ) catch break :hint null;
+-            const bytes = std.math.mul(
+-                usize,
+-                pixels,
+-                command.Transmission.formatBpp(self.image.format),
+-            ) catch break :hint null;
+-            break :hint if (bytes <= max_size) bytes else null;
+-        };
++        const size_hint: ?usize = if (self.image.format == .png) null else try self.expectedLen();
+         const decompressed = wuffs.zlib.decode(
+             alloc,
+             self.data.items,
+-            max_size,
++            @min(max_size, self.storage_limit),
+             size_hint,
+         ) catch |err| switch (err) {
+-            error.OutOfMemory => return error.OutOfMemory,
+-            error.WuffsError, error.Overflow => return error.DecompressionFailed,
++            error.OutOfMemory, error.Overflow => return error.OutOfMemory,
++            error.WuffsError => return error.DecompressionFailed,
+         };
+ 
+         self.data.deinit(alloc);
+diff --git a/src/terminal/kitty/graphics_storage.zig b/src/terminal/kitty/graphics_storage.zig
+index e6d2e0a1e..6e096fb2c 100644
+--- a/src/terminal/kitty/graphics_storage.zig
++++ b/src/terminal/kitty/graphics_storage.zig
+@@ -361,6 +361,7 @@ pub const ImageStorage = struct {
+         }
+ 
+         self.total_limit = limit;
++        if (self.loading) |loading| loading.storage_limit = limit;
+     }
+ 
+     /// Returns the next ID to automatically assign to an image that
+diff --git a/src/terminal/snapshot/kitty.zig b/src/terminal/snapshot/kitty.zig
+index 7368c9f81..e554ac9dd 100644
+--- a/src/terminal/snapshot/kitty.zig
++++ b/src/terminal/snapshot/kitty.zig
+@@ -1766,6 +1766,7 @@ fn decodeLoading(
+             .enabled => |d| d.directory,
+             .disabled => null,
+         },
++        .storage_limit = storage.total_limit,
+     };
+     errdefer loading.deinit(alloc);
+ 

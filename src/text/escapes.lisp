@@ -16,7 +16,9 @@ a control character or the end of TEXT where its final character should be,
 ends before that character, its final NIL. Operating system commands (ESC ])
 end at a bell or a string terminator (ESC \\), and device control strings and
 the others like them (ESC P, X, ^ and _) at a string terminator, or at the end
-of TEXT when it has none; any other ESC with the character after it. With C1,
+of TEXT when it has none. Any other ESC ends with its final character (0 to ~),
+the intermediate ones before it (a space to /) passed over, as in ESC ( B, or
+before a character that is neither. With C1,
 the C1 controls introduce the same sequences (U+009B a control sequence,
 U+009D an operating system command, U+0090, U+0098, U+009E and U+009F strings)
 and end them (U+009C), and any other C1 control is a sequence of its own."
@@ -44,7 +46,12 @@ and end them (U+009C), and any other C1 control is a sequence of its own."
                    (values stop nil from stop))))
         (#\] (values (string-end t) nil start start))
         ((#\P #\X #\^ #\_) (values (string-end nil) nil start start))
-        (t (values (min end (+ start (if escaped 2 1))) nil start start))))))
+        (t (let* ((from (1+ start))
+                  (stop (if escaped
+                            (or (position-if-not (lambda (ch) (<= #x20 (char-code ch) #x2f)) text :start from) end)
+                            from)))
+             (values (if (and escaped (< stop end) (<= #x30 (char-code (char text stop)) #x7e)) (1+ stop) stop)
+                     nil start start)))))))
 
 (defun sgr-parameters (text from end)
   "The parameters of a control sequence setting graphics (SGR, final m)

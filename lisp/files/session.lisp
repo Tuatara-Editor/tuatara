@@ -212,25 +212,30 @@ end, or NIL: the lines looked at are made with it, so that the time going on
 alone is no change.")
 
 (defvar *session-lock* (sb-thread:make-mutex :name "session")
-  "Held while the session file is written, by the editor's thread or a thread of its own.")
+  "Held while the session file is written, by the editor's thread or a thread of
+its own.")
 
 (defvar *session-numbers* (cons 0 0)
-  "The number given to the last writing of the session asked for, and that of the last written.")
+  "The number given to the last writing of the session asked for, and that of
+the last written.")
 
 (defun session-writer (lines)
   "A function writing LINES as the session file (SESSION-PATH, as it is when
 this is called), for you alone, unless a writing asked for after this one has
 been done already: so that a slow writing never puts back an older session.
-It returns NIL when it could not write."
+It returns NIL when it could not write; the same lines then count as not
+written (*SESSION-WRITTEN*), to be tried again."
   (let ((number (sb-thread:with-mutex (*session-lock*) (incf (car *session-numbers*))))
         (path (session-path)))
     (lambda ()
       (sb-thread:with-mutex (*session-lock*)
-        (when (> number (cdr *session-numbers*))
-          (setf (cdr *session-numbers*) number)
-          (ignoring-errors-reported ("writing the session")
-            (tuatara.io:write-private-file path (format nil "~{~a~%~}" lines) :follow-links t)
-            t))))))
+        (or (<= number (cdr *session-numbers*))
+            (ignoring-errors-reported ("writing the session")
+              (tuatara.io:write-private-file path (format nil "~{~a~%~}" lines) :follow-links t)
+              (setf (cdr *session-numbers*) number)
+              t)
+            (progn (sb-ext:compare-and-swap (symbol-value '*session-written*) lines nil)
+                   nil))))))
 
 (defvar *session-looked* nil
   "When the session was last looked at to be written (an internal real time), or NIL.")
@@ -244,13 +249,14 @@ not less than 1."
   "Write the session now and then while the editor runs, every
 *KEEP-SESSION-INTERVAL* seconds when it has changed, on a thread of its own;
 the seconds until the next look. Nothing is looked at while nothing has been
-done since the last look (*LAST-INPUT-TIME*): the editor sleeps then."
+done since the last look (*LAST-INPUT-TIME*) and the session is written: the
+editor sleeps then."
   (when *keep-session*
     (let* ((now (get-internal-real-time))
            (due (if *session-looked*
                     (+ *session-looked* (* (session-interval) internal-time-units-per-second))
                     now)))
-      (cond ((and *session-looked* (< *last-input-time* *session-looked*)) nil)
+      (cond ((and *session-looked* *session-written* (< *last-input-time* *session-looked*)) nil)
             ((< now due) (values (ceiling (- due now) internal-time-units-per-second)))
             (t (let* ((time (or *session-time* (get-universal-time)))
                       (lines (ignoring-errors-reported ("gathering the session") (session-lines editor time))))
@@ -627,7 +633,7 @@ from 1 again, in the order they began."
       (message "Session opened again: ~d group~:p of clients that ended~[~:;, ~:*~d file~:p no longer there~]"
                groups missing)
       (when (plusp waiting)
-        (say-in-daemon-log "~d file~:p or director~:@p opened safely (evidence) wait~:[~;s~] closed in the groups ~
+        (say-ending "~d file~:p or director~:@p opened safely (evidence) wait~:[~;s~] closed in the groups ~
                             of the session, opened only as a client takes a group up"
                            waiting (= waiting 1))))))
 

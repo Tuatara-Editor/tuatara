@@ -4,19 +4,19 @@
 ;;;; A file on another machine is named /ssh:HOST:/path, HOST as ssh takes it.
 ;;;; Visiting one reads it in the background through SFTP (sftp.lisp) into a
 ;;;; copy of its own here, in a private directory of the cache, readable by you
-;;;; alone; the buffer visits that copy, so that a
-;;;; large file is read in pieces as a large file here is, and is named and
-;;;; placed after the file there. Saving writes the copy, then sends it to a
-;;;; new file beside the one there, given its owner, group and permissions,
-;;;; renamed over it once the file there is found as it was read; a file with
-;;;; other names (hard links), or whose owner a new file cannot be given, is
-;;;; written over in place instead. Nothing runs on such a copy that would read what
-;;;; is around it here: no language server, git, auto-saved copy or build;
-;;;; the settings a file names for itself, and the shared program parsing
-;;;; trusted text, only for the servers on the trusted list (M-x server-manager).
-;;;; A file of evidence (*EVIDENCE-DIRECTORIES* naming /ssh:HOST:/directory/, HOST
-;;;; any name ssh takes for that machine, the directory as written or where it
-;;;; really is there) opens safely and is never written.
+;;;; alone; the buffer visits that copy, so that a large file is read in pieces
+;;;; as a large file here is, and is named and placed after the file there.
+;;;; Saving writes the copy, then sends it to a new file beside the one there,
+;;;; given its owner, group and permissions, renamed over it once the file there
+;;;; is found as it was read; a file with other names (hard links), or whose
+;;;; owner a new file cannot be given, is written over in place instead. Nothing
+;;;; runs on such a copy that would read what is around it here: no language
+;;;; server, git, auto-saved copy or build; the settings a file names for
+;;;; itself, and the shared program parsing trusted text, only for the servers
+;;;; on the trusted list (M-x server-manager). A file of evidence
+;;;; (*EVIDENCE-DIRECTORIES* naming /ssh:HOST:/directory/, HOST any name ssh
+;;;; takes for that machine, the directory as written or where it really is
+;;;; there) opens safely and is never written.
 ;;;;
 ;;;; A file larger than a file read whole into memory is shown as soon as
 ;;;; its first part has arrived, and the rest goes on arriving in the
@@ -407,9 +407,9 @@ copy here or remembers it."
 (define-record (remote-read-job (:include tuatara.runtime:job)
                                 (:constructor make-remote-read-job (buffer remote safe &optional (role :visit)))
                                 (:copier nil))
-  "A file on another machine being read for BUFFER, a job: REMOTE, the
-REMOTE-FILE as asked for (its path as typed), SAFE, true for a safe visit, and
-ROLE, what the job reads it for:
+  "A file on another machine being read for BUFFER, a job. REMOTE is the
+REMOTE-FILE as asked for (its path as typed); SAFE is true for a safe visit;
+ROLE is what the job reads it for:
 - :VISIT, the first read of a file visited, the whole of it, or only as far
   as opening it needs (REMOTE-EARLY-P), the copy then left open for the rest;
 - :AGAIN, a read anew for a buffer visiting it (REMOTE-READ-WHOLE), its copy
@@ -737,7 +737,7 @@ server need not be asked where a file is. Complexity: O(the cache's entries)."
   (let ((prefix (remote-name host "")))
     (some (lambda (entry) (and (string= "remote" (cache-entry-kind entry))
                                (uiop:string-prefix-p prefix (cache-entry-key entry))))
-          (state-list-entries *cache-entries*))))
+          (cache-entries-here))))
 
 (defun call-with-kept-remote-copy (host path function)
   "Call FUNCTION as TUATARA.IO:CALL-WITH-FILE does with the copy kept here of
@@ -933,34 +933,66 @@ buffer visiting it already is shown; else one saying it is being read is
 shown at once and the file read in the background (a job, each request
 within *REMOTE-SECONDS*), its own buffer taking that one's place once read;
 read before this returns, that buffer is returned.
+Asked for safely while it is being read for a visit as usual, that read is
+stopped and a safe one of its own begun in its place, which takes nothing from
+a copy kept here; one open as usual already is shown so, and that is said.
 A name ending in /, and one found to be a directory once read, is listed with
 rimu (RIMU-SHOW-DIRECTORY). Returns the buffer shown, and true when it
 visited the file already."
   (multiple-value-bind (host path) (remote-name-parts name)
+    (when (uiop:string-suffix-p name "/")
+      (return-from visit-remote (values (rimu-show-directory name :show show :safe safe) nil)))
     (let ((existing (remote-buffer host path)))
-      (when (uiop:string-suffix-p name "/")
-        (return-from visit-remote (values (rimu-show-directory name :show show :safe safe) nil)))
-      (if existing
-          (progn (funcall show existing) (values existing t))
-          (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name
-                                                      (let ((own (tuatara.io:native-file-name path)))
-                                                        (if (plusp (length own)) own host)))
-                                                     :text (remote-reading-text (remote-name host path))))
-                 (remote (make-remote-file host path))
-                 (job (make-remote-read-job buffer remote safe)))
-            (setf (buffer-read-only-p buffer) t
-                  (remote-file-trusted remote) (remote-trusted-p host)
-                  (buffer-given-directory buffer) (remote-parent-directory-name host path)
-                  (tuatara.buffer:buffer-local buffer :remote-reading) remote)
-            (tuatara.runtime:start-job-thread job #'read-remote-copy :name "tuatara remote read")
-            (funcall show buffer)
-            (take-in-soon job *save-wait* (format nil "Reading ~a" (remote-name host path)))
-            ;; read already: the buffer that took its place, for a caller that shows it later
-            (values (if (live-buffer-p buffer) buffer (or (remote-read-job-replacement job) buffer)) nil))))))
+      (flet ((begin (buffer)
+               ;; read, and shown at once when that is quick: the buffer that took BUFFER's place, else BUFFER
+               (let ((job (start-remote-visit buffer (make-remote-file host path) safe)))
+                 (funcall show buffer)
+                 (take-in-soon job *save-wait* (format nil "Reading ~a" (remote-name host path)))
+                 (if (live-buffer-p buffer) buffer (or (remote-read-job-replacement job) buffer)))))
+        (cond ((null existing)
+               (let ((buffer (tuatara.buffer:make-buffer
+                              (tuatara.buffer:unique-buffer-name
+                               (let ((own (tuatara.io:native-file-name path)))
+                                 (if (plusp (length own)) own host)))
+                              :text (remote-reading-text (remote-name host path)))))
+                 (setf (buffer-read-only-p buffer) t
+                       (buffer-given-directory buffer) (remote-parent-directory-name host path))
+                 (values (begin buffer) nil)))
+              ((and safe (tuatara.buffer:buffer-local existing :remote-reading)
+                    (notany (lambda (job) (and (remote-read-job-p job) (remote-read-job-safe job)))
+                            (tuatara.runtime:jobs-of existing)))
+               (set-made-text existing (remote-reading-text (remote-name host path)))
+               (values (begin existing) t))
+              (t
+               (funcall show existing)
+               (when (and safe (not (tuatara.buffer:buffer-local existing :remote-reading)))
+                 (say-not-opened-safely existing))
+               (values existing t)))))))
+
+(defun start-remote-visit (buffer remote safe)
+  "Start the job reading REMOTE, a file on another machine, for a visit, SAFE
+for a safe one, BUFFER saying meanwhile that it is being read, and return the
+job. One reading it for BUFFER already is stopped, and what it read is never
+shown (REMOTE-READ-SUPERSEDED-P)."
+  (dolist (job (tuatara.runtime:jobs-of buffer))
+    (when (remote-read-job-p job) (tuatara.runtime:job-stop job)))
+  (setf (remote-file-trusted remote) (remote-trusted-p (remote-file-host remote))
+        (tuatara.buffer:buffer-local buffer :remote-reading) remote)
+  (let ((job (make-remote-read-job buffer remote safe)))
+    (tuatara.runtime:start-job-thread job #'read-remote-copy :name "tuatara remote read")
+    job))
+
+(defun remote-read-superseded-p (job)
+  "True when the buffer of JOB, which said its file was being read, waits for
+another read of it, begun after (START-REMOTE-VISIT)."
+  (let* ((buffer (tuatara.runtime:job-buffer job))
+         (reading (and (live-buffer-p buffer) (tuatara.buffer:buffer-local buffer :remote-reading))))
+    (and reading (not (eq reading (remote-read-job-remote job))))))
 
 (defmethod tuatara.runtime:job-take-in ((job remote-read-job))
-  "Show what JOB read in its buffer, or why it could not be read."
-  (let* ((buffer (tuatara.runtime:job-buffer job))
+  "Show what JOB read in its buffer, or why it could not be read; nothing when
+another read of the file took its place there."
+  (let* ((buffer (and (not (remote-read-superseded-p job)) (tuatara.runtime:job-buffer job)))
          (remote (remote-read-job-remote job))
          (name (remote-name (remote-file-host remote) (or (remote-read-job-path job) (remote-file-path remote)))))
     (case (remote-read-job-role job)
@@ -1051,7 +1083,8 @@ PLACEHOLDER saying how much has come (REMOTE-WAIT-FOR-ARRIVAL)."
                (when (remote-read-job-arrival job)
                  (remote-rest-begin buffer job)))
              (dolist (function when-read)
-               (funcall function buffer)))))))
+               (funcall function buffer))
+             (when (and other (remote-read-job-safe job)) (say-not-opened-safely buffer)))))))
 
 (defun remote-octets-taken-over (buffer)
   "BUFFER, the octets of a file on another machine, has taken the place of the
@@ -1102,33 +1135,34 @@ holds (REMOTE-COPY-COMPARED)."
                                                            (declare (ignore condition))
                                                            (close-remote-copy job))))
                          (tuatara.io:visit-file copy :safe safe))))))
-    (unless view (show-binary-in-hex buffer))
-    (setf (remote-file-attributes final) (remote-file-attributes remote)
-          (remote-file-sum final) (remote-file-sum remote)
-          (remote-file-evidence final) (remote-file-evidence remote)
-          (remote-file-trusted final) (remote-file-trusted remote)
-          (remote-file-sent final) (and (remote-file-attributes remote) (tuatara.buffer:buffer-content-number buffer))
-          (remote-file-directory final) directory
-          (tuatara.buffer:buffer-local buffer :remote-file) final
-          (tuatara.buffer:buffer-local buffer :reread) (and (not view) #'remote-read-again)
-          (buffer-given-directory buffer) (remote-parent-directory-name host path))
-    (use-cache-directory directory buffer)
-    (remember-file (remote-name host path) :safe safe)
-    (message "~a~:[~*~; (~a)~]~@[: ~a~]" (remote-name host path) (remote-file-attributes remote)
-             (octets-words (or (getf (remote-file-attributes remote) :size) 0))
-             (cond ((remote-file-evidence remote) (format nil "opened safely; ~a" (remote-file-evidence remote)))
-                   ((and kept (eq (kept-remote-copy-arrived kept) :all))
-                    (format nil "kept copy from ~a, ~:[~a~;its SHA-256 sum the one the server gives~*~]"
-                            (short-time-words (kept-remote-copy-noted kept))
-                            (eq (kept-remote-copy-compared kept) :sum) (kept-remote-copy-compared kept)))
-                   ((and arrival kept)
-                    (format nil "going on from where the last read stopped, ~a; its lines are counted when all ~
-                                 of it is here"
-                            (kept-remote-copy-compared kept)))
-                   (arrival "the rest is still arriving; its lines are counted when all of it is here")
-                   ((null (remote-file-attributes remote)) "a new file, made there when saved")
-                   (said)))
-    buffer))
+    (tuatara.io:forgetting-visit-unless-done (buffer :when (not view))
+      (unless view (show-binary-in-hex buffer))
+      (setf (remote-file-attributes final) (remote-file-attributes remote)
+            (remote-file-sum final) (remote-file-sum remote)
+            (remote-file-evidence final) (remote-file-evidence remote)
+            (remote-file-trusted final) (remote-file-trusted remote)
+            (remote-file-sent final) (and (remote-file-attributes remote) (tuatara.buffer:buffer-content-number buffer))
+            (remote-file-directory final) directory
+            (tuatara.buffer:buffer-local buffer :remote-file) final
+            (tuatara.buffer:buffer-local buffer :reread) (and (not view) #'remote-read-again)
+            (buffer-given-directory buffer) (remote-parent-directory-name host path))
+      (use-cache-directory directory buffer)
+      (remember-file (remote-name host path) :safe safe)
+      (message "~a~:[~*~; (~a)~]~@[: ~a~]" (remote-name host path) (remote-file-attributes remote)
+               (octets-words (or (getf (remote-file-attributes remote) :size) 0))
+               (cond ((remote-file-evidence remote) (format nil "opened safely; ~a" (remote-file-evidence remote)))
+                     ((and kept (eq (kept-remote-copy-arrived kept) :all))
+                      (format nil "kept copy from ~a, ~:[~a~;its SHA-256 sum the one the server gives~*~]"
+                              (short-time-words (kept-remote-copy-noted kept))
+                              (eq (kept-remote-copy-compared kept) :sum) (kept-remote-copy-compared kept)))
+                     ((and arrival kept)
+                      (format nil "going on from where the last read stopped, ~a; its lines are counted when all ~
+                                   of it is here"
+                              (kept-remote-copy-compared kept)))
+                     (arrival "the rest is still arriving; its lines are counted when all of it is here")
+                     ((null (remote-file-attributes remote)) "a new file, made there when saved")
+                     (said)))
+      buffer)))
 
 (defun close-remote-copy (job)
   "Close the open copy JOB holds for a file read in two parts, when it has one."
@@ -1364,11 +1398,15 @@ soon while any is arriving."
 (defun remote-wanted-stretch (arrival position)
   "The stretch (START . END) of ARRIVAL's file to read first for a window
 looking at POSITION, about a megabyte from the first piece around it not here
-yet, or NIL when what is there is here."
-  (let ((hole (find-if (lambda (hole) (and (<= position (cdr hole)) (< (car hole) (+ position +remote-first-part+))))
-                       (arrival-holes arrival))))
+yet, the piece before it when that alone is missing, as at the end of the file,
+or NIL when what is there is here."
+  (let* ((holes (arrival-holes arrival))
+         (hole (or (find-if (lambda (hole)
+                              (and (< position (cdr hole)) (< (car hole) (+ position +remote-first-part+))))
+                            holes)
+                   (find position holes :key #'cdr))))
     (when hole
-      (let ((from (max (car hole) (* +sftp-piece+ (floor position +sftp-piece+)))))
+      (let ((from (max (car hole) (* +sftp-piece+ (floor (min position (1- (cdr hole))) +sftp-piece+)))))
         (cons from (min (cdr hole) (+ from +remote-first-part+)))))))
 
 ;;; Saving
@@ -1489,8 +1527,11 @@ written over whole only after a yes."
     (when remote
       (if (not (equal (tuatara.io:parent-path (tuatara.buffer:buffer-file buffer))
                       (remote-file-directory remote)))
-          (setf (tuatara.buffer:buffer-local buffer :remote-file) nil
-                (buffer-given-directory buffer) nil)
+          (progn
+            (setf (tuatara.buffer:buffer-local buffer :remote-file) nil
+                  (tuatara.buffer:buffer-local buffer :reread) nil
+                  (buffer-given-directory buffer) nil)
+            (stop-using-cache-directory (remote-file-directory remote) buffer))
           (let ((job (make-remote-write-job buffer remote (tuatara.io:native (tuatara.buffer:buffer-file buffer))
                                             (tuatara.buffer:buffer-saved-number buffer))))
             (cond ((not (remote-file-partly remote)))

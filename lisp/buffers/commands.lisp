@@ -94,7 +94,8 @@ choice typed is the whole or the start of, else the line typed."
           (t :input))))
 
 (defun read-several-once (prompt offered initial source none more require-match)
-  "One round of READ-SEVERAL: the line as it is when one choice is taken or the question ends."
+  "One round of READ-SEVERAL: the line as it is when one choice is taken or the
+question ends."
   (completing-read prompt
                     (lambda (input)
                       (let* ((comma (position #\, input :from-end t))
@@ -339,12 +340,20 @@ about: one visiting a file, or one made by \\[new-empty-buffer], modified."
   (and (or (tuatara.buffer:buffer-file buffer) (tuatara.buffer:buffer-local buffer 'unsaved-asked))
        (tuatara.buffer:buffer-modified-p buffer)))
 
+(defvar *saves-to-come* '()
+  "Functions called with a buffer not saved yet: one gives the job in the background whose
+end has the buffer saved, or NIL when no save of it is to come by itself.")
+
+(defvar *saving-in-turn* nil
+  "While one command saves several buffers in turn, a list whose rest says what was
+answered to a question about more than one of them, so that it is asked once; NIL else.")
+
 (defun save-buffers-saying (buffers words)
   "Save each of BUFFERS as \\[save-buffer] does (SAVE-BUFFER-WITH-CARE) and, once
 those saved are all on disk, say WORDS, a format string given how many: at
 once when none is, else when the last save in the background is done. Returns
 how many are saved or being saved."
-  (let ((started 0) (done 0) (all nil))
+  (let ((started 0) (done 0) (all nil) (*saving-in-turn* (list :answers)))
     (flet ((say () (when (and all words (= done started)) (message words started))))
       (dolist (buffer buffers)
         (when (save-buffer-with-care buffer :then (lambda (buffer) (declare (ignore buffer)) (incf done) (say)))
@@ -380,54 +389,112 @@ client's own buffers."
            (save-buffers-saying changed "Saved ~d file~:p"))
           (t (message "Nothing saved")))))
 
+(defun saves-ended-p (buffers)
+  "Wait for the saves under way, and for those of BUFFERS that begin once something else
+is seen to be on disk (*SAVES-TO-COME*); true when they all ended, NIL when \\[keyboard-quit]
+stopped the waiting."
+  (loop
+    (unless (wait-for-saving (running-jobs)) (return nil))
+    (let ((job (some (lambda (buffer) (some (lambda (function) (funcall function buffer)) *saves-to-come*)) buffers)))
+      (cond ((null job) (return t))
+            ((wait-interruptibly (tuatara.runtime:job-thread job) :message "Waiting for what is to be saved after")
+             (tuatara.runtime:take-in-jobs (lambda (other) (eq other job))))
+            (t (return nil))))))
+
+(defun buffer-names-words (buffers)
+  "The names of BUFFERS run together as words (NAMES-SHOWN); NIL for none."
+  (names-shown buffers :name-of #'tuatara.buffer:buffer-name :separator :words))
+
+(defun leaving-answers (changed)
+  "What each answer to the question whether to save CHANGED, buffers with changes
+leaving would lose, does, as details of a question (CALL-WITH-QUESTION-DETAILS):
+y saves all but those opened safely (NEVER-SAVED-P) and those with no file, and
+stays for them; n leaves the changes an auto-saved copy may keep
+\(AUTO-SAVE-WANTED-P) for \\[recover-file], and loses the others."
+  (let* ((safe (remove-if-not #'never-saved-p changed))
+         (new (remove-if #'tuatara.buffer:buffer-file changed))
+         (lost (remove-if #'auto-save-wanted-p changed))
+         (unsaved (+ (length safe) (length new))))
+    (flet ((key (command) (cons (substitute-command-keys command) :help-key-binding))
+           (all-p (count) (= count (length changed))))
+      (append
+       (if (zerop unsaved)
+           (list (format nil "y    saves them~%"))
+           (list (format nil "y    saves ~:[the others~;nothing~], and stays~@[~%     ~a: opened safely, never saved~]~
+                              ~@[~%     ~a: no file yet~]~%     "
+                         (all-p unsaved) (buffer-names-words safe) (buffer-names-words new))
+                 (key "\\[write-file]")
+                 (format nil " there first saves one as another file~%")))
+       (cond ((null lost)
+              (list "n    leaves them; " (key "\\[recover-file]") (format nil " takes the changes back~%")))
+             ((all-p (length lost))
+              (list (format nil "n    loses the changes: no copy keeps them~%")))
+             (t (list (format nil "n    loses the changes of ~a, which no copy keeps;~%     " (buffer-names-words lost))
+                      (key "\\[recover-file]")
+                      (format nil " takes back those of the others~%"))))
+       (list "C-g  stays")))))
+
 (defun save-before-going (buffers going)
-  "Ask once, before GOING (\"exiting\"), whether to save the changes of those
-of BUFFERS that leaving would lose (UNSAVED-P): y saves those visiting files
+  "Ask once, before GOING (\"exiting\"), whether to save the changes of those of
+BUFFERS that leaving would lose (LEAVING-LOSES-P): y saves those visiting files
 and waits for the saves; n leaves them, every change first written to its
 auto-saved copy (AUTO-SAVE-EVERY-CHANGE), so that \\[recover-file] takes it back
-on the next visit; \\`C-g' stays, as it ends any question. The buffers no copy
-keeps (a new buffer with no file, an encrypted file's text, a file opened
-safely, all of them with auto-saving off) are named beside the question.
-True to go on: nothing to ask, the answer n, or every change saved. Else NIL
-and the reason, for the caller to refuse with: a save still running, or y
-given and a buffer still not saved (its save refused or failed, or no file to
-save to), every change then written to its auto-saved copy."
+on the next visit, a second question naming those whose copy could not be
+written; \\`C-g' stays, as it ends any question. What y and n do is said beside
+the question (LEAVING-ANSWERS): which buffers y cannot save, and the changes of
+which n loses, as no copy keeps them (a new buffer with no file, an encrypted
+file's text, a file opened safely, all of them with auto-saving off). True to go
+on: nothing to ask, the answer n, or every change saved. Else NIL and the
+reason, for the caller to refuse with: a save still running, changes that could
+not be copied and are not to be lost, or y given and a buffer still not saved
+\(its save refused or failed, or no file to save to), every change then written
+to its auto-saved copy."
   (let ((changed (remove-if-not #'leaving-loses-p buffers)))
     (if (null changed)
         t
-        (let ((*buffers-asked-about* changed)
-              (lost (remove-if #'auto-save-wanted-p changed)))
+        (let ((*buffers-asked-about* changed))
           (if (ask-list-question (yes-or-no-p*)
                 (list-question "Save" "changed buffer" changed
                                :name-of #'tuatara.buffer:buffer-name
-                               :details (list (format nil "Before ~a: ~a~@[~%~%~a~]~%~%y    saves them~%~
-                                                           n    leaves them; "
-                                                      going (names-shown changed :name-of #'tuatara.buffer:buffer-name
-                                                                                 :separator :words)
-                                                      (and lost (lost-changes-count-words lost)))
-                                              (cons (substitute-command-keys "\\[recover-file]") :help-key-binding)
-                                              (format nil " takes the changes back~%C-g  stays"))))
+                               :details (cons (format nil "Before ~a: ~a~%~%" going (buffer-names-words changed))
+                                              (leaving-answers changed))))
               (progn (save-buffers-saying (remove-if-not #'tuatara.buffer:buffer-file changed) nil)
                      ;; the saves end before the editor does, never cut short by its exit
-                     (if (not (wait-for-saving (running-jobs)))
+                     (if (not (saves-ended-p changed))
                          (values nil "saves are still running")
                          (let ((left (remove-if-not #'leaving-loses-p changed)))
                            (or (null left)
-                               (progn (auto-save-every-change)
+                               (progn (auto-save-every-change :asking t)
                                       (values nil (format nil "~{~a~^, ~} not saved"
                                                           (mapcar #'tuatara.buffer:buffer-name left))))))))
-              (progn (auto-save-every-change) t))))))
+              (let* ((kept (nth-value 1 (auto-save-every-change :asking t)))
+                     (unkept (remove-if (lambda (buffer) (member buffer kept))
+                                        (remove-if-not #'auto-save-wanted-p changed))))
+                (or (null unkept)
+                    (ask-list-question (yes-or-no-p*)
+                      (list-question "Lose the changes of" "buffer" unkept
+                                     :name-of #'tuatara.buffer:buffer-name :the nil
+                                     :details (format nil "~a: ~a" (copies-lost-words)
+                                                      (names-shown unkept :name-of #'tuatara.buffer:buffer-name
+                                                                          :separator :words))))
+                    (values nil "changes could not be auto-saved"))))))))
+
+(defvar *changes-answered-for* nil
+  "True once what becomes of the changes not saved as the editor ends was
+answered by a person, or written and said.")
 
 (define-command save-buffers-kill-editor (:cursors :once)
   "Exit the editor, asking first, once, whether to save the changes of the
 buffers visiting files, and of those made by \\[new-empty-buffer]
 \(SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails;
-n leaves them in auto-saved copies, which \\[recover-file] takes back; \\`C-g'
-stays. Other buffers without a file, such as the scratch buffers, are not
-asked about. In a client of an editor running in
-the background, close that client alone, asking nothing but about its
-encrypted buffers, which close with it (CLOSE-CLIENT); its other buffers stay
-in the editor, for another client to take up, and the editor goes on."
+n leaves them in auto-saved copies, which \\[recover-file] takes back, but loses
+the changes no copy keeps, as those of a file opened safely, which y never saves
+either; which they are is said beside the question. \\`C-g' stays. Other buffers
+without a file, such as the scratch buffers, are not asked about. In a client of
+an editor running in the background, close that client alone, asking nothing but
+about its encrypted buffers, which close with it (CLOSE-CLIENT); its other
+buffers stay in the editor, for another client to take up, and the editor goes
+on."
   (when (client-remote (current-client))
     (return-from save-buffers-kill-editor (close-client)))
   (let ((answers (ask-quit-queries "exit")))
@@ -436,4 +503,7 @@ in the editor, for another client to take up, and the editor goes on."
         (unless go
           (refuse "Not exited: ~a" why)))
       (settle-quit answers)
-      (setf (editor-running *editor*) nil))))
+      (setf *changes-answered-for* t
+            (editor-running *editor*) nil))))
+
+(pushnew 'save-buffers-kill-editor *ending-commands*)

@@ -117,8 +117,9 @@ out, so a start with the starter and one without an init file are the same.
 A project\(aqs language servers and tools run only when you answered that you
 trust the project, and a package is compiled and loaded only after you
 answered the question about it (\fB*package\-ask\-before\-loading*\fR).
-The setting \fB*safe\-directories*\fR names directories whose files are always
-opened safely: read only, no mode or hook acting on them.
+The setting \fB*untrusted\-directories*\fR names directories whose files came
+from outside and are always opened safely: read only, no mode or hook acting on
+them.
 .B \-Q
 starts without the init file and so without any of that, with what is kept
 between sessions kept apart for that session.
@@ -147,9 +148,9 @@ The settings
 .B *state\-directory*
 and
 .B *cache\-directory*
-put the last two elsewhere; a directory named that is not there (a drive not
-mounted) is replaced in memory for the session, so that nothing lands on
-another drive.
+put the state and cache directories elsewhere; a directory named that is not
+there (a drive not mounted) is replaced in memory for the session, so that
+nothing lands on another drive.
 .SH FILES KEPT
 A release reads every file an earlier release of its major version wrote, with
 the same result.

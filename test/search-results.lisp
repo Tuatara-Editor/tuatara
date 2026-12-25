@@ -760,6 +760,35 @@ shown, by an ordinary change of the buffer."
                                 (tuatara.defaults::files-search-stop search)))))))
         (is equal '(2 1 1 1) (reverse found))))))
 
+;; A file whose lines the pattern is too deep for is passed over and named, in memory and from disk, the files after it
+;; searched all the same.
+(define-test (search-results file-too-deep-named)
+  (with-test-directory (dir)
+    (loop for (name rows) in '(("a.log" 1) ("b.log" 20000) ("c.log" 1))
+          do (put-file (merge-pathnames name dir)
+                       (format nil "START~%~{ERROR ~7,'0d something wrong~%~}END~%" (loop for i below rows collect i))))
+    (let ((input "START\\n(?:ERROR.*\\n)+END") (results '()))
+      (dolist (largest (list tuatara.defaults::*search-files-limit* 1000))
+        (run-keys (list (lambda ()
+                          (let* ((tuatara.defaults::*search-files-limit* largest)
+                                 (search (tuatara.defaults::make-files-search dir)))
+                            (unwind-protect
+                                 (progn
+                                   (tuatara.defaults::files-search-lines search input)
+                                   (loop repeat 1000
+                                         while (nth-value 1 (tuatara.defaults::files-search-take search))
+                                         do (sleep 0.01))
+                                   (push (list (mapcar (lambda (candidate)
+                                                         (let ((line (tuatara.command:candidate-string candidate)))
+                                                           (subseq line 0 (position #\: line :start 6))))
+                                                       (tuatara.defaults::files-search-lines search input))
+                                               (and (tuatara.defaults::files-search-more-p search) t))
+                                         results))
+                              (tuatara.defaults::files-search-stop search)))))
+                  :text "x"))
+      (dolist (result results)
+        (is equal '(("a.log:1" "a.log:2" "a.log:3" "c.log:1" "c.log:2" "c.log:3") t) result)))))
+
 (define-test (search-results every-reason-said)
   ;; each reason lines were not written is in *Messages*; more than it has room for are counted
   (loop for (reasons kept said more named) in '((30 1000 30 nil "first") (30 20 10 "and 20 more not written" "second"))

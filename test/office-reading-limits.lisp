@@ -165,7 +165,7 @@
            (source (write-docx-parts (merge-pathnames "fetch.docx" dir) parts))
            (tuatara.defaults::*office-reading* (tuatara.defaults::docx-reading-of source))
            (tuatara.defaults::*template-import* (tuatara.defaults::make-template-import)))
-      (tuatara.defaults::docx-import-note-fetched (mapcar #'car parts))
+      (tuatara.defaults::docx-import-note-fetched parts)
       (let ((notes (format nil "~{~a~%~}" (tuatara.defaults::template-import-notes
                                            tuatara.defaults::*template-import*))))
         (true (search "tracker.example" notes) "~a" notes)
@@ -261,21 +261,25 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
 (define-test (template-import docx-import-tags-without-ends-in-time)
   ;; a part holding many openings of a tag the import takes out, none ended as the tag is, is changed in time
   (flet ((in-time (function text)
-           (multiple-value-bind (result ended) (within-seconds 2 (lambda () (funcall function text)))
+           (multiple-value-bind (result ended)
+               ;; refused for XML that is not whole, or read past
+               (within-seconds 2 (lambda () (handler-case (funcall function text) (error () nil))))
              (declare (ignore result))
              (true ended "~a not done within 2 seconds" function))))
-    (in-time #'tuatara.defaults::docx-import-without-changes
+    (in-time (lambda (xml) (tuatara.defaults::docx-import-changed xml nil))
              (format nil "~{~a~}" (make-list 20000 :initial-element "<w:commentRangeStart ")))
     (in-time #'tuatara.defaults::docx-import-content-types
              (format nil "~{~a~}>/>" (make-list 20000 :initial-element "<Override PartName='/word/comments"))))
   ;; what is taken out still is, the rest kept
   (is string= "<w:p>a</w:p>"
-      (tuatara.defaults::docx-import-without-changes
-       "<w:p><w:commentRangeStart w:id='1'/>a<w:commentRangeEnd w:id=\"1\"/></w:p>"))
-  (is string= "<Types><Override PartName='/word/document.xml'/></Types>"
+      (tuatara.defaults::docx-import-changed
+       "<w:p><w:commentRangeStart w:id='1'/>a<w:commentRangeEnd w:id=\"1\"/></w:p>" nil))
+  (is string= "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Override PartName=\"/word/document.xml\" ContentType=\"application/a\"/></Types>"
       (tuatara.defaults::docx-import-content-types
        (concatenate 'string "<Types><Default Extension='bin' ContentType='application/vnd.ms-office.vbaProject'/>"
-                    "<Override PartName='/word/document.xml'/><Override PartName = \"/word/comments.xml\"/></Types>"))))
+                    "<Override PartName='/word/document.xml' ContentType='application/a'/>"
+                    "<Override PartName = \"/word/comments.xml\" ContentType=\"application/a\"/></Types>"))))
 
 (define-test (template-import latex-table-last-row-footnote-once)
   ;; a footnote in a table's last row, with no \\ after it, is listed once and the notes after it keep their numbers
@@ -322,7 +326,7 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
            (source (write-docx-parts (merge-pathnames "fields.docx" dir) parts))
            (tuatara.defaults::*office-reading* (tuatara.defaults::docx-reading-of source))
            (tuatara.defaults::*template-import* (tuatara.defaults::make-template-import)))
-      (tuatara.defaults::docx-import-note-fetched (mapcar #'car parts))
+      (tuatara.defaults::docx-import-note-fetched parts)
       (let ((notes (format nil "~{~a~%~}" (tuatara.defaults::template-import-notes
                                            tuatara.defaults::*template-import*))))
         (true (search "INCLUDEPICTURE \"http://split.example/a.png\"" notes) "~a" notes)
@@ -470,3 +474,77 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
                           (tuatara.defaults::latex-blank-comments
                            (format nil "~{~a~}" (make-list count :initial-element "\\url{\\verb|"))))
                         2000 16000))
+
+(define-test (template-import input-of-any-length-within-the-stack)
+  ;; what a document or a note repeats without end is read by a loop, never a call within a call for each turn
+  (let ((count 200000))
+    (flet ((repeated (piece &optional (times count))
+             (with-output-to-string (out) (dotimes (i times) (write-string piece out))))
+           (safely (function)
+             ;; in a thread of its own, whose stack is no larger than the editor's
+             (sb-thread:join-thread (sb-thread:make-thread (lambda () (handler-case (funcall function)
+                                                                        (serious-condition (c) (type-of c)))))
+                                    :default :ended)))
+      ;; placeholder text, Xs apart from each other
+      (is eq t (safely (lambda () (and (tuatara.defaults::template-placeholder-p (concatenate 'string (repeated "x / ")
+                                                                                              "x")) t))))
+      (is eq nil
+          (safely (lambda () (tuatara.defaults::template-placeholder-p (concatenate 'string (repeated "x / ") "y")))))
+      ;; the number typed before a heading
+      (let ((heading (format nil "* 1~a Method~%" (repeated ".1"))))
+        (is string= heading (safely (lambda () (values (tuatara.defaults::template-without-typed-numbers heading))))))
+      (is string= (format nil "* One~%text~%** Two~%")
+          (tuatara.defaults::template-without-typed-numbers (format nil "* 1. One~%text~%** 1.2.3 Two~%")))
+      ;; the language a note says it is in
+      (is string= tuatara.defaults::*docx-default-language*
+          (safely (lambda ()
+                    (let ((tuatara.defaults::*org-export*
+                            (tuatara.defaults::make-org-latex "" (list (cons "LANGUAGE" (concatenate 'string "en"
+                                                                                                     (repeated "-GB"))))
+                                                              nil)))
+                      (tuatara.defaults::office-language)))))
+      ;; the pieces of text in one run of a Word template
+      (is string= (repeated "a" 100000)
+          (safely (lambda ()
+                    (tuatara.defaults::docx-xml-text
+                     (let ((tuatara.defaults::*office-document* (tuatara.defaults::make-docx)))
+                       (tuatara.defaults::docx-fill-xml
+                        (format nil "<w:p><w:r>~a</w:r></w:p>" (repeated "<w:t>a</w:t>" 100000))))))))
+      ;; new pages one after another in an OpenDocument text, each ending columns or not
+      (let ((made (safely (lambda ()
+                            (let ((tuatara.defaults::*office-document* (tuatara.defaults::make-odt)))
+                              (tuatara.defaults::odt-place-breaks
+                               (concatenate 'string (repeated (tuatara.defaults::odt-break #\P))
+                                            (repeated "<text:list>")
+                                            "<text:p text:style-name=\"Text\">a</text:p>")))))))
+        (true (and (stringp made) (search "<text:p text:style-name=\"P1\">a" made)) "~a"
+              (if (stringp made) (subseq made 0 (min 200 (length made))) made))
+        (false (and (stringp made) (find tuatara.defaults::*odt-break-mark* made)))))))
+
+(define-test (template-import conditions-nested-without-end)
+  ;; conditions within one another, 30,000 deep, once ended the whole editor
+  (let* ((depth 30000)
+         (template (with-output-to-string (s)
+                     (dotimes (i depth) (format s "{{{^a~d}}}b" i))
+                     (loop for i from (1- depth) downto 0 do (format s "{{{/a~d}}}c" i))))
+         (made (sb-thread:join-thread
+                (sb-thread:make-thread
+                 (lambda ()
+                   (with-output-to-string (out)
+                     (tuatara.defaults::map-template-text template (lambda (text) (write-string text out))
+                                                          (constantly nil) (constantly nil)))))
+                :default "")))
+    (is string= (concatenate 'string (make-string depth :initial-element #\b) (make-string depth :initial-element #\c))
+        made))
+  ;; and each kept or left out by its own name, the text after it going on
+  (flet ((read-as (text &rest options)
+           (with-output-to-string (out)
+             (apply #'tuatara.defaults::map-template-text text (lambda (words) (write-string words out))
+                    (lambda (place) (format out "<~a>" (getf place :name)))
+                    (lambda (name) (string= name "yes")) options))))
+    (is string= "a<x>be"
+        (read-as "a{{{#yes}}}{{{x}}}{{{#no}}}c{{{/no}}}{{{^no}}}b{{{/no}}}{{{/yes}}}{{{^yes}}}d{{{/yes}}}e"))
+    (is string= "ab" (read-as "{{{#yes}}}a{{{#yes}}}{{{/yes}}}b{{{/yes}}}" :unclosed :skip))
+    ;; an end that stands outside the condition it is in ends nothing there
+    (is string= "ab" (read-as "{{{#yes}}}a{{{#no}}}b{{{/yes}}}{{{/no}}}" :unclosed :skip))
+    (fail (read-as "{{{#yes}}}a{{{#no}}}b{{{/yes}}}{{{/no}}}"))))

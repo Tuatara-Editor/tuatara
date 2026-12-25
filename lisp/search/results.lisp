@@ -301,7 +301,7 @@ it."
           (safe (format nil "it would open safely, ~a" safe))
           ((and root (look-only-reason-of job root))
            (format nil "its project is looked at only, ~a" (look-only-reason-of job root)))
-          ((not (tuatara.io:writable-p path)) "you may not write it"))))
+          ((not (tuatara.io:writable-p path :wait nil)) "you may not write it"))))
 
 (defun locate-lines (path numbers)
   "Where the lines of the file at PATH numbered NUMBERS, ascending from 1, are,

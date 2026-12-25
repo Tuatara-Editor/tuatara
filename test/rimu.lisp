@@ -2843,6 +2843,21 @@ holds it, a (STRING . FACE), or NIL."
         (tuatara.defaults::follow-directories nil)
         (false (member native (watched) :test #'string=))))))
 
+(define-test (rimu list-changed-before-its-watch-is-read-again)
+  ;; a list is followed from the stamp its directory had as it was read: read once when nothing changed, and told of
+  ;; a file made after it was read, before the watch
+  (with-test-directory (dir)
+    (let ((native (tuatara.io:native (namestring dir))))
+      (put-file (merge-pathnames "one.txt" dir) "x")
+      (sleep 0.2)
+      (rimu-session dir "")
+      (unwind-protect
+           (let ((read (tuatara.defaults::rimu-directory-read-at native)))
+             (true (tuatara.io:same-state-p read (tuatara.io:path-stamp native)))
+             (put-file (merge-pathnames "two.txt" dir) "x")
+             (false (tuatara.io:same-state-p read (tuatara.io:path-stamp native)) "the stamp is of when it was read"))
+        (rimu-forget)))))
+
 (define-test (rimu mode-line-counts-marked-files)
   ;; the mode line says how many files are marked and how many for deletion, and nothing at none
   (with-rimu-tree (dir)

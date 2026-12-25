@@ -485,6 +485,37 @@ and is passed at once."
                    (setf i next))))
     n))
 
+(defun paint-characters (f cr layouts string faces face start below column y &key each joined (from 0)
+                                                                                (to most-positive-fixnum))
+  "Paint the characters of STRING from START below BELOW with the row's layouts
+LAYOUTS, the first at COLUMN of the row whose top is at Y, only those that
+reach the columns from FROM below TO. Each has its face of FACES, FACE where
+that is NIL, and those of one face are drawn as one run, apart when EACH is
+true. JOINED is the runs of right-to-left text whose letters are joined
+\(JOINED-RUNS)."
+  (let ((i start))
+    ;; no further than the columns asked for
+    (loop while (and (< i below) (< column to))
+          do (let ((run (assoc i joined)))
+               (if run
+                   (let ((j (min below (cdr run))))
+                     (setf column (paint-joined-run f cr layouts string faces face i j column y)
+                           i j))
+                   (let* ((spec (or (aref faces i) face))
+                          ;; a mark or a joined emoji goes with the letter it is drawn on, whatever its own face
+                          (j (tuatara.text:string-cluster-end string i below))
+                          (stop (loop with stop = below
+                                      for (run-start) in joined
+                                      when (< i run-start stop) do (setf stop run-start)
+                                      finally (return stop))))
+                     (loop while (and (< j stop) (equal (or (aref faces j) face) spec))
+                           do (setf j (tuatara.text:string-cluster-end string j below)))
+                     (let ((columns (tuatara.display:string-columns string :start i :end j)))
+                       (setf column (if (or (>= column to) (<= (+ column columns) from))
+                                        (+ column columns)
+                                        (paint-run f cr layouts string i j column y spec :each each))))
+                     (setf i j)))))))
+
 (defun paint-row (f cr layouts row y width &key (pass :grid) (from 0) (to most-positive-fixnum))
   "Paint ROW, (STRING FACE SPANS SCALES OVER), on the row whose top is at Y,
 WIDTH pixels wide, in three passes over all rows, as PASS says. :grid paints
@@ -506,78 +537,55 @@ everything, the first on top."
             do (loop with combined = (tuatara.display:combine-faces span-face face)
                      for i from (max 0 start) below (min n end)
                      do (setf (aref faces i) combined)))
-      (labels ((paint-chars (string faces face start below column y &optional each (layouts layouts) joined)
-                 ;; JOINED, runs of right-to-left text whose Arabic letters Pango joins (JOINED-RUNS)
-                 (let ((i start))
-                   ;; no further than the columns asked for
-                   (loop while (and (< i below) (< column to))
-                         do (let ((run (assoc i joined)))
-                              (if run
-                                  (let ((j (min below (cdr run))))
-                                    (setf column (paint-joined-run f cr layouts string faces face i j column y)
-                                          i j))
-                                  (let* ((spec (or (aref faces i) face))
-                                         ;; a mark or a joined emoji goes with the letter it is drawn on, whatever its
-                                         ;; own face
-                                         (j (tuatara.text:string-cluster-end string i below))
-                                         (stop (loop with stop = below
-                                                     for (run-start) in joined
-                                                     when (< i run-start stop) do (setf stop run-start)
-                                                     finally (return stop))))
-                                    (loop while (and (< j stop) (equal (or (aref faces j) face) spec))
-                                          do (setf j (tuatara.text:string-cluster-end string j below)))
-                                    (let ((columns (tuatara.display:string-columns string :start i :end j)))
-                                      (setf column (if (or (>= column to) (<= (+ column columns) from))
-                                                       (+ column columns)
-                                                       (paint-run f cr layouts string i j column y spec :each each))))
-                                    (setf i j))))))))
-        (ecase pass
-          (:grid
-           ;; the row's face covers the whole row, past the text too
-           (when face (fill-ground cr face 0 y width ch))
-           (let ((i 0))
-             ;; the characters between the parts drawn large, each part from PART-START below PART-END; a row with
-             ;; none, nearly every row, makes no list of them
-             (flet ((up-to (part-start)
-                      (when (< i part-start)
-                        (paint-chars string faces face i part-start
-                                     (tuatara.display:string-columns string :end i) y nil layouts joined))))
-               (when scales
-                 (loop for (part-start part-end) in (sort (loop for (start end) in scales
-                                                                collect (list (char-index-at string start)
-                                                                              (char-index-at string end)))
-                                                          #'< :key #'first)
-                       do (up-to part-start)
-                          (setf i (max i part-end))))
-               (up-to n))))
-          (:large
-           (loop for (start end scale shift height) in scales
-                 when (plusp scale)
-                   do (let ((top (+ y (* shift ch))) (band (or height scale)))
-                        (cairo-save cr)
-                        ;; grounds meeting between pixels, with no seam where they meet
-                        (cairo-set-antialias cr 1)
-                        (cairo-rectangle cr (float (* start cw) 1d0) (float top 1d0)
-                                         (float (* (- end start) cw) 1d0) (float (* band ch) 1d0))
-                        (cairo-clip cr)
-                        (fill-ground cr face (* start cw) top (* (- end start) cw) (* band ch))
-                        (cairo-translate cr (float (* start cw) 1d0) (float top 1d0))
-                        (cairo-scale cr (float scale 1d0) (float scale 1d0))
-                        ;; scaled, each letter at its own cell, wherever the colours change, with
-                        ;; the layouts of its scale, which Pango sets out for the scale in force when made
-                        (paint-chars string faces face (char-index-at string start) (char-index-at string end) 0 0
-                                     (/= scale 1) (layouts-at-scale layouts scale))
-                        (cairo-restore cr))))
-          (:over
-           (dolist (part (reverse over))
-             (destructuring-bind (left text text-spans) part
-               (let* ((text (tuatara.display:displayable text))
-                      (text-faces (make-array (length text) :initial-element nil)))
-                 (loop for (start end span-face) in text-spans
-                       do (loop for i from (max 0 start) below (min (length text) end)
-                                do (setf (aref text-faces i) span-face)))
-                 (fill-ground cr nil (* left cw) y (* (tuatara.display:string-columns text) cw) ch)
-                 (paint-chars text text-faces nil 0 (length text) left y))))))))))
+      (ecase pass
+        (:grid
+         ;; the row's face covers the whole row, past the text too
+         (when face (fill-ground cr face 0 y width ch))
+         (let ((i 0))
+           ;; the characters between the parts drawn large, each part from PART-START below PART-END; a row with
+           ;; none, nearly every row, makes no list of them
+           (flet ((up-to (part-start)
+                    (when (< i part-start)
+                      (paint-characters f cr layouts string faces face i part-start
+                                        (tuatara.display:string-columns string :end i) y
+                                        :joined joined :from from :to to))))
+             (when scales
+               (loop for (part-start part-end) in (sort (loop for (start end) in scales
+                                                              collect (list (char-index-at string start)
+                                                                            (char-index-at string end)))
+                                                        #'< :key #'first)
+                     do (up-to part-start)
+                        (setf i (max i part-end))))
+             (up-to n))))
+        (:large
+         (loop for (start end scale shift height) in scales
+               when (plusp scale)
+                 do (let ((top (+ y (* shift ch))) (band (or height scale)))
+                      (cairo-save cr)
+                      ;; grounds meeting between pixels, with no seam where they meet
+                      (cairo-set-antialias cr 1)
+                      (cairo-rectangle cr (float (* start cw) 1d0) (float top 1d0)
+                                       (float (* (- end start) cw) 1d0) (float (* band ch) 1d0))
+                      (cairo-clip cr)
+                      (fill-ground cr face (* start cw) top (* (- end start) cw) (* band ch))
+                      (cairo-translate cr (float (* start cw) 1d0) (float top 1d0))
+                      (cairo-scale cr (float scale 1d0) (float scale 1d0))
+                      ;; scaled, each letter at its own cell, wherever the colours change, with
+                      ;; the layouts of its scale, which Pango sets out for the scale in force when made
+                      (paint-characters f cr (layouts-at-scale layouts scale) string faces face
+                                        (char-index-at string start) (char-index-at string end) 0 0
+                                        :each (/= scale 1) :from from :to to)
+                      (cairo-restore cr))))
+        (:over
+         (dolist (part (reverse over))
+           (destructuring-bind (left text text-spans) part
+             (let* ((text (tuatara.display:displayable text))
+                    (text-faces (make-array (length text) :initial-element nil)))
+               (loop for (start end span-face) in text-spans
+                     do (loop for i from (max 0 start) below (min (length text) end)
+                              do (setf (aref text-faces i) span-face)))
+               (fill-ground cr nil (* left cw) y (* (tuatara.display:string-columns text) cw) ch)
+               (paint-characters f cr layouts text text-faces nil 0 (length text) left y :from from :to to)))))))))
 
 (defun cursor-character (row column)
   "What ROW, (STRING FACE SPANS), shows at COLUMN, as three values: the
@@ -625,18 +633,29 @@ times as large."
     (cairo-translate cr (float (* start (cell-width f)) 1d0) (float (* (+ row shift) (cell-height f)) 1d0))
     (cairo-scale cr (float scale 1d0) (float scale 1d0))))
 
+(defun character-at-cursor (frame &optional (column (frame-cursor-column frame)))
+  "The character FRAME's cursor is on when it stands at COLUMN of its row, the
+columns it takes and its face, as CURSOR-CHARACTER gives them; on a part of
+the row drawn large, the character of that part's own cell there."
+  (let* ((row (frame-cursor-row frame))
+         (part (cursor-part frame row column)))
+    (cursor-character (and (< -1 row (length (frame-rows frame))) (aref (frame-rows frame) row))
+                      (if part (+ (first part) (part-cell part column)) column))))
+
 (defun frame-cursor-pixels (f frame)
   "Where FRAME's cursor is drawn on F's grid, as four values: its x, y, width
-and height in pixels, the room round the grid left out; on a part of its row
-drawn large or moved down, the cell of that part."
+and height in pixels, the room round the grid left out, as wide as the
+character it is on; on a part of its row drawn large or moved down, the cells
+of that part."
   (let* ((row (frame-cursor-row frame)) (column (frame-cursor-column frame))
          (part (cursor-part frame row column))
-         (cw (cell-width f)) (ch (cell-height f)))
+         (cw (* (cell-width f) (nth-value 1 (character-at-cursor frame)))) (ch (cell-height f)))
     (if part
         (destructuring-bind (start end scale shift &optional height) part
           (declare (ignore end height))
-          (values (* (+ start (* (part-cell part column) scale)) cw) (* (+ row shift) ch) (* scale cw) (* scale ch)))
-        (values (* column cw) (* row ch) cw ch))))
+          (values (* (+ start (* (part-cell part column) scale)) (cell-width f)) (* (+ row shift) ch)
+                  (* scale cw) (* scale ch)))
+        (values (* column (cell-width f)) (* row ch) cw ch))))
 
 (defun paint-preedit (f cr layouts frame text)
   "Paint TEXT, what the input method is composing, over the cells at FRAME's
@@ -685,18 +704,16 @@ characters are and as large."
   (when (eq shape :hidden)
     (return-from paint-cursor nil))
   (let* ((row (frame-cursor-row frame))
-         (entry (and (< -1 row (length (frame-rows frame))) (aref (frame-rows frame) row)))
          (part (cursor-part frame row column))
          (cw (cell-width f)) (ch (cell-height f)))
     (cairo-save cr)
-    ;; on a part drawn large or moved down: drawn where its own cells are, its column the character's under it
-    (multiple-value-bind (cell text-column top)
+    ;; on a part drawn large or moved down: drawn where its own cells are
+    (multiple-value-bind (cell top)
         (if part
-            (let ((inside (part-cell part column)))
-              (enter-part f cr part row)
-              (values inside (+ (first part) inside) 0))
-            (values column column (* row ch)))
-      (multiple-value-bind (text columns spec) (cursor-character entry text-column)
+            (progn (enter-part f cr part row)
+                   (values (part-cell part column) 0))
+            (values column (* row ch)))
+      (multiple-value-bind (text columns spec) (character-at-cursor frame column)
         (let ((x (float (* cell cw) 1d0)) (y (float top 1d0))
               (width (float (* columns cw) 1d0)))
           (multiple-value-bind (fg bg) (cursor-colours (frame-cursor-colour frame))
@@ -1203,9 +1220,9 @@ place. The texture, in the screen's own pixels, fills the picture's size."
                (gtk-widget-set-visible (first entry) nil)
                (setf (fourth entry) nil))))
 
-(defun show-ground (f width height)
-  "Show the window's ground colour across it, WIDTH by HEIGHT pixels, under
-the rows: a picture of one pixel, stretched to that size."
+(defun show-ground (f)
+  "Show the window's ground colour under the rows: a picture of one pixel,
+which GTK stretches to the window's size, whatever that becomes."
   (let ((colour (nth-value 1 (face-colours nil))) (ground (gtk-ground f)))
     (unless (equal colour (gtk-ground-colour f))
       (sb-alien:with-alien ((pixel (array (sb-alien:unsigned 8) 4)))
@@ -1219,8 +1236,7 @@ the rows: a picture of one pixel, stretched to that size."
           (g-bytes-unref bytes)
           (gtk-picture-set-paintable ground texture)
           (g-object-unref texture)))
-      (setf (gtk-ground-colour f) colour))
-    (gtk-widget-set-size-request ground width height)))
+      (setf (gtk-ground-colour f) colour))))
 
 (defun image-texture (image)
   "A texture of IMAGE's pixels as they are, for the graphics card to draw:
@@ -1344,15 +1360,14 @@ each row as kept painted (KEEP-ROWS) and given to the card once
 \(STRIP-TEXTURE), the frame's own pictures over them (PLACE-IMAGES), the
 cursor over those."
   (let* ((area (gtk-area f))
-         (width (gtk-widget-get-width area))
-         (height (gtk-widget-get-height area)))
+         (width (gtk-widget-get-width area)))
     (follow-display-scale f area)
     (destructuring-bind (top right bottom left) (gtk-padding f)
       (declare (ignore bottom))
       (let* ((cw (cell-width f)) (ch (cell-height f))
              (grid-width (* cw (grid-columns f (- width left right))))
              (slot 0))
-        (show-ground f width height)
+        (show-ground f)
         (loop for row-pieces across (keep-rows f grid-width (frame-rows frame) (frame-layouts f))
               for y from top by ch
               do (dolist (piece row-pieces)
@@ -1391,6 +1406,7 @@ other way are let go of (LET-GO-OF-PICTURES)."
     (let-go-of-pictures f on)
     (gtk-drawing-area-set-draw-func (gtk-area f) (if on (null-pointer) (callback on-draw))
                                     (window-data f) (null-pointer))
+    (gtk-widget-set-visible (gtk-ground f) on)
     (gtk-widget-set-visible (gtk-grid f) on)
     (gtk-widget-set-visible (gtk-pictures-layer f) on)
     (gtk-widget-set-visible (gtk-above f) on)))

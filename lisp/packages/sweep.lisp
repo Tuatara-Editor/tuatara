@@ -16,8 +16,8 @@ load-package names that package. A source a fetch or check runs for now is
 left alone, as are directories whose name begins with a full stop (a fetch's
 scratch) and anything that is not a directory of its own (a symbolic link)."
   (let* ((top (tuatara.io:native (packages-directory)))
-         (named (append (loop for (name source) in *declared-packages* when source collect (list name source))
-                        *left-out-packages*))
+         (named (loop for (name source) in (append *declared-packages* *left-out-packages*)
+                      when source collect (list name source)))
          (whole (loop for (nil . where) in *package-sources*
                       unless (local-source-p where) collect (package-source-name where)))
          (pairs (loop for (name source) in named
@@ -119,7 +119,7 @@ background with the settings of the editor's thread now (CALL-WITH-SWEEP-SETTING
   "The octets DIRECTORY, of the packages directory or the directory packages are
 compiled into, takes with the files of it compiled (DIRECTORY-OCTETS)."
   (+ (directory-octets directory)
-     (if (tuatara.io:path-within-p directory (tuatara.io:native (packages-directory)))
+     (if (tuatara.io:path-within-p directory (packages-directory :name-only t))
          (directory-octets (compiled-directory-of directory))
          0)))
 
@@ -140,13 +140,12 @@ as things are then: one something names by then, or whose source is being
 fetched, checked or loaded from, stays. Its files compiled go with it, and
 the space freed is said. Only the packages directory Tuatara keeps is
 touched, never a directory of yours, never through a link. When the init file
-was not read to its end, every package named after that point would look
-unused, so nothing is done until it is. Who signed a source's versions is
+was not read, or not to its end, or a line of it failed, a package named there
+would look unused, so nothing is done until that is mended. Who signed a source's versions is
 still remembered: a package fetched from it again is checked against that
 signer."
   (if *init-file-stop*
-      (message "The init file was not read to its end (line ~d: ~a); nothing is deleted until it is"
-               (user-count-number (1- (car *init-file-stop*)) :line) (cdr *init-file-stop*))
+      (message "The init file ~a; nothing is deleted until that is mended" (init-file-trouble))
       (start-sweep-job (make-package-sweep :look nil)
                        (lambda (job)
                          (setf (package-sweep-directories job)
@@ -297,7 +296,7 @@ then delete them one by one, each looked at again first (SWEEP-NEXT)."
                           :details (format nil
                                            "Package sources kept that nothing names now, in ~a:~%~%~
                                             ~:{  ~10@a  ~a~%~}~%  ~10@a  in all~%"
-                                           (abbreviated-path (tuatara.io:native (packages-directory)))
+                                           (abbreviated-path (packages-directory :name-only t))
                                            (mapcar (lambda (f) (list (tuatara.text:octets-words (third f)) (second f)))
                                                    directories)
                                            (tuatara.text:octets-words total)))

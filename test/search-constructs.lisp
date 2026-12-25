@@ -334,6 +334,25 @@ question as PATTERN/REPLACEMENT."
   (let ((crlf (format nil "a~c~cb" #\Return #\Newline)))
     (dolist (case `(("\\p{L}++" "ab1cd" ("ab" "cd"))
                     ("\\P{Lu}*+B" "xyB" ("xyB"))
+                    ;; quoted text in a set; blanks and notes before the quantifier in extended mode, and a note
+                    ;; holding what would be refused outside one
+                    ("[\\Q]\\E]++a" "a]]a" ("]]a"))
+                    ("(?x)a ++b" "aab a b" ("aab"))
+                    (,(format nil "(?x)a # \\K (one~%++b") "aab" ("aab"))
+                    ;; the + or ? after a quantifier, blanks and a comment between them; quoted blanks are kept
+                    ("(?x)a+ +b" "aab a b" ("aab"))
+                    ("(?x)a+ (?#n) +a" "aaa" ())
+                    ("(?x)a+ ?" "aa" ("a" "a"))
+                    ("(?x)a{1,2} ? b" "aab" ("aab"))
+                    ("a+(?#n)+a" "aaa" ())
+                    ("(?x)\\Qa b\\E c" "a bc" ("a bc"))
+                    ("(?:(?x)a b)\\ c" "ab c" ("ab c"))
+                    ;; extended mode asked for a group ends with it, and so does its being off
+                    ("(?x:a b)c d" "abc d abcd" ("abc d"))
+                    ("(?x:a b)++ d" "abab d" ("abab d"))
+                    ("(?ix:a b)C d" "ABC d ABc d" ("ABC d"))
+                    ("(?x)(?-x:a b)c d" "a bcd" ("a bcd"))
+                    ("(?i:a)++b" "aAb" ("aAb"))
                     ("(?<n>a)\\k<n>++" "aaa" ("aaa"))
                     ("a\\R\\n" ,crlf ())
                     ("a\\Rb" ,crlf (,crlf))
@@ -614,6 +633,23 @@ question as PATTERN/REPLACEMENT."
       (tuatara.defaults::state-list-drop saved (list "initkea"))
       (remhash "initkea" tuatara.syntax::**own-named-patterns**)
       (tuatara.syntax::forget-compiled-regexes))))
+
+(define-test (search-constructs named-pattern-keeps-its-blanks)
+  ;; a named pattern in extended mode finds what it finds outside it: its blanks and #, and those of a pattern it
+  ;; names, are its own, and extended mode goes on after it
+  (unwind-protect
+       (progn
+         (tuatara-user:define-named-pattern "caseno" "a case's number" "case #\\d+ of")
+         (tuatara-user:define-named-pattern "caseline" "a case and its year" "[[:caseno:]] \\d{4}")
+         (dolist (case '(("(?x)[[:caseno:]]" "case #12 of" ("case #12 of"))
+                         ("(?x) [[:caseno:]] \\s 2 0" "case #12 of 2026" ("case #12 of 20"))
+                         ("(?x:[[:caseline:]]) x" "case #12 of 2026 x" ("case #12 of 2026 x"))
+                         ("(?x)[[:caseno:]] ++ \\s" "case #1 ofcase #2 of " ("case #1 ofcase #2 of "))))
+           (destructuring-bind (pattern text finds) case
+             (is equal finds (construct-finds pattern text) "~s on ~s" pattern text)
+             (is equal finds (construct-finds-in-string pattern text) "~s on ~s, in a string" pattern text))))
+    (tuatara.syntax:forget-own-named-pattern "caseline")
+    (tuatara.syntax:forget-own-named-pattern "caseno")))
 
 (define-test (search-constructs own-named-pattern-refused-as-such)
   ;; a pattern of your own the searches cannot use is refused as any pattern is, named in the words

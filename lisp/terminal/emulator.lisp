@@ -269,6 +269,8 @@ printed or its whole text was read.")
   (graphics-generation 0 :type (unsigned-byte 64)
                        :documentation "What the library said of the pictures of EMULATOR when they were last counted.")
   (pictures-dropped nil :documentation "True once the pictures of EMULATOR were dropped.")
+  (cut-octets 0 :type unsigned-byte :documentation "The octets of the parts of pictures a frame of EMULATOR shows.")
+  (cuts-left-out nil :documentation "True once a frame of EMULATOR left out parts of pictures, for want of room.")
   (pictures (make-hash-table :test 'equal)
             :documentation "The pictures made for the editor from those of EMULATOR, by what they were made from.")
   (pictures-shown (make-hash-table :test 'equal)
@@ -1373,11 +1375,26 @@ pixels; NIL when it is not shown."
           (sb-sys:sap-ref-32 info (vt :render-info-source-width))
           (sb-sys:sap-ref-32 info (vt :render-info-source-height)))))
 
+(defun room-for-cut-p (emulator octets)
+  "True when EMULATOR may show a cut of a picture of OCTETS more in this frame,
+which it then counts: past the first, the cuts of a frame together take no
+more than the pictures may (EMULATOR's PICTURE-MEMORY), however often one is
+placed. The debug log says so the first time one is left out."
+  (let ((taken (emulator-cut-octets emulator)))
+    (if (or (zerop taken) (<= (+ taken octets) (emulator-picture-memory emulator)))
+        (setf (emulator-cut-octets emulator) (+ taken octets))
+        (unless (shiftf (emulator-cuts-left-out emulator) t)
+          (tuatara.runtime:queue-debug-report
+           :terminal (format nil "terminal ~d: parts of pictures not shown, past ~:d octets together"
+                             (emulator-id emulator) (emulator-picture-memory emulator)))
+          nil))))
+
 (defun placed-picture (emulator kept used id handle render-info)
   "The picture ID (its HANDLE) placed as RENDER-INFO (PLACEMENT-RENDER-INFO)
 says, cut to EMULATOR's screen: (IMAGE ROW COLUMN COLUMNS ROWS) as
 FRAME-PICTURES gives it, the cut made once and kept in KEPT, noted in USED;
-NIL when none of it shows."
+NIL when none of it shows, or when the cuts of this frame take all they may
+\(ROOM-FOR-CUT-P)."
   (destructuring-bind (rows columns row column sx sy sw sh) render-info
     ;; rows and columns off the screen, cut off
     (let* ((above (max 0 (- row))) (left (max 0 (- column)))
@@ -1387,19 +1404,23 @@ NIL when none of it shows."
       (when (and (plusp shown-rows) (plusp shown-columns) (plusp sw) (plusp sh))
         (multiple-value-bind (whole generation) (whole-picture kept id handle)
           (when whole
-            (let* ((key (list :part id generation sx sy sw sh rows columns above below left right))
-                   (part (or (car (gethash key kept))
-                             (let* ((width (tuatara.frontend:image-width whole))
-                                    (height (tuatara.frontend:image-height whole))
-                                    (y (min (+ sy (floor (* above sh) rows)) (1- height)))
-                                    (x (min (+ sx (floor (* left sw) columns)) (1- width)))
-                                    (h (max 1 (- (+ sy (floor (* (- rows below) sh) rows)) y)))
-                                    (w (max 1 (- (+ sx (floor (* (- columns right) sw) columns)) x))))
-                               (picture-part whole x y (min w (- width x)) (min h (- height y)))))))
-              (setf (gethash key kept) (list part)
-                    (gethash key used) t
-                    (gethash (list :whole id) used) t)
-              (list part (+ row above) (+ column left) shown-columns shown-rows))))))))
+            (let* ((width (tuatara.frontend:image-width whole))
+                   (height (tuatara.frontend:image-height whole))
+                   (y (min (+ sy (floor (* above sh) rows)) (1- height)))
+                   (x (min (+ sx (floor (* left sw) columns)) (1- width)))
+                   (h (min (- height y) (max 1 (- (+ sy (floor (* (- rows below) sh) rows)) y))))
+                   (w (min (- width x) (max 1 (- (+ sx (floor (* (- columns right) sw) columns)) x))))
+                   ;; places showing the same pixels share one cut
+                   (key (list :part id generation x y w h)))
+              (setf (gethash (list :whole id) used) t)
+              (when (or (gethash key used)
+                        ;; all of it is the picture itself, no cut
+                        (and (= w width) (= h height))
+                        (room-for-cut-p emulator (* w h (tuatara.frontend:image-channels whole))))
+                (let ((part (or (car (gethash key kept)) (picture-part whole x y w h))))
+                  (setf (gethash key kept) (list part)
+                        (gethash key used) t)
+                  (list part (+ row above) (+ column left) shown-columns shown-rows))))))))))
 
 (defun placeholder-pictures (emulator kept used virtual)
   "The pictures in text on EMULATOR's screen: each area of cells standing for
@@ -1437,11 +1458,14 @@ KEPT, noted in USED."
 shows them over its cells: each (IMAGE ROW COLUMN COLUMNS ROWS), ROW and
 COLUMN of the screen from 0, the part of a picture partly off the screen
 alone. Pictures are made once for each picture the program sends and kept
-\(EMULATOR's PICTURES) while it shows them. To be called holding the library."
+\(EMULATOR's PICTURES) while it shows them; the parts shown take no more
+memory together than the pictures may (ROOM-FOR-CUT-P). To be called holding
+the library."
   (let ((kept (emulator-pictures emulator))
         (used (setf (emulator-pictures-shown emulator) (emptied-table (emulator-pictures-shown emulator))))
         (shown '()) (virtual nil)
         (iterator (emulator-placements emulator)))
+    (setf (emulator-cut-octets emulator) 0)
     (sb-alien:with-alien ((graphics sb-sys:system-area-pointer (tuatara.runtime:null-pointer))
                           (id (sb-alien:unsigned 32) 0))
       (tuatara.io:with-foreign-memory (info (vt :render-info-size))

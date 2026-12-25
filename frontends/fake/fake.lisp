@@ -3,6 +3,7 @@
 
 (defpackage #:tuatara.frontend.fake
   (:use #:cl)
+  (:import-from #:tuatara.runtime #:define-record)
   (:documentation "A frontend that takes its events from a queue and paints into a vector of strings.")
   (:export #:fake-frontend #:make-fake-frontend #:fake-queue-keys #:fake-queue-event #:fake-screen #:fake-screen-line
            #:fake-cursor #:fake-cursor-shape #:fake-cursor-colour #:fake-frames #:fake-history #:fake-frame-showing
@@ -13,6 +14,20 @@
            #:fake-images #:fake-image-history #:fake-raised #:fake-bells))
 
 (in-package #:tuatara.frontend.fake)
+
+(define-record (painting (:constructor make-painting (height)) (:copier nil))
+  "A frame of HEIGHT rows a fake frontend is painting: a vector by row of each
+thing kept of a row, and the pictures put so far."
+  (height 0 :type fixnum :read-only t :documentation "How many rows PAINTING has.")
+  (screen (make-array height :initial-element "") :type simple-vector :read-only t
+   :documentation "The text of each row of PAINTING.")
+  (spans (make-array height :initial-element nil) :type simple-vector :read-only t
+   :documentation "The face spans of each row of PAINTING, lists of (START END FACE).")
+  (row-faces (make-array height :initial-element nil) :type simple-vector :read-only t
+   :documentation "The whole-row face of each row of PAINTING, or NIL.")
+  (row-scales (make-array height :initial-element nil) :type simple-vector :read-only t
+   :documentation "The parts of each row of PAINTING drawn large or moved down.")
+  (images '() :type list :documentation "The pictures put in PAINTING so far, the last put first."))
 
 (defclass fake-frontend ()
   ((width :initarg :width :initform 40 :accessor fake-width
@@ -25,10 +40,18 @@
            :documentation "A cons of the queued events, delivered in order, then :quit, and the last
 cell of their list, where the next is added; shared by the fake frontends of one editor's frames, as
 frames share one source of events.")
+   (wake :initarg :wake :initform (sb-thread:make-semaphore :name "fake frontend woken") :reader fake-wake
+         :documentation "Signalled by FRONTEND-WAKE, ending a wait for events; shared as the source is.")
    (pending :initform nil :accessor fake-pending
             :documentation "What FRONTEND-INPUT-PENDING-P answers: NIL, as though every key
 arrived after the work before it finished; true, as though keys were typed
 during it; or a function of the frontend asked each time.")
+   (frame :initform nil :accessor fake-frame
+          :documentation "The editor's frame the fake frontend shows, of those that take turns on it.
+Events queued name a frame only when they are given one.")
+   (painting :initform nil :accessor fake-painting
+             :documentation "The frame being painted, a PAINTING, or NIL between frames. What is read
+of the last frame, from any thread, changes only when a frame ends.")
    (screen :initform nil :accessor fake-screen
            :documentation "The last painted frame as a vector of strings, one per row.")
    (spans :initform nil :accessor fake-spans
@@ -79,7 +102,7 @@ terminal, whose font is not its own.")
 list, when it shows pictures; NIL when it shows none.")
    (images :initform '() :accessor fake-images
            :documentation "The pictures put in the last frame, each (IMAGE ROW COLUMN COLUMNS ROWS
-OFFSET), in the order put once the frame has ended (the last put first while it is painted).")
+OFFSET), in the order put.")
    (image-history :initform '() :accessor fake-image-history
                   :documentation "The pictures of every frame painted, newest first, as FAKE-IMAGES has them.")
    (raised :initform 0 :accessor fake-raised
@@ -106,7 +129,10 @@ painted, for a run of many keys whose memory is measured."
   (make-instance 'fake-frontend :width width :height height :colours colours :font-steps font-steps
                                 :fonts fonts :font-faces font-faces :desktop-style desktop-style
                                 :cell-pixels cell-pixels :keep-history keep-history
-                                :source (if joining (fake-source joining) (cons '() nil))))
+                                :source (if joining (fake-source joining) (cons '() nil))
+                                :wake (if joining
+                                          (fake-wake joining)
+                                          (sb-thread:make-semaphore :name "fake frontend woken"))))
 
 (defmethod tuatara.frontend:frontend-another ((f fake-frontend))
   ;; a fake window opens another beside it, alike, reading the same events; a fake terminal none
@@ -126,18 +152,25 @@ painted, for a run of many keys whose memory is measured."
   (values-list (fake-cell-pixels f)))
 
 (defmethod tuatara.frontend:frontend-put-image ((f fake-frontend) image row column columns rows &optional offset)
-  (push (list image row column columns rows offset) (fake-images f)))
+  (push (list image row column columns rows offset) (painting-images (fake-painting f))))
 
 (defmethod tuatara.frontend:frontend-colour-count ((f fake-frontend))
   (fake-colours f))
 
 (defmethod tuatara.frontend:frontend-read-event-timeout ((f fake-frontend) seconds)
-  ;; with nothing queued, wait SECONDS and tick instead of ending the session
-  ;; while work runs in the background, so that it finishes first; a tick
+  ;; with nothing queued, wait SECONDS or until woken and tick instead of ending
+  ;; the session while work runs in the background, so that it finishes first; a tick
   ;; function that only wants to look again later does not keep the session up
   (cond ((fake-events f) (tuatara.frontend:frontend-read-event f))
-        (tuatara.command:*background-work* (sleep seconds) (tuatara.frontend:make-event :tick))
+        (tuatara.command:*background-work*
+         ;; the wakes until now all end this one wait
+         (when (sb-thread:wait-on-semaphore (fake-wake f) :timeout seconds)
+           (loop while (sb-thread:try-semaphore (fake-wake f))))
+         (tuatara.frontend:make-event :tick))
         (t (tuatara.frontend:make-event :quit))))
+
+(defmethod tuatara.frontend:frontend-wake ((f fake-frontend))
+  (sb-thread:signal-semaphore (fake-wake f)))
 
 (defmethod tuatara.frontend:frontend-set-clipboard ((f fake-frontend) text)
   (setf (fake-clipboard f) (copy-seq text))
@@ -167,6 +200,12 @@ painted, for a run of many keys whose memory is measured."
                          (string-equal family (format nil "~{~a~^ ~}" (subseq family-words 0 family-words-n))))))
                 (fake-fonts f))
       (setf (fake-font f) (if sized name (format nil "~a 11" name))))))
+
+(defmethod tuatara.frontend:frontend-frame ((f fake-frontend))
+  (fake-frame f))
+
+(defmethod (setf tuatara.frontend:frontend-frame) (frame (f fake-frontend))
+  (setf (fake-frame f) frame))
 
 (defmethod tuatara.frontend:frontend-raise ((f fake-frontend))
   (incf (fake-raised f)))
@@ -238,15 +277,11 @@ typed in FRAME, one of the editor's frames, when given."
   (fake-desktop-style f))
 
 (defmethod tuatara.frontend:frontend-begin-frame ((f fake-frontend))
-  (setf (fake-images f) '()
-        (fake-screen f) (make-array (fake-height f) :initial-element "")
-        (fake-spans f) (make-array (fake-height f) :initial-element nil)
-        (fake-row-faces f) (make-array (fake-height f) :initial-element nil)
-        (fake-row-scales f) (make-array (fake-height f) :initial-element nil)))
+  (setf (fake-painting f) (make-painting (fake-height f))))
 
 (defmethod tuatara.frontend:frontend-put-row ((f fake-frontend) row string &key face spans scales over parts)
   (declare (ignore parts))
-  (when (< row (fake-height f))
+  (when (< row (painting-height (fake-painting f)))
     ;; what is drawn over the row shown in its text, as a terminal would show it
     (dolist (part (reverse over))
       (destructuring-bind (left text spans) part
@@ -256,21 +291,29 @@ typed in FRAME, one of the editor's frames, when given."
                                                                       (length string))))
                           (copy-seq string))))
           (setf string (replace padded text :start1 left)))))
-    (setf (aref (fake-screen f) row) string
-          (aref (fake-spans f) row) spans
-          (aref (fake-row-faces f) row) face
-          (aref (fake-row-scales f) row) scales)))
+    (let ((painting (fake-painting f)))
+      (setf (aref (painting-screen painting) row) string
+            (aref (painting-spans painting) row) spans
+            (aref (painting-row-faces painting) row) face
+            (aref (painting-row-scales painting) row) scales))))
 
 (defmethod tuatara.frontend:frontend-set-cursor ((f fake-frontend) row column shape &optional colour)
   (setf (fake-cursor f) (cons row column) (fake-cursor-shape f) shape (fake-cursor-colour f) colour))
 
 (defmethod tuatara.frontend:frontend-end-frame ((f fake-frontend))
-  (incf (fake-frames f))
   (unless (fake-keep-history f)
     (setf (fake-history f) '() (fake-image-history f) '() (fake-face-history f) '()))
+  (let ((painting (shiftf (fake-painting f) nil)))
+    ;; the screen last: a test waiting for its text finds the rest of the frame there
+    (setf (fake-images f) (nreverse (painting-images painting))
+          (fake-spans f) (painting-spans painting)
+          (fake-row-faces f) (painting-row-faces painting)
+          (fake-row-scales f) (painting-row-scales painting)
+          (fake-screen f) (painting-screen painting)))
   (push (copy-seq (fake-screen f)) (fake-history f))
-  (push (setf (fake-images f) (nreverse (fake-images f))) (fake-image-history f))
-  (push (cons (copy-seq (fake-spans f)) (copy-seq (fake-row-faces f))) (fake-face-history f)))
+  (push (fake-images f) (fake-image-history f))
+  (push (cons (copy-seq (fake-spans f)) (copy-seq (fake-row-faces f))) (fake-face-history f))
+  (incf (fake-frames f)))
 
 (defun fake-frame-with (frontend text)
   "The most recent frame with a row containing TEXT, as three values: its screen

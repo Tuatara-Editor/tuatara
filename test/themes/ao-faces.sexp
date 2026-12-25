@@ -420,7 +420,7 @@
 (ao-light :org-upcoming-distant-deadline "#222222" nil nil nil nil nil nil nil nil nil nil ("#222222" "#ffffff" nil))
 (ao-light :org-verbatim "#222222" nil nil nil nil nil nil nil nil nil nil ("#222222" "#ffffff" nil))
 (ao-light :org-wait "#946c00" nil nil nil nil nil nil nil nil nil nil ("#946c00" "#ffffff" nil))
-(ao-light :paren-match "#ff9000" "#ffffff" nil nil nil nil nil nil nil nil nil ("#ff9000" "#ffffff" nil))
+(ao-light :paren-match "#a85f00" "#ffffff" nil nil nil nil nil nil nil nil nil ("#a85f00" "#ffffff" nil))
 (ao-light :paren-mismatch "#222222" "#f8cfcb" nil nil nil nil nil nil nil nil nil ("#222222" "#f8cfcb" nil))
 (ao-light :popup "#222222" "#fafafa" nil nil nil nil nil nil nil nil nil ("#222222" "#fafafa" nil))
 (ao-light :popup-annotation "#0a66c2" nil nil nil nil nil nil nil nil nil nil ("#0a66c2" "#ffffff" nil))

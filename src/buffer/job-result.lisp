@@ -155,37 +155,39 @@ whole text, or the changes carried over do not lead to FINAL; true otherwise."
             (push batches groups)))
         (when (tuatara.text:ropes-same-octets-p text final)
           (let* ((table (buffer-batch-contents buffer))
+                 (from (buffer-version buffer))
+                 (swapped (tuatara.text:swap-batch (tuatara.text:version-rope from) final final-forward final-backward))
                  (began (let ((oldest (and later (car (last (car (last later)))))))
                           (and oldest (car (gethash oldest table)))))
-                 (swapped (swap-whole-text buffer final final-forward final-backward))
-                 (now (buffer-content-number buffer))
-                 (before (or began (car (gethash swapped table))))
+                 (now (next-content-number buffer))
+                 (before (or began (buffer-content-number buffer)))
                  (work (tuatara.text:swap-batch (tuatara.text:swap-before begun) rope forward
-                                                (tuatara.text:swap-backward begun))))
-            (remhash swapped table)
-            ;; the content numbers before and after each step, for undo to know the text saved
-            (setf (gethash work table) (cons before (if groups (decf *made-content-number*) now)))
-            (loop for (batches . more) on (reverse groups)
-                  for from = (cdr (gethash work table)) then to
+                                                (tuatara.text:swap-backward begun)))
+                 (made (append groups
+                               (if (and join since)
+                                   (cons (cons work (car since)) (cdr since))
+                                   (cons (list work) since))))
+                 (carried (loop for group in groups append group))
+                 (work-held (held-if-counted buffer work))
+                 (more-held (and work-held
+                                 (- (+ work-held (group-held-octets buffer carried))
+                                    (loop for group in later sum (group-held-octets buffer group))))))
+            (check-swap buffer final nil)
+            ;; the content numbers before and after each change, for undo to know the text saved
+            (setf (gethash work table) (cons before (if carried (decf *made-content-number*) now)))
+            (loop for (batch . more) on (reverse carried)
+                  for number = (cdr (gethash work table)) then to
                   for to = (if more (decf *made-content-number*) now)
-                  do (dolist (batch batches) (setf (gethash batch table) (cons from to))))
-            (setf (buffer-undo-stack buffer)
-                  (append groups
-                          (if (and join since)
-                              (cons (cons work (car since)) (cdr since))
-                              (cons (list work) since)))
-                  (buffer-redo-stack buffer) '())
-            (add-held buffer (- (+ (batch-held-octets buffer work)
-                                   (loop for group in groups sum (group-held-octets buffer group)))
-                                (loop for group in later sum (group-held-octets buffer group)))
-                      0)
-            ;; a place in the history at SINCE or above it stays above the same changes, the work under them
-            (dolist (place (buffer-local buffer 'undo-places))
-              (when (and (tailp (car place) stack) (tailp since (car place)))
-                (setf (car place) (nthcdr (- (length groups) (length (ldiff (car place) since)))
-                                          (buffer-undo-stack buffer)))))
-            (let-go-of-oldest-changes buffer)
+                  do (setf (gethash batch table) (cons number to)))
+            (sb-sys:without-interrupts
+              (commit-change buffer from final swapped made '() now more-held 0)
+              ;; a place in the history at SINCE or above it stays above the same changes, the work under them
+              (dolist (place (buffer-local buffer 'undo-places))
+                (when (and (tailp (car place) stack) (tailp since (car place)))
+                  (setf (car place) (nthcdr (- (length groups) (length (ldiff (car place) since))) made)))))
             (keep-within-narrowing buffer)
+            (unwind-protect (let-go-of-oldest-changes buffer)
+              (tell-of-change buffer swapped))
             t))))))
 
 (defun buffer-take-in-job-result (buffer final forward backward &key (since nil since-p) begun join)
@@ -207,7 +209,6 @@ error when the buffer is read-only. Returns :WHERE-BEGUN or :ON-TOP, for
 where it went."
   (if (and since-p begun (lay-out-where-begun buffer since begun final forward backward join))
       :where-begun
-      (progn (buffer-swap-text buffer final forward backward)
-             (when (and join since (eq (cdr (buffer-undo-stack buffer)) since))
-               (merge-undo-groups buffer (cdr since)))
+      (progn (buffer-swap-text buffer final forward backward
+                               :join (and join since (eq (buffer-undo-stack buffer) since)))
              :on-top)))

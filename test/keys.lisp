@@ -9,15 +9,6 @@ keys bound at the time, a rebinding included, in :help-key-binding; \\<KEYMAP> n
 look in, \\{KEYMAP} gives its summary, \\`KEYS' a key sequence as it is, \\= quotes what follows;
 every docstring names real commands and keymaps.")
 
-(defmacro with-editor-session ((editor &rest keys) &body body)
-  "Run BODY with EDITOR, a session run through KEYS (as RUN-KEYS takes them),
-the editor TUATARA.COMMAND:*EDITOR* is bound to."
-  (let ((f (gensym "FRONTEND")))
-    `(multiple-value-bind (,f ,editor) (run-keys ,@(or keys (list "")))
-       (declare (ignorable ,f))
-       (let ((tuatara.command:*editor* ,editor))
-         ,@body))))
-
 (define-test (keys-in-text substituted)
   (with-editor-session (editor)
     (flet ((keys (text &rest options) (apply #'tuatara.command:substitute-command-keys text options)))

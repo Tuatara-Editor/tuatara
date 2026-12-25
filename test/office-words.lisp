@@ -48,8 +48,8 @@ STYLES the inside of its styles.xml."
                             "</table:table-row></table:table>")
                :automatic "<style:style style:name='H' style:family='paragraph'><style:text-properties text:display='none'/></style:style>")))
     (note-holds note "| Kea seen[fn:1] | 12[fn:c1] | +eleven+twelve | [hidden: secret \\vert{} words] |"
-                "[fn:1] At dawn." "[fn:c1] Comment by Cy: Check this" "- Inserted by Bo :: twelve"
-                "- Deleted by Ana :: eleven")))
+                "[fn:1] At dawn." "[fn:c1] Comment by Cy: Check this" "- Inserted by Bo, no time given :: twelve"
+                "- Deleted by Ana, no time given :: eleven")))
 
 (define-test (office-view odf-changes-between-paragraphs)
   ;; a tracked change over whole paragraphs, marked between them, has its words, and a deletion its place
@@ -60,7 +60,8 @@ STYLES the inside of its styles.xml."
                             "<text:changed-region text:id='d'><text:deletion><office:change-info><dc:creator>Bo</dc:creator></office:change-info><text:p>gone away</text:p></text:deletion></text:changed-region></text:tracked-changes>"
                             "<text:p>Before</text:p><text:change-start text:change-id='i'/><text:p>One more.</text:p><text:p>And another.</text:p><text:change-end text:change-id='i'/>"
                             "<text:change text:change-id='d'/><text:p>After</text:p>"))))
-    (note-holds note "- Inserted by Ann :: One more. And another." (format nil "another.~%~%+gone away+~%~%After"))))
+    (note-holds note "- Inserted by Ann, no time given :: One more. And another."
+                (format nil "another.~%~%+gone away+~%~%After"))))
 
 (define-test (office-view odf-open-insertions-in-time)
   ;; insertions begun and never ended, or ended in the order begun, take time in step with their number
@@ -163,7 +164,7 @@ STYLES the inside of its styles.xml."
                (cons "word/styles.xml"
                      (format nil "<w:styles ~a><w:style w:styleId='LB'><w:name w:val='List Bullet'/><w:pPr><w:numPr><w:numId w:val='1'/></w:numPr></w:pPr></w:style><w:style w:styleId='LN'><w:pPr><w:numPr><w:numId w:val='2'/></w:numPr></w:pPr></w:style><w:style w:styleId='LN2'><w:basedOn w:val='LN'/><w:pPr><w:numPr><w:numId w:val='2'/></w:numPr></w:pPr></w:style><w:style w:styleId='Mine'><w:basedOn w:val='LN'/></w:style><w:style w:styleId='H1'><w:name w:val='heading 1'/></w:style><w:style w:styleId='Part'><w:basedOn w:val='H1'/></w:style></w:styles>" *ooxml-test-w*))
                (cons "word/numbering.xml"
-                     (format nil "<w:numbering ~a><w:abstractNum w:abstractNumId='0'><w:lvl w:ilvl='0'><w:numFmt w:val='bullet'/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId='1'><w:lvl w:ilvl='0'><w:numFmt w:val='decimal'/></w:lvl><w:lvl w:ilvl='1'><w:pStyle w:val='LN2'/><w:numFmt w:val='decimal'/></w:lvl></w:abstractNum><w:num w:numId='1'><w:abstractNumId w:val='0'/></w:num><w:num w:numId='2'><w:abstractNumId w:val='1'/></w:num></w:numbering>" *ooxml-test-w*))
+                     (format nil "<w:numbering ~a><w:abstractNum w:abstractNumId='0'><w:lvl w:ilvl='0'><w:numFmt w:val='bullet'/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId='1'><w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='decimal'/><w:lvlText w:val='%1.'/></w:lvl><w:lvl w:ilvl='1'><w:start w:val='1'/><w:pStyle w:val='LN2'/><w:numFmt w:val='decimal'/><w:lvlText w:val='%2.'/></w:lvl></w:abstractNum><w:num w:numId='1'><w:abstractNumId w:val='0'/></w:num><w:num w:numId='2'><w:abstractNumId w:val='1'/></w:num></w:numbering>" *ooxml-test-w*))
                (docx-test-body
                 (format nil "~{~a~}"
                         (loop for (text style more) in '(("Chapter" "Part") ("dot" "LB") ("first" "LN") ("inner" "LN2")

@@ -1,22 +1,23 @@
 # tools/fuzz-helper.py --- Send the syntax helper requests made to be wrong.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Run by tools/fuzz-helper.sh: python3 -I tools/fuzz-helper.py HELPER GRAMMARS ROUNDS SEED LOG [two]
-# Starts HELPER (syntax/helper.c, built with the sanitizers) on the grammars of
-# GRAMMARS, as the editor starts it, and sends it ROUNDS rounds of requests of
-# every kind it takes, and some it does not: each made from the parsers,
+# Starts HELPER (syntax/helper.c, built with the sanitizers) on the grammars
+# of GRAMMARS, as the editor starts it, and sends it ROUNDS rounds of requests
+# of every kind it takes, and some it does not: each made from the parsers,
 # trees and queries it holds, then often with its numbers, counts and lengths
 # made wrong, cut short or replaced by random octets, all from SEED. The text
 # a parse asks for is given from texts made to be hard on a parser. Fails
-# (exit 1) when the helper does not first say the protocol it speaks, it
-# ends, a reply does not answer the request it follows, or a reply of
-# matches is not made as the op says (CHECKED) or comes long after its
-# time; a connection the helper closes on a request it cannot read is opened
-# again. What the helper writes, its sanitizers' reports among it,
-# goes to LOG; the last requests sent, each its op and body in hexadecimal,
-# to LOG.last when the helper ends. With two, a second connection, from a
-# thread of its own, lets go of, edits, copies and runs the trees and queries
-# the first is using, all the while: as it parses, matches or reads them, or
-# makes large rules and answers with them.
+# (exit 1) when the helper does not first say the protocol it speaks, it makes
+# no parser or no rules for one of the languages, it ends, a reply does not
+# answer the request it follows, or a reply of matches is not made as the op
+# says (CHECKED) or comes long after its time; a connection the helper closes
+# on a request it cannot read is opened again. What the helper writes, its
+# sanitizers' reports among it, goes to LOG; the last requests sent, each its
+# op and body in hexadecimal, to LOG.last when the helper ends, gives no
+# answer or a wrong one. With two, a second connection, from a thread of its
+# own, lets go of, edits, copies and runs the trees and queries the first is
+# using, all the while: as it parses, matches or reads them, or makes large
+# rules and answers with them.
 """Send the syntax helper requests made to be wrong; see the comment above."""
 import array, collections, itertools, random, socket, struct, subprocess, sys, threading, time
 
@@ -32,7 +33,7 @@ KNOWN = [OP_GRAMMAR, OP_PARSER, OP_PARSER_DELETE, OP_PARSE, OP_COPY, OP_TREE_DEL
          OP_DISABLE, OP_MATCHES, OP_ANCESTRY, OP_SELECT, OP_CHILDREN, OP_HAS_ERROR, OP_RESET, OP_MEMORY,
          OP_PARSE_RANGES, OP_MATCHES_MANY, OP_CHILDREN_MANY, OP_EDITS]
 # what the helper says it speaks as it starts (OP_VERSION), and the statuses of a reply refused
-PROTOCOL, TOO_LARGE, TOO_MANY, PARTIAL = 5, 2, 3, 4
+PROTOCOL, TOO_LARGE, TOO_MANY, PARTIAL = 6, 2, 3, 4
 # the octets given for a part's matches in place of them: none known, too many; the top bit of any other
 # says the query cursor dropped some of them
 NO_MATCHES, TOO_MANY_LENGTH, PARTIAL_LENGTH = 0xffffffff, 0xfffffffe, 0x80000000
@@ -166,6 +167,8 @@ lengths = {}
 # the numbers of the queries holding the large rules
 large = set()
 using = []
+# the languages the first requests made both a parser and rules for
+made = set()
 
 
 def interfere(rnd):
@@ -211,6 +214,13 @@ def silent():
     return 'no answer from the helper in 120 seconds; the requests sent are in %s.last' % log
 
 
+def wrong(why):
+    """What a failure says of a reply that is not as it should be, WHY saying how, with the requests sent kept
+    in LOG.last: two connections' order is not made again by the seed."""
+    write_last()
+    return '%s; the requests sent are in %s.last' % (why, log)
+
+
 def interfering():
     """The second connection's thread, all the while: a connection the helper closes is replaced at
     once and counted; a reply that does not answer its request fails the run."""
@@ -220,7 +230,7 @@ def interfering():
         try:
             interfere(rnd)
         except Mismatch as why:
-            failures.append(str(why))
+            failures.append(wrong(why))
             stopping.set()
         except socket.timeout:
             if proc.poll() is not None:
@@ -259,7 +269,7 @@ def made_request():
     elif op == OP_PARSE:
         text = rnd.choice(TEXTS)
         body = (u(parser, a([tree, 0, word()]), rnd.choice([0, 1, 2000]))
-                + struct.pack('<Q', rnd.choice([0, 1 << 20, 1 << 40])))
+                + struct.pack('<QI', rnd.choice([0, 1 << 20, 1 << 40]), rnd.randrange(8)))
     elif op in (OP_COPY, OP_TREE_DELETE, OP_HAS_ERROR):
         body = u(a([tree, word()]))
     elif op == OP_QUERY:
@@ -458,6 +468,8 @@ def first_requests():
         status, data = request(OP_QUERY, u(number, len(name)) + padded(name.encode()) + source)
         if status == 0 and data[:4] == u(0):
             queries[name] = number
+            if name in parsers:
+                made.add(name)
 
 
 def one_round():
@@ -478,7 +490,8 @@ def one_round():
     if rnd.random() < 0.05 and parsers:
         # a parse stopped over the first connection, which has no reply
         with connecting:
-            first.sendall(u(4, 0, OP_CANCEL) + u(rnd.choice(list(parsers.values()) + [0, 0xffffffff])))
+            first.sendall(u(8, 0, OP_CANCEL) + u(rnd.choice(list(parsers.values()) + [0, 0xffffffff]),
+                                                 rnd.randrange(8)))
     while len(trees) > 40:
         with held:
             gone = trees.pop(0)
@@ -504,7 +517,8 @@ for step in itertools.chain([first_requests], itertools.repeat(one_round, rounds
         if conn is None:
             break
     except Mismatch as why:
-        print(why)
+        print(wrong(why))
+        proc.kill()
         sys.exit(1)
     finally:
         # the second connection's thread, once the first requests are made or given up
@@ -512,6 +526,10 @@ for step in itertools.chain([first_requests], itertools.repeat(one_round, rounds
             threading.Thread(target=interfering, daemon=True).start()
 
 stopping.set()
+# without a parser and rules for each language, the requests after reached little of the helper
+unmade = [name for name in LANGUAGES if name not in made]
+if unmade and not failures and proc.poll() is None:
+    failures.append('no parser or no rules made for %s: nothing is known of the helper' % ', '.join(unmade))
 if failures:
     print(failures[0])
     sys.exit(1)

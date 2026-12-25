@@ -164,16 +164,19 @@ description="Tuatara edits text in the terminal and in a window of its own: Org
 files, code with tree-sitter colours and language servers, CSV files of many
 gigabytes, mail folders and directories of files, with DONKEY's modal keys or
 plain ones."
+
+tools/release.sh >/dev/null
 # Tuatara's licence, Ghostty's (the terminal library), those of what the
-# terminal library compiles in and each grammar's, a grammar's expression
-# taken term by term, a choice of licences kept in parentheses
+# terminal library just built compiles in and each grammar's, a grammar's
+# expression taken term by term, a choice of licences kept in parentheses;
+# with either list missing, the script stops here
+library_licences="$(cut -f2 build/terminal/licenses/licenses.tsv)"
+grammar_licences="$(grep -v '^#' syntax/grammars.tsv | cut -f4)"
 licences="GPL-3.0-or-later AND MIT"
 while IFS= read -r licence; do
   case " AND $licences AND " in *" AND $licence AND "*) ;; *) licences="$licences AND $licence" ;; esac
-done < <({ cut -f2 build/terminal/licenses/licenses.tsv; grep -v '^#' syntax/grammars.tsv | cut -f4; } |
+done < <(printf '%s\n' "$library_licences" "$grammar_licences" |
          sed 's/ AND /\n/g' | sed '/ OR /{/^(/!s/.*/(&)/}' | sort -u)
-
-tools/release.sh >/dev/null
 rm -rf "$stage"
 mkdir -p "$stage/usr/lib" "$stage/usr/bin" "$stage/usr/share/applications" \
          "$stage/usr/share/licenses/tuatara" "$stage/usr/share/man/man1" "$stage/usr/share/man/man5" \

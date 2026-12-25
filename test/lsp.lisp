@@ -97,6 +97,14 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
   ;; a number's exponent bounded: neither a hang nor an overflow
   (is = most-positive-double-float (tuatara.text:json-read "1e999999999"))
   (is = 0d0 (tuatara.text:json-read "1e-999999999"))
+  (is = most-negative-double-float (tuatara.text:json-read "-1e999999999"))
+  ;; a long fraction made up for by a large exponent, and the other way round
+  (is = 1d249 (tuatara.text:json-read (format nil "0.~a1e1200" (make-string 950 :initial-element #\0))))
+  (is = 1d-251 (tuatara.text:json-read (format nil "1~ae-1201" (make-string 950 :initial-element #\0))))
+  ;; the smallest doubles and a nought with a sign read back as written
+  (dolist (double (list 1d-310 least-positive-double-float (- least-positive-double-float) -0d0 0d0
+                        least-positive-normalized-double-float most-positive-double-float))
+    (is eql double (tuatara.text:json-read (tuatara.text:json-write double))))
   (is = 12345678901234567890123 (tuatara.text:json-read "12345678901234567890123")))
 
 (define-test (lsp tools-of-languages)
@@ -314,8 +322,11 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
   ;; a save asked for while a save's formatting by a language server is awaited waits for it, as it does for a
   ;; formatter's, and starts no second formatting
   (with-test-buffer (buffer "*format waiting*" :text "x")
-    (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::formatting-to-save) t)
-    (is eq :later (tuatara.lsp::format-before-save buffer))))
+    (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::formats-asked) 1
+          (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves) (list (list nil)))
+    (is eq :later (tuatara.lsp::format-before-save buffer))
+    ;; one that asks for no more than the one waiting is that one
+    (is = 1 (length (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves)))))
 
 (define-test (lsp format-refused)
   ;; an encrypted file's text is kept from other programs: never a formatter's
@@ -2290,8 +2301,7 @@ line by line from the whole text, an oracle for ORG-BLOCKS-SHADOW."
                              for cut = (min (or indent 0) (length l))
                              for rest = (subseq l cut)
                              do (setf (aref shown k)
-                                      (if (or (uiop:string-prefix-p ",*" rest)
-                                              (uiop:string-prefix-p ",#+" rest)) (subseq rest 1) rest)))))
+                                      (if (cl-ppcre:scan "^,+(\\*|#\\+)" rest) (subseq rest 1) rest)))))
                    (setf open nil))
                  (multiple-value-bind (match groups)
                      (cl-ppcre:scan-to-strings "(?i)^[ \\t]*#\\+begin_src[ \\t]+([^ \\t\\r]+)" line)
@@ -3391,11 +3401,36 @@ which offers CAPABILITY and never answers: the buffer and the server."
 (defun watched-test-tree (root)
   "A tree of the project at ROOT, its directories found now, ready (PROJECT-DIRECTORIES)."
   (let ((tree (tuatara.lsp::make-watched-tree root)))
-    (multiple-value-bind (directories stamps) (tuatara.lsp::project-directories root)
+    (multiple-value-bind (directories stamps read-at) (tuatara.lsp::project-directories root)
       (setf (tuatara.lsp::watched-tree-directories tree) directories
             (tuatara.lsp::watched-tree-stamps tree) stamps
+            (tuatara.lsp::watched-tree-read-at tree) read-at
             (tuatara.lsp::watched-tree-ready tree) t))
     tree))
+
+(define-test (lsp watched-directories-know-when-they-were-read)
+  ;; each directory of a project has the stamp it was last listed at, a changed one its new one, one gone none
+  (with-test-directory (dir)
+    (dolist (name '("src/x.rs" "docs/y.md"))
+      (put-file (ensure-directories-exist (merge-pathnames name dir)) "x"))
+    (sleep 0.2)
+    (let* ((root (namestring dir))
+           (src (concatenate 'string root "src/"))
+           (docs (concatenate 'string root "docs/"))
+           (tree (watched-test-tree root))
+           (tuatara.lsp::*lsp-watched-trees* (alexandria:plist-hash-table (list root tree) :test 'equal)))
+      (flet ((as-read-p (directory)
+               (let ((read (tuatara.lsp::lsp-directory-read-at directory)))
+                 (and read (tuatara.io:same-state-p read (tuatara.io:path-stamp directory))))))
+        (true (every #'as-read-p (list root src docs)))
+        (put-file (merge-pathnames "src/z.rs" dir) "z")
+        (false (as-read-p src))
+        (sleep 0.2)
+        (tuatara.lsp::directory-changes tree src)
+        (true (as-read-p src))
+        (uiop:delete-directory-tree (pathname docs) :validate t)
+        (tuatara.lsp::directory-changes tree root)
+        (false (tuatara.lsp::lsp-directory-read-at docs))))))
 
 (define-test (lsp watched-tree-made-at-once)
   ;; directories made at once, one in another, are all watched, the files in them told as made
@@ -3728,7 +3763,7 @@ which offers CAPABILITY and never answers: the buffer and the server."
   (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "waits.py"))))
     (unwind-protect
          (progn
-           (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::formatting-to-save) t)
+           (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves) (list (list nil)))
            (sb-int:encapsulate 'tuatara.lsp::formatting-p 'going (lambda (function buffer)
                                                                    (declare (ignore function buffer))
                                                                    t))
@@ -4012,3 +4047,363 @@ which offers CAPABILITY and never answers: the buffer and the server."
                                       (tuatara.lsp::resolve-shown-lenses buffer (cons 0 3))))))
           (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-docs) nil)
           (tuatara.buffer:kill-buffer buffer))))))
+
+(defun text-edit-json (line character end-line end-character text)
+  "A server's TextEdit putting TEXT in the place of LINE and CHARACTER to END-LINE and END-CHARACTER."
+  (flet ((at (line character) (tuatara.text:json-object "line" line "character" character)))
+    (tuatara.text:json-object "range" (tuatara.text:json-object "start" (at line character)
+                                                                "end" (at end-line end-character))
+                              "newText" text)))
+
+(defmacro with-one-doc ((buffer doc server &key shadow) text &body body)
+  "Run BODY with BUFFER, DOC and SERVER as ONE-DOC-SESSION gives them of TEXT, the document the source blocks of the
+language SHADOW when given, in a session of an editor, nothing untrusted; the buffer goes after."
+  `(let ((tuatara.lsp::*lsp-doc-spec-functions* '())
+         (tuatara-user:*untrusted-directories* '()))
+     (with-editor-session (editor)
+       (multiple-value-bind (,buffer ,doc ,server) (one-doc-session ,text ,shadow)
+         (declare (ignorable ,doc ,server))
+         (unwind-protect (progn ,@body)
+           (setf (tuatara.buffer:buffer-local ,buffer 'tuatara.lsp::lsp-docs) nil)
+           (tuatara.buffer:kill-buffer ,buffer))))))
+
+(define-test (lsp edits-of-a-notes-code-keep-its-blocks)
+  ;; what a server puts in an indented block has the block's indentation and Org's commas; what it puts above the
+  ;; code goes to the first code after it, never into the prose; what would change the prose is refused
+  (let ((python (tuatara.defaults::find-language 'python))
+        (note (format nil "#+title: Note~%~%#+begin_src python~%  def f():~%      return 1~%#+end_src~%")))
+    (loop for (what edit wanted refused) in
+          (list (list "a line before the first" (text-edit-json 3 0 3 0 (format nil "import os~%"))
+                      (list "  import os" "  def f():" "      return 1"))
+                (list "an import at the top" (text-edit-json 0 0 0 0 (format nil "import os~%"))
+                      (list "  import os" "  def f():" "      return 1"))
+                (list "an import with no newline" (text-edit-json 1 0 1 0 "import os")
+                      (list "  import os" "  def f():" "      return 1"))
+                (list "a line past the end" (text-edit-json 6 0 6 0 (format nil "g = f~%"))
+                      (list "  def f():" "      return 1" "  g = f"))
+                (list "two lines in one's place" (text-edit-json 4 4 4 12 (format nil "x = 2~%~%    return x"))
+                      (list "  def f():" "      x = 2" "" "      return x"))
+                (list "lines Org would read" (text-edit-json 4 4 4 12 (format nil "return (2~%* 3)~%#+x"))
+                      (list "  def f():" "      return (2" "  ,* 3)" "  ,#+x"))
+                (list "the last line taken out" (text-edit-json 4 0 5 0 "") (list "  def f():"))
+                (list "a name in a line" (text-edit-json 3 4 3 5 "g") (list "  def g():" "      return 1"))
+                (list "the prose replaced" (text-edit-json 0 0 3 0 "") (list "  def f():" "      return 1")
+                      "outside its code")
+                (list "a line ending the block" (text-edit-json 4 4 4 12 (format nil "x~%    #+end_src"))
+                      (list "  def f():" "      return 1") "end the source block"))
+          do (with-one-doc (buffer doc server :shadow python) note
+               (let ((outcome (tuatara.lsp::lsp-apply-file-edits server "file:///tmp/one.py" (vector edit))))
+                 (if refused
+                     (true (and (stringp outcome) (search refused outcome)) "~a: ~a" what outcome)
+                     (is eq t outcome "~a: ~a" what outcome)))
+               (is string= (format nil "#+title: Note~%~%#+begin_src python~%~{~a~%~}#+end_src~%" wanted)
+                   (tuatara.buffer:buffer-string buffer) "~a" what)))))
+
+(define-test (lsp edits-of-a-notes-code-as-the-server-has-them)
+  ;; whatever a server changes in a note's code, the note then shows it the text it made
+  (let ((python (tuatara.defaults::find-language 'python)) (*random-state* (sb-ext:seed-random-state 24)))
+    (flet ((one-of (&rest things) (elt things (random (length things)))))
+      (dotimes (round 150)
+        (let* ((indent (make-string (random 4) :initial-element #\Space))
+               (code (list* "top = 1" (loop repeat (1+ (random 5))
+                                            collect (one-of "x = 1" "    return é" "" "* 2" "#+x" ",* y" "  z"))))
+               (note (format nil "Words.~%#+begin_src python~%~{~a~%~}#+end_src~%* Head~%~
+                                  #+begin_src bash~%  ls~%#+end_src~%"
+                             (mapcar (lambda (line) (tuatara.lsp::org-code-line line indent)) code))))
+          (with-one-doc (buffer doc server :shadow python) note
+            (let* ((shown (tuatara.text:rope-string (tuatara.lsp::lsp-doc-rope doc)))
+                   (edits (loop with line = 3
+                                while (< line (+ 2 (length code)))
+                                collect (let* ((text (elt code (- line 2)))
+                                               (end-line (min (+ line (random 2)) (+ 1 (length code))))
+                                               (from (random (1+ (length text))))
+                                               (to (if (= line end-line)
+                                                       (+ from (random (1+ (- (length text) from))))
+                                                       (random (1+ (length (elt code (- end-line 2))))))))
+                                          (prog1 (text-edit-json line from end-line to
+                                                                 (one-of "" "a" (format nil "b~%") (format nil "~%* c")
+                                                                         (format nil "  d~%~%#+e") "* "))
+                                            (setf line (+ end-line 1 (random 2)))))))
+                   (wanted (lsp-applied shown (map 'vector (lambda (edit)
+                                                                   (tuatara.text:json-object
+                                                                    "range" (tuatara.text:json-get edit "range")
+                                                                    "text" (tuatara.text:json-get edit "newText")))
+                                                        (reverse edits))
+                                        :utf-16)))
+              ;; T, or NIL when what was put in is what was there
+              (false (stringp (tuatara.lsp::lsp-apply-file-edits server "file:///tmp/one.py" (coerce edits 'vector))))
+              (is string= wanted (values (tuatara.lsp::org-blocks-shadow buffer python))
+                  "~s with ~s" note edits)
+              (true (search (format nil "#+end_src~%* Head~%#+begin_src bash~%  ls~%")
+                            (tuatara.buffer:buffer-string buffer))))))))))
+
+(define-test (lsp edits-leave-what-was-typed-since)
+  ;; an edit of a line of a note's code typed over since it was sent is not made; one elsewhere is, moved with it
+  (let ((python (tuatara.defaults::find-language 'python))
+        (note (format nil "#+begin_src python~%  a = 1~%  b = 2~%#+end_src~%")))
+    (with-one-doc (buffer doc server :shadow python) note
+      (tuatara.buffer:buffer-insert buffer (search "a = 1" note) "aa")
+      (is eq t (tuatara.lsp::lsp-apply-file-edits server "file:///tmp/one.py"
+                                                  (vector (text-edit-json 2 0 2 0 (format nil "c = 3~%")))))
+      (is string= (format nil "#+begin_src python~%  aaa = 1~%  c = 3~%  b = 2~%#+end_src~%")
+          (tuatara.buffer:buffer-string buffer)))
+    (with-one-doc (buffer doc server :shadow python) note
+      (tuatara.buffer:buffer-insert buffer (+ 2 (search "a = 1" note)) "typed ")
+      (true (search "typed over" (tuatara.lsp::lsp-apply-file-edits
+                                  server "file:///tmp/one.py"
+                                  (vector (text-edit-json 1 0 1 5 (format nil "x~%y"))))))
+      (true (search "a typed = 1" (tuatara.buffer:buffer-string buffer))))))
+
+(defun offered (server doc position &rest items)
+  "ITEMS, JSON objects of completions, noted as offered by SERVER for DOC as it was sent, at byte POSITION."
+  (dolist (item items (first items))
+    (setf (gethash item tuatara.lsp::*completion-origins*)
+          (list doc server (tuatara.lsp::doc-copy-as-sent doc) position))))
+
+(define-test (lsp completions-import-put-in-after-a-pause)
+  ;; the import a completion makes is put in though the text was sent again, and spoken of, since it was offered
+  (dolist (capability '("diagnosticProvider" "completionProvider"))
+    (with-one-doc (buffer doc server) (format nil "x~%Has~%")
+      (setf (gethash capability (tuatara.lsp::lsp-server-capabilities server)) t)
+      (let ((item (offered server doc 5 (tuatara.text:json-object
+                                         "label" "HashMap"
+                                         "additionalTextEdits"
+                                         (vector (text-edit-json 0 0 0 0 (format nil "import HashMap~%")))))))
+        (tuatara.buffer:buffer-insert buffer 5 "h")
+        (tuatara.lsp::lsp-send-text buffer)
+        (tuatara.lsp::note-heard doc server nil)
+        (true (tuatara.lsp::put-completion-edits buffer item))
+        (is string= (format nil "import HashMap~%x~%Hash~%") (tuatara.buffer:buffer-string buffer))))))
+
+(define-test (lsp completions-put-in-their-own-place)
+  ;; each completion takes the place its server names, whatever the others offered with it name: from before the
+  ;; word, within it, or past the cursor
+  (flet ((item (text from to &optional snippet)
+           (let ((item (tuatara.text:json-object "label" text "textEdit" (text-edit-json 0 from 0 to text))))
+             (when snippet (setf (gethash "insertTextFormat" item) 2))
+             item)))
+    (dolist (flipped '(nil t))
+      (loop for (typed chosen wanted) in '(("" 0 "foo.bar") ("r" 0 "foo.bar") ("" 1 "if foo:") ("" 2 "if foo {}"))
+            do (with-one-doc (buffer doc server) (format nil "foo.ba~%")
+                 (let* ((items (list (item "bar" 4 6) (item "if foo:" 0 6) (item "if foo {$0}" 0 6 t)))
+                        (start (progn (apply #'offered server doc 6 items)
+                                      (tuatara.lsp::lsp-completion-start
+                                       buffer doc server (if flipped (reverse items) items) 6)))
+                        (candidate (tuatara.command:make-candidate
+                                    (tuatara.lsp::lsp-completion-item-text (elt items chosen))
+                                    :value (elt items chosen))))
+                   (is = 4 start)
+                   (tuatara.buffer:buffer-insert buffer 6 typed)
+                   (tuatara.lsp::lsp-send-text buffer)
+                   (let ((after (tuatara.buffer:buffer-replace buffer start (+ 6 (length typed))
+                                                               (tuatara.command:candidate-string candidate)))
+                         (tuatara.command:*current-buffer* buffer))
+                     (tuatara.lsp::lsp-completion-inserted buffer candidate start after))
+                   (is string= (format nil "~a~%" wanted) (tuatara.buffer:buffer-string buffer)))))))
+  ;; past the cursor, and from within the word
+  (loop for (from to position wanted) in '((0 3 2 "bar") (1 2 2 "bbarr"))
+        do (with-one-doc (buffer doc server) (format nil "bar~%")
+             (let ((item (tuatara.text:json-object "label" "bar" "textEdit" (text-edit-json 0 from 0 to "bar")))
+                   (tuatara.command:*current-buffer* buffer))
+               (offered server doc position item)
+               (tuatara.lsp::lsp-completion-inserted buffer (tuatara.command:make-candidate "bar" :value item) 0
+                                                     (tuatara.buffer:buffer-replace buffer 0 position "bar"))
+               (is string= (format nil "~a~%" wanted) (tuatara.buffer:buffer-string buffer))))))
+
+(define-test (lsp edits-without-a-version-are-of-the-text-then)
+  ;; changes that name no text are made in the one that was sent as they came, not one sent since
+  (with-one-doc (buffer doc server) (format nil "one~%two~%")
+    (let ((edit (tuatara.text:json-object
+                 "changes" (tuatara.text:json-object "file:///tmp/one.py" (vector (text-edit-json 1 0 1 3 "TWO")))))
+          (texts (tuatara.lsp::lsp-texts-sent server)))
+      (tuatara.buffer:buffer-insert buffer 0 (format nil "new~%"))
+      (tuatara.lsp::lsp-send-text buffer)
+      (is eql 1 (tuatara.lsp::lsp-apply-workspace-edit server edit :texts texts))
+      (is string= (format nil "new~%one~%TWO~%") (tuatara.buffer:buffer-string buffer)))))
+
+(define-test (lsp two-parts-for-one-file-both-made)
+  ;; a file not open that a server names twice has both its parts changed
+  (with-test-directory (dir)
+    (let ((path (put-file (merge-pathnames "z.py" dir) (format nil "one~%two~%"))))
+      (with-one-doc (buffer doc server) "x"
+        (setf (tuatara.lsp::lsp-server-root server) (namestring dir))
+        (flet ((part (line text)
+                 (tuatara.text:json-object
+                  "textDocument" (tuatara.text:json-object "uri" (tuatara.lsp::path-uri (namestring path))
+                                                           "version" :null)
+                  "edits" (vector (text-edit-json line 0 line 3 text)))))
+          (multiple-value-bind (files left)
+              (tuatara.lsp::lsp-apply-workspace-edit server (tuatara.text:json-object
+                                                             "documentChanges" (vector (part 0 "ONE") (part 1 "TWO"))))
+            (is eql 1 files)
+            (false left))
+          (let ((visited (tuatara.defaults::buffer-visiting (namestring path))))
+            (is string= (format nil "ONE~%TWO~%") (tuatara.buffer:buffer-string visited))
+            (tuatara.buffer:buffer-mark-saved visited)
+            (tuatara.buffer:kill-buffer visited)))))))
+
+(define-test (lsp too-large-as-another-attaches)
+  ;; a document grown too large, found as a second server is given it, is open in neither
+  (with-one-doc (buffer doc first) "abc"
+    (let ((second (server-taking-changes :utf-16))
+          (tuatara.lsp::*lsp-largest-document* 5))
+      (tuatara.buffer:buffer-insert buffer 3 "defghijk")
+      (tuatara.lsp::lsp-attach second doc)
+      (is = 0 (length (tuatara.lsp::buffer-docs buffer)))
+      (is = 0 (length (tuatara.lsp::lsp-doc-servers doc)))
+      (is = 0 (length (tuatara.lsp::lsp-server-documents first)))
+      (is = 0 (length (tuatara.lsp::lsp-server-documents second)))
+      (false (messages-written second)))))
+
+(define-test (lsp asked-once-at-many-cursors)
+  ;; what asks a question or shows a list is run once, not at each cursor
+  (dolist (command '(tuatara.lsp::lsp-rename tuatara.lsp::lsp-code-actions tuatara.lsp::lsp-code-lens
+                     tuatara.lsp::lsp-describe-thing-at-point tuatara.lsp::lsp-find-references
+                     tuatara.lsp::lsp-incoming-calls tuatara.lsp::lsp-outgoing-calls))
+    (true (tuatara.command:once-at-cursors-p command) "~a" command)))
+
+(define-test (lsp lone-returns-end-lines-as-servers-count-them)
+  ;; the protocol ends a line at a carriage return alone too, and so do the places given and read
+  (let ((server (fake-server "/nowhere/"))
+        (rope (tuatara.text:string->rope (format nil "a~cb~c~%c~%d" #\Return #\Return))))
+    (is equal '(0 1 2 3) (loop for name in '("a" "b" "c" "d")
+                               collect (tuatara.text:json-get
+                                        (tuatara.lsp::lsp-position server rope
+                                                                   (search name (tuatara.text:rope-string rope)))
+                                        "line")))))
+
+(define-test (lsp saved-once-a-format-by-hand-is-over)
+  ;; a save asked for while M-x format-buffer is at work writes the text laid out; one it put nothing in, as the
+  ;; text was changed meanwhile, is laid out anew first
+  (if (not (eq :ready (tuatara.io:sandbox-status)))
+      (skip "no sandbox here" (true nil))
+      (loop for (typed wanted) in '((nil "x = 1") ("M-< y SPC SPC = SPC 2 RET" "y = 2|x = 1"))
+            do (with-test-directory (dir)
+                 (let* ((file (put-file (merge-pathnames "a.py" dir) (format nil "x   =  1~%")))
+                        (tuatara-user:*untrusted-directories* '())
+                        (tuatara-user:*format-on-save* '(python))
+                        (tuatara-user:*language-servers* '())
+                        (tuatara.defaults::*modal-editing* nil)
+                        (tuatara-user:*language-formatters*
+                          (list (list 'python (stand-in-formatter dir :script "sleep 0.7; exec sed 's/  */ /g'")))))
+                   (auto-save-session (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed (namestring file)))
+                                            "SPC DEL M-x f o r m a t - b u f f e r RET"
+                                            (or typed "C-f") "C-x C-s"
+                                            (list :until (lambda ()
+                                                           (string= wanted
+                                                                    (substitute
+                                                                     #\| #\Newline
+                                                                     (string-right-trim
+                                                                      '(#\Newline)
+                                                                      (alexandria:read-file-into-string file))))))))
+                   (is string= (format nil "~a~%" (substitute #\Newline #\| wanted))
+                       (alexandria:read-file-into-string file))
+                   (let ((buffer (tuatara.buffer:find-buffer "a.py")))
+                     (when buffer
+                       (false (tuatara.buffer:buffer-modified-p buffer))
+                       (tuatara.buffer:kill-buffer buffer))))))))
+
+(defun text-on-disk (path)
+  "The text of the file at PATH, its last newline left out, NIL when it is not there."
+  (and (probe-file path) (string-right-trim '(#\Newline) (alexandria:read-file-into-string path))))
+
+(define-test (lsp saves-waiting-for-a-format-all-made)
+  ;; however the format ends that saves wait for, begun by hand or by the first of them, each is made: the file, the
+  ;; other one it is saved as, and what was to follow each; and the buffer is saved again after
+  (if (not (eq :ready (tuatara.io:sandbox-status)))
+      (skip "no sandbox here" (true nil))
+      (loop for (ending script by-hand laid-out)
+              in '((:put-in "sleep 0.5; exec sed 's/  */ /g'" t t) (:put-in "sleep 0.5; exec sed 's/  */ /g'" nil t)
+                   (:failed "sleep 0.5; exit 3" t nil) (:failed "sleep 0.5; exit 3" nil nil)
+                   (:stopped "sleep 0.5; exec sed 's/  */ /g'" nil nil)
+                   (:read-only "sleep 0.5; exec sed 's/  */ /g'" t nil)
+                   (:read-only "sleep 0.5; exec sed 's/  */ /g'" nil nil)
+                   (:signals "sleep 0.5; exec sed 's/  */ /g'" t nil)
+                   (:signals "sleep 0.5; exec sed 's/  */ /g'" nil nil))
+            do (with-test-directory (dir)
+                 (let* ((file (namestring (put-file (merge-pathnames "a.py" dir) (format nil "x = 0~%"))))
+                        (other (native-in dir "b.py"))
+                        (tuatara-user:*untrusted-directories* '())
+                        (tuatara-user:*format-on-save* '(python))
+                        (tuatara-user:*language-servers* '())
+                        (tuatara.defaults::*modal-editing* nil)
+                        (tuatara-user:*language-formatters*
+                          (list (list 'python (stand-in-formatter dir :script script))))
+                        (wanted (if laid-out "x = 1" "x   =  1"))
+                        (followed '()) (buffer nil))
+                   (flet ((follow (name) (lambda (b) (declare (ignore b)) (push name followed))))
+                     (unwind-protect
+                          (auto-save-session
+                           (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
+                                 (lambda ()
+                                   (setf buffer (tuatara.command:current-buffer))
+                                   (tuatara.buffer:buffer-replace buffer 0 5 "x   =  1")
+                                   (when (eq ending :signals)
+                                     (sb-int:encapsulate 'tuatara.lsp::put-text-by-lines 'fails
+                                                         (lambda (function &rest arguments)
+                                                           (declare (ignore function arguments))
+                                                           (error "no room"))))
+                                   (when by-hand (tuatara.lsp::start-formatting buffer))
+                                   (true (tuatara.defaults::save-buffer-with-care buffer :then (follow :own)))
+                                   (true (tuatara.defaults::save-buffer-with-care buffer :path other
+                                                                                         :then (follow :other)))
+                                   (is string= "x = 0" (text-on-disk file))
+                                   (case ending
+                                     (:stopped (tuatara.runtime:job-stop
+                                                (tuatara.runtime:running-job buffer 'tuatara.lsp::format-job)))
+                                     (:read-only (setf (tuatara.buffer:buffer-read-only-p buffer) t))))
+                                 (list :until (lambda () (= 2 (length followed))))
+                                 (lambda ()
+                                   (is equal '(:own :other) (reverse followed) "~a" ending)
+                                   (is string= wanted (text-on-disk file) "~a ~a" ending by-hand)
+                                   (is string= wanted (text-on-disk other) "~a ~a" ending by-hand)
+                                   (false (tuatara.buffer:buffer-modified-p buffer))
+                                   (setf (tuatara.buffer:buffer-read-only-p buffer) nil)
+                                   (tuatara.buffer:buffer-insert buffer 0 (format nil "w = 2~%")))
+                                 "C-x C-s"
+                                 (list :until (lambda () (eql 0 (search "w = 2" (text-on-disk other)))))))
+                       (when (eq ending :signals)
+                         (sb-int:unencapsulate 'tuatara.lsp::put-text-by-lines 'fails))
+                       (when buffer (tuatara.buffer:kill-buffer buffer)))))))))
+
+(define-test (lsp saves-waiting-for-a-servers-format-all-made)
+  ;; the same where a language server lays the text out, whatever it answers, or the buffer read only by then
+  (dolist (ending '(:answered :timeout :read-only))
+    (with-test-directory (dir)
+      (with-one-doc (buffer doc server) (format nil "x  = 1~%")
+        (let ((tuatara.defaults::*before-save-functions* (list 'tuatara.lsp::format-before-save))
+              (tuatara-user:*format-on-save* '(python))
+              (one (native-in dir "one.py")) (two (native-in dir "two.py"))
+              (wanted (if (eq ending :answered) "x = 1" "x  = 1"))
+              (waiting '()))
+          (setf (gethash "documentFormattingProvider" (tuatara.lsp::lsp-server-capabilities server)) t)
+          (sb-int:encapsulate 'tuatara.lsp::buffer-language 'python
+                              (lambda (function &rest arguments)
+                                (declare (ignore function arguments))
+                                (tuatara.defaults::find-language 'python)))
+          (sb-int:encapsulate 'tuatara.lsp::installed-program 'none (constantly nil))
+          (sb-int:encapsulate 'tuatara.lsp::lsp-request 'kept
+                              (lambda (function server method parameters then &key seconds)
+                                (declare (ignore function server method parameters seconds))
+                                (push then waiting)))
+          (unwind-protect
+               (progn
+                 (true (tuatara.defaults::save-buffer-with-care buffer :path one))
+                 (true (tuatara.defaults::save-buffer-with-care buffer :path two))
+                 (false (or (text-on-disk one) (text-on-disk two)))
+                 (when (eq ending :read-only) (setf (tuatara.buffer:buffer-read-only-p buffer) t))
+                 (is = 1 (length waiting))
+                 ;; what fails in it is only noted, as when a server answers
+                 (ignore-errors
+                  (if (eq ending :timeout)
+                      (funcall (first waiting) nil :timeout)
+                      (funcall (first waiting) (vector (text-edit-json 0 1 0 3 " ")) nil)))
+                 (loop repeat 500
+                       until (and (text-on-disk one) (text-on-disk two))
+                       do (tuatara.runtime:take-in-jobs)
+                          (sleep 1/100))
+                 (is equal wanted (text-on-disk one) "~a" ending)
+                 (is equal wanted (text-on-disk two) "~a" ending))
+            (sb-int:unencapsulate 'tuatara.lsp::buffer-language 'python)
+            (sb-int:unencapsulate 'tuatara.lsp::installed-program 'none)
+            (sb-int:unencapsulate 'tuatara.lsp::lsp-request 'kept)))))))

@@ -261,11 +261,13 @@ it.
 - a directory's name: that directory."
   :values (or (member nil) directory))
 
-(defun packages-directory ()
+(defun packages-directory (&key name-only)
   "Where fetched packages are kept: *PACKAGES-DIRECTORY* when set
-\(TUATARA.IO:CHOSEN-DIRECTORY), else tuatara/packages/ in your data directory."
+\(TUATARA.IO:CHOSEN-DIRECTORY, NAME-ONLY as it has it), else tuatara/packages/ in
+your data directory."
   (tuatara.io:native (tuatara.io:chosen-directory '*packages-directory*
-                                                  (tuatara.io:path-join (tuatara.io:data-home) "tuatara/packages/"))))
+                                                  (tuatara.io:path-join (tuatara.io:data-home) "tuatara/packages/")
+                                                  :name-only name-only)))
 
 (defun package-source-name (where)
   "The name of the directory of the packages directory the packages of the
@@ -319,10 +321,28 @@ PACKAGES): what unloading it takes out (FORGET-PACKAGE-CODE).")
 (defvar *package-failures* '()
   "Why packages were not fetched or loaded this session, each (NAME . WORDS).")
 
+(defvar *package-lines* '()
+  "The line, from 1, of the init file each package's load-package stands on, each
+\(NAME . LINE), LINE NIL for one evaluated elsewhere since.")
+
+(defun note-block-failure (name failure &key what form (kind (init-form-failure-kind failure)))
+  "Keep that FAILURE, an error or words, met with the package NAME, is a failure of
+the init file when its load-package stands there (NOTE-INIT-FILE-FAILURE), now
+or later in the session. WHAT is :init or :config when FORM, or a setting, of
+those forms failed, and KIND what there is to do about it."
+  (let ((line (cdr (assoc name *package-lines* :test #'string=))))
+    (when line
+      (note-init-file-failure line
+                              (format nil "~a (~:[the package ~a is not loaded~;~:*~(~a~) of ~a~])"
+                                      (init-form-failure-words failure) what name)
+                              :form form :kind kind))))
+
 (defun note-package-failure (name words)
   "Remember that the package NAME was not fetched or loaded, for WORDS; one
 entry for each name, the latest."
-  (setf *package-failures* (acons name words (alist-without name *package-failures*))))
+  (setf *package-failures* (acons name words (alist-without name *package-failures*)))
+  ;; an update of one that runs changes nothing the init file asked for
+  (unless (package-loaded-p name) (note-block-failure name words :kind :package)))
 
 (defun clear-package-failure (name)
   "Forget why the package NAME was not fetched or loaded."
@@ -344,8 +364,8 @@ FILE DIRECTORY); the first named first.")
 
 (defvar *left-out-packages* '()
   "The packages a load-package left out this session (:disabled, or :if
-giving NIL) that name a source, each (NAME SOURCE): what is kept of them is
-still wanted.")
+giving NIL), each (NAME SOURCE), SOURCE NIL when it names none: what is kept
+of one with a source is still wanted.")
 
 (defun declared-package (name)
   "The package called NAME as load-package named it this session, (NAME SOURCE
@@ -486,7 +506,8 @@ file's package, each by itself, the compiler's warnings unsaid (a setting
 named before its package defines it): one that fails is said, with why, and
 the others still evaluated. A setting they give a value it does not take is
 put back and said, as for the rest of the init file
-\(TUATARA.RUNTIME:PUT-BACK-MISFIT-SETTINGS), when the forms run later too."
+\(TUATARA.RUNTIME:PUT-BACK-MISFIT-SETTINGS), when the forms run later too. Each
+failure is one of the init file (NOTE-BLOCK-FAILURE)."
   (let ((*package* (find-package :tuatara-user))
         (settings (tuatara.runtime:settings-snapshot)))
     (dolist (form forms)
@@ -494,9 +515,14 @@ put back and said, as for the rest of the init file
           (handler-bind ((warning #'muffle-warning)) (eval form))
         (error (e)
           (message "~a's ~(~s~): ~a failed: ~a" name what (let ((*print-length* 4) (*print-level* 2))
-                                                            (prin1-to-string form)) e))))
+                                                            (prin1-to-string form))
+                   (init-form-failure-words e))
+          (note-block-failure name e :what what :form form))))
     (dolist (words (tuatara.runtime:put-back-misfit-settings settings))
-      (message "~a's ~(~s~): ~a" name what words))))
+      (message "~a's ~(~s~): ~a" name what words)
+      (note-block-failure name words :what what :kind :value))
+    ;; they ran; one that failed was noted by itself
+    (settle-directories forms)))
 
 (defun package-loaded-p (name)
   "True when the package NAME has loaded this session."
@@ -706,11 +732,13 @@ DEFER alone, once the editor has started. Never once NAME is removed
 two away from, as a mistyping of it would be (NAME-NEAR-P), or NIL."
   (find-if (lambda (known) (and (string-not-equal name known) (name-near-p name known)))
            (append (mapcar #'first *declared-packages*) (list "tuatara")
-                   (mapcar (lambda (mode) (let ((text (string-downcase (symbol-name mode))))
-                                            (if (uiop:string-suffix-p text "-mode")
-                                                (subseq text 0 (- (length text) 5))
-                                                text)))
-                           (mode-names)))))
+                   (mapcar #'mode-short-name (mode-names)))))
+
+(defun package-setting-name-p (name)
+  "True when NAME, a string, begins as the settings of a package the init file
+names do, loaded, still to load or left out: *facematch- for facematch."
+  (some (lambda (package) (alexandria:starts-with-subseq (format nil "*~a-" (first package)) name :test #'char-equal))
+        (append *declared-packages* *left-out-packages*)))
 
 (defun declare-package
     (name &key left-out source version file directory signers plain defer after commands modes init config)
@@ -721,8 +749,7 @@ when the block is left out, said in *Messages*. A package removed
 once. Returns the file loaded, or NIL when it is loaded later or nothing is."
   (when left-out
     (log-message (format nil "~a is left out (~(~s~))" name left-out))
-    (when (and (stringp source) (plusp (length source)))
-      (pushnew (list name source) *left-out-packages* :test #'equal))
+    (pushnew (list name (and (stringp source) (plusp (length source)) source)) *left-out-packages* :test #'equal)
     (return-from declare-package nil))
   (unless (package-name-p name)
     (refuse "A package's name is small letters, digits and -: ~s" name))
@@ -732,7 +759,11 @@ once. Returns the file loaded, or NIL when it is loaded later or nothing is."
     (unless (symbolp command) (refuse "A package's :commands are commands' names: ~s" command)))
   (setf modes (mapcar (lambda (mode) (if (stringp mode) (intern (string-upcase mode) :keyword) mode)) modes))
   (mapc #'mode-named modes)
-  (setf *package-configs* (acons name config (alist-without name *package-configs*)))
+  (setf *package-configs* (acons name config (alist-without name *package-configs*))
+        *package-lines* (acons name *init-form-line* (alist-without name *package-lines*)))
+  (when *init-form-line*
+    (dolist (forms (list init config))
+      (when forms (note-unsettled-directories forms :waiting t))))
   (flet ((declared (entry)
            (setf *declared-packages* (append (remove name *declared-packages* :key #'first :test #'string=)
                                              (list entry))))
@@ -805,7 +836,9 @@ loaded later, and which wait for a package no load-package names."
                       (member (car waiting) *deferred-packages* :test #'string=))
             (message "~a waits for ~a (:after), which no load-package before it or after it names"
                      (second waiting)
-                     (car waiting))))))))
+                     (car waiting))
+            (note-block-failure (second waiting)
+                                (format nil "it waits for ~a, which no load-package names" (car waiting)))))))))
 
 ;;; load-package with a source
 
@@ -843,7 +876,11 @@ Otherwise it is fetched in the background first."
            nil)
           ((not (eq :directory (tuatara.io:path-kind (tuatara.io:native directory))))
            (message "The package ~a is not loaded: its directory ~a is not there" name
-                    (abbreviated-path (tuatara.io:native directory))))
+                    (abbreviated-path (tuatara.io:native directory)))
+           (note-block-failure name (format nil "its directory ~a is not there"
+                                            (abbreviated-path (tuatara.io:native directory)))
+                               :kind :package)
+           nil)
           ((and entry (fourth entry) (local-source-p where))
            (load-package-directory directory name file))
           ((and entry (fourth entry))

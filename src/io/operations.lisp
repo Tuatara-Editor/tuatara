@@ -59,7 +59,8 @@ is /etc/file."
 (defun rename-entry (from-dirfd old to-dirfd new flags)
   "Renameat2: the entry named at OLD (a pointer to a name ending in null
 \(NUL)) of the directory open as FROM-DIRFD named NEW in TO-DIRFD's, with
-FLAGS (1 never over one there already, 2 the two swapped). 0 when done, else -1 and the errno."
+FLAGS (1 never over one there already, 2 the two swapped). 0 when done, else
+-1 and the errno."
   (if (zerop (%renameat2 from-dirfd old to-dirfd new flags))
       0
       (values -1 (sb-alien:get-errno))))
@@ -255,12 +256,6 @@ another name after does, and as a path typed for a directory does."
   "NAME, a string, with a / at its end when it has none (SLASH-ENDED-P): a
 directory's name as one to put another name after (\"/\" for an empty one)."
   (if (slash-ended-p name) name (concatenate 'string name "/")))
-
-(defun without-end-slash (name)
-  "NAME, a directory's path, without the / at its end (SLASH-ENDED), as a path
-is compared with others: \"/\" for the root, and for an empty one."
-  (let ((bare (string-right-trim "/" name)))
-    (if (string= bare "") "/" bare)))
 
 (defun directory-name (directory &key clean)
   "DIRECTORY (a string or pathname, ~ for the home directory) as an absolute
@@ -486,11 +481,11 @@ not empty, lacks it (ending in another or in none); else NAME."
 (defun new-file-target (path verb &key type)
   "Where a new file asked for as PATH, a native name, is to be written: two
 values, its directory and its name, .TYPE put after a name that lacks it when
-TYPE is given; or NIL and the words saying why nothing is VERB (\"written\",
-\"copied\"): no name given, no directory there, or one nothing may be written
-in (WRITING-REFUSAL). Looks at the directory, so it is called in the
-background for a path that may be slow to reach. The file is then made by
-CALL-WITH-FREE-FILE, never over one there."
+TYPE is given. NIL when it cannot be, and the words saying why nothing is VERB
+\(\"written\", \"copied\"): no name given, no directory there, or one nothing
+may be written in (WRITING-REFUSAL). Looks at the directory, so it is called
+in the background for a path that may be slow to reach. The file is then made
+by CALL-WITH-FREE-FILE, never over one there."
   (let* ((directory (and path (parent-path path)))
          (name (and path (name-with-type (native-file-name path) type))))
     (cond ((or (null path) (zerop (length name))) (values nil (format nil "No file named: nothing ~a" verb)))
@@ -586,8 +581,11 @@ there while the copy goes on: all that is read is in FROM, all that is made
 is in TO. The copy is made under a hidden name beside TO and given TO's name
 once done, so that nothing is ever under TO with part of what it should hold:
 a copy stopped, failed or cut short leaves nothing there, and what a crash
-leaves is a hidden .tuatara-copy-... name."
+leaves is a hidden .tuatara-copy-... name. Refused at once when FROM is a
+directory and TO would be in it, links followed (REALLY-WITHIN-P)."
   (when (and cancel (car cancel)) (return-from copy-path-tree nil))
+  (when (and (eq :directory (path-kind from :follow nil)) (really-within-p (native to) (native from)))
+    (error 'file-system-error :operation "copy" :path (native from) :reason "it cannot be copied into itself"))
   (let ((scratch (scratch-name (parent-path to) "copy")) (named nil))
     (unwind-protect
          (let ((whole (call-with-parent from
@@ -1031,18 +1029,28 @@ character in it either."
   "NAME, a file name, cut to take at most MOST octets in UTF-8 (255, the most
 a name may take on Linux file systems), never within a character: what comes
 before its ending is shortened, the ending (from its last full stop, when that
-is among its last 16 characters) kept. NAME itself when it fits."
+is among its last 16 characters and leaves room for more) kept. NAME itself
+when it fits."
   (if (<= (tuatara.text:string-octet-length name) most)
       name
       (let* ((dot (position #\. name :from-end t))
              (ending (if (and dot (plusp dot) (> dot (- (length name) 17))) (subseq name dot) ""))
-             (room (max 0 (- most (tuatara.text:string-octet-length ending))))
+             (ending (if (< (tuatara.text:string-octet-length ending) most) ending ""))
+             (room (- most (tuatara.text:string-octet-length ending)))
              (end (loop with used = 0
                         for i from 0 below (- (length name) (length ending))
                         do (incf used (tuatara.text:char-octet-length (char name i)))
                         when (> used room) return i
                         finally (return i))))
         (concatenate 'string (subseq name 0 end) ending))))
+
+(defun part-name (name tag)
+  "The name of a file or directory being made, to be called NAME once it is
+whole, or that serves only to make NAME: hidden, with TAG, which tells it
+from others, and ending in .part. NAME is cut where the whole would be longer
+than a name may be (FIT-NAME)."
+  (let ((rest (format nil ".~a.part" tag)))
+    (format nil ".~a~a" (fit-name name :most (- 254 (tuatara.text:string-octet-length rest))) rest)))
 
 (defun path-within-p (path top)
   "True when PATH, its . and .. taken as written, is the directory TOP or
@@ -1164,7 +1172,7 @@ trash for it."
                (write-octets fd (tuatara.text:string-octets
                                  (format nil "[Trash Info]~%Path=~a~%DeletionDate=~a~%"
                                          (url-path (trash-info-path path top))
-                                         (local-time-stamp time #\T)))
+                                         (local-time-stamp time)))
                              :path info)
             (sb-posix:close fd))
           (handler-case (rename-checked path (target n))
@@ -1178,12 +1186,17 @@ trash for it."
 \(2), (3) and so on before its ending, as report (2).pdf; with STYLE
 :DASH, -2, -3 and so on, as report-2.pdf, for a name with no space. What
 comes before the number is shortened where the whole would take more than
-the 255 octets a name may (FIT-NAME)."
+the 255 octets a name may (FIT-NAME), and the ending too where it leaves no
+room for that."
   (if (= n 1)
       name
-      (let ((tail (format nil (if (eq style :dash) "-~d~@[.~a~]" " (~d)~@[.~a~]") n (native-file-type name))))
+      (let* ((number (format nil (if (eq style :dash) "-~d" " (~d)") n))
+             (type (native-file-type name))
+             ;; four octets left for the name itself: a character of any kind
+             (ending (if type (fit-name (format nil ".~a" type) :most (- 255 4 (length number))) ""))
+             (tail (concatenate 'string number ending)))
         (concatenate 'string
-                     (fit-name (native-file-stem name) :most (max 1 (- 255 (tuatara.text:string-octet-length tail))))
+                     (fit-name (native-file-stem name) :most (- 255 (tuatara.text:string-octet-length tail)))
                      tail))))
 
 (defun create-free-file (directory name-of &key (mode #o600) (usable (constantly t)))

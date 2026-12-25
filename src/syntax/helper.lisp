@@ -48,10 +48,10 @@ words, or NIL (USER-GRAMMAR-STORE).")
 words, as USER-GRAMMAR-STORE last found; NIL when it can."
   **store-refused**)
 
-(defun grammar-store-directory ()
+(defun grammar-store-directory (&key make)
   "The directory USER-GRAMMAR-STORE keeps grammars in, whether or not it is
-there or may be used."
-  (merge-pathnames "grammar-store/" (tuatara.io:state-directory)))
+there or may be used. With MAKE, the state directory it is in is made if needed."
+  (merge-pathnames "grammar-store/" (tuatara.io:state-directory :name-only (not make))))
 
 (defun user-grammar-store (&key make)
   "The directory the grammars you added and turned on are kept in, as they were
@@ -61,7 +61,7 @@ a grammar is turned on, so that looking for grammars writes nothing. NIL, with
 why in **STORE-REFUSED**, when what is there is a link, no directory, or
 someone else's, or when there is none and MAKE is false; a directory of yours
 others may read or write is made yours alone."
-  (let* ((directory (grammar-store-directory))
+  (let* ((directory (grammar-store-directory :make make))
          (name (string-right-trim "/" (uiop:native-namestring directory)))
          (stamp (tuatara.io:path-stamp name :follow nil :failure nil)))
     (when (and (null stamp) (not make))
@@ -170,7 +170,7 @@ for each parser it holds, and its own.")
 (defconstant +op-parser+ 2 "Make a parser for a grammar loaded.")
 (defconstant +op-parser-delete+ 3 "Let go of a parser.")
 (defconstant +op-parse+ 4 "Parse with a parser, from an old tree or none, within a time and a budget: a tree.")
-(defconstant +op-cancel+ 5 "Stop a parser's parse under way, on the first connection; no reply.")
+(defconstant +op-cancel+ 5 "Stop one parse of a parser, known by its number, on the first connection; no reply.")
 (defconstant +op-copy+ 7 "Copy a tree.")
 (defconstant +op-tree-delete+ 8 "Let go of a tree.")
 (defconstant +op-query+ 9 "Compile a query of a grammar from its source: its captures and patterns, or where it fails.")
@@ -202,7 +202,7 @@ nothing is given.")
   "The status of a reply giving matches that are not all there are: more
 were under way at once than the helper follows.")
 
-(defconstant +helper-protocol+ 5
+(defconstant +helper-protocol+ 6
   "The number of what the helper's requests and replies hold, as
 syntax/helper.c numbers it (PROTOCOL): it goes up by one with every change to
 one of them, in both. A helper giving another is not used.")
@@ -718,16 +718,18 @@ NIL then. A reply that cannot be right (REPLY-OVERRUN) leaves BODY with NIL."
            (unwind-protect (progn (call-begin ,call ,op) ,@body)
              (give-back-call ,call)))))))
 
-(defun send-cancel (helper parser-number)
-  "Have HELPER stop the parse of its parser PARSER-NUMBER, over its first connection."
-  (sb-alien:with-alien ((message (array (sb-alien:unsigned 32) 4)))
+(defun send-cancel (helper parser-number parse)
+  "Have HELPER stop the parse numbered PARSE (PARSER-PARSES) of its parser
+PARSER-NUMBER, over its first connection: begun already or not yet, and no
+other parse of that parser, should it be done meanwhile."
+  (sb-alien:with-alien ((message (array (sb-alien:unsigned 32) 5)))
     (let ((sap (sb-alien:alien-sap message)))
-      (setf (sb-sys:sap-ref-32 sap 0) 4 (sb-sys:sap-ref-32 sap 4) 0 (sb-sys:sap-ref-32 sap 8) +op-cancel+
-            (sb-sys:sap-ref-32 sap 12) parser-number)
+      (setf (sb-sys:sap-ref-32 sap 0) 8 (sb-sys:sap-ref-32 sap 4) 0 (sb-sys:sap-ref-32 sap 8) +op-cancel+
+            (sb-sys:sap-ref-32 sap 12) parser-number (sb-sys:sap-ref-32 sap 16) parse)
       ;; a helper not reading its first connection is not waited for
       (let ((result (sb-thread:with-mutex ((helper-write-lock helper))
                       (and (helper-alive helper)
-                           (foreign-transfer (helper-fd helper) sap 16 :write (tuatara.runtime:deadline-in 0.1))))))
+                           (foreign-transfer (helper-fd helper) sap 20 :write (tuatara.runtime:deadline-in 0.1))))))
         (case result
           (:late (end-helper helper :hung) nil)
           (:ended (end-helper helper :crashed) nil)

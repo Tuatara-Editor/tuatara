@@ -240,8 +240,9 @@ Its history is read *GIT-LOG-LENGTH* commits at a time
     (start-git-job "Reading the directory's history"
                    (lambda (job)
                      (let ((path (if (string= dir "") "." dir)))
-                       (multiple-value-bind (revisions more) (git-directory-history-page job top path 0 count)
-                         (values revisions (git-rewind-candidates revisions) (and more path)))))
+                       (multiple-value-bind (revisions from) (git-directory-history-page job top path 0 count)
+                         ;; what GIT-REWIND-READ-MORE reads the next page with
+                         (values revisions (git-rewind-candidates revisions) (and from (cons path from))))))
                    (lambda (revisions candidates more)
                      (setf (tuatara.buffer:buffer-local buffer 'git-rewind-candidates) candidates
                            (tuatara.buffer:buffer-local buffer 'git-rewind-more) more)
@@ -275,14 +276,27 @@ the one shown, and say which it is, when it was not already."
       (setf (tuatara.buffer:buffer-local buffer 'git-rewind-at) wanted)
       (message "~a" (git-rewind-words buffer wanted)))))
 
-(defmethod rimu-source-open ((source git-rewound) buffer entry)
-  "A directory listed in its place as the commit left it, a file gone through
-from that commit back (GIT-REWIND-FILE), \\[quit-window] coming back to the list."
-  (let ((top (git-rewound-top source)))
-    (let ((path (rimu-path (rimu-list-directory buffer) entry)))
-      (if (rimu-directory-p entry)
-          (rimu-enter buffer (directory-name path :clean t))
-          (git-rewind-file top (subseq path (length top)) :at (git-rewound-hash source) :list buffer)))))
+(defmethod rimu-source-open ((source git-rewound) buffer entry where safe)
+  "A directory listed in its place as the commit left it, never in another
+window, which is said; a file gone through from that commit back
+(GIT-REWIND-FILE), in the window asked for and safely with SAFE,
+\\[quit-window] coming back to the list. A directory asked for safely from a
+list opened as usual is not opened, and that is said."
+  (let ((top (git-rewound-top source))
+        (path (rimu-path (rimu-list-directory buffer) entry)))
+    (cond ((not (rimu-directory-p entry))
+           (git-rewind-file top (subseq path (length top))
+                            :at (git-rewound-hash source) :list buffer :safe safe
+                            :show (ecase where
+                                    (:here #'show-buffer)
+                                    (:display #'rimu-display-show))))
+          ((and safe (not (tuatara.io:safe-visit-p buffer)))
+           (message "~a does not open safely from here: open the directory safely, then \\[git-rewind]"
+                    (escape-controls (tuatara.io:listed-name entry))))
+          ((eq where :display)
+           (message "~a is listed only in this list: \\<rimu-mode>\\[rimu-open] lists it"
+                    (escape-controls (tuatara.io:listed-name entry))))
+          (t (rimu-enter buffer (directory-name path :clean t))))))
 
 (defun rimu-rewind-leave (buffer)
   "End BUFFER, a rimu list of a directory as a commit left it, and the histories

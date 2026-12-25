@@ -613,8 +613,8 @@ directory renamed, lead to where those are now."
 
 (defun install-bookmarks ()
   "Bind the bookmarks' keys under \\`C-x m': \\`C-x m m' sets one, \\`C-x m b'
-goes to one, \\`C-x m l' manages them (\\[bookmark-manager]), \\`C-x m d' deletes one;
-and the manager's own. Have them follow files renamed."
+goes to one, \\`C-x m l' manages them (\\[bookmark-manager]), \\`C-x m d'
+deletes one; and the manager's own. Have them follow files renamed."
   (pushnew 'bookmarks-renamed *files-renamed-functions*)
   (define-keys *global-keymap* '(("C-x m m" bookmark-set) ("C-x m b" bookmark-jump) ("C-x m l" bookmark-manager)
                                  ("C-x m d" bookmark-delete)))

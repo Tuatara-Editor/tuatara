@@ -144,7 +144,6 @@ with a clock of one hour under each ~a of it, BEFORE before it."
   ;; read by hand, from the line's end and from its "::": the same as the patterns they are defined by
   (let ((tags (cl-ppcre:create-scanner "[ \\t]+(:[\\w@#%:]+:)[ \\t]*$"))
         (last-mark (cl-ppcre:create-scanner "^(.*)[ \\t]+::(?:[ \\t]+|$)"))
-        (first-mark (cl-ppcre:create-scanner "^.*?[ \\t]+::(?:[ \\t]+|$)"))
         (state (sb-ext:seed-random-state 23)))
     (dotimes (i 40000)
       (let* ((text (map-into (make-string (random 12 state)) (lambda () (char ":: 	aé_-" (random 8 state)))))
@@ -155,10 +154,8 @@ with a clock of one hour under each ~a of it, BEFORE before it."
                 (given (remove nil (multiple-value-list (tuatara.defaults::org-tags-at-end text 0 size)))))
             (unless (equal wanted given) (is equal wanted given "~s" text))))
         (flet ((mark (end) (and end (- (length (string-right-trim '(#\Space #\Tab) (subseq text 0 end))) 2))))
-          (let ((wanted (list (mark (nth-value 1 (cl-ppcre:scan last-mark text)))
-                              (mark (nth-value 1 (cl-ppcre:scan first-mark text)))))
-                (given (list (tuatara.defaults::org-item-tag-mark text 0 size :from-end t)
-                             (tuatara.defaults::org-item-tag-mark text 0 size))))
+          (let ((wanted (mark (nth-value 1 (cl-ppcre:scan last-mark text))))
+                (given (tuatara.defaults::org-item-tag-mark text 0 size)))
             (unless (equal wanted given) (is equal wanted given "~s" text))))))
     (true t)))
 
@@ -180,7 +177,8 @@ with a clock of one hour under each ~a of it, BEFORE before it."
              (subseq text (tuatara.defaults::org-node-begin paragraph) (tuatara.defaults::org-node-end paragraph)))))
     (is string= "foo :: bar" (words "1. foo :: bar"))
     (is string= "bar" (words "- foo :: bar"))
-    (is string= "b :: bar" (words "- a :: b :: bar"))))
+    ;; the last " :: " ends the tag, as Org reads it: a :: b is the tag, bar the text
+    (is string= "bar" (words "- a :: b :: bar"))))
 
 ;;; Formulas and pictures
 

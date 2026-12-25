@@ -163,7 +163,8 @@ and \\`%' are free."
 
 ;;; What a directory holds
 
-(define-record (rimu-listing (:constructor make-rimu-listing (directory entries free reason &optional found groups))
+(define-record (rimu-listing (:constructor make-rimu-listing (directory entries free reason
+                                                            &optional found groups stopped stamp))
                             (:copier nil))
   "A directory as rimu read it: DIRECTORY, its native name ending in /;
 ENTRIES, a vector of its entries (TUATARA.IO:LISTED), . and .. among them;
@@ -174,10 +175,11 @@ found so far, by column name, each a vector in the order of ENTRIES, or
 under DIRECTORY (\\[rimu-find], \\[rimu-duplicates]) has FOUND, a line saying
 what was found, its entries named by their paths from DIRECTORY, and GROUPS,
 for files kept together in the order given, the group of each entry, a
-vector, or NIL. KEYS, by column name, what each column that keeps its texts
-while something stays the same (RIMU-SET-COLUMN's KEEP-WHILE) found when it
-was read, for a list read again (RIMU-CARRY-CELLS); MARK-KEYS, each entry's
-key among the marks (RIMU-ENTRY-MARK)."
+vector, or NIL; STOPPED, true when the search was stopped before its end.
+KEYS, by column name, what each column that keeps its texts while something
+stays the same (RIMU-SET-COLUMN's KEEP-WHILE) found when it was read, for a
+list read again (RIMU-CARRY-CELLS); MARK-KEYS, each entry's key among the marks
+\(RIMU-ENTRY-MARK); STAMP, the directory's own as its reading began, or NIL."
   (directory "" :read-only t :documentation "The native name of the directory of RIMU-LISTING, ending in /.")
   (entries #() :read-only t
            :documentation "A vector of the entries of RIMU-LISTING (TUATARA.IO:LISTED), . and .. among them.")
@@ -188,6 +190,7 @@ key among the marks (RIMU-ENTRY-MARK)."
          :documentation "A line saying what was found, for a list of files found under the directory, or NIL.")
   (groups nil :read-only t
           :documentation "For files kept together, a vector of the group of each entry of RIMU-LISTING, or NIL.")
+  (stopped nil :read-only t :documentation "True when the search RIMU-LISTING shows was stopped before its end.")
   (cells (make-hash-table :test 'eq :synchronized t) :read-only t
          :documentation "The texts of the columns found so far, by column name, each a vector in the order of the
 entries, or :PENDING while they are found in the background.")
@@ -195,15 +198,16 @@ entries, or :PENDING while they are found in the background.")
         :documentation "By column name, what each column that keeps its texts while something stays the same found when
 RIMU-LISTING was read.")
   (mark-keys (make-hash-table :test 'eq :synchronized t) :read-only t
-             :documentation "The key among the marks of each entry of RIMU-LISTING."))
+             :documentation "The key among the marks of each entry of RIMU-LISTING.")
+  (stamp nil :read-only t :documentation "The stamp RIMU-LISTING's directory had as its reading began, or NIL."))
 
 (defun rimu-read (directory)
   "Read DIRECTORY, a native name ending in /, into a RIMU-LISTING."
-  (multiple-value-bind (entries reason) (tuatara.io:list-directory directory :labels t)
+  (multiple-value-bind (entries reason stamp) (tuatara.io:list-directory directory :labels t)
     (make-rimu-listing directory (coerce entries 'simple-vector)
                        (and (null reason) (ignoring-errors-reported ("finding the free space of ~a" directory)
                                              (tuatara.io:free-octets directory)))
-                       reason)))
+                       reason nil nil nil stamp)))
 
 (defun rimu-kind (entry)
   "The kind of ENTRY (as TUATARA.IO:STAMP-KIND gives it), a symbolic link not
@@ -975,8 +979,12 @@ a file may then give a descriptor of its start alone, with the whole file's size
   (declare (ignore cancel start-only))
   (tuatara.io:call-with-entry directory octets function))
 
-(defgeneric rimu-source-open (source buffer entry)
-  (:documentation "Open ENTRY of BUFFER, a list of a directory as SOURCE keeps it."))
+(defgeneric rimu-source-open (source buffer entry where safe)
+  (:documentation "Open ENTRY of BUFFER, a list of a directory as SOURCE keeps it, or with no
+SOURCE as the disk does: a directory in the list itself with WHERE :HERE, or in another list in
+another window with :DISPLAY, BUFFER staying selected; a file in the selected window or, with
+:DISPLAY, in another. With SAFE it is opened safely: a method that cannot do so opens nothing and
+says why."))
 
 (defgeneric rimu-source-shown (source buffer)
   (:documentation "Once BUFFER, a list of a directory as SOURCE keeps it, shows what was last read."))
@@ -1167,11 +1175,12 @@ each time it is laid out."
                                               collect (let ((was (list-entry-at
                                                                   buffer (tuatara.text:anchor-position point version))))
                                                         (list window (and was (tuatara.io:listed-octets was)))))))))
+    ;; the columns first: a filter on one judges the entries by them as they are shown
+    (apply #'keep-list-table buffer (or (rimu-layout-table layout) (list nil nil nil)))
     (show-list-text buffer (rimu-layout-text layout) (rimu-layout-spans layout) '()
                     :entries (rimu-layout-lines layout) :point :start :refill 'rimu-refill
                     :mark-key (rimu-entry-mark-key buffer))
     (setf (tuatara.buffer:buffer-local buffer 'rimu-layout) layout)
-    (apply #'keep-list-table buffer (or (rimu-layout-table layout) (list nil nil nil)))
     (setf (tuatara.buffer:buffer-point buffer) (rimu-line-position buffer (rimu-entry-line buffer point-on)))
     (loop for (window . octets) in others
           do (setf (tuatara.display:window-point-anchor window)
@@ -1380,6 +1389,8 @@ took its place or the buffer was killed meanwhile; how long laying it out and
 showing it took is noted for the list (RIMU-LAY-OUT-REST)."
   (when (and (live-buffer-p buffer)
              (eql (rimu-job-generation job) (tuatara.buffer:buffer-local buffer 'rimu-generation)))
+    ;; watched from now on, when it is another directory than before
+    (directories-followed-changed)
     (if (rimu-job-reason job)
         (progn
           (setf (tuatara.buffer:buffer-local buffer 'rimu-job) nil)
@@ -1485,13 +1496,35 @@ done while there are none."
                       (setf waiting t))))
              waiting))))
 
+(defun rimu-shows-its-directory-p (list)
+  "True when what the rimu list LIST last read is of the directory it is on
+now, not of one it is leaving while that is read."
+  (let ((listing (rimu-list-listing list)))
+    (and listing (string= (rimu-listing-directory listing) (rimu-list-directory list)))))
+
 (defun rimu-watched-directories ()
   "The directories of the lists shown, to be watched on disk while
-*RIMU-FOLLOW-CHANGES* is true."
+*RIMU-FOLLOW-CHANGES* is true; one still being read for the first time not
+yet, for what changes in it meanwhile is told of as its watch begins
+\(RIMU-DIRECTORY-READ-AT)."
   (and *rimu-follow-changes*
        (loop for buffer in tuatara.buffer:*buffers*
-             when (and (rimu-list-p buffer) (not (rimu-source buffer)) (not (rimu-given-elsewhere-p buffer)))
+             when (and (rimu-list-p buffer) (not (rimu-source buffer)) (not (rimu-given-elsewhere-p buffer))
+                        (or (rimu-shows-its-directory-p buffer) (not (rimu-list-job buffer))))
                collect (rimu-list-directory buffer))))
+
+(defun rimu-directory-read-at (directory)
+  "The stamp DIRECTORY, a native name, had when the list showing it was read;
+NIL while it is still being read, and when lists read at different stamps
+show it."
+  (let ((stamp nil))
+    (do-rimu-lists (list)
+      (when (string= directory (rimu-list-directory list))
+        (let ((read (and (rimu-shows-its-directory-p list) (rimu-listing-stamp (rimu-list-listing list)))))
+          (if (and read (or (null stamp) (tuatara.io:same-state-p stamp read)))
+              (setf stamp read)
+              (return-from rimu-directory-read-at nil)))))
+    stamp))
 
 (defvar *rimu-flagged* '()
   "The rimu lists that have a flag set for RIMU-UPDATE-FLAGGED (RIMU-FLAG-LIST):
@@ -1563,8 +1596,8 @@ found, the seconds until the preview is due, or NIL."
     (rimu-follow-disk)
     ;; lists asked to be read again while they were being read
     (rimu-update-flagged 'rimu-read-again :reread t)
-    ;; narrowed lists whose marks changed line by line, so that the whole list shows them too, and lists given
-    ;; the texts of a column while they were read or laid out (RIMU-SHOW-READY)
+    ;; narrowed lists whose marks changed line by line, so that the whole list shows them too, and lists marked or
+    ;; given the texts of a column while they were read or laid out (RIMU-SET-MARK, RIMU-SHOW-READY)
     (rimu-update-flagged 'rimu-lay-out-again)
     (let ((preview (rimu-preview-tick editor)))
       ;; a list laid out again just now, for texts shown or a change followed, counts too
@@ -1643,6 +1676,11 @@ usual."
                   (eq (and safe t) (and (tuatara.io:safe-visit-p b) t))))
            tuatara.buffer:*buffers*))
 
+(defun rimu-directory-name (path)
+  "PATH, the name of a directory here or on another machine, as a rimu list
+keeps it: ending in /, no . or .. in it."
+  (if (remote-name-p path) (remote-directory-name path) (directory-name path :clean t)))
+
 (defun rimu-show-directory (path &key point-on other show safe root back)
   "List the directory at PATH with rimu: in the list of it there is, opened
 safely or not as this one is, else in a new one; in the selected window, or
@@ -1656,13 +1694,13 @@ directory on another machine (/ssh:HOST:/directory/) is listed through SFTP
 \(REMOTE-RIMU-LIST), whether it is one found once it is read. Returns the
 list, or NIL (said) when PATH is no directory."
   (let* ((remote (remote-name-p path))
-         (directory (if remote (remote-directory-name path) (directory-name path :clean t)))
+         (directory (rimu-directory-name path))
          (stamp (and (not remote) (tuatara.io:path-stamp directory :failure nil))))
     (cond ((and (not remote) (null stamp)) (message "No directory ~a" (abbreviated-path directory)) nil)
           ((and (not remote) (not (eq (tuatara.io:stamp-kind stamp) :directory)))
            (message "~a is not a directory" (abbreviated-path (string-right-trim "/" directory))) nil)
           (t (let ((buffer (if remote
-                               (remote-rimu-list directory)
+                               (remote-rimu-list directory safe)
                                (or (rimu-plain-list-of directory safe)
                                    (rimu-make-list directory)))))
                (when safe (setf (tuatara.io:safe-visit-p buffer) t))
@@ -1836,14 +1874,16 @@ there."
 (defun rimu-unopenable-reason (entry)
   "Why ENTRY of a rimu list is not opened, a sentence with no full stop, its
 names' control characters written out (ESCAPE-CONTROLS); NIL when it can be:
-an entry that could not be examined, a link that leads nowhere, a named pipe,
-a socket or a device."
+an entry that could not be examined, a link that leads nowhere or where nothing
+could be examined, a named pipe, a socket or a device."
   (let ((name (escape-controls (tuatara.io:listed-name entry)))
+        (target (escape-controls (or (tuatara.io:listed-target entry) "")))
         (kind (rimu-leads-to entry)))
     (cond ((null (tuatara.io:listed-stamp entry)) (format nil "~a could not be examined" name))
-          ((null kind)
-           (format nil "~a leads nowhere: ~a"
-                   name (escape-controls (or (tuatara.io:listed-target entry) ""))))
+          ((and (null kind) (tuatara.io:listed-target-failure entry))
+           (format nil "where ~a leads could not be examined (~a)~:[: ~a~;~]"
+                   name (escape-controls (tuatara.io:listed-target-failure entry)) (string= target "") target))
+          ((null kind) (format nil "~a leads nowhere: ~a" name target))
           ((not (member kind '(:directory :regular)))
            (format nil "~a is ~a; rimu does not open it" name (tuatara.io:kind-words kind))))))
 
@@ -1854,36 +1894,39 @@ selected); a file visited as \\[find-file] visits it, safely where that would be
 or with SAFE, and shown there, a quick edit beside the list ending first
 \(asking whether to save). A named pipe, a socket, a device and a link leading
 nowhere are not opened: what they are is said. In a list of files found, a
-directory is listed in a list of its own, the files found kept. In a list
-opened safely, everything opens safely."
+directory is listed in a list of its own, the files found kept; so is one
+opened with SAFE from a list opened as usual, which stays so. In a list opened
+safely, everything opens safely."
   (let* ((buffer (current-buffer))
          (why (and entry (rimu-unopenable-reason entry)))
-         (directory (rimu-list-directory buffer))
-         (safe (or safe (tuatara.io:safe-visit-p buffer))))
+         (safe-list (and (tuatara.io:safe-visit-p buffer) t)))
     (cond ((null entry) (message "No file on this line"))
-          ((and (rimu-dots-p entry) (eq where :here))
+          ((and (rimu-dots-p entry) (eq where :here) (or safe-list (not safe)))
            (if (= (length (tuatara.io:listed-octets entry)) 1) (rimu-refill buffer) (rimu-up)))
           (why (message "~a" why))
-          ;; a directory as a commit left it: what is in it as that commit left it
-          ((rimu-source buffer) (rimu-source-open (rimu-source buffer) buffer entry))
-          ((rimu-directory-p entry)
-           (let ((path (directory-name (rimu-path directory entry) :clean t)))
-             (cond ((and (eq where :here) (rimu-found-p buffer)) (rimu-show-directory path :safe safe))
-                   ((eq where :here) (rimu-enter buffer path))
-                   (t (rimu-show-directory path :show #'rimu-display-show :safe safe)))))
-          (t (when (eq where :here)
-               (rimu-end-quick-edit-first))
-             (visit-path (rimu-path directory entry)
-                         :safe safe
-                         :show (ecase where
-                                 (:here (lambda (b) (show-buffer b)))
-                                 (:display #'rimu-display-show)))))))
+          (t (rimu-source-open (rimu-source buffer) buffer entry where (or safe-list (and safe t)))))))
+
+(defmethod rimu-source-open (source buffer entry where safe)
+  "An entry of the disk, or of another machine, whose names say where they are."
+  (let ((path (rimu-path (rimu-list-directory buffer) entry)))
+    (cond ((not (rimu-directory-p entry))
+           (when (eq where :here)
+             (rimu-end-quick-edit-first))
+           (visit-path path :safe safe
+                            :show (ecase where
+                                    (:here #'show-buffer)
+                                    (:display #'rimu-display-show))))
+          ((eq where :display) (rimu-show-directory path :show #'rimu-display-show :safe safe))
+          ((or (rimu-found-p buffer) (and safe (not (tuatara.io:safe-visit-p buffer))))
+           (rimu-show-directory path :safe safe))
+          (t (rimu-enter buffer (rimu-directory-name path))))))
 
 (define-command rimu-open (:cursors :once)
   "Open the entry on the current line: a directory is listed in its place in
 this list; a file is visited as \\[find-file] visits it, safely where that would
-be, and with a prefix argument (\\[universal-argument]) safely always. A named
-pipe, a socket or a device is not opened; rimu says what it is."
+be, and with a prefix argument (\\[universal-argument]) safely always, a
+directory then in a list of its own. A named pipe, a socket or a device is not
+opened; rimu says what it is."
   (rimu-open-entry (list-entry-at) :here :safe (and (prefix-argument) t)))
 
 (define-command rimu-display (:cursors :once)
@@ -2081,4 +2124,5 @@ directory not on the disk those it does not do (RIMU-SOURCE-REFUSAL)."
   (pushnew 'rimu-refresh-lists *paths-changed-functions*)
   (pushnew 'rimu-source-refusal *command-refusal-functions*)
   (pushnew 'rimu-tick *tick-functions*)
-  (follow-directories-for 'rimu-watched-directories 'rimu-directories-changed :tells t))
+  (follow-directories-for 'rimu-watched-directories 'rimu-directories-changed
+                          :tells t :read 'rimu-directory-read-at))

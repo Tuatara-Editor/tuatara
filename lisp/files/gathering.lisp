@@ -25,6 +25,21 @@ semaphore signalled once it has finished (WAIT-FOR-GATHERING)."
   (finished (sb-thread:make-semaphore :name "gathering finished")
             :documentation "The semaphore signalled once a GATHERING's thread has finished."))
 
+(defun wait-for-look (look message)
+  "What LOOK gives, a function of no arguments looking at files whose drive may
+not answer: run on a thread of its own and waited for, the editor reading keys
+and showing MESSAGE once it takes a while (RUN-AND-WAIT-INTERRUPTIBLY); \\`C-g'
+gives it up and the command with it. An error it signals is signalled here."
+  (destructuring-bind (&optional how . answer)
+      (run-and-wait-interruptibly (lambda ()
+                                    (handler-case (cons :done (funcall look))
+                                      (error (e) (cons :failed e))))
+                                  :message message :name "tuatara look at a file")
+    (case how
+      (:done answer)
+      (:failed (error answer))
+      (t (refuse "~a: it went wrong" message)))))
+
 (defun start-gathering (name work &key slow)
   "Run WORK on a thread named NAME, called with a function that takes each
 thing found and the cancel cons (car true: stop). Returns the GATHERING, from

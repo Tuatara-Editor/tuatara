@@ -393,8 +393,12 @@ the editor that signals on failure does."
                    #'at #'errno-refused)
   (guard-real-home 'tuatara.io::statx-fields "examine" #'at #'errno-refused)
   (guard-real-home 'tuatara.io::link-octets "examine" #'at #'nothing-refused)
-  (dolist (function '(tuatara.io::real-path tuatara.io::statvfs-fields tuatara.io::path-xattr-p))
+  (dolist (function '(tuatara.io::real-path tuatara.io::path-xattr-p))
     (guard-real-home function "examine" #'first-one #'nothing-refused))
+  ;; a descriptor given it is of a file opened by name, and watched, first
+  (guard-real-home 'tuatara.io::statvfs-fields "examine"
+                   (lambda (place &rest more) (declare (ignore more)) (if (integerp place) '() (list place)))
+                   #'nothing-refused)
   (guard-real-home 'tuatara.io::inotify-watch "list" #'second-one #'nothing-refused)
   (guard-real-home 'tuatara.io::set-path-mode "change" #'first-one #'nothing-refused)
   (guard-real-home 'tuatara.io::make-hard-link "change" #'first-one (file-system-refused "give another name to")))

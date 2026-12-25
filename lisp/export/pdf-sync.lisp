@@ -29,9 +29,10 @@ where a crop box begins.")
 
 (defvar *pdf-sync-read* '()
   "The SyncTeX files read, the last used first, each (PATH STAMP PDF-STAMP
-SYNCTEX): its path and stamp, the stamp of the PDF beside the LaTeX file, and
-what was read (READ-SYNCTEX), or why it could not be, in words, until either
-file changes.")
+SYNCTEX PDF): its path and stamp, the stamp of the PDF beside the LaTeX file,
+what was read (READ-SYNCTEX), or why it could not be, in words, and the PDF's
+path. Kept until either file changes, or the PDF is viewed no more
+\(FORGET-PDF-SYNC).")
 
 (defvar *pdf-sync-reading* '()
   "The SyncTeX files being read in the background, each (PATH JOB . THEN): the
@@ -150,6 +151,16 @@ longer the one made (PDF-SOURCE-CURRENT-P)."
       (let ((path (tuatara.io:native (tuatara.io:expand-path file))))
         (setf *pdf-exports* (remove path *pdf-exports* :key #'pdf-source-source :test #'equal))))))
 
+(defun forget-pdf-sync (buffer)
+  "Let go of the SyncTeX files read for PDFs that no buffer but BUFFER, being
+killed, still views."
+  (when *pdf-sync-read*
+    (let ((viewed (loop for other in *pdf-views*
+                        for view = (and (not (eq other buffer)) (pdf-view-of other))
+                        when view collect (pdf-view-path view))))
+      (setf *pdf-sync-read*
+            (remove-if-not (lambda (entry) (member (fifth entry) viewed :test #'equal)) *pdf-sync-read*)))))
+
 (defun ropes-same-p (a b)
   "True when the ropes A and B hold the same octets, read a window of each at a
 time. Complexity: O(their length)."
@@ -171,10 +182,10 @@ background.")
 (defun org-export-current-p (kept buffer)
   "True when BUFFER's text is still what KEPT, an Org file's export, was
 made of: the whole text, or for a part exported alone each line of the file
-its lines came from (its title among them, made from the headline). The text as it was when the export was asked for is
-compared as it is kept, nothing copied, and at once while it is unchanged;
-a note changed since of more than *EXPORT-COMPARED-MOST* octets is taken as
-changed, not read through."
+its lines came from (its title among them, made from the headline). The text
+as it was when the export was asked for is compared as it is kept, nothing
+copied, and at once while it is unchanged; a note, or a part, changed since of
+more than *EXPORT-COMPARED-MOST* octets is taken as changed, not read through."
   (let ((text (pdf-source-text kept))
         (origins (pdf-source-origins kept))
         (asked (pdf-source-rope kept))
@@ -189,14 +200,16 @@ changed, not read through."
                   (count (1+ (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-size buffer)))))
               (and lines
                    (loop with previous = nil
+                         with left = *export-compared-most*
                          for origin across origins
                          always (or (eql origin (shiftf previous origin))
                                     (and (<= 1 origin (min count (length lines)))
-                                         (let ((start (tuatara.buffer:buffer-goto-line buffer (1- origin))))
-                                           (string= (aref lines (1- origin))
-                                                    (tuatara.buffer:buffer-string
-                                                     buffer :start start
-                                                     :end (tuatara.buffer:buffer-line-end buffer start)))))))))))))
+                                         (let* ((start (tuatara.buffer:buffer-goto-line buffer (1- origin)))
+                                                (end (tuatara.buffer:buffer-line-end buffer start)))
+                                           (and (<= 0 (decf left (1+ (- end start))))
+                                                (string= (aref lines (1- origin))
+                                                         (tuatara.buffer:buffer-string buffer :start start
+                                                                                              :end end)))))))))))))
 
 (defun pdf-sync-take-in (synctex stamp pdf pdf-stamp result then)
   "Take in RESULT, what reading the SyncTeX file SYNCTEX beside PDF gave (a
@@ -208,7 +221,7 @@ either file changed meanwhile (the PDF made again)."
     (if (not (and stamp pdf-stamp now pdf-now
                   (tuatara.io:same-content-p stamp now) (tuatara.io:same-content-p pdf-stamp pdf-now)))
         (message "~a changed while where its lines are was read: ask again" (tuatara.io:native-file-name pdf))
-        (let ((kept (cons (list synctex stamp pdf-stamp result)
+        (let ((kept (cons (list synctex stamp pdf-stamp result pdf)
                           (remove synctex *pdf-sync-read* :key #'first :test #'equal))))
           (setf *pdf-sync-read*
                 (loop for entry in kept
@@ -474,11 +487,13 @@ any text."
   "Bind \\`C-c C-v' in LaTeX buffers to show-line-in-pdf, and in a PDF's view to
 pdf-view-show-source, a double click on its page to
 pdf-view-show-source-at-click; offer show-line-in-pdf in Org buffers too;
-forget an Org file's exports when its buffer is killed."
+forget an Org file's exports when its buffer is killed, and where the lines
+are in a PDF when its view is."
   (define-key (mode-keymap 'latex-mode) "C-c C-v" 'show-line-in-pdf)
   (define-key *pdf-view-keymap* "C-c C-v" 'pdf-view-show-source)
   (define-key *pdf-view-keymap* "<double-mouse-1>" 'pdf-view-show-source-at-click)
   (commands-for-mode 'latex-mode "LaTeX and Org files" 'show-line-in-pdf)
   (commands-for-mode 'org-mode "LaTeX and Org files" 'show-line-in-pdf)
   (commands-for-mode 'pdf-view-mode "a PDF's view" 'pdf-view-show-source 'pdf-view-show-source-at-click)
-  (pushnew 'forget-pdf-exports tuatara.buffer:*kill-buffer-functions*))
+  (pushnew 'forget-pdf-exports tuatara.buffer:*kill-buffer-functions*)
+  (pushnew 'forget-pdf-sync tuatara.buffer:*kill-buffer-functions*))

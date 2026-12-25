@@ -125,7 +125,8 @@ expects; with a count, on when it is positive, off when it is zero or less."
   (switch-display 'line-numbers :value :relative))
 
 (define-command toggle-line-numbers (:cursors :once)
-  "Cycle the gutter of the current buffer through no line numbers, absolute, relative."
+  "Cycle the gutter of the current buffer through no line numbers, absolute,
+relative."
   (set-display 'line-numbers (case (line-numbers-mode) ((nil) :absolute) (:absolute :relative) (t nil))))
 
 (defun install-line-numbers ()

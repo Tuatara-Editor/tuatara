@@ -43,6 +43,11 @@ that back. \\[follow-file] chooses for one buffer.
 refuses the save, and the string is said. Work still writing into the buffer
 adds one here, so that it is never saved half done.")
 
+(defvar *save-agreements* '()
+  "Functions called with a buffer about to be saved to its own file, and true when
+nothing may be asked: one that asks what its save would lose, and returns NIL when the
+answer is no, having said that the buffer is not saved. True lets the save go on.")
+
 (defvar *before-reload-functions* '()
   "Functions called with a buffer whose text is about to be read again from
 its file, replacing what it holds. One that returns a string has it said with
@@ -60,14 +65,32 @@ file's name when they are done.")
 THEN): THEN, a function of the buffer, runs as the next command once JOB has
 saved it (SAVE-BUFFER-WITH-CARE's THEN).")
 
+(defun joint-save-words (jobs)
+  "How JOBS, saves written together (TUATARA.IO:START-SAVES) and all ended, went, in words:
+which files were written, which not and why."
+  (flet ((status (job) (tuatara.runtime:published (tuatara.io:save-job-status job)))
+         (file (job) (abbreviated-path (tuatara.io:save-job-path job))))
+    (let* ((done (remove :done jobs :key #'status :test-not #'eq))
+           (left (set-difference jobs done))
+           (stopped (find :stopped left :key #'status)))
+      (cond ((null left) (format nil "Wrote ~a" (names-shown done :name-of #'file :separator :words)))
+            (done (format nil "Wrote ~a, but not ~{~a~^; nor ~}" (names-shown done :name-of #'file :separator :words)
+                          (loop for job in left collect (format nil "~a: ~a" (file job)
+                                                                (tuatara.io:save-job-error job)))))
+            (stopped (format nil "Stopped: ~a are as they were" (names-shown jobs :name-of #'file :separator :words)))
+            (t (format nil "None of ~a is written: ~a" (names-shown jobs :name-of #'file :separator :words)
+                       (some #'tuatara.io:save-job-error left)))))))
+
 (defmethod tuatara.runtime:job-take-in :after ((job tuatara.io:save-job))
-  "Say how the background save JOB ended. After a save, give a buffer saved as
+  "Say how the background save JOB ended; of files written together once, when all are
+taken in (JOINT-SAVE-WORDS). After a save, give a buffer saved as
 another file that file's name, and the major mode that name calls for when it
 calls for one. A scratch buffer saved as notes.org is in Org mode then. A
 buffer opened safely keeps showing its text as it is. Then run
 *AFTER-SAVE-FUNCTIONS*, and go on with what was to follow the save
 \(*SAVE-CONTINUATIONS*)."
   (let ((buffer (tuatara.io:save-job-buffer job))
+        (mates (tuatara.io:save-job-mates job))
         (seconds (tuatara.runtime:seconds-since (tuatara.io:save-job-started job)))
         (then (cdr (assoc job *save-continuations*))))
     (setf *save-continuations* (remove job *save-continuations* :key #'car))
@@ -81,14 +104,19 @@ buffer opened safely keeps showing its text as it is. Then run
                          (setf (tuatara.buffer:buffer-name buffer) (tuatara.buffer:unique-buffer-name name)))
                        (prog1 (take-in-copy buffer)
                          (take-mode-of-name buffer))))))
-         (message "Wrote ~a~:[~2*~; (~a in ~a)~]~@[; ~a~]" (abbreviated-path (tuatara.io:save-job-target job))
-                  (> seconds *save-wait*) (octets-words (tuatara.io:save-job-total job)) (duration-words seconds)
-                  copy))
+         (unless mates
+           (message "Wrote ~a~:[~2*~; (~a in ~a)~]~@[; ~a~]" (abbreviated-path (tuatara.io:save-job-target job))
+                    (> seconds *save-wait*) (octets-words (tuatara.io:save-job-total job)) (duration-words seconds)
+                    copy)))
        (when (live-buffer-p buffer)
          (run-hook *after-save-functions* buffer)))
       ((:stopped :failed)
        (setf (tuatara.buffer:buffer-local buffer :copy-saved) nil)
-       (message "~a" (tuatara.runtime:job-ending-words job))))
+       (unless mates (message "~a" (tuatara.runtime:job-ending-words job)))
+       (save-given-up buffer)))
+    ;; said after all that follows each of them, by the last taken in
+    (when (and mates (null (intersection mates tuatara.runtime:*jobs*)))
+      (message "~a" (joint-save-words mates)))
     (setf *saves-as* (remove job *saves-as*))))
 
 (defun copy-original (buffer)
@@ -167,7 +195,8 @@ file it came from is never written by it (COPY-ORIGINAL)."
                  "an ordinary file now")
           (progn
             (setf (tuatara.io:safe-visit-p buffer) t
-                  (buffer-read-only-p buffer) (not (tuatara.io:writable-p (tuatara.buffer:buffer-file buffer))))
+                  (buffer-read-only-p buffer)
+                  (not (tuatara.io:writable-p (tuatara.buffer:buffer-file buffer) :wait nil)))
             (format nil "a copy ~:[kept safe~;of the file's own octets, macros included~]: still opened safely, ~
                          and may be changed; ~a saves the copy"
                     (eq kind :octets) (substitute-command-keys "\\[save-buffer]")))))))
@@ -213,6 +242,12 @@ than the one it visits: the save is a save as."
 FILE for a save as another."
   (if (save-as-p buffer file) (abbreviated-path file) (tuatara.buffer:buffer-name buffer)))
 
+(defun never-saved-p (buffer)
+  "True when \\[save-buffer] never saves BUFFER, whatever is changed in it: its file
+was opened safely. Saved as another file (\\[write-file]), it shows that copy from
+then on, and may be saved."
+  (and (tuatara.io:safe-visit-p buffer) (null (tuatara.buffer:buffer-local buffer :copy-of))))
+
 (defun save-refusal (buffer path file target existing other)
   "Why BUFFER is not saved to FILE (PATH as given, TARGET with its links
 followed, EXISTING the stamp of the file there, OTHER the buffer that visits
@@ -227,7 +262,7 @@ message; NIL when nothing refuses it. See SAVE-BUFFER-WITH-CARE."
     (cond
       (running (list "~a is already being saved (~d%)" name (tuatara.io:save-progress running)))
       (refused (list "~a" refused))
-      ((and (not as) (tuatara.io:safe-visit-p buffer) (null (tuatara.buffer:buffer-local buffer :copy-of)))
+      ((and (not as) (never-saved-p buffer))
        (list "~a is opened safely and not saved, even once made editable (~a); \\[write-file] saves it as another file"
              name (end-safe-visit-words buffer)))
       ((original-file-p buffer target existing)
@@ -248,8 +283,8 @@ message; NIL when nothing refuses it. See SAVE-BUFFER-WITH-CARE."
 (defun save-agreed-p (buffer file target existing other quiet)
   "True when every question a save of BUFFER to FILE asks is answered yes
 \(TARGET, EXISTING and OTHER as for SAVE-REFUSAL): to kill OTHER, to write over
-another existing file, over a write-protected one, and to make the directory
-for a new one. With QUIET none is asked, each counting as no. Says why not
+another existing file, over a write-protected one, to make the directory for a
+new one, and those of *SAVE-AGREEMENTS*. With QUIET none is asked, each counting as no. Says why not
 when one is answered no."
   (let ((called (save-called buffer file)))
     (cond
@@ -267,7 +302,7 @@ when one is answered no."
                                 (format nil "~a is there already; saving as it writes over it." called))))
        (message "Not saved")
        nil)
-      ((and existing (not (tuatara.io:writable-p target))
+      ((and existing (not (tuatara.io:writable-p target :wait nil))
             (not (save-question quiet #'yes-or-no-p*
                                 (format nil "Save write-protected ~a?" (tuatara.io:native-file-name target))
                                 (format nil "File ~a is write-protected; the system may refuse the save all the same."
@@ -281,37 +316,197 @@ when one is answered no."
                                 "It is not there yet; it is made for the new file.")))
        (message "Not saved")
        nil)
+      ((not (save-as-p buffer file)) (every (lambda (function) (funcall function buffer quiet)) *save-agreements*))
       (t t))))
+
+(defun write-over-change-p (called quiet)
+  "True when the file CALLED so in the question, changed on disk since its buffer read it,
+is to be written over all the same: asked, and no with QUIET."
+  (save-question quiet #'yes-or-no-p*
+                 (format nil "Overwrite ~a with this buffer?" called)
+                 (format nil "~a changed on disk since it was read: overwriting it loses what was written there ~
+                              meanwhile."
+                         called)))
+
+(defun begin-buffer-save (buffer file called &key force quiet)
+  "Start the save of BUFFER to FILE, CALLED so in questions, on a thread of its own
+\(TUATARA.IO:START-SAVE): with FORCE whatever is there, else a file changed on disk since
+it was read is written over after a yes (none with QUIET). Returns the job, or NIL when
+not saved."
+  (handler-case (tuatara.io:start-save buffer :path file :force force)
+    (tuatara.io:file-changed-on-disk ()
+      (if (write-over-change-p called quiet)
+          (tuatara.io:start-save buffer :path file :force t)
+          (progn (message "Not saved") nil)))))
+
+;;; Files saved together
+
+(defvar *saved-together* '()
+  "The buffers being saved together (SAVE-BUFFERS-TOGETHER), for *SAVE-AGREEMENTS* and
+*BEFORE-SAVE-FUNCTIONS*.")
+
+(define-record (joint-save (:constructor make-joint-save (buffers)) (:copier nil))
+  "The save of BUFFERS together (SAVE-BUFFERS-TOGETHER), agreed to and not begun yet: put
+off, maybe, until one of them is ready (formatted, say)."
+  (buffers '() :read-only t :documentation "The buffers JOINT-SAVE saves.")
+  (agreed '() :documentation "Those buffers of JOINT-SAVE whose own questions are answered.")
+  (then '()
+        :documentation "What follows JOINT-SAVE, a list of a buffer and a function of it, called once it is saved."))
+
+(defvar *joint-saves* '()
+  "The saves of several files together agreed to and not begun yet, each a JOINT-SAVE.")
+
+(defun joint-save-of (buffers)
+  "The JOINT-SAVE agreed to for just these BUFFERS, in any order, or NIL. One with a
+buffer that is gone is forgotten."
+  (setf *joint-saves* (remove-if-not (lambda (joint) (every #'live-buffer-p (joint-save-buffers joint))) *joint-saves*))
+  (find-if (lambda (joint) (null (set-exclusive-or buffers (joint-save-buffers joint)))) *joint-saves*))
+
+(defun agree-to-joint-save (buffers)
+  "Note that BUFFERS are to be saved together, so that it is not asked again while they
+are not ready yet, and return their JOINT-SAVE."
+  (or (joint-save-of buffers)
+      (first (push (make-joint-save buffers) *joint-saves*))))
+
+(defun save-buffers-together (buffers &key then agreed)
+  "Save each of BUFFERS, which all visit files, to its own, all of them or none: every
+file is written whole beside its own, and on disk, before the first takes its file's
+place (TUATARA.IO:START-SAVES), so that what went from one to another is on disk in one of
+them at every moment. Each is asked about as \\[save-buffer] asks, but for AGREED, those
+whose questions are answered. One not ready, as while it is formatted, puts them all off
+until it is saved. THEN is an alist of a buffer and what follows once it is saved, a
+function of it. True when they are being saved, or will be; else NIL, having said why not."
+  (let ((made nil))
+    (unwind-protect (setf made (begin-saving-together buffers then agreed))
+      (unless made
+        ;; said already
+        (let ((joint (joint-save-of buffers))) (when joint (forget-joint-save joint)))
+        (mapc #'save-given-up buffers)))))
+
+(defun begin-saving-together (buffers then agreed)
+  "Do what SAVE-BUFFERS-TOGETHER says, but for what follows when nothing is saved. True when
+BUFFERS are being saved, or will be."
+  (let ((joint (agree-to-joint-save buffers))
+        (*saved-together* buffers)
+        (names (names-shown buffers :name-of #'tuatara.buffer:buffer-name :separator :words)))
+    (setf (joint-save-then joint) (append then (joint-save-then joint))
+          (joint-save-agreed joint) (union agreed (joint-save-agreed joint)))
+    (labels ((not-saved (control &rest arguments)
+               (apply #'message control arguments)
+               (return-from begin-saving-together nil))
+             (stopped-by (buffer)
+               ;; why is said already
+               (not-saved "~a are not saved, as ~a was not" names (tuatara.buffer:buffer-name buffer)))
+             (look-at (buffer)
+               (let* ((file (save-target buffer nil))
+                      (target (tuatara.io:resolve-links file))
+                      (existing (tuatara.io:path-stamp target))
+                      (refusal (save-refusal buffer nil file target existing nil)))
+                 (when refusal
+                   (apply #'message refusal)
+                   (stopped-by buffer))
+                 (unless (or (member buffer (joint-save-agreed joint))
+                             (save-agreed-p buffer file target existing nil nil))
+                   (stopped-by buffer)))))
+      (dolist (buffer buffers)
+        (let ((why (tuatara.io:new-copy-refusal (tuatara.buffer:buffer-file buffer))))
+          (when why
+            (not-saved "~a are not saved: each must be written beside its own file first, and for ~a that cannot be: ~
+                        ~a. Save ~:*~:*~a as another file (\\[write-file]), or undo what went from one to the other"
+                       names (tuatara.buffer:buffer-name buffer) why))))
+      (dolist (buffer buffers)
+        (look-at buffer)
+        (push buffer (joint-save-agreed joint)))
+      ;; each made ready before anything is written; what follows a save is this one's to see to
+      (let ((*save-path* nil) (*save-then* nil))
+        (dolist (buffer buffers)
+          (case (before-save-answer buffer)
+            (:later (message "~a are saved together once ~a is ready" names (tuatara.buffer:buffer-name buffer))
+             (return-from begin-saving-together t))
+            (:refused (stopped-by buffer)))))
+      (let ((jobs (or (begin-joint-save buffers) (not-saved "~a are not saved" names))))
+        (forget-joint-save joint)
+        (loop for job in jobs
+              for thens = (loop for (buffer . function) in (joint-save-then joint)
+                                when (eq buffer (tuatara.io:save-job-buffer job)) collect function)
+              do (when thens
+                   (let ((thens (reverse thens)))
+                     (push (cons job (lambda (buffer) (dolist (function thens) (funcall function buffer))))
+                           *save-continuations*))))
+        (take-in-soon (first jobs) *save-wait* (format nil "Saving ~a" names))
+        t))))
+
+(defun save-given-up (buffer)
+  "Note that a save of BUFFER asked for is not to be made after all, nor what was to follow
+it: it failed, was stopped, or nothing was chosen for it (*SAVE-GIVEN-UP-FUNCTIONS*).
+Those to be saved together with it are not saved either, which is said."
+  (dolist (joint *joint-saves*)
+    (when (member buffer (joint-save-buffers joint))
+      (forget-joint-save joint)
+      (message "~a are not saved, as ~a was not"
+               (names-shown (joint-save-buffers joint) :name-of #'tuatara.buffer:buffer-name :separator :words)
+               (tuatara.buffer:buffer-name buffer))))
+  (run-hook *save-given-up-functions* buffer))
+
+(defun before-save-answer (buffer)
+  "Call *BEFORE-SAVE-FUNCTIONS* on BUFFER, in order, until one stops the save. Its answer,
+:LATER or :REFUSED; NIL when the save goes on."
+  (loop for function in *before-save-functions*
+        thereis (find (call-hook-function function buffer) '(:later :refused))))
+
+(defun forget-joint-save (joint)
+  "Forget JOINT, a JOINT-SAVE begun or not to be."
+  (setf *joint-saves* (remove joint *joint-saves*)))
+
+(defun begin-joint-save (buffers)
+  "Start the saves of BUFFERS, all or none (TUATARA.IO:START-SAVES), a file changed on disk
+since it was read written over after a yes. Returns the jobs, or NIL after a no."
+  (let ((force '()))
+    (loop
+      (handler-case (return (tuatara.io:start-saves buffers :force force))
+        (tuatara.io:file-changed-on-disk (e)
+          (let ((buffer (find (tuatara.io:file-changed-on-disk-path e) buffers
+                              :key (lambda (buffer) (tuatara.io:expand-path (tuatara.buffer:buffer-file buffer)))
+                              :test #'equal)))
+            (cond ((or (null buffer) (member buffer force)) (error e))
+                  ((write-over-change-p (tuatara.buffer:buffer-name buffer) nil) (push buffer force))
+                  (t (return nil)))))))))
+
+(defun new-text-left-told (buffer)
+  "Find-file function: say when a save of BUFFER's file together with others was cut short,
+or failed, with its new text written whole beside it and never put in its place."
+  (let* ((file (tuatara.buffer:buffer-file buffer))
+         (left (and file (tuatara.runtime:ignoring-errors-reported ("looking beside ~a" file)
+                           (tuatara.io:new-text-left file)))))
+    (when left
+      (tuatara.io:tell-writing (format nil "~a beside this file holds a new text of it that a save never put in its ~
+                                            place, maybe the only copy of what was moved to it: look at it, then ~
+                                            take it away"
+                                       (abbreviated-path left))))))
+
+(pushnew 'new-text-left-told tuatara.buffer:*find-file-functions*)
 
 (defun start-buffer-save (buffer path file target other then quiet wait)
   "Start the save of BUFFER to FILE (PATH as given, TARGET with its links
 followed), its directory made, once refusals and questions are past: on a
 thread of its own, or later by a function of *BEFORE-SAVE-FUNCTIONS* that
-returns :LATER. OTHER, the buffer visiting FILE, is killed first. The save
-is waited for up to WAIT seconds before it goes on in the background. A file
-changed on disk since it was read is written over after a yes (none with
-QUIET). True when the save is under way; NIL when not."
+returns :LATER, or not at all when one returns :REFUSED. OTHER, the buffer
+visiting FILE, is killed first. The save is waited for up to WAIT seconds before
+it goes on in the background. A file changed on disk since it was read is
+written over after a yes (none with QUIET). True when the save is under way;
+NIL when not."
   (let ((as (save-as-p buffer file))
         (called (save-called buffer file)))
     (unless (tuatara.io:path-stamp (tuatara.io:parent-path target))
       (tuatara.io:ensure-directories (tuatara.io:parent-path target)))
-    (when (let ((*save-path* path) (*save-then* then))
-            (loop for function in *before-save-functions*
-                  thereis (eq :later (call-hook-function function buffer))))
+    (case (let ((*save-path* path) (*save-then* then)) (before-save-answer buffer))
       ;; saved later by the function itself, which asks nothing again
-      (when other (tuatara.buffer:kill-buffer other))
-      (return-from start-buffer-save t))
+      (:later (when other (tuatara.buffer:kill-buffer other))
+       (return-from start-buffer-save t))
+      (:refused (return-from start-buffer-save nil)))
     ;; the other buffer lets go of the file before it is written: no lease of it is broken, nor its text copied
     (when other (tuatara.buffer:kill-buffer other))
-    (let ((job (handler-case (tuatara.io:start-save buffer :path file :force as)
-                 (tuatara.io:file-changed-on-disk ()
-                   (if (save-question quiet #'yes-or-no-p*
-                                      (format nil "Overwrite ~a with this buffer?" called)
-                                      (format nil "~a changed on disk since it was read: overwriting it loses ~
-                                                   what was written there meanwhile."
-                                              called))
-                       (tuatara.io:start-save buffer :path file :force t)
-                       (progn (message "Not saved") nil))))))
+    (let ((job (begin-buffer-save buffer file called :force as :quiet quiet)))
       (when job
         (when as (push job *saves-as*))
         (when then (push (cons job then) *save-continuations*))
@@ -342,7 +537,18 @@ command when the save went on in the background, or at once when nothing needed
 saving; never when it was not saved. True when BUFFER is saved, or being saved;
 NIL when it was not. With QUIET nothing is asked, each question counting as
 answered no (the file changed on disk, write-protected, another file's name):
-the save is refused, and a copy is kept safe."
+the save is refused, and a copy is kept safe. When it is not saved, by a no, an
+error or \\`C-g', those waiting for it are told (SAVE-GIVEN-UP)."
+  (let ((made nil))
+    (unwind-protect (handler-case (setf made (ask-and-save-buffer buffer path then quiet wait))
+                      (quit (e)
+                        (error 'quit :words (or (tuatara.runtime:quit-words e)
+                                                (format nil "~a is not saved" (tuatara.buffer:buffer-name buffer))))))
+      (unless made (save-given-up buffer)))))
+
+(defun ask-and-save-buffer (buffer path then quiet wait)
+  "Do what SAVE-BUFFER-WITH-CARE says, but for what follows when BUFFER is not saved. True
+when it is saved, or being saved."
   (let* ((file (save-target buffer path))
          (target (tuatara.io:resolve-links file))
          (existing (tuatara.io:path-stamp target))
@@ -444,7 +650,6 @@ killed or is being saved, or the reading failed, the file read is let go of."
                                  (message "Read ~a again, changed on disk (undo takes it back)"
                                           (tuatara.buffer:buffer-name buffer))))
                (refusal (condition)
-                 (tuatara.io:discard-opened-file opened)
                  (message "~a was not read again: ~a" (tuatara.buffer:buffer-name buffer) condition)))))))
 
 (defun start-reload (buffer &key asked)
@@ -809,13 +1014,14 @@ picture or a mailbox), which comes first when there is something."
 ;;; Directories watched on disk, for whichever parts want them
 
 (defvar *directory-followers* '()
-  "The parts that follow directories on disk, each (WANTED CHANGED TELLS):
+  "The parts that follow directories on disk, each (WANTED CHANGED TELLS READ):
 WANTED a function of no arguments returning the directories (native names
 ending in /) the part wants watched now, CHANGED a function called with those
 of them the watcher found changed (a file in one made, deleted, renamed or
 written). With TELLS true the part calls DIRECTORIES-FOLLOWED-CHANGED whenever
 what WANTED returns changes, and WANTED is asked only then and when a buffer
-is killed; else it is asked at every tick.")
+is killed; else it is asked at every tick. READ, or NIL, is a function giving
+for one of its directories the stamp it had when the part read it.")
 
 (defvar *directories-followed* '()
   "What each part of *DIRECTORY-FOLLOWERS* wanted watched at the last tick, each
@@ -860,7 +1066,9 @@ A part that tells of its changes is asked only after it did."
                          moved t))))
     (setf *directories-followed-seen* count)
     (when moved
-      (tuatara.io:watch-directories (loop for (nil . list) in *directories-followed* append list)))
+      (tuatara.io:watch-directories (loop for (nil nil nil read) in *directory-followers*
+                                          for (nil . list) in *directories-followed*
+                                          collect (cons list read))))
     (let ((changed (tuatara.io:take-directory-news)))
       (when changed
         (loop for (nil told) in *directory-followers*
@@ -873,14 +1081,18 @@ follows (DIRECTORIES-FOLLOWED-CHANGED)."
   (declare (ignore buffer))
   (directories-followed-changed))
 
-(defun follow-directories-for (wanted changed &key tells)
+(defun follow-directories-for (wanted changed &key tells read)
   "Have the directories WANTED returns watched on disk, and CHANGED called with
 those found changed (see *DIRECTORY-FOLLOWERS*). With TELLS, WANTED is asked
 only after DIRECTORIES-FOLLOWED-CHANGED is called, which the part does
 whenever what WANTED returns changes, or a buffer is killed: nothing is
-asked at each tick."
+asked at each tick. A directory not watched until now is told to CHANGED once
+as its watch begins, for what changed in it before; with READ, a function
+giving the stamp one of the directories had when the part read it
+\(TUATARA.IO:DIRECTORY-ENTRIES's third value), or NIL when that is not known,
+only when it has changed since."
   (setf *directory-followers*
-        (append (remove wanted *directory-followers* :key #'car) (list (list wanted changed tells)))
+        (append (remove wanted *directory-followers* :key #'car) (list (list wanted changed tells read)))
         *directories-followed-seen* -1))
 
 (defun install-files ()

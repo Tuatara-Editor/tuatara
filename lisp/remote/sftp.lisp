@@ -274,21 +274,15 @@ closed when LINK is held again (SFTP-LET-GO-LEFT)."))
   "The name of the file at PATH on HOST, as it is written to visit it: /ssh:HOST:PATH."
   (format nil "/ssh:~a:~a" host path))
 
-(defun sftp-ssh-arguments (host asking)
+(defun sftp-ssh-arguments (host asking directory)
   "The arguments of ssh reaching the SFTP server of HOST: what is asked as
-ASKING has it (SSH-ASKING-OPTIONS), no connection of another shared
-\(ControlMaster), the options of *SSH-OPTIONS*, the host after --."
-  (append (list "-T") (ssh-asking-options asking) (list "-o" "ControlMaster=no" "-o" "ControlPath=none")
+ASKING has it (SSH-ASKING-OPTIONS), its log in DIRECTORY (SSH-LOG-ARGUMENTS),
+no connection of another shared (ControlMaster), the options of *SSH-OPTIONS*,
+the host after --."
+  (append (list "-T") (ssh-log-arguments directory) (ssh-asking-options asking)
+          (list "-o" "ControlMaster=no" "-o" "ControlPath=none")
           (ssh-option-arguments)
           (list "-s" "--" host "sftp")))
-
-(defun sftp-ssh-said (link)
-  "What LINK's ssh said on its error output, on one line, cleaned to be
-shown, the first *PROGRAM-SAID-LIMIT* octets at most; \"\" when nothing."
-  (let ((octets (and (sftp-link-directory link) (ssh-error-octets (sftp-link-directory link)))))
-    (if octets
-        (tuatara.frontend:shown-words (tuatara.text:one-line (tuatara.text:lenient-string octets)))
-        "")))
 
 (defun sftp-close (link)
   "Close LINK's connection, its ssh ended and its directory deleted; it is
@@ -408,7 +402,7 @@ cannot be started."
     (unless program (sftp-fail link "reach" "" "ssh is not installed in the system's directories of programs"))
     (setf (sftp-link-directory link) (new-private-directory (private-cache-directory "remote/")))
     (when (ssh-can-ask-p program)
-      (setf (sftp-link-asking link) (open-ssh-asking program (sftp-link-directory link) host)))
+      (setf (sftp-link-asking link) (open-ssh-asking (sftp-link-directory link) host)))
     (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
       (setf (sftp-link-fd link) mine
             (sftp-link-inbox link) (tuatara.frontend:make-inbox mine :editor)
@@ -418,7 +412,8 @@ cannot be started."
             (asking (sftp-link-asking link)))
         (setf (sftp-link-process link)
               (handler-case
-                  (tuatara.io:start-program (cons program (sftp-ssh-arguments host asking))
+                  (tuatara.io:start-program (cons program
+                                                  (sftp-ssh-arguments host asking (sftp-link-directory link)))
                                             :input stream :output stream
                                             :error (ssh-error-path (sftp-link-directory link))
                                             :if-error-exists :supersede
@@ -442,19 +437,22 @@ cannot be started."
       (t (tuatara.frontend:malformed "a first packet that is not its version")))))
 
 (defun sftp-unreached (link)
-  "Signal that LINK's server could not be reached, in what ssh said: that its
+  "Signal that LINK's server could not be reached, in what ssh wrote: that a
 host key changed since ssh last saw it, which is refused and is never asked
-about (SSH-REFUSAL-WORDS), or, when nobody could be asked, that a key ssh does
-not know yet is refused."
-  (let ((said (sftp-ssh-said link)) (host (sftp-link-host link)))
-    (multiple-value-bind (words kind) (ssh-refusal-words said host)
-      (when (member kind '(:changed :helper))
-        (sftp-break link "reach" "" "~a" words)))
-    (sftp-break link "reach" "" "ssh could not reach it~:[~*~;: ~a~]~:[~;; a machine whose key ssh does not know yet ~
-                                is refused: connect once with ssh ~a and check its key~]"
-               (plusp (length said)) said
-               (and (null (sftp-link-asking link)) (search "host key" said :test #'char-equal))
-               host)))
+about, is revoked, or is not known yet (SSH-REFUSAL-WORDS), with how to accept
+that one when nobody could be asked; else ssh's log and the error output, said
+to be, or to quote, what may be the server's (SSH-SAID-WORDS)."
+  (let* ((directory (sftp-link-directory link)) (host (sftp-link-host link))
+         (written (and directory (ssh-written directory))))
+    (multiple-value-bind (words kind)
+        (ssh-refusal-words written :host host :script (and directory (ssh-asking-script-path directory)))
+      (if (member kind '(nil :unknown))
+          (sftp-break link "reach" "" "ssh could not reach it~@[: ~a~]~:[~;; a machine whose key ssh does not know yet ~
+                                       is refused: connect once with ssh ~a and check its key~]"
+                      (or words (ssh-said-words written host))
+                      (and (null (sftp-link-asking link)) (eq kind :unknown))
+                      host)
+          (sftp-break link "reach" "" "~a" words)))))
 
 (defun sftp-put-packet (link kind fields)
   "Put a packet of KIND with FIELDS (SFTP-PUT) in LINK's outbox, numbered

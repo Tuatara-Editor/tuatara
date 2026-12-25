@@ -19,29 +19,64 @@ look for them in a LaTeX file, as hidden text to be found nowhere else.
   \"redact\" as standard."
   :values (list-of string))
 
-(defparameter *redaction-shortest-part* 3
-  "The fewest characters a word of a hidden text has to be looked for alone
-\(Otago of John Otago), so that short words do not crowd what is found.")
+(defun hidden-text-shown (inside)
+  "INSIDE, what a mark of an Org note being read hides, as it would be printed: each
+macro call in it with no arguments ({{{author}}}) as what that stands for, and the
+references to footnotes left out."
+  (if (find-if (lambda (c) (find c "{[")) inside)
+      (cl-ppcre:regex-replace-all
+       "\\[fn:[^\\]:]+\\]"
+       (cl-ppcre:regex-replace-all "\\{\\{\\{[a-zA-Z][-\\w]*\\}\\}\\}" inside
+                                   (lambda (call)
+                                     (let ((node (first (org-node-children (org-parse-line call)))))
+                                       (or (and node (eq (org-node-type node) 'macro)
+                                                (org-export-macro-value node))
+                                           "")))
+                                   :simple-calls t)
+       "")
+      inside))
+
+(defun keyword-name-end (text at)
+  "Where the name of the keyword on the line of the Org text TEXT beginning at AT ends,
+past its #+; AT when the line has none."
+  (let ((name (position-if-not (lambda (c) (find c " \t")) text :start at)))
+    (if (and name (< (1+ name) (length text)) (string= "#+" text :start2 name :end2 (+ name 2)))
+        (or (position-if-not (lambda (c) (or (name-char-p c) (char= c #\-))) text :start (+ name 2)) (length text))
+        at)))
+
+(defun keyword-lines-alone (text)
+  "TEXT, a setup file, with every line but its #+ lines left empty: all of it a note reads."
+  (cl-ppcre:regex-replace-all "(?m)^(?![ \\t]*#\\+).+$" text ""))
 
 (defun hidden-spans (text kind &optional directory)
-  "The texts TEXT hides, each (START END INSIDE NAME): where the call is,
-the text it hides, and the name of the call (redact). In Org, the calls of
-redact and protect, by their short names R and P too, of the kinds its
-export hides (ORG-HIDDEN-KINDS: redact unless redact:nil, protect with
-protect:t, in #+OPTIONS: or a setup file's, DIRECTORY the note's directory); in
-LaTeX, those of *LATEX-REDACTION-COMMANDS*: an argument holding groups of
+  "The texts TEXT hides, each (START END INSIDE NAME . OPEN): where the call is,
+the text it hides, the name of the call (redact), and where in the call an argument
+stands that is not hidden, a list of conses. In Org, the calls of
+redact and protect, by their short names R and P too, and of the note's own
+macros that call one (MAP-ORG-HIDDEN-TEXTS), of the kinds its export hides
+\(redact unless redact:nil, protect with protect:t, in #+OPTIONS: or a setup
+file's, DIRECTORY the note's directory); in LaTeX, those of *LATEX-REDACTION-COMMANDS*: an argument holding groups of
 its own (\\R{John \\textbf{Otago}}) hides all of them, INSIDE the words it
 shows (LATEX-PLAIN-TEXT), and one never closed hides the rest of its
-paragraph. Complexity: O(length of TEXT)."
-  (let ((found '()))
+paragraph. A second value in Org: each setup file the note names (PATH LINES SPANS),
+LINES its text with every line but its #+ lines left empty and SPANS what they hide.
+Complexity: O(length of TEXT)."
+  (let ((found '()) (setups '()))
     (ecase kind
       (:org
-       (let ((hidden (org-hidden-kinds text directory)))
-         (map-org-hiding-calls (lambda (start end written from to)
-                                 (let ((name (org-hiding-kind written)))
-                                   (when (member name hidden :test #'string=)
-                                     (push (list start end (org-macro-commas (subseq text from to)) name) found))))
-                               text)))
+       (with-org-note-keywords (text directory :whole t)
+         (org-export-read-options *org-export*)
+         (flet ((spans (text)
+                  (let ((spans '()))
+                    (map-org-hidden-texts (lambda (start end inside kind open)
+                                            (push (list* start end (hidden-text-shown inside) kind open) spans))
+                                          text)
+                    spans)))
+           (setf found (spans text)
+                 setups (loop for path being the hash-keys of (org-export-setups *org-export*) using (hash-value read)
+                              when read
+                                collect (let ((lines (keyword-lines-alone read)))
+                                          (list path lines (reverse (spans lines)))))))))
       (:latex
        (let ((names (format nil "~{~a~^|~}" (mapcar #'cl-ppcre:quote-meta-chars *latex-redaction-commands*)))
              (groups nil)
@@ -67,7 +102,7 @@ paragraph. Complexity: O(length of TEXT)."
                                      (subseq text (aref rs 0) (aref re 0)))
                                found)
                          (setf at end)))))))))))
-    (nreverse found)))
+    (values (nreverse found) setups)))
 
 (defun latex-groups (text)
   "The groups of LaTeX TEXT, a table from where each opening brace is to where
@@ -126,12 +161,25 @@ command's name; NIL otherwise."
                 ((and wordp (assoc name *latex-letter-commands* :test #'string=))
                  (values (cdr (assoc name *latex-letter-commands* :test #'string=)) (after-name j)))))))))
 
-(defun latex-plain-text (latex)
+(defparameter *latex-fallback-scanner* (cl-ppcre:create-scanner "\\{\\\\tuataraFallback[A-Z]+\\{\\}([^{}]*)\\}")
+  "Letters the document's font lacks as the export writes them, in a font of their own.")
+
+(defun latex-fallback-letters (latex at)
+  "Where the letters written at AT of LATEX in a font of their own, as the document's
+lacks them, begin and end, two values; NIL when none are there."
+  (when (and (< (1+ at) (length latex)) (char= #\{ (char latex at)) (char= #\\ (char latex (1+ at))))
+    (multiple-value-bind (start end starts ends)
+        (cl-ppcre:scan *latex-fallback-scanner* latex :start at :end (min (length latex) (+ at 100)))
+      (declare (ignore end))
+      (when (eql start at) (values (aref starts 0) (aref ends 0))))))
+
+(defun latex-plain-text (latex &key joined)
   "The words LATEX, a piece of a LaTeX file, shows, as one line: the names of
 its commands (\\textbf) left out, a letter written as a command (\\\"o, \\AA)
 as the letter, a character written as a command (\\&) as itself, a space
 written as one (\\, or \\\\) as a space, braces and comments left out, and each
-run of blanks, line breaks and ties (~) one space."
+run of blanks, line breaks and ties (~) one space. A command's name parts two words,
+but with JOINED not when its argument follows it (Ota\\textbf{go})."
   (let ((out (make-string-output-stream)) (n (length latex)) (i 0))
     (loop while (< i n)
           do (let ((c (char latex i)))
@@ -140,7 +188,7 @@ run of blanks, line breaks and ties (~) one space."
                      ((and (char= c #\\) (< (1+ i) n) (alpha-char-p (char latex (1+ i))))
                       (setf i (or (position-if-not #'alpha-char-p latex :start (1+ i)) n))
                       (when (and (< i n) (char= (char latex i) #\*)) (incf i))
-                      (write-char #\Space out))
+                      (unless (and joined (< i n) (char= (char latex i) #\{)) (write-char #\Space out)))
                      ((char= c #\\)
                       ;; a space of its own (\, \  \\), a break allowed (\- \/), or a character as itself (\&)
                       (when (< (1+ i) n)
@@ -175,33 +223,6 @@ away written elsewhere."
         inside
         (concatenate 'string (subseq text from start) inside (subseq text end to)))))
 
-(defparameter *redaction-trimmed* '(#\Space #\Tab #\( #\) #\[ #\] #\{ #\} #\, #\. #\; #\: #\' #\")
-  "The characters taken off both ends of a hidden text before it is looked for
-elsewhere (REDACTION-NEEDLES).")
-
-(defun redaction-needles (inside &optional (whole inside))
-  "What to look for elsewhere of INSIDE, a hidden text, WHOLE what it stands
-for where it is (REDACTION-WHOLE): WHOLE; when INSIDE has several words, each
-word of *REDACTION-SHORTEST-PART* characters or more, without the punctuation
-at its ends (Otago of \"Otago: the suspect\"), even when it is the only one so
-long (Otago of Dr Otago); and each run of letters and digits in INSIDE so long
-that holds a letter, as in a name joined to another (Otago of Otago/Smith, of
-Smith-Otago, of john.otago@example.com)."
-  (flet ((trimmed (text) (string-trim *redaction-trimmed* text))
-         (long-p (word) (>= (length word) *redaction-shortest-part*)))
-    (let* ((all (mapcar (lambda (w) (string-trim ".:-/_@" (trimmed w)))
-                        (tuatara.text:split-words (trimmed inside)
-                                                  (remove-if #'token-char-p (remove-duplicates inside)))))
-           (runs (loop with n = (length inside)
-                       for start = (position-if #'name-char-p inside) then (position-if #'name-char-p inside :start end)
-                       for end = (and start (or (position-if-not #'name-char-p inside :start start) n))
-                       while start
-                       when (some #'alpha-char-p (subseq inside start end)) collect (subseq inside start end))))
-      (remove-duplicates (remove-if-not #'long-p (cons (trimmed whole)
-                                                       (append (and (rest all) all) runs))
-                                        :start 1)
-                         :test #'string-equal :from-end t))))
-
 (defun redaction-folded (text kind)
   "TEXT of a file of KIND (:ORG or :LATEX) as REDACTION-FINDINGS reads it, so
 that a word is found however it is written: each letter with its marks in
@@ -212,7 +233,8 @@ marks), curly apostrophes as ' and Unicode's hyphens as -; in LaTeX also a
 letter written as a command as the letter (LATEX-CHARACTER-AT), the break
 hints \\- and \\/ left out, braces between two letters left out, and a comment
 that joins two pieces of a word (Ota%...<line end>go) left out with the
-line end. Three values: the text so read, and for each of its characters
+line end, and a letter set in another font for want of it (LATEX-FALLBACK-END) as
+the letter. Three values: the text so read, and for each of its characters
 where in TEXT what it stands for begins and ends, as two vectors; for a
 text of ASCII alone in Org, TEXT itself and NIL. Complexity: O(length of
 TEXT)."
@@ -234,6 +256,12 @@ TEXT)."
                    ;; a letter before, not the end of a command's name
                    (and (plusp (fill-pointer out)) (/= (fill-pointer out) command-end)
                         (name-char-p (char out (1- (fill-pointer out))))))
+                 (latex-fallback-step ()
+                   (multiple-value-bind (from to) (latex-fallback-letters text i)
+                     (when from
+                       (loop for k from from below to
+                             do (put (sb-unicode:normalize-string (string (char text k)) :nfkc) k (1+ k)))
+                       (1+ to))))
                  (latex-step (c)
                    ;; the end of what LaTeX's own writing of a letter, a break hint, a joining brace or comment
                    ;; at I takes, having put what it stands for; NIL when there is none
@@ -249,8 +277,9 @@ TEXT)."
                                       (loop for k from i below end do (put (char text k) k (1+ k)))
                                       (setf command-end (fill-pointer out))
                                       end)))))
-                     ((#\{ #\}) (let ((end (or (position-if-not (lambda (c) (find c "{}")) text :start i) n)))
-                                  (and (last-name-p) (< end n) (name-char-p (char text end)) end)))
+                     ((#\{ #\}) (or (latex-fallback-step)
+                                      (let ((end (or (position-if-not (lambda (c) (find c "{}")) text :start i) n)))
+                                  (and (last-name-p) (< end n) (name-char-p (char text end)) end))))
                      (#\% (let* ((line-end (position #\Newline text :start i))
                                  (end (and line-end
                                            (or (position-if-not (lambda (c) (find c '(#\Space #\Tab))) text
@@ -271,136 +300,107 @@ TEXT)."
                                       cluster-end))))))
         (values (coerce out 'simple-string) starts ends))))
 
-(defun word-starts (text)
-  "Where each word of TEXT begins (a run of letters, digits and _), by the
-word in lower case: a table of lists of positions, latest first."
-  (let ((table (make-hash-table :test 'equal)) (n (length text)) (i 0))
-    (loop while (< i n)
-          do (if (name-char-p (char text i))
-                 (let ((end (or (position-if-not #'name-char-p text :start i) n)))
-                   (push i (gethash (string-downcase (subseq text i end)) table))
-                   (setf i end))
-                 (incf i)))
-    table))
-
-(defun needle-blank-p (c)
-  "True when C, a character of a hidden text looked for, is a blank, which
-matches any run of blanks where the text is looked for (REDACTION-NEEDLE-END):
-a tab, a line end, a space or one of Unicode's other spaces."
-  (or (find c '(#\Tab #\Newline #\Return)) (eq (sb-unicode:general-category c) :zs)))
-
-(defun redaction-needle-end (needle text at kind)
-  "Where NEEDLE, a hidden text looked for, ends when it stands at AT of TEXT,
-a file of KIND (:ORG or :LATEX), its characters compared in any case and a
-run of blanks in it matching any run there of spaces (no-break spaces and
-Unicode's others too) and line ends, in LaTeX of ties (~), spaces such as
-\\, and comments too; NIL when it does not stand there."
-  (let ((i 0) (j at) (m (length needle)) (n (length text)))
-    (flet ((blanks-end (j)
-             (loop while (< j n)
-                   do (let ((c (char text j)))
-                        (cond ((needle-blank-p c) (incf j))
-                              ((not (eq kind :latex)) (return))
-                              ((char= c #\~) (incf j))
-                              ((and (char= c #\\) (< (1+ j) n) (find (char text (1+ j)) " ,;:!")) (incf j 2))
-                              ((char= c #\%) (setf j (or (position #\Newline text :start j) n)))
-                              (t (return)))))
-             j))
-      (loop
-        (cond ((= i m) (return j))
-              ((needle-blank-p (char needle i))
-               (loop while (and (< i m) (needle-blank-p (char needle i))) do (incf i))
-               (let ((after (blanks-end j)))
-                 (when (= after j) (return nil))
-                 (setf j after)))
-              ((and (< j n) (char-equal (char needle i) (char text j))) (incf i) (incf j))
-              (t (return nil)))))))
-
 (defun redaction-findings (text kind &optional directory (spans (hidden-spans text kind directory)))
   "Where TEXT shows a text it hides elsewhere: each (POSITION NEEDLE INSIDE
 NAME), POSITION a character of TEXT outside every hiding call, NEEDLE what
-stands there as written, found as a whole word in any case, its words apart by
-any run of spaces and line ends there (in LaTeX ties, \\, and comments too),
-INSIDE the hidden text it gives away, NAME its call; in the order of the text.
+stands there as written, the whole of the words it is in, INSIDE the hidden text it
+gives away, NAME its call; in the order of the text, one for a place, the longest.
 SPANS are TEXT's hidden texts (HIDDEN-SPANS), found when not given. Both are
 read as REDACTION-FOLDED reads them, so that a name written in another
 Unicode form, with a soft hyphen in it or in LaTeX's own spelling of its
-letters is found as well. The text's words are read once, and each text
-looked for once however often it is hidden, so that a long note with
-hundreds of hidden texts is looked through at once."
+letters is found as well, and looked for as in the document made of the file
+\(NEEDLES-IN). Complexity: O(length of TEXT and of what it hides)."
   (multiple-value-bind (folded from-of to-of) (redaction-folded text kind)
     (let* ((spans (sort (copy-list spans) #'< :key #'first))
-           (starts (map 'vector #'first spans))
-           (ends (map 'vector #'second spans))
-           (words (word-starts folded))
-           (found (make-hash-table)))
-      (labels ((hidden-at-p (position)
+           (span-starts (map 'vector #'first spans))
+           (span-ends (map 'vector #'second spans))
+           (open (map 'vector #'cddddr spans))
+           (read (words-read folded :places t))
+           (line-start 0) (looked 0) (found '()))
+      (labels ((origin (place vector map) (let ((at (aref vector place))) (if map (aref map at) at)))
+               (from (place) (origin place (read-words-starts read) from-of))
+               (hidden-at-p (position)
                  ;; the last span beginning at or before POSITION; spans do not overlap
-                 (let ((low (bisect (mid 0 (length starts)) (<= (aref starts mid) position))))
-                   (and (plusp low) (< position (aref ends (1- low))))))
-               (places (needle)
-                 ;; where NEEDLE may stand: where its first word does, the characters before that word in it
-                 ;; (@ of @otago) before; anywhere it is when it has no word, or blanks before its first
-                 (let* ((first (position-if #'name-char-p needle))
-                        (first-end (and first (or (position-if-not #'name-char-p needle :start first)
-                                                  (length needle)))))
-                   (if (and first (notany #'needle-blank-p (subseq needle 0 first)))
-                       (loop for at in (gethash (string-downcase (subseq needle first first-end)) words)
-                             when (<= first at) collect (- at first))
-                       (loop for at = (search needle folded :test #'char-equal)
-                             then (search needle folded :test #'char-equal :start2 (1+ at))
-                             while at collect at)))))
-        ;; each text to look for once, with the first hidden text it gives away
-        (let ((owners (make-hash-table :test 'equalp)) (needles '()))
-          (dolist (span spans)
-            (destructuring-bind (start end inside name) span
-              (dolist (needle (redaction-needles (values (redaction-folded inside kind))
-                                                 (values (redaction-folded (redaction-whole text start end inside)
-                                                                           kind))))
-                (when (and (plusp (length needle)) (not (gethash needle owners)))
-                  (setf (gethash needle owners) (cons inside name))
-                  (push needle needles)))))
-          (dolist (needle (nreverse needles))
-            (destructuring-bind (inside . name) (gethash needle owners)
-              (dolist (at (places needle))
-                (let* ((end (redaction-needle-end needle folded at kind))
-                       (from (and end (< at end) (if from-of (aref from-of at) at)))
-                       (to (if to-of (and from (aref to-of (1- end))) end)))
-                  (when (and from
-                             (not (hidden-at-p from))
-                             (or (zerop at) (not (name-char-p (char folded (1- at)))))
-                             (or (>= end (length folded)) (not (name-char-p (char folded end)))))
-                    ;; what stands there, as it is written; one finding a place
-                    (unless (gethash from found)
-                      (setf (gethash from found) (list from (subseq text from to) inside name)))))))))
-        ;; a word found inside a longer text found (Otago in John Otago) is that one place, said once:
-        ;; in the order of the text, the longest first where two begin together, one is left out
-        ;; when one before it reaches as far
-        (let ((ordered (sort (loop for f being the hash-values of found collect f)
-                             (lambda (f g) (or (< (first f) (first g))
-                                               (and (= (first f) (first g))
-                                                    (> (length (second f)) (length (second g))))))))
-              (reach -1)
-              (kept '()))
-          (dolist (f ordered (nreverse kept))
-            (let ((f-end (+ (first f) (length (second f)))))
-              (unless (>= reach f-end) (push f kept))
-              (setf reach (max reach f-end)))))))))
+                 (let ((low (bisect (mid 0 (length span-starts)) (<= (aref span-starts mid) position))))
+                   (and (plusp low) (< position (aref span-ends (1- low)))
+                        (notany (lambda (bounds) (<= (car bounds) position (cdr bounds))) (aref open (1- low))))))
+               (keyword-at-p (position)
+                 ;; the name of a keyword, #+title:, is no word of the note; places come in order
+                 (loop for next = (position #\Newline text :start looked :end position)
+                       while next do (setf line-start (1+ next) looked (1+ next)))
+                 (setf looked position)
+                 (and (eq kind :org) (< position (keyword-name-end text line-start))))
+               (note (needle start end)
+                 (multiple-value-bind (first last) (needle-place read start end)
+                   (let* ((from (from first))
+                          (end (aref (read-words-ends read) (1- last)))
+                          (to (if to-of (aref to-of (1- end)) end))
+                          ;; the signs a text begins with, @otago, are part of it
+                          (signs (or (position-if #'alphanumericp (needle-text needle)) 0)))
+                     (when (and (= first start) (<= signs from)
+                                (string= (needle-text needle) text :end1 signs :start2 (- from signs) :end2 from))
+                       (decf from signs))
+                     (destructuring-bind (inside . name) (needle-owner needle)
+                       ;; two of its names in one word (LiWu): one place
+                       (unless (eql from (first (first found)))
+                         (push (list from (subseq text from to) inside name) found)))))))
+        (needles-in #'note read
+                    (needles-indexed
+                     (loop for (start end inside name) in spans
+                           append (hidden-text-needles (values (redaction-folded inside kind))
+                                                       :whole (values (redaction-folded
+                                                                       (redaction-whole text start end inside) kind))
+                                                       :owner (cons inside name))))
+                    :accept (lambda (start)
+                              (let ((from (from start))) (not (or (hidden-at-p from) (keyword-at-p from))))))
+        (nreverse found)))))
 
 (defun look-for-redactions (looked kind &optional directory)
   "Look through LOOKED, the text of a file of KIND, :ORG or :LATEX, a rope or a
 string, for the texts it hides shown elsewhere in it, DIRECTORY the file's
-directory or NIL. Four values: the text as a string, the texts it hides
+directory or NIL. Five values: the text as a string, the texts it hides
 \(HIDDEN-SPANS), where they show (REDACTION-FINDINGS), and, when they show
 anywhere, the text as a rope, for the places to be named in it
-\(SHOW-REDACTION-FINDINGS). In a job's thread, a stop asked of it is answered
+\(SHOW-REDACTION-FINDINGS); a fifth, for an Org note, where the #+ lines of its setup
+files show one, a list of words. In a job's thread, a stop asked of it is answered
 between the two looks. Complexity: O(length of LOOKED)."
-  (let* ((text (if (stringp looked) looked (tuatara.text:rope-string looked)))
-         (spans (hidden-spans text kind directory)))
-    (tuatara.runtime:job-check-stop)
-    (let ((findings (and spans (redaction-findings text kind directory spans))))
-      (values text spans findings
-              (and findings (if (stringp looked) (tuatara.text:string->rope looked) looked))))))
+  (let ((text (if (stringp looked) looked (tuatara.text:rope-string looked))))
+    (multiple-value-bind (spans setups) (hidden-spans text kind directory)
+      (tuatara.runtime:job-check-stop)
+      ;; the setup files' lines looked through as more of the same text, after its end
+      (let ((whole text) (all spans) (begins '()))
+        (when setups
+          (setf whole (with-output-to-string (out)
+                        (write-string text out)
+                        (let ((at (length text)))
+                          (loop for (path lines theirs) in setups
+                                do (terpri out)
+                                   (write-string lines out)
+                                   (incf at)
+                                   (push (cons at path) begins)
+                                   (setf all (append all (mapcar (lambda (span) (span-moved span at)) theirs)))
+                                   (incf at (length lines)))))))
+        (let* ((found (and all (redaction-findings whole kind directory all)))
+               (findings (remove-if (lambda (f) (> (first f) (length text))) found))
+               (beside (loop with file and line = 0 and at = 0
+                             for (position needle) in (nthcdr (length findings) found)
+                             for begin = (find position begins :key #'car :test #'>=)
+                             do (unless (eq begin file) (setf file begin line 0 at (car begin)))
+                                (incf line (count #\Newline whole :start at :end position))
+                                (setf at position)
+                             collect (format nil "\"~a\" in ~a, line ~d"
+                                             (tuatara.display:shorten-string needle 60 :one-line t)
+                                             (tuatara.io:native-file-name (cdr begin))
+                                             (user-count-number line :line)))))
+          (values text all findings
+                  (and findings (if (stringp looked) (tuatara.text:string->rope looked) looked))
+                  beside))))))
+
+(defun span-moved (span by)
+  "SPAN, of HIDDEN-SPANS, of a text that begins BY characters further on."
+  (destructuring-bind (start end inside name &rest open) span
+    (list* (+ start by) (+ end by) inside name
+           (loop for (from . to) in open collect (cons (+ from by) (+ to by))))))
 
 (define-major-mode redactions-mode special-mode
   "*Redactions*: where a text the file hides shows plainly elsewhere in it,
@@ -442,10 +442,12 @@ the same octet of BUFFER."
     (multiple-value-bind (pieces entries)
         (entry-lines
          (lambda (put)
-           (loop for group in (let ((groups '()))
+           (loop for group in (let ((groups '()) (by-text (make-hash-table :test 'equal)))
                                 (dolist (f findings (nreverse groups))
-                                  (let ((g (assoc (third f) groups :test #'string=)))
-                                    (if g (push f (cdr g)) (push (list (third f) f) groups)))))
+                                  (let ((g (gethash (third f) by-text)))
+                                    (if g
+                                        (push f (cdr g))
+                                        (push (setf (gethash (third f) by-text) (list (third f) f)) groups)))))
                  do (destructuring-bind (inside . places) group
                       (funcall put "")
                       (funcall put (format nil "~a (~a), ~d place~:p:" inside (fourth (first places)) (length places))
@@ -494,7 +496,8 @@ job: once done, TEXT, the text looked through, SPANS, what it hides
   (directory nil :documentation "The directory of the file REDACTIONS-LOOK looks through, or NIL.")
   (text nil :documentation "The text REDACTIONS-LOOK looked through, as a string, once done.")
   (spans nil :documentation "The texts the file of REDACTIONS-LOOK hides (HIDDEN-SPANS), once done.")
-  (findings nil :documentation "Where the file of REDACTIONS-LOOK shows a text it hides, once done."))
+  (findings nil :documentation "Where the file of REDACTIONS-LOOK shows a text it hides, once done.")
+  (beside '() :documentation "Where its setup files show one, a list of words (LOOK-FOR-REDACTIONS)."))
 
 (tuatara.runtime:define-job-words redactions-look
     :doing "Looking for hidden text"
@@ -512,7 +515,8 @@ file before it goes on in the background, the places listed once found.")
 not end well."
   (let ((buffer (tuatara.runtime:job-buffer job))
         (spans (redactions-look-spans job))
-        (findings (redactions-look-findings job)))
+        (findings (redactions-look-findings job))
+        (beside (redactions-look-beside job)))
     (cond ((not (eq (tuatara.runtime:job-status job) :done))
            (message "~a" (tuatara.runtime:job-ending-words job)))
           ((not (live-buffer-p buffer)))
@@ -522,13 +526,16 @@ not end well."
                           (*latex-redaction-commands*
                            (format nil "looked for: ~{\\~a~^, ~}" *latex-redaction-commands*))
                           (t "*latex-redaction-commands* names no command"))))
+          ((and (null findings) beside)
+           (message "Text hidden in ~a shows in its setup files: ~{~a~^; ~}" (tuatara.buffer:buffer-name buffer)
+                    beside))
           ((null findings)
            (message "None of the ~d text~:p hidden in ~a shows anywhere else in it" (length spans)
                     (tuatara.buffer:buffer-name buffer)))
           (t
            (show-redaction-findings buffer (redactions-look-text job) findings (redactions-look-rope job))
-           (message "~d place~:p in ~a show~:[~;s~] text hidden elsewhere in it: see *Redactions*"
-                    (length findings) (tuatara.buffer:buffer-name buffer) (= 1 (length findings)))))))
+           (message "~d place~:p in ~a show~:[~;s~] text hidden elsewhere in it: see *Redactions*~@[; ~{~a~^; ~}~]"
+                    (length findings) (tuatara.buffer:buffer-name buffer) (= 1 (length findings)) beside)))))
 
 (defun start-redactions-look (buffer)
   "Look through BUFFER's text, as it is now, for the texts it hides shown
@@ -545,10 +552,12 @@ Org nor in LaTeX."
            job (tuatara.runtime:carry-settings
                 (append *latex-carried-settings* '(*latex-redaction-commands*))
                 (lambda (job)
-                  (multiple-value-bind (text spans findings)
+                  (multiple-value-bind (text spans findings rope beside)
                       (look-for-redactions (redactions-look-rope job) (redactions-look-kind job)
                                            (redactions-look-directory job))
+                    (declare (ignore rope))
                     (setf (redactions-look-text job) text
+                          (redactions-look-beside job) beside
                           (redactions-look-spans job) spans
                           (redactions-look-findings job) findings))))
            :name "tuatara redactions")

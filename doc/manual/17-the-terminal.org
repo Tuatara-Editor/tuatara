@@ -193,9 +193,9 @@ it. The mode line says =Terminal history=, and the echo area says which key
 types into it again.
 
 In the history view you have the keys of any text. You can move with =j=, =k=,
-=h= and =l=, search with =C-s= and =C-r=, and select with =V= (chapter 3).
-You press =y= to copy (chapter 4). Nothing you press goes to the program, so
-there is no danger of typing a command by accident.
+=h= and =l=, search with =C-s= and =C-r=, and select with =V= (chapters 5 and
+6). You press =y= to copy (chapter 4). Nothing you press goes to the program,
+so there is no danger of typing a command by accident.
 
 Figure 17.2 shows what you can do, with a build log as the example.
 
@@ -234,7 +234,7 @@ down keys instead.
 starts a search, back from where the program's cursor is. Look for the line
 you want, press =RET= to leave the search, and carry on in the history view.
 In the history view, =C-s= and =C-r= search forward and back as in any text
-(chapter 3).
+(chapter 6).
 
 This is the quickest way to find an error message in a long build.
 
@@ -326,7 +326,9 @@ Where it cannot, such a program draws with text, as it would anywhere else.
 Pictures take memory. =*terminal-picture-memory*= is the most a terminal keeps,
 64 MiB as standard. Set it to =0= and programs always draw with text. A file
 meant to slow a terminal down, by drawing a picture thousands of times, has
-its pictures dropped when you print it with =cat=. The text stays.
+its pictures dropped when you print it with =cat=. The text stays. Parts of
+pictures shown at once take no more than the same limit together; past it, the
+rest are not shown.
 
 Programs choose colours and styles, and Tuatara shows them as faces. Bold,
 italic, underlined, faint and reversed text have a face each, listed below. The
@@ -416,6 +418,12 @@ instead of opening a terminal.
 Many people start Tuatara from the shell of their desktop terminal with
 =tuatara=, and edit in that window. It works the same as the window version.
 A few things depend on the terminal you use.
+
+The variable =TERM= says what the terminal is, and your terminal sets it. When it
+is not set, when no description of that terminal is installed, or when the
+terminal cannot move its cursor (=dumb=), Tuatara does not start in it. It says
+which of them it is and ends with exit code 2. Set =TERM= for that one run, as
+in =TERM=xterm-256color tuatara=, or start the window with =tuatara --gui=.
 
 *** Keys
 

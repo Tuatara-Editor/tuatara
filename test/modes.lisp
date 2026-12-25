@@ -266,6 +266,9 @@ from the start of TEXT: a list of (LINE-START . RECORD-START), in order."
              (is equal '((0 11 :comment)) (aref (tuatara.frontend.fake:fake-spans f) 0))
              (is equal '((2 3 :csv-separator) (3 9 :string) (9 10 :csv-separator))
                  (aref (tuatara.frontend.fake:fake-spans f) 1)))
+           ;; the first line of a file with a byte-order mark is a comment all the same
+           (let ((f (csv-spans "" (format nil "~a# a, comment~%" (code-char #xFEFF)))))
+             (is equal '(:comment) (mapcar #'third (aref (tuatara.frontend.fake:fake-spans f) 0))))
            ;; a quoted field left open runs on to the end of what is shown
            (is equal '((1 2 :csv-separator) (2 5 :string))
                (aref (tuatara.frontend.fake:fake-spans (csv-spans "" (format nil "a,\"bc~%"))) 0))

@@ -89,25 +89,25 @@ with the same sanitizers and sends it requests of every kind, well made and
 spoilt (=tools/fuzz-helper.py=); it fails on the first sanitizer report or
 the helper ending, the last requests sent in =build/fuzz/helper.log.last=;
 over one connection, then over two, the second using what the first uses.
-=tools/fuzz-lisp.sh pdf|remote|sftp [-n ROUNDS] [--seed SEED] [--deadline
-SECONDS]= spoils inputs the fuzzer of that kind makes itself
+=tools/fuzz-lisp.sh pdf|remote|sftp|terminal [-n ROUNDS] [--seed SEED]
+[--deadline SECONDS]= spoils inputs the fuzzer of that kind makes itself
 (=tools/fuzz-KIND.lisp=, with what they share in =tools/fuzz-common.lisp=) and
 reads each as the editor would: PDFs with every reader of
 =lisp/viewers/pdf-reader.lisp= and show-file-metadata's PDF part, streams of
 messages as a remote frontend and its client read them, streams of answers as
-the SFTP client reads them. It fails on an error escaping a reader, a reader
-running past the deadline on one input or too much memory kept, what did it
-kept in =build/fuzz/=. Before its first round, a fuzzer stops when an
-internal name of the editor it uses is no longer defined. The editor it runs
-never reads or writes your own files (=tools/fence.lisp=). What these scripts
-run inside the toolbox is a script of its own beside them,
-=tools/NAME-inside.sh=.
+the SFTP client reads them, a program's output as =M-x terminal= shows it. It
+fails on an error escaping a reader, a reader running past the deadline on one
+input or too much memory kept, what did it kept in =build/fuzz/=. Before its
+first round, a fuzzer stops when an internal name of the editor it uses is no
+longer defined. The editor it runs never reads or writes your own files
+(=tools/fence.lisp=). What these scripts run inside the toolbox is a script of
+its own beside them, =tools/NAME-inside.sh=.
 
 * Building and running
 
 #+begin_example
 tools/grammars.sh             # fetch and compile tree-sitter and the grammars, at their pinned commits
-tools/terminal-library.sh     # build the terminal library at its pinned commit
+tools/terminal-library.sh     # build the terminal library at its pinned commit, with lisp/terminal/patches/
 tools/build-image.sh          # build/tuatara: the editor saved as one executable (runs both scripts above)
 tools/tuatara-tui.sh FILE     # build when the sources changed, then run it here
 build/tuatara --gui FILE      # in a window of its own
@@ -171,29 +171,29 @@ one with neither.
 A release is made on GitHub, from a version tag (=git tag -s VERSION=, pushed to
 =Tuatara-Editor/tuatara=): =.github/workflows/release.yml= checks that the tag
 is =tuatara.asd='s version and the README's, builds every file as the scripts
-above do (=tools/ci-setup.sh= installing SBCL and Zig, each pinned and
-checked; =tools/release.sh= makes its Quicklisp by =tools/lisp-archives.sh
-install=), installs and runs each package, and makes a draft release with
-=SHA256SUMS= and the notes of =.github/release-notes.md=; "What changed" is
-written there before it is published. Run by hand from the Actions tab, it
-builds the files of a branch without releasing them. Once a week
-=.github/workflows/released.yml= installs the newest release's packages in
-Fedora, Ubuntu and Arch as they are that day and runs them
-(=tools/distro-packages.sh --released=, which you can run here too), so that a
-program of the system's that Tuatara can no longer use is found between two
-releases; each check has M-x self-check draw a test picture with the system's
-own ImageMagick. The Lisp libraries are
-checked against =tools/lisp-archives.sha256= by =tools/lisp-archives.sh=, the
-same check every local build makes. To use a library new to Tuatara, run
-=tools/lisp-archives.sh add LIBRARY= (a Quicklisp project name): it downloads
-the archive over HTTPS from the Quicklisp set =tools/lisp-archives.sh= names,
-checks it against the size and MD5 of the index, and appends its line to
-=tools/lisp-archives.sha256=. That line is then reviewed with the library
-(licence, owner, what it loads; CONTRIBUTING.md, Dependencies) and committed
-with the change that uses it. Its own dependencies are added the same way, one
-at a time, as the build reports each missing. To move to another Quicklisp
-set, change =dist_url= in =tools/lisp-archives.sh= and each line of the list
-together.
+above do (=tools/ci-setup.sh= installing SBCL and Zig, each pinned and checked;
+=tools/release.sh= makes its Quicklisp by =tools/lisp-archives.sh install=),
+installs and runs each package, records the files as built by it (GitHub's build
+record, =tuatara-VERSION.attestation.json= beside them, which =gh attestation
+verify= checks), and makes a draft release with =SHA256SUMS= and the notes of
+=.github/release-notes.md=; "What changed" is written there before it is
+published. Run by hand from the Actions tab, it builds the files of a branch
+without releasing them. Once a week =.github/workflows/released.yml= installs
+the newest release's packages in Fedora, Ubuntu and Arch as they are that day
+and runs them (=tools/distro-packages.sh --released=, which you can run here
+too), so that a program of the system's that Tuatara can no longer use is found
+between two releases; each check has M-x self-check draw a test picture with the
+system's own ImageMagick. The Lisp libraries are checked against
+=tools/lisp-archives.sha256= by =tools/lisp-archives.sh=, the same check every
+local build makes. To use a library new to Tuatara, run =tools/lisp-archives.sh
+add LIBRARY= (a Quicklisp project name): it downloads the archive over HTTPS
+from the Quicklisp set =tools/lisp-archives.sh= names, checks it against the
+size and MD5 of the index, and appends its line to =tools/lisp-archives.sha256=.
+That line is then reviewed with the library (licence, owner, what it loads;
+CONTRIBUTING.md, Dependencies) and committed with the change that uses it. Its
+own dependencies are added the same way, one at a time, as the build reports
+each missing. To move to another Quicklisp set, change =dist_url= in
+=tools/lisp-archives.sh= and each line of the list together.
 
 * Testing
 
@@ -219,20 +219,20 @@ makes (=tools/ci-setup.sh --tests= installs toolbox first), without the large
 test files, so the tests that read those are skipped there.
 
 One group or one test runs from a Lisp session with the tests loaded:
-=(ql:quickload :tuatara/tests)= then =(parachute:test 'tuatara.tests::terminal)=.
-However the tests run, they keep away from your own files: they have a made-up
-home of their own in the temporary directory, with their configuration, state,
-data, trash and GnuPG directories and the directories their files are made in;
-its cache directory leads to =tuatara-tests/= in your cache. They see no drives
-mounted and never read your init file (=test/fences.lisp=). A test that lists,
-opens, examines or changes anything else in your home is refused as one without
-leave would be, and fails the run, which names it. Lisp's own file functions,
-the calls of =sb-posix= that take a name and the editor's own (=openat=,
-=statx= and the rest in =src/io/=) are watched; programs the tests start are
-not, and keep away from your files only through the environment the fence gives
-them (=HOME=, the XDG directories, =GNUPGHOME=). Each keyring a test makes has
-its gpg-agent stopped and its socket directory under =/run/user/= taken away
-when its directory goes.
+=(ql:quickload :tuatara/tests)= then
+=(parachute:test 'tuatara.tests::terminal)=. However the tests run, they keep
+away from your own files: they have a made-up home of their own in the temporary
+directory, with their configuration, state, data, trash and GnuPG directories
+and the directories their files are made in; its cache directory leads to
+=tuatara-tests/= in your cache. They see no drives mounted and never read your
+init file (=test/fences.lisp=). A test that lists, opens, examines or changes
+anything else in your home is refused as one without leave would be, and fails
+the run, which names it. Lisp's own file functions, the calls of =sb-posix= that
+take a name and the editor's own (=openat=, =statx= and the rest in =src/io/=)
+are watched; programs the tests start are not, and keep away from your files
+only through the environment the fence gives them (=HOME=, the XDG directories,
+=GNUPGHOME=). Each keyring a test makes has its gpg-agent stopped and its socket
+directory under =/run/user/= taken away when its directory goes.
 
 =tools/inside.sh= is how the build and test scripts reach the toolbox. It
 refuses to start toolbox when =HOME=, =XDG_DATA_HOME=, =XDG_CONFIG_HOME= or a
@@ -267,16 +267,16 @@ version does (then with the new version's files and hashes).
 ** Line length
 
 The columns (code 120, documents 80, commit messages 72) are aims, so the
-check only lists. =tools/line-check.py [--summary] [--packages] [ROOT]= prints each
-tracked code, Org and Markdown line past its column as =file:line: length=
-and the total; tables, lines that are only a link, and source and example
-blocks are left out. =--summary= gives the count for each file. ROOT is any
-repository, a package's too. The test =(definitions long-lines-listed)=
-prints the total and never fails on it. A tracked script with no ending is
-code when its first line starts =#!=. =tools/git-hooks/commit-msg= adds
-Signed-off-by (and refuses the commit when git was given no name or address,
-in the configuration or in =GIT_COMMITTER_NAME= and =GIT_COMMITTER_EMAIL=) and
-warns about a subject or body line over 72 columns, counted by =line-check.py=
+check only lists. =tools/line-check.py [--summary] [--packages] [ROOT]= prints
+each tracked code, Org and Markdown line past its column as =file:line: length=
+and the total; tables, lines that are only a link, and source and example blocks
+are left out. =--summary= gives the count for each file. ROOT is any repository,
+a package's too. The test =(definitions long-lines-listed)= prints the total and
+never fails on it. A tracked script with no ending is code when its first line
+starts =#!=. =tools/git-hooks/commit-msg= adds Signed-off-by (and refuses the
+commit when git was given no name or address, in the configuration or in
+=GIT_COMMITTER_NAME= and =GIT_COMMITTER_EMAIL=) and warns about a subject or
+body line over 72 columns, counted by =line-check.py=
 (=line-check.py --message FILE=) as it counts every line, leaving out what
 =git commit -v= puts below its scissors line; it is installed with the
 pre-commit hook (below).
@@ -376,12 +376,13 @@ reviewer reads its output beside the diff.
 lists the pairs a local embedding model finds alike (=tools/meaning.py= says
 how to set the model up), each with both places, the cosine and the body score
 of =--bodies=. Pairs alike in both come first. The cosine is taken after the
-mean vector is removed, and the default is 0.85 with the best 100 pairs shown. It is a list to read for merges
-and deeper functions, never a gate; the model writes nothing. Vectors are
-cached, so a run after the first embeds only what changed. A pair read and
-judged distinct goes into =test/api/kept-apart.txt= (=NAME-A NAME-B reason=,
-one to a line) and does not come back. =tools/code-health.sh= adds the list as
-its last section when the model is there.
+mean vector is removed, and the default is 0.85 with the best 100 pairs shown.
+It is a list to read for merges and deeper functions, never a gate; the model
+writes nothing. Vectors are cached, so a run after the first embeds only what
+changed. A pair read and judged distinct goes into =test/api/kept-apart.txt=
+(=NAME-A NAME-B reason=, one to a line) and does not come back.
+=tools/code-health.sh= adds the list as its last section when the model is
+there.
 
 =tools/code-health.sh= also lists each place that joins with =NCONC=, sorts,
 reverses or deletes from in place a list a cache keeps and gives again (those
@@ -508,21 +509,55 @@ them in words, and ~M-x self-check~ names a setting holding another value:
 
 A description is =boolean= (t or nil), =(member :left :right nil)=,
 =(integer 0 *)= or =(number 0.5 10)= (=*= for an open end), =integer=,
-=number=, =string= (text), =file=, =directory=, =function=, =(list-of
-DESCRIPTION)=, =(or DESCRIPTION ...)=, or words in a string for anything else
-(="a list of (NAME . PATTERN)"=), which are shown but never checked. The
-docstring's first sentence says what the setting changes; a line beginning
-=- VALUE:= for each value says what it does. Of the libraries Tuatara is built with, a package
-may use the few names =*api-from-libraries*= lists: cl-ppcre's regular
-expressions, and uiop's =string-prefix-p=, =split-string= and =getenv=. A
-package's =tools/test.sh= fails it when it uses a name outside the API, one
-of a library not listed, or a key Tuatara keeps a buffer's value under.
+=number=, =string= (text), =file=, =directory=, =function=,
+=(list-of DESCRIPTION)=, =(or DESCRIPTION ...)=, or words in a string for
+anything else (="a list of (NAME . PATTERN)"=), which are shown but never
+checked. The docstring's first sentence says what the setting changes; a line
+beginning =- VALUE:= for each value says what it does. Of the libraries Tuatara
+is built with, a package may use the few names =*api-from-libraries*= lists:
+cl-ppcre's regular expressions, and uiop's =string-prefix-p=, =string-suffix-p=
+and =split-string=. An environment variable is read with =program-variable=
+(yours, as the client you work from has it) or =own-variable= (the editor
+process's own), not =getenv=. A package's =tools/test.sh= fails it when it uses
+a name outside the API, one of a library not listed, or a key Tuatara keeps a
+buffer's value under.
 
-A package's commands are under a =C-c= prefix of its own, one letter it
-claims and labels with its name (=label-keys=): facematch's =C-c f=,
-palimpsest's =C-c p=; a one-letter key it gives its own list is under that
-prefix too. The package binds its keys itself as it loads, in its own mode or
-one it adds to, never in every buffer; Tuatara binds none of a package's.
+A package binds its own keys as it loads; Tuatara binds none of them. Where
+they go depends on whose mode it is.
+
+In a mode of its own (a report, a list or a view the package makes), its
+commands go straight under =C-c=. palimpsest's report has =C-c d= and
+=C-c s=:
+
+#+begin_src lisp
+(define-keys (mode-keymap 'palimpsest-mode)
+  '(("C-c d" palimpsest-draw-objects) ("C-c s" palimpsest-save)))
+#+end_src
+
+In a mode it shares with Tuatara or another package (rimu, CSV, Org), its
+commands go under a =C-c= letter of its own, labelled with its name.
+facematch has =C-c f= in rimu:
+
+#+begin_src lisp
+(define-keys *rimu-keymap*
+  '(("C-c f f" facematch-compare) ("C-c f r" facematch-rank-here)))
+(label-keys *rimu-keymap* '(("C-c f" "faces")))
+#+end_src
+
+A package that works in every file, as rowpaint does, takes a letter the
+same way (=C-c P=). Put a key straight under =C-c= only where nothing
+collides.
+
+A package binds no key of one character in its modes. Its README gives the
+lines for an init file that bind them, for whoever wants them:
+
+#+begin_src lisp
+(bind-key "L" 'outlook-filter-labels :map 'outlook-mailbox-mode)
+#+end_src
+
+The keys a list or view has from Tuatara (=RET=, =l=, =m=, =d=, =u= and the
+like) stay. A key sequence is at most three keys, three only where it makes
+sense, and two is the aim.
 
 The tests run against a Tuatara source tree, =../tuatara= beside the
 package's repository or =../../tuatara= beside the directory it is in, unless
@@ -631,6 +666,9 @@ package most often needs:
 - Lines of a large file :: =rewrite-lines= gives each line of a region to a
   function that keeps, changes or deletes it: in the background on every
   core for a file of gigabytes, edits made meanwhile kept, one step to undo.
+  With =:ends t= the function is given whole records instead, as the buffer's
+  mode ends them: in a CSV a quoted field may hold line breaks, and the record
+  comes with those in it.
   =selected-lines= gives the region; =csv-field-spans=, =csv-value-bounds=
   and =csv-field-value= read fields as Tuatara's CSV mode does,
   =csv-record-end= where a record ends (a quoted field may hold a line

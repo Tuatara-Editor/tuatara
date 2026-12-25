@@ -46,6 +46,7 @@ picture WANTED by a link or a key before the pictures were read."
   (pictures :unread :documentation "The INNER-PICTURE records of IMAGE-VIEW's file, NIL for one picture only,
 :UNREAD before its first drawing, or :UNASKED for a file from outside, whose pictures inside are read only once
 asked for (by n, p or a link).")
+  (left nil :documentation "What was left out of the pictures of IMAGE-VIEW's file, in words, or NIL.")
   (index 0 :documentation "The index from 0 among its pictures of the picture IMAGE-VIEW shows.")
   (job nil :documentation "The IMAGE-DRAW-JOB drawing IMAGE-VIEW's picture now, or NIL.")
   (wanted nil :documentation "The picture asked of IMAGE-VIEW before its pictures were read: its index (from a
@@ -61,33 +62,48 @@ link), or (:STEP . COUNT), COUNT on from the one shown (from n or p)."))
 RESULT, once done, (IMAGE . NOTES) as DECODE-IMAGE gives them; PICTURES,
 those the file keeps, when they were read with it."
   (view nil :documentation "The IMAGE-VIEW whose image IMAGE-DRAW-JOB draws.")
-  (pictures :unread :documentation "The pictures IMAGE-DRAW-JOB read the file to keep, or :UNREAD."))
+  (pictures :unread :documentation "The pictures IMAGE-DRAW-JOB read the file to keep, or :UNREAD.")
+  (left nil :documentation "What was left out of those pictures, in words, or NIL."))
+
+(defun image-draw-job-failure-words (job)
+  "Why JOB, an IMAGE-DRAW-JOB that ended with no picture, has none, in words."
+  (if (eq (tuatara.runtime:job-status job) :stopped)
+      "stopped"
+      (or (drawing-job-failure job) "it could not be read")))
 
 (defmethod tuatara.runtime:job-take-in ((job image-draw-job))
   "Give the image's buffer its picture (IMAGE-VIEW-SHOW), or say why there is
-none; a drawing given up for another picture is let go."
+none; a drawing given up for another picture is let go. When the pictures
+inside the file were to be read with it and were not (it was stopped, or
+failed), they are left until asked for again, and a picture shown already
+stays, why said."
   (let* ((buffer (tuatara.runtime:job-buffer job))
          (view (image-draw-job-view job)))
     (when (and (image-view-of buffer) (eq job (image-view-job view)))
       (setf (image-view-job view) nil)
       (unless (eq (image-draw-job-pictures job) :unread)
-        (setf (image-view-pictures view) (image-draw-job-pictures job)))
-      (let ((wanted (shiftf (image-view-wanted view) nil)))
-        (cond ((consp wanted)
+        (setf (image-view-pictures view) (image-draw-job-pictures job)
+              (image-view-left view) (image-draw-job-left job)))
+      (when (eq (image-view-pictures view) :unread)
+        (setf (image-view-pictures view) :unasked))
+      (let ((wanted (shiftf (image-view-wanted view) nil))
+            (read (listp (image-view-pictures view))))
+        (cond ((and wanted (not read) (tuatara.buffer:buffer-local buffer :image))
+               (message "The pictures inside ~a were not read: ~a" (tuatara.io:native-file-name (image-view-path view))
+                        (image-draw-job-failure-words job))
+               (return-from tuatara.runtime:job-take-in))
+              ((and (consp wanted) read)
                (when (image-view-step-from buffer view (cdr wanted))
                  (return-from tuatara.runtime:job-take-in)))
-              ;; the pictures unread still when the drawing failed: the failure said, not the picture asked for
-              ((and wanted (plusp wanted) (listp (image-view-pictures view)))
+              ;; the pictures not read, no picture shown yet: the failure said, not the picture asked for
+              ((and (integerp wanted) (plusp wanted) read)
                (if (< wanted (length (image-view-pictures view)))
                    (return-from tuatara.runtime:job-take-in (image-view-start buffer view wanted))
                    (message "~a keeps no picture ~d" (tuatara.io:native-file-name (image-view-path view))
                             (1+ wanted))))))
       (image-view-show buffer view
-                       (or (case (tuatara.runtime:job-status job)
-                             (:done (drawing-job-result job))
-                             (:stopped (cons nil (list (cons ", not shown: stopped" :comment)))))
-                           (cons nil (list (cons (format nil ", not shown: ~a"
-                                                         (or (drawing-job-failure job) "it could not be read"))
+                       (or (and (eq (tuatara.runtime:job-status job) :done) (drawing-job-result job))
+                           (cons nil (list (cons (format nil ", not shown: ~a" (image-draw-job-failure-words job))
                                                  :comment))))))))
 
 (defun image-file-kind (native)
@@ -114,9 +130,11 @@ read with the first, unless they are left until asked for (:UNASKED)."
                        (lambda (fd cancel)
                          (let ((failure nil))
                            (when (eq pictures :unread)
-                             (multiple-value-setq (pictures failure)
-                               (inner-pictures fd nil kind))
-                             (setf (image-draw-job-pictures job) pictures))
+                             (multiple-value-bind (kept why left) (inner-pictures fd nil kind)
+                               (setf pictures kept
+                                     failure why
+                                     (image-draw-job-left job) left
+                                     (image-draw-job-pictures job) kept)))
                            (multiple-value-bind (image notes)
                                (if (consp pictures)
                                    (inner-picture-image fd kind (nth index pictures) largest largest :cancel cancel)
@@ -127,14 +145,16 @@ read with the first, unless they are left until asked for (:UNASKED)."
                        :name "tuatara image view")))
 
 (defun image-view-header-words (view)
-  "What the header line of VIEW's buffer says: the file's kind, and which of
-the pictures inside it is shown, when it keeps more than one."
+  "What the header line of VIEW's buffer says: the file's kind, which of the
+pictures inside it is shown, when it keeps more than one, and what of them was
+left out."
   (let ((pictures (image-view-pictures view))
         (index (image-view-index view)))
-    (if (and (consp pictures) (< index (length pictures)))
-        (format nil "~a; picture ~d of ~d: ~a" (image-view-words view) (1+ index) (length pictures)
-                (inner-picture-words (nth index pictures)))
-        (image-view-words view))))
+    (format nil "~a~@[; ~a~]~@[; ~a~]" (image-view-words view)
+            (and (consp pictures) (< index (length pictures))
+                 (format nil "picture ~d of ~d: ~a" (1+ index) (length pictures)
+                         (inner-picture-words (nth index pictures))))
+            (and (listp pictures) (image-view-left view)))))
 
 (defun image-view-ask-pictures (buffer view wanted)
   "Have the pictures inside VIEW's image, BUFFER's, left until asked for, read
@@ -153,7 +173,8 @@ NIL, why said."
          (drawn (and (consp pictures)
                      (loop for picture in pictures for i from 0 when (inner-picture-source picture) collect i))))
     (cond ((null (rest drawn))
-           (message "~a keeps no other picture" (tuatara.io:native-file-name (image-view-path view)))
+           (message "~a keeps no other picture~@[ among those read: ~a~]"
+                    (tuatara.io:native-file-name (image-view-path view)) (image-view-left view))
            nil)
           (t (let ((at (or (position (image-view-index view) drawn) 0)))
                (image-view-start buffer view (nth (mod (+ at count) (length drawn)) drawn))

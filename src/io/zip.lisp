@@ -280,7 +280,7 @@ than *ZIP-LARGEST-DIRECTORY*. Only the directory is read."
 checked by its cyclic redundancy check (CRC); refused (ZIP-ERROR) when larger
 than *ZIP-LARGEST-ENTRY*, growing by more than *ZIP-LARGEST-RATIO*, packed in
 a way not read, or damaged."
-  (destructuring-bind (&key name method crc packed size data) entry
+  (destructuring-bind (&key name method crc packed size data &allow-other-keys) entry
     (when (> size *zip-largest-entry*)
       (zip-fail "~a unpacks to ~:d octets, more than ~:d" name size *zip-largest-entry*))
     (when (and (> size (* 1024 1024)) (> size (* *zip-largest-ratio* (max 1 packed))))

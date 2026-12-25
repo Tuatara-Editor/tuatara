@@ -592,3 +592,32 @@ a fresh process too."
            (false (tuatara.defaults::spelling-ask '("en_US") '("Qwzxk"))))
       (sb-int:unencapsulate 'tuatara.defaults::spelling-in-rows 'counted)
       (sb-int:unencapsulate 'tuatara.defaults::enchant-p 'missing))))
+
+(define-test (spellcheck next-with-a-negative-count)
+  (if (not (tuatara.defaults::enchant-p))
+      (skip "enchant is not installed" (true nil))
+      (let ((tuatara.defaults::*spellcheck-languages* '("en_US")) (text (format nil "qwzxk here zxqwv here wzqxk~%")))
+        (flet ((at (point command)
+                 (session-point (nth-value 1 (session-in :text-mode text (format nil "C-u - 1 M-x ~{~a~^ ~} RET"
+                                                                                 (map 'list #'string command))
+                                                         :point point)))))
+          (is = 11 (at 22 "spellcheck-next"))
+          (is = 11 (at 0 "spellcheck-previous"))))))
+
+(define-test (spellcheck corrected-where-the-word-is-now)
+  ;; text that comes in before the word while its correction is asked for: the word is corrected where it is
+  ;; then, and nothing is when it is gone
+  (if (not (tuatara.defaults::enchant-p))
+      (skip "enchant is not installed" (true nil))
+      (let ((tuatara.defaults::*spellcheck-languages* '("en_US")))
+        (flet ((corrected (change)
+                 (session-text (nth-value 1 (run-keys-in-turns
+                                             (list "M-x s p e l l c h e c k - c o r r e c t RET"
+                                                   (lambda () (funcall change (tuatara.buffer:find-buffer "*scratch*")))
+                                                   "f i n e RET")
+                                             :text (format nil "here qwzxk here~%")
+                                             :mode 'tuatara.defaults::text-mode)))))
+          (is string= (format nil "more words here fine here~%")
+              (corrected (lambda (b) (tuatara.buffer:buffer-insert b 0 "more words "))))
+          (is string= (format nil "here  here~%")
+              (corrected (lambda (b) (tuatara.buffer:buffer-delete b 5 10))))))))

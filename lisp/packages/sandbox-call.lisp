@@ -217,19 +217,6 @@ or not JSON after its first word, is let go."
                         (setf end 0 long nil start (1+ newline)))))
       (values #'take (lambda () (values result reported))))))
 
-(defun drive-watch (directory)
-  "A function for SANDBOX-RUN's :WATCH that looks, once a second at most, at
-the room left on the drive of DIRECTORY: :FULL when it has less than
-*SANDBOX-CALL-LEAST-FREE* octets free, else NIL."
-  (let ((next 0))
-    (lambda ()
-      (let ((now (get-internal-real-time)))
-        (when (>= now next)
-          (setf next (+ now internal-time-units-per-second))
-          (let ((free (handler-case (tuatara.io:free-octets directory)
-                        (tuatara.io:file-system-error () nil))))
-            (and free (< free *sandbox-call-least-free*) :full)))))))
-
 (defun sandbox-call-inputs-changed (inputs before)
   "The first of INPUTS, each (FD PATH), whose stamp is no longer what BEFORE,
 a list of their stamps in order, says (its size, its times, its names), as
@@ -338,7 +325,7 @@ them: its four values."
                                     (sandbox-call-request place function paths directory arguments)))
                  :environment (append (list (list *sandbox-call-variable* "1") (list "TUATARA_HEAP_DECIDED" "1"))
                                       environment)
-                 :on-output take :watch (drive-watch directory))
+                 :on-output take :least-free *sandbox-call-least-free*)
               (tuatara.io:file-system-error (condition)
                 (values nil :failed (princ-to-string condition))))
           (declare (ignore output))

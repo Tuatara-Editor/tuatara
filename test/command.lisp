@@ -178,6 +178,35 @@ given up for this session), unless a test wants it asked."
   "The first row of the last frame FRONTEND, a fake screen, painted that shows TEXT, or NIL."
   (position-if (lambda (row) (search text row)) (tuatara.frontend.fake:fake-screen frontend)))
 
+(define-test fake-frame-read-whole
+  ;; what is read of a fake screen while a frame is painted is the frame before, whole
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width 10 :height 2)))
+    (tuatara.frontend:frontend-start f)
+    (flet ((paint (first second face)
+             (tuatara.frontend:frontend-begin-frame f)
+             (tuatara.frontend:frontend-put-row f 0 first :spans (list (list 0 3 face)))
+             (list (row-showing f "one") (row-showing f "two") (row-showing f first)
+                   (prog1 (and (tuatara.frontend.fake:fake-spans f) (faces-at f 0 0))
+                     (tuatara.frontend:frontend-put-row f 1 second)
+                     (tuatara.frontend:frontend-end-frame f)))))
+      (is equal '(nil nil nil nil) (paint "one" "two" :region) "nothing is shown before the first frame ends")
+      (is equal '(0 1 nil (:region)) (paint "three" "four" :cursor) "the first frame is read while the second is painted")
+      (is equal '(0 1) (list (row-showing f "three") (row-showing f "four")) "the second once it has ended")
+      (is equal '(:cursor) (faces-at f 0 0)))))
+
+(defparameter *stamp-pattern* "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d"
+  "A regex of a time as *Messages* writes it before a line.")
+
+(defun fresh-log (name)
+  "Kill the log NAME, so that the next line written begins it anew."
+  (let ((old (tuatara.buffer:find-buffer name)))
+    (when old (tuatara.buffer:kill-buffer old))))
+
+(defun log-lines (&optional (name "*Messages*"))
+  "The lines of the log NAME."
+  (butlast (uiop:split-string (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer name))
+                              :separator '(#\Newline))))
+
 (defun faces-at (frontend row column)
   "The faces the last frame FRONTEND, a fake screen, painted over COLUMN of ROW, a list."
   (loop for (start end face) in (aref (tuatara.frontend.fake:fake-spans frontend) row)
@@ -191,12 +220,13 @@ given up for this session), unless a test wants it asked."
                                                        (1- (length (tuatara.frontend.fake:fake-screen frontend))))))
 
 (defun last-message ()
-  "The message said last, whole: the last line of *Messages*, which keeps what
-the echo row cuts when it is wider than the frame."
+  "The message said last, whole, without its time: from the last line of
+*Messages*, which keeps what the echo row cuts when it is wider than the frame."
   (let* ((text (string-right-trim '(#\Newline)
                                   (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
-         (start (let ((newline (position #\Newline text :from-end t))) (if newline (1+ newline) 0))))
-    (subseq text start)))
+         (start (let ((newline (position #\Newline text :from-end t))) (if newline (1+ newline) 0)))
+         (line (subseq text start)))
+    (subseq line (or (tuatara.runtime:stamp-length (lambda (i) (and (< i (length line)) (char line i)))) 0))))
 
 (defun message-says (frontend &rest texts)
   "True when the message said last (LAST-MESSAGE) holds all of TEXTS, and the
@@ -228,6 +258,15 @@ keep only the last frame painted (MAKE-FAKE-FRONTEND)."
                                                   :setup #'tuatara.defaults:install-defaults
                                                   :buffer (tuatara.buffer:find-buffer "*scratch*")))))
       (values f editor))))
+
+(defmacro with-editor-session ((editor &rest keys) &body body)
+  "Run BODY with EDITOR, a session run through KEYS (as RUN-KEYS takes them),
+the editor TUATARA.COMMAND:*EDITOR* is bound to."
+  (let ((f (gensym "FRONTEND")))
+    `(multiple-value-bind (,f ,editor) (run-keys ,@(or keys (list "")))
+       (declare (ignorable ,f))
+       (let ((tuatara.command:*editor* ,editor))
+         ,@body))))
 
 (defparameter *colouring-functions* '(tuatara.command::window-highlights-for tuatara.display:apply-highlights)
   "The functions that work out and paint the colours of a window's text.")
@@ -315,7 +354,7 @@ defaults do."
 (define-test-answer tuatara.runtime:host-wake)
 (define-test-answer tuatara.runtime:host-say-problem text)
 (define-test-answer tuatara.runtime:host-secret-buffer-p buffer)
-(define-test-answer tuatara.io:host-writing-refusal path &key dirfd fd follow)
+(define-test-answer tuatara.io:host-writing-refusal path &key dirfd fd follow wait)
 (define-test-answer tuatara.io:host-tree-writing-refusal directory)
 (define-test-answer tuatara.io:host-say-writing words)
 (define-test-answer tuatara.io:host-save-transform buffer path)
@@ -1024,7 +1063,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
 (define-test (command messages-buffer)
   ;; every message is kept in *Messages*, a repeat counted; the keys of a sequence being typed are not
   (let ((old (tuatara.buffer:find-buffer "*Messages*"))) (when old (tuatara.buffer:kill-buffer old)))
-  (multiple-value-bind (f editor) (run-keys "C-c C-c C-h e" :text "abc" :height 10)
+  (multiple-value-bind (f editor) (run-keys "C-c C-c C-h e" :text "abc" :width 80 :height 10)
     (let ((messages (tuatara.buffer:find-buffer "*Messages*")))
       (true messages)
       (true (search "C-c is undefined [2 times]" (tuatara.buffer:buffer-string messages)))
@@ -1044,8 +1083,8 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
   (let ((tuatara.command:*messages-kept* 3))
     (let ((old (tuatara.buffer:find-buffer "*Messages*"))) (when old (tuatara.buffer:kill-buffer old)))
     (dotimes (i 5) (tuatara.command:log-message (format nil "line ~d" i)))
-    (is string= (format nil "line 2~%line 3~%line 4~%")
-        (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")))))
+    (is equal (list "line 2" "line 3" "line 4")
+        (mapcar (lambda (line) (subseq line 27)) (log-lines)))))
 
 (define-modal-test (command system-clipboard)
   ;; what is copied goes on the system clipboard as well
@@ -1148,6 +1187,21 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
               :text "abc")
     (is = before after)))
 
+(define-test (command typing-in-a-question-is-input)
+  ;; keys read by a question, and those read while the editor works, are something you did, as those of the
+  ;; command loop are; keys played from a recording are not read again
+  (let ((times '()) (far (- (get-internal-real-time) (* 1000 internal-time-units-per-second))))
+    (flet ((away () (setf tuatara.command:*last-input-time* far))
+           (note () (push (> tuatara.command:*last-input-time* far) times)))
+      (run-keys (list "M-x" #'away #'note "a" #'note #'away
+                      (lambda ()
+                        (tuatara.command::keep-or-quit-event
+                         tuatara.command:*editor*
+                         (tuatara.frontend:make-event :key :key (tuatara.frontend:spec-key
+                                                                 (first (tuatara.frontend:parse-key-sequence "b"))))))
+                      #'note "C-g C-g")))
+    (is equal '(nil t t) (reverse times))))
+
 (define-test (command mode-line-long-names)
   (let ((long "a-very-long-buffer-name-that-goes-on-and-on-and-on.txt"))
     (flet ((mode-line (keys width)
@@ -1223,6 +1277,28 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     (true (tuatara.frontend.fake:fake-frame-showing f "kills this one" "quits"))
     (true (loop for screen in (tuatara.frontend.fake::fake-history f)
                 thereis (some (lambda (row) (uiop:string-prefix-p "M-x" row)) screen)))
+    (tuatara.buffer:kill-buffer b)))
+
+(defun recurse-without-end (n)
+  "Call this function again and again, N counting, until the stack runs out."
+  (declare (notinline recurse-without-end))
+  (1+ (recurse-without-end (1+ n))))
+
+(define-test (command drawing-out-of-stack-usable)
+  ;; a window whose drawing runs out of stack is said as any failure is, each time, and the editor goes on
+  (let* ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10)) (after 0)
+         (b (let ((old (tuatara.buffer:find-buffer "*broken*"))) (when old (tuatara.buffer:kill-buffer old))
+              (tuatara.buffer:make-buffer "*broken*" :text (format nil "one~%two~%")))))
+    (setf (tuatara.buffer:buffer-local b :line-prefix-function)
+          (lambda (&rest args) (declare (ignore args)) (recurse-without-end 0)))
+    (tuatara.frontend.fake:fake-queue-keys f "C-n")
+    (tuatara.frontend.fake:fake-queue-event f (lambda () (incf after)))
+    (tuatara.frontend.fake:fake-queue-keys f "M-x")
+    (tuatara.frontend.fake:fake-queue-event f (lambda () (incf after)))
+    (tuatara.frontend.fake:fake-queue-keys f "C-g")
+    (finish (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer b))
+    (is = 2 after)
+    (true (tuatara.frontend.fake:fake-frame-showing f "This window cannot be shown"))
     (tuatara.buffer:kill-buffer b)))
 
 (define-test (command drawing-fails-minibuffer-in-a-small-frame)
@@ -1341,7 +1417,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
                (tuatara.command:message "said on a thread of its own")
                (setf handed (copy-list tuatara.command::*messages-from-threads*)))))))
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
-      (is equal '((nil . "said on a thread of its own")) handed)
+      (is equal '((nil . "said on a thread of its own")) (mapcar (lambda (e) (cons (car e) (cddr e))) handed))
       (true (tuatara.frontend.fake:fake-frame-showing f "said on a thread of its own"))
       (true (search "said on a thread of its own"
                     (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))
@@ -1365,7 +1441,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
                      inside (search "kept from a thread of its own"
                                     (tuatara.buffer:buffer-string (tuatara.command:messages-buffer)))))))))
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
-      (is equal '((nil . "kept from a thread of its own")) handed)
+      (is equal '((nil . "kept from a thread of its own")) (mapcar (lambda (e) (cons (car e) (cddr e))) handed))
       (false inside)
       (false (tuatara.frontend.fake:fake-frame-showing f "kept from a thread of its own"))
       (true (search "kept from a thread of its own"
@@ -2174,7 +2250,10 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
     (is = (line "C-u C-u C-n") (line "C-c u C-c u C-n"))
     (is = 16 (- (line "C-c u C-c u C-n") (line "")))
     (is = 64 (- (line "C-c u C-c u C-c u C-n") (line "")))
-    (is = 20 (- (line "C-c u 5 C-c u C-n") (line "")))))
+    (is = 20 (- (line "C-c u 5 C-c u C-n") (line "")))
+    ;; a 0 right after the minus takes nothing from it
+    (is = -5 (- (line "C-u 2 0 C-n C-u - 0 5 C-n") (line "C-u 2 0 C-n")))
+    (is = -10 (- (line "C-u 2 0 C-n C-u - 1 0 C-n") (line "C-u 2 0 C-n")))))
 
 (define-test (command cursor-beside-a-terminal-picture)
   ;; a picture placed over a buffer's text at its first cell leaves the cursor shown

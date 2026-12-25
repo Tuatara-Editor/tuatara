@@ -496,7 +496,8 @@ its own colours, flags, inheritance, font and height, and what it resolves to."
                                              :key (lambda (entry) (symbol-name (first entry))) :test #'string=))
                         names)))
       (is eq 'tuatara.defaults::ao-dark (tuatara.display:theme-faces-from light))
-      (is equal '() (tuatara.display:theme-settings light))
+      ;; its palette alone, but for the bracket at point: the cursor's colour does not read on white
+      (is equal '((:paren-match :fg tuatara.defaults::blaze-orange)) (tuatara.display:theme-settings light))
       (true (< 40 (length roles)))
       (is equal '() (unnamed roles))
       (is equal '() (unnamed aliases)))))
@@ -727,6 +728,35 @@ was put in force. With HELD, a key waits to be handled while another is queued n
              (let ((made (- (bytes-consed) before)))
                (true (< made 4096) "~:d octets for 100,000 calls" made))))
       (tuatara.display:apply-theme theme))))
+
+(define-test (themes brackets-shown-read-on-both-grounds)
+  ;; the bracket at point and its pair, and a TODO in a web page, read at 4.5:1 on their own grounds
+  (with-theme-restored
+    (dolist (theme '(tuatara.defaults::ao-dark tuatara.defaults::ao-light))
+      (tuatara.display:apply-theme theme)
+      (multiple-value-bind (fg bg) (tuatara.display:resolve-face-spec :paren-match)
+        (true (<= 4.5 (tuatara:contrast-ratio fg bg)) "~a on ~a in ~a" fg bg theme))))
+  (dolist (style '(:light :dark))
+    (flet ((colour (name) (cdr (assoc name (tuatara.defaults::web-page-colours style) :test #'string=))))
+      (true (<= 4.5 (tuatara:contrast-ratio (colour "todo") (colour "bg"))) "~a" style))))
+
+(define-test (themes bracket-shown-in-the-cursor-colour-of-a-theme-made-from-ao)
+  ;; a theme that takes its faces from ao-dark and gives the cursor a colour shows the bracket at point in it
+  (with-theme-restored
+    (unwind-protect
+         (progn (tuatara.display:register-theme 'bracket-test-theme "For a test." '()
+                                                :faces-from 'tuatara.defaults::ao-dark
+                                                :palette '((cursor "#12ab34")))
+                (tuatara.display:apply-theme 'bracket-test-theme)
+                (is equal "#12ab34" (tuatara.display:resolve-face-spec :paren-match)))
+      (remhash 'bracket-test-theme tuatara.display:*themes*))))
+
+(define-test (themes a-theme-not-there-is-not-chosen)
+  ;; a name no theme has leaves the desktop's style followed
+  (with-theme-restored
+    (let ((tuatara.defaults::*theme-chosen* nil))
+      (fail (tuatara.defaults::choose-theme 'no-such-theme))
+      (false tuatara.defaults::*theme-chosen*))))
 
 (define-test (themes contrast-ratio-for-packages)
   (is = 21 (round (tuatara:contrast-ratio "#000000" "#ffffff")))

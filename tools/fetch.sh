@@ -41,6 +41,10 @@
 # a moment, is tried again after each pause of FETCH_PAUSES (seconds, 10 30
 # 60 as standard), saying so.
 #
+# pristine_checkout DIR NAME...  puts the checkout in DIR back to its commit:
+# every change and file of its own gone but the files and directories called
+# NAME.
+#
 # shown  copies its input to its output with each control character but the
 # line end and the tab made ?, so that text from elsewhere (what a fetched
 # program printed) is never taken by the terminal for an escape sequence;
@@ -115,6 +119,13 @@ fetch_commit() {
     done
     return 1
   fi
+}
+
+pristine_checkout() {
+  local dir="$1" name kept=()
+  shift
+  for name in "$@"; do kept+=(-e "$name"); done
+  https_git -C "$dir" checkout -q -- . && https_git -C "$dir" clean -q -fdx ${kept[@]+"${kept[@]}"}
 }
 
 shown() {

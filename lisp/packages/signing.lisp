@@ -216,7 +216,9 @@ list. :STATUS is :GOOD, :BAD (it does not hold, or its key is revoked),
 :EXPIRED (it holds, but :EXPIRED, :SIGNATURE or :KEY, has expired), :UNCHECKED
 \(by a GPG key your keyring lacks, its fingerprint :KEY-ID), :NONE (unsigned)
 or :ERROR (signed, but git could not say by whom). The list also has
-:FINGERPRINT (the primary key's), :SUBKEY and :NAME. For an SSH key it has
+:FINGERPRINT (the primary key's), :SUBKEY and :NAME, with :VOUCHED true when gpg
+holds that name of the key valid, and :BEFORE, the name so held of the key trusted
+for WHERE when that is another. For an SSH key it has
 :KEY of a good one, the key seen to have made the signature."
   (labels ((git (allowed &rest arguments)
              (multiple-value-bind (octets ok too-large said)
@@ -264,13 +266,32 @@ or :ERROR (signed, but git could not say by whom). The list also has
                                       (string= "G" (trimmed (git alone "log" "-1" "--format=%G?" commit)))))
                        (setf (getf signature :key) nil))))
               (handler-case (delete-file alone) (file-error () nil)))))
-        signature))))
+        (signature-with-vouched-name signature (state-list-find *package-trust* where))))))
+
+(defun signature-with-vouched-name (signature &optional trusted)
+  "SIGNATURE (PACKAGE-SIGNATURE) with a name of the key gpg holds valid for its
+:NAME, and :VOUCHED true, when there is one (GPG-VOUCHED-NAMES): the name git and
+gpg give is the first of the key's, which its owner chooses. The name remembered
+with TRUSTED, the entry of *PACKAGE-TRUST* of its source, is given as :BEFORE when
+another key signed this and gpg holds that name valid too. Runs gpg."
+  (flet ((names (fingerprint)
+           (mapcar (lambda (entry) (plain-name (cdr entry))) (gpg-vouched-names (string-upcase fingerprint)))))
+    (let ((names (and (getf signature :name) (names (getf signature :fingerprint))))
+          (before (and (third trusted) (not (equal (second trusted) (getf signature :fingerprint)))
+                       (find (third trusted) (names (second trusted)) :test #'equal))))
+      (append (and before (list :before before))
+              (if (first names)
+                  (list* :vouched t
+                         :name (or (find (getf signature :name) names :test #'equal) (first names))
+                         (alexandria:remove-from-plist signature :name))
+                  signature)))))
 
 (defun signer-words (signature)
   "Who signed a version, as SIGNATURE (PACKAGE-SIGNATURE) says, in words."
   (let* ((fingerprint (getf signature :fingerprint))
          (signed (if (getf signature :name)
-                     (format nil "signed by ~a (key ~a)" (getf signature :name) fingerprint)
+                     (format nil "signed by ~:[a key that calls itself ~a, a name nobody vouches for~;~a~] (key ~a)"
+                             (getf signature :vouched) (getf signature :name) fingerprint)
                      (format nil "signed by the key ~a" fingerprint))))
     (ecase (getf signature :status)
       (:good signed)
@@ -285,12 +306,13 @@ or :ERROR (signed, but git could not say by whom). The list also has
       (:error (format nil "signed, but who signed it could not be checked~@[ (~a)~]" (getf signature :why)))
       (:none "unsigned"))))
 
-(defun trusted-signer-words (trusted)
-  "Who TRUSTED, an entry of *PACKAGE-TRUST*, says signed the versions taken, in words."
+(defun trusted-signer-words (trusted name)
+  "Who TRUSTED, an entry of *PACKAGE-TRUST*, says signed the versions taken, in
+words: the key, with NAME, one gpg holds valid of it now, when there is one."
   (cond ((string= (second trusted) "unsigned") "no one (unsigned)")
         ((uiop:string-prefix-p "key:" (second trusted))
          (format nil "the GPG key ~a, not yet in your keyring" (subseq (second trusted) 4)))
-        ((third trusted) (format nil "~a (key ~a)" (third trusted) (second trusted)))
+        (name (format nil "~a (key ~a)" name (second trusted)))
         (t (format nil "the key ~a" (second trusted)))))
 
 (defun package-trust-verdict (where signature)
@@ -317,7 +339,8 @@ whoever signed it, and nothing is remembered."
          (fingerprint (getf signature :fingerprint))
          (good (eq status :good))
          (words (signer-words signature))
-         (remember (and good (list where fingerprint (getf signature :name) (getf signature :key))))
+         (remember (and good (list where fingerprint (and (getf signature :vouched) (getf signature :name))
+                                         (getf signature :key))))
          (named (package-signers-named where))
          (trusted (state-list-find *package-trust* where))
          (pinned-id (and trusted (uiop:string-prefix-p "key:" (second trusted)) (subseq (second trusted) 4))))
@@ -335,10 +358,11 @@ whoever signed it, and nothing is remembered."
           (pinned-id (if (and good (or (string= fingerprint pinned-id) (equal (getf signature :subkey) pinned-id)))
                          (values :take words remember)
                          (values :refuse (format nil "~a, and its first version was signed by ~a" words
-                                                 (trusted-signer-words trusted)) nil)))
+                                                 (trusted-signer-words trusted (getf signature :before)))
+                                         nil)))
           ((null trusted) (values :ask words (or remember (list where "unsigned" nil nil))))
           ((string= (second trusted) "unsigned") (values :take words remember))
           ((and good (string= fingerprint (second trusted))) (values :take words nil))
           (t (values :refuse (format nil "~a, and the versions taken before were signed by ~a" words
-                                     (trusted-signer-words trusted))
+                                     (trusted-signer-words trusted (getf signature :before)))
                      nil)))))

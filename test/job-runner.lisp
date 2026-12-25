@@ -231,8 +231,10 @@ questions asked, the first first; what would be shown below them is kept in
   ;; asks first, and no keeps the buffer and the export going
   (let ((b (tuatara.buffer:make-buffer "job-runner export" :text "* Note")))
     (unwind-protect
-         (let ((tuatara.runtime:*jobs* (list (tuatara.export::make-pdf-export b "/nonexistent/note.org" :org :file nil nil t)
-                                             (tuatara.export::make-docx-export b "" "/nonexistent/note.org" :file)))
+         (let ((tuatara.runtime:*jobs*
+                 (list (tuatara.export::make-pdf-export b "/nonexistent/note.org" :org :file nil nil t)
+                       (tuatara.export::make-note-export b "" "/nonexistent/note.org" :file
+                                                         (first tuatara.export::*note-export-formats*))))
                (tuatara.defaults::*job-queue* '()))
            (with-questions (prompts)
              (false (tuatara.defaults::jobs-kill-query b))

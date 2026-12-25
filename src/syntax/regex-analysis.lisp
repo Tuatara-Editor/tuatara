@@ -32,14 +32,26 @@ reads on past the window, Base32 or Base64 (TEXT-READER).")
 
 (defconstant +known-run-most+ 4096
   "The most characters of fixed text, or places of a shape, that the analysis
-of a pattern makes of one repeat (LITERAL-RUNS, SHAPE-RUNS): of a{200000}
-only the first of them, which every match still holds, so that a large repeat
-is compiled at once and in little room.")
+of a pattern makes of one repeat (LITERAL-RUNS, SHAPE-RUNS), and the most
+places of one shape it gathers: of a{200000} only the first of them, which
+every match still holds, so that a large repeat or a long text is compiled at
+once and in little room.")
 
 (defun repeated-copies (min length)
   "How many of MIN copies of a run LENGTH long the analysis of a pattern
 makes: all of them, or as many as +KNOWN-RUN-MOST+ holds, one at least."
   (if (> (* min length) +known-run-most+) (max 1 (floor +known-run-most+ (max 1 length))) min))
+
+(defun newlines-apart (string)
+  "The :SEQUENCE of a cl-ppcre parse tree that matches as STRING does, each
+newline of it an item of its own and the text between them whole. O(STRING)."
+  (cons :sequence
+        (loop with start = 0
+              for end = (position #\Newline string :start start)
+              unless (eql start (or end (length string))) collect (subseq string start end)
+              while end
+              collect #\Newline
+              do (setf start (1+ end)))))
 
 (defun literal-runs (tree)
   "Three values for a cl-ppcre parse TREE: the text of every match when TREE
@@ -47,10 +59,10 @@ matches exactly one text (\"\" for an assertion, which matches none), else NIL;
 a list of texts each of which every match contains; and the text every match
 starts with, or NIL. A newline is no known text, since it matches a line end
 of either kind (LINE-TREE). Forms not understood contribute nothing, which is
-always safe."
+always safe. Complexity: O(the texts) for each sequence they lie in."
   (cond ((and (stringp tree) (find #\Newline tree))
          ;; a newline matches a line end of one or two octets: no text of it is known
-         (literal-runs (cons :sequence (coerce tree 'list))))
+         (literal-runs (newlines-apart tree)))
         ((stringp tree) (values tree (list tree) tree))
         ((eql tree #\Newline) (values nil '() nil))
         ((characterp tree) (let ((s (string tree))) (values s (list s) s)))
@@ -64,18 +76,22 @@ always safe."
                   (values nil '() nil)
                   (literal-runs (third tree))))
              (:sequence
-              (let ((whole "") (runs '()) (current "") (prefix "") (prefix-open t))
-                (dolist (item (rest tree))
-                  (multiple-value-bind (w r p) (literal-runs item)
-                    (cond (w (setf current (concatenate 'string current w))
-                             (when whole (setf whole (concatenate 'string whole w)))
-                             (when prefix-open (setf prefix (concatenate 'string prefix w))))
-                          (t (when (plusp (length current)) (push current runs))
-                             (when prefix-open
-                               (setf prefix (concatenate 'string prefix (or p "")) prefix-open nil))
-                             (setf current "" whole nil runs (append r runs))))))
-                (when (plusp (length current)) (push current runs))
-                (values whole runs prefix)))
+              ;; the texts of the items since the last whose text is not known, the latest first
+              (let ((runs '()) (current '()) (prefix nil))
+                (flet ((joined (&optional (end ""))
+                         (uiop:reduce/strcat (reverse (cons end current)))))
+                  (dolist (item (rest tree))
+                    (multiple-value-bind (w r p) (literal-runs item)
+                      (if w
+                          (push w current)
+                          (let ((run (joined)))
+                            (unless prefix (setf prefix (joined (or p ""))))
+                            (when (plusp (length run)) (push run runs))
+                            (setf current '() runs (append r runs))))))
+                  (let ((run (joined)))
+                    (when (plusp (length run)) (push run runs))
+                    ;; every item's text known, or the text before the first whose is not
+                    (if prefix (values nil runs prefix) (values run runs run))))))
              ((:greedy-repetition :non-greedy-repetition)
               (destructuring-bind (min max item) (rest tree)
                 (if (and (integerp min) (plusp min))
@@ -182,11 +198,13 @@ tree's) matches, when all it matches is ASCII other than a newline; else NIL."
 
 (defun shapes-union (shapes)
   "One shape from SHAPES, each a list of octet sets: at each place, as far as
-the shortest, every octet any of them allows there."
-  (let ((length (reduce #'min shapes :key #'length)))
-    (loop for k below length
-          collect (let ((set (octet-set)))
-                    (dolist (shape shapes set) (bit-ior set (nth k shape) set))))))
+the shortest, every octet any of them allows there. Complexity: O(the places
+of SHAPES)."
+  (loop with left = (copy-list shapes)
+        while (every #'consp left)
+        collect (let ((set (octet-set)))
+                  (dolist (shape left set) (bit-ior set (first shape) set)))
+        do (map-into left #'rest left)))
 
 (defun shape-runs (tree case-fold)
   "Three values for a cl-ppcre parse TREE, as LITERAL-RUNS gives them for
@@ -195,8 +213,10 @@ The first is the shape of every match when every match is of one length and
 shape, else :NONE. The second is a list of shapes each of which every match
 holds. The third is the shape every match starts with, perhaps empty. A
 positive lookahead at the start gives the shape the text there starts with.
-Forms not understood contribute nothing, which is always safe. TREE sets no
-flags of its own (REQUIRED-LITERAL)."
+Forms not understood contribute nothing, which is always safe. A text longer
+than +KNOWN-RUN-MOST+ places gives the shapes of its parts, its whole :NONE.
+TREE sets no flags of its own (REQUIRED-LITERAL). Complexity: O(the places)
+for each sequence they lie in."
   (flet ((fixed (sets) (if sets (values sets (list sets) sets) (values :none '() '()))))
     (cond ((characterp tree) (fixed (char-octet-sets tree case-fold)))
           ((stringp tree) (shape-runs (cons :sequence (coerce tree 'list)) case-fold))
@@ -216,20 +236,23 @@ flags of its own (REQUIRED-LITERAL)."
                     (values :none '() '())
                     (shape-runs (third tree) case-fold)))
                (:sequence
-                (let ((whole '()) (runs '()) (current '()) (prefix '()) (prefix-open t) (ahead nil))
-                  (dolist (item (rest tree))
-                    (multiple-value-bind (w r p looked) (shape-runs item case-fold)
-                      (when (and looked prefix-open (null prefix) (null ahead)) (setf ahead looked))
-                      (cond ((listp w)
-                             (setf current (append current w))
-                             (unless (eq whole :none) (setf whole (append whole w)))
-                             (when prefix-open (setf prefix (append prefix w)))
-                             (setf runs (append r runs)))
-                            (t (when current (push current runs))
-                               (when prefix-open (setf prefix (append prefix p) prefix-open nil))
-                               (setf current '() whole :none runs (append r runs))))))
-                  (when current (push current runs))
-                  (values whole runs (if (and ahead (> (shape-bits ahead) (shape-bits prefix))) ahead prefix))))
+                ;; CURRENT holds the places since the last item of no one shape, the latest first, COUNT of them
+                (let ((runs '()) (current '()) (count 0) (prefix :open) (ahead nil))
+                  (flet ((end-run (after)
+                           (when (eq prefix :open) (setf prefix (revappend current after)))
+                           (when current (push (reverse current) runs))
+                           (setf current '() count 0)))
+                    (dolist (item (rest tree))
+                      (multiple-value-bind (w r p looked) (shape-runs item case-fold)
+                        (when (and looked (eq prefix :open) (null current) (null ahead)) (setf ahead looked))
+                        (cond ((listp w)
+                               (setf current (revappend w current) runs (append r runs))
+                               (when (> (incf count (length w)) +known-run-most+) (end-run '())))
+                              (t (end-run p)
+                                 (setf runs (append r runs))))))
+                    (let* ((whole (if (eq prefix :open) (reverse current) :none))
+                           (prefix (progn (end-run '()) prefix)))
+                      (values whole runs (if (and ahead (> (shape-bits ahead) (shape-bits prefix))) ahead prefix))))))
                (:alternation
                 (let ((branches (mapcar (lambda (branch) (multiple-value-list (shape-runs branch case-fold)))
                                         (rest tree))))
@@ -256,8 +279,9 @@ flags of its own (REQUIRED-LITERAL)."
 
 (defun shape-bits (shape)
   "How much SHAPE, a list of octet sets, tells of a text: for each place, the
-bits of the octets it rules out, eight for one octet allowed."
-  (loop for set in shape sum (log (/ 256 (max 1 (count 1 set))) 2)))
+bits of the octets it rules out, eight for one octet allowed. Complexity: O(its
+places)."
+  (loop for set in shape sum (log (/ 256 (max 1 (count 1 (the (simple-bit-vector 256) set)))) 2)))
 
 (defun required-shape (tree case-fold)
   "Two values: the shape (SHAPE-RUNS) every match of the parse TREE holds that
@@ -266,9 +290,13 @@ match starts with it, or the text at a match's start does. A prefix telling
 nearly as much is preferred. TREE sets no flags of its own (REQUIRED-LITERAL)."
   (multiple-value-bind (whole runs prefix) (shape-runs tree case-fold)
     (declare (ignore whole))
-    (let ((best (first (sort (copy-list runs) #'> :key #'shape-bits))))
+    (let ((best nil) (most -1))
+      ;; each looked at once: a long text with many line ends has many of them
+      (dolist (run runs)
+        (let ((bits (shape-bits run)))
+          (when (> bits most) (setf best run most bits))))
       (multiple-value-bind (shape prefix-p)
-          (if (and prefix (>= (shape-bits prefix) (* 3/4 (if best (shape-bits best) 0))))
+          (if (and prefix (>= (shape-bits prefix) (* 3/4 (if best most 0))))
               (values prefix t)
               (values best nil))
         (when shape (values (coerce shape 'simple-vector) prefix-p))))))
@@ -354,7 +382,7 @@ choices does."
 
 (define-record (regex-traits (:constructor make-regex-traits
                                           (&key needle shape fold variants narrow prefix line-bound alone end-anchored
-                                             reach context plain guarded taken))
+                                             reach context plain guarded far thorough taken room line-ends touching))
                             (:copier nil))
   "What COMPILE-REGEX learnt about a pattern for scanning a rope. NEEDLE is the
 octets of text every match holds (ASCII case folded when FOLD), or NIL. SHAPE,
@@ -373,7 +401,9 @@ LINE-BOUND is true when every match lies within a line. ALONE is true when,
 more than that, no match depends on anything outside its line (LINE-ALONE-P).
 END-ANCHORED is true when the pattern uses \\z or \\Z, which only match at the
 end of the text. REACH is the octets past the stretch a match starts in that a
-scan looks, +REGEX-OVERLAP+ or for a thorough scanner *REGEX-LONGEST-MATCH*.
+scan looks, +REGEX-OVERLAP+ or what the shortest match can take when that is
+more, or for a thorough scanner the most the pattern can take (TREE-OCTETS),
+*REGEX-LONGEST-MATCH* at most.
 CONTEXT is the octets before a window's range decoded with it, enough for the
 longest lookbehind. PLAIN is the scanner for text without a carriage return, or
 NIL when it is the same. GUARDED, for a pattern with $, \\b, \\B or a
@@ -381,7 +411,17 @@ lookahead, is a cons of its scanners that answer at a window's cut as on the
 whole text (WINDOW-CUT-TREE, LINE-TREE), the one for any text and the one for
 text without a carriage return (or NIL). They are tried on the last stretch
 of a window made of what the pattern may take, TAKEN (ASCII-TAKEN):
-elsewhere nothing reaches the cut, and the scanners above find the same."
+elsewhere nothing reaches the cut, and the scanners above find the same. FAR is
+true when a lookahead may look over any number of lines (LOOKS-FAR-P): then
+GUARDED are tried everywhere, as they count what the lookaheads read, which is
+bounded unless the pattern is THOROUGH (LOOK-READ).
+ROOM is how many characters no match is shorter than (TREE-LEAST-CHARACTERS),
+when they are +REGEX-OVERLAP+ or more, all of them of TAKEN: a stretch of such
+characters that is shorter is passed over at once (PLACE-WITH-ROOM), or NIL.
+LINE-ENDS is the most line ends a match may take, or NIL (TREE-MOST-LINE-ENDS).
+TOUCHING, for a pattern whose matches may be longer than a scan looks for them,
+is a function of no arguments giving a scanner that notes where it meets a
+window's cut (WINDOW-TOUCHED-P), compiled the first time it is asked for."
   (needle nil :documentation "The octets of text every match of the pattern holds, or NIL.")
   (shape nil :documentation "The octet sets every match of the pattern holds
 in their place, or NIL.")
@@ -407,7 +447,14 @@ pattern decodes with it, for its lookbehinds to see.")
 carriage return, or NIL when it is the same.")
   (guarded nil :documentation "The pattern's scanners that answer at a window's cut as on the whole text, a
 cons of the one for any text and the one for text without a carriage return, or NIL.")
-  (taken nil :documentation "The ASCII characters the pattern may take (ASCII-TAKEN), or NIL for any."))
+  (far nil :documentation "True when a lookahead of the pattern may look over any number of lines.")
+  (thorough nil :documentation "True when the pattern was compiled thoroughly: its lookaheads read all they need.")
+  (taken nil :documentation "The ASCII characters the pattern may take (ASCII-TAKEN), or NIL for any.")
+  (room nil :documentation "How many characters in a row of TAKEN every match holds at the least, or NIL when
+they are few.")
+  (line-ends nil :documentation "The most line ends a match of the pattern may take, or NIL when nothing bounds it.")
+  (touching nil :documentation "A function giving the pattern's scanner that notes where it meets a window's cut,
+or NIL when no match is longer than a scan looks for."))
 
 (setf (documentation 'make-regex-traits 'function) "Return the REGEX-TRAITS of a pattern from what its keys say.")
 
@@ -416,7 +463,8 @@ cons of the one for any text and the one for text without a carriage return, or 
 others): the scanners COMPILE-REGEX makes then find every match of up to
 *REGEX-LONGEST-MATCH* octets whole, however many lines it spans, where the
 others may miss one that needs text more than +REGEX-OVERLAP+ octets past the
-stretch of +SEARCH-CHUNK+ it starts in. About twice as slow for a pattern whose
+stretch of +SEARCH-CHUNK+ it starts in, or more than the pattern's shortest
+match can take when that is longer. About twice as slow for a pattern whose
 matches may cross lines; the same for one kept within a line.")
 
 (sb-ext:defglobal **regex-traits** (make-hash-table :test 'eq :weakness :key :synchronized t)
@@ -470,7 +518,7 @@ as a sequence."
                         `(:alternation (:sequence #\Return #\Newline) #\Newline
                                        (:sequence #\Return ,(no-newline)))))
                    ((and returns (stringp node) (find #\Newline node))
-                    (walk (cons :sequence (coerce node 'list)) single multi behind))
+                    (walk (newlines-apart node) single multi behind))
                    ((atom node) node)
                    ((eq (first node) :sequence)
                     ;; inline flags change the mode for the rest of the sequence
@@ -602,6 +650,22 @@ that way of matching was given up, and a larger window would tell.")
   "True once the body of a lookahead tried on a window cut short (*WINDOW-CUT*)
 has met the cut, until that lookahead is decided (WINDOW-CUT-TREE).")
 
+(defvar *touching-below* 0
+  "The first place of the window where a match no longer counts for the scanner
+that notes where it meets the window's cut (TOUCHING-START-FILTER).")
+
+(defun touching-start-filter (length)
+  "A cl-ppcre filter standing LENGTH characters into a pattern tried to see
+whether it meets a window's cut (TOUCHING-TREE). It keeps the place while a match
+starting there counts and the cut was not met yet; else the scan is left, by a
+throw to TOUCHING."
+  (declare (type fixnum length))
+  (lambda (position)
+    (declare (type fixnum position))
+    (if (or *window-cut-touched* (>= (- position length) (the fixnum *touching-below*)))
+        (throw 'touching nil)
+        position)))
+
 (defvar *window-cut-gave-up* nil
   "True between a condition's lookahead that could not be decided at the cut
 of a window and the way the condition then takes, which is given up
@@ -692,17 +756,17 @@ Matches nowhere."
   nil)
 
 (defun room-touch-filter (length)
-  "A cl-ppcre filter standing after a repeat, in the body of a lookahead, of
-what takes LENGTH characters each time: where fewer than LENGTH are left
-before the end of a window cut short (*WINDOW-CUT*), another time round would
-have read past it, and it notes that the body met the cut, as
-CUT-TOUCH-FILTER does. Keeps the place."
+  "A cl-ppcre filter standing where a repeat, in the body of a lookahead, of
+what takes LENGTH characters each time could not be taken: where fewer than
+LENGTH are left before the end of a window cut short (*WINDOW-CUT*), the
+repeat would have read past it, and it notes that the body met the cut, as
+CUT-TOUCH-FILTER does. Matches nowhere."
   (declare (type fixnum length))
   (lambda (position)
     (declare (type fixnum position))
     (when (and *window-cut* (< (- (scan-end) position) length))
       (setf *window-cut-touched* t))
-    position))
+    nil))
 
 (defun back-reference-touch-filter (register)
   "A cl-ppcre filter standing beside a back-reference to the group numbered
@@ -727,6 +791,59 @@ counts (*WINDOW-CUT-TOUCHED*). Keeps the place."
     (setf *window-cut-touched* nil))
   position)
 
+(define-record (look-reading (:constructor make-look-reading (left on)) (:copier nil))
+  "What the lookaheads of a pattern have read in one call of MAP-REGEX-MATCHES.
+GROWS is true when the window tried is looked at again in a larger one if a
+lookahead cannot be decided there. LEFT is how many characters they may still
+read before ON is asked, a function of the LOOK-READING that lets them read on
+by giving LEFT more, or leaves it below 0, and the call is then given up. AT is
+where the last one read."
+  (grows nil :documentation "True when a larger window is looked at if a lookahead cannot be decided in this one.")
+  (left 0 :type fixnum :documentation "How many characters the lookaheads may still read, below 0 once passed.")
+  (on nil :documentation "A function that gives the lookaheads more to read once LEFT is passed, or does not.")
+  (at 0 :type fixnum :documentation "Where in the window a lookahead read last."))
+
+(setf (documentation 'make-look-reading 'function) "A LOOK-READING of which LEFT characters may be read
+before ON is asked.")
+
+(defvar *look-reading* nil
+  "The LOOK-READING of the call whose window a pattern is tried on with its
+lookaheads guarded (WINDOW-SCAN); NIL elsewhere, where nothing is counted.")
+
+(defun look-start-filter (position)
+  "A cl-ppcre filter beginning the body of a lookahead: what it reads is
+counted from there (LOOK-READING). Keeps the place."
+  (let ((reading *look-reading*))
+    (when reading (setf (look-reading-at reading) position)))
+  position)
+
+(defun look-read (position)
+  "Count what the body of a lookahead read to come to POSITION, on or back
+\(LOOK-READING); once more was read than may be, and no more is allowed, the try
+is left, by a throw to UNDECIDED."
+  (declare (type fixnum position))
+  (let ((reading *look-reading*))
+    (when reading
+      (let ((read (abs (- position (look-reading-at reading)))))
+        (setf (look-reading-at reading) position)
+        (when (minusp (decf (look-reading-left reading) (max 1 read)))
+          (funcall (the function (look-reading-on reading)) reading)
+          (when (minusp (look-reading-left reading)) (throw 'undecided nil)))))))
+
+(defun repeat-read-filter (length)
+  "A cl-ppcre filter standing after a repeat, or after each time round of one,
+in the body of a lookahead: what was read is counted (LOOK-READ), and where
+fewer than LENGTH characters are left, what another time round takes, before
+the end of a window cut short (*WINDOW-CUT*), it notes that the body met the
+cut (*WINDOW-CUT-TOUCHED*). Keeps the place."
+  (declare (type fixnum length))
+  (lambda (position)
+    (declare (type fixnum position))
+    (when (and *window-cut* (< (- (scan-end) position) length))
+      (setf *window-cut-touched* t))
+    (look-read position)
+    position))
+
 (defun lookahead-failed-filter (way outermost)
   "A cl-ppcre filter tried where the body of a lookahead failed
 \(WINDOW-CUT-TREE). When the body met the end of a window cut short
@@ -736,10 +853,13 @@ for a negative lookahead, by matching, so that the lookahead fails; :POSITIVE
 by failing; :CONDITION by failing and noting that the way the condition takes
 is to be given up (*WINDOW-CUT-GAVE-UP*). The note of the meeting is cleared
 when OUTERMOST, the lookahead in no other's body; one inside another's is
-the other's too. Else it fails, as the body did."
+the other's too. The whole try is left, by a throw to UNDECIDED, when a larger
+window is looked at then (LOOK-READING). Else it fails, as the body did."
   (lambda (position)
     (when *window-cut-touched*
       (setf *window-cut-met* t)
+      ;; a larger window is looked at: the rest of the try is of no use
+      (when (and *look-reading* (look-reading-grows *look-reading*)) (throw 'undecided nil))
       (when outermost
         (setf *window-cut-touched* nil))
       (case way
@@ -855,7 +975,33 @@ TREE ignoring case, takes both cases of a letter."
                           ((:greedy-repetition :non-greedy-repetition) (walk (fourth node)))
                           (t (mapc #'walk (rest node))))))))
       (walk tree)
-      taken)))
+      (if (find 0 taken) taken nil))))
+
+(defun tree-most-line-ends (tree)
+  "The most line ends a match of the cl-ppcre parse TREE may take, those its
+lookaheads look over among them, or NIL when nothing bounds them or it cannot be
+told."
+  (labels ((total (nodes)
+             (let ((sum 0))
+               (dolist (node nodes sum)
+                 (let ((most (walk node))) (if most (incf sum most) (return nil))))))
+           (walk (node)
+             (cond ((stringp node) (count-if (lambda (c) (find c '(#\Newline #\Return))) node))
+                   ((regex-leaf-p node)
+                    (let ((taken (ascii-taken node nil)))
+                      (if (and taken (zerop (sbit taken 10)) (zerop (sbit taken 13))) 0 1)))
+                   ((symbolp node) 0)
+                   (t (case (first node)
+                        ((:sequence :alternation) (total (rest node)))
+                        ((:group :register :named-register :standalone) (walk (car (last node))))
+                        ((:greedy-repetition :non-greedy-repetition)
+                         (let ((most (third node)) (one (walk (fourth node))))
+                           (cond ((null one) nil) ((zerop one) 0) (t (and most (* most one))))))
+                        ((:positive-lookahead :negative-lookahead) (walk (second node)))
+                        ((:positive-lookbehind :negative-lookbehind) 0)
+                        (t nil))))))
+    ;; a flag may have . take a line end
+    (and (not (tree-has tree :flags)) (walk tree))))
 
 (defun regex-leaf-p (node)
   "True when NODE of a cl-ppcre parse tree takes one character each time:
@@ -880,7 +1026,9 @@ when that varies; lookarounds, anchors and flags take none."
              (:alternation (let ((lengths (mapcar #'tree-fixed-length (rest node))))
                              (and (every #'identity lengths) (apply #'= lengths) (first lengths))))
              ((:group :register :standalone) (tree-fixed-length (car (last node))))
-             (:named-register (tree-fixed-length (third node)))
+             ;; what a filter reads varies
+             (:named-register (and (not (uiop:string-prefix-p *filter-mark* (second node)))
+                                   (tree-fixed-length (third node))))
              ((:greedy-repetition :non-greedy-repetition)
               (destructuring-bind (least most body) (rest node)
                 (let ((length (tree-fixed-length body)))
@@ -888,6 +1036,18 @@ when that varies; lookarounds, anchors and flags take none."
              ((:flags :positive-lookahead :negative-lookahead :positive-lookbehind :negative-lookbehind) 0)
              (:filter (third node))
              (t nil)))))
+
+(defun looks-far-p (tree)
+  "True when a lookahead of TREE, a cl-ppcre parse tree, may look over any
+number of lines: tried from a great many places it reads the text as many times
+\(LOOK-READING)."
+  (labels ((walk (node)
+             (and (consp node)
+                  (or (and (member (first node) '(:positive-lookahead :negative-lookahead))
+                           (null (tree-octets (second node) :most))
+                           (not (eql 0 (tree-most-line-ends (second node)))))
+                      (some #'walk (rest node))))))
+    (walk tree)))
 
 (defun zero-width-node-p (node)
   "True when NODE of a cl-ppcre parse tree takes no character wherever it
@@ -897,7 +1057,48 @@ matches: an anchor, a word boundary, a flag or a lookaround."
       (and (consp node) (member (first node) '(:flags :positive-lookahead :negative-lookahead
                                                :positive-lookbehind :negative-lookbehind)))))
 
-(defun window-cut-tree (tree &key case-fold (exact t))
+(defun repeat-to-cut (kind least most body length)
+  "The repeat, KIND the first of its parse tree, of BODY, a parse tree taking
+LENGTH characters each time, from LEAST to MOST times, in what notes where it
+meets the end of a window cut short (WINDOW-CUT-TREE). It is repeated as
+cl-ppcre repeats what has a fixed length, without calling itself each time
+round, and the cut noted after it (REPEAT-READ-FILTER). With a LEAST the cut may
+leave too few characters for it: then the times there is room for are taken, and
+the cut noted after those (CUT-TOUCH-FILTER, ROOM-TOUCH-FILTER). So it may take nothing, which
+lets a repeat before it go up to the cut."
+  (let* ((one (and (regex-leaf-p body) (not (eql body #\Newline))))
+         ;; tried once more without its groups, so that the pattern's keep their numbers
+         (bare (labels ((bare (node)
+                          (cond ((atom node) node)
+                                ((member (first node) '(:register :named-register)) (bare (car (last node))))
+                                (t (mapcar #'bare node)))))
+                 (bare body)))
+         ;; a line end the body takes may be two characters (LINE-TREE)
+         (room (if (or one (eql 0 (tree-most-line-ends body))) length (* 2 length)))
+         (touch (if one
+                    `(:sequence :modeless-end-anchor-no-newline (:filter ,#'cut-touch-filter 0))
+                    `(:filter ,(room-touch-filter room) 0)))
+         (repeat `(:sequence (,kind ,least ,most ,body) (:filter ,(repeat-read-filter room) 0))))
+    (cond ((zerop least) repeat)
+          ((= least 1) `(:alternation ,repeat ,touch))
+          (t `(:alternation ,repeat
+                            (:sequence (:standalone (:greedy-repetition 0 ,(1- least) ,bare)) ,touch))))))
+
+(defun touching-tree (tree case-fold)
+  "TREE, a cl-ppcre parse tree with its case folded, made to note where any way
+of matching it, whether it then matches or not, would read past the end of a
+window cut short of the text (*WINDOW-CUT-TOUCHED*), as the body of a lookahead
+does in WINDOW-CUT-TREE, which takes CASE-FOLD. A scan of it ends at the first
+place a match no longer counts (TOUCHING-START-FILTER). Plain text a match
+begins with is left first, so that the scan skips to it."
+  (let* ((lead (and (consp tree) (eq (first tree) :sequence) (typep (second tree) '(or string character))
+                    (second tree)))
+         (rest (window-cut-tree (if lead `(:sequence ,@(cddr tree)) tree) :case-fold case-fold :touching t)))
+    `(:sequence ,@(and lead (list lead))
+                (:filter ,(touching-start-filter (if lead (length (string lead)) 0)) 0)
+                ,rest)))
+
+(defun window-cut-tree (tree &key case-fold (exact t) touching)
   "TREE, a cl-ppcre parse tree with its case folded, made to answer at the end
 of a window cut short of the text the pattern may see (*WINDOW-CUT*) as on the
 whole text, or not to match there; LINE-TREE comes after. \\z and \\Z become
@@ -911,10 +1112,12 @@ a condition asks, notes where its body meets the cut (CUT-TOUCH-FILTER): when
 the body then fails, the lookahead could not be decided, and that way of
 matching is given up for the window to grow (LOOKAHEAD-FAILED-FILTER).
 Without EXACT, only \\z and \\Z are made so, for a scanner tried only where
-nothing it takes reaches the cut (ASCII-TAKEN). CASE-FOLD as for
-COMPILE-REGEX. TREE itself when it has none of these."
-  (if (not (tree-has tree :modeless-end-anchor :modeless-end-anchor-no-newline :word-boundary :non-word-boundary
-                     :negative-lookahead :positive-lookahead))
+nothing it takes reaches the cut (ASCII-TAKEN). With TOUCHING, all of TREE
+notes where it meets the cut, as a lookahead's body does (TOUCHING-TREE).
+CASE-FOLD as for COMPILE-REGEX. TREE itself when it has none of these."
+  (if (not (or touching
+               (tree-has tree :modeless-end-anchor :modeless-end-anchor-no-newline :word-boundary :non-word-boundary
+                         :negative-lookahead :positive-lookahead)))
       tree
       (let ((named (register-numbers tree))
             ;; a character's own case cannot be read from the text where a flag sets it
@@ -928,7 +1131,7 @@ COMPILE-REGEX. TREE itself when it has none of these."
                                                    (:filter ,#'cut-touch-filter 0))))
                  (body (node way inside)
                    ;; a lookahead's body, given up where it met the cut and failed
-                   `(:alternation (:sequence ,(walk node nil t)
+                   `(:alternation (:sequence (:filter ,#'look-start-filter 0) ,(walk node nil t)
                                              ,@(and (not inside) `((:filter ,#'lookahead-matched-filter 0))))
                                   (:filter ,(lookahead-failed-filter way (not inside)) 0)))
                  (guard (node inside)
@@ -1009,62 +1212,77 @@ COMPILE-REGEX. TREE itself when it has none of these."
                          ((member (first node) '(:greedy-repetition :non-greedy-repetition))
                           (destructuring-bind (kind least most body) node
                             (let ((length (and (eq inside t) (tree-fixed-length body))))
-                              (cond ((not (and length (plusp length))) (list kind least most (walk body nil inside)))
-                                    ;; repeated as cl-ppcre repeats what has a fixed length, without calling
-                                    ;; itself each time round: the cut noted after it
-                                    ((= length 1)
-                                     `(:sequence (,kind ,least ,most ,(walk body nil :repeat))
-                                                 (:alternation (:sequence :modeless-end-anchor-no-newline
-                                                                          (:filter ,#'cut-touch-filter 0))
-                                                               :void)))
-                                    (t `(:sequence (,kind ,least ,most ,(walk body nil :repeat))
-                                                   (:filter ,(room-touch-filter length) 0)))))))
+                              (if (and length (plusp length))
+                                  (repeat-to-cut kind least most (walk body nil :repeat) length)
+                                  (list kind least most
+                                        (if (eq inside t)
+                                            `(:sequence ,(walk body nil inside) (:filter ,(repeat-read-filter 0) 0))
+                                            (walk body nil inside)))))))
                          ;; a lookbehind ends where it stands, which may be the cut
                          (t (cons (first node) (mapcar (lambda (child) (walk child nil nil)) (rest node)))))))
-          (walk tree t nil)))))
+          (walk tree t (and touching t))))))
 
-(defun tree-max-octets (tree)
-  "The most octets a match of TREE, a cl-ppcre parse tree, and the text it
-looks at past its end can take, counting four for each character and 90
-characters for a filter's mark (*FILTER-MARK*); NIL when nothing bounds it (a
-repetition with no most, a back-reference)."
+(defun tree-octets (tree which)
+  "The octets a match of TREE, a cl-ppcre parse tree, and the text it looks at
+past its end take at the most when WHICH is :MOST, NIL when nothing bounds
+them (a repetition with no most, a back-reference). For :LEAST, what suffices
+for the shortest match, whatever its characters, what nothing bounds counted
+as none. Each character counts as four, and a filter's mark (*FILTER-MARK*) as
+90 characters. Complexity: O(the tree)."
+  (let* ((most-p (eq which :most)) (unknown (if most-p nil 0)))
+    (labels ((walk (node)
+               (cond ((regex-leaf-p node) 4)
+                     ((stringp node) (* 4 (length node)))
+                     ;; anchors, boundaries, flags and :void take no text
+                     ((symbolp node) 0)
+                     (t (case (first node)
+                          (:sequence (let ((total 0))
+                                       (dolist (child (rest node) total)
+                                         (let ((octets (walk child)))
+                                           (if octets (incf total octets) (return nil))))))
+                          (:alternation (let ((each (mapcar #'walk (rest node))))
+                                          (and (every #'identity each) (reduce (if most-p #'max #'min) each))))
+                          (:named-register
+                           (cond ((filter-crosses-lines-p (second node)) unknown)
+                                 ;; text a filter reads: at most a Bitcoin address's 90 characters
+                                 ((uiop:string-prefix-p *filter-mark* (second node)) (* 4 90))
+                                 (t (walk (car (last node))))))
+                          ((:group :register :standalone) (walk (car (last node))))
+                          ((:greedy-repetition :non-greedy-repetition)
+                           (destructuring-bind (least most body) (rest node)
+                             (let ((one (walk body)) (times (if most-p most least)))
+                               (and times one (* times one)))))
+                          (:positive-lookahead (walk (second node)))
+                          (:negative-lookahead (if most-p (walk (second node)) 0))
+                          ((:positive-lookbehind :negative-lookbehind :flags) 0)
+                          ;; a filter of a known length: those standing for anchors take none
+                          (:filter (let ((length (third node))) (if length (* 4 length) unknown)))
+                          (t unknown))))))
+      (walk tree))))
+
+(defun tree-least-characters (tree)
+  "A number of characters no match of TREE, a cl-ppcre parse tree, is shorter
+than: what cannot be told of a part, as of a lookahead, a filter or a
+back-reference, counts as none. Complexity: O(the tree)."
   (labels ((walk (node)
-             (cond ((regex-leaf-p node) 4)
-                   ((stringp node) (* 4 (length node)))
-                   ;; anchors, boundaries, flags and :void take no text
+             (cond ((regex-leaf-p node) 1)
+                   ((stringp node) (length node))
                    ((symbolp node) 0)
                    (t (case (first node)
-                        (:sequence (let ((total 0))
-                                     (dolist (child (rest node) total)
-                                       (let ((most (walk child))) (if most (incf total most) (return nil))))))
-                        (:alternation (let ((largest 0))
-                                        (dolist (child (rest node) largest)
-                                          (let ((most (walk child)))
-                                            (if most (setf largest (max largest most)) (return nil))))))
-                        (:named-register
-                         (cond ((filter-crosses-lines-p (second node)) nil)
-                               ;; text a filter reads: at most a Bitcoin address's 90 characters
-                               ((uiop:string-prefix-p *filter-mark* (second node)) (* 4 90))
-                               (t (walk (car (last node))))))
+                        (:sequence (reduce #'+ (rest node) :key #'walk))
+                        (:alternation (if (rest node) (reduce #'min (rest node) :key #'walk) 0))
                         ((:group :register :standalone) (walk (car (last node))))
-                        ((:greedy-repetition :non-greedy-repetition)
-                         (destructuring-bind (least most body) (rest node)
-                           (declare (ignore least))
-                           (let ((one (walk body))) (and most one (* most one)))))
-                        ((:positive-lookahead :negative-lookahead) (walk (second node)))
-                        ((:positive-lookbehind :negative-lookbehind :flags) 0)
-                        ;; a filter of a known length: those standing for anchors take none
-                        (:filter (let ((length (third node))) (and length (* 4 length))))
-                        (t nil))))))
+                        ((:greedy-repetition :non-greedy-repetition) (* (second node) (walk (fourth node))))
+                        (t 0))))))
     (walk tree)))
 
 (defun lookbehind-octets (tree)
   "The most octets the lookbehinds of TREE, a cl-ppcre parse tree, look back
 from where they stand, a lookbehind inside one adding to it, counting four
-for each character (TREE-MAX-OCTETS); 0 when it has none."
+for each character (TREE-OCTETS); 0 when it has none."
   (labels ((walk (node)
              (cond ((atom node) 0)
                    ((member (first node) '(:positive-lookbehind :negative-lookbehind))
-                    (+ (or (tree-max-octets (second node)) *regex-longest-match*) (walk (second node))))
+                    (+ (or (tree-octets (second node) :most) *regex-longest-match*) (walk (second node))))
                    (t (reduce #'max (rest node) :key #'walk :initial-value 0)))))
     (walk tree)))

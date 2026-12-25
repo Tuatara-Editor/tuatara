@@ -17,13 +17,149 @@ still taken by its number.")
   "How many records are read for the names their fields go by (JSON Lines'
 keys), to offer them.")
 
-(defun record-ends (buffer)
+(defun record-ends (buffer &optional known)
   "How the records of BUFFER, a file of records, end: NIL when each is a line;
-for a CSV or TSV, whose quoted fields may hold line breaks, a function of a
-text and a record's start giving the end of its last line and the start of
-the line after it, or of a line's start and true giving the start of its
-record (CSV-RECORD-ENDS, by BUFFER's separator)."
-  (and (typep (buffer-major-mode buffer) 'csv-mode) (csv-record-ends (csv-delimiter buffer))))
+for a CSV or TSV, whose quoted fields may hold line breaks, a function of a text
+and a record's start giving the end of its last line, the start of the line
+after it and true when a quoted field was left open, or of a line's start and a
+record's start known before it, or T, giving the start of its record
+\(CSV-RECORD-ENDS, by BUFFER's separator, KNOWN as there: work that changes the
+text gives one, and has it filled by RECORDS-TOLD). With KNOWN a record is read
+until a quoted field is open for *REWRITE-LINE-LIMIT* octets."
+  (and (typep (buffer-major-mode buffer) 'csv-mode)
+       (csv-record-ends (csv-delimiter buffer) known (and known *rewrite-line-limit*))))
+
+(defun record-goes-on (buffer)
+  "How work over all the records of BUFFER in turn (MAP-PIECE-RECORDS) tells
+those of several lines, as RECORD-ENDS says how one ends: NIL when each is a
+line; for a CSV or TSV a function of a line, a LINE-SLICE, and whether a quoted
+field is open where it starts, giving whether one is open where it ends
+\(CSV-GOES-ON)."
+  (and (record-ends buffer) (csv-goes-on (csv-delimiter buffer))))
+
+(defun record-ends-from (ends start)
+  "ENDS (RECORD-ENDS) for work on one thread over a text from START on, where a
+record starts: where the record of a line starts is found going on from the last
+one found before it, so that what lies before is not read again. NIL when ENDS
+is."
+  (and ends
+       (let ((last start))
+         (lambda (rope at &optional record-start)
+           (cond ((null record-start) (funcall ends rope at))
+                 ((< at start) (funcall ends rope at record-start))
+                 (t (setf last (funcall ends rope at (if (<= last at) last start)))))))))
+
+(defun records-read (rope start end crlf goes-on limit halt)
+  "Read the records of ROPE from START, where one does begin, to the end of the
+one the line before END is of, in pieces on all but two cores: a piece begun
+where a record only seemed to begin is read again. CRLF, GOES-ON and HALT are as
+MAP-PIECE-RECORDS takes them. LIMIT is too, but NIL has a record read to its
+end however long it is. Four values: where the last record begins, or NIL when
+there is none; where it ends; where one begins that is not told, all after it
+unread, or NIL; and where a record begins every +CSV-RECORD-CHECKPOINT+ octets
+or so, a list, the last first. Complexity: O(the octets read)."
+  (let* ((total (tuatara.text:rope-octet-length rope))
+         (guess-limit *rewrite-line-limit*)
+         (pieces (coerce (tuatara.text:rope-line-pieces rope start end *rewrite-piece*) 'simple-vector))
+         (last nil) (reach start) (untold nil) (marks '()))
+    (flet ((read-from (from to limit)
+             ;; FROM, the last record's start, where the records end, one not told, and the starts noted
+             (let ((record nil) (noted '()) (next from))
+               (declare (type fixnum next))
+               (multiple-value-bind (reach untold)
+                   (map-piece-records (lambda (slice)
+                                        (let ((at (line-slice-start slice)))
+                                          (setf record at)
+                                          (when (>= at next)
+                                            (push at noted)
+                                            (setf next (+ at +csv-record-checkpoint+)))))
+                                      rope from to total crlf goes-on halt limit)
+                 (list from record reach untold noted))))
+           (take (part)
+             (destructuring-bind (from record to open noted) part
+               (declare (ignore from))
+               (when record (setf last record))
+               (setf reach to untold open marks (nconc noted marks)))))
+      (let ((parts (tuatara.runtime:run-tasks
+                    (map 'simple-vector
+                         (lambda (piece)
+                           (destructuring-bind (from to) piece
+                             (lambda ()
+                               (read-from (if (= from start)
+                                              from
+                                              (multiple-value-bind (record after) (record-around rope from goes-on)
+                                                (if (< record from) after from)))
+                                          to guess-limit))))
+                         pieces)
+                    :parallelism (max 1 (- (tuatara.runtime:cpu-count) 2)))))
+        (loop for part across parts
+              for (nil to) across pieces
+              until (or untold (funcall halt))
+              do (cond ((= reach (first part)) (take part))
+                       ((< reach to) (take (read-from reach to (or limit guess-limit)))))
+                 (when (and untold (null limit))
+                   ;; as long as it is: to its end, or to the text's when it has none
+                   (take (read-from untold (max to (1+ untold)) most-positive-fixnum))
+                   (when untold (setf last untold reach total untold nil))))))
+    (values last reach untold marks)))
+
+(defun records-told (rope from to crlf goes-on &key marked (halt (constantly nil)))
+  "The whole records of ROPE that its lines from FROM below TO, line starts, are
+of, told from the text's start and never guessed: four values, where they start
+and end; where one begins that is not told (a quoted field never closed, or open
+for more than *REWRITE-LINE-LIMIT* octets), which they then end before, or NIL;
+and a function giving for a line's start the start of a record at or before it,
+near it, or NIL when none is known, for CSV-RECORD-ENDS. When TO is the text's
+end the last two are looked for only with MARKED: work that goes over the
+records itself finds the one not told. CRLF and GOES-ON are
+as MAP-PIECE-RECORDS takes them. NIL alone once HALT, a function of none, called
+on several threads, has answered true. Complexity: O(the octets before TO), on
+all but two cores."
+  (let ((low from) (high to) (untold nil) (marks '()))
+    (when (plusp from)
+      (multiple-value-bind (last reach open noted) (records-read rope 0 from crlf goes-on nil halt)
+        (declare (ignore open))
+        (when (> reach from) (setf low last))
+        (setf marks noted)))
+    (when (and (not (funcall halt)) (or marked (< to (tuatara.text:rope-octet-length rope))))
+      (multiple-value-bind (last reach open noted)
+          (records-read rope low to crlf goes-on *rewrite-line-limit* halt)
+        (declare (ignore last))
+        (setf high (or open (max to reach)) untold open marks (nconc noted marks))))
+    (unless (funcall halt)
+      (let ((starts (coerce (nreverse marks) '(simple-array fixnum (*)))))
+        (values low high untold
+                (lambda (line)
+                  (let ((k (tuatara.runtime:bisect (k 0 (length starts)) (<= (aref starts k) line))))
+                    (and (plusp k) (aref starts (1- k))))))))))
+
+(defun records-told-soon (rope from to crlf goes-on marked)
+  "What RECORDS-TOLD gives, as a list, when it is told while a command may be
+waited for on the editor's thread (TUATARA.RUNTIME:*SLOW-CALL-SECONDS*); else
+NIL. MARKED is as there: true for whoever needs the record not told, or the
+starts, though TO is the text's end."
+  (let ((until (tuatara.runtime:deadline-in tuatara.runtime:*slow-call-seconds*)) (over nil))
+    (let ((told (multiple-value-list
+                 (records-told rope from to crlf goes-on
+                               :marked marked
+                               :halt (lambda ()
+                                       (or over (setf over (tuatara.runtime:deadline-passed-p until))))))))
+      (and (first told) told))))
+
+(defun records-told-waiting (rope from to crlf goes-on marked)
+  "What RECORDS-TOLD gives, as a list, waited for with the editor reading keys
+\(LOOKED-FOR-WAITING); NIL, said, when \\`C-g' stopped it."
+  (let ((told (multiple-value-list
+               (looked-for-waiting (lambda (halt) (records-told rope from to crlf goes-on :marked marked :halt halt))
+                                   "Looking for where the records begin"))))
+    (cond ((and (first told) (not (eq (second told) :stopped))) told)
+          (t (message "Stopped: the lines are as they were") nil))))
+
+(defun buffer-record-start (buffer line-start)
+  "Where the record holding the line of BUFFER, a file of records, that starts at
+LINE-START begins: there, but in a CSV or TSV whose quoted fields hold line
+breaks. Record starts found before are gone on from (CSV-RECORD-START)."
+  (if (record-ends buffer) (csv-record-start buffer line-start) line-start))
 
 (defun record-bounds (rope start ends)
   "Two values for the record of ROPE beginning at START, a line's start: the
@@ -53,12 +189,21 @@ line after it), records ending as ENDS says (RECORD-ENDS), a line each when
 ENDS is NIL: three values, where it starts, where the text of its last line
 ends and where the line after it starts. MEMO (a RECORD-MEMO), kept by one
 thread, holds the last record found and what was decided of it, so that the
-record's other lines, and the record after it, are known at once."
+record's other lines, and the record after it, are known at once, and one further
+on is looked for from there and not from far back: going through a text in order
+reads it once."
   (declare (type record-memo memo) (type fixnum line next))
   (let ((same (eq rope (record-memo-rope memo))))
     (unless (and same (<= (record-memo-start memo) line) (< line (record-memo-after memo)))
-      (let ((start (if (and same (= line (record-memo-after memo))) line (if ends (funcall ends rope line t) line))))
+      (let ((start (cond ((or (null ends) (and same (= line (record-memo-after memo)))) line)
+                         ((and same (< (record-memo-after memo) line))
+                          (funcall ends rope line (record-memo-after memo)))
+                         (t (funcall ends rope line t)))))
         (multiple-value-bind (text-end after) (record-bounds rope start ends)
+          ;; a quote left open: the record found ended with its first line, and LINE is one of its own
+          (when (<= after line)
+            (setf start line)
+            (multiple-value-setq (text-end after) (record-bounds rope line ends)))
           (setf (record-memo-rope memo) rope (record-memo-start memo) start
                 (record-memo-text-end memo) text-end (record-memo-after memo) (max after next)
                 (record-memo-verdict memo) :unknown)))))
@@ -78,9 +223,11 @@ and decoded into the string in HOLDER's car (DECODE-INTO). Decided once a
 record: MEMO, LINE-RECORD's for that record, keeps it for its other lines."
   (if (eq (record-memo-verdict memo) :unknown)
       (setf (record-memo-verdict memo)
-            (let ((octets (tuatara.text:rope-octets
-                           rope :start start :end (min (record-text-end rope text-end crlf) (+ start limit)))))
-              (and (funcall decide (car holder) (decode-into octets 0 (length octets) holder)) t)))
+            (let* ((octets (tuatara.text:rope-octets
+                            rope :start start :end (min (record-text-end rope text-end crlf) (+ start limit))))
+                   ;; before the string is read: decoding may put a larger one in its place
+                   (length (decode-into octets 0 (length octets) holder)))
+              (and (funcall decide (car holder) length) t)))
       (record-memo-verdict memo)))
 
 (defun record-line (buffer start)

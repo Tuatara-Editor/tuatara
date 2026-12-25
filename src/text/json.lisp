@@ -205,13 +205,13 @@ without READ) and how many there were."
       (values value (- i start)))))
 
 (defun json-number-value (sign whole fraction scale exponent float)
-  "The number read in parts: an integer, or a double float with FLOAT; past
-what a double holds, the largest it holds, or nought."
+  "The number read in parts, SIGN 1 or -1: an integer, or the double float
+nearest it with FLOAT; past what a double holds, the largest it holds, and
+nearer nought than any it holds, nought. A nought written with a minus sign is
+the double's -0.0."
   (if float
-      (let ((value (* sign (+ whole (/ fraction (expt 10 scale))) (expt 10 exponent))))
-        (cond ((> (abs value) most-positive-double-float) (* sign most-positive-double-float))
-              ((and (/= value 0) (< (abs value) least-positive-normalized-double-float)) 0d0)
-              (t (coerce value 'double-float))))
+      (let ((value (* (+ whole (/ fraction (expt 10 scale))) (expt 10 exponent))))
+        (* sign (if (> value most-positive-double-float) most-positive-double-float (coerce value 'double-float))))
       (* sign whole)))
 
 (defun json-scan-number (scan read)
@@ -233,7 +233,8 @@ what a double holds, the largest it holds, or nought."
         (let ((negative (json-at-p scan #\-)))
           (when (or negative (json-at-p scan #\+)) (incf i))
           (unless (json-digit-at scan) (json-fail scan "a number without digits in its exponent"))
-          (setf exponent (min 1000 (json-digits scan from read)))
+          ;; more than the digits before it can make up for: nought, or past what a double holds, all the same
+          (setf exponent (min (+ 1000 *json-longest-number*) (json-digits scan from read)))
           (when negative (setf exponent (- exponent)))))
       (and read (json-number-value sign whole fraction scale exponent float)))))
 

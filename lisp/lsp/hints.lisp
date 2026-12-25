@@ -299,7 +299,7 @@ without their title on the lines the windows show, what they say asked for
 each line's end, or no longer; \\[lsp-code-lens] runs one."
   (toggle-server-showing '*lsp-code-lenses* #'lsp-ask-lenses #'forget-lenses "Code lenses"))
 
-(define-command lsp-code-lens ()
+(define-command lsp-code-lens (:cursors :once)
   "Run what a language server says of the current line (a code lens: Run
 test, 3 references), chosen when there are several, as the server's own
 command."

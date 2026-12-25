@@ -19,8 +19,8 @@ modification counters, versions and undo.")
            #:buffer-undo #:buffer-redo #:*undoing*
            #:buffer-undo-stack #:buffer-redo-stack #:forget-history #:buffer-change-functions #:buffer-swap-text
            #:buffer-take-in-job-result
-           #:merge-undo-groups #:undo-back-to #:undo-back-to-group #:*undo-limit* #:*undo-let-go-functions*
-           #:buffer-undo-octets
+           #:merge-undo-groups #:with-histories-kept #:undo-back-to #:undo-back-to-group
+           #:*undo-limit* #:*undo-let-go-functions* #:buffer-undo-octets
            #:make-undo-place #:forget-undo-place #:buffer-text-at #:span-after-batch
            #:buffer-forward-char #:buffer-forward-line #:buffer-char-before #:next-line-start #:buffer-line-start
            #:buffer-line-end #:buffer-line-text #:buffer-line-head #:buffer-line-number #:buffer-line-count

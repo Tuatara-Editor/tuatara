@@ -27,7 +27,7 @@ of the frontend, keys count as typed while it answers true. A part of KEYS
 \(:PASTE TEXT) is TEXT pasted. Returns the frontend and the editor."
   (setf tuatara.defaults::*last-recorded-keys* nil tuatara.defaults::*last-recorded-keys-name* nil
         tuatara.defaults::*keys-counter* 1 tuatara.defaults::*keys-counter-format* "%d"
-        tuatara.defaults::*keys-counter-set* nil *plays-noted* '())
+        tuatara.defaults::*keys-counter-set* nil tuatara.defaults::*keys-counter-inserted* nil *plays-noted* '())
   (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height)))
     (setf *play-note* (and note (lambda () (funcall note f))))
     (when pending (setf (tuatara.frontend.fake:fake-pending f) pending))
@@ -178,6 +178,14 @@ of the frontend, keys count as typed while it answers true. A part of KEYS
                                         "M-x s e t - k e y s - c o u n t e r RET 5 RET"
                                         "C-x ( M-x i n s e r t - k e y s - c o u n t e r RET C-n C-x ) C-x e")
                                   :text (format nil "~%~%~%"))))))
+
+(define-test (recorded-keys counter-inserted-again)
+  ;; with C-u alone the number inserted last goes in again and the counter stays; a number typed is added
+  (let ((insert "M-x i n s e r t - k e y s - c o u n t e r RET"))
+    (is string= "112243"
+        (session-text (nth-value 1 (recorded-keys-session
+                                    (format nil "~a C-u ~a C-u 2 ~a C-u ~a C-u - ~a ~a"
+                                            insert insert insert insert insert insert)))))))
 
 (define-test (recorded-keys kept-by-name)
   (unwind-protect

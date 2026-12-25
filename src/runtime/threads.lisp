@@ -88,6 +88,7 @@ ending the editor with it; an error with the calls under way when debug mode
 is on (REPORTING-ERRORS). NIL then, else what BODY returns."
   `(handler-case (reporting-errors ("the thread ~a" ,name) ,@body)
      (serious-condition (e)
+       (make-room-after e)
        (ignore-errors (debug-report :thread "~a stopped: ~a" ,name (failure-words e)))
        nil)))
 
@@ -136,11 +137,10 @@ scratch vectors from a store of the thread's own (WITH-SCRATCH-STORE)."
 (define-record (kept-answer (:constructor make-kept-answer ()) (:copier nil))
   "An answer that asks the file system or another slow source, kept by
 KEPT-ANSWER and let go of by FORGET-KEPT-ANSWER."
-  (found nil :documentation "The answer kept, as (KEY TIME . ANSWER): the answer for KEY found at the
-internal real TIME; NIL when there is none.")
-  (looking nil :documentation "True while a thread of its own looks for the answer again.")
-  (generation (list nil) :documentation "A fresh object each time the answer is let go of
-\(FORGET-KEPT-ANSWER): an answer looked for before then is not kept."))
+  (found (list nil) :type cons :documentation "The answer kept, as (KEY TIME . ANSWER): the answer for
+KEY found at the internal real TIME. When there is none, a list of NIL alone, a new one each time the answer is let
+go of (FORGET-KEPT-ANSWER), so that one looked for before then is not kept.")
+  (looking nil :documentation "True while a thread of its own looks for the answer again."))
 
 (defun kept-answer (kept key seconds look)
   "The answer LOOK, a function of KEY, gives for KEY, kept in KEPT (a
@@ -150,14 +150,14 @@ a thread of its own, one at a time: the caller waits on LOOK only the first
 time. An answer is kept only when KEPT was not let go of while it was looked
 for (FORGET-KEPT-ANSWER), nor given another key meanwhile. LOOK runs on any
 thread, so it reads only what is safe there. O(1) besides LOOK."
-  (let ((found (kept-answer-found kept)) (generation (kept-answer-generation kept)))
-    (flet ((keep (before answer)
-             (when (eq generation (kept-answer-generation kept))
-               (sb-ext:compare-and-swap (kept-answer-found kept) before
-                                        (list* key (get-internal-real-time) answer)))))
-      (cond ((not (and found (equal (first found) key)))
+  (let ((found (kept-answer-found kept)))
+    (flet ((keep (answer)
+             ;; only in place of what was kept as it was asked for
+             (sb-ext:compare-and-swap (kept-answer-found kept) found
+                                      (list* key (get-internal-real-time) answer))))
+      (cond ((not (and (rest found) (equal (first found) key)))
              (let ((answer (funcall look key)))
-               (keep found answer)
+               (keep answer)
                answer))
             (t
              (when (and (>= (- (get-internal-real-time) (second found)) (* seconds internal-time-units-per-second))
@@ -166,7 +166,7 @@ thread, so it reads only what is safe there. O(1) besides LOOK."
                (handler-case
                    (make-guarded-thread
                     (lambda ()
-                      (unwind-protect (keep found (funcall look key))
+                      (unwind-protect (keep (funcall look key))
                         (setf (kept-answer-looking kept) nil)))
                     :name "tuatara answer looked for again")
                  (error () (setf (kept-answer-looking kept) nil))))
@@ -176,8 +176,7 @@ thread, so it reads only what is safe there. O(1) besides LOOK."
   "Have KEPT (a KEPT-ANSWER) hold nothing, so that the next KEPT-ANSWER looks
 for its answer at once; an answer being looked for meanwhile, here or on
 another thread, is not kept."
-  (setf (kept-answer-generation kept) (list nil)
-        (kept-answer-found kept) nil))
+  (setf (kept-answer-found kept) (list nil)))
 
 (defun carry-settings (settings function)
   "FUNCTION made ready to run on a thread of its own: the function returned

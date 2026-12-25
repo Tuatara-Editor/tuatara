@@ -43,6 +43,12 @@ columns changed."
   (let ((f (data-window data)))
     (when f (fit-grid f width height))))
 
+(define-callback on-scale-changed :void ((area :pointer) (property :pointer) (data :pointer))
+  ;; the window moved to a screen of another scale: painted again for it, not stretched until the next frame
+  (declare (ignore area property))
+  (let ((f (data-window data)))
+    (when f (redraw f))))
+
 (defun measure-font (f)
   "Set F's cell size from its fonts, laid out on a picture of one pixel."
   (let* ((probe (cairo-image-surface-create 0 1 1)) (probe-cr (cairo-create probe)))
@@ -306,26 +312,24 @@ dropped on it and the focus; realised, with what draws it noted
       (gtk-window-set-default-size window (+ (* 100 (cell-width f)) left right)
                                    (+ (* 40 (cell-height f)) top bottom)))
     (watch-desktop f)
-    ;; over the drawing area, which takes the keys and the pointer: the rows' pictures, and the cursor over them
+    ;; over the drawing area, which takes the keys and the pointer: the ground as large as the window, the rows'
+    ;; pictures, and the cursor over them
     (let ((overlay (gtk-overlay-new)) (grid (gtk-fixed-new)) (pictures (gtk-fixed-new)) (above (gtk-fixed-new))
           (cursor (gtk-drawing-area-new)) (ground (gtk-picture-new)))
       (gtk-overlay-set-child overlay area)
-      (gtk-overlay-add-overlay overlay grid)
-      (gtk-overlay-add-overlay overlay pictures)
-      (gtk-overlay-add-overlay overlay above)
+      (dolist (layer (list ground grid pictures above))
+        (gtk-overlay-add-overlay overlay layer)
+        (gtk-widget-set-visible layer nil))
       (dolist (widget (list grid pictures above cursor ground)) (gtk-widget-set-can-target widget nil))
       (gtk-picture-set-content-fit ground 0)
-      (gtk-fixed-put grid ground 0d0 0d0)
       (gtk-fixed-put above cursor 0d0 0d0)
       (gtk-drawing-area-set-draw-func cursor (callback on-draw-cursor) data (null-pointer))
-      (gtk-widget-set-visible grid nil)
-      (gtk-widget-set-visible pictures nil)
-      (gtk-widget-set-visible above nil)
       (setf (gtk-grid f) grid (gtk-pictures-layer f) pictures (gtk-above f) above (gtk-cursor-area f) cursor
             (gtk-ground f) ground)
       (gtk-window-set-child window overlay))
     (gtk-drawing-area-set-draw-func area (callback on-draw) data (null-pointer))
     (g-signal-connect area "resize" (callback on-resize) data)
+    (g-signal-connect area "notify::scale-factor" (callback on-scale-changed) data)
     (gtk-widget-set-focusable area t)
     (gtk-widget-set-cursor-from-name area "text")
     (gtk-im-context-set-client-widget im area)

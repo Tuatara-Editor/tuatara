@@ -112,6 +112,10 @@ force; *compile* killed afterwards."
     (is equal '(:error "a.c" 3 nil) (place "a.c:3: fatal error: x.h: No such file or directory"))
     (is equal '(:warning "lib/b.cpp" 7 1) (place "lib/b.cpp:7:1: warning: unused variable 'x' [-Wunused-variable]"))
     (is equal '(:note "a.c" 2 9) (place "a.c:2:9: note: declared here"))
+    ;; no space before the kind
+    (is equal '(:error "a.c" 10 5) (place "a.c:10:5:error: x"))
+    (is equal '(:error "a.c" 10 nil) (place "a.c:10:fatal error: x"))
+    (is equal '(:warning "a.c" 10 nil) (place "a.c:10:warning: x"))
     ;; rustc: the kind of the line above
     (is equal '(:error) (place "error[E0308]: mismatched types"))
     (is equal '(:warning) (place "warning: unused variable: `x`"))

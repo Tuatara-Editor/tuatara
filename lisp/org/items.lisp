@@ -327,7 +327,8 @@ move."
   "The bullets of the items of ENTRIES (ORG-LIST-ENTRIES) once each stands
 under its parent of PARENTS (ORG-LIST-NEW-PARENTS), as a hash table: in each
 list whose items changed, the first numbered from 1 and each after it the
-bullet of the one before it; elsewhere the bullets they have."
+bullet of the one before it, a counter ([@5]) kept to (ORG-ITEM-NUMBER);
+elsewhere the bullets they have."
   (let ((old (make-hash-table :test 'eq))
         (new (make-hash-table :test 'eq))
         (bullets (make-hash-table :test 'eq)))
@@ -339,17 +340,55 @@ bullet of the one before it; elsewhere the bullets they have."
                (let ((items (reverse items)))
                  (unless (equal items (reverse (gethash parent old)))
                    (loop for (item . more) on items
-                         for bullet = (cl-ppcre:regex-replace "^\\d+" (gethash item bullets) "1")
+                         for next = (cl-ppcre:regex-replace "^\\d+" (gethash item bullets) "1")
                            then (org-bullet-after bullet)
+                         for number = (parse-integer next :junk-allowed t)
+                         for bullet = (if number
+                                          (cl-ppcre:regex-replace "^\\d+" next
+                                                                  (princ-to-string (org-item-number item number)))
+                                          next)
                          do (setf (gethash item bullets) bullet)))))
              new)
     bullets))
+
+(defun org-item-lines (item text)
+  "The lines of ITEM's own text under its first that are not blank, in TEXT, as
+two values: those of its text, each where it begins, and those inside its source
+and example blocks, a list of such places for each block, in order."
+  (let ((end (org-item-own-end item)) (plain '()) (blocks '()) (inside '()) (open nil))
+    (loop for line = (1+ (string-line-end text (org-node-begin item))) then (1+ line-end)
+          while (< line end)
+          for line-end = (string-line-end text line)
+          for now = (org-verbatim-after (subseq text line line-end) open)
+          do (unless (= line-end (or (position-if-not #'space-or-tab-char-p text :start line :end line-end) line-end))
+               ;; the line that begins a block and the one that ends it are the item's
+               (if (and open now) (push line inside) (push line plain)))
+             (when (and inside (null now)) (push (nreverse (shiftf inside '())) blocks))
+             (setf open now))
+    (when inside (push (nreverse inside) blocks))
+    (values (nreverse plain) (nreverse blocks))))
+
+(defun org-lines-moved-edits (text lines by)
+  "The edits, (FROM TO NEW) of TEXT, moving LINES, where the lines of a block
+begin, BY columns in, or out below 0, all by as much: spaces put at or taken
+from their start alone, the rest of each line, tabs too, left as written. Out
+they go no further than the spaces all of them begin with."
+  (if (plusp by)
+      (loop for line in lines collect (list line line (spaces by)))
+      (let ((out (loop for line in lines
+                       minimize (- (or (position #\Space text :start line :test #'char/=) (length text)) line)
+                         into least
+                       finally (return (min (- by) (or least 0))))))
+        (when (plusp out)
+          (loop for line in lines collect (list line (+ line out) ""))))))
 
 (defun org-list-edits (entries text columns bullets)
   "The edits, (FROM TO NEW) of TEXT, giving each item of ENTRIES
 \(ORG-LIST-ENTRIES) the column COLUMNS has for it and the bullet BULLETS has
 \(hash tables), and moving the lines of its own text as far as its text
-moved; at the margin a * bullet, which would make a headline, becomes -."
+moved, the lines of a source or example block all by as much
+\(ORG-LINES-MOVED-EDITS); at the margin a * bullet, which would make a headline,
+becomes -."
   (loop for (item) in entries
         for begin = (org-node-begin item)
         for old-column = (org-blank-columns text begin)
@@ -361,12 +400,11 @@ moved; at the margin a * bullet, which would make a headline, becomes -."
         unless (and (= column old-column) (string= bullet old-bullet))
           collect (list begin (org-item-after-bullet item text) (concatenate 'string (spaces column) bullet))
         unless (zerop by)
-          append (loop with end = (org-item-own-end item)
-                       for line = (1+ (string-line-end text begin)) then (1+ (string-line-end text line))
-                       while (< line end)
-                       unless (string= "" (string-trim *org-blanks* (subseq text line (string-line-end text line))))
-                         collect (multiple-value-bind (blanks after) (org-blank-columns text line)
-                                   (list line after (spaces (max 0 (+ blanks by))))))))
+          append (multiple-value-bind (plain blocks) (org-item-lines item text)
+                   (append (loop for line in plain
+                                 collect (multiple-value-bind (blanks after) (org-blank-columns text line)
+                                           (list line after (spaces (max 0 (+ blanks by))))))
+                           (loop for lines in blocks append (org-lines-moved-edits text lines by))))))
 
 (defun org-list-shift-edits (text entries targets by)
   "The edits, (FROM TO NEW) of TEXT, setting the items TARGETS holds (a hash
@@ -532,43 +570,36 @@ True when point was on such an item."
          (start (string-line-start text (org-parse-point parse)))
          (end (string-line-end text start))
          (item (org-item-on-line (org-parse-tree parse) start))
-         (state (tuatara.buffer:buffer-local buffer 'org-item-cycle))
-         (going (and item state (eq (editor-last-command *editor*) 'org-cycle)
-                     (eql (getf state :version) (tuatara.text:version-number (tuatara.buffer:buffer-version buffer))))))
-    (when (and item (or going (and (cl-ppcre:scan *org-empty-item-scanner* text :start start :end end)
-                                   (string= "" (string-trim '(#\Space #\Tab #\Newline)
-                                                            (subseq text end (org-node-end item)))))))
-      (check-writable buffer)
-      (let ((column (org-blank-columns text start))
-            (first-p (eq item (first (org-children-of (org-node-parent item) 'item)))))
-        (flet ((move (by &optional (began state))
-                 (org-shift-item parse item by)
-                 (setf (tuatara.buffer:buffer-local buffer 'org-item-cycle)
-                       (list* :version (tuatara.text:version-number (tuatara.buffer:buffer-version buffer)) began))))
-          (cond ((not going)
-                 (let ((began (list :column column)))
-                   (cond ((not first-p) (move 1 began))
-                         ((org-item-may-go-out-p item) (move -1 began))
-                         (t (setf (tuatara.buffer:buffer-local buffer 'org-item-cycle) nil)
-                            (message "Cannot move item")))))
-                ((and (> column (getf state :column)) (not first-p)) (move 1))
-                ((and (< column (getf state :column)) (org-item-may-go-out-p item)) (move -1))
+         (taken nil))
+    (with-last-run (began buffer 'org-cycle)
+      (when (and item (or began (and (cl-ppcre:scan *org-empty-item-scanner* text :start start :end end)
+                                     (string= "" (string-trim '(#\Space #\Tab #\Newline)
+                                                              (subseq text end (org-node-end item)))))))
+        (setf taken t)
+        (check-writable buffer)
+        ;; BEGAN, the column the item was at before the first TAB, is what is kept for the next
+        (let ((column (org-blank-columns text start))
+              (first-p (eq item (first (org-children-of (org-node-parent item) 'item)))))
+          (cond ((not began)
+                 (cond ((not first-p) (org-shift-item parse item 1) column)
+                       ((org-item-may-go-out-p item) (org-shift-item parse item -1) column)
+                       (t (message "Cannot move item") nil)))
+                ((and (> column began) (not first-p)) (org-shift-item parse item 1) began)
+                ((and (< column began) (org-item-may-go-out-p item)) (org-shift-item parse item -1) began)
                 (t
                  ;; back where it began a level at a time, the list numbered again; from there out a level
                  ;; when it was going in, else the cycle is over
-                 (loop with began = (getf state :column)
-                       repeat 16
+                 (loop repeat 16
                        for now = parse then (org-parse-now buffer)
                        for here = (org-item-on-line (org-parse-tree now) start)
                        for at = (org-blank-columns (org-parse-text now) start)
                        while (and here (/= at began) (org-shift-item now here (if (> at began) -1 1))))
-                 (setf (tuatara.buffer:buffer-local buffer 'org-item-cycle) nil)
-                 (let* ((again (and (> column (getf state :column)) (org-parse-now buffer)))
+                 (let* ((again (and (> column began) (org-parse-now buffer)))
                         (back (and again (org-item-on-line (org-parse-tree again) start))))
                    (when (and back (org-item-may-go-out-p back))
-                     (setf parse again item back)
-                     (move -1)))))))
-      t)))
+                     (org-shift-item again back -1)
+                     began)))))))
+    taken))
 
 (defun org-update-cookie (parse position cookie)
   "Bring COOKIE, of PARSE (an ORG-PARSE), up to date with what the item or
@@ -592,14 +623,14 @@ its formulas out. On a CLOCK: line, write its duration again."
   (with-org-structure (parse buffer tree text position :part t)
     (let ((cookie (org-node-of-type-at tree position 'statistics-cookie :titles t))
           (item (org-current-item tree text position)))
-      (cond ((let ((block (dblock-at tree text position)))
+      (cond ((when (dblock-first-line-p text position)
                ;; on a dynamic block's #+BEGIN: line: the block made again, from the whole note
-               (when (and block (<= (first block) position (string-line-end text (first block))))
-                 (check-writable buffer)
-                 (let ((whole (org-whole-parse parse)))
-                   (dblock-update whole (dblock-at (org-parse-tree whole) (org-parse-text whole)
-                                                   (org-parse-point whole))))
-                 t)))
+               (let* ((whole (org-whole-parse parse))
+                      (block (dblock-at (org-parse-tree whole) (org-parse-text whole) (org-parse-point whole))))
+                 (when block
+                   (check-writable buffer)
+                   (dblock-update whole block)
+                   t))))
             ((org-recalculate-from-tblfm parse position))
             ((org-update-clock-line parse position))
             ((org-table-at tree text position) (org-table-align))

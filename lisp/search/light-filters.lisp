@@ -51,6 +51,18 @@ group of that number. What a set ([...]) or \\Q...\\E holds is kept as it is."
                             (write-char c out) (write-char (char pattern (1+ i)) out) (incf i 2))
                            (t (write-char c out) (incf i)))))))))
 
+(defun pattern-closed (pattern)
+  "PATTERN, a regular expression, as it can stand in a group with more after it.
+One that ends in a comment, extended mode on \((?x)a # note), is given a line
+end after it and one that ends in quoted text (\\Qa.b) an \\E, or what comes
+after would be taken for more of that. One that cannot be used is given as it
+is."
+  (or (loop for end in '("" #.(string #\Newline) "\\E")
+            for closed = (concatenate 'string pattern end)
+            when (tuatara.syntax:compile-pattern-or-why (format nil "(?:~a)" closed))
+              return closed)
+      pattern))
+
 (defun light-search-filters (list buffer)
   "Light in BUFFER the matches of the filters narrowing LIST, as the matches
 of a search are lit after it ends (\\[search-toggle-highlight] takes them
@@ -73,7 +85,7 @@ the list's LIGHT-PART gives \(SET-SEARCH-FILTERING), or nothing. An empty
                              (mapcar (lambda (filter)
                                        (let* ((pattern (search-filter-string filter))
                                               (regex (if (search-filter-regex-p filter)
-                                                         (prog1 (shift-group-references pattern groups)
+                                                         (prog1 (pattern-closed (shift-group-references pattern groups))
                                                            (incf groups (tuatara.syntax:pattern-group-count pattern)))
                                                          (search-quote pattern t :parsed nil)))
                                               (where (search-filter-where filter)))

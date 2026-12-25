@@ -78,6 +78,11 @@ function."
   "The system's words for ERRNO, the last error by default."
   (sb-int:strerror errno))
 
+(defun errno-missing-p (errno)
+  "True when ERRNO says there is no such file, rather than that it could not be
+examined."
+  (and (member errno (list sb-posix:enoent sb-posix:enotdir)) t))
+
 (defun native (path)
   "The name the system knows PATH by: a pathname's native namestring, in which
 [, *, ? and \\ are only characters; a string is taken as it is. A name holding
@@ -124,7 +129,7 @@ a slash."
 does not start at the root."
   (let ((value (own-variable name)))
     (and value (plusp (length value))
-         (let ((directory (uiop:ensure-directory-pathname (uiop:parse-native-namestring value))))
+         (let ((directory (directory-pathname value)))
            (and (uiop:absolute-pathname-p directory) directory)))))
 
 (defvar *home-names* nil
@@ -177,11 +182,10 @@ system nothing. Its . components are taken out (WITHOUT-DOT-COMPONENTS)."
   (let ((pathname (if (pathnamep path)
                       path
                       (sb-ext:parse-native-namestring
-                       (let ((home (home-directory)))
-                         (cond ((and tilde (string= path "~")) home)
-                               ((and tilde (> (length path) 1) (string= "~/" path :end2 2))
-                                (concatenate 'string home (subseq path 2)))
-                               (t path)))))))
+                       (cond ((and tilde (string= path "~")) (home-directory))
+                             ((and tilde (> (length path) 1) (string= "~/" path :end2 2))
+                              (concatenate 'string (home-directory) (subseq path 2)))
+                             (t path))))))
     (without-dot-components
      (if (uiop:absolute-pathname-p pathname)
          pathname
@@ -514,12 +518,13 @@ Asking changes none of them."
   "The STAMP statx reports for the entry whose name is OCTETS in the directory
 open as DIRFD, with FLAGS (+AT-SYMLINK-NOFOLLOW+ not following a symbolic link), and as more
 values the octets it takes on the disk and the device numbers it stands for,
-\(MAJOR . MINOR), which mean something for a device only; NIL when it cannot be
-examined."
-  (let ((buffer (statx-fields dirfd octets flags)))
-    (when buffer
-      (values (statx-buffer-stamp buffer) (* 512 (octets-integer buffer 48 8))
-              (cons (octets-integer buffer 128 4) (octets-integer buffer 132 4))))))
+\(MAJOR . MINOR), which mean something for a device only; when it cannot be
+examined NIL three times and the errno."
+  (multiple-value-bind (buffer errno) (statx-fields dirfd octets flags)
+    (if buffer
+        (values (statx-buffer-stamp buffer) (* 512 (octets-integer buffer 48 8))
+                (cons (octets-integer buffer 128 4) (octets-integer buffer 132 4)))
+        (values nil nil nil errno))))
 
 (defun openat-octets (dirfd octets flags &optional (mode 0))
   "A descriptor for the entry whose name is OCTETS in the directory open as
@@ -535,7 +540,7 @@ when it cannot be opened."
 as file descriptor (FD), . and .. among them, in the order the system gives
 them, read from its start; FD stays open. A FILE-SYSTEM-ERROR, PATH named,
 when it cannot be read."
-  (let* ((copy (sb-posix:dup fd))
+  (let* ((copy (duplicate-fd fd))
          (dir (%fdopendir copy)))
     (when (null-pointer-p dir)
       (let ((errno (sb-alien:get-errno)))
@@ -604,7 +609,7 @@ there is no such file, a FILE-SYSTEM-ERROR for any other failure."
                       (max 1 (1+ (or (position #\/ name :from-end t :test-not #'char=) -1))))))
         (statx-fields +at-fdcwd+ name (if follow 0 +at-symlink-nofollow+) :end end))
     (cond (buffer (statx-buffer-stamp buffer))
-          ((member errno (list sb-posix:enoent sb-posix:enotdir)) nil)
+          ((errno-missing-p errno) nil)
           (t (fail "examine" path errno)))))
 
 (defun path-kind (path &key (follow t))
@@ -622,7 +627,7 @@ file or it cannot be examined."
 
 (defun fd-stamp (fd path)
   "The STAMP of the file open as file descriptor (FD) (PATH for messages)."
-  (multiple-value-bind (stamp errno) (statx-stamp fd "" #x1000) ; AT_EMPTY_PATH
+  (multiple-value-bind (stamp errno) (statx-stamp fd "" +at-empty-path+)
     (or stamp (fail "examine" path errno))))
 
 (defun fd-on-path-p (fd path)
@@ -769,14 +774,21 @@ each against every mount."
                           (setf rest (append (uiop:split-string target :separator "/") rest))))
                        (t (setf resolved candidate))))))))))
 
+(defun statvfs-fields (place &rest offsets)
+  "The fields of what statvfs says of the file system holding PLACE, a path or
+the file descriptor (FD) of an open file, each of 8 octets at one of OFFSETS
+into its structure, as a list; NIL when the system does not say."
+  (let ((buffer (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (with-octets-sap (sap buffer)
+      (when (zerop (if (integerp place) (%fstatvfs place sap) (%statvfs (native place) sap)))
+        (mapcar (lambda (offset) (octets-integer buffer offset 8)) offsets)))))
+
 (defun read-only-mount-p (fd)
   "True when the file open as file descriptor (FD) is on a file system mounted
 read-only (a CD, a squashfs image, a read-only mount), where its content
 cannot change through that mount."
-  (let ((buffer (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)))
-    (with-octets-sap (sap buffer)
-      (and (zerop (%fstatvfs fd sap))
-           (logbitp 0 (octets-integer buffer 72 8))))))            ; f_flag's ST_RDONLY
+  (let ((flags (first (statvfs-fields fd 72))))          ; f_flag
+    (and flags (logbitp 0 flags))))                      ; ST_RDONLY
 
 (defconstant +f-setlease+ 1024 "fcntl's F_SETLEASE.")
 (defconstant +f-getlease+ 1025 "fcntl's F_GETLEASE.")
@@ -821,24 +833,6 @@ broken and its time ran out)."
 waiting writer go on."
   (%fcntl fd +f-setlease+ 2)
   nil)
-
-(defun fd-statvfs-fields (fd &rest offsets)
-  "The fields of what statvfs says of the file system holding the file open as
-file descriptor (FD), each of 8 octets at one of OFFSETS into its structure, as
-a list; NIL when the system does not say."
-  (let ((buffer (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)))
-    (with-octets-sap (sap buffer)
-      (when (zerop (%fstatvfs fd sap))
-        (mapcar (lambda (offset) (octets-integer buffer offset 8)) offsets)))))
-
-(defun statvfs-fields (path &rest offsets)
-  "The fields of what statvfs says of the file system holding PATH, each of 8
-octets at one of OFFSETS into its structure, as a list; NIL when the system
-does not say."
-  (let ((buffer (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)))
-    (with-octets-sap (sap buffer)
-      (when (zerop (%statvfs (native path) sap))
-        (mapcar (lambda (offset) (octets-integer buffer offset 8)) offsets)))))
 
 (defun free-octets (path)
   "Octets an unprivileged user may still write on the file system holding PATH,
@@ -897,18 +891,41 @@ offset being after what was copied). Other failures signal, naming PATH."
                        (t (fail "copy" path))))))
     done))
 
+(defvar *stoppable-writing* nil
+  "While what is written goes to a program (CALL-WITH-STOPPABLE-WRITING), the
+file descriptor (FD) it is written to and a function of no arguments, true
+once no more of it is to be written, as (FD . STOPPED-P); else NIL.")
+
+(defun call-with-stoppable-writing (fd stopped-p function)
+  "Call FUNCTION, which writes to the file descriptor (FD) FD, the writing end
+of a pipe, with WRITE-OCTETS and the like, and return what it returns. Once
+STOPPED-P, a function of no arguments, returns true, its next write, or one
+waiting for the pipe to take more, signals FILE-SYSTEM-ERROR within a tenth of
+a second, though a program still holds the pipe and reads nothing. What
+FUNCTION writes elsewhere, to a file say, is not stopped. FD never waits from
+then on (O_NONBLOCK)."
+  (sb-posix:fcntl fd sb-posix:f-setfl (logior (sb-posix:fcntl fd sb-posix:f-getfl) sb-posix:o-nonblock))
+  (let ((*stoppable-writing* (cons fd stopped-p)))
+    (funcall function)))
+
 (defun write-sap (fd sap length &key (path "a file") at)
   "Write LENGTH octets at SAP to the file open as file descriptor (FD) at its
 current offset, or at offset AT when given (pwrite(2), the descriptor's own
 offset left alone), all of them, again where the system wrote fewer or was
-interrupted."
-  (let ((done 0))
+interrupted. A FILE-SYSTEM-ERROR once the writing is to stop
+\(CALL-WITH-STOPPABLE-WRITING)."
+  (let ((done 0)
+        (stopped-p (and (eql fd (car *stoppable-writing*)) (cdr *stoppable-writing*))))
     (loop while (< done length)
-          do (let ((written (if at
+          do (when (and stopped-p (funcall stopped-p))
+               (error 'file-system-error :operation "write" :path path :reason "it was stopped"))
+             (let ((written (if at
                                 (%pwrite fd (sb-sys:sap+ sap done) (- length done) (+ at done))
                                 (%write fd (sb-sys:sap+ sap done) (- length done)))))
                (cond ((plusp written) (incf done written))
                      ((= (sb-alien:get-errno) sb-posix:eintr))
+                     ((and stopped-p (= (sb-alien:get-errno) sb-posix:eagain))
+                      (wait-to-write fd))
                      (t (fail "write" path)))))))
 
 (defun write-octets (fd octets &key (start 0) (end (length octets)) (path "a file") at)
@@ -1326,6 +1343,10 @@ With MILLISECONDS NIL, wait until FD has one of them or is shut
           (sb-sys:sap-ref-16 sap 6)
           0))))
 
+(defun wait-to-write (fd)
+  "Wait up to a tenth of a second for file descriptor (FD) to take a write."
+  (poll-fd fd +pollout+ 100))
+
 (defun foreign-grow (sap room wanted)
   "Foreign memory of at least WANTED octets holding what SAP's ROOM octets
 held (SAP freed; a null pointer for none), and its room, as two values; let go
@@ -1586,16 +1607,28 @@ unseen; and for -1 the reason, errno (EAGAIN for none now)."
         (values got (nreverse descriptors) (logtest 8 (sb-sys:sap-ref-32 m 48))  ; MSG_CTRUNC
                 (if (minusp got) errno 0))))))
 
-(defconstant +watch-events+ (logior #x2 #x4 #x8 #x40 #x80 #x100 #x200 #x400 #x800 #x1000000)
+(defconstant +in-modify+ #x2 "The inotify event of a file written to, IN_MODIFY.")
+
+(defconstant +in-made+ (logior #x100 #x80)
+  "The inotify events of an entry made or moved into a directory, IN_CREATE and IN_MOVED_TO.")
+
+(defconstant +in-directory-itself+ (logior #x400 #x800)
+  "The inotify events of the watched directory deleted or moved itself,
+IN_DELETE_SELF and IN_MOVE_SELF.")
+
+(defconstant +in-only-directory+ #x1000000 "The inotify flag to watch a directory only, IN_ONLYDIR.")
+
+(defconstant +in-is-directory+ #x40000000 "The inotify flag of an event about a directory, IN_ISDIR.")
+
+(defconstant +watch-events+
+  (logior +in-modify+ #x4 #x8 #x40 #x200 +in-made+ +in-directory-itself+ +in-only-directory+)
   "The inotify events a watched directory reports: a file in it written
 \(IN_MODIFY), its times or permissions changed (IN_ATTRIB), closed after writing
 \(IN_CLOSE_WRITE), renamed away or in (IN_MOVED_FROM, IN_MOVED_TO), made
 \(IN_CREATE) or deleted (IN_DELETE); the directory itself deleted or renamed
 \(IN_DELETE_SELF, IN_MOVE_SELF); watched only if it is a directory (IN_ONLYDIR).")
 
-(defconstant +in-modify+ #x2 "The inotify event of a file written to, IN_MODIFY.")
-
-(defconstant +in-directory-gone+ (logior #x400 #x800 #x8000)
+(defconstant +in-directory-gone+ (logior +in-directory-itself+ #x8000)
   "The inotify events saying a watch ended: its directory deleted or renamed
 \(IN_DELETE_SELF, IN_MOVE_SELF), or the watch removed (IN_IGNORED).")
 
@@ -1759,6 +1792,17 @@ them at once, they are drawn as a new random state draws them."
                            (octets-integer octets 0 8)
                            (random (expt 2 64) (make-random-state t))))))
 
+(defun without-end-slash (name)
+  "NAME, a directory's path, without the / at its end (SLASH-ENDED), as a path
+is compared with others: \"/\" for the root, and for an empty one."
+  (let ((bare (string-right-trim "/" name)))
+    (if (string= bare "") "/" bare)))
+
+(defun hidden-beside (path tag)
+  "The name of the hidden file beside the one at PATH that TAG tells what it is
+to it: .NAME.TAG in PATH's directory, the same each time."
+  (format nil "~a/.~a.~a" (string-right-trim "/" (native (parent-path path))) (native-file-name path) tag))
+
 (defun scratch-name (directory tag)
   "A name for a scratch file in DIRECTORY that nothing else uses: hidden, with
 TAG and a part no one can guess (RANDOM-NAME), short whatever the file it
@@ -1770,11 +1814,11 @@ serves is called, and never one a session ended early left behind."
 entries in it and closed after; refused (WRITING-REFUSED, OPERATION said)
 when nothing may be written there, told by where the directory opened really
 is, so that nothing swapped for it meanwhile is written in."
-  (let ((fd (handler-case (sb-posix:open (string-right-trim "/" (native directory))
+  (let ((fd (handler-case (sb-posix:open (without-end-slash (native directory))
                                          ;; O_PATH: a directory you may write in but not list (-wx) too
                                          (logior +o-path+ +o-directory+ +o-cloexec+))
               (sb-posix:syscall-error (e) (fail "open" directory (sb-posix:syscall-errno e))))))
-    (unwind-protect (progn (check-writing (string-right-trim "/" (native directory)) operation :fd fd)
+    (unwind-protect (progn (check-writing (without-end-slash (native directory)) operation :fd fd)
                            (funcall function fd))
       (sb-posix:close fd))))
 
@@ -1927,7 +1971,30 @@ STAMP: the process runs as root, or as that owner and a member of that group."
   (:documentation "A file operation refused by the editor itself for where it
 would write, make, change or delete something (WRITING-REFUSAL)."))
 
-(defgeneric host-writing-refusal (host path &key dirfd fd follow)
+(defvar *file-at-once* nil
+  "The one file whose writer waits for nothing (WITH-FILE-AT-ONCE), a native
+name, or NIL.")
+
+(defmacro with-file-at-once ((path) &body body)
+  "Run BODY, which writes the one file at PATH and nothing else, a copy of
+changes not saved, without waiting for what there is to look at before
+anything is written (HOST-WRITING-REFUSAL): where nothing may be written is
+told by what is known now, for that file and, while BODY makes it there, its
+directory. Every other place BODY writes in waits as ever. On this thread
+only."
+  `(let ((*file-at-once* (native ,path))) ,@body))
+
+(defun writing-wait (path wait)
+  "How what there is to look at is waited for before PATH, a native name, is
+written: WAIT, or :KNOWN for the file written at once and the directory it is
+in (WITH-FILE-AT-ONCE)."
+  (flet ((same-p (one other) (string= (string-right-trim "/" one) (string-right-trim "/" other))))
+    (if (and *file-at-once*
+             (or (same-p path *file-at-once*) (same-p path (native (parent-path *file-at-once*)))))
+        :known
+        wait)))
+
+(defgeneric host-writing-refusal (host path &key dirfd fd follow wait)
   (:documentation "Where the editor writes nothing: why nothing may be written at PATH (a native
 name) where something is about to be written, made, renamed, changed or
 deleted, in words, or NIL when it may; DIRFD, a descriptor of the directory it is
@@ -1935,9 +2002,14 @@ in, and file descriptor (FD), one of the thing itself, tell where that really
 is. Told by PATH alone, a link at its end is judged by where it leads as well
 when FOLLOW is true, else by its own place only. With NIL for PATH, true when
 any place at all is refused. The evidence directories (*EVIDENCE-DIRECTORIES*)
-are refused so.")
-  (:method ((host tuatara.runtime:host) path &key dirfd fd follow)
-    (declare (ignore path dirfd fd follow))
+are refused so. What there is to look at first is waited for with WAIT T, the
+editor reading keys meanwhile. With :BRIEFLY the editor's thread waits a tenth
+of a second at most, PATH refused when that is not enough. With NIL the answer
+is told by what is known now, for what only asks and writes nothing; with
+:KNOWN so too, for the writer of a copy of changes not saved, never refused
+for what there is still to look at.")
+  (:method ((host tuatara.runtime:host) path &key dirfd fd follow wait)
+    (declare (ignore path dirfd fd follow wait))
     nil))
 
 (defun writing-refusal (path &key dirfd fd (follow t))
@@ -1948,18 +2020,85 @@ judged by its own place, as when it is taken away or renamed, which writes
 nothing where it leads. With DIRFD, an open descriptor of the directory PATH
 is in, or file descriptor (FD), one of PATH itself, by where that really is
 now, whatever names lead there."
-  (and path (host-writing-refusal tuatara.runtime:*host* (native path) :dirfd dirfd :fd fd :follow follow)))
+  (and path (refusal-words (native path) :dirfd dirfd :fd fd :follow follow :wait t)))
+
+(defvar *own-directories-held-back* nil
+  "True while nothing is written, made or deleted in the state and cache
+directories (OWN-DIRECTORY-HELD-BACK-P): from the program's start until its init
+file, which may name evidence directories anywhere, has been read to its end
+\(FREE-OWN-DIRECTORIES). The thread reading it, once that is known.")
+
+(defvar *once-own-directories-free* '()
+  "What waits until the state and cache directories may be written in
+\(WHEN-OWN-DIRECTORIES-FREE), each (KEY . FUNCTION), the latest first.")
+
+(sb-ext:defglobal **own-directories-lock** (sb-thread:make-mutex :name "tuatara state and cache held back")
+  "The lock of *ONCE-OWN-DIRECTORIES-FREE*, held too as they are freed.")
+
+(defparameter *own-directories-wait* 60
+  "The most seconds a thread in the background waits, before it writes in the state
+or cache directory, for the init file to have been read to its end.")
+
+(defun when-own-directories-free (key function)
+  "Call FUNCTION, of no arguments, now, or, while nothing is written in the state
+and cache directories (*OWN-DIRECTORIES-HELD-BACK*), once the init file has been
+read, on the thread that reads it: once for each KEY (by EQUAL), the first
+FUNCTION given for it."
+  (unless (and *own-directories-held-back*
+               (sb-thread:with-mutex (**own-directories-lock**)
+                 (when *own-directories-held-back*
+                   (unless (assoc key *once-own-directories-free* :test #'equal)
+                     (push (cons key function) *once-own-directories-free*))
+                   t)))
+    (funcall function)))
+
+(defun free-own-directories ()
+  "From now on the state and cache directories may be written in, the init file
+having been read to its end: what waited for that (WHEN-OWN-DIRECTORIES-FREE) is
+done first, in its order, then the threads waiting to write there go on. A failure
+of one is said in the debug log, and the others done."
+  (flet ((waiting ()
+           ;; none waits: from here on nothing is held back
+           (sb-thread:with-mutex (**own-directories-lock**)
+             (or (reverse (shiftf *once-own-directories-free* '()))
+                 (setf *own-directories-held-back* nil)))))
+    (loop for waiting = (and *own-directories-held-back* (waiting))
+          while waiting
+          do (let ((*own-directories-held-back* nil))
+               (loop for (key . function) in waiting
+                     do (tuatara.runtime:ignoring-errors-reported ("doing what waited for the init file, ~a" key)
+                          (funcall function)))))))
+
+(defun own-directories-still-held-p ()
+  "True when nothing may be written in the state and cache directories now. A
+thread that is not the one reading the init file waits until something may,
+*OWN-DIRECTORIES-WAIT* at most."
+  (let ((reading *own-directories-held-back*))
+    (and reading
+         (or (eq reading t) (eq reading sb-thread:*current-thread*)
+             (not (tuatara.runtime:wait-until (lambda () (null *own-directories-held-back*))
+                                              *own-directories-wait*))))))
+
+(defun refusal-words (path &key dirfd fd (follow t) (wait t))
+  "Why nothing may be written at PATH, a native name, or NIL when it may, as
+HOST-WRITING-REFUSAL says; WAIT as it has it, but for a file written at once
+\(WITH-FILE-AT-ONCE). Nothing may in the state and cache directories before the
+init file has been read (OWN-DIRECTORIES-STILL-HELD-P)."
+  (if (and *own-directories-held-back* (own-directory-held-back-p path) (own-directories-still-held-p))
+      "the init file is still being read, and may yet say that it is evidence (*evidence-directories*)"
+      (host-writing-refusal tuatara.runtime:*host* path :dirfd dirfd :fd fd :follow follow
+                                                        :wait (writing-wait path wait))))
 
 (defun writing-refused-anywhere-p ()
   "True when the editor refuses to write in some place
 \(HOST-WRITING-REFUSAL), so that what may reach one is looked at."
   (and (host-writing-refusal tuatara.runtime:*host* nil) t))
 
-(defun check-writing (path operation &key dirfd fd (follow t))
+(defun check-writing (path operation &key dirfd fd (follow t) (wait t))
   "Signal WRITING-REFUSED for OPERATION (a verb phrase, \"save\") on PATH when
 nothing may be written there (WRITING-REFUSAL, DIRFD, file descriptor (FD) and
-FOLLOW as it has them)."
-  (let ((why (writing-refusal path :dirfd dirfd :fd fd :follow follow)))
+FOLLOW as it has them); WAIT as HOST-WRITING-REFUSAL has it."
+  (let ((why (refusal-words (native path) :dirfd dirfd :fd fd :follow follow :wait wait)))
     (when why
       (error 'writing-refused :operation operation :path (native path) :reason why))))
 
@@ -1985,26 +2124,35 @@ and nothing it leads to; NIL when PATH is no link or it cannot be read."
   "Where LINK, a link the system keeps under /proc for an open file or a
 program's directory (/proc/self/fd/3, /proc/1234/cwd), leads: a native name,
 its octets taken as they are, whatever their encoding; NIL when it does not
-say, or the file or directory has no name any more."
+say, or the file or directory has no name any more. The system then puts
+\" (deleted)\" after the name it had, so NIL too for one whose own name ends so
+\(FD-REAL-PATH tells them apart): nothing but LINK is looked at."
+  (let ((name (proc-link-words link)))
+    (and name (not (uiop:string-suffix-p name " (deleted)")) name)))
+
+(defun proc-link-words (link)
+  "What LINK, a link the system keeps under /proc (PROC-LINK-PATH), says it
+leads to when that is a path, \" (deleted)\" after it for one gone; else NIL."
   (let ((octets (link-octets +at-fdcwd+ (tuatara.text:string-octets link))))
-    (when (and octets (plusp (length octets)) (= (aref octets 0) 47))
-      (let ((name (tuatara.text:octets-string octets)))
-        (unless (uiop:string-suffix-p name " (deleted)")
-          name)))))
+    (and octets (plusp (length octets)) (= (aref octets 0) 47) (tuatara.text:octets-string octets))))
 
 (defun fd-real-path (fd)
   "Where the file or directory open as file descriptor (FD) really is, as a
 native name with every link followed (as the system names it in
 /proc/self/fd); NIL when it does not say, or the file has no name any more."
-  (proc-link-path (format nil "/proc/self/fd/~d" fd)))
+  (let* ((link (format nil "/proc/self/fd/~d" fd)) (name (proc-link-words link)))
+    (or (proc-link-path link)
+        ;; it says \"(deleted)\": gone, unless the file there is the one open
+        (and name (fd-on-path-p fd name) name))))
 
-(defun writable-p (path)
+(defun writable-p (path &key (wait t))
   "True when this process may write PATH: the file's contents, or for a
 directory, files made and taken away in it; never a place the editor writes
-nothing in (WRITING-REFUSAL)."
+nothing in, WAIT as HOST-WRITING-REFUSAL has it: NIL for what only shows
+whether PATH may be written, the write itself asking again."
   (and (tuatara.runtime:ignoring-errors-reported ("examining whether ~a may be written" path)
          (handler-case (progn (sb-posix:access (native path) sb-posix:w-ok) t) (sb-posix:syscall-error () nil)))
-       (not (writing-refusal path))))
+       (not (refusal-words (native path) :wait wait))))
 
 (defun sync-range (fd offset length &key wait)
   "Start writing the octets of the file open as file descriptor (FD) from
@@ -2018,14 +2166,14 @@ are there. True when the system did so; NIL on a file system that cannot
   "Make a named pipe at PATH, for its owner alone, and open it both ways
 without waiting, kept from programs started: the file descriptor (FD). Opened
 both ways, it never makes another side wait to open it, and ends for the other
-side when this one is closed. A FILE-SYSTEM-ERROR when it cannot be made."
+side when this one is closed. A FILE-SYSTEM-ERROR, and no pipe left at PATH,
+when it cannot be made or opened."
   (handler-case
-      (progn (sb-posix:mkfifo path #o600)
-             (sb-posix:open path (logior sb-posix:o-rdwr sb-posix:o-nonblock +o-cloexec+)))
-    (sb-posix:syscall-error (condition)
-      (error 'file-system-error :operation "make a pipe" :path path
-                                :reason (sb-int:strerror (sb-posix:syscall-errno condition))
-                                :errno (sb-posix:syscall-errno condition)))))
+      (let ((fd nil))
+        (sb-posix:mkfifo path #o600)
+        (unwind-protect (setf fd (sb-posix:open path (logior sb-posix:o-rdwr sb-posix:o-nonblock +o-cloexec+)))
+          (unless fd (ignore-errors (sb-posix:unlink path)))))
+    (sb-posix:syscall-error (condition) (fail "make a pipe" path (sb-posix:syscall-errno condition)))))
 
 (defun open-named-pipe-to-write (path)
   "The named pipe at PATH opened to write without waiting, kept from programs

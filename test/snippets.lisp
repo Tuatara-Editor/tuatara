@@ -201,3 +201,13 @@
       (is string= (format nil "one ab~c~%two ~c~%" #\Return #\Return)
           (session-text (nth-value 1 (run-keys (list crlf "t w TAB a b") :text "")))))
     (is string= (format nil "one ab~%two ~%") (session-text (nth-value 1 (run-keys "t w TAB a b" :text ""))))))
+
+(define-test (snippets field-replaced-by-a-paste-or-a-deletion)
+  ;; pasting from the terminal, DEL and <delete> on a field as the snippet gave it take its text, once
+  (with-snippets (("fundamental-mode" "loop" (format nil "# key: lo~%# --~%for ${1:item} in $2 { $1 }")))
+    (flet ((after (&rest keys) (session-text (nth-value 1 (run-keys (cons "l o TAB" keys) :text "")))))
+      (is string= "for ab in  { ab }"
+          (after (paste-then "ab" "TAB")))
+      (is string= "for  in  {  }" (after "DEL TAB"))
+      (is string= "for  in  {  }" (after "<delete> TAB"))
+      (is string= "for x in  { x }" (after "DEL x TAB")))))

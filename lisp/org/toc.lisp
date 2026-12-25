@@ -251,8 +251,10 @@ as Markdown links, the quote a fenced block."
 (defun toc-markdown-view (text)
   "The Markdown TEXT as it is read for its table of contents, each
 character where it was: its fenced code blocks (MARKDOWN-FENCE-AFTER, one
-never ended going on to the end) made spaces, its headings' leading #s made stars, the #s closing a line made
-spaces, and <!-- and --> around a heading's tags (:TOC:, :draft:) spaces."
+never ended going on to the end) made spaces, a star beginning a line (a
+list's bullet, no heading) a space, its headings' leading #s stars, the #s
+closing a line spaces, and <!-- and --> around a heading's tags (:TOC:,
+:draft:) spaces."
   (let ((view (copy-seq text)) (n (length text)) (start 0) (block-start nil) (fence nil))
     (flet ((blank (from to)
              (loop for i from from below to
@@ -269,6 +271,7 @@ spaces, and <!-- and --> around a heading's tags (:TOC:, :draft:) spaces."
       (setf start 0)
       (loop while (< start n)
             do (let ((end (or (position #\Newline view :start start) n)))
+                 (when (and (< start end) (char= (char view start) #\*)) (setf (char view start) #\Space))
                  (let ((hashes (or (position #\# view :start start :end end :test #'char/=) end)))
                    (when (and (> hashes start) (< hashes end) (char= (char view hashes) #\Space))
                      (fill view #\* :start start :end hashes)))
@@ -330,7 +333,7 @@ being right under the drawers."
                        (loop while (< p n)
                              do (let ((e (or (position #\Newline text :start p) n)))
                                   (when (> e bound) (return nil))
-                                  (when (cl-ppcre:scan "^[ \\t]*:(?:\\w|[-_])+:[ \\t]*$" text :start p :end e)
+                                  (when (cl-ppcre:scan "^[ \\t]*:[-\\w]+:[ \\t]*$" text :start p :end e)
                                     (return e))
                                   (setf p (1+ e)))))))
          (unless drawer (return))

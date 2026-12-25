@@ -716,6 +716,20 @@ newlines and some multibyte characters."
                       :key #'second :test #'equal)))
     (drain-debug-reports)))
 
+;; A scan of a package's own, by a scanner COMPILE-REGEX made, that runs out of stack says that the pattern is too
+;; deep, as the editor's searches do; what it finds elsewhere it gives as cl-ppcre does.
+(define-test (search scan-of-a-package-too-deep)
+  (let ((long (concatenate 'string (make-string 600000 :initial-element #\a) "c")))
+    (dolist (scan (list (lambda (scanner) (cl-ppcre:scan scanner long))
+                        (lambda (scanner) (cl-ppcre:all-matches scanner long))
+                        (lambda (scanner) (cl-ppcre:regex-replace-all scanner long "x"))))
+      (is string= "the pattern is too deep for this text"
+          (handler-case (progn (funcall scan (tuatara:compile-regex "(?:aa?)+c")) "nothing said")
+            (tuatara.runtime:refusal (why) (princ-to-string why))
+            (storage-condition (why) (princ-to-string (type-of why))))))
+    (is equalp '(1 4 #(1 3) #(3 4))
+        (multiple-value-list (cl-ppcre:scan (tuatara:compile-regex "((?:aa?)+)(c)") "baac")))))
+
 (define-test (search indexed-directories-named-once)
   ;; before each frame the indexed directories are looked at again only when the setting has changed
   (let ((tuatara.defaults::*indexes-made-for* (list :none))

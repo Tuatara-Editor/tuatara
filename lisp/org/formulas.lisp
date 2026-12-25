@@ -863,13 +863,14 @@ in Lisp are left out: nothing in a file is run."
 
 (defun org-recalculate-from-tblfm (parse position)
   "When point, at the character POSITION of PARSE (an ORG-PARSE), is on the
-#+TBLFM: line of an Org table, work its formulas out, point staying; true when
-it was."
+#+TBLFM: line of an Org table, work the formulas of that line out, whichever of
+the table's it is, point staying; true when it was."
   (let* ((text (org-parse-text parse))
          (table (org-tblfm-line-table (org-parse-tree parse) text position)))
     (when table
       (let* ((model (org-table-read text table (org-node-contents-begin table)))
-             (texts (org-table-node-formula-texts table)))
+             (line (org-line-at text (string-line-start text position)))
+             (texts (org-table-formula-texts (subseq line (1+ (position #\: line))))))
         (when (org-table-recalculate-model model texts)
           (multiple-value-bind (new) (org-table-render model (org-links-descriptive-p (org-parse-buffer parse)))
             (let ((begin (org-table-begin model)) (end (org-table-end model)))
@@ -879,34 +880,41 @@ it was."
 
 (defun org-table-store-and-apply (model lhs rhs)
   "Make LHS=RHS one of the formulas of MODEL's table (taken out when RHS is
-empty) and work it out; the #+TBLFM: line written with the table."
-  (let ((texts (org-store-formula (org-table-formulas model) lhs rhs)))
-    (setf (org-table-formulas model) texts
-          (org-table-formulas-changed model) t)
-    (when (plusp (length (string-trim " " rhs)))
-      (handler-case
-          (multiple-value-bind (formulas left-out) (org-runnable-formulas (list (format nil "~a=~a" lhs rhs)))
-            (if left-out
-                (message "~a" left-out)
-                (org-apply-formulas model formulas)))
-        (org-formula-error (e) (message "~a" (org-formula-error-text e)))))))
+empty) and work it out, the #+TBLFM: line written with the table; true when it
+was. One that cannot be read or worked out is said to be so and MODEL left as
+it is."
+  (multiple-value-bind (formulas left-out)
+      (cond ((string= (string-trim " " rhs) "") (values '() nil))
+            ;; written on the line, it would be read back as two
+            ((search "::" rhs) (values '() (format nil "~a: a formula holds no ::" rhs)))
+            (t (org-runnable-formulas (list (format nil "~a=~a" lhs rhs)))))
+    (unless left-out
+      (handler-case (org-apply-formulas model formulas)
+        (org-formula-error (e) (setf left-out (org-formula-error-text e)))))
+    (cond (left-out (message "Not made a formula: ~a" left-out) nil)
+          (t (setf (org-table-formulas model) (org-store-formula (org-table-formulas model) lhs rhs)
+                   (org-table-formulas-changed model) t)))))
 
 (defun org-table-maybe-eval-formula (model)
   "When the field point is in holds =FORMULA (a column formula) or :=FORMULA
-(the field's own), make it a formula of MODEL's table and work it out."
+(the field's own), make it a formula of MODEL's table and work it out; text that
+reads as no formula stays in its field."
   (let* ((row (org-table-row model))
          (field (and (org-table-data-row-p model row)
                      (nth (org-table-field model) (nth row (org-table-rows model))))))
     (multiple-value-bind (match groups) (and field (cl-ppcre:scan-to-strings "^(:?)=(.*[^=])$" field))
       (when match
-        (setf (nth (org-table-field model) (nth row (org-table-rows model))) "")
         (let ((data-row (org-table-data-row-number model row))
               (column (1+ (org-table-field model))))
-          (org-table-store-and-apply model
-                                     (if (string= (aref groups 0) ":")
-                                         (format nil "@~d$~d" data-row column)
-                                         (format nil "$~d" column))
-                                     (aref groups 1)))))))
+          (symbol-macrolet ((place (nth (org-table-field model) (nth row (org-table-rows model)))))
+            ;; empty while the formula is worked out, which may read it
+            (setf place "")
+            (unless (org-table-store-and-apply model
+                                               (if (string= (aref groups 0) ":")
+                                                   (format nil "@~d$~d" data-row column)
+                                                   (format nil "$~d" column))
+                                               (aref groups 1))
+              (setf place field))))))))
 
 (define-command org-table-eval-formula ()
   "Ask for the formula of the column point is in, the one it has offered, and

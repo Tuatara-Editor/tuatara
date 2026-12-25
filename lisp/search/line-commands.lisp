@@ -8,29 +8,80 @@
 
 (in-package #:tuatara.defaults)
 
+(defun filtered-line (filter keep gone &key crlf)
+  "Three values: a function deleting each line for START-LINE-JOB that FILTER
+leaves, or with KEEP each it does not (LINES-MATCHING); a function of (ROPE LOW
+HIGH HALT ENDS) to call first; and a function of none saying why nothing was
+deleted, or NIL. The second works out which lines those are from LOW below HIGH
+of ROPE, on all but two cores, as one scan of that text finds them
+\(LINES-MATCHING-EVERYWHERE), until HALT, a function of none, answers true.
+Nothing is deleted unless that is known of every line: not when a match may
+have been missed (TUATARA.SYNTAX:*SCAN-CUT-SHORT*), nor when a column was tried
+on the start of a line alone (*LINES-CUT*). GONE counts what is deleted, its
+car the lines, its second the records, but not when they are read again to
+follow positions onto the job's result (*READING-AGAIN*). Where ENDS is given
+\(RECORD-ENDS), the lines are those of records that may hold line breaks, each
+kept or deleted with its record; without, each line is a record."
+  (let ((runs (make-array 0 :element-type 'fixnum))
+        (memos (list '())) (ends nil) (cut (list 0)) (short (list nil)) (whole nil)
+        (none (tuatara.text:make-octets 0)))
+    (declare (type (simple-array fixnum (*)) runs))
+    (values
+     (lambda (function slice)
+       ;; the run ending after the line's start, found by halving
+       (let* ((line (line-slice-start slice))
+              (next (line-slice-next slice))
+              (k (* 2 (tuatara.runtime:bisect (k 0 (ash (length runs) -1)) (<= (aref runs (1+ (* 2 k))) line))))
+              (left (and (< k (length runs)) (<= (aref runs k) line))))
+         (when (and whole (not (eq keep left)))
+           (unless *reading-again*
+             (tally-with-piece gone)
+             (when (or (null ends) (= line (line-record (thread-own memos #'make-record-memo)
+                                                        (line-slice-rope slice) line next ends)))
+               (tally-with-piece (rest gone))))
+           (funcall function line next none))))
+     (lambda (rope low high halt record-ends)
+       ;; begun anew when what was begun at once goes on in the background
+       (setf ends record-ends cut (list 0) short (list nil) whole nil)
+       (setf runs
+             (let ((*lines-cut* cut) (tuatara.syntax:*scan-cut-short* short))
+               (lines-matching-everywhere filter rope (make-array 2
+                                                                  :element-type 'fixnum
+                                                                  :initial-contents (list low high))
+                                          crlf nil halt nil ends))
+             whole (and (zerop (car cut)) (null (car short)))))
+     (lambda ()
+       (cond ((plusp (car cut))
+              (format nil "~:d line~:p longer than ~a, where a column is tried on the start alone"
+                      (car cut) (tuatara.text:octets-words *rewrite-line-limit* :binary t)))
+             (t (longest-match-words (car short))))))))
+
 (defun delete-filtered-lines (buffer start end words filter keep report &key ends)
   "Delete each line of BUFFER from START below END, octets at line starts,
 that FILTER leaves, or with KEEP each it does not (FILTERED-LINE), as
 CHANGE-LINES does it, in the background when large, one step to undo.
-REPORT, a function of how many lines went, gives what is said once done.
+REPORT gives what is said once done: a function of how many went, records, or
+lines with a true second argument, as where some were edited meanwhile and stay.
 WORDS names the work (\"Filtering\"). Returns the job, :QUEUED
 \(QUEUE-IF-BUSY), or NIL. With ENDS (RECORD-ENDS), records that may hold
-line breaks are kept or deleted whole. A FILTER trying a column deletes
-nothing when a line is longer than *REWRITE-LINE-LIMIT* octets, as its
-column is then tried on the line's start alone, and says so."
-  (let ((gone (list 0)) (cut (list 0)))
-    (multiple-value-bind (per-line prepare) (filtered-line filter keep gone :ends ends :crlf (buffer-crlf-p buffer))
-      (change-lines buffer start end words
-                    (lambda (function slice)
-                      (when (zerop (car cut)) (funcall per-line function slice)))
-                    (lambda (done)
-                      (if (plusp (car cut))
-                          (format nil "Nothing deleted: ~:d line~:p longer than ~a, where a column is tried ~
-on the start alone~@[ ~a~]"
-                                  (car cut) (tuatara.text:octets-words *rewrite-line-limit* :binary t) done)
-                          (format nil "~a~@[ ~a~]" (funcall report (car gone)) done)))
-                    :prepare (lambda (&rest arguments)
-                               (let ((*lines-cut* cut)) (apply prepare arguments)))))))
+line breaks are kept or deleted whole. Nothing is deleted, which is said and
+stops recorded keys, when FILTER may have missed a match, or tried a column on
+the start alone of a line longer than *REWRITE-LINE-LIMIT* octets."
+  (let ((gone (list 0 0)))
+    (multiple-value-bind (per-line prepare why-not)
+        (filtered-line filter keep gone :crlf (buffer-crlf-p buffer))
+      (prog1 (change-lines buffer start end words per-line
+                           (lambda (done kept)
+                             (let ((why (funcall why-not)))
+                               (if why
+                                   (format nil "Nothing deleted: ~a" why)
+                                   (format nil "~a~@[ ~a~]"
+                                           (if (plusp kept)
+                                               (funcall report (- (car gone) kept) t)
+                                               (funcall report (cadr gone)))
+                                           done))))
+                           :prepare prepare :ends ends)
+        (when (funcall why-not) (note-command-failed))))))
 
 (defun read-line-filter (buffer words start end)
   "Ask how to filter the lines of BUFFER from START below END, WORDS (keep
@@ -44,7 +95,7 @@ one after a file of records' header (LIST-HEADER-P), or NIL."
   (multiple-value-bind (matcher what) (filter-line-matcher buffer)
     (let ((first (and (records-file-p buffer)
                       (list-header-p buffer)
-                      (records-start (tuatara.buffer:buffer-text buffer) 1 (record-ends buffer)))))
+                      (records-start (tuatara.buffer:buffer-text buffer) 1 (record-ends buffer (list nil))))))
       (multiple-value-bind (pattern regex)
           (let ((counter (make-pattern-count))
                 (lines (list (cons (max start (or first 0)) end))))
@@ -83,9 +134,9 @@ read-only buffer."
                       ((null filter) (say-not-run command (string-capitalize why :end 1)))
                       ((>= start end) (say-not-run command "No lines to filter but the header"))
                       (t (delete-filtered-lines b start end "Filtering" filter keep
-                                                (lambda (gone)
-                                                  (format nil "Deleted ~:d ~:[matching~;non-matching~] ~a~p"
-                                                          gone keep noun gone))
+                                                (lambda (gone &optional lines)
+                                                  (format nil "Deleted ~:d ~:[matching ~;non-matching ~]~a~p"
+                                                          gone keep (if lines "line" noun) gone))
                                                 :ends (and (records-file-p b) (record-ends b))))))))))))
 
 (define-command flush-lines ()
@@ -98,19 +149,25 @@ letter, or naming a case ([[:upper:]], \\p{Lu}), heeds case. Says how many
 were deleted. In a file of records cut into columns, a CSV, a log, JSON Lines
 and the others \\[search-filter-show-records] names, a column is asked for
 first (nothing for the whole line), the pattern tried on its value alone, and
-a header line always stays. A column of a line longer than
+a header line always stays; a CSV record of several lines goes or stays whole,
+with one of them selected too, and from one whose quoted field is never closed
+on, or is open for more than *REWRITE-LINE-LIMIT* octets, nothing is deleted,
+its line said. A column of a line longer than
 *REWRITE-LINE-LIMIT* octets would be tried on its first part alone, so then
-nothing is deleted, and that is said. Without a selection, does nothing and
-says so; a large selection is handled in the background."
+nothing is deleted, and that is said; the same when a match may have been
+missed, one longer than TUATARA.SYNTAX:*REGEX-LONGEST-MATCH*. Without a
+selection, does nothing and says so; a large selection is handled in the
+background."
   (filter-lines 'flush-lines nil))
 
 (define-command keep-lines ()
   "Delete the lines the selection touches in which a regular expression, asked
-for in the minibuffer, finds no match, keeping those it matches. The pattern
-is found as for flush-lines, in a file of records on the column asked for,
-nothing deleted when a line is longer than *REWRITE-LINE-LIMIT* octets. Says
-how many were deleted. Without a selection, does nothing and says so; a large
-selection is handled in the background."
+for in the minibuffer, finds no match, keeping those it matches. The pattern is
+found as for flush-lines, in a file of records on the column asked for, nothing
+deleted when a line is longer than *REWRITE-LINE-LIMIT* octets or a match may
+have been missed, nor from a CSV record on whose quoted field is never closed.
+Says how many were deleted. Without a selection, does nothing
+and says so; a large selection is handled in the background."
   (filter-lines 'keep-lines t))
 
 (define-command list-keep-records ()
@@ -119,7 +176,8 @@ in a file of records, a line each: a CSV or TSV, a log, a JSON Lines file,
 todo.txt and the others *LINE-RECORD-MODES* names, the column asked for first as
 \\[search-filter-show-records] asks. The lines the selection touches, or every
 record; a header line always stays (\\[list-toggle-header]). Smart case, as in
-search. One step to undo; a large file is filtered in the background.
+search. Nothing is deleted when a match may have been missed, nor from a CSV record on
+whose quoted field is never closed, which is said. One step to undo; a large file is filtered in the background.
 \\[search-filter-show-records] hides the others instead, deleting nothing."
   (if (records-file-p (current-buffer))
       (filter-lines 'list-keep-records t :whole t :noun "record" :words "keep records")
@@ -128,8 +186,9 @@ search. One step to undo; a large file is filtered in the background.
 (define-command list-delete-records ()
   "Delete the records whose line a regular expression matches, keeping the
 rest: asked for as \\[list-keep-records] asks, in the same files. A header
-line always stays. \\[search-filter-hide-records] hides them instead,
-deleting nothing."
+line always stays, and nothing is deleted when a match may have been missed, nor
+from a CSV record on whose quoted field is never closed.
+\\[search-filter-hide-records] hides them instead, deleting nothing."
   (if (records-file-p (current-buffer))
       (filter-lines 'list-delete-records nil :whole t :noun "record" :words "delete records")
       (say-not-records 'list-delete-records "flush-lines filters any lines")))

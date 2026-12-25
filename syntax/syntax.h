@@ -34,6 +34,5 @@ int32_t tuatara_node_child_ranges(const TSTree *tree, uint32_t start, uint32_t e
 bool tuatara_memory_back(void);
 int64_t tuatara_held(void);
 int64_t tuatara_address_space_left(bool fresh);
-int64_t tuatara_physical_memory(void);
 
 #endif

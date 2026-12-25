@@ -755,7 +755,8 @@ begins with OLD's time typed in, so a day alone was asked for."
   (when old
     (unless (org-ts-repeater new)
       (setf (org-ts-repeater new) (org-ts-repeater old) (org-ts-repeat-value new) (org-ts-repeat-value old)
-            (org-ts-repeat-unit new) (org-ts-repeat-unit old)))
+            (org-ts-repeat-unit new) (org-ts-repeat-unit old)
+            (org-ts-repeat-limit new) (org-ts-repeat-limit old)))
     (unless (org-ts-warning new)
       (setf (org-ts-warning new) (org-ts-warning old) (org-ts-warning-value new) (org-ts-warning-value old)
             (org-ts-warning-unit new) (org-ts-warning-unit old))))
@@ -966,12 +967,14 @@ The question starts from the deadline the task has."
 (defun org-timestamp-around (text position)
   "Where the timestamp of TEXT that holds the character POSITION, or ends just
 before it, begins and ends, on its line: in a heading, its text, or a
-planning line (SCHEDULED: <...>); each date of a range alone. NIL when there
-is none."
-  (cl-ppcre:do-matches (start end *org-one-timestamp-scanner* text nil
-                              :start (string-line-start text position) :end (string-line-end text position))
-    (when (and (<= start position end) (org-read-ts (subseq text start end)))
-      (return-from org-timestamp-around (values start end)))))
+planning line (SCHEDULED: <...>); each date of a range alone, and one by rule
+\(<%%(diary-float t 1 1)>) whole. NIL when there is none."
+  (loop for (scanner read) in (list (list *org-one-timestamp-scanner* #'org-read-ts)
+                                    (list *org-rule-timestamp-scanner* #'org-read-rule))
+        do (cl-ppcre:do-matches (start end scanner text nil
+                                       :start (string-line-start text position) :end (string-line-end text position))
+             (when (and (<= start position end) (funcall read (subseq text start end)))
+               (return-from org-timestamp-around (values start end))))))
 
 (defun org-insert-timestamp (active)
   "Ask for a date and put it in at point as a timestamp, ACTIVE <...> or

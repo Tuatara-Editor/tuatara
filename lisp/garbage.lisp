@@ -61,11 +61,17 @@ keeps little but makes new data for each frame it paints. The memory it uses so
 stays small and in use, rather than spreading over a large part of the heap,
 idle between collections, for the system to move out to swap.")
 
+(defun nursery-fitting (nursery heap)
+  "NURSERY, octets of new data between two collections of garbage, or a sixteenth
+of HEAP, the octets of the whole heap, when that is less: in a small heap one
+collection could else find it past the half that the next has room to copy."
+  (min nursery (floor heap 16)))
+
 (defun set-collection-policy (&optional (nursery *nursery-octets*))
   "Have garbage collected as Tuatara wants it, after NURSERY octets of new
-data each time: *NURSERY-OCTETS* as the editor starts, *CLIENT-NURSERY-OCTETS*
-as a client of a daemon does."
-  (setf (sb-ext:bytes-consed-between-gcs) nursery))
+data each time (NURSERY-FITTING): *NURSERY-OCTETS* as the editor starts,
+*CLIENT-NURSERY-OCTETS* as a client of a daemon does."
+  (setf (sb-ext:bytes-consed-between-gcs) (nursery-fitting nursery (sb-ext:dynamic-space-size))))
 
 ;;; Collected while nothing is typed
 
@@ -120,7 +126,8 @@ last collected.")
 waits to be collected, collect it now; while it waits and you are still
 about, or a key waits to be answered, look again when that time is up."
   (declare (ignore editor))
-  (when (and *idle-collection-seconds* (>= (consed-since-gc) (floor *nursery-octets* 2)))
+  (when (and *idle-collection-seconds*
+             (>= (consed-since-gc) (floor (nursery-fitting *nursery-octets* (sb-ext:dynamic-space-size)) 2)))
     (let ((idle (/ (- (get-internal-real-time) tuatara.command:*last-input-time*) internal-time-units-per-second)))
       (cond ((key-waiting-p) *idle-collection-seconds*)
             ((>= idle *idle-collection-seconds*) (sb-ext:gc) nil)
@@ -157,8 +164,18 @@ one, so that a long pause shows as an older generation that has shrunk."
 
 (pushnew 'report-gc sb-ext:*after-gc-hooks*)
 
+(defun room-again-tick (editor)
+  "Between commands: once memory has run out and the collection made at once
+freed little, make another (TUATARA.RUNTIME:MAKE-ROOM-AGAIN), a key waiting or
+not, as the next small piece of memory asked for could end the program."
+  (declare (ignore editor))
+  (tuatara.runtime:make-room-again)
+  nil)
+
 (defun install-garbage ()
-  "Have the editor collect its garbage while it starts and while it waits for
-keys (START-UP-GARBAGE-TICK, IDLE-GARBAGE-TICK)."
+  "Have the editor collect its garbage while it starts, while it waits for keys
+and once memory has run out (START-UP-GARBAGE-TICK, IDLE-GARBAGE-TICK,
+ROOM-AGAIN-TICK)."
+  (pushnew 'room-again-tick *tick-functions*)
   (pushnew 'start-up-garbage-tick *tick-functions*)
   (pushnew 'idle-garbage-tick *tick-functions*))

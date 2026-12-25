@@ -428,8 +428,8 @@ describe-command gives it, with its keys."
   (if (gethash symbol *commands*)
       (describe-command-pieces symbol)
       (let ((kind (function-kind symbol)))
-        (append (list (format nil "~(~a~) is a~:[~;n~] ~a in ~a.~%~%~@[~a~%~%~]~a~%"
-                              symbol (find (char kind 0) "aeiou") kind (package-name (symbol-package symbol))
+        (append (list (format nil "~(~a~) is a ~a in ~a.~%~%~@[~a~%~%~]~a~%"
+                              symbol kind (package-name (symbol-package symbol))
                               (lisp-signature symbol)
                               (documentation-text symbol 'function)))
                 (source-location-pieces symbol :function)
@@ -473,6 +473,8 @@ documentation, the question taken away once the keys are read."
                                       (cons (format nil "~a runs the command ~(~a~).~%~%" (mark-key keys) binding)
                                             (describe-command-pieces binding)))))
                 (return)))))))
+
+(pushnew 'describe-key *commands-reading-keys*)
 
 (defun tuatara-variables ()
   "All special variables of the editor's packages (EDITOR-PACKAGES) and
@@ -573,7 +575,7 @@ and its source file."
   "Show a variable's value and documentation, and where it is defined, the
 file a link that shows the definition."
   (let ((chosen (completing-read "Describe variable: " (variable-candidates) :require-match t)))
-    (when (symbolp chosen)
+    (when (and chosen (symbolp chosen))
       (show-help-pieces (lambda () (describe-variable-pieces chosen))))))
 
 (define-command apropos-command (:cursors :once)

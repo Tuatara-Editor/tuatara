@@ -76,12 +76,20 @@ line taken away is kept, as a line both texts have, and a line added left
 out; with REVERSE, for a patch applied backwards, the other way round. A
 \\ line (no newline at the end) goes with the line before it; a line kept so
 with no newline at the end, a change chosen after it, is given its newline as
-a change of its own. NIL when none of LINES is a change."
+a change of its own, and a line put back by REVERSE before one left in place
+has its newline too. NIL when none of LINES is a change."
   (if (null lines)
       hunk
-      (let ((body '()) (kept nil) (old 0) (new 0) (changes 0)
-            (wanted (sort (copy-list lines) #'<))
-            (last-chosen (reduce #'max lines)))
+      (let* ((body '()) (kept nil) (old 0) (new 0) (changes 0)
+             (wanted (sort (copy-list lines) #'<))
+             (last-chosen (reduce #'max lines))
+             ;; the last line added that REVERSE leaves in place
+             (last-left (and reverse
+                             (loop with chosen = wanted
+                                   for l in (rest hunk)
+                                   for i from 1
+                                   do (loop while (and chosen (< (first chosen) i)) do (pop chosen))
+                                   when (and (uiop:string-prefix-p "+" l) (not (eql (first chosen) i))) maximize i))))
         (loop for (l next) on (rest hunk)
               for i from 1
               for kind = (if (plusp (length l)) (char l 0) #\Space)
@@ -91,7 +99,7 @@ a change of its own. NIL when none of LINES is a change."
                        ((eql (first wanted) i) (push l body)
                         (incf changes)
                         (if (char= kind #\+) (incf new) (incf old))
-                        (setf kept t))
+                        (setf kept (not (and last-left (char= kind #\-) (< i last-left)))))
                        ((char= kind (if reverse #\+ #\-))
                         (if (and (uiop:string-prefix-p "\\" next) (< i last-chosen))
                             ;; the line, last of its text, and the same line ended by a newline
@@ -116,33 +124,68 @@ a change of its own. NIL when none of LINES is a change."
               (cons (format nil "@@ -~d,~d +~d,~d @@" (start old-start old) old (start new-start new) new)
                     (nreverse body))))))))
 
-(defun git-patch-header (header hunks)
-  "HEADER of a file's patch as it is for HUNKS alone. That of a new file or a
-deleted one, when HUNKS leave lines on the side the file is not there (some of
-its lines alone taken), is the header of a change of a file there on both
-sides, which is all git takes such hunks for."
+(defun git-hunk-placed (hunk moved reverse)
+  "HUNK with its @@ line saying where it lies when the hunks applied before
+it add MOVED lines (fewer than 0 when they take lines away): where it starts
+in the text it is applied to stays, and where it starts in the text that
+makes is reckoned from that. With REVERSE it is applied to the text after it."
+  (multiple-value-bind (old-start old-count new-start new-count) (git-hunk-range hunk)
+    ;; a side of no lines is numbered by the line before it
+    (flet ((first-line (start count) (if (zerop count) (1+ start) start))
+           (start (line count) (if (zerop count) (1- line) line)))
+      (let ((old (if reverse (- (first-line new-start new-count) moved) (first-line old-start old-count)))
+            (new (if reverse (first-line new-start new-count) (+ (first-line old-start old-count) moved))))
+        (cons (format nil "@@ -~d,~d +~d,~d @@" (start old old-count) old-count (start new new-count) new-count)
+              (rest hunk))))))
+
+(defun git-hunks-placed (hunks reverse)
+  "HUNKS, some of one file's in order, each as it lies when these alone are
+applied, backwards with REVERSE. Git looks for a hunk's place first where its
+@@ line says, so one that counted the lines of hunks left out would go into
+another part of the file that reads the same."
+  (let ((moved 0))
+    (loop for hunk in hunks
+          collect (git-hunk-placed hunk moved reverse)
+          do (multiple-value-bind (old-start old-count new-start new-count) (git-hunk-range hunk)
+               (declare (ignore old-start new-start))
+               (incf moved (- new-count old-count))))))
+
+(defun git-patch-header (header hunks reverse)
+  "HEADER of a file's patch as it is for HUNKS alone, applied backwards when
+REVERSE. That of a new file or a deleted one is kept when HUNKS leave no lines
+on the side the file is not there. Any other is the header of a change of the
+text alone: a new name or mode the file was given too is no part of a hunk,
+and the file is called what it is called where the patch is applied."
   (flet ((lines-left-p (count)
            (some (lambda (hunk) (plusp (nth-value count (git-hunk-range hunk)))) hunks)))
     (let* ((lines (uiop:split-string header :separator '(#\Newline)))
            (from (find-if (lambda (line) (uiop:string-prefix-p "--- " line)) lines))
-           (to (find-if (lambda (line) (uiop:string-prefix-p "+++ " line)) lines)))
-      (cond ((or (null from) (null to)) header)
-            ((and (string= from "--- /dev/null") (lines-left-p 1))
-             (format nil "~a~%--- ~a~%~a~%" (first lines) (git-other-side-name (subseq to 4) #\a) to))
-            ((and (string= to "+++ /dev/null") (lines-left-p 3))
-             (format nil "~a~%~a~%+++ ~a~%" (first lines) from (git-other-side-name (subseq from 4) #\b)))
-            (t header)))))
+           (to (find-if (lambda (line) (uiop:string-prefix-p "+++ " line)) lines))
+           (new (equal from "--- /dev/null"))
+           (deleted (equal to "+++ /dev/null")))
+      (if (or (null from) (null to)
+              (and new (not (lines-left-p 1)))
+              (and deleted (not (lines-left-p 3))))
+          header
+          (let* ((name (subseq (if (or new (and reverse (not deleted))) to from) 4))
+                 (old (git-side-name name #\a))
+                 (new (git-side-name name #\b)))
+            ;; the tab git ends a name holding a space with belongs to the --- and +++ lines alone
+            (flet ((bare (name) (string-right-trim '(#\Tab) name)))
+              (format nil "diff --git ~a ~a~%--- ~a~%+++ ~a~%" (bare old) (bare new) old new)))))))
 
-(defun git-other-side-name (name side)
-  "NAME, a file's on one side of a patch (a/x.txt, or quoted \"a/x.txt\"), as it is on SIDE, #\\a or #\\b."
+(defun git-side-name (name side)
+  "NAME, a file's in a patch (a/x.txt, or quoted \"a/x.txt\"), as it is on SIDE, #\\a or #\\b."
   (let ((name (copy-seq name)))
     (setf (char name (if (char= (char name 0) #\") 1 0)) side)
     name))
 
-(defun git-patch (header hunks)
+(defun git-patch (header hunks &key reverse)
   "A patch of one file: HEADER, as GIT-PARSE-DIFF gives it, and HUNKS, some of
-its hunks or of their lines (GIT-PATCH-HEADER)."
-  (format nil "~a~{~{~a~%~}~}" (git-patch-header header hunks) hunks))
+its hunks or of their lines, in order; to be applied backwards when REVERSE.
+The hunks are numbered (GIT-HUNKS-PLACED) and the header made
+\(GIT-PATCH-HEADER) for these hunks alone."
+  (format nil "~a~{~{~a~%~}~}" (git-patch-header header hunks reverse) (git-hunks-placed hunks reverse)))
 
 (defun git-apply-arguments (how)
   "The arguments of git apply applying a patch on its standard input HOW: to

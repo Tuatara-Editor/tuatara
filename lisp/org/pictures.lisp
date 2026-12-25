@@ -338,15 +338,17 @@ is left on it."
   (multiple-value-bind (start end) (org-attr-org-line buffer picture)
     (let* ((line (and start (tuatara.buffer:buffer-line-text buffer start)))
            (head (and line (cl-ppcre:scan-to-strings "(?i)^[ \\t]*#\\+attr_org:" line)))
-           (arguments (and line (remove "width" (org-keyword-arguments (subseq line (length head)))
-                                        :key #'car :test #'string-equal)))
-           (arguments (if width (append arguments (list (cons "width" (org-picture-width-words width)))) arguments))
-           (words (format nil "~{~a~^ ~}" (loop for (key . value) in arguments
-                                                collect (if (string= value "") (format nil ":~a" key)
-                                                            (format nil ":~a ~a" key value))))))
-      (cond ((and line arguments) (tuatara.buffer:buffer-replace buffer start end (format nil "~a ~a" head words)))
+           ;; what else the line says kept as it is written
+           (kept (and line (string-trim *org-blanks* (cl-ppcre:regex-replace-all
+                                                      (concatenate 'string "(?i)(?:^|[ \\t]):width(?=[ \\t]|$).*?"
+                                                                   "(?=[ \\t]+:[a-z][-a-z0-9_]*(?:[ \\t]|$)|$)")
+                                                      (subseq line (length head)) ""))))
+           (words (string-left-trim " " (format nil "~@[~a~]~@[ :width ~a~]" kept
+                                                (and width (org-picture-width-words width))))))
+      (cond ((and line (plusp (length words)))
+             (tuatara.buffer:buffer-replace buffer start end (format nil "~a ~a" head words)))
             (line (tuatara.buffer:buffer-delete buffer start (next-line-start buffer end)))
-            (arguments
+            (width
              (let* ((at (inline-picture-start picture))
                     (indent (tuatara.buffer:buffer-string buffer :start at :end (inline-picture-end picture)))
                     (blanks (subseq indent 0 (or (position-if-not #'space-or-tab-char-p indent) 0))))

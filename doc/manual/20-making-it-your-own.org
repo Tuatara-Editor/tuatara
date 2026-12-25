@@ -57,6 +57,60 @@ misspelt, Tuatara tells you on the echo row, with the line, and goes on to
 read the rest. A function that calls itself without end is told the same way.
 It always starts. You can open the file and mend it.
 
+A misspelt setting is told too. =(setf *tab-widht* 4)= gives a value to a name
+no setting has, which nothing reads, so Tuatara says that =*tab-widht*= is no
+setting and which name you may have meant. A variable of your own is not
+mistaken for one when you make it with =defvar= or =defparameter=, as in
+=(defvar *my-notes* "~/notes/")=, before you give it other values with =setf=.
+
+When the file is there but cannot be read, Tuatara starts without it, and the
+echo row says why: you have no leave to read it, a directory has its name, it
+is a link to a file that is not there, or the drive it is on did not answer in
+five seconds. A bracket that is never closed ends the reading at the line it
+is on. The mode line then says =Init file not read=, =Init file not read to its
+end= or =Init file: a line failed= in every buffer, until you have mended the
+file and started Tuatara again. What fails in a =load-package='s =:init= or
+=:config= counts too, and so does a package that could not be loaded.
+=*Messages*= (~C-h e~) has the whole message, and ~M-x self-check~ says it on
+the line =Init file=.
+
+Whenever something went wrong, Tuatara also starts with the buffer =*Init
+file*= in front of what it would have shown; files named on the command line
+are open behind it. It tells what happened, whether your evidence directories
+are known, the reason of each failure with its line and form, and what you can
+do: the command that gives you leave to read the file, the place of what is not
+UTF-8, the line on which an open form begins. Nothing of it is run for you.
+
+1. Press ~RET~ on the file's name, or on a line's number, to open the file
+   there. ~TAB~ goes from one to the next.
+2. Mend what the buffer names and save the file with ~C-x C-s~.
+3. Start Tuatara again.
+
+~q~ leaves the buffer and shows what is behind it. Your files can be edited as
+usual meanwhile. With =-c=, the same words are written on the error output of
+the terminal once Tuatara has ended.
+
+Mend the file before you go on if your settings protect files. The settings
+that were not read do not hold: the directories in =*evidence-directories*= are
+not known, nor those you add to =*untrusted-directories*=, and files there are
+opened as any others.
+
+The file is text in UTF-8. When a line is not, the echo row names the first
+one, and what is not UTF-8 is read as =?=.
+
+A form, what stands between one bracket and its closing one, that takes more
+than two seconds is named on the screen by its line: a loop without end, say,
+or a package compiled for the first time. ~C-g~ typed after that gives up that
+one form, and the rest of the file is read. What the form had done by then
+stays done. A form inside a function of a C library cannot be given up until it
+is back in Lisp code, since that library could not be used again. One that
+calls such functions again and again may not be given up at all. After five
+seconds the screen says so: wait, or end Tuatara and start it with
+~tuatara -Q~, which leaves the file unread.
+
+What the file changes of how Lisp reads and prints, such as =*read-base*= or a
+reader macro, holds to the end of the file and no longer.
+
 A setting Tuatara has renamed still works by its old name, and the echo row
 names the new one to write instead. When the file sets one by both names, a
 list gets the entries of the old name that the new one lacks, and any other
@@ -137,8 +191,17 @@ If your computer sets =XDG_CONFIG_HOME=, =XDG_STATE_HOME=, =XDG_CACHE_HOME= or
 instead of the ones in the figure. You can also set the directories yourself,
 which is useful when you keep them on an encrypted drive. The three settings
 below do it. Make the directory first, with =mkdir -m 700=, so that only you can
-read it. While the directory is not there, because the drive is not mounted,
-Tuatara keeps those things in memory and says so.
+read it. While the directory is not there, because the drive is not mounted or
+does not answer within five seconds, Tuatara keeps those things in memory and
+says so, also when the drive goes while you work. That memory is emptied when
+you log out, so your unsaved changes count as not kept until the drive is back,
+which Tuatara says too. The message names a setting that copies them to this
+computer instead.
+
+Versions 0.90.40 to 0.90.74 wrote a backslash into the name when one of those
+variables ended in a name with =[=, =*=, =?= or a backslash in it. If files of
+yours are still in such a directory, Tuatara names it as it starts, with the one
+it uses now. It moves nothing, as there may be files in both.
 
 #+begin_src lisp
 (setf *state-directory* "/run/media/aroha/Data/tuatara/state/")
@@ -152,6 +215,9 @@ cache on an encrypted drive keeps those copies off the plain disk:
 #+begin_src lisp
 (setf *cache-directory* "/run/media/aroha/Data/tuatara/cache/")
 #+end_src
+
+Each cache directory has its own entries and pins. What you pinned in one is
+still pinned there when you come back to it.
 
 *** Forgetting what Tuatara keeps
 
@@ -215,10 +281,11 @@ work, and parts of it are only right for the computer that made them.
 
 You may keep the lists of the state directory and the session as symbolic
 links into a repository of your settings. Tuatara writes the file a link
-leads to and leaves the link as it is. Everywhere else a link at the name a
-file is written to is replaced by the file: an export, a file decrypted, a
-picture made for LaTeX or a file saved out of a PDF never writes through a
-link someone put beside a document.
+leads to and leaves the link as it is. Forgetting the session takes the link
+away and keeps the file it led to, and the message says where that file is.
+Everywhere else a link at the name a file is written to is replaced by the
+file: an export, a file decrypted, a picture made for LaTeX or a file saved out
+of a PDF never writes through a link someone put beside a document.
 
 Paths in the init file, such as a directory for your journal, must exist on
 the new computer too.
@@ -295,8 +362,8 @@ counts in the setting's own unit.
 The words are turned into the number where a value is looked at (see below), so
 ~C-h v~ shows the number. Words that give no size or time, or one the setting
 does not take, are refused as any other value is. A setting that counts things,
-such as =*kill-ring-length*= or =*wipe-passes*=, takes a plain number. The help of
-each setting says which values it takes.
+such as =*kill-ring-length*= or =*wipe-passes*=, takes a plain number. The help
+of each setting says which values it takes.
 
 *** A value a setting does not take
 
@@ -532,8 +599,8 @@ the morning. GTK tells it the desktop's style from GTK 4.20, as the AppImage
 and the packages of newer systems have it; with an older GTK, the theme stays
 the one it started with. A theme named in the
 init file stays too. =*follow-desktop-style*= set to =nil= stops that and
-keeps one theme. ~M-x toggle-light-dark-theme~ switches between the dark and the light
-theme by hand. =*light-theme*= and =*dark-theme*= say which two themes it,
+keeps one theme. ~M-x toggle-light-dark-theme~ switches between the dark and the
+light theme by hand. =*light-theme*= and =*dark-theme*= say which two themes it,
 and the desktop, switch between.
 
 #+begin_src lisp
@@ -611,9 +678,9 @@ legacy AppImage of 0.90.40 or before may still start Tuatara with =--dark= or
 =--light=, which it no longer takes: run =--install-desktop= again to write
 the entry afresh.
 
-A package puts Tuatara in =/usr/lib/tuatara/= and it uses the system's GTK and
-libraries. With a GTK older than 4.20, =GTK_THEME=Adwaita:dark tuatara --gui=
-shows the title bar dark.
+A distribution's package (RPM, deb or Arch) puts Tuatara in =/usr/lib/tuatara/=
+and it uses the system's GTK and libraries. With a GTK older than 4.20,
+=GTK_THEME=Adwaita:dark tuatara --gui= shows the title bar dark.
 
 *** The faces
 
@@ -790,9 +857,9 @@ and plain text but not in CSV files, whatever the rest do:
 
 The pairs, each with what it shows:
 
-- =*global-current-line-mode*= and =*current-line-modes*= paint the line the cursor is
-  on across the window. It is on for every buffer unless you set the first
-  to =nil=. To keep it off in CSV files only:
+- =*global-current-line-mode*= and =*current-line-modes*= paint the line the
+  cursor is on across the window. It is on for every buffer unless you set the
+  first to =nil=. To keep it off in CSV files only:
   =(setf *current-line-modes* '((csv-mode . nil)))=.
 - =*global-soft-wrap-mode*= and =*soft-wrap-modes*= wrap long lines onto
   several rows. They are off unless set, except in help and the about
@@ -893,10 +960,10 @@ October, and the calendar shows its month.
 Days that have something on them are marked. An agenda entry (chapter 14) marks
 its day, and a journal entry (the next section) underlines it. ~RET~ on a day
 opens what it is marked for. When a day has both, Tuatara asks which, and each
-answer is one key, or a number for an opener that has no key. ~n~ opens the journal entry for the day at the cursor, or
-makes it. ~m~ marks the days that have agenda entries and ~u~ takes the marks
-off. ~p d~ says which day of the year the cursor is on, and ~p c~ says the week
-and the ISO date.
+answer is one key, or a number for an opener that has no key. ~n~ opens the
+journal entry for the day at the cursor, or makes it. ~m~ marks the days that
+have agenda entries and ~u~ takes the marks off. ~p d~ says which day of the
+year the cursor is on, and ~p c~ says the week and the ISO date.
 
 Three settings change how the calendar looks. By default it shows three months
 and weeks begin on Monday. =*calendar-months*= set to 12 shows a whole year;

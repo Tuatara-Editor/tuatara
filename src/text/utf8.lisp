@@ -622,16 +622,30 @@ below END. One pass, typed for the strings text is decoded to: O(END - START)."
       (t (loop for i of-type fixnum from start below end
                  thereis (<= #xD800 (char-code (char string i)) #xDFFF))))))
 
+(defun ascii-string-octets (string start end)
+  "The octets of STRING from START below END when all its characters there are
+ASCII, a string of characters and not a base string; else NIL, nothing made."
+  (declare (type string string) (type fixnum start end) (optimize speed))
+  (when (and (typep string '(simple-array character (*))) (<= 0 start end (length string))
+             (loop for i of-type fixnum from start below end always (< (char-code (schar string i)) 128)))
+    (let ((out (make-octets (- end start))))
+      (declare (type octets out))
+      (loop for i of-type fixnum from start below end
+            for k of-type fixnum from 0
+            do (setf (aref out k) (logand 127 (char-code (schar string i)))))
+      out)))
+
 (defun string-octets (string &key (start 0) (end (length string)))
   "STRING from START below END as UTF-8 octets, a raw byte's character
 (U+DC80..U+DCFF) as its octet; any other lone surrogate, which no text decodes
 to, as U+FFFD."
-  (if (not (string-has-surrogate-p string start end))
-      (sb-ext:string-to-octets string :external-format :utf-8 :start start :end end)
-      (multiple-value-bind (out at)
-          (put-string-octets string (make-array (* 4 (- end start)) :element-type '(unsigned-byte 8)) 0
-                             :start start :end end)
-        (subseq out 0 at))))
+  (cond ((ascii-string-octets string start end))
+        ((not (string-has-surrogate-p string start end))
+         (sb-ext:string-to-octets string :external-format :utf-8 :start start :end end))
+        (t (multiple-value-bind (out at)
+               (put-string-octets string (make-array (* 4 (- end start)) :element-type '(unsigned-byte 8)) 0
+                                  :start start :end end)
+             (subseq out 0 at)))))
 
 ;;; Hashes of octets
 

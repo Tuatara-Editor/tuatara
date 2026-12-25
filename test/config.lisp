@@ -48,7 +48,7 @@
            (let ((tuatara.defaults:*config-file* file))
              (multiple-value-bind (f editor) (run-keys "" :text "abc" :width 300)
                (declare (ignore editor))
-               (true (tuatara.frontend.fake:fake-frame-showing f "Error in" "no-such-command")))))
+               (true (tuatara.frontend.fake:fake-frame-showing f "Init file, line 1 (C-h e): " "no-such-command")))))
       (ignore-errors (delete-file file))
       ;; leave no binding behind for the other tests
       (tuatara-user:unbind-key "C-c t")
@@ -325,7 +325,8 @@ has), not words that open with a parenthesis."
 (setf *auto-close-mode* t)
 " out))
            (let ((tuatara.defaults:*config-file* file))
-             (multiple-value-bind (f editor) (run-keys "i ( a C-g" :text "" :width 140)
+             ;; q leaves the buffer that tells what went wrong
+             (multiple-value-bind (f editor) (run-keys "q i ( a C-g" :text "" :width 140)
                (declare (ignore f))
                (true (search "*pair-delimiters* is " (cdr tuatara.defaults::*init-file-outcome*))
                      "~s" tuatara.defaults::*init-file-outcome*)
@@ -787,7 +788,7 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
              (let ((tuatara.defaults:*config-file* file))
                (multiple-value-bind (f editor) (run-keys "" :text "abc" :width 160)
                  (declare (ignore editor))
-                 (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "line 1: *gui-padding* is \"wide\""))))
+                 (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "line 1 (C-h e): *gui-padding* is \"wide\""))))
              (is equal padding tuatara-user:*gui-padding*)
              (is = 64 tuatara-user:*fill-column*)
              (sb-int:encapsulate message 'said (lambda (f control &rest arguments)
@@ -968,9 +969,9 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
                (let* ((tuatara.defaults:*config-file* file)
                       (frame (run-keys "" :text "abc" :width 160)))
                  (values (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")) frame))))
-        (true (cl-ppcre:scan "(?m)^Read .*init\\.lisp in \\d+\\.\\d ms$" (messages-after "(+ 1 2)")))
+        (true (cl-ppcre:scan "(?m)  Read .*init\\.lisp in \\d+\\.\\d ms$" (messages-after "(+ 1 2)")))
         (multiple-value-bind (said frame) (messages-after "(error \"a mistake\")")
-          (true (cl-ppcre:scan "(?m)^Read .*init\\.lisp in \\d+\\.\\d ms$" said) "~a" said)
+          (true (cl-ppcre:scan "(?m)  Read .*init\\.lisp in \\d+\\.\\d ms$" said) "~a" said)
           (true (tuatara.frontend.fake:fake-frame-showing frame "line 1" "a mistake")))))))
 
 (define-test (config init-file-read-past-running-out-of-stack)
@@ -1028,3 +1029,607 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
       (tuatara.command:set-key-label map "h" "redo it")
       (tuatara.command:define-key map "h x" 'undo)
       (is equal nil (label)))))
+
+;;; An init file that cannot be read, or takes long
+
+(defun joined-words (text)
+  "TEXT with every run of blanks one space, so that filled words are found."
+  (cl-ppcre:regex-replace-all "\\s+" text " "))
+
+(defmacro report-says ((text) &rest words)
+  "Check that TEXT, a report, holds each of WORDS, in their order, however it is filled."
+  (let ((joined (gensym)) (at (gensym)) (word (gensym)))
+    `(let ((,joined (joined-words ,text)) (,at 0))
+       (dolist (,word (list ,@words))
+         (let ((found (search ,word ,joined :start2 ,at)))
+           (true found "no ~s, or not in its place, in ~a" ,word ,joined)
+           (when found (setf ,at found)))))))
+
+(defparameter *not-known-words*
+  "Your evidence directories are not known: NOTHING is treated as evidence in this session. Proceed with caution."
+  "What the report says in capitals when the evidence directories are not known.")
+
+(defun init-session-said (home keys &key pending (width 200))
+  "Run a session typing KEYS whose configuration directory is HOME, the init
+file there its own; three values: what was said, the text the session left,
+and the frontend, WIDTH columns wide. PENDING is the frontend's, a function
+telling whether keys wait. The buffer telling what went wrong with the init file
+is left out, so that KEYS reach the text (INIT-REPORT-SHOWN shows it)."
+  (with-environment-variable ("XDG_CONFIG_HOME" (namestring home))
+    (let ((tuatara.defaults:*config-file* nil)
+          (f (tuatara.frontend.fake:make-fake-frontend :width width :height 10)))
+      (when pending (setf (tuatara.frontend.fake::fake-pending f) pending))
+      (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
+        (when scratch (tuatara.buffer:kill-buffer scratch)))
+      (tuatara.buffer:make-buffer "*scratch*" :text "")
+      (queue-test-keys f keys)
+      (with-messages-said (said)
+        (with-functions-replaced ((tuatara.defaults::show-init-file-report (constantly nil)))
+          (let ((editor (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
+                                                      :buffer (tuatara.buffer:find-buffer "*scratch*"))))
+            (values (said) (session-text editor) f)))))))
+
+(defmacro with-init-home ((home init) &body body)
+  "Run BODY with HOME a new configuration directory and INIT the native name of
+the init file in it, not made, its directory made; the session's trace of
+an init file not read forgotten after, and the tabs the starter init file sets
+for some modes taken back."
+  (let ((dir (gensym "DIR")) (tabs (gensym "TABS")))
+    `(with-test-directory (,dir)
+       (let* ((,home (ensure-directories-exist (merge-pathnames "config/tuatara/" ,dir)))
+              (,init (tuatara.io:path-join ,home "init.lisp"))
+              (,home (merge-pathnames "config/" ,dir))
+              (,tabs tuatara-user:*indent-with-tabs-modes*))
+         (unwind-protect (progn ,@body)
+           (setf tuatara.defaults::*init-file-stop* nil
+                 tuatara-user:*indent-with-tabs-modes* ,tabs))))))
+
+(define-test (config init-file-that-cannot-be-read-is-said)
+  ;; whatever keeps the init file from being read, the editor starts, types, and says that it was not read and
+  ;; why; nothing is written there, and no package counts as unused
+  (flet ((starts-saying (what home &rest words)
+           (multiple-value-bind (said text) (init-session-said home "i a b")
+             (is string= "ab" text "~a: ~a" what text)
+             (dolist (word (list* "Your init file was not read: " words))
+               (true (search word said) "~a: no ~s in ~a" what word said))
+             (is eq :unread (car (alexandria:ensure-list tuatara.defaults::*init-file-outcome*)) what)
+             (true (consp tuatara.defaults::*init-file-stop*) what))))
+    (with-init-home (home init)
+      (put-file init "(setf *tab-width* 3)")
+      (sb-posix:chmod init 0)
+      (starts-saying "no leave to read it" home "ermission denied")
+      (sb-posix:chmod init #o600)
+      (is string= "(setf *tab-width* 3)" (uiop:read-file-string init)))
+    (with-init-home (home init)
+      (put-file init "(setf *tab-width* 3)")
+      (let ((directory (tuatara.io:parent-path init)))
+        (sb-posix:chmod directory 0)
+        (unwind-protect (starts-saying "no leave to look in its directory" home "ermission denied")
+          (sb-posix:chmod directory #o700))))
+    (with-init-home (home init)
+      (sb-posix:mkdir init #o700)
+      (starts-saying "a directory" home "directory")
+      (is eq :directory (tuatara.io:path-kind init)))
+    (with-init-home (home init)
+      (sb-posix:mkfifo init #o600)
+      (starts-saying "a named pipe" home))
+    (with-init-home (home init)
+      (sb-posix:symlink "/nonexistent/dotfiles/init.lisp" init)
+      (starts-saying "a link to nothing" home "it is a link to /nonexistent/dotfiles/init.lisp")
+      (is string= "/nonexistent/dotfiles/init.lisp" (sb-posix:readlink init)))
+    (with-init-home (home init)
+      (sb-posix:symlink "init.lisp" init)
+      (starts-saying "a loop of links" home "it is a link to init.lisp" "links"))))
+
+(define-test (config init-file-not-utf-8-is-said)
+  ;; an init file in another encoding is read as far as it can be, the first line that is not UTF-8 said; a
+  ;; byte-order mark before its first form is no part of it
+  (with-init-home (home init)
+    (flet ((read-with (octets)
+             (with-open-file (out init :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+               (write-sequence octets out))
+             (init-session-said home "")))
+      (unwind-protect
+           (let ((form (tuatara.text:string-octets
+                        "(setf (symbol-value 'tuatara-user::*init-test-mark*) :read)")))
+             (let ((said (read-with (concatenate 'vector (tuatara.text:string-octets (format nil ";; one~%;; f"))
+                                                 #(#xF6) #(10) form))))
+               (true (search "line 2: it is not UTF-8 text there" said) "~a" said))
+             (is eq :read (symbol-value 'tuatara-user::*init-test-mark*))
+             (makunbound 'tuatara-user::*init-test-mark*)
+             (let ((said (read-with (concatenate 'vector #(#xEF #xBB #xBF) form))))
+               (false (search "Error in" said) "~a" said))
+             (is eq :read (symbol-value 'tuatara-user::*init-test-mark*))
+             ;; UTF-16, as some editors elsewhere save
+             (true (search "line 1: it is not UTF-8 text there"
+                           (read-with (concatenate 'vector #(#xFF #xFE)
+                                                   (loop for o across form collect o collect 0))))))
+        (makunbound 'tuatara-user::*init-test-mark*)))))
+
+(defun init-forms-run (home init forms &key (quits 0) (after 1))
+  "Write FORMS, a string, to INIT, the init file of HOME, and run a session with
+it, a form named once it takes half a second; QUITS times \\`C-g' is typed AFTER
+seconds after the start. Three values: what was said, the text the session
+left, and the frontend."
+  (put-file init forms)
+  (let ((patience tuatara.defaults::*init-form-patience*) (left quits) (began (get-internal-real-time)))
+    (unwind-protect
+         (progn
+           (setf tuatara.defaults::*init-form-patience* 1/2)
+           (init-session-said home (format nil "~{~a ~}i a" (make-list quits :initial-element "C-g"))
+                              :pending (lambda (f)
+                                         (declare (ignore f))
+                                         (and (plusp left) (> (tuatara.runtime:seconds-since began) after)
+                                              (decf left)
+                                              t))))
+      (setf tuatara.defaults::*init-form-patience* patience))))
+
+(defmacro with-init-marks ((&rest marks) &body body)
+  "Run BODY, in which an init file sets the variables of TUATARA-USER named by
+MARKS, which have no value before nor after it."
+  `(unwind-protect (progn ,@body)
+     (mapc #'makunbound '(,@marks))))
+
+(define-test (config init-file-form-without-end)
+  ;; a form that never ends is said once it takes long, and C-g gives it up: the forms after it are read
+  (with-init-home (home init)
+    (with-init-marks (tuatara-user::*init-test-mark*)
+      (multiple-value-bind (said text f)
+          (init-forms-run home init ";; a form without end
+(loop)
+(setf (symbol-value '*init-test-mark*) :after)"
+                          :quits 1)
+        (is string= "a" text)
+        (true (search "line 2, is taking long: C-g gives that line up" said) "~a" said)
+        (true (search "line 2: it was given up with C-g" said) "~a" said)
+        (true (tuatara.frontend.fake:fake-frame-showing f "line 2, is taking long"))
+        (is eq :after (symbol-value 'tuatara-user::*init-test-mark*))))))
+
+(define-test (config init-file-form-slow-to-read)
+  ;; a form that runs code as it is read is given up as any other: that code is not run again, and the forms
+  ;; after it are read
+  (with-init-home (home init)
+    (with-init-marks (tuatara-user::*init-test-mark* tuatara-user::*init-test-runs*)
+      (let ((said (init-forms-run home init "(setf (symbol-value '*init-test-runs*) 0)
+(list #.(progn (incf (symbol-value '*init-test-runs*)) (loop)) \")\")
+(setf (symbol-value '*init-test-mark*) :after)" :quits 1)))
+        (true (search "line 2: it was given up with C-g" said) "~a" said)
+        (false (search "was not read past" said) "~a" said)
+        (is eql 1 (symbol-value 'tuatara-user::*init-test-runs*))
+        (true (boundp 'tuatara-user::*init-test-mark*))))))
+
+(define-test (config init-file-quits-give-up-one-form)
+  ;; C-g typed twice, or before a form was named, gives up no form but the one named
+  (with-init-home (home init)
+    (with-init-marks (tuatara-user::*init-test-mark*)
+      (let ((slow (format nil "(let ((end (+ (get-internal-real-time) (* 3/2 internal-time-units-per-second))))
+  (loop until (> (get-internal-real-time) end)) (setf (symbol-value '*init-test-mark*) :whole))~%")))
+        (let ((said (init-forms-run home init (format nil "(loop)~%~a" slow) :quits 2)))
+          (true (search "line 1: it was given up with C-g" said) "~a" said)
+          (true (search "line 2, is taking long" said) "~a" said)
+          (true (boundp 'tuatara-user::*init-test-mark*) "typed twice: ~a" said))
+        (makunbound 'tuatara-user::*init-test-mark*)
+        (let ((said (init-forms-run home init slow :quits 1 :after 0)))
+          (true (boundp 'tuatara-user::*init-test-mark*) "typed before: ~a" said))))))
+
+(define-test (config init-file-form-not-left-in-c)
+  ;; C-g never leaves a C function in the middle, whose locks would stay locked: the form goes on until Lisp runs,
+  ;; named all the same, and said to be out of reach once it stays so
+  (with-init-home (home init)
+    (with-init-marks (tuatara-user::*init-test-mark*)
+      (let ((seconds tuatara.defaults::*init-form-stuck-seconds*))
+        (unwind-protect
+             (progn
+               (setf tuatara.defaults::*init-form-stuck-seconds* 1/2)
+               (multiple-value-bind (said text f)
+                   (init-forms-run home init "(progn (sleep 2) (setf (symbol-value '*init-test-mark*) :whole))"
+                                   :quits 1 :after 1/2)
+                 (declare (ignore text))
+                 (true (tuatara.frontend.fake:fake-frame-showing f "line 1, is taking long"))
+                 (true (tuatara.frontend.fake:fake-frame-showing f "Line 1 cannot be given up yet" "tuatara -Q"))
+                 (true (boundp 'tuatara-user::*init-test-mark*) "~a" said)))
+          (setf tuatara.defaults::*init-form-stuck-seconds* seconds))))))
+
+(define-test (config init-file-form-waiting-given-up)
+  ;; a form that waits for a program, nearly always inside the system's call, is named and given up all the same
+  (with-init-home (home init)
+    (with-init-marks (tuatara-user::*init-test-mark*)
+      (let ((said (init-forms-run home init "(progn (sb-ext:run-program \"/usr/bin/sleep\" '(\"6\"))
+  (setf (symbol-value '*init-test-mark*) :whole))" :quits 1)))
+        (true (search "line 1: it was given up with C-g" said) "~a" said)
+        (false (boundp 'tuatara-user::*init-test-mark*))))))
+
+(define-test (config init-file-form-that-reads-forms)
+  ;; a form that reads forms of its own is still watched after them
+  (with-init-home (home init)
+    (with-init-marks (tuatara-user::*init-test-mark*)
+      (let ((said (init-forms-run home init
+                                  "(let ((end (+ (get-internal-real-time) (* 4 internal-time-units-per-second))))
+  (tuatara.defaults::map-text-forms \"1 2\" #'list)
+  (loop until (> (get-internal-real-time) end))
+  (setf (symbol-value '*init-test-mark*) :whole))" :quits 1)))
+        (true (search "line 1: it was given up with C-g" said) "~a" said)
+        (false (boundp 'tuatara-user::*init-test-mark*))))))
+
+(define-test (config init-file-trouble-stays-in-sight)
+  ;; at 80 columns why the init file was not read is on the echo row whole, and once a key has cleared it the mode
+  ;; line still says that it was not read; *Messages* says what is not known
+  (with-init-home (home init)
+    (flet ((shows (forms mode sign echoed &rest words)
+             (put-file init forms)
+             (sb-posix:chmod init mode)
+             (multiple-value-bind (said text f) (init-session-said home "i a b" :width 80)
+               (sb-posix:chmod init #o600)
+               (is string= "ab" text)
+               (true (tuatara.frontend.fake:fake-frame-showing f echoed) "~a: not on the echo row" echoed)
+               (true (search sign (tuatara.frontend.fake:fake-screen-across-rows
+                                   (first (tuatara.frontend.fake::fake-history f))))
+                     "~a: not on the mode line at the end" sign)
+               (dolist (word words) (true (search word said) "no ~s in ~a" word said)))))
+      (shows "(setf *tab-width* 3)" 0 "Init file not read"
+             "Init file not read (C-h e): Permission denied; evidence directories not known"
+             "Permission denied. None of the settings in " "evidence directories are not known"
+             "nor untrusted directories it adds")
+      (shows (format nil "(list 1)~%(setf *evidence-directories* '(\"/x/\")") #o600 "Init file not read to its end"
+             "Init file read to line 2 only (C-h e): "
+             "not read past line 2: evidence directories and untrusted directories set from there on are not known")
+      (shows (format nil "(list 1)~%(setf *evidence-directories* (car 1))") #o600 "Init file: a line failed"
+             "Init file, line 2 (C-h e): " "The evidence directories and untrusted directories line 2")
+      (put-file init "(list 1)")
+      (false (tuatara.frontend.fake:fake-frame-showing (nth-value 2 (init-session-said home "i a")) "Init file")))))
+
+(defun starter-with-evidence (form)
+  "The starter init file, FORM, a string, standing where it has the evidence
+directories, inside the starter's block of settings, in place of the comment."
+  (let* ((starter tuatara.defaults::*starter-config*)
+         (at (search ";; (setf *evidence-directories*" starter))
+         (end (search (string #\Newline) starter :start2 (search ":then \"evidence\")))" starter :start2 at))))
+    (concatenate 'string (subseq starter 0 at) form (subseq starter end))))
+
+(define-test (config init-file-failures-inside-a-block)
+  ;; whatever keeps the evidence directories from being set where the starter init file has them, inside a
+  ;; load-package, is a failure of the init file: on the mode line, for self-check, and known not to be known
+  (with-init-home (home init)
+    (flet ((shows (form outcome known &rest words)
+             (let* ((old tuatara-user:*evidence-directories*)
+                    (quits (if (search "(loop)" form) 1 0)))
+               (unwind-protect
+                    (multiple-value-bind (said text f)
+                        (init-forms-run home init (starter-with-evidence form) :quits quits)
+                      (declare (ignore text))
+                      (is eq outcome (car (alexandria:ensure-list tuatara.defaults::*init-file-outcome*)) form)
+                      (is eq known (tuatara.defaults::directories-known-p) form)
+                      (is eq (not (eq outcome :read))
+                          (and (search " Init file" (tuatara.frontend.fake:fake-screen-across-rows
+                                                     (first (tuatara.frontend.fake::fake-history f))))
+                               t)
+                          "the sign for ~a" form)
+                      (dolist (word words)
+                        (true (search word said) "~a: no ~s in ~a" form word said)
+                        (true (search word (tuatara.defaults::init-file-trouble)) "~a: no ~s for self-check" form
+                              word)))
+                 (setf tuatara-user:*evidence-directories* old)))))
+      (shows "" :read t)
+      (shows "(setf *evidence-directories* '(\"/no-such-cases/\"))" :read t)
+      (shows "(setf *evidence-directories* (list (no-such-function)))" :error nil "NO-SUCH-FUNCTION")
+      (shows "(setf *evidence-directories* \"/no-such-cases/\")" :error nil
+             "*evidence-directories* is \"/no-such-cases/\"")
+      (shows "(progn (loop) (setf *evidence-directories* '(\"/no-such-cases/\")))" :error nil "given up with C-g")
+      (shows "(setf *evidence-directories* '(\"/no-such-cases/\")" :stopped nil "a bracket or a quote is not closed")
+      ;; what fails beside it, and cannot set it, is a failure and no more
+      (shows "(error \"beside it\") (setf *evidence-directories* '(\"/no-such-cases/\"))" :error t "beside it"))))
+
+(define-test (config init-file-package-that-did-not-load)
+  ;; a load-package whose source is not there leaves its :config unrun: a failure of the init file, and evidence
+  ;; directories set there are not known, nor while the block has still to run
+  (with-init-home (home init)
+    (flet ((known (forms)
+             ;; what waits for a group of the test's waits no longer after it
+             (let ((tuatara.packages::*packages-waiting* '())) (init-forms-run home init forms))
+             (tuatara.defaults::directories-known-p)))
+      (let ((missing "(load-package \"no-such-pack\" :source \"/no-such-directory/\" :config ~a)"))
+        (false (known (format nil missing "(setf *evidence-directories* '(\"/no-such-cases/\"))")))
+        (true (search "is not there" (tuatara.defaults::init-file-trouble)))
+        (true (known (format nil missing "(setf *tab-width* 3)")))
+        (is eq :error (car (alexandria:ensure-list tuatara.defaults::*init-file-outcome*))))
+      (false (known "(load-package \"some-group\" :after \"another-group\"
+  :config (setf *evidence-directories* '(\"/no-such-cases/\")))"))
+      (false (known "(defun no-such-settings () (car 1)) (no-such-settings)"))
+      (true (known "(bind-key \"C-c u\" 'no-such-command)")))
+    ;; a file that cannot be read tells nothing of them
+    (put-file init "(list 1)")
+    (sb-posix:chmod init 0)
+    (init-session-said home "")
+    (sb-posix:chmod init #o600)
+    (false (tuatara.defaults::directories-known-p))))
+
+(define-test (config init-file-words-without-the-stream)
+  ;; why the reading stopped is said without Lisp's own words for the text it reads, on one line
+  (with-init-home (home init)
+    (dolist (forms '("(list 1))" "(list no-such-package:thing)"))
+      (let ((said (init-forms-run home init forms)))
+        (true (search "Error in" said))
+        (false (search "Stream:" said) "~a" said)
+        (false (search "^J" said) "~a" said)
+        (false (search "STREAM" (tuatara.defaults::init-file-trouble)))))))
+
+(define-test (config init-file-mended-with-a-cache-directory-chosen)
+  ;; while an evidence entry cannot be read nothing is written in the cache directory you chose either; the init
+  ;; file is still opened, to mend the entry
+  (with-init-home (home init)
+    (put-file init "(list 1)")
+    (let ((cache tuatara-user:*cache-directory*) (tuatara.defaults:*config-file* init))
+      (unwind-protect
+           (with-evidence-directories ('((:regex "(")))
+             (setf tuatara-user:*cache-directory* (ensure-directories-exist (merge-pathnames "chosen-cache/" home)))
+             (fail (tuatara.io:cache-directory) 'tuatara.io:writing-refused)
+             (false (tuatara.defaults::untrusted-cache-p init))
+             (true (tuatara.defaults::untrusted-cache-p
+                    (format nil "~a~aa.txt" (tuatara.io:native tuatara-user:*cache-directory*)
+                            (first tuatara.defaults::*untrusted-cache*)))))
+        (setf tuatara-user:*cache-directory* cache)))))
+
+(define-test (config init-file-on-a-drive-that-does-not-answer)
+  ;; the init file on a server that does not answer is never looked at by the editor itself: the start goes on
+  ;; once a program asking there has had its time, and says so
+  (with-init-home (home init)
+    (put-file init "(setf (symbol-value 'tuatara-user::*init-test-mark*) :read)")
+    (let ((slow (merge-pathnames "slow" home)) (seconds tuatara.defaults::*drive-answer-seconds*))
+      (put-file slow (format nil "#!/bin/sh~%exec sleep 60~%"))
+      (sb-posix:chmod slow #o700)
+      (with-mounted-remote (home)
+        (unwind-protect
+             (progn
+               (setf tuatara.defaults::*drive-answer-seconds* 1/2)
+               (with-functions-replaced ((tuatara.io:system-program (constantly (namestring slow))))
+                 ;; nor is another file of that directory: user-dirs.dirs, for a buffer visiting no file
+                 (is equal '(0 0)
+                     (multiple-value-list
+                      (counting-calls (tuatara.io:download-directory)
+                        (nth-value 1 (counting-calls (tuatara.defaults::init-file-text)
+                                       (multiple-value-bind (said text) (init-session-said home "i a")
+                                         (is string= "a" text)
+                                         (true (search "its drive did not answer" said) "~a" said))))))))
+               (false (boundp 'tuatara-user::*init-test-mark*))
+               (report-says ((tuatara.defaults::init-file-report-text))
+                            "exists but could not be read" *not-known-words* "its drive did not answer"
+                            "look at the network")
+               ;; one that answers is read as any other
+               (setf tuatara.defaults::*drive-answer-seconds* seconds)
+               (init-session-said home "")
+               (is eq :read (symbol-value 'tuatara-user::*init-test-mark*)))
+          (setf tuatara.defaults::*drive-answer-seconds* seconds)
+          (makunbound 'tuatara-user::*init-test-mark*))))))
+
+(define-test (config init-file-keeps-its-reader-to-itself)
+  ;; what an init file changes of Lisp's reader and printer holds to its end, and no longer
+  (with-init-home (home init)
+    (put-file init "(setf (readtable-case *readtable*) :preserve)
+(SETF *READ-BASE* 16 *PRINT-BASE* 2 *PRINT-CASE* :DOWNCASE *PRINT-LENGTH* 1 *READ-EVAL* NIL)
+(SETF (SYMBOL-VALUE 'TUATARA-USER::*INIT-TEST-MARK*) 10)
+(IN-PACKAGE :CL-USER)")
+    (let ((*readtable* (copy-readtable nil)) (*read-base* 10) (*print-base* 10) (*print-case* :upcase)
+          (*print-length* nil) (*read-eval* t) (package *package*))
+      (unwind-protect
+           (let ((said (init-session-said home "")))
+             (false (search "Error in" said) "~a" said)
+             (is = 16 (symbol-value 'tuatara-user::*init-test-mark*))
+             (is eq :upcase (readtable-case *readtable*))
+             (is equal '(10 10 :upcase nil t)
+                 (list *read-base* *print-base* *print-case* *print-length* *read-eval*))
+             (is eq package *package*))
+        (makunbound 'tuatara-user::*init-test-mark*)))))
+
+;;; The buffer that tells what went wrong with the init file
+
+(defun init-report-after (home init forms &rest options)
+  "The text of the buffer shown in front as a session starts with FORMS in INIT, the
+init file of HOME, OPTIONS as INIT-FORMS-RUN takes them, and its name as a second
+value."
+  (put-file init forms)
+  (apply #'init-report-shown home options))
+
+(defun init-report-shown (home &key (quits 0) files)
+  "The text of the buffer shown in front as a session starts with the init file of
+HOME there, its lines joined; its name, whether it is read-only, and the frontend.
+FILES are opened, \\`C-g' typed QUITS times."
+  (let ((patience tuatara.defaults::*init-form-patience*) (left quits) (began (get-internal-real-time)))
+    (unwind-protect
+         (with-environment-variable ("XDG_CONFIG_HOME" (namestring home))
+           (setf tuatara.defaults::*init-form-patience* 1/2)
+           (let ((tuatara.defaults:*config-file* nil)
+                 (tuatara-user:*untrusted-directories*
+                   (tuatara.runtime:setting-standard-value 'tuatara-user:*untrusted-directories*))
+                 (f (tuatara.frontend.fake:make-fake-frontend :width 80 :height 24)))
+             (setf (tuatara.frontend.fake::fake-pending f)
+                   (lambda (f)
+                     (declare (ignore f))
+                     (and (plusp left) (> (tuatara.runtime:seconds-since began) 1) (decf left) t)))
+             (queue-test-keys f (format nil "~{~a~^ ~}" (make-list quits :initial-element "C-g")))
+             (with-messages-said (said)
+               (let* ((editor (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :files files))
+                      (buffer (session-buffer editor)))
+                 (values (session-text editor) (tuatara.buffer:buffer-name buffer)
+                         (tuatara.buffer:buffer-read-only-p buffer) f editor)))))
+      (setf tuatara.defaults::*init-form-patience* patience))))
+
+(define-test (config init-file-report-for-each-failure)
+  ;; whatever goes wrong with the init file, a buffer tells of it in front as the editor starts, what happened
+  ;; first, then what holds of the evidence directories, why, and what to do; read-only, no line past the column
+  (with-init-home (home init)
+    (flet ((shown (forms &rest options)
+             (multiple-value-bind (text name read-only) (apply #'init-report-after home init forms options)
+               (is string= "*Init file*" name)
+               (true read-only)
+               (false (find-if (lambda (line) (> (length line) 72)) (uiop:split-string text :separator '(#\Newline)))
+                      "~a" text)
+               text)))
+      (report-says ((shown (format nil "(list 1)~%(setf *evidence-directories* (no-such-function 1))")))
+                   "was read, but line 2 failed" *not-known-words* "the standard ones" "Why" "Line 2:"
+                   "NO-SUCH-FUNCTION" "(setf *evidence-directories* (no-such-function 1))" "What to do"
+                   "misspelt name" "start Tuatara again")
+      (report-says ((shown (format nil "(car 1)~%(car 2)")))
+                   "lines 1, 2 failed" "evidence directories are known: the init file names none" "Line 1:"
+                   "LIST (car 1) Line 2:"
+                   "put a ; before")
+      (report-says ((shown (format nil "(list 1)~%~%(setf *evidence-directories* '(\"/no-such-cases/\")")))
+                   "was read only to line 3" *not-known-words*
+                   "Directories named as evidence from line 3 on are NOT treated as evidence: files in them can be"
+                   "a bracket or a quote is not closed"
+                   "(setf *evidence-directories*" "The form that begins on line 3 is never closed")
+      (report-says ((shown "(loop)" :quits 1))
+                   "line 1 failed" "given up with C-g" "(loop)" "you gave it up")
+      (report-says ((shown "(setf *tab-width* :wide)"))
+                   "line 1 failed" "evidence directories are known" "a value it does not take")
+      (report-says ((shown (starter-with-evidence "(setf *evidence-directories* (list (no-such-function)))")))
+                   " failed" *not-known-words* "NO-SUCH-FUNCTION" "config of tuatara"
+                   "(setf *evidence-directories* (list (no-such-function)))" "What to do")
+      (report-says ((shown "(load-package \"no-such-pack\" :source \"/no-such-directory/\")"))
+                   "evidence directories are known" "is not there" "was not loaded: look at its :source")
+      ;; one set before another failed: it holds, and no more is claimed
+      (let ((old tuatara-user:*evidence-directories*))
+        (unwind-protect
+             (let ((text (shown (format nil "(setf *evidence-directories* '(\"/no-such-cases/\"))~%~
+                                             (push (car 1) *evidence-directories*)"))))
+               (report-says (text) "may not all be known: ONLY those of the 1 entry in force")
+               (false (search "NOTHING" text)))
+          (setf tuatara-user:*evidence-directories* old)))
+      ;; one set before the file ends early: those named further down are said not to count
+      (let ((old tuatara-user:*evidence-directories*))
+        (unwind-protect
+             (report-says ((shown (format nil "(setf *evidence-directories* '(\"/no-such-cases/\"))~%(list 1~%~
+                                               (push \"/no-such-other/\" *evidence-directories*)")))
+                          "was read only to line 2" "ONLY those of the 1 entry in force"
+                          "Directories named as evidence from line 2 on are NOT treated as evidence")
+          (setf tuatara-user:*evidence-directories* old)))
+      ;; untrusted directories that failed leave the evidence known
+      (let ((text (shown "(setf *untrusted-directories* (car 1))")))
+        (report-says (text) "evidence directories are known"
+                     "Untrusted directories you added are not known; the standard")
+        (false (search "NOTHING" text))))))
+
+(define-test (config init-file-report-when-unreadable)
+  ;; an init file that cannot be read is told of with its owner and mode and the command that gives leave, for the
+  ;; file or the directory that refuses; one that is no UTF-8 with the octet; nothing is said of one not there
+  (with-init-home (home init)
+    (put-file init "(list 1)")
+    (sb-posix:chmod init 0)
+    (let ((text (init-report-shown home)))
+      (report-says (text) "exists but could not be read" *not-known-words*
+                   "Directories it names as evidence are NOT treated as evidence: files in them can be changed."
+                   "Why" "Permission denied" "What to do"
+                   "belongs to you and has the mode ---------- (0000)")
+      (true (search (format nil "chmod u+r ~a" (tuatara.text:shell-quoted init)) text) "~a" text))
+    (is = 0 (logand #o777 (sb-posix:stat-mode (sb-posix:stat init))))
+    (sb-posix:chmod init #o600)
+    (let ((directory (tuatara.io:parent-path init)))
+      (sb-posix:chmod directory 0)
+      (let ((text (unwind-protect (init-report-shown home) (sb-posix:chmod directory #o700))))
+        (true (search "chmod u+x " text) "~a" text)))
+    (with-open-file (out init :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+      (write-sequence #(59 32 97 10 59 32 #xF6 10) out))
+    (report-says ((init-report-shown home)) "line 2 failed" "not UTF-8" "octet 7 of the file")
+    (delete-file init)
+    (sb-posix:symlink "/nonexistent/init.lisp" init)
+    (report-says ((init-report-shown home)) "could not be read" "it is a link to /nonexistent/init.lisp"))
+  (with-init-home (home init)
+    (put-file init "(list 1)")
+    (false (string= "*Init file*" (nth-value 1 (init-report-shown home)))))
+  (with-init-home (home init)
+    ;; none there: a starter is written, and no report shown
+    (false (string= "*Init file*" (nth-value 1 (init-report-shown home))))
+    (true (tuatara.io:path-kind init))))
+
+(define-test (config init-file-report-in-front)
+  ;; the report stands in front of the file named on the command line, which is opened behind it: q shows that, RET
+  ;; opens the init file at the line that failed; and it is shown once
+  (with-init-home (home init)
+    (put-file init (format nil "(list 1)~%(car 2)~%(list 3)"))
+    (let ((other (tuatara.io:native (merge-pathnames "other.txt" home))))
+      (put-file other "kea")
+      (flet ((after (keys)
+               (with-environment-variable ("XDG_CONFIG_HOME" (namestring home))
+                 (let ((tuatara.defaults:*config-file* nil)
+                       (f (tuatara.frontend.fake:make-fake-frontend :width 80 :height 24)))
+                   (queue-test-keys f keys)
+                   (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :files (list other))))))
+        (let ((editor (after "")))
+          (is string= "*Init file*" (tuatara.buffer:buffer-name (session-buffer editor)))
+          (true (tuatara.buffer:find-buffer "other.txt")))
+        (is string= "kea" (session-text (after "q")))
+        (let ((editor (after "RET")))
+          (is string= "init.lisp" (tuatara.buffer:buffer-name (session-buffer editor)))
+          (is = 9 (session-point editor)))
+        (is = 1 (length (tuatara.command:editor-windows (after ""))))))))
+
+(define-test (config init-file-report-shows-codes)
+  ;; what the init file holds shows as text, control characters and those that turn text as codes, and no key's mark
+  ;; in it is read as a key
+  (with-init-home (home init)
+    (let ((text (init-report-after home init (format nil "(error \"a~ab~ac~ad\")" (code-char 27) (code-char #x202E)
+                                                     (code-char #xFDD0)))))
+      (dolist (code (list 27 #x202E #xFDD0)) (false (find (code-char code) text) "~x" code))
+      (report-says (text) "a^[b<202E>c<FDD0>d"))))
+
+(define-test (config init-file-report-of-an-evidence-entry)
+  ;; an entry of the evidence directories that cannot be read: the init file was read, every file counts as
+  ;; evidence, and the report says so
+  (with-init-home (home init)
+    (let ((old tuatara-user:*evidence-directories*))
+      (unwind-protect
+           (let ((text (init-report-after home init "(setf *evidence-directories* '((:regex \"(\")))")))
+             (report-says (text) "was read, but an entry of *evidence-directories* in it cannot be read"
+                          "EVERY file counts as evidence" "cannot be read:" "Mend the entry")
+             (false (search "NOTHING" text)))
+        (setf tuatara-user:*evidence-directories* old)))))
+
+(define-test (config init-file-report-says-evidence-unread)
+  ;; the mode line of *Init file* itself says that the evidence setting is unread, as every file's does
+  (with-init-home (home init)
+    (let ((old tuatara-user:*evidence-directories*))
+      (flet ((sign-p (forms)
+               (init-report-after home init forms)
+               (let ((buffer (tuatara.buffer:find-buffer "*Init file*")))
+                 (search "Evidence: setting unread"
+                         (or (first (tuatara.defaults::evidence-mode-line nil buffer)) "")))))
+        (unwind-protect
+             (progn (true (sign-p "(setf *evidence-directories* '((:regex \"(\")))"))
+                    (false (sign-p "(setf *evidence-directories* '()) (car 1)")))
+          (setf tuatara-user:*evidence-directories* old))))))
+
+(define-test (config init-file-misspelt-settings)
+  ;; a name given a value as if it were a setting is told with its line, and the setting it may be; a variable of
+  ;; one's own, a package's setting named before the package loads, and what a form binds itself are not
+  (with-init-home (home init)
+    (let ((old tuatara-user:*tab-width*))
+      (unwind-protect
+           (with-init-marks (tuatara-user::*tab-widht* tuatara-user::*no-such-thing-at-all* tuatara-user::*kea-colour*
+                             tuatara-user::*own-of-mine* tuatara-user::*first-own* tuatara-user::plain-name)
+             (let ((text (init-report-after home init
+                                            (format nil "(list 1)~%(progn (setf *tab-width* 3~%  *tab-widht* 4))~%~
+                                                         (setq *no-such-thing-at-all* 1)"))))
+               (report-says (text) "lines 2, 4 failed" "*tab-widht* is no setting: did you mean *tab-width*?"
+                            "*no-such-thing-at-all* is no setting" "look for a misspelt name")
+               (is = 3 tuatara-user:*tab-width*))
+             (init-report-after home init "(load-package \"kea\" :disabled t) (setf *kea-colour* 1)
+(defvar *own-of-mine*) (setf *own-of-mine* 2) (setf *first-own* 2) (defparameter *first-own* 3)
+(let ((*print-base* 10)) (setf *print-base* 8)) (setf plain-name 2)")
+             (is eq :read tuatara.defaults::*init-file-outcome*))
+        (setf tuatara-user:*tab-width* old)))))
+
+(define-test (config init-file-report-in-a-terminal)
+  ;; the same words for a terminal, the keys in them unmarked
+  (with-init-home (home init)
+    (let ((text (init-report-after home init "(car 1)")))
+      (is string= text (with-output-to-string (out) (tuatara.defaults:write-init-file-report out)))
+      (init-report-after home init "(list 1)")
+      (is string= "" (with-output-to-string (out) (tuatara.defaults:write-init-file-report out))))))
+
+(define-test (config init-file-trouble-one-sentence)
+  ;; a reason that ends in a full stop is not followed by "; ", and the key stands before it
+  (dolist (kind '(:unread :stopped :error))
+    (let ((tuatara.defaults::*init-file-outcome* (list kind))
+          (tuatara.defaults::*init-file-stop* (cons 2 "The function NO-SUCH is undefined.")))
+      (let ((words (tuatara.defaults::init-file-trouble-echoed)))
+        (true (search "undefined; " words) "~a" words)
+        (true (< (search "(C-h e)" words) (search "NO-SUCH" words)) "~a" words)))))

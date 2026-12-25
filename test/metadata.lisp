@@ -117,8 +117,9 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
                #xFF #xDA 0 2 #xFF #xD9)))
 
 (defun png-chunk (type data)
-  "A PNG chunk of TYPE holding DATA (its check left 0)."
-  (octets-of (be-octets (length data) 4) type data 0 0 0 0))
+  "A PNG chunk of TYPE holding DATA, with its check."
+  (let ((checked (octets-of type data)))
+    (octets-of (be-octets (length data) 4) checked (be-octets (tuatara.io:crc32 checked 0 (length checked)) 4))))
 
 (defun box (type &rest contents)
   "An MP4 box of TYPE holding CONTENTS."
@@ -245,7 +246,8 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
          (before (bytes-consed))
          (note (format nil "~{~a~}" (tuatara:octets-metadata png :png)))
          (made (- (bytes-consed) before)))
-    (true (< made (* 64 1024 1024)) "~:d octets made" made)
+    ;; each is read in every encoding it may be in
+    (true (< made (* 128 1024 1024)) "~:d octets made" made)
     (true (< (length note) (* 1200 1024)) "a note of ~:d characters" (length note))
     (note-has note "- Not read :: 1,000 texts more")))
 
@@ -322,6 +324,123 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
 
 ;;; PDF
 
+(defun png-test-octets (&rest chunks)
+  "A PNG of one dot with CHUNKS, each (TYPE . DATA), before its picture."
+  (octets-of #x89 "PNG" 13 10 26 10 (png-chunk "IHDR" (octets-of (be-octets 1 4) (be-octets 1 4) 8 6 0 0 0))
+             (apply #'octets-of (loop for (type . data) in chunks collect (png-chunk type data)))
+             (png-chunk "IEND" #())))
+
+(defun bmp-test-octets (&optional (between #()))
+  "A BMP of 9 by 4 dots in two colours, BETWEEN standing after its colours and before its pixels."
+  (octets-of "BM" (le-octets (+ 78 (length between)) 4) (be-octets 0 4) (le-octets (+ 62 (length between)) 4)
+             (le-octets 40 4) (le-octets 9 4) (le-octets 4 4) (le-octets 1 2) (le-octets 1 2) (be-octets 0 24)
+             0 0 0 0 255 255 255 0 between (make-array 16 :initial-element 85)))
+
+(defun bmp-with-header (size depth between &key (compression 0) (colours 0) (rest #()))
+  "A BMP of one dot of DEPTH bits, packed as COMPRESSION says and with COLOURS said, its header of SIZE octets
+ending in REST, what a longer one has past the first 40, and BETWEEN standing after its header and before its pixels."
+  (octets-of "BM" (be-octets 0 8) (le-octets (+ 14 size (length between)) 4)
+             (le-octets size 4) (le-octets 1 4) (le-octets 1 4) (le-octets 1 2) (le-octets depth 2)
+             (le-octets compression 4) (be-octets 0 12) (le-octets colours 4) (be-octets 0 4)
+             rest between (be-octets 0 4)))
+
+(define-test (metadata kinds-of-telling-data)
+  ;; the kinds alone; what says how large a picture is and how it is coloured tells of nobody
+  (flet ((kinds (octets kind) (multiple-value-list (tuatara.defaults::picture-telling-data octets kind)))
+         (exif (&rest tags) (png-test-octets (cons "eXIf" (tiff-test-octets tags nil nil nil)))))
+    (is equal '(("camera" "date" "place (GPS)" "author" "comment" "program" "a small picture within it") nil)
+        (kinds (jpeg-test-octets) :jpeg))
+    (is equal '(() nil) (kinds (png-test-octets (cons "pHYs" (octets-of (be-octets 2835 4) (be-octets 2835 4) 1))
+                                                (cons "iCCP" (octets-of "Kea profile" 0 0 1 2 3)))
+                               :png))
+    (is equal '(() nil)
+        (kinds (exif '(#x0100 3 (40)) '(#x0101 3 (30)) '(#x0112 3 (1)) '(#x011A 5 ((72 . 1))) '(#x0128 3 (2))) :png))
+    (is equal '(("author") nil) (kinds (exif '(#x013B 2 "Ana Timaru")) :png))
+    (is equal '(("date") nil) (kinds (png-test-octets (cons "tIME" (octets-of (be-octets 2026 2) 3 2 10 0 0))) :png))
+    (is equal '(("other data") nil) (kinds (png-test-octets (cons "tEXt" (octets-of "Mood" 0 "calm"))) :png))
+    ;; what the report does not read is said
+    (let ((tuatara.defaults::*metadata-xmp-most* 10)) (true (second (kinds (jpeg-test-octets) :jpeg))))
+    (let ((tuatara.defaults::*metadata-largest-read* 10)) (is equal '(() t) (kinds (jpeg-test-octets) :jpeg)))
+    ;; a picture cut short, or with something after its end, words a reader passes over, and those of each kind
+    (is equal '(("author") t)
+        (kinds (let ((whole (exif '(#x013B 2 "Ana Timaru")))) (subseq whole 0 (- (length whole) 12)))
+               :png))
+    (is eq t (second (kinds (subseq (jpeg-test-octets) 0 60) :jpeg)))
+    (is eq t (second (kinds (octets-of (png-test-octets) "Ana Timaru") :png)))
+    (is equal '(("comment") nil) (kinds (gif-of (octets-of #x21 #xFE 10 "Ana Timaru" 0)) :gif))
+    (is equal '(("author") nil) (kinds (photoshop-with #x404 (octets-of #x1C 2 80 0 10 "Ana Timaru")) :jpeg))
+    (is eq t (second (kinds (photoshop-with #x404 (octets-of #x1C 2 80 0 90 "Ana Timaru")) :jpeg)))
+    (is eq t (second (kinds (photoshop-with 2000 (octets-of "Ana Timaru")) :jpeg)))
+    ;; a BMP has nothing to tell of, unless it holds what nothing here looks at
+    (is equal '(() nil) (kinds (bmp-test-octets) :bmp))
+    (is equal '(() t) (kinds (octets-of (bmp-test-octets) "Ana Timaru") :bmp))
+    (is equal '(() t) (kinds (bmp-test-octets "Ana Timaru") :bmp))
+    (is equal '(() t) (kinds (subseq (bmp-test-octets) 0 70) :bmp))
+    ;; several share one allowance, and each says when it was not read for want of it
+    (let ((tuatara.defaults::*report-most-octets* 3000) (picture (exif '(#x013B 2 "Ana Timaru"))))
+      (tuatara.defaults::with-report-room
+        (is equal '(("author") nil) (kinds picture :png))
+        (loop repeat 20 do (kinds picture :png))
+        (is eq t (second (kinds picture :png)))
+        (is eq t (second (kinds picture :png)))
+        ;; what refused one is said of the next too
+        (loop repeat 2
+              do (note-has (format nil "~{~a~}" (tuatara:octets-metadata picture :png))
+                           "stopped there: no more than"))))))
+
+(define-test (metadata bmp-accounted-for)
+  ;; its header, colours and pixels say nothing; what stands between and after them is told, and the profile it names
+  (let ((note (reported (bmp-test-octets))))
+    (false (search "Not read" note) "~a" note)
+    (false (search "Damaged" note) "~a" note))
+  (note-has (reported (bmp-test-octets "Meet at the ridge")) "17 octets from octet 62")
+  (note-has (reported (bmp-test-octets "Meet at the ridge")) "\"Meet at the ridge\"")
+  (note-has (reported (octets-of (bmp-test-octets) "Weka at the ridge")) "\"Weka at the ridge\" at octet 78")
+  (note-has (reported (subseq (bmp-test-octets) 0 70)) "ends before its pixels do")
+  (flet ((with-profile (kind profile)
+           ;; its place is counted from the header, past which stands one dot
+           (reported (octets-of (bmp-with-header 124 32 #() :rest (octets-of (be-octets 0 16) kind (be-octets 0 52)
+                                                                             (le-octets 128 4)
+                                                                             (le-octets (length profile) 4)
+                                                                             (be-octets 0 4)))
+                                profile))))
+    (note-has (with-profile "KNIL" "C:/Ana/kea.icc") "- Colour profile :: C:/Ana/kea.icc")
+    (note-has (with-profile "DEBM" "Ana at the ridge") "its colour profile (16 octets from octet 142"))
+  ;; words in its header, in the part that is to be zero and in the size it gives itself, and no whole header
+  (note-has (reported (bmp-with-header 124 24 #()
+                                       :rest (octets-of (be-octets 0 20) "Meet at the ridge" (be-octets 0 47))))
+            "its header")
+  (let ((picture (bmp-test-octets)))
+    (note-has (reported (replace (copy-seq picture) (octets-of "Kea!") :start1 6))
+              "the part of its header that is to be zero, 4 octets from octet 6")
+    (note-has (reported (replace (copy-seq picture) (octets-of "Kea!") :start1 2))
+              "the size it says the file has, which is another, 4 octets from octet 2")
+    (note-has (reported (subseq picture 0 30)) "has no whole header"))
+  ;; the masks of 16 bits a dot, three or four, and nothing past them
+  (loop for (compression . masks) in '((3 . 12) (6 . 16))
+        do (false (search "Not read" (reported (bmp-with-header 40 16 (be-octets 1 masks) :compression compression))))
+           (note-has (reported (bmp-with-header 40 16 (octets-of (be-octets 1 masks) "Meet at the ridge")
+                                                :compression compression))
+                     (format nil "17 octets from octet ~d" (+ 54 masks)))))
+
+(define-test (metadata bmp-colours-no-more-than-there-can-be)
+  ;; however many its header says: 256 at most, or as many as its dots can tell apart
+  (loop for (depth most) in '((1 2) (4 16) (8 256) (24 256) (32 256))
+        for hidden = (octets-of (make-array (* 4 most) :initial-element 7) "Meet Ana at the ridge")
+        do (dolist (said '(5000 #xFFFFFFFF))
+             (let ((picture (bmp-with-header 40 depth hidden :colours said)))
+               (note-has (reported picture)
+                         (format nil "21 octets from octet ~:d, where something looks like words, \"Meet Ana"
+                                 (+ 54 (* 4 most))))
+               (is equal '(nil t) (multiple-value-list (tuatara.defaults::picture-telling-data picture :bmp)))))))
+
+(define-test (metadata memory-run-out-said-in-words)
+  (let ((note (format nil "~{~a~}" (tuatara.defaults::metadata-part (error 'sb-kernel::heap-exhausted-error)))))
+    (note-has note "could not be read: memory ran out")
+    (false (search "SB-KERNEL" note)))
+  (is string= "memory ran out"
+      (tuatara.runtime:condition-words (make-condition 'sb-kernel::heap-exhausted-error) :headline t)))
+
 (define-test (metadata png-packed-text-bounded)
   ;; many small packed texts standing for a great deal each: each inflated to a bound, all of them to another
   (let* ((bomb (tuatara.io::deflate (make-array (* 1024 1024) :element-type '(unsigned-byte 8) :initial-element 0)))
@@ -336,10 +455,12 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
                           (push (getf keys :limit) limits)
                           (apply function octets start end keys)))
     (unwind-protect
-         (let ((note (format nil "~{~a~}" (tuatara.defaults::png-metadata octets))))
+         (let ((note (let ((tuatara.defaults::*report-most-octets* (* 4 1024 1024)))
+                       (tuatara.defaults::with-report-room
+                         (format nil "~{~a~}" (tuatara.defaults::png-metadata octets))))))
            (true (search "- Kept :: Ana Timaru" note))
            (true (every (lambda (limit) (and limit (<= limit (* 64 1024)))) limits))
-           (true (<= (reduce #'+ limits) (* 16 1024 1024))))
+           (true (<= (reduce #'+ limits) (* 4 1024 1024))))
       (sb-int:unencapsulate 'tuatara.defaults::zlib-octets 'limits))))
 
 (define-test (metadata pdf-read)
@@ -1181,7 +1302,7 @@ OPERANDS FROM END), and how many it counted, as two values."
          (tag (octets-of 0 0 0 6 1 0 frame))
          (size (length tag))
          (octets (octets-of "ID3" 4 0 #x40 0 0 (ldb (byte 7 7) size) (ldb (byte 7 0) size) tag)))
-    (true (search "- Title :: Kea call" (format nil "~{~a~}" (tuatara.defaults::id3-metadata octets))))))
+    (true (search "- Title :: Kea call" (format nil "~{~a~}" (tuatara.defaults::sound-metadata octets))))))
 
 (define-test (metadata id3-several-values-joined)
   ;; a version 2.4 text frame keeping two values apart by NUL shows both, joined by /, in UTF-8, Latin-1 and UTF-16
@@ -1191,7 +1312,7 @@ OPERANDS FROM END), and how many it counted, as two values."
         do (let* ((frame (apply #'octets-of "TPE1" 0 0 0 (1+ (length data)) 0 0 encoding data))
                   (size (length frame))
                   (octets (octets-of "ID3" 4 0 0 0 0 (ldb (byte 7 7) size) (ldb (byte 7 0) size) frame)))
-             (true (search "- Artist :: A/B" (format nil "~{~a~}" (tuatara.defaults::id3-metadata octets)))
+             (true (search "- Artist :: A/B" (format nil "~{~a~}" (tuatara.defaults::sound-metadata octets)))
                    "encoding ~d" encoding))))
 
 (define-test (metadata sound-and-video-read)
@@ -1257,7 +1378,7 @@ OPERANDS FROM END), and how many it counted, as two values."
       (note-has note "- Brand :: qt")
       (note-has note "- Made (its movie header) :: 2026-03-09")
       (note-has note "- Length :: 12.0 seconds")
-      (note-has note "- Position :: -41.2865+174.7762/")
+      (note-has note "- Position (eng) :: -41.2865+174.7762/")
       (note-has note "- com.apple.quicktime.model :: Kea Phone 9"))))
 
 ;;; Office files, the command, files made to mislead
@@ -1528,7 +1649,8 @@ OPERANDS FROM END), and how many it counted, as two values."
 
 (define-test (metadata pdf-long-array-passed-over)
   ;; an array longer than the items kept is read to its closing bracket, so that the dictionary around it goes on
-  (let* ((text (format nil "[~{~d ~}] /Next" (loop for i below 1005 collect i)))
+  (let* ((tuatara.defaults::*pdf-item-limit* 1000)
+         (text (format nil "[~{~d ~}] /Next" (loop for i below 1005 collect i)))
          (octets (map '(simple-array (unsigned-byte 8) (*)) #'char-code text)))
     (multiple-value-bind (items end) (tuatara.defaults::pdf-array-at octets 0 0)
       (is = tuatara.defaults::*pdf-item-limit* (length items))
@@ -1536,11 +1658,11 @@ OPERANDS FROM END), and how many it counted, as two values."
 
 (define-test (metadata short-structures-leave-the-rest)
   ;; a structure cut short by the file's end, or shorter than it should be, is left out, the rest still read
-  (finish (tuatara.defaults::flac-metadata (octets-of "fLaC" #x80 0 0 4 1 2 3 4)))
+  (finish (tuatara.defaults::sound-metadata (octets-of "fLaC" #x80 0 0 4 1 2 3 4)))
   (let* ((frame (octets-of "COMM" 0 0 0 2 0 0 0 65))
          (size (length frame))
          (octets (octets-of "ID3" 3 0 0 0 0 (ldb (byte 7 7) size) (ldb (byte 7 0) size) frame)))
-    (finish (tuatara.defaults::id3-metadata octets)))
+    (finish (tuatara.defaults::sound-metadata octets)))
   ;; a size line of three numbers is no picture, not an error
   (false (tuatara.defaults::decoded-image (octets-of "P6" 10 "2 2 7" 10 "255" 10 (make-array 12 :initial-element 0)))))
 
@@ -1557,7 +1679,7 @@ OPERANDS FROM END), and how many it counted, as two values."
                           (let ((made (apply function arguments)))
                             (setf longest (max longest (length made)))
                             made)))
-    (unwind-protect (true (search "aaaa" (format nil "~{~a~}" (tuatara.defaults::id3-metadata octets))))
+    (unwind-protect (true (search "aaaa" (format nil "~{~a~}" (tuatara.defaults::sound-metadata octets))))
       (sb-int:unencapsulate 'tuatara.defaults::id3-text 'longest))
     (true (< longest 5000))))
 
@@ -1689,6 +1811,14 @@ OPERANDS FROM END), and how many it counted, as two values."
         (note-has note "differs from the picture shown in 100% of it")
         (note-has note "differs from the picture shown in 14% of it")
         (note-has note (format nil "[[file:~a::picture 3][show it]]" (namestring file)))))
+    ;; no link is written that holds what the note does not show
+    (dolist (character (list (code-char #x202E) (code-char 27)))
+      (let ((file (sb-ext:native-namestring (merge-pathnames (format nil "kea~cgnp.tif" character) dir))))
+        (three-page-tiff file)
+        (let ((note (metadata-of file)))
+          (note-has note "- Picture 3 :: ")
+          (note-has note "(no link: the file's name holds characters that do not show)")
+          (false (find character note)))))
     ;; one page: no section
     (let ((file (merge-pathnames "one.tif" dir)))
       (uiop:run-program (list "magick" "-size" "8x8" "xc:#336699" (namestring file)))
@@ -1877,6 +2007,12 @@ OPERANDS FROM END), and how many it counted, as two values."
                 (is = 2 (length pictures))
                 (true (search "a thumbnail" (tuatara.defaults::inner-picture-label (second pictures))))))))))
 
+(defun heif-places (count)
+  "The box (iloc) of a HEIF saying where its items 1 to COUNT lie: each the file's first octet."
+  (apply #'box "iloc" 0 0 0 0 #x44 0 (be-octets count 2)
+         (loop for id from 1 to count
+               collect (octets-of (be-octets id 2) (be-octets 0 2) (be-octets 1 2) (be-octets 0 4) (be-octets 1 4)))))
+
 (define-test (metadata heif-pictures-left-out-said)
   ;; past the most pictures listed, a HEIF's others are counted and said to be left out
   (with-test-directory (dir)
@@ -1887,7 +2023,8 @@ OPERANDS FROM END), and how many it counted, as two values."
                          (box "pitm" 0 0 0 0 (be-octets 1 2))
                          (apply #'box "iinf" 0 0 0 0 (be-octets (1+ others) 2)
                                 (loop for id from 1 to (1+ others)
-                                      collect (box "infe" 2 0 0 0 (be-octets id 2) (be-octets 0 2) "hvc1" 0))))))
+                                      collect (box "infe" 2 0 0 0 (be-octets id 2) (be-octets 0 2) "hvc1" 0)))
+                         (heif-places (1+ others)))))
            (file (write-test-octets-file (merge-pathnames "many.heic" dir) octets)))
       (tuatara.io:call-with-file
        file (lambda (fd native size)
@@ -1985,20 +2122,16 @@ OPERANDS FROM END), and how many it counted, as two values."
   ;; Illustrator's parts are decoded in order until as many octets as are read: none after
   (let ((tuatara.defaults::*illustrator-data-read* 10)
         (calls 0))
-    (sb-int:encapsulate 'tuatara.defaults::pdf-stream-octets 'counted
+    (sb-int:encapsulate 'tuatara.defaults::pdf-indirect-octets 'counted
                         (lambda (f &rest arguments)
                           (declare (ignore f arguments))
                           (incf calls)
                           (make-array 6 :element-type '(unsigned-byte 8) :initial-element calls)))
-    (sb-int:encapsulate 'tuatara.defaults::pdf-indirect-get 'none (lambda (f &rest arguments)
-                                                                    (declare (ignore f arguments))
-                                                                    nil))
     (unwind-protect
          (let ((data (tuatara.defaults::illustrator-data-octets nil (list (cons 1 nil) (cons 2 nil) (cons 3 nil)))))
            (is = 2 calls)
            (is equalp #(1 1 1 1 1 1 2 2 2 2) data))
-      (sb-int:unencapsulate 'tuatara.defaults::pdf-stream-octets 'counted)
-      (sb-int:unencapsulate 'tuatara.defaults::pdf-indirect-get 'none))))
+      (sb-int:unencapsulate 'tuatara.defaults::pdf-indirect-octets 'counted))))
 
 (define-test (metadata illustrator-layer-names-in-linear-time)
   ;; a text of open brackets, or of ") Ln" within a line, is looked through in a time that grows with it
@@ -2074,7 +2207,7 @@ OPERANDS FROM END), and how many it counted, as two values."
          (flac (octets-of "fLaC" 0 (be-octets (length info) 3) info #x84 (be-octets 2 3) 1 2))
          (note (format nil "~{~a~}" (tuatara:octets-metadata flac :flac))))
     (note-has note "- Length :: 3.0 seconds, 44,100 samples a second")
-    (false (search "Not read" note)))
+    (note-has note "- Damaged"))
   (let ((s2k (make-array 20 :element-type '(unsigned-byte 8) :initial-element 0)))
     (setf (aref s2k 0) 4 (aref s2k 17) 1 (aref s2k 18) 1 (aref s2k 19) 45)
     (true (search "32 PiB of memory" (tuatara.defaults::openpgp-s2k-words s2k 0)))))
@@ -2088,7 +2221,7 @@ OPERANDS FROM END), and how many it counted, as two values."
                           (setf longest (max longest (- end start)))
                           (funcall f octets start end)))
     (unwind-protect
-         (tuatara.defaults::flac-metadata
+         (tuatara.defaults::sound-metadata
           (octets-of "fLaC" #x84 (be-octets 9008 3) #x28 #x23 0 0 (make-string 9000 :initial-element #\a) 0 0 0 0))
       (sb-int:unencapsulate 'tuatara.defaults::octets-text 'measured))
     (true (<= longest tuatara.defaults::*metadata-text-most*)))
@@ -2116,12 +2249,19 @@ OPERANDS FROM END), and how many it counted, as two values."
            (octets (make-array 600 :element-type '(unsigned-byte 8) :initial-element 0))
            (file (progn (replace octets (octets-of "II" 42 0 (le-octets 8 4)))
                         (loop for (at next) in '((8 100) (100 200) (200 0))
-                              do (replace octets (octets-of (le-octets 1 2) (le-octets 37724 2) (le-octets 7 2)
+                              do (replace octets (octets-of (le-octets 3 2)
+                                                            (le-octets 273 2) (le-octets 4 2) (le-octets 1 4)
+                                                            (le-octets 8 4)
+                                                            (le-octets 279 2) (le-octets 4 2) (le-octets 1 4)
+                                                            (le-octets 8 4)
+                                                            (le-octets 37724 2) (le-octets 7 2)
                                                             (le-octets 8 4) (le-octets 500 4) (le-octets next 4))
                                           :start1 at))
                         (write-test-octets-file (merge-pathnames "layers.tif" dir) octets))))
       (sb-int:encapsulate 'tuatara.defaults::photoshop-layers 'many
-                          (lambda (old &rest r) (declare (ignore old r)) (incf read) '(t)))
+                          (lambda (old &rest r) (declare (ignore old r)) (incf read)
+                            (tuatara.defaults::part-ended :whole)
+                            '(t)))
       (sb-int:encapsulate 'tuatara.defaults::photoshop-layer-pictures 'many
                           (lambda (old layers base frame) (declare (ignore old layers base))
                             (values (make-list 300 :initial-element :layer) (+ frame 300))))
@@ -2137,3 +2277,667 @@ OPERANDS FROM END), and how many it counted, as two values."
                      (is = 1 read))))
         (sb-int:unencapsulate 'tuatara.defaults::photoshop-layers 'many)
         (sb-int:unencapsulate 'tuatara.defaults::photoshop-layer-pictures 'many)))))
+
+;;; Limits reached, always said
+
+(defun pictures-inside (path kind)
+  "What INNER-PICTURES gives for the file at PATH, of KIND: the pictures, why they were not read, what was left out."
+  (tuatara.io:call-with-file path (lambda (fd native size)
+                                    (declare (ignore native))
+                                    (tuatara.defaults::inner-pictures fd nil kind :size size))))
+
+(define-test (metadata tiff-directory-of-many-entries)
+  ;; a first directory of 600 entries is read whole: the next is found after it, and the size, given last, is known
+  (with-test-directory (dir)
+    (flet ((entries-of (at entries next)
+             (octets-of (le-octets (+ entries 4) 2)
+                        (le-octets 273 2) (le-octets 4 2) (le-octets 1 4) (le-octets 8 4)
+                        (le-octets 279 2) (le-octets 4 2) (le-octets 1 4) (le-octets 8 4)
+                        (apply #'octets-of
+                               (loop for i below entries
+                                     collect (octets-of (le-octets (+ 1000 i) 2) (le-octets 3 2) (le-octets 1 4)
+                                                        (le-octets 1 4))))
+                        (le-octets 256 2) (le-octets 3 2) (le-octets 1 4) (le-octets at 4)
+                        (le-octets 257 2) (le-octets 3 2) (le-octets 1 4) (le-octets 48 4)
+                        (le-octets next 4))))
+      (let* ((second (+ 8 2 (* 12 604) 4))
+             (octets (octets-of "II" 42 0 (le-octets 8 4) (entries-of 640 600 second) (entries-of 32 0 0)))
+             (path (write-test-octets-file (merge-pathnames "many.tif" dir) octets)))
+        (multiple-value-bind (pictures failure left) (pictures-inside path :tiff)
+          (false failure)
+          (false left)
+          (is = 2 (length pictures)))
+        ;; the chain led to where no directory is: said, and where
+        (multiple-value-bind (pictures failure left)
+            (pictures-inside (write-test-octets-file (merge-pathnames "cut.tif" dir) (subseq octets 0 (1+ second)))
+                             :tiff)
+          (declare (ignore pictures))
+          (false failure)
+          (true (search (format nil "octet ~:d" second) left) "~s" left))))))
+
+(define-test (metadata png-chunks-past-the-most-said)
+  ;; chunks past the most looked at are said, by the note and by the pictures inside
+  (with-test-directory (dir)
+    (let* ((header (octets-of (be-octets 4 4) (be-octets 4 4) 8 2 0 0 0))
+           (path (write-test-octets-file
+                  (merge-pathnames "many.png" dir)
+                  (octets-of 137 "PNG" 13 10 26 10 (png-chunk "IHDR" header)
+                             (png-chunk "acTL" (octets-of (be-octets 1 4) (be-octets 0 4)))
+                             (png-chunk "tEXt" (octets-of "Author" 0 "Ana Timaru"))
+                             (png-chunk "tEXt" (octets-of "Comment" 0 "last words"))
+                             (png-chunk "IEND" (octets-of))))))
+      (note-has (metadata-of path) "last words")
+      (false (search "Not read" (metadata-of path)))
+      (let ((tuatara.defaults::*png-chunks-most* 3))
+        (note-has (metadata-of path) "Ana Timaru")
+        (note-has (metadata-of path) "Not read")
+        (true (nth-value 2 (pictures-inside path :png)))))))
+
+(define-test (metadata jpeg-segments-past-the-most-said)
+  (let ((octets (octets-of #xFF #xD8 #xFF #xFE 0 5 "one" #xFF #xFE 0 5 "two" #xFF #xFE 0 7 "three" #xFF #xD9)))
+    (with-test-directory (dir)
+      (let ((path (write-test-octets-file (merge-pathnames "a.jpg" dir) octets)))
+        (note-has (metadata-of path) "three")
+        (false (search "Not read" (metadata-of path)))
+        (let ((tuatara.io::*jpeg-segments-most* 2))
+          (note-has (metadata-of path) "two")
+          (note-has (metadata-of path) "Not read"))))))
+
+(define-test (metadata fields-past-the-most-said)
+  ;; the fields of an EXIF block, an XMP packet and an ID3 tag past the most listed: said to be more
+  (with-test-directory (dir)
+    (let ((jpeg (write-test-octets-file (merge-pathnames "photo.jpg" dir) (jpeg-test-octets)))
+          (tuatara.defaults::*metadata-most-fields* 2))
+      (note-has (metadata-of jpeg) "Not listed")
+      (note-has (metadata-of jpeg) "*metadata-most-fields*"))))
+
+(defun xmp-test-sections (&rest parts)
+  "The fields of the sections XMP-SECTIONS makes of PARTS joined (OCTETS-OF), each as its words, in one list."
+  (mapcar #'princ-to-string (tuatara.defaults::xmp-sections (apply #'octets-of parts))))
+
+(define-test (metadata xmp-packets-never-passed-over-unsaid)
+  (flet ((said (sections words) (true (some (lambda (s) (search words s)) sections) "~s in ~s" words sections)))
+    ;; one that cannot be parsed is said, with where it is, and the whole one begun inside it is still read
+    (let ((sections (xmp-test-sections "<x:xmpmeta>"
+                                       (with-output-to-string (out) (loop repeat 600 do (write-string "<a>" out)))
+                                       *xmp-test-packet*)))
+      (said sections "Damaged :: ")
+      (said sections "octet 0")
+      (said sections "Ana Timaru"))
+    ;; one with no end
+    (let ((sections (xmp-test-sections *xmp-test-packet* "<x:xmpmeta xmlns:x='adobe:ns:meta/'>")))
+      (said sections "Ana Timaru")
+      (said sections "no end"))
+    ;; one saying nothing
+    (said (xmp-test-sections "<x:xmpmeta xmlns:x='adobe:ns:meta/'></x:xmpmeta>") "no field was found")
+    ;; more than are read: how many more
+    (let ((sections (apply #'xmp-test-sections (make-list 7 :initial-element *xmp-test-packet*))))
+      (is = 5 (length sections))
+      (said sections "3 more packets"))
+    (is equal '() (xmp-test-sections "no packet here"))))
+
+(define-test (metadata xmp-names-its-spaces-around-it)
+  ;; RDF's namespace may be named by an element of the drawing the packet stands in; one named beside it, or by an
+  ;; element that has ended, is not in force there
+  (let ((rdf " xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'"))
+    (flet ((drawing (before attributes around)
+             (format nil "~{~a~}" (xmp-test-sections
+                                   (format nil "<?xml version='1.0'?><!-- <a -->~
+                                                <svg xmlns='http://www.w3.org/2000/svg'~a>~a~
+                                                <metadata~a><x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF>~
+                                                <rdf:Description xmlns:dc='http://purl.org/dc/elements/1.1/'>~
+                                                <dc:format>Kea</dc:format></rdf:Description></rdf:RDF>~
+                                                </x:xmpmeta></metadata></svg>"
+                                           attributes before around)))))
+      (dolist (note (list (drawing "" rdf "") (drawing "<g a='>'><p/></g>" rdf "") (drawing "" "" rdf)))
+        (note-has note "- dc:format :: Kea")
+        (false (search "Damaged" note) "~a" note))
+      (dolist (note (list (drawing "" "" "") (drawing (format nil "<g~a></g>" rdf) "" "")
+                          (drawing (format nil "<g~a/>" rdf) "" "")))
+        (note-has note "does not name the namespace of RDF")))))
+
+(define-test (metadata animation-after-long-chunks-found)
+  ;; a PNG whose animation is told of only after 70 KB of text is animated all the same; one too large to be read
+  ;; for its frames is said to be
+  (with-test-directory (dir)
+    (let* ((frame (octets-of (be-octets 0 4) (be-octets 4 4) (be-octets 4 4) (be-octets 0 4) (be-octets 0 4)
+                             (be-octets 1 2) (be-octets 10 2) 0 0))
+           (path (write-test-octets-file
+                  (merge-pathnames "late.png" dir)
+                  (octets-of 137 "PNG" 13 10 26 10
+                             (png-chunk "IHDR" (octets-of (be-octets 4 4) (be-octets 4 4) 8 2 0 0 0))
+                             (png-chunk "tEXt" (octets-of "Comment" 0 (make-string 70000 :initial-element #\a)))
+                             (png-chunk "acTL" (octets-of (be-octets 2 4) (be-octets 0 4)))
+                             (png-chunk "fcTL" frame) (png-chunk "IDAT" (octets-of 1 2 3))
+                             (png-chunk "fcTL" frame) (png-chunk "fdAT" (octets-of (be-octets 2 4) 1 2 3))
+                             (png-chunk "IEND" (octets-of))))))
+      (multiple-value-bind (pictures failure left) (pictures-inside path :png)
+        (is = 2 (length pictures))
+        (false failure)
+        (false left))
+      (let ((tuatara.defaults::*apng-largest* 1000))
+        (multiple-value-bind (pictures failure left) (pictures-inside path :png)
+          (false pictures)
+          (false failure)
+          (true (search "an animation whose frames are not read" left) "~s" left))))))
+
+(define-test (metadata heif-limits-said)
+  ;; a HEIF of more items than are read, and one whose list of them is past what is read, say so
+  (with-test-directory (dir)
+    (let ((path (write-test-octets-file
+                 (merge-pathnames "many.heic" dir)
+                 (octets-of (box "ftyp" "heic" 0 0 0 0)
+                            (box "meta" 0 0 0 0
+                                 (box "pitm" 0 0 0 0 (be-octets 1 2))
+                                 (heif-places 3)
+                                 (box "iinf" 0 0 0 0 (be-octets 3 2)
+                                      (box "infe" 2 0 0 0 (be-octets 1 2) 0 0 "hvc1" 0)
+                                      (box "infe" 2 0 0 0 (be-octets 2 2) 0 0 "hvc1" 0)
+                                      (box "infe" 2 0 0 0 (be-octets 3 2) 0 0 "hvc1" 0)))))))
+      (false (nth-value 2 (pictures-inside path :heif)))
+      (let ((tuatara.defaults::*heif-items-most* 2))
+        (true (search "past the first 2 are not read" (nth-value 2 (pictures-inside path :heif)))))
+      (let ((tuatara.defaults::*heif-read* 30))
+        (true (search "past its first" (nth-value 2 (pictures-inside path :heif))))))))
+
+(define-test (metadata file-words-hide-nothing-in-the-note)
+  ;; what turns text round or hides in a file's name or its words is shown as its code in the note
+  (with-test-directory (dir)
+    (let* ((name (map 'string #'code-char '(110 #x202E 103 112 106 27 113 46 106 112 103)))
+           (note (metadata-of (write-test-octets-file
+                               (concatenate 'string (namestring dir) name)
+                               (jpeg-of (jpeg-segment #xFE "x" #xE2 #x80 #xAE "gpj" 27 "[31mR" 7 "Q" #xE2 #x80 #x8B
+                                                      "Z"))))))
+      (note-has note "#+title: Metadata of n<202E>gpj^[q.jpg")
+      (note-has note "/n<202E>gpj^[q.jpg")
+      (note-has note "x<202E>gpj^[")
+      (note-has note "R^GQ<200B>Z")
+      (dolist (code '(#x202E 27 7))
+        (false (find (code-char code) note) "~x is in the note as it is" code)))))
+
+;;; What a PDF writes in an unusual place, or in great numbers
+
+(defun pdf-of (objects &key listed)
+  "A PDF's octets writing OBJECTS, each (NUMBER . TEXT), in their order, and with
+LISTED a cross-reference table naming them and object 1 as its catalog."
+  (let ((text (format nil "%PDF-1.5~%")) (offsets '()))
+    (loop for (number . body) in objects
+          do (push (cons number (length text)) offsets)
+             (setf text (concatenate 'string text (format nil "~d 0 obj~%~a~%endobj~%" number body))))
+    (when listed
+      (let ((at (length text)))
+        (setf text (format nil "~axref~%~:{~d 1~%~10,'0d 00000 n ~%~}trailer~%<< /Root 1 0 R >>~%startxref~%~d~%%%EOF~%"
+                           text (loop for (number . offset) in (reverse offsets) collect (list number offset)) at))))
+    (octets-of text)))
+
+(defun pdf-packing (number text)
+  "The text of an object stream holding object NUMBER, written as TEXT."
+  (let* ((head (format nil "~d 0 " number)) (body (concatenate 'string head text)))
+    (format nil "<< /Type /ObjStm /N 1 /First ~d /Length ~d >>~%stream~%~a~%endstream"
+            (length head) (length body) body)))
+
+(define-test (metadata pdf-predictor-by-reference-undone)
+  ;; a predictor in an object of its own is undone when it can be followed, and else the stream is not decoded, and
+  ;; that is said; so in the list of parameters, for a value of them, and for the filter itself
+  (let ((data (zlib-stored-octets (octets-of 2 1 2 3 2 1 1 1)))
+        (parameters (tuatara:pdf-object-at (octets-of "<< /Predictor 12 /Columns 3 >>") 0)))
+    (flet ((decoded (text &optional resolve)
+             (multiple-value-list
+              (tuatara:pdf-stream-octets (tuatara:pdf-object-at (octets-of text) 0) data :resolve resolve)))
+           (named (value) (case (second value) (9 parameters) (8 "/FlateDecode") (7 12))))
+      (dolist (case '(("<< /Filter /FlateDecode /DecodeParms 9 0 R >>" nil)
+                      ("<< /Filter [/FlateDecode] /DecodeParms << /Predictor 7 0 R /Columns 3 >> >>" nil)
+                      ;; with its filter not known, the data as written
+                      ("<< /Filter 8 0 R /DecodeParms [9 0 R] >>" t)))
+        (destructuring-bind (text as-written) case
+          (is equalp (list (octets-of 1 2 3 2 3 4) nil) (decoded text #'named))
+          (dolist (resolve (list nil (constantly nil)))
+            (destructuring-bind (octets why) (decoded text resolve)
+              (is equalp (and as-written data) octets)
+              (true (search "not found or not looked for" why) "~s" why)))))
+      (is equalp (list (octets-of 2 1 2 3 2 1 1 1) nil) (decoded "<< /Filter /FlateDecode /DecodeParms null >>"))
+      ;; a picture's parameters are its own reader's affair
+      (is equal "/DCTDecode" (second (decoded "<< /Filter /DCTDecode /DecodeParms 9 0 R >>")))
+      (is equal '(:ref 5 0)
+          (tuatara:pdf-get (rest (first (tuatara:pdf-stream-filters
+                                         (tuatara:pdf-object-at
+                                          (octets-of (concatenate 'string "<< /Filter /JBIG2Decode "
+                                                                  "/DecodeParms << /JBIG2Globals 5 0 R >> >>"))
+                                          0)
+                                         #'named)))
+                           "/JBIG2Globals")))))
+
+(define-test (metadata object-stream-parameters-by-reference)
+  ;; an object stream whose parameters the file writes apart is read; one that holds them itself is said unread
+  (flet ((pdf (parameters-in)
+           (let* ((packed "5 0 (kea)")
+                  (rows (map 'string #'code-char (zlib-stored-octets (octets-of 0 packed)))))
+             (pdf-of (list (cons 10 (format nil "<< /Type /ObjStm /N 1 /First 4 /Length ~d /Filter /FlateDecode ~
+                                                 /DecodeParms ~d 0 R >>~%stream~%~a~%endstream"
+                                            (length rows) parameters-in rows))
+                           (cons 9 (format nil "<< /Predictor 12 /Columns ~d >>" (length packed))))))))
+    (let ((found (tuatara.defaults::pdf-find-object (pdf 9) 5 0)))
+      (is equal "kea" (and found (tuatara:pdf-indirect-get found :value))))
+    (tuatara.defaults::with-pdf-objects-found
+      (let ((octets (pdf 5)))
+        (false (tuatara.defaults::pdf-find-object octets 5 0))
+        (true (nth-value 1 (tuatara.defaults::pdf-names-found octets '("/JS"))))))))
+
+(define-test (metadata pdf-long-lists-read-whole)
+  ;; a cross-reference stream of 700 parts and a leaf of 600 attachments are read whole; a list or a dictionary past
+  ;; what is kept is said to be cut
+  (let* ((dictionary (tuatara:pdf-object-at
+                      (octets-of (format nil "<< /Type /XRef /W [1 2 1] /Index [~{~d 1 ~}] >>"
+                                         (loop for i below 700 collect (* 2 i))))
+                      0))
+         (data (make-array 2800 :element-type '(unsigned-byte 8) :initial-element 1))
+         (count 0))
+    (is eq :end (tuatara.defaults::map-pdf-cross-reference-stream
+                 (lambda (&rest entry) (declare (ignore entry)) (incf count) nil) dictionary data))
+    (is = 700 count)
+    (let ((tuatara.defaults::*pdf-item-limit* 1400))
+      (is eq :cut-short (tuatara.defaults::map-pdf-cross-reference-stream (constantly nil) dictionary data))))
+  (let ((octets (pdf-of (append (list (cons 1 "<< /Type /Catalog /Names << /EmbeddedFiles 2 0 R >> >>")
+                                      (cons 2 (format nil "<< /Names [~{(a) ~d 0 R ~}] >>"
+                                                      (loop for i below 600 collect (+ 10 i)))))
+                                (loop for i below 600
+                                      collect (cons (+ 10 i) (format nil "<< /EF << /F ~d 0 R >> >>" (+ 1000 i)))))
+                        :listed t)))
+    (is = 600 (hash-table-count (tuatara.defaults::pdf-embedded-file-numbers octets))))
+  (let ((tuatara.defaults::*pdf-item-limit* 3))
+    (dolist (case '(("[1 2 3]" 3 nil) ("[1 2 3 4]" 3 t) ("<< /A 1 /B 2 /C 3 >>" 3 nil)
+                    ("<< /A 1 /B 2 /C 3 /D 4 >> " 3 t)))
+      (destructuring-bind (text kept cut) case
+        (tuatara.defaults::with-pdf-objects-found
+          (multiple-value-bind (value end) (tuatara:pdf-object-at (octets-of text) 0)
+            (is = kept (length value))
+            (is = (length (string-right-trim " " text)) end)
+            (is eq cut (getf (tuatara.defaults::pdf-read-notes) :cut))))))))
+
+(define-test (metadata pdf-later-save-wins-in-object-streams)
+  ;; with no cross-reference to go by, the object standing last in the file is taken, packed or written plainly
+  (flet ((value (&rest objects)
+           (let ((found (tuatara.defaults::pdf-find-object (pdf-of objects) 5 0)))
+             (and found (tuatara:pdf-indirect-get found :value)))))
+    (is equal "new" (value (cons 10 (pdf-packing 5 "(old)")) (cons 11 (pdf-packing 5 "(new)"))))
+    (is equal "new" (value (cons 5 "(old)") (cons 11 (pdf-packing 5 "(new)"))))
+    (is equal "new" (value (cons 11 (pdf-packing 5 "(old)")) (cons 5 "(new)")))
+    (is equal "new" (value (cons 5 "(old)") (cons 5 "(new)")))
+    ;; more object streams than were once listed: the last is looked in
+    (is equal "new" (apply #'value (append (loop for i below 501 collect (cons (+ 100 i) (pdf-packing 6 "(other)")))
+                                           (list (cons 900 (pdf-packing 5 "(new)"))))))))
+
+(define-test (metadata objects-found-after-the-pages)
+  ;; walking many pages in one reading leaves as many objects to look for as before; past those, that is said
+  (let ((octets (pdf-of (append (list (cons 1 "<< /Type /Catalog /Pages 2 0 R >>")
+                                      (cons 2 (format nil "<< /Type /Pages /Kids [~{~d 0 R ~}] >>"
+                                                      (loop for i below 300 collect (+ 3 i)))))
+                                (loop for i below 300
+                                      collect (cons (+ 3 i) "<< /Type /Page /MediaBox [0 0 100 100] >>"))
+                                (list (cons 400 "(needed later)")))
+                        :listed t)))
+    (tuatara.defaults::with-pdf-objects-found
+      (is = 300 (length (tuatara.defaults::pdf-page-boxes octets)))
+      (is equal "needed later" (tuatara.defaults::pdf-resolve octets '(:ref 400 0)))
+      (false (getf (tuatara.defaults::pdf-read-notes) :unfollowed)))
+    (let ((tuatara.defaults::*pdf-most-objects-found* 2))
+      (tuatara.defaults::with-pdf-objects-found
+        (dolist (number '(3 4)) (true (tuatara.defaults::pdf-resolve octets (list :ref number 0))))
+        (false (tuatara.defaults::pdf-resolve octets '(:ref 400 0)))
+        (true (getf (tuatara.defaults::pdf-read-notes) :unfollowed))))))
+
+;;; What reading a PDF may cost, and what is not read said
+
+(defun pdf-packing-of (texts &key (from 100) (places nil))
+  "The text of an object stream holding TEXTS as the objects from number FROM
+on, or, with PLACES, one number at each of those places in the first of TEXTS."
+  (let* ((body (format nil "~{~a ~}" texts))
+         (offsets (or places (let ((at 0)) (loop for text in texts collect at do (incf at (1+ (length text)))))))
+         (head (format nil "~:{~d ~d ~}" (loop for offset in offsets
+                                               for number from from
+                                               collect (list number offset)))))
+    (format nil "<< /Type /ObjStm /N ~d /First ~d /Length ~d >>~%stream~%~a~a~%endstream"
+            (length offsets) (length head) (+ (length head) (length body)) head body)))
+
+(defun pdf-note (octets &rest arguments)
+  "The words of the note for the PDF in OCTETS, with ARGUMENTS for PDF-METADATA, on one line."
+  (substitute #\Space #\Newline (format nil "~{~a~}" (apply #'tuatara.defaults::pdf-metadata octets arguments))))
+
+(define-test (metadata pdf-lists-read-once)
+  ;; a list is read once however many names lead to it: an object of an object stream under many generations, many
+  ;; numbers at one place in it, and parameters many streams share
+  (let ((list (format nil "[~{~d ~}]" (loop repeat 1000 collect 1)))
+        (catalog (cons 1 "<< /Type /Catalog /Names << /EmbeddedFiles 2 0 R >> >>")))
+    (dolist (case (list (list "generations"
+                              catalog
+                              (cons 2 (format nil "<< /Names [~{(a) 5 ~d R ~}] >>"
+                                              (loop for i from 1 to 200 collect i)))
+                              (cons 10 (pdf-packing 5 (format nil "<< /EF << /F 50 0 R >> /D ~a >>" list))))
+                        (list "one place"
+                              catalog
+                              (cons 2 (format nil "<< /Kids [~{~d 0 R ~}] >>" (loop for i below 200 collect (+ 100 i))))
+                              (cons 10 (pdf-packing-of (list list) :places (loop repeat 200 collect 0))))
+                        (list* "parameters"
+                               catalog
+                               (cons 9 (format nil "<< /Predictor 1 /D ~a >>" list))
+                               (loop for i below 200
+                                     collect (cons (+ 100 i)
+                                                   (format nil "<< /Type /ObjStm /N 1 /First 4 /Length 5 ~
+                                                                /Filter /FlateDecode /DecodeParms 9 0 R >>~%~
+                                                                stream~%5 0 1~%endstream"))))))
+      (destructuring-bind (name . objects) case
+        (let* ((octets (pdf-of objects :listed t))
+               (calls (nth-value 1 (counting-calls (tuatara.defaults::pdf-array-at) (pdf-note octets)))))
+          (true (< calls 30) "~a: ~d lists read" name calls))))))
+
+(define-test (metadata pdf-shared-list-gone-through-for-a-price)
+  ;; a list of links that every page shares counts each time it is gone through, so that the reading ends, and how
+  ;; far it came is said
+  (let* ((pages 400)
+         (octets (pdf-of (list* (cons 1 "<< /Type /Catalog /Pages 2 0 R >>")
+                                (cons 2 (format nil "<< /Type /Pages /Kids [~{~d 0 R ~}] >>"
+                                                (loop for i below pages collect (+ 10 i))))
+                                (cons 5 (format nil "[~{~a ~}]" (loop repeat 5000 collect "6 0 R")))
+                                (cons 6 "<< /T 1 >>")
+                                (cons 7 (format nil "<< /Length 5 >>~%stream~%%%EOF~%endstream"))
+                                (loop for i below pages collect (cons (+ 10 i) "<< /Type /Page /Annots 5 0 R >>")))
+                         :listed t)))
+    (false (search "Read in part" (pdf-note octets)))
+    (let ((tuatara.defaults::*pdf-most-steps* 1000000))
+      (let ((note (pdf-note octets)))
+        (true (search "Read in part" note) "~a" note)
+        (true (search "had been gone through, some of it over and over" note) "~a" note)
+        (true (search "objects looked for by then" note) "~a" note)))
+    (let ((tuatara.defaults::*pdf-most-kept* (- 100000 (* 16 (length octets)))))
+      (true (search "read only until its values took" (pdf-note octets)))
+      ;; pages not all read are not counted as if they were
+      (false (tuatara.defaults::pdf-page-boxes octets)))))
+
+(define-test (metadata pdf-values-of-a-scan-let-go)
+  ;; what the scan of a file read of each object is not kept, but for the object streams
+  (tuatara.defaults::with-pdf-objects-found
+    (let ((objects (tuatara.defaults::pdf-objects-in-file
+                    (pdf-of (list (cons 1 "<< /Type /Catalog >>") (cons 2 "[/a /b /c]")
+                                  (cons 3 (pdf-packing 5 "(kea)")))))))
+      (is equal '(t t nil) (map 'list (lambda (object) (null (tuatara:pdf-indirect-get object :value))) objects)))))
+
+(define-test (metadata pdf-of-thousands-of-pages-read-whole)
+  ;; an honest book of 3,000 pages with twenty links on each, its objects packed, is read to its end
+  (let* ((pages 3000) (links 20) (each (1+ links))
+         (texts (loop for page below pages
+                      nconc (loop for k below links
+                                  collect (format nil "<< /Type /Annot /Subtype /Link /Rect [~d 100 ~d 120] ~
+                                                       /A << /S /URI /URI (https://example.org/~d/~d) >> >>"
+                                                  k (+ k 50) page k))
+                      collect (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] ~
+                                                   /Annots [~{~d 0 R ~}] >>"
+                                      (loop for k below links collect (+ 100 (* page each) k)))))
+         (streams (loop for from from 100 by 3000
+                        for number from 200000
+                        while texts
+                        collect (cons number (pdf-packing-of (loop repeat 3000 while texts collect (pop texts))
+                                                             :from from))))
+         (octets (pdf-of (list* (cons 1 "<< /Type /Catalog /Pages 2 0 R >>")
+                                (cons 2 (format nil "<< /Type /Pages /Kids [~{~d 0 R ~}] >>"
+                                                (loop for page below pages collect (+ 100 (* page each) links))))
+                                (cons 3 (format nil "<< /Length 5 >>~%stream~%%%EOF~%endstream"))
+                                streams)
+                         :listed t)))
+    (tuatara.defaults::with-pdf-objects-found
+      (let ((note (format nil "~{~a~}" (tuatara.defaults::pdf-metadata-sections octets nil))))
+        (false (search "Read in part" note) "~a" note))
+      (is = pages (length (tuatara.defaults::pdf-page-boxes octets)))
+      ;; every page, link and list between was looked for, and the links let go of
+      (true (> (tuatara.defaults::pdf-reading-looked-up tuatara.defaults::*pdf-reading*) (* pages each)))
+      (true (< (count-if #'tuatara.defaults::pdf-indirect-p
+                         (alexandria:hash-table-values tuatara.defaults::*pdf-objects-found*))
+               (* 2 pages))))))
+
+(define-test (metadata pdf-object-let-go-of)
+  ;; an object let go of costs next to no memory and is read again when asked for, then kept; one whose value
+  ;; another has too stays
+  (let ((octets (pdf-of (list (cons 1 "<< /Type /Catalog >>") (cons 5 "[/kea /weka]")
+                              (cons 10 (pdf-packing-of (list "[/tui /kiwi]") :places '(0 0)))
+                              (cons 11 (pdf-packing-of (list "[/moa]") :from 200))))))
+    (flet ((kept () (tuatara.defaults::pdf-reading-kept tuatara.defaults::*pdf-reading*))
+           (value (number) (tuatara.defaults::pdf-resolve octets (list :ref number 0))))
+      (tuatara.defaults::with-pdf-objects-found
+        (value 1)
+        (dolist (case '((5 ("/kea" "/weka")) (200 ("/moa"))))
+          (destructuring-bind (number value) case
+            (let ((before (kept)))
+              (is equal value (value number))
+              (true (> (kept) before))
+              (tuatara.defaults::pdf-forget-object (list :ref number 0))
+              (true (<= before (kept) (+ before 64)))
+              (is equal value (value number))
+              (let ((again (kept)))
+                (tuatara.defaults::pdf-forget-object (list :ref number 0))
+                (is = again (kept))))))
+        (value 100)
+        (value 101)
+        (let ((before (kept)))
+          (tuatara.defaults::pdf-forget-object '(:ref 100 0))
+          (is = before (kept)))))))
+
+(define-test (metadata pdf-passed-over-said)
+  ;; a list cut in the end of a file read in part, an object stream past those read whose object is then an older
+  ;; one, and the objects of one past its first 100,000, are each said
+  (let ((start (pdf-of (list (cons 1 "<< /Type /Catalog >>")) :listed t))
+        (tuatara.defaults::*pdf-item-limit* 100))
+    (let ((end (pdf-of (list (cons 1 "<< /Type /Catalog >>")
+                             (cons 6 (format nil "[~{~d ~}]" (loop repeat 101 collect 1))))
+                       :listed t)))
+      (true (search "Read in part" (pdf-note end)))
+      (true (search "Read in part" (pdf-note start :tail end)))
+      (false (search "Read in part" (pdf-note start :tail start)))))
+  (let* ((octets (pdf-of (list (cons 10 (pdf-packing 5 "<< /Title (older) >>"))
+                               (cons 11 (pdf-packing 5 "<< /Title (newer) >>")))))
+         (octets (octets-of octets "/Info 5 0 R")))
+    (let ((note (pdf-note octets)))
+      (true (search "newer" note) "~a" note)
+      (false (search "Read in part" note) "~a" note))
+    ;; room for one kilobyte: the last alone is read, and that the other was not is said
+    (let* ((tuatara.defaults::*pdf-object-streams-read* 1024) (note (pdf-note octets)))
+      (true (search "object stream not read" note) "~a" note)))
+  (multiple-value-bind (offsets more)
+      (tuatara:pdf-object-stream-offsets '(("/N" . 100001) ("/First" . 400004))
+                                         (octets-of (format nil "~v@{~a~:*~}" 100001 "1 0 ")))
+    (is = 100000 (length offsets))
+    (true more)))
+
+(define-test (metadata pdf-information-by-its-cross-reference)
+  ;; what else is looked for in the file, an annotation that is not there among it, does not make its information
+  ;; one found by scanning; nor does finding that by scanning first hide that it was
+  (flet ((note (&rest objects)
+           (let* ((text (map 'string #'code-char
+                             (pdf-of (list* (cons 1 "<< /Type /Catalog /Pages 2 0 R >>")
+                                            (cons 2 "<< /Type /Pages /Count 1 /Kids [3 0 R] >>")
+                                            (cons 3 "<< /Type /Page /Parent 2 0 R /Annots [99 0 R] >>")
+                                            (cons 4 (format nil "<< /Length 5 >>~%stream~%%%EOF~%endstream"))
+                                            objects)
+                                     :listed t)))
+                  (at (search "/Root 1 0 R" text)))
+             (pdf-note (octets-of (concatenate 'string (subseq text 0 at) "/Info 5 0 R " (subseq text at)))))))
+    (let ((note (note (cons 5 "<< /Title (kea) >>"))))
+      (true (search "kea" note) "~a" note)
+      (false (search "by scanning" note) "~a" note)))
+  (let ((octets (pdf-of (list (cons 5 "<< /Title (kea) >>")))))
+    (tuatara.defaults::with-pdf-objects-found
+      (tuatara.defaults::pdf-resolve octets '(:ref 5 0))
+      (tuatara.defaults::note-pdf :scanned nil)
+      (tuatara.defaults::pdf-resolve octets '(:ref 5 0))
+      (true (getf (tuatara.defaults::pdf-read-notes) :scanned)))))
+
+(define-test (metadata pdf-stream-of-an-attachments-number)
+  ;; a stream with the number of a file kept in the PDF, but not the one its readers take, is told of as any other
+  ;; that holds a save; the file itself is not
+  (flet ((kept (text) (format nil "<< /Length ~d >>~%stream~%~a~%endstream" (length text) text))
+         (signs (objects &optional (before ""))
+           (let ((octets (pdf-with-table objects :trailer "/Root 1 0 R" :before before)))
+             (tuatara.defaults::with-pdf-objects-found
+               (mapcar #'car (nth-value 3 (tuatara:pdf-eof-lines octets)))))))
+    (let ((inner (map 'string #'code-char (pdf-of (list (cons 1 "<< /Type /Catalog >>") (cons 3 "(x)")) :listed t)))
+          (catalog (list (cons 1 "<< /Type /Catalog /Names << /EmbeddedFiles 2 0 R >> >>")
+                         (cons 2 "<< /Names [(a) 5 0 R] >>") (cons 5 "<< /EF << /F 7 0 R >> >>"))))
+      (is equal '() (signs (append catalog (list (cons 7 (kept inner))))))
+      (is equal '(7) (signs (append catalog (list (cons 7 (kept "hello"))))
+                            (format nil "7 0 obj~%~a~%endobj~%" (kept inner)))))))
+
+(define-test (metadata pdf-values-given-out-paid-for)
+  ;; whoever asks for one object over and over is given nothing once the reading has cost all it may, and so is
+  ;; whoever looks in one dictionary over and over: a new reader has no other way to the values
+  (let* ((entries 2000)
+         (octets (pdf-of (list (cons 1 "<< /Type /Catalog >>")
+                               (cons 5 (format nil "<< ~{/K~d 1 ~}>>" (loop for i below entries collect i))))
+                         :listed t))
+         (tuatara.defaults::*pdf-most-steps* 1000000))
+    (flet ((given (function)
+             (tuatara.defaults::with-pdf-objects-found
+               (values (loop repeat 100000 while (funcall function) count t)
+                       (getf (tuatara.defaults::pdf-read-notes) :steps)))))
+      (multiple-value-bind (times said) (given (lambda () (tuatara.defaults::pdf-resolve octets '(:ref 5 0))))
+        (true (< 10 times 1000) "~d times" times)
+        (true said))
+      (multiple-value-bind (times said)
+          (tuatara.defaults::with-pdf-objects-found
+            (let ((dictionary (tuatara.defaults::pdf-resolve octets '(:ref 5 0))))
+              (values (loop repeat 100000 while (tuatara:pdf-get dictionary "/K0") count t)
+                      (getf (tuatara.defaults::pdf-read-notes) :steps))))
+        (true (< 10 times 1000) "~d times" times)
+        (true said)))))
+
+(define-test (metadata pdf-shared-dictionary-looked-in-for-a-price)
+  ;; one large dictionary that many names of kept files or many pages come to: looking in it is paid for each time
+  (let ((large (format nil "<< /Type /Page ~{/K~d 1 ~}>>" (loop for i below 3000 collect i)))
+        (tuatara.defaults::*pdf-most-steps* 1000000)
+        (holding (cons 7 (format nil "<< /Length 5 >>~%stream~%%%EOF~%endstream"))))
+    (dolist (objects (list (list (cons 1 "<< /Type /Catalog /Names << /EmbeddedFiles 2 0 R >> >>")
+                                 (cons 2 (format nil "<< /Names [~{~a~}] >>" (loop repeat 2000 collect "(a) 5 0 R ")))
+                                 (cons 5 large) holding)
+                           (list (cons 1 "<< /Type /Catalog /Pages 2 0 R >>")
+                                 (cons 2 (format nil "<< /Type /Pages /Kids [~{~d 0 R ~}] >>"
+                                                 (loop for i below 2000 collect (+ 100 i))))
+                                 (cons 10 (pdf-packing-of (list large) :places (loop repeat 2000 collect 0)))
+                                 holding)))
+      (let ((note (pdf-note (pdf-of objects :listed t))))
+        (true (search "some of it over and over" note) "~a" note)))))
+
+(defun pdf-information-note (objects &key entries (packed 5))
+  "The note for a PDF writing OBJECTS, its information object 5: with no
+cross-reference, or with ENTRIES a cross-reference stream listing object PACKED as
+in object stream 10 and each other of OBJECTS where it is written."
+  (let ((octets (pdf-of objects)))
+    (pdf-note
+     (if (not entries)
+         (octets-of octets "/Info 5 0 R")
+         (let ((text (map 'string #'code-char octets)))
+           (octets-of octets
+                      (format nil "11 0 obj~%<< /Type /XRef /W [1 4 1] /Size 11 /Root 1 0 R /Info 5 0 R /Length 66 >>~%~
+                                   stream~%")
+                      (coerce (loop for number below 11
+                                    for at = (search (format nil "~%~d 0 obj" number) text)
+                                    append (cond ((eql number packed) (list 2 0 0 0 10 0))
+                                                 (at (list 1 0 0 (ash (1+ at) -8) (logand 255 (1+ at)) 0))
+                                                 (t (list 0 0 0 0 0 0))))
+                              'vector)
+                      (format nil "~%endstream~%endobj~%startxref~%~d~%%%EOF~%" (length octets))))))))
+
+(define-test (metadata pdf-value-that-may-be-old-said)
+  ;; when the object stream holding a file's last information cannot be read, an older one is never given as the
+  ;; file's own: with a cross-reference none is, and without one it is marked where it stands
+  (flet ((stream (damaged)
+           (let ((text (pdf-packing 5 "<< /Title (new one) >>")))
+             (if damaged (cl-ppcre:regex-replace "/Length" text "/Filter /FlateDecode /Length") text))))
+    (let ((objects (list (cons 1 "<< /Type /Catalog >>") (cons 5 "<< /Title (old one) >>"))))
+      (flet ((note (damaged &rest keys)
+               (apply #'pdf-information-note (append objects (list (cons 10 (stream damaged)))) keys)))
+        (dolist (keys '((:entries t) ()))
+          (let ((note (apply #'note nil keys)))
+            (true (search "new one" note) "~a" note)
+            (false (search "old one" note) "~a" note)
+            (false (search "perhaps" note) "~a" note)))
+        (let ((note (note t :entries t)))
+          (false (search "Title :: old one" note) "~a" note)
+          (true (search "Information :: in object stream 10, which could not be read" note) "~a" note)
+          (true (cl-ppcre:scan "Older information :: Title old one \\(object 5, written at octet [0-9]+; not the file's last\\)"
+                               note)
+                "~a" note))
+        (let ((note (note t)))
+          (true (search "Title :: old one (perhaps not the last: an object stream after it was not read)" note)
+                "~a" note)))
+      ;; an object stream not read before the object is no doubt cast on it
+      (let ((note (pdf-information-note (list (cons 1 "<< /Type /Catalog >>") (cons 10 (stream t))
+                                              (cons 5 "<< /Title (new one) >>")))))
+        (true (search "Title :: new one" note) "~a" note)
+        (false (search "perhaps" note) "~a" note))
+      (let ((note (pdf-information-note (list (cons 1 "<< /Type /Catalog >>") (cons 10 (stream t))))))
+        (true (search "Information :: not found, and an object stream was not read" note) "~a" note)))))
+
+(define-test (metadata pdf-object-stream-not-there-said)
+  ;; an object said to be in an object stream the file does not have is told of: older information is given, marked
+  ;; so, and a report without the catalog or the page tree is never one of the whole file
+  (let ((objects (list (cons 1 "<< /Type /Catalog /Pages 2 0 R >>") (cons 2 "<< /Type /Pages /Kids [] /Count 0 >>")
+                       (cons 5 "<< /Title (a title) /Author 6 0 R >>") (cons 6 "(Kea)"))))
+    (flet ((note (packed) (pdf-information-note objects :entries t :packed packed))
+           (lost (note) (search "1 object said to be in an object stream that was not found, the first such stream 10"
+                                note)))
+      (let ((whole (note 7)))
+        (true (search "Title :: a title" whole) "~a" whole)
+        (true (lost whole) "~a" whole)
+        (false (search "document's" whole) "~a" whole))
+      ;; object 0, which is none, is said by some programs to be in an object stream 0
+      (dolist (packed '(nil 0))
+        (let ((note (note packed)))
+          (false (search "Read in part" note) "~a" note)))
+      (let ((note (note 5)))
+        (true (search "Information :: in object stream 10, which was not found" note) "~a" note)
+        (true (cl-ppcre:scan "Older information :: Title a title \\(object 5, written at octet [0-9]+; not the" note)
+              "~a" note)
+        (true (search "Older information :: Author Kea" note) "~a" note)
+        (true (lost note) "~a" note))
+      (let ((note (note 6)))
+        (true (search "Author :: in object stream 10, which was not found" note) "~a" note)
+        (true (search "Older information :: Author Kea (object 6, written at" note) "~a" note))
+      (dolist (case '((1 "catalog") (2 "page tree")))
+        (destructuring-bind (number what) case
+          (let ((note (note number)))
+            (true (search (format nil "the document's ~a (object ~d) was not read: in object stream 10, which was not ~
+                                       found" what number)
+                          note)
+                  "~a" note)
+            (true (lost note) "~a" note)))))))
+
+(define-test (metadata pdf-attachment-by-a-place-one-less)
+  ;; a cross-reference naming the line end before an object is read all the same: the file kept there is no hidden save
+  (let* ((inner (map 'string #'code-char (pdf-of (list (cons 1 "<< /Type /Catalog >>") (cons 3 "(x)")) :listed t)))
+         (octets (pdf-of (list (cons 1 "<< /Type /Catalog /Names << /EmbeddedFiles 2 0 R >> >>")
+                               (cons 2 "<< /Names [(a) 5 0 R] >>") (cons 5 "<< /EF << /F 7 0 R >> >>")
+                               (cons 7 (format nil "<< /Length ~d >>~%stream~%~a~%endstream" (length inner) inner)))
+                         :listed t))
+         (text (map 'string #'code-char octets))
+         (at (1+ (search (format nil "~%7 0 obj") text)))
+         (entry (search (format nil "~10,'0d 00000 n" at) text :from-end t)))
+    (replace text (format nil "~10,'0d" (1- at)) :start1 entry)
+    (tuatara.defaults::with-pdf-objects-found
+      (multiple-value-bind (lines doubtful lying holding) (tuatara:pdf-eof-lines (octets-of text))
+        (is = 1 (length lines))
+        (is equal '(() () ()) (list doubtful lying holding))))))
+
+(define-test (metadata pdf-bound-from-the-file)
+  ;; what a reading may keep is measured by the file, not by what a stream in it unpacks to
+  (let ((octets (pdf-of (list (cons 1 "<< /Type /Catalog >>")
+                              (cons 10 (pdf-packing 5 (format nil "[~{~a ~}]" (loop repeat 1000 collect "/a")))))
+                        :listed t)))
+    (tuatara.defaults::with-pdf-objects-found
+      (tuatara:pdf-object-at (tuatara.text:make-octets 1000000) 0)
+      (tuatara.defaults::pdf-resolve octets '(:ref 5 0))
+      (is = (length octets) (tuatara.defaults::pdf-reading-size tuatara.defaults::*pdf-reading*)))))
+
+(define-test (metadata pdf-encryption-said-of-streams-not-read)
+  ;; the object streams of an encrypted file cannot be read: that it is encrypted is said beside it
+  (let ((text (cl-ppcre:regex-replace "/Length" (pdf-packing 5 "(kea)") "/Filter /FlateDecode /Length")))
+    (flet ((note (&rest more)
+             (pdf-note (pdf-of (list* (cons 1 "<< /Type /Catalog >>") (cons 10 text) more)))))
+      (true (search "1 object stream not read (the file is encrypted" (note (cons 6 "<< /Encrypt 7 0 R >>"))))
+      (true (search "1 object stream not read, so" (note))))))

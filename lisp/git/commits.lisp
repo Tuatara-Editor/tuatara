@@ -65,11 +65,13 @@ beginning with # too; all of it when it has none."
   (let ((at (search (format nil "~%~a" *git-commit-comments-line*) text :from-end t)))
     (if at (subseq text 0 at) text)))
 
-(defun git-write-commit (top message staged doing arguments)
+(defun git-write-commit (top message staged doing arguments amended)
   "Show a buffer to write the message of a commit of the repository at TOP
 in, MESSAGE written in it to begin with, the files STAGED listed, DOING said
-of C-c C-c; the commit then takes ARGUMENTS too. A message begun already for
-the repository is shown as it is, with the arguments it was begun with."
+of C-c C-c; the commit then takes ARGUMENTS too, and is made only while HEAD
+is at the commit AMENDED, a hash, when that is not NIL. A message begun
+already for the repository is shown as it is, with the arguments it was begun
+with."
   (let ((buffer (git-buffer-of top 'git-commit-mode)))
     (if buffer
         (progn (message "A commit's message is begun already: ~a"
@@ -77,7 +79,7 @@ the repository is shown as it is, with the arguments it was begun with."
                          "\\<git-commit-mode>\\[git-commit-finish] commits it, \\[git-commit-cancel] gives it up"))
                (pop-to-buffer buffer :other t))
         (git-edit-buffer "*git commit: ~a*" top 'git-commit-mode (git-commit-text message staged doing) 0
-                         'git-commit-arguments arguments))))
+                         'git-commit-arguments arguments 'git-amended amended))))
 
 (defun git-begin-commit (top doing arguments &key amend)
   "Begin writing a commit of the repository at TOP, DOING said of C-c C-c, with
@@ -89,18 +91,21 @@ one concluding a merge, a cherry-pick or a revert stopped half way, which
 git makes all the same."
   (git-ask "Reading what is staged" top
            (lambda (job top)
-             (let ((directory (git-directory job top)))
+             (let ((directory (git-directory job top))
+                   ;; before its message, so that a commit made in between is found out
+                   (amended (and amend (git-head-hash job top))))
                (values (git-staged-files job top)
                        (if amend (git-last-message job top) (git-merge-message job top directory))
-                       (git-operation directory))))
-           (lambda (staged last doing-now)
+                       (git-operation directory)
+                       amended)))
+           (lambda (staged last doing-now amended)
              (cond ((and amend (null last)) (message "No commit yet to amend"))
                    ((and (not amend) (null staged)
                          (not (member doing-now '(:merge :cherry-pick :revert)))
                          (notany (lambda (a) (member a '("--all" "--allow-empty") :test #'string=)) arguments))
                     (message "Nothing staged: \\<git-status-mode>\\[git-stage] stages a file, ~
                               -a in the commit menu commits every change"))
-                   (t (git-write-commit top (or last "") staged doing arguments))))))
+                   (t (git-write-commit top (or last "") staged doing arguments amended))))))
 
 (define-command git-commit (:cursors :once)
   "Write a commit of what is staged: its message in a buffer of its own, what
@@ -184,13 +189,15 @@ refused), nothing more is done: git would take the message as it was."
 the message left out, a line beginning with # in the message kept),
 as git commit does with your settings (a signature among them) and the
 arguments the commit was begun with (--amend for an amended one), and close it.
+A commit to amend that is no longer the last is left as it is, the message kept.
 In a note on a commit (\\[git-notes-edit]), write the note. In a message git
 asked the editor for (git commit run in a terminal, Tuatara its editor), save
 it and end the editor git started, so that git goes on."
   (let* ((buffer (current-buffer))
          (top (git-here))
          (message (git-commit-message (tuatara.buffer:buffer-string buffer)))
-         (note-on (tuatara.buffer:buffer-local buffer 'git-note-on)))
+         (note-on (tuatara.buffer:buffer-local buffer 'git-note-on))
+         (amended (tuatara.buffer:buffer-local buffer 'git-amended)))
     (cond ((and (null top) (git-message-file-p buffer)) (git-message-file-done buffer))
           ((null top) (message "Not a commit's message: save it, and git takes it"))
           (note-on (git-note-finish buffer top note-on message))
@@ -202,6 +209,10 @@ it and end the editor git started, so that git goes on."
                         (let ((first (subseq text 0 (or (position #\Newline text) (length text)))))
                           (if (plusp (length first)) first "Committed")))
                       :input message
+                      :before (and amended
+                                   (lambda (job)
+                                     (git-check-head job top "the last commit is not the one this message amends"
+                                                     :hash amended)))
                       :then (lambda (text)
                               (declare (ignore text))
                               (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))))))))

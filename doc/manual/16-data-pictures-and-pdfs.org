@@ -102,7 +102,7 @@ always know where you are. Watch the mode line as you move along a line, and
 the column number and name change each time you pass a separator.
 
 To follow one column down a long table, turn on the highlight for the cursor's
-column with ~C-x T c~, described in chapter 1. It only helps where the fields
+column with ~C-x T c~, described in chapter 20. It only helps where the fields
 above and below are about the same width.
 
 *** The separator
@@ -265,8 +265,8 @@ Sometimes you want a smaller file, to send someone only their own town's
 members. ~C-x / k~ asks the same two questions and then deletes every record
 that does not match, keeping the ones that do. ~C-x / d~ deletes the ones that
 match. Both act on the whole table, or on the lines you have selected if there
-is a selection. The header always stays. Each is one step for ~C-x u~ (modal: ~u~)
-to undo, and nothing reaches the file until you save.
+is a selection. The header always stays. Each is one step for ~C-x u~ (modal:
+~u~) to undo, and nothing reaches the file until you save.
 
 When you are not sure of a pattern, try it with ~C-x / f~ first. You see what
 would be kept, and nothing is lost if you got it wrong.
@@ -460,7 +460,9 @@ rubbish. If you would sooner see such files as text, set
 Open a picture with ~C-x C-f~ and Tuatara draws it. It knows the common kinds,
 among them PNG, JPEG, GIF, WebP, BMP, TIFF, HEIF and AVIF, and the newer JPEG
 2000 and JPEG XL. It tells the kind from what is in the file. A photo that
-someone named =beach.txt= is still shown as a photo.
+someone named =beach.txt= is still shown as a photo. A Fujifilm raw that the
+program drawing pictures cannot develop is shown as the JPEG the camera kept
+in it, and the line above it says so.
 
 The picture is drawn as large as the window allows and never larger than it
 really is. A line above it says what it is and how many pixels wide and high.
@@ -498,8 +500,8 @@ larger preview or the maps its camera uses for brightness (gain maps) and
 depth. An animated PNG or WebP holds frames after its first. A HEIF photo
 from a phone (HEIC) keeps a thumbnail and often a depth map, an HDR gain map
 or a picture made of tiles beside the photo. A viewer shows the first
-picture only, so the others are easy to miss. A thumbnail is not always updated when the photo is changed, so it
-can show the photo as it was.
+picture only, so the others are easy to miss. A thumbnail is not always updated
+when the photo is changed, so it can show the photo as it was.
 
 When the file holds more than one, the line above the picture says which one
 you see, for example =picture 1 of 3: page 1 of 3, 64 × 48=. ~n~ shows the
@@ -520,7 +522,9 @@ it opens.
 section "What a file says of itself" below describes. At most 256 are read,
 and a file holding more says how many were left out on a line =Left out=,
 as =45 more not listed=, or =at least= so many when the rest could not be
-counted either.
+counted either. Where the reading itself stopped short, because a part was
+damaged or larger than is read, the same line says how far it came. The line
+above the picture says it too.
 
 #+table: commands image-view-next-picture image-view-previous-picture
 
@@ -605,6 +609,7 @@ A PDF opens with each page fitted whole into the window. That is good for
 seeing the layout and often too small to read. ~w~ fits the width of the page
 to the window. The text is then as large as it can be without scrolling
 sideways, and you read down the page with ~j~. ~p~ fits the whole page again.
+Each page is fitted by its own shape, a wide table among upright pages too.
 
 ~=~ or ~+~ makes the page larger, by a quarter each time, and ~-~ makes it
 smaller. The echo area says the zoom, such as =Zoom: 125%=. ~0~ goes back to
@@ -654,12 +659,11 @@ one to the next, and ~RET~, ~l~, ~o~ or ~s~ saves the one on the line. Tuatara
 asks where to put it and writes it there as it is. The place offered is the
 PDF's own directory, or where =*copy-out-directory*= says when the PDF is
 evidence (chapter 12); for a PDF opened over ssh, a place on its machine. It
-never opens or runs an embedded file. If the PDF has none, the echo area says so. A name can hold a
-line break, and a line of it can read as another file's: when the list has
-more such lines than the PDF has files, the echo area says that where one
-name ends is in doubt. A PDF from outside
-that was replaced on disk since you opened it is not read again: the saving
-is refused.
+never opens or runs an embedded file. If the PDF has none, the echo area says
+so. A name can hold a line break, and a line of it can read as another file's:
+when the list has more such lines than the PDF has files, the echo area says
+that where one name ends is in doubt. A PDF from outside that was replaced on
+disk since you opened it is not read again: the saving is refused.
 
 A PDF saved by Illustrator, Photoshop or InDesign with their editing kept can
 hold more than its pages: the program's own data, so that it can open the
@@ -758,32 +762,58 @@ as =M-x show-file-metadata= does. ~a~ says that the PDF made of it holds none
 of its files, and that ~i~ names what it holds.
 
 The text's first section says what the file holds that could act or reach
-outside: its macros and embedded files, found as the office program finds
-them whatever they are called, the addresses it links to, the fields of a Word
+outside: its macros and embedded files, found as the office program finds them
+whatever they are called, the addresses it links to, the fields of a Word
 document that fetch from elsewhere or run a program (=INCLUDEPICTURE=,
 =DDEAUTO=), a workbook's defined names, with =Auto_Open= and its kin among the
-macros run on events, and its data connections, DDE links among them. A file
-an OpenDocument file carries in its own directories is listed too, unless its
-text shows it as a picture; its dialogues are listed with its macros. The
-first section is read before the text, so it always has room; each name in
-it is cut short as a long value is. In the text, a field's instruction stands
-where the field is, as =[field: ...]=, and the address of a =HYPERLINK= field
-is found wherever it stands among the field's switches; a hidden section of an
-OpenDocument text is marked, and a conditional text shows its other words too;
-a chunk of another document that Word shows in the text is marked where it
-stands; the comments on a workbook's cells and on a slide are listed; a chart
-or a SmartArt diagram shows its words, at most 500 of them, and says how many
-more it has. The words in a text box or written on a shape stand as
-=[text box: ...]=, and under a sheet after =Drawn over it:=. A character that
-is only a place in a font of symbols, such as the tick of a form, stands as
-=[symbol F0FC, Wingdings]=. The rows and cells of a Word table in a content
-control are read, and a list that Word numbers by a style (List Bullet, List
-Number) shows its numbers. Ruby text stands as the base words with the reading
-in brackets. What the pages of a sheet are printed with at top
-and bottom is listed under an Excel sheet, and with the headers and footers of
-an OpenDocument file. A heading's words stay words: a heading that begins =TODO=, a
-keyword of your own or =COMMENT=, even after a space, or ends =:noexport:= is
-not a task or left out of an export.
+macros run on events, and its data connections, DDE links among them. A file an
+OpenDocument file carries in its own directories is listed too, unless its text
+shows it as a picture; its dialogues are listed with its macros. The first
+section is read before the text, so it always has room; each name in it is cut
+short as a long value is. In the text, a field's instruction stands where the
+field is, as =[field: ...]=, and a =HYPERLINK= field is a link to its address,
+wherever that stands among the field's switches; a hidden section of an
+OpenDocument text is marked, and a conditional text shows its other words too; a
+chunk of another document that Word shows in the text is marked where it stands;
+the comments on a workbook's cells and on a slide are listed; a chart or a
+SmartArt diagram shows its words, at most 500 of them, and says how many more it
+has. The words in a text box or written on a shape stand as =[text box: ...]=,
+and under a sheet after =Drawn over it:=. A character that is only a place in a
+font of symbols, such as the tick of a form, stands as =[symbol F0FC,
+Wingdings]=. The rows and cells of a Word table in a content control are read,
+and a list that Word numbers by a style (List Bullet, List Number) shows its
+numbers. Word keeps no numbers in the text, so they are counted as its standard
+says: headings and the items in a table's cells too, each header, footer, note
+and text box for itself. What the document writes before an item stands after it
+in brackets where it is more than its number and a full stop: =1. [no. (a)]=,
+and before a heading or a cell's words, =[no. 2.1]=. Where the number depends on
+whether deleted or hidden paragraphs are shown, or on something the standard
+leaves open, all there may be are given, the likeliest first: =[no. 3. or 2.]=.
+With more than three it is =[no. uncertain]=, and the reasons stand once at the
+end, under Numbers not certain. A list whose first item is a sub-item has the
+numbers the standard gives and the doubt said there, and so does one that begins
+again at a sub-item. =[no. ?]= is one that is not known. A form of number not
+known here, such as Hebrew letters, is written in digits with the form's name.
+Tracked changes are marked where they stand, what was put in underlined and what
+was taken out struck through, rows, cells and the end of a paragraph (=¶=) too.
+They are listed at the end with who made them and when: changes to looks, places
+moved from and to, and those in headers, notes and styles as well. A change made
+within another person's names both: =Deleted by Kim, in what was inserted by
+Ann=. What the file does not say is said to be missing: =Inserted by an unnamed
+author, no time given=. One of a kind not known here is listed by its name in
+the file. The tracked changes of an OpenDocument spreadsheet are listed too,
+each with its cell and what the cell held before, a movement with both its
+sheets. A part of a Word document that holds words and is not shown, whatever it
+is called, is named at the top, under Parts with words not shown here, and one
+that cannot be read under Parts that could not be read. When two parts of an
+Office file have one name, that is said too, and for a Word document each is
+read once. An equation is one line, =[equation: (a+b)^{2}]=, with its brackets,
+limits and signs. Ruby text stands as the base words with the reading in
+brackets. What the pages of a sheet are printed with at top and bottom is listed
+under an Excel sheet, and with the headers and footers of an OpenDocument file.
+A heading's words stay words: a heading that begins =TODO=, a keyword of your
+own or =COMMENT=, even after a space, or ends =:noexport:= is not a task or left
+out of an export.
 
 Two settings keep a document read as text within bounds. A small Office file
 can stand for a great deal of text. Reading stops at =*office-note-size-limit*=
@@ -818,27 +848,158 @@ part is what the file keeps inside itself. What is there depends on the kind
 of file:
 
 - a photo: the camera and its settings, the times, the place if it was
-  stored, and whether a small preview picture is kept inside;
+  stored, the caption and credit that press programs write (IPTC), and whether
+  a small preview picture is kept inside;
 - a picture file holding more than one picture, such as a TIFF of several
-  pages: each picture with its size and where it lies in the file, and
-  whether it looks the same as the one a viewer shows or how much of it
-  differs;
+  pages: what each page says of itself, and each picture with its size and
+  where it lies in the file, and whether it looks the same as the one a viewer
+  shows or how much of it differs;
 - a PDF: the title, the author, the programs that made it, the dates, how
   many times it was saved, and the editing data Illustrator, Photoshop or
   InDesign kept in it;
 - a Word, Excel or PowerPoint file: the author, the last person to save it,
   and the dates;
-- a sound or video file: its tags, such as the title and artist, and its
-  times;
+- a sound or video file: its tags, such as the title and artist, wherever in the
+  file they stand, and its times, those of each track too;
 - an encrypted file: which keys it was encrypted for.
 
-Under =Pictures inside= each line ends in a link, =show it=. ~RET~ on it
-opens the picture file with that picture shown. A page that differs from the
-first, or a smaller copy that does not match the large picture, is often the
-one worth a look: it may show the picture as it was before someone changed
-it. To compare, the first is drawn as large as it is, but at most 256 pixels
-across, and the other at the same size, so that two pictures of one size are
-compared pixel for pixel. A pixel counts as different only when its colour
+For a picture, a sound, a video or a PDF every octet of the file is accounted
+for, from its first to its last, what comes after its end mark too. Each stretch
+is one of three things: it was read, and what it says is in the report; its
+format says it holds no words, such as picture data, sound, padding and tables;
+or it was not read. What was not read stands under =Not read by Tuatara=, with
+its size and where in the file it is. Most photos, scans and PDFs have a line
+there, for a colour profile, a camera maker's own notes or the pages of a PDF,
+and it says nothing against the file. What is broken stands under =Damaged=, a
+heading that is only there when something is. The lines are:
+
+- =Not read=: a part of a kind Tuatara does not read, the rest of a part longer
+  than it reads, or octets no part of the file speaks of. When they begin as
+  another kind of file does, the line says which;
+- =Not known=: a part was read, but not how far;
+- =Not listed=: how many more such places there are;
+- =Damaged=: what stands there breaks the rules of the format, so that something
+  could not be read, such as a PNG's piece whose check does not agree, or a
+  packet of XMP that is not whole;
+- =Damaged or cut short=: a part runs past the end of the file, or names a
+  place outside it.
+
+What was read although it is not as programs write it is told under =Unusual,
+and read all the same=.
+
+A table counts as holding no words only as far as its format says it goes, and
+when nothing in it looks like words: what stands after its end, and a row of
+plain characters among its numbers, is told. So is what stands in a text after
+the null that ends it. A stretch of one octet repeated, such as zeros or
+spaces, is filling and is not told. A mixture of blanks is, with its size, for
+spaces and tabs in turn can spell something; only lines that are all alike, as
+programs write them to leave room, are taken as filling. A place given is always
+one in the file; for what was unpacked, it is where the packed octets stand, and
+the line says so.
+
+Of XMP, and of an SVG drawing, what the report shows is held against what is
+written there. Whatever is left that the format itself does not need is told
+with its first words and its place: a comment, an instruction, text between the
+elements, an attribute, what stands after the end. An SVG's title, descriptions
+and comments are listed, and the XMP or RDF in it is read as in a photo. The
+drawing itself, the text it shows among it, is not listed: open the file as text
+for that.
+
+A line under =Not read= has the first words of what stands there, where
+something looks like words, in UTF-8 or in UTF-16 of any script. Those lines
+come first, up to 1,000 of them, and then the report says how many more places
+hold words.
+
+Not every file says how its texts are written, and not every program keeps to
+what the format says. Where nothing in the file proves it, Tuatara tries the
+encodings it may be. When one alone makes sense, that is shown. When more do,
+the likeliest is shown with the words =not certain=, what it was taken as, and
+the other beside it:
+
+#+begin_example
+UserComment :: N (not certain, taken as UTF-16, the least significant octet first; it may also be "一")
+#+end_example
+
+A text of one or two characters is nearly always so. When a text is not in the
+encoding its place calls for, and makes sense in another, the line says that
+too. Known are UTF-8, UTF-16, Latin-1, Shift JIS, EUC-JP, GBK, JIS and the code
+pages of Windows for western Europe (1252), central Europe (1250), Turkish
+(1254), the Baltic languages (1257) and Cyrillic (1251). A text in another
+encoding is shown as the likeliest of these, nearly always with =not certain=. A
+few such words read as good words of western Europe and are shown without it,
+those from DOS above all.
+
+Tags of music, texts in a PNG and the titles of a PDF are often said to be
+Latin-1 when the program wrote them in the code page of the computer it ran on.
+The same octets are other letters there. A name with letters beyond ASCII is
+therefore judged by how the languages of each page write their words: Malmö and
+Jürgen are shown as they are, and a name that may as well be written in another
+page has the other reading beside it:
+
+#+begin_example
+Artist :: Gdańsk (not certain, taken as Windows' Central European; it may also be "Gdañsk")
+#+end_example
+
+One to four letters can also be Chinese characters in UTF-16, as =Ng= is 李.
+Where the format says one octet a letter and those characters are in everyday
+use, they stand beside the letters. Letters with a single null after them are a
+text that ends there, and are shown as they are.
+
+What could be read of a damaged part is still listed, and a packet of XMP that
+is damaged has that in its heading. A line =Not listed= among the fields of a
+section gives how many were left out where there are more than 2,000. In an SVG
+it counts only those that say what one above says; any others stand under =Not
+read by Tuatara=, with their first words. A field
+the file keeps with nothing in it is listed as =(blank)=. A text or a list
+longer than the report shows is cut, and the size given after it is that of the
+whole in the file.
+
+Of a kind of file Tuatara has no reader for, such as WAV, Ogg, Matroska, JPEG
+2000 or Photoshop's own, the report says that it does not read what such a file
+says of itself. Only XMP is looked for in it.
+
+The report takes no more memory or work for a file made to use them up. No more
+than 64 MB of one file is made into text or unpacked, and a file of many
+millions of small parts is not gone through to its end; what was not come to is
+listed as not read. Both are counted and not timed, so the same file gives the
+same report on a slow machine as on a fast one. Only a report that takes longer
+than a minute is cut by time, and then it says so. Of a file larger than 64 MB
+the start and the end are read, and the report says that too.
+
+Not every change can be seen. Most formats keep no check of their contents: a
+date or a name written over with another of the same length reads as well as the
+first, and nothing here says it was changed. Nor is every place where something
+can be hidden looked through. These pass without a word in the report:
+
+- picture data and sound, in which a message can be spread over the pixels;
+- in a JPEG, what stands between its last scan and its end mark, the numbers of
+  its tables, and the pixels of the small picture an old kind of header (JFIF)
+  can hold;
+- in a PNG, what stands after the end of the packed data of its picture, or of a
+  picture of its animation;
+- in a GIF, further blocks after the end of a picture's packed data;
+- in a WebP, what the picture data leaves unused at its end;
+- in a sound, what stands in the unused end of a frame, and in a FLAC between
+  two frames;
+- words in a part that is only named, such as a colour profile, a camera maker's
+  notes, the pages of a PDF or a profile written in digits (=Raw profile type=):
+  its line gives its place and size, and no words from it;
+- words written so as not to look like any, such as those with a null after
+  every few characters, in another encoding than UTF-8 and UTF-16, or packed:
+  the part they stand in is told of as not read, but not that it holds words;
+- in a BMP, the octets that fill up its rows;
+- the colours of a PNG's, a GIF's or a BMP's palette, no more of them than such
+  a picture can have, and a TIFF's tables of colours: its colour map, transfer
+  function, white point and the like.
+
+Under =Pictures inside= each line ends in a link, =show it=. ~RET~ on it opens
+the picture file with that picture shown. There is no link when the file's name
+holds characters that do not show, and the line says so. A page that differs
+from the first, or a smaller copy that does not match the large picture, is
+often the one worth a look: it may show the picture as it was before someone
+changed it. To compare, the first is drawn as large as it is, but at most 256
+pixels across, and the other at the same size, so that two pictures of one size
+are compared pixel for pixel. A pixel counts as different only when its colour
 differs clearly, so that the loss of saving a picture again does not count.
 
 A HEIF's other pictures are listed by what they are, with their size and
@@ -880,6 +1041,30 @@ A PDF can keep parts packed so that they must be unpacked before they can be
 searched. When one of them could not be unpacked, because it is too large or
 damaged, the report says so under =Not searched=. No line under =Holds= then
 does not mean that the PDF holds no JavaScript or other things that act.
+=Read in part= says that a list in the PDF was longer than Tuatara keeps, that
+it names more objects than are looked for, or that a packed part was not read,
+so that something may be missing from the report. In an encrypted PDF the packed
+parts cannot be read, and the line says that it is encrypted. It also says when
+the file's catalog or page tree was not found. All its pages and attachments
+hang on those, so without them the report tells of little of the file.
+
+A PDF that was changed and saved again can hold two titles, the old one and the
+new. When the new one is in a packed part that could not be read or is not in
+the file, the old one is not told as the file's own. The report then says
+=Information :: in object stream 10, which could not be read=, and lines called
+=Older information= give what the file still holds, with where it stands: "Title
+Draft (object 5, written at octet 1,204; not the file's last)". A file whose
+list of objects is broken gives no way to know which part holds the new one. The
+old title is then shown with "perhaps not the last" beside it.
+
+A PDF can also be made to cost its reader far more memory and time than its size
+suggests, by naming the same long list over and over. Tuatara counts what it
+reads and keeps, and stops when it has kept 256 MB and sixteen times the file's
+size, or gone through 64 MB and sixteen times its size. It then says how far it
+came. An ordinary document stays far below: a book of 5,000 pages with fifty
+links on each, 5 MB as a file, takes 117 MB and under three seconds. More than
+300,000 things to look up, as a book with eighty links on each page has, are not
+all looked up, and that is said too.
 
 For an encrypted file, the report can also say whose the keys are, by looking
 them up in your own keyring. That runs the gpg program, so Tuatara asks first.

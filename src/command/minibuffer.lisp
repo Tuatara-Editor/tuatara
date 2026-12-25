@@ -299,17 +299,19 @@ in CHANGED is said and the question goes on (CALL-IN-QUESTION)."
 
 (defun answer-event (editor event take-in)
   "Act on EVENT, read while EDITOR's minibuffer asks a question: C-g, the
-window closed, files dropped or a click in a window's text end it, the click
-then acting as it does with no question open; a tick has TAKE-IN, a function
-of no arguments, take in the candidates come meanwhile; text pasted is typed
-into the answer; a key is handled (HANDLE-MINIBUFFER-KEY). True when EVENT is
-a key to be handled after the choice waiting for all the candidates is made."
+window closed, its screen gone, files dropped or a click in a window's text
+end it, the click then acting as it does with no question open; words from the
+frontend are said once it is done; a tick has TAKE-IN, a function of no
+arguments, take in the candidates come meanwhile; text pasted is typed into the
+answer; a key is handled (HANDLE-MINIBUFFER-KEY). True when EVENT is a key to
+be handled after the choice waiting for all the candidates is made."
   (let ((completion (editor-completion editor)))
     (case (tuatara.frontend:event-kind event)
       (:quit (keyboard-quit-signal))
       (:tick (when completion (funcall take-in)) nil)
-      ((:close :drop)
-       ;; the window closed or files dropped: the question ends as C-g ends it
+      (:said (setf (editor-deferred editor) (append (editor-deferred editor) (list event))) nil)
+      ((:close :drop :detached)
+       ;; the window closed, its screen gone or files dropped: the question ends as C-g ends it
        (setf (editor-deferred editor) (append (editor-deferred editor) (list event)))
        (keyboard-quit-signal))
       (:key
@@ -474,7 +476,9 @@ CHANGED called once with it there."
                                                                         (completion-working completion))))
                                              (read-event editor :ticks t :pastes t
                                                                 :timeout (and (completion-working completion) 1/20)))
-                                           (read-event editor :ticks working :pastes t
+                                           ;; UPDATE looks at each wake, its work done or not: what
+                                           ;; it shows may have changed, as a text searched does
+                                           (read-event editor :ticks (and update t) :pastes t
                                                               :timeout (and (realp working) working))))
                                 (before (editor-minibuffer-text editor)))
                             ;; what a key said is shown until the next one is typed
@@ -534,6 +538,75 @@ own."
             ((sb-thread:thread-alive-p thread) (values nil :running))
             (t t)))))
 
+(defvar *ending-commands* '()
+  "The commands, symbols, that end the editor or close its client, once their
+question is answered: one typed while the editor waits for work ends the
+waiting, and runs then (ENDING-ASKED-P).")
+
+(defvar *ending-under-way* nil
+  "True while the editor does what is left to do as it is ended with no one to
+ask: that is waited for as ever, for as long as it is given.")
+
+(defgeneric host-ending-asked-p (host editor)
+  (:documentation "True when something other than what is typed in EDITOR asked it to end, and it
+has not yet begun to: the system, as at logout, or a client of a daemon.")
+  (:method ((host tuatara.runtime:host) editor)
+    (declare (ignore editor))
+    nil))
+
+(defvar *commands-reading-keys* '()
+  "The commands, symbols, known to read a key as what they work on: each that has
+done so in this session (READ-KEY), and those that say so where they are
+defined. Keys typed after one are not a command of their own (ENDING-TYPED-P).")
+
+(defun ending-typed-p (editor)
+  "True when the keys kept while EDITOR waits, typed in the frame worked in or
+another of its client, run one of *ENDING-COMMANDS*: read one command after
+another as they will be, the keys after one of *COMMANDS-READING-KEYS* being
+what it works on.
+Complexity: a few lookups for each key kept."
+  (let ((keymaps nil) (here (editor-frame editor)))
+    (flet ((ends-p (events)
+             (loop with keys = (loop for event in events
+                                     when (eq (tuatara.frontend:event-kind event) :key)
+                                       collect (tuatara.frontend:key-spec (tuatara.frontend:event-key event)))
+                   with argument = nil
+                   while keys
+                   do (let* ((binding nil)
+                             (count (loop for count from 1 to (length keys)
+                                          do (setf binding (keymaps-lookup
+                                                            (or keymaps (setf keymaps (active-keymaps editor)))
+                                                            (subseq keys 0 count)))
+                                          while (keymap-p binding)
+                                          finally (return count))))
+                        (when (and (not argument) (member binding *ending-commands*))
+                          (return t))
+                        (setf argument (and (not argument) (member binding *commands-reading-keys*))
+                              keys (nthcdr count keys))))))
+      (dolist (frame (editor-frames editor) nil)
+        (when (and (frame-unread frame) (eq (frame-client frame) (frame-client here)) (ends-p (frame-unread frame)))
+          (return t))))))
+
+(defun ending-asked-p (editor)
+  "True when EDITOR was asked to end while it waits, so that the waiting ends as
+\\`C-g' ends it, and what was asked is done: a key of *ENDING-COMMANDS* typed,
+the window worked in closed or its terminal gone (FRAME-CLOSING-P), or a daemon
+told to stop (HOST-ENDING-ASKED-P). NIL once EDITOR is being ended."
+  (and (not (ending-p editor))
+       (or (frame-closing-p editor) (ending-typed-p editor) (host-ending-asked-p tuatara.runtime:*host* editor))
+       t))
+
+(defun ending-p (&optional (editor *editor*))
+  "True while EDITOR is being ended (*ENDING-UNDER-WAY*, or it runs no more and
+does what is left): nothing is then waited for long."
+  (or *ending-under-way* (and editor (not (editor-running editor)))))
+
+(defun give-up-waiting ()
+  "Signal QUIT for a command whose waiting \\`C-g' ended, or that EDITOR was
+asked to end meanwhile (ENDING-ASKED-P), which is then said in place of Quit."
+  (keyboard-quit-signal (and *editor* (ending-asked-p *editor*)
+                             "Given up, not done: Tuatara was asked to end while this was waited for")))
+
 (defun run-and-wait-interruptibly (work &key (message "Working...") (name "tuatara work"))
   "What WORK gives: a function of no arguments run on a thread of its own
 called NAME, or a thread made by MAKE-GUARDED-THREAD already doing it. The
@@ -543,7 +616,7 @@ the work left to end on its own. NIL when the work went wrong."
   (let ((thread (if (functionp work) (tuatara.runtime:make-guarded-thread work :name name) work)))
     (if (wait-interruptibly thread :message message)
         (values (tuatara.runtime:thread-result thread 0))
-        (keyboard-quit-signal))))
+        (give-up-waiting))))
 
 (defun wait-until-interruptibly (ready-p &key (message "Working...") (grace 1/10) wake)
   "Wait until READY-P, a function of no arguments, is true, as
@@ -569,7 +642,8 @@ true, the work waited for going on, the editor reading keys all the while.
 Once the wait has gone GRACE seconds the echo area shows MESSAGE, a string or
 a function of no arguments giving one (asked again every fifth of a second,
 so that it can show how far the work has got), and after it what \\`C-g'
-does. With STOP, a function of no arguments that should make the work end
+does. The editor asked to end meanwhile (ENDING-ASKED-P) does what \\`C-g' does.
+With STOP, a function of no arguments that should make the work end
 soon, \\`C-g' calls it and gives the work two seconds more to end, the echo
 area saying \"(\\`C-g' stops it)\"; without, \\`C-g' stops only the waiting,
 the work going on, the echo area saying \"(\\`C-g' stops waiting)\". Any
@@ -595,19 +669,20 @@ simply waits."
                (unless (equal text shown)
                  (setf shown text)
                  (echo "~a" text)
-                 (tuatara.runtime:ignoring-errors-reported ("drawing while waiting") (redisplay editor))))))
+                 (redisplay-or-say editor)))))
       (when (running-p grace)
         (show)
         (loop
-          (unless (running-p 1/20) (return))
-          (when (and (functionp message) (>= (get-internal-real-time) next)) (show))
-          (when (pending-quit-p editor)
+          ;; asked first: no key was read while GRACE went by
+          (when (or (pending-quit-p editor) (ending-asked-p editor))
             (cond ((null stop) (return-from wait-while-interruptibly (values nil :running)))
                   ((progn (funcall stop) (running-p tuatara.runtime:*stop-wait*))
                    (when thread (tuatara.runtime:left-running thread "Work stopped with C-g"))
                    (message "Stopped; what was under way did not end at once and ends on its own")
                    (return-from wait-while-interruptibly (values nil :running)))
-                  (t (return-from wait-while-interruptibly nil)))))))
+                  (t (return-from wait-while-interruptibly nil))))
+          (unless (running-p 1/20) (return))
+          (when (and (functionp message) (>= (get-internal-real-time) next)) (show)))))
     t))
 
 (defun discard-typed-ahead (editor)
@@ -642,6 +717,8 @@ key said something in its place."
     (if found
         replayed
         (let ((editor *editor*) (*key-question* t) (shown nil))
+          (when (editor-this-command editor)
+            (pushnew (editor-this-command editor) *commands-reading-keys*))
           (flet ((answer ()
                    (setf shown (editor-message editor))
                    (let* ((event (read-event editor))
@@ -950,17 +1027,24 @@ minibuffer in place of the text typed; past the newest, what was typed."
 
 (defun minibuffer-word-start (text p &optional (in-word #'tuatara.text:word-char-p))
   "Where the word before position P of TEXT starts: back over the characters
-IN-WORD is false for, then over those it is true for (letters and digits)."
-  (loop while (and (plusp p) (not (funcall in-word (char text (1- p))))) do (decf p))
-  (loop while (and (plusp p) (funcall in-word (char text (1- p)))) do (decf p))
-  p)
+IN-WORD is false for, then over those it is true for (letters and digits), a
+mark joined to a character going with it."
+  (flet ((back-over (in)
+           ;; the marks before P and the character they are on, together
+           (loop while (plusp p)
+                 do (let ((start (or (position-if-not #'tuatara.text:combining-mark-p text :end p :from-end t) 0)))
+                      (if (eq in (and (funcall in-word (char text start)) t)) (setf p start) (return))))))
+    (back-over nil)
+    (back-over t)
+    p))
 
 (defun minibuffer-word-end (text p)
   "Where the word after position P of TEXT ends: on over what is not a letter
-or a digit, then over the letters and digits after it."
+or a digit, then over the letters and digits after it and the marks joined to
+them."
   (let ((end (length text)))
     (loop while (and (< p end) (not (tuatara.text:word-char-p (char text p)))) do (incf p))
-    (loop while (and (< p end) (tuatara.text:word-char-p (char text p))) do (incf p))
+    (loop while (and (< p end) (tuatara.text:word-goes-on-p (char text p) t)) do (incf p))
     p))
 
 (define-command minibuffer-backward-kill-word (:interactive nil)

@@ -435,61 +435,10 @@ before each by its program."
 
 ;;; Output the terminal library must survive
 
-(defparameter *survival-seconds* 120
-  "The longest a process of SURVIVES-IN-CHILD may take before it is ended and its
-test fails.")
-
-(defun survives-in-child (case &key (script "test/emulator/survives.lisp") (heap "2GB") address-space directory)
-  "Run SCRIPT, a file of this repository run with sbcl --script and given CASE,
-a file to write to and DIRECTORY (by default one of the test's own). It runs
-in a process of its own, so that what could end that process fails a test
-rather than ending the tests. By default it is the script that shows the
-output CASE names in a terminal (test/emulator/survives.lisp). HEAP is SBCL's dynamic
-space; ADDRESS-SPACE, when given, holds the process to that many octets of
-address space (ulimit -v).
-Returns what the script wrote to the file, read as Lisp (for the terminal,
-what it showed after, a property list); the process's exit code, or
-:TIMEOUT when it was ended after *SURVIVAL-SECONDS*; and what it printed,
-its errors among it."
-  (with-test-directory (dir)
-    (let* ((out (merge-pathnames "shown" dir))
-           (printed (merge-pathnames "printed" dir))
-           (sbcl (list (namestring sb-ext:*runtime-pathname*) "--dynamic-space-size" heap "--noinform" "--disable-ldb"
-                       "--end-runtime-options" "--script"
-                       (namestring (asdf:system-relative-pathname :tuatara script))
-                       case (namestring out) (namestring (or directory dir))))
-           (process (sb-ext:run-program "/bin/sh"
-                                        (if address-space
-                                            (list* "-c" "ulimit -v \"$1\" && shift && exec \"$@\"" "sh"
-                                                   (princ-to-string (floor address-space 1024)) sbcl)
-                                            (list* "-c" "exec \"$@\"" "sh" sbcl))
-                                        :wait nil
-                                        :output (namestring printed)
-                                        :if-output-exists :supersede
-                                        :error :output))
-           (deadline (tuatara.runtime:deadline-in *survival-seconds*)))
-      (loop while (and (sb-ext:process-alive-p process) (plusp (tuatara.runtime:seconds-left deadline)))
-            do (sleep 1/10))
-      (let ((code (if (sb-ext:process-alive-p process)
-                      (progn (sb-ext:process-kill process 9) (sb-ext:process-wait process) :timeout)
-                      (sb-ext:process-exit-code process))))
-        (sb-ext:process-close process)
-        (values (ignore-errors (with-open-file (in out) (with-standard-io-syntax (let ((*read-eval* nil)) (read in)))))
-                code
-                (or (ignore-errors (uiop:read-file-string printed)) ""))))))
-
-(defmacro surviving ((shown case &rest keys) &body body)
-  "Run BODY with SHOWN what the terminal showed of the output CASE names, or
-what another script wrote for CASE, run in a process of its own
-(SURVIVES-IN-CHILD, given KEYS: the script, what the process is held to),
-once that process ended well; the tests skipped when
-they run in Tuatara's own program, which runs no scripts as SBCL does."
-  (let ((code (gensym "CODE")) (printed (gensym "PRINTED")))
-    `(if (string-equal "sbcl" (pathname-name sb-ext:*runtime-pathname*))
-         (multiple-value-bind (,shown ,code ,printed) (survives-in-child ,case ,@keys)
-           (is eql 0 ,code "the process ended with ~a; it printed:~%~a" ,code ,printed)
-           ,@body)
-         (skip "these tests run in Tuatara's own program, not SBCL, which they start a process of" (true t)))))
+(defun terminal-library-patches ()
+  "The patches the terminal library is built with (lisp/terminal/patches/), or
+NIL when there are none."
+  (directory (merge-pathnames "*.patch" (asdf:system-relative-pathname :tuatara "lisp/terminal/patches/"))))
 
 (define-test (emulator clearing-keeps-the-cursor-look)
   ;; screens cleared into a scrollback of no lines (CSI 22 J) while the cursor is bold and
@@ -515,6 +464,25 @@ they run in Tuatara's own program, which runs no scripts as SBCL does."
     (is eql 2 (getf shown :columns))
     (is string= "hello" (remove-if (lambda (c) (member c '(#\Newline #\Space))) (or (getf shown :history) "")))))
 
+(define-test (emulator many-links-narrowed)
+  ;; two thousand links, each to an address of its own, on a screen then made narrower, by
+  ;; the program's output alone and by a resize: the process lives on, every link's text there
+  (flet ((marks (shown) (count #\a (or (getf shown :history) ""))))
+    ;; going back to 80 columns clears the screen, and the 478 links on it
+    (surviving (shown "links-by-output")
+      (is = 1575 (marks shown)))
+    (surviving (shown "links-by-resize")
+      (is eql 80 (getf shown :columns))
+      (is = 2053 (marks shown)))))
+
+(define-test (emulator compressed-picture-kept-to-the-limit)
+  ;; 400 KB sent as a compressed picture of 400 MB, far past the pictures' memory: the
+  ;; process grows by no more than that memory, and what comes after is shown
+  (surviving (shown "zlib-picture")
+    (true (search "shown" (or (getf shown :history) "")))
+    (let ((grown (getf shown :grown)))
+      (true (and grown (< grown (* 128 1024 1024))) "grown by ~:d octets" grown))))
+
 (define-test (emulator pictures-out-of-bounds-harmless)
   ;; a picture placed at the largest sizes and offsets the protocol can write, then deleted
   ;; by them: nothing shown of it, the text after it drawn
@@ -531,6 +499,30 @@ they run in Tuatara's own program, which runs no scripts as SBCL does."
                      :pictures t :cell-width 10 :cell-height 20)
         (true (find-if (lambda (r) (search "shown" r)) (emulator-screen e :until (screen-has "shown"))))
         (true (tuatara.terminal-emulator::emulator-alive-p e))))))
+
+(define-test (emulator parts-of-pictures-within-bounds)
+  ;; one picture placed at 200 places, another part of it at each: those kept for a frame take no more than the
+  ;; pictures may, some shown all the same, and the terminal goes on
+  (with-test-directory (dir)
+    (let ((file (namestring (merge-pathnames "parts.txt" dir)))
+          (tuatara-user:*terminal-picture-memory* 1000000))
+      (with-open-file (out file :direction :output :external-format :latin-1)
+        ;; 300 by 300 pixels, black
+        (loop for sent from 0 below 360000 by 4000
+              do (format out "~c_G~:[~;a=t,f=24,s=300,v=300,i=1,q=2,~]m=~d;~a~c\\" #\Escape (zerop sent)
+                         (if (< (+ sent 4000) 360000) 1 0) (make-string 4000 :initial-element #\A) #\Escape))
+        (loop for place from 1 to 200
+              do (format out "~c[H~c_Ga=p,i=1,p=~d,x=~d,y=0,w=~d,h=299,c=2,r=1,C=1,q=2~c\\" #\Escape #\Escape
+                         place place (- 300 place) #\Escape))
+        (format out "~c[5;1Hshown" #\Escape))
+      (with-emulator (e "sh" (list "-c" (format nil "cat '~a'; sleep 30" file)) :columns 80 :rows 24
+                     :pictures t :cell-width 10 :cell-height 20)
+        (true (find-if (lambda (r) (search "shown" r)) (emulator-screen e :until (screen-has "shown"))))
+        (let ((octets (loop for key being the hash-keys of (tuatara.terminal-emulator::emulator-pictures e)
+                              using (hash-value kept)
+                            when (eq (first key) :part)
+                              sum (length (tuatara.frontend:image-pixels (car kept))))))
+          (true (< 0 octets 1000001) "~:d octets of parts kept" octets))))))
 
 (define-test (emulator failed-start-leaves-nothing)
   ;; a terminal whose program cannot be started leaves no emulator kept, nor the library's objects

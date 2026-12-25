@@ -208,6 +208,193 @@ d
     )
   "Each case: a major mode or NIL, a text, the keys typed on it and the text expected after them.")
 
+(defparameter *selection-and-count-cases*
+  '(;; DEL and <delete> take the selection, C-d a character
+    (nil "a<MARK>bcd<POINT>e" "DEL" "a<POINT>e")
+    (nil "a<POINT>bcd<MARK>e" "<delete>" "a<POINT>e")
+    (nil "a<MARK>bcd<POINT>ef" "C-d" "a<MARK>bcd<POINT>f")
+    ;; with a count, characters; with 1, the selection
+    (nil "a<MARK>bcd<POINT>e" "C-u 2 DEL" "a<MARK>b<POINT>e")
+    (nil "a<MARK>bcd<POINT>e" "C-u 1 DEL" "a<POINT>e")
+    ;; nothing selected
+    (nil "ab<POINT>cd" "C-SPC DEL C-g" "a<POINT>cd")
+    (nil "ab<POINT>cd" "<delete>" "ab<POINT>d")
+    ;; the selection and what is typed after it are two steps
+    (nil "a<MARK>bcd<POINT>e" "DEL x y C-x u" "a<POINT>e")
+    (nil "a<MARK>bcd<POINT>e" "DEL x y C-x u C-x u" "a<POINT>bcde")
+    ;; not put in the kill ring
+    (nil "a<MARK>bcd<POINT>e" "M-w C-SPC C-a DEL C-y" "bcd<POINT>e")
+    ;; the mark
+    (nil "ab<POINT>cd" "C-SPC C-f C-g C-x C-x" "ab<POINT>c<MARK>d")
+    (nil "ab<POINT>cd" "C-SPC C-f C-g C-u C-x C-x" "ab<POINT>cd")
+    (nil "ab<POINT>cd" "C-SPC C-f C-u C-x C-x" "ab<POINT>cd")
+    ;; yanking: the newest kill, the second, round the ring, and with C-u alone point before it
+    (nil "<POINT>one
+two" "C-k C-n C-k C-y" "
+two<POINT>")
+    (nil "<POINT>one
+two" "C-k C-n C-k C-u 2 C-y" "
+one<POINT>")
+    (nil "<POINT>one
+two" "C-k C-n C-k C-u 3 C-y" "
+two<POINT>")
+    (nil "<POINT>one
+two" "C-k C-n C-k C-u C-y" "
+<POINT>two")
+    (nil "<POINT>one
+two" "C-k C-n C-k C-u C-y C-x C-x" "
+<MARK>two<POINT>")
+    ;; and with a minus alone the kill two back round the ring
+    (nil "<POINT>one
+two
+three" "C-k C-n C-k C-n C-k C-u - C-y" "
+
+two<POINT>")
+    ;; C-u C-u sets the mark, a number typed goes to it
+    (nil "ab<POINT>cd" "C-SPC C-f C-g C-u 1 6 C-SPC" "ab<POINT>cd")
+    ;; tenths of the buffer
+    (nil "0<POINT>
+2
+4
+6
+8
+" "C-u 5 M-<" "0
+2
+4
+<POINT>6
+8
+")
+    (nil "0<POINT>
+2
+4
+6
+8
+" "C-u 2 M->" "0
+2
+4
+6
+8
+<POINT>")
+    (nil "0<POINT>
+2
+4
+6
+8
+" "C-u 9 M->" "0
+<POINT>2
+4
+6
+8
+")
+    (nil "0
+2<POINT>
+4
+" "C-u 0 M-< C-u C-SPC" "0
+2<POINT>
+4
+")
+    ;; a minus alone is a count of -1: the edge or the line after, the mark set
+    (nil "0
+2<POINT>
+4
+" "C-u - M-<" "0
+<POINT>2
+4
+")
+    (nil "0
+2<POINT>
+4
+" "C-u - M-> C-u C-SPC" "0
+2<POINT>
+4
+")
+    ;; undo with a count; C-u and a minus alone are one
+    (nil "<POINT>abcde" "C-d C-f C-d C-f C-d C-u 2 C-x u" "b<POINT>cde")
+    (nil "<POINT>abcde" "C-d C-f C-d C-f C-d C-u C-x u" "bd<POINT>e")
+    (nil "<POINT>abcde" "C-d C-f C-d C-f C-d C-u - C-x u" "bd<POINT>e")
+    (nil "<POINT>abcde" "C-d C-f C-d C-f C-d C-u 3 C-x u C-u C-x U" "<POINT>bcde")
+    (nil "<POINT>one
+two" "C-k C-n C-k C-u 2 C-x u" "<POINT>one
+two")
+    (nil "<POINT>one
+two" "C-k C-n C-k C-u 9 C-x u" "<POINT>one
+two")
+    (nil "<POINT>one
+two" "C-k C-n C-k C-u 0 C-x u" "
+<POINT>"))
+  "Keys whose count or selection matters, each case as in *EDITING-CASES*.")
+
+(define-test (simple selections-and-counts)
+  (let ((tuatara.defaults::*modal-editing* nil))
+    (loop for (mode text keys expected) in *selection-and-count-cases*
+          do (multiple-value-bind (plain point mark) (point-and-mark-text text)
+               (let ((editor (nth-value 1 (session-in mode plain keys :point point :mark mark :width 100))))
+                 (is string= expected (text-with-marks (session-buffer editor)) "~s then ~a" text keys))))))
+
+(define-test (simple redo-with-a-count)
+  (flet ((said (keys)
+           (multiple-value-bind (f editor)
+               (session-in nil (format nil "one~%two") (concatenate 'string "C-k C-n C-k " keys) :width 100)
+             (list (session-text editor) (echo-text f)))))
+    (is string= (string #\Newline) (first (said "C-u 2 C-x u C-u 2 C-x U")))
+    (is equal (list (string #\Newline) "Nothing more to redo") (said "C-u 2 C-x u C-u 3 C-x U"))
+    (is equal (list (format nil "one~%two") "Nothing more to undo") (said "C-u 9 C-x u"))))
+
+(define-test (simple minus-alone-scrolls-a-screenful-the-other-way)
+  (let ((tuatara.defaults::*modal-editing* nil) (text (format nil "~{~d~%~}" (loop for n below 100 collect n))))
+    (flet ((top (keys)
+             (let ((start nil))
+               (run-keys (list keys (lambda ()
+                                      (setf start (tuatara.display:window-start (tuatara.defaults::current-window)))))
+                         :text text :height 12)
+               start)))
+      (is = (top "C-v") (top "C-u - M-v"))
+      (is = (top "C-v") (top "C-v C-v C-u - C-v")))))
+
+(define-test (simple no-fill-column-from-a-bare-prefix)
+  ;; C-u alone is no column, and the column is asked for
+  (flet ((column (keys)
+           (tuatara.defaults::buffer-fill-column (session-buffer (nth-value 1 (run-keys keys :text "ab" :width 80))))))
+    (is = (column "C-f") (column "C-u C-x f RET"))
+    (is = 30 (column "C-u 3 0 C-x f"))))
+
+(define-test (simple count-of-undos-at-every-cursor)
+  ;; C-u alone is one
+  (is string= (format nil "bc~%bc")
+      (with-modal-layer
+        (session-text (nth-value 1 (run-keys "t d l d C-u u" :text (format nil "abc~%abc"))))))
+  (is string= (format nil "abc~%abc")
+      (with-modal-layer
+        (session-text (nth-value 1 (run-keys "t d l d C-u 2 u" :text (format nil "abc~%abc")))))))
+
+(define-test (simple letters-with-an-accent-apart)
+  ;; a letter and the accent joined to it are one character, and in a word: decomposed e, U+0301
+  (let ((tuatara.defaults::*modal-editing* nil) (accent (string (code-char #x301))))
+    (flet ((check (text keys expected)
+             (let ((text (substitute (char accent 0) #\^ text)) (expected (substitute (char accent 0) #\^ expected)))
+               (multiple-value-bind (plain point mark) (point-and-mark-text text)
+                 (is string= expected
+                     (let ((editor (nth-value 1 (session-in nil plain keys :point point :mark mark))))
+                       (text-with-marks (session-buffer editor)))
+                     "~s then ~a" text keys)))))
+      (check "<POINT>e^lan vital" "M-f" "e^lan<POINT> vital")
+      (check "cafe^<POINT> noir" "M-b" "<POINT>cafe^ noir")
+      (check "<POINT>...^ e^" "M-f" "...^ e^<POINT>")
+      (check "<POINT>e^lan vital" "M-c M-c" "E^lan Vital<POINT>")
+      (check "e^<POINT>ab" "C-t" "ae^<POINT>b")
+      (check "ab<POINT>e^" "C-t" "ae^b<POINT>")
+      (check "abe^<POINT>" "C-t" "ae^b<POINT>")))
+  (let ((text (format nil "cafe~c e~:*~clan" (code-char #x301))))
+    (is = 5 (tuatara.command::minibuffer-word-end text 0))
+    (is = 0 (tuatara.command::minibuffer-word-start text 5))
+    (is = 6 (tuatara.command::minibuffer-word-start text (length text)))
+    (is = 2 (multiple-value-bind (see totals) (tuatara.defaults::text-counter nil '(() 0))
+              (map nil see text)
+              (nth-value 1 (funcall totals))))
+    (is eq :words (tuatara.defaults::match-case-kind (format nil "E~clan" (code-char #x301))))
+    (is string= (format nil "E~clan" (code-char #x301))
+        (tuatara.defaults::case-like (format nil "e~clan" (code-char #x301)) :words))))
+
 (defun point-and-mark-text (text)
   "TEXT with <POINT>, <MARK> and <FF> (a form feed) taken out, and the offsets
 where <POINT> and <MARK> were, as three values; NIL for one not there."
@@ -1438,3 +1625,18 @@ stands around takes it off).")
            (is string= "" (session-text (nth-value 1 (run-keys "i a" :text ""))))
            (is = 0 counted))
       (sb-int:unencapsulate 'tuatara.defaults::insert-count 'counted))))
+
+(define-test (simple comment-refused-leaves-point)
+  ;; lines too large to comment at once are left, and point where it was
+  (let ((tuatara.defaults::*rewrite-threshold* 4) (tuatara.defaults::*modal-editing* nil))
+    (let ((editor (nth-value 1 (session-in :html-mode (format nil "<p>one</p>~%<p>two</p>~%")
+                                           "M-x t o g g l e - c o m m e n t - l i n e s - r e t RET"
+                                           :point 3))))
+      (is = 3 (session-point editor))
+      (is string= (format nil "<p>one</p>~%<p>two</p>~%") (session-text editor)))))
+
+(define-test (simple zap-says-how-far-it-looked)
+  (let ((tuatara.defaults::*text-scan-limit* 100))
+    (true (search "not found within 100 bytes"
+                  (echo-text (session-in nil (format nil "~a z" (make-string 400 :initial-element #\a)) "M-z z"
+                                         :width 100))))))

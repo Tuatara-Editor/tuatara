@@ -615,10 +615,13 @@ def changed_at(path):
 
 def line_reading(text):
     """Return a test of the screen's text: one of its lines reads TEXT and nothing else, after a gutter of
-    spaces, line numbers and rules, as the only line of a new buffer does."""
+    spaces, line numbers and rules, as the only line of a new buffer does. Spaces at the end of TEXT do not
+    count, as the screen shows none there."""
+    wanted = text.rstrip()
+
     def test(screen):
         """Return whether a line of SCREEN reads the text alone."""
-        return any(line.lstrip(" 0123456789│|").rstrip() == text for line in screen.splitlines())
+        return any(line.lstrip(" 0123456789│|").rstrip() == wanted for line in screen.splitlines())
     return test
 
 

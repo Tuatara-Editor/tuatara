@@ -54,6 +54,7 @@ told by many such tests."
            (loop for c across prefix for i from at always (= (char-code c) (aref octets i)))
            (loop for o in prefix for i from at always (= o (aref octets i))))))
 
+(declaim (inline base64-value))
 (defun base64-value (octet)
   "The six bits OCTET stands for in base64, or NIL for an octet that is not one of its letters."
   (cond ((<= 65 octet 90) (- octet 65)) ((<= 97 octet 122) (- octet 71)) ((<= 48 octet 57) (+ octet 4))
@@ -62,14 +63,17 @@ told by many such tests."
 (defun base64-octets (octets &key (start 0) (end (length octets)))
   "The octets base64 in OCTETS from START below END stands for: what is not
 of its letters (line ends, spaces) passed over, and a = ending it."
-  (let ((out (make-array (floor (* 3 (- end start)) 4) :element-type '(unsigned-byte 8)))
+  (let ((octets (coerce octets '(simple-array (unsigned-byte 8) (*))))
+        (out (make-array (floor (* 3 (- end start)) 4) :element-type '(unsigned-byte 8)))
         (filled 0) (bits 0) (count 0))
-    (loop for i from start below end
+    (declare (type (simple-array (unsigned-byte 8) (*)) octets) (type fixnum start end filled)
+             (type (unsigned-byte 24) bits) (type (integer 0 4) count))
+    (loop for i of-type fixnum from start below end
           for octet = (aref octets i)
           until (= octet 61)
           do (let ((value (base64-value octet)))
                (when value
-                 (setf bits (logior (ash bits 6) value))
+                 (setf bits (logior (ldb (byte 24 0) (ash bits 6)) value))
                  (incf count)
                  (when (= count 4)
                    (setf (aref out filled) (ldb (byte 8 16) bits)

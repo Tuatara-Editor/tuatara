@@ -13,14 +13,17 @@
 background, colouring and moving by syntax.")
   (:export #:url-scanner #:search-forward #:search-backward #:case-fold-p #:*serial-window* #:*parallel-piece*
            #:by-pattern-p #:named-pattern-p #:own-named-pattern-p #:forget-own-named-pattern
-           #:compile-regex #:compile-pattern #:compile-pattern-or-why #:*regex-thorough* #:regex-search-forward
-           #:regex-search-backward
-           #:regex-search-all #:regex-within-line-p #:regex-line-alone-p #:regex-reach #:fold-class
+           #:compile-regex #:compile-pattern #:compile-pattern-or-why #:*regex-thorough* #:*scan-cut-short*
+           #:*looks-bounded* #:*look-at-once* #:*long-look-hook*
+           #:regex-search-forward #:regex-search-backward #:match-chain-start #:regex-resync-start
+           #:regex-search-all #:regex-within-line-p #:regex-line-alone-p #:regex-looks-far-p
+           #:regex-thorough-p #:regex-reach #:fold-class
            #:literal-pattern-p #:regex-special-char-p #:regex-case-fold-p #:map-regex-matches #:matched-text
            #:regex-fixed-place-finder #:map-slice-matches #:make-decoder
-           #:with-decoder #:*regex-longest-match* #:+regex-overlap+
-           #:map-literal-matches #:collect-matches #:join-pieces #:bracket-end #:pattern-refused #:pattern-refused-words
-           #:pattern-group-count
+           #:with-decoder #:*regex-longest-match* #:*regex-reach-most* #:+regex-overlap+
+           #:map-literal-matches #:collect-matches #:join-pieces #:bracket-end #:quoted-end
+           #:pattern-refused #:pattern-refused-words
+           #:pattern-group-count #:pattern-goes-on-p
            ;; tree-sitter: grammars, parsing, queries
            #:find-grammar #:grammar-pending-p #:grammar #:grammar-p #:grammar-name #:grammar-symbols
            #:syntax-helper-program
@@ -36,7 +39,8 @@ background, colouring and moving by syntax.")
            #:compile-query #:query #:query-p #:query-grammar #:query-captures #:query-properties
            #:query-not-answered #:query-error #:query-error-kind #:query-error-line #:query-error-text
            #:query-error-grammar
-           #:map-query-matches #:matches-given-up #:matches-given-up-request #:code-nested-too-deep #:text-syntax #:matches-found
+           #:map-query-matches #:matches-given-up #:matches-given-up-request #:code-nested-too-deep
+           #:text-syntax #:matches-found
            #:*matches-at-hand* #:found-matches-entry #:found-matches
            #:query-non-local #:disable-query-pattern #:query-starts
            #:query-source
@@ -49,6 +53,7 @@ background, colouring and moving by syntax.")
            #:*syntax-memory-per-octet* #:grammar-faulted #:grammar-failure #:parsers-let-go #:syntax-too-big
            #:syntax-current #:syntax-job #:syntax-generation
            #:syntax-ready-tree #:parse-under-way-p #:copy-tree-pointer #:wait-for-parse #:catch-up #:refresh-syntax
+           #:settle-injections
            #:*syntax-refresh-delay* #:*syntax-refresh-keeps-tree* #:syntax-patched #:syntax-no-refresh
            #:*syntax-size-limit* #:*syntax-wait* #:*syntax-edit-limit*
            #:syntax-highlights #:keep-lately #:*colours-kept* #:luhn-p #:iban-check-p #:iban-length

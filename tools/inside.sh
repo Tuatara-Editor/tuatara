@@ -92,7 +92,8 @@ image_stale() {
   local image="$1/build/tuatara"
   [ ! -x "$image" ] ||
     [ -n "$(find "$1/tuatara.asd" "$1/src" "$1/lisp" "$1/frontends" -newer "$image" \
-              \( -name '*.lisp' -o -name '*.asd' -o -name '*.c' -o -name '*.pin' \) -print -quit)" ] ||
+              \( -name '*.lisp' -o -name '*.asd' -o -name '*.c' -o -name '*.pin' -o \
+                 -name '*.patch' \) -print -quit)" ] ||
     [ -n "$(find "$1/syntax" "$1/data" "$1/tools/build-image.lisp" "$1/tools/build-image.sh" -type f -newer "$image" \
               -print -quit)" ]
 }

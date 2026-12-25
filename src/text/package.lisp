@@ -8,12 +8,15 @@
   (:documentation "The text model: a rope of UTF-8 leaves with cached counts, mapped files, edit
 batches, versions and anchors.")
   (:export #:escape-sequence-end #:sgr-parameters #:sgr-changes #:c1-control-p #:xml-entity #:xml-tag-end
+   #:xml-section-end #:xml-declaration-end #:map-xml-pieces
+   #:html-fetches
    #:xml-text-value #:xml-name #:xml-attribute #:xml-children #:xml-child #:xml-root #:xml-local-name #:xml-unprefixed
    #:xml-local-children #:xml-find-all #:xml-outermost #:xml-all-text
    #:xml-first-text #:xml-parse #:*xml-deepest* #:*xml-most-elements* #:xml-escape
    #:xml-elements #:xml-element #:xml-top-elements #:xml-element-inner #:xml-element-inside #:xml-replace-elements
-   #:xml-value #:xml-map-attributes #:xml-standard-names
-   #:octet-at #:octets-integer #:octets-signed #:fits-octets-p #:octets-put-integer #:octets-at-p #:base64-octets
+   #:xml-value #:xml-map-attributes #:xml-name-end-p #:xml-standard-names
+   #:octet-at #:octets-integer #:octets-signed #:fits-octets-p #:octets-put-integer #:octets-at-p #:base64-value
+   #:base64-octets
    #:base64-string
    #:octets-ascii #:octets-search #:octets-find #:needle-at-p #:scan-chunk #:scan-chunk-backward
    #:+near-octets+
@@ -48,10 +51,10 @@ batches, versions and anchors.")
    #:char-boundary-p
    ;; reading
    #:map-leaf-pieces #:piece-copy #:piece-octet #:rope-octets #:rope-copy-into #:rope-copy-to-sap #:rope-string
-   #:rope-octets-equal-p #:rope-ranges-equal-p #:ropes-same-octets-p #:rope-octet
+   #:with-piece-sap #:rope-octets-equal-p #:rope-ranges-equal-p #:ropes-same-octets-p #:rope-octet
    #:rope-next-boundary #:rope-previous-boundary #:string-cluster-end #:string-cluster-start #:cluster-joins-p
    #:regional-indicator-code-p #:rope-char-start #:rope-char-at #:rope-find-octet #:rope-find-octet-backward
-   #:rope-find-any-octet #:rope-bracket-match #:rope-escaped-p #:rope-skip-octets #:*blank-octets*
+   #:rope-find-any-octet #:rope-bracket-match #:rope-escaped-p #:rope-skip-octets #:do-rope-windows #:*blank-octets*
    #:rope-line-downward #:rope-line-upward #:map-line-slices #:rope-count-chars #:*text-octets*
    #:tally #:tally-p #:make-tally #:tally-line-number #:tally-line-start #:tally-counted-lines
    #:rope-count-newlines #:rope-nth-newline #:rope-find-line-end #:rope-find-line-end-backward
@@ -68,11 +71,13 @@ batches, versions and anchors.")
    #:apply-edits #:rope-insert #:rope-delete
    ;; versions, batches and anchors
    #:version #:version-p #:make-version #:version-rope #:version-number #:version-batch
-   #:version-current-p #:version-commit #:edits-batch #:swap-batch #:version-swap #:version-adopt
+   #:version-current-p #:version-commit #:edits-batch #:swap-batch #:splice-batch #:version-swap
+   #:version-adopt #:rejoin-version #:call-with-anchors-noted #:advance-version
    #:batch #:batch-p #:batch-swap #:batch-growth #:batch-edit-count #:batch-edit-start #:batch-edit-end
    #:batch-edit-insert-length #:batch-growth-before #:batch-edit-position #:batch-edit-insert #:batch-edit-deleted
+   #:batch-taken-back #:batch-first-place #:batch-last-place
    #:text-before-batch #:text-after-batch #:batch-octets
-   #:swap #:swap-p #:make-swap #:swap-before #:swap-after #:swap-forward #:swap-backward
+   #:swap #:swap-p #:make-swap #:swap-before #:swap-after #:swap-forward #:swap-backward #:swap-shape
    #:map-position #:map-forward #:version-batches #:batch-rope-before #:changed-stretches
    #:carried-tally #:carried-tally-p #:carry-tally #:carried-lost-p
    #:carried-line-number #:carried-line-start #:carried-counted-lines
@@ -88,6 +93,8 @@ batches, versions and anchors.")
    #:crlf-octets-p #:line-text-end #:rope-line-text-end #:rope-line-text-ends-p #:rope-line-start-p #:rope-crlf-p
    #:*openers* #:*closers* #:*opening-octets* #:*closing-octets* #:*bracket-octets* #:rope-invalid
    ;; octets and lines of plain strings
-   #:octets-latin-1 #:word-char-p #:letter-or-mark-p #:name-char-p #:charset-text #:octets-hex #:*hex-pairs*
+   #:octets-latin-1 #:word-char-p #:word-goes-on-p #:combining-mark-p #:letter-or-mark-p #:name-char-p
+   #:charset-encoding #:charset-text
+   #:octets-hex #:*hex-pairs*
    #:escaped-codes-decoded #:string-line-start #:ends-with-newline-p #:ensure-final-newline #:text-lines
    #:string-line-end #:one-line #:natural-string-lessp))

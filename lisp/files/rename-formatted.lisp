@@ -3,14 +3,14 @@
 ;;;;
 ;;;; A file already there is given a formatted name (formatted.lisp): its
 ;;;; identifier kept, or taken from its header, or made from when it was last
-;;;; changed, a title and keywords asked for, its signature and extension kept. A file of a kind with
-;;;; a header (*FORMATTED-FILE-TYPES*) gets the header, or has the title and
-;;;; keywords in its header written anew, and is saved at once, so that many
-;;;; files renamed one after another need nothing more. A file open with
-;;;; changes not saved keeps them: its header is not written, and that is said.
-;;;; The buffers visiting a file renamed follow it. One command renames with
-;;;; a title and keywords asked for, the other changes only the keywords of
-;;;; many files at once.
+;;;; changed, a title and keywords asked for, its signature and extension kept.
+;;;; A file of a kind with a header (*FORMATTED-FILE-TYPES*) gets the header, or
+;;;; has the title and keywords in its header written anew, and is saved at
+;;;; once, so that many files renamed one after another need nothing more. A
+;;;; file open with changes not saved keeps them: its header is not written, and
+;;;; that is said. The buffers visiting a file renamed follow it. One command
+;;;; renames with a title and keywords asked for, the other changes only the
+;;;; keywords of many files at once.
 
 (in-package #:tuatara.defaults)
 
@@ -44,20 +44,21 @@ there (IDENTIFIERS-TAKEN), its directory read only when it has none yet."
                          (setf (gethash header taken) header)
                          (progn (setf given-up header)
                                 (unique-identifier directory (file-identifier-time path) taken))))))
-             (plain (formatted-file-name identifier title keywords (name-extension name))))
-        (values (if (and signature (plusp (length signature)))
-                    (concatenate 'string identifier "==" signature (subseq plain (length identifier)))
-                    plain)
+             (signature (if (and signature (plusp (length signature))) (concatenate 'string "==" signature) ""))
+             (plain (formatted-file-name identifier title keywords (name-extension name)
+                                         :most (- 255 (tuatara.text:string-octet-length signature)))))
+        (values (concatenate 'string identifier signature (subseq plain (length identifier)))
                 identifier
                 given-up)))))
 
 (defun text-with-header (text type title keywords identifier time &optional with-identifier)
   "TEXT, a file of TYPE (an entry of *FORMATTED-FILE-TYPES*), with its header
-saying TITLE and KEYWORDS, and IDENTIFIER too WITH-IDENTIFIER: the lines
-holding them written anew when it has a header (NOTE-HEADER), else the header a new file of TYPE has put before it, in
-Org after a drawer of properties and comments at the top. A byte order mark
-stays first. Lines ending in carriage return and line feed (CR LF) keep those
-ends; NIL for TEXT with lines of both ends, left as it is."
+saying TITLE and KEYWORDS, and IDENTIFIER too WITH-IDENTIFIER: the lines holding
+them written anew when it has a header (NOTE-HEADER), else the header a new file
+of TYPE has put before it, in Org after a drawer of properties and comments at
+the top. A byte order mark stays first. Lines ending in carriage return and line
+feed (CR LF) keep those ends; NIL for TEXT with lines of both ends, left as it
+is."
   (multiple-value-bind (text mark) (without-order-mark text)
     (flet ((anew (text) (%text-with-header text type title keywords identifier time with-identifier)))
       (let ((new (cond ((null (search tuatara.buffer:+crlf+ text)) (anew text))
@@ -74,16 +75,17 @@ ends; NIL for TEXT with lines of both ends, left as it is."
     (concatenate 'string before (if (find (char before (1- from)) '(#\Space #\Tab)) "" " ") value)))
 
 (defun field-left-open-p (value)
-  "True when VALUE, what a field's line says, begins a list in [] that it does not end."
+  "True when VALUE, what a field's line says, begins a list in [] that it does
+not end."
   (and (uiop:string-prefix-p "[" value) (not (find #\] value))))
 
 (defun rewritten-header (lines syntax title keywords &optional identifier)
-  "LINES, the lines of a header whose fields are written as SYNTAX (NOTE-HEADER),
-with the title's line saying TITLE and the keywords' line KEYWORDS, the rest of a
-list of keywords on the lines under it left out, and with IDENTIFIER its
-identifier's line, when it has one, saying IDENTIFIER. A header with no keywords' line
-has one put after its title's line, and one with no title's line has both put at
-its top (after the line that opens Markdown's)."
+  "LINES, the lines of a header whose fields are written as SYNTAX
+\(NOTE-HEADER), with the title's line saying TITLE and the keywords' line
+KEYWORDS, the rest of a list of keywords on the lines under it left out, and
+with IDENTIFIER its identifier's line, when it has one, saying IDENTIFIER. A
+header with no keywords' line has one put after its title's line, and one with
+no title's line has both put at its top (after the line that opens Markdown's)."
   (multiple-value-bind (title-name keywords-name) (header-field-names syntax)
     (let ((markdown (member syntax '(:yaml :toml)))
           (titled nil) (written nil)

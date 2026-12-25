@@ -254,7 +254,7 @@ or is not installed here; what it says as a second value."
     (true (cl-ppcre:scan "(?m)^runtime_release=[0-9]{8}$" runtime))
     (is = 2 (length (cl-ppcre:all-matches-as-strings "(?m)^runtime_sha256_(x86_64|aarch64)=[0-9a-f]{64}$" runtime)))
     (dolist (part '("type2-runtime" "libfuse" "squashfuse" "zstd" "zlib" "musl" "mimalloc"))
-      (true (cl-ppcre:scan (format nil "(?m)^~a [^ ]+ [^ ]+ [0-9a-f]{64} https://[^ ]+$" part) runtime) part))
+      (true (cl-ppcre:scan (format nil "(?m)^~a [^ ]+ [^ ]+ [0-9a-f]{64} \\\\\\nhttps://[^ ]+$" part) runtime) part))
     (true (search ". tools/appimage-runtime.sh" appimage))
     (true (search "runtime=\"$(appimage_runtime \"$tools_dir\" \"$processor\")\"" appimage))
     (true (search "--runtime-file \"$runtime\"" appimage))
@@ -379,20 +379,20 @@ generate_parser \"$1\" \"$cli\" 2>&1; echo \"went on\"" (tools-script "grammar-b
 
 (define-test (tools grammar-difference-holds-every-grammar-js)
   ;; the difference read before a pin moves holds the .js files of a grammar in a directory of its repository and
-  ;; what they require, not only the grammar.js at the top; a binding's is left out
+  ;; what they require, not only the grammar.js at the top, what src/ holds first; a binding's is left out
   (with-test-directory (directory)
     (let ((said (bash-output "set -e; cd \"$1\"; git init -q
-for f in grammar.js typescript/grammar.js common/define.js bindings/node/index.js; do
+for f in grammar.js typescript/grammar.js common/define.js bindings/node/index.js src/scanner.c; do
   mkdir -p \"$(dirname \"$f\")\"; echo one > \"$f\"; done
 git add -A; git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m one
-for f in grammar.js typescript/grammar.js common/define.js bindings/node/index.js; do echo two > \"$f\"; done
+for f in grammar.js typescript/grammar.js common/define.js bindings/node/index.js src/scanner.c; do echo two > \"$f\"; done
 git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -a -m two
 https_git() { git \"$@\"; }
-files=. old=HEAD~1 commit=HEAD
-eval \"$(sed -n '/https_git -C \"$files\" diff \"$old\" \"$commit\" --/,/[^\\\\]$/p' \"$2\" |
-        sed 's/ diff \"$old\"/ diff --name-only \"$old\"/')\""
+files=. old=HEAD~1 commit=HEAD work=.
+eval \"$(sed -n '/^printf .*order\"$/p; /https_git -C \"$files\" diff -O/,/[^\\\\]$/p' \"$2\" |
+        sed 's/ diff -O/ diff --name-only -O/')\""
                              (uiop:native-namestring directory) (tools-script "check-grammar-sources.sh"))))
-      (is equal '("common/define.js" "grammar.js" "typescript/grammar.js")
+      (is equal '("src/scanner.c" "common/define.js" "grammar.js" "typescript/grammar.js")
           (uiop:split-string (string-trim '(#\Newline) said) :separator '(#\Newline))))))
 
 (define-test (tools code-health-report-where-asked)
@@ -461,7 +461,7 @@ echo \"tag=$tag\"" "_" (tools-script "distro-packages.sh"))
   (true (search "image_stale \"$root\"" (uiop:read-file-string (tools-script "tuatara-tui.sh")))))
 
 (define-test (tools terminal-library-built-again-only-for-its-inputs)
-  ;; the terminal library is built again when its pin, layout.c or shim.c change, not when
+  ;; the terminal library is built again when its pin, a patch, layout.c or shim.c change, not when
   ;; the script that builds it is only reworded
   (with-test-directory (directory)
     (let ((root (string-right-trim "/" (uiop:native-namestring directory))))
@@ -491,8 +491,57 @@ echo \"tag=$tag\"" "_" (tools-script "distro-packages.sh"))
              (concatenate 'string (uiop:read-file-string (tools-script "terminal-library.sh"))
                           (format nil "~%# a comment reworded~%")))
         (is = 0 (nth-value 1 (run)))
-        (put "lisp/terminal/shim.c" "int changed;")
+        (dolist (input '("lisp/terminal/patches/one.patch" "lisp/terminal/shim.c"))
+          (put input "int changed;")
+          (isnt = 0 (nth-value 1 (run)) input)
+          (put "build/terminal/.built-from" (format nil "~a~%" (run "--stamp")))
+          (is = 0 (nth-value 1 (run)) input))
+        (delete-file (format nil "~a/lisp/terminal/patches/one.patch" root))
         (isnt = 0 (nth-value 1 (run)))))))
+
+(define-test (tools terminal-library-patched-or-not-built)
+  ;; each patch of the terminal library names the commit it is and when it may go; one that no longer applies
+  ;; stops the build, said by its name, and the sources are left as their commit holds them
+  (dolist (patch (terminal-library-patches))
+    (let* ((text (uiop:read-file-string patch)) (heading (subseq text 0 (search "diff --git" text))))
+      (true (cl-ppcre:scan "commit\\s[0-9a-f]{40}" heading) "~a" patch)
+      (true (cl-ppcre:scan "remove\\s+this\\s+file\\s+when" heading) "~a" patch)))
+  (with-test-directory (directory)
+    (copy-repository-files directory "tools/terminal-library.sh" "tools/fetch.sh" "lisp/terminal/layout.c"
+                           "lisp/terminal/shim.c")
+    (write-test-script directory "bin/zig" (format nil "#!/bin/sh~%[ \"$1\" = version ] && echo 1 && exit 0~%~
+                                                        cp text ../../seen; echo \"$@\" > ../../asked; exit 1~%"))
+    (write-test-file directory "build/terminal-sources/text" (format nil "one~%"))
+    (let* ((root (string-right-trim "/" (uiop:native-namestring directory)))
+           (commit (string-trim '(#\Newline)
+                                (bash-output "cd \"$1/build/terminal-sources\" && git init -q . &&
+echo '* -text -ident -filter -working-tree-encoding -export-ignore -export-subst' > .git/info/attributes &&
+git add text && git -c user.name=a -c user.email=a@example.org -c commit.gpgsign=false commit -qm one &&
+git rev-parse HEAD" root))))
+      (flet ((patch (from to)
+               (write-test-file directory "lisp/terminal/patches/one.patch"
+                                (format nil "Words.~2%diff --git a/text b/text~%--- a/text~%+++ b/text~%~
+                                             @@ -1 +1 @@~%-~a~%+~a~%" from to)))
+             (build ()
+               (nth-value 1 (uiop:run-program (list "env" (format nil "PATH=~a/bin:/usr/bin:/bin" root) "bash"
+                                                    (format nil "~a/tools/terminal-library.sh" root))
+                                              :output :string :error-output :string :ignore-error-status t)))
+             (text (name) (let ((file (merge-pathnames name directory)))
+                            (and (probe-file file) (uiop:read-file-string file)))))
+        (write-test-file directory "lisp/terminal/library.pin"
+                         (format nil "repository	x~%commit	~a~%zig	1~%version	1.2.3~%" commit))
+        (patch "two" "three")
+        (true (search "patches/one.patch does not apply" (build)))
+        (false (text "asked"))
+        (patch "one" "two")
+        (build)
+        (is equal (format nil "two~%") (text "seen"))
+        (true (search "-Dlib-version-string=1.2.3+patched " (text "asked")))
+        (is equal (format nil "one~%") (text "build/terminal-sources/text"))
+        (delete-file (merge-pathnames "lisp/terminal/patches/one.patch" directory))
+        (build)
+        (is equal (format nil "one~%") (text "seen"))
+        (true (search "-Dlib-version-string=1.2.3 " (text "asked")))))))
 
 (define-test (tools inside-starts-toolbox-only-from-its-own-environment)
   ;; another HOME, data or configuration directory, a CONTAINERS_ variable or no runtime
@@ -1722,7 +1771,8 @@ printf 'Source: foo\\nChecksums-Sha256:\\n %s 4 foo_1.0.orig.tar.xz\\nFiles:\\n 
   ;; is not looked at
   (with-test-directory (directory)
     (write-test-file directory "r/lisp/a.lisp"
-                     (format nil "(in-package #:one)~%(defun tracked-one (x)~%  \"Do it.\"~%  (other-one x))~%"))
+                     (format nil "(in-package #:one)~%(defun tracked-one (x)~%  \"Do it.\"~%  (other-one x))~%~
+                                  (defun applied (x &rest more)~%  \"Do it.\"~%  (apply #'other-one x more))~%"))
     (write-test-file directory "r/test/api/reuse-index.txt" "")
     (let ((r (uiop:native-namestring (merge-pathnames "r/" directory))))
       (uiop:run-program (list "bash" "-c" "cd \"$1\" && git init -q && git add . &&
@@ -1733,6 +1783,7 @@ printf 'Source: foo\\nChecksums-Sha256:\\n %s 4 foo_1.0.orig.tar.xz\\nFiles:\\n 
       (let ((out (uiop:run-program (list "python3" "-I" (tools-script "possible-copies.py") "--pass-through")
                                    :directory r :output :string)))
         (true (search "tracked-one  lisp/a.lisp" out) "~a" out)
+        (true (search "applied  lisp/a.lisp" out) "~a" out)
         (false (search "untracked-one" out) "~a" out)))))
 
 (define-test (tools possible-copies-pass-through-internal-names-apart)
@@ -1850,7 +1901,16 @@ print(harness.count_text(sys.argv[2], b'a'))"
       (funcall (find-symbol "CONFORMANCE-LINE-RESULT" "TUATARA.BIDI-CONFORMANCE") (vector :l :al :l) nil nil)
     (is equal '(0 1 0) levels)
     (is equal '(0 1 2) order)
-    (is = 0 level)))
+    (is = 0 level))
+  ;; files that hold no case have not passed, whatever the brackets' did
+  (let ((brackets (find-symbol "RUN-BIDI-BRACKETS" "TUATARA.BIDI-CONFORMANCE")))
+    (with-test-directory (directory)
+      (dolist (name '("BidiTest.txt" "BidiCharacterTest.txt")) (write-test-file directory name ""))
+      (sb-int:encapsulate brackets 'agreed (lambda (function path) (declare (ignore function path)) (values 1 1)))
+      (unwind-protect
+           (false (let ((*standard-output* (make-broadcast-stream)))
+                    (funcall (find-symbol "RUN-BIDI-CONFORMANCE" "TUATARA.BIDI-CONFORMANCE") directory)))
+        (sb-int:unencapsulate brackets 'agreed)))))
 
 (define-test (tools line-check-reads-tuatara-c-in-syntax)
   ;; Tuatara's own C under syntax/ is held to the column, the grammars' queries beside it are not
@@ -2295,7 +2355,7 @@ echo \"$zig_url\"" (string-right-trim "/" (uiop:native-namestring directory)) (t
                   (uiop:read-file-string (asdf:system-relative-pathname :tuatara "syntax/helper.c"))))
     (true (search "size &= ~PARTIAL_LENGTH" helper))))
 
-(defparameter *fuzzer-test-rounds* '(("pdf" . 12) ("remote" . 120) ("sftp" . 200))
+(defparameter *fuzzer-test-rounds* '(("pdf" . 12) ("remote" . 120) ("sftp" . 200) ("terminal" . 20))
   "Each Lisp fuzzer of tools/ and how many rounds the tests run of it: enough
 for a few streams of the remote fuzzer to go over a socket (one round in
 fifty) and each seed of the others to be spoilt a few times.")
@@ -2846,7 +2906,7 @@ echo \"$(ulimit -t)|$ASAN_OPTIONS|$UBSAN_OPTIONS|${fuzz_held[*]}\"" (tools-scrip
         (sb-posix:chmod (made "build/tuatara" 50) #o755)
         (false (stale-p))
         (dolist (name '("data/snippets/org-mode/begin" "data/capture-templates/note.org" "data/org-html.css"
-                        "lisp/terminal/library.pin"))
+                        "lisp/terminal/library.pin" "lisp/terminal/patches/one.patch"))
           (made "build/tuatara" 40)
           (sb-posix:chmod (format nil "~a/build/tuatara" root) #o755)
           (made name 10)
@@ -3224,7 +3284,7 @@ printf abc > \"$out\"
 (define-test (tools fuzzers-share-their-spoiling-and-rounds)
   ;; the ways of spoiling every fuzzer has, and the run of rounds with its deadline, heap test and last line, are
   ;; written once, in tools/fuzz-common.lisp
-  (dolist (fuzzer '("fuzz-pdf.lisp" "fuzz-remote.lisp" "fuzz-sftp.lisp"))
+  (dolist (fuzzer '("fuzz-pdf.lisp" "fuzz-remote.lisp" "fuzz-sftp.lisp" "fuzz-terminal.lisp"))
     (let ((text (tools-text fuzzer)))
       (true (search "(spoil-octets" text) fuzzer)
       (true (search "(run-rounds" text) fuzzer)
@@ -3312,6 +3372,32 @@ printf abc > \"$out\"
       (is = 2 status "~a" line)
       (true (search "Usage: tools/" error) "~a: ~a" line error)
       (false (search "unbound variable" error) "~a: ~a" line error))))
+
+(define-test (tools fuzzers-refuse-no-rounds)
+  ;; a run of no rounds, or of a number that is none, would find nothing and pass: refused before anything is built
+  (dolist (line '(("fuzz-helper.sh" "-n" "0") ("fuzz-helper.sh" "-n" "many") ("fuzz-grammars.sh" "-n" "0")
+                  ("fuzz-grammars.sh" "--hostile" "-n" "many") ("fuzz-lisp.sh" "pdf" "-n" "00")))
+    (multiple-value-bind (out error status)
+        (uiop:run-program (list* "bash" (tools-script (first line)) (rest line))
+                          :output :string :error-output :string :ignore-error-status t)
+      (declare (ignore out))
+      (is = 2 status "~a" line)
+      (true (search "Usage: tools/" error) "~a: ~a" line error))))
+
+(define-test (tools report-over-no-file-fails)
+  ;; a report given a repository that holds no file of its kind says so and fails, rather than counting nothing
+  (with-test-directory (directory)
+    (write-test-file directory "r/picture.png" "")
+    (let ((r (uiop:native-namestring (merge-pathnames "r/" directory))))
+      (uiop:run-program (list "git" "init" "-q" r))
+      (uiop:run-program (list "git" "-C" r "add" "-A"))
+      (dolist (tool '("line-check.py" "package-reaches.py"))
+        (multiple-value-bind (out error status)
+            (uiop:run-program (list "python3" "-I" (tools-script tool) r)
+                              :output :string :error-output :string :ignore-error-status t)
+          (declare (ignore out))
+          (is = 2 status "~a" tool)
+          (true (search "no file to look at" error) "~a: ~a" tool error))))))
 
 (define-test (tools release-compiler-mended-and-pinned)
   ;; the SBCL releases are built with holds the mends of its heap corruption faults (2.6.11 the last of them), and
@@ -3639,33 +3725,395 @@ cat \"$log\""
       (false (search "/tmp/package/root" log) "~a" log)
       (false (search "kea-package-fedora" log) "~a" log))))
 
+(define-test (tools benchmark-screen-reads-what-is-typed)
+  ;; the replace benchmark sees each key of its sentence shown, a space at the end too, which the screen's text
+  ;; leaves off; and its screen wraps after a full row though the colour changes there, as a terminal does, but not
+  ;; once the cursor has moved
+  (is string= (format nil "True True False~%'abcde\\nf'~%'abcdf'~%")
+      (uiop:run-program
+       (list "python3" "-I" "-B" "-c"
+             "import sys
+sys.path.insert(0, sys.argv[1])
+from harness import line_reading
+from screen import Screen
+def shown(rows, columns, data):
+    screen = Screen(rows, columns)
+    screen.feed(data)
+    return screen.text()
+print(line_reading('the')(shown(2, 9, b'1 the')), line_reading('the ')(shown(2, 9, b'1 the ')),
+      line_reading('the q')(shown(2, 9, b'1 the ')))
+print(repr(shown(2, 5, b'abcde\\x1b[0;1mf')))
+print(repr(shown(2, 5, b'abcde\\x1b[5Gf').strip()))"
+             (tools-script "benchmark/"))
+       :output :string)))
+
 (define-test (tools sbcl-source-held-to-its-signature)
   ;; a new SBCL is taken only with a good signature by the pinned key over the sums that name its unpacked source;
-  ;; another key, or a source the sums do not name, is refused (a key of its own made for the test, in a keyring of
-  ;; its own, its agent stopped after)
+  ;; another key, a source the sums do not name, a message nobody signed whose text says what gpg says of a good
+  ;; signature, a signature with no message in it, one past its time, and one by a key revoked or expired since are
+  ;; refused, and nothing is read from the terminal (keys made for the test, in a keyring of their own, its agent
+  ;; stopped after)
   (with-test-directory (directory)
     (let ((said (bash-output "set -u
 . \"$1\"
 cd \"$2\" && mkdir -m 700 keys && export GNUPGHOME=\"$2/keys\"
-gpg --batch -q --passphrase '' --quick-gen-key 'Kea <kea@example.org>' ed25519 sign never 2>/dev/null
-fingerprint=$(gpg --batch --with-colons --list-keys | awk -F: '$1 == \"fpr\" { print $10; exit }')
-gpg --batch -q --export --armor > key.asc
+make_key() { # NAME LIFE [OPTION...]: makes a key and prints its fingerprint
+  gpg --batch -q --passphrase '' \"${@:3}\" --quick-gen-key \"$1 <$1@example.org>\" ed25519 sign \"$2\" \\
+    2>/dev/null
+  gpg --batch --with-colons --list-keys \"$1@example.org\" | awk -F: '$1 == \"fpr\" { print $10; exit }'
+}
+then=(--faked-system-time '20200101T000000!')
+fingerprint=$(make_key kea never)
+old=$(make_key old 1d \"${then[@]}\")
+stolen=$(make_key stolen never)
+gpg --batch -q --export --armor kea@example.org > key.asc
 mkdir sbcl-9.9.9 && echo made-up > sbcl-9.9.9/README && tar -cf sbcl-9.9.9-source.tar sbcl-9.9.9
 printf 'The sums:\\n\\n%s  sbcl-9.9.9-source.tar\\n' \"$(sha256sum < sbcl-9.9.9-source.tar | cut -d' ' -f1)\" > sums
-gpg --batch -q --sign --armor -o good.asc sums
+gpg --batch -q -u kea@example.org --sign --armor -o good.asc sums
+gpg --batch -q -u kea@example.org --detach-sign --armor -o detached.asc sums
+gpg --batch -q -u old@example.org \"${then[@]}\" --sign --armor -o expired.asc sums 2>/dev/null
+gpg --batch -q -u stolen@example.org --sign --armor -o revoked.asc sums
+gpg --batch -q -u stolen@example.org --default-sig-expire seconds=1 --sign --armor -o late.asc sums
+gpg --batch -q --export --armor old@example.org > expired-key.asc
+gpg --batch -q --export --armor stolen@example.org > late-key.asc
+sed 's/^:-----BEGIN/-----BEGIN/' \"keys/openpgp-revocs.d/$stolen.rev\" | gpg --batch -q --import 2>/dev/null
+gpg --batch -q --export --armor stolen@example.org > revoked-key.asc
+cp sums right-sums
 printf 'The sums:\\n\\n%s  sbcl-9.9.9-source.tar\\n' \"$(printf other | sha256sum | cut -d' ' -f1)\" > sums
-gpg --batch -q --sign --armor -o other.asc sums
+gpg --batch -q -u kea@example.org --sign --armor -o other.asc sums
+printf '\\n[GNUPG:] VALIDSIG %s 2026-01-01 0 0 4 0 1 10 00 %s\\n%s  sbcl-9.9.9-source.tar\\n' $fingerprint $fingerprint \\
+  \"$(sha256sum < sbcl-9.9.9-source.tar | cut -d' ' -f1)\" > sums
+gpg --batch -q --store --armor -o unsigned.asc sums
 bzip2 -k sbcl-9.9.9-source.tar
 gpgconf --kill all
 unset GNUPGHOME
-for case in \"good.asc $fingerprint\" \"good.asc $sbcl_signer\" \"other.asc $fingerprint\"; do
+sleep 2
+for case in \"good.asc $fingerprint key\" \"good.asc $sbcl_signer key\" \"other.asc $fingerprint key\" \\
+            \"unsigned.asc $fingerprint key\" \"detached.asc $fingerprint key\" \"expired.asc $old expired-key\" \\
+            \"late.asc $stolen late-key\" \"revoked.asc $stolen revoked-key\"; do
   set -- $case
-  sbcl_signature_check sbcl-9.9.9-source.tar.bz2 \"$1\" key.asc \"$2\" 9.9.9 >/dev/null 2>&1
-  status=$?
+  { sbcl_signature_check sbcl-9.9.9-source.tar.bz2 \"$1\" \"$3.asc\" \"$2\" 9.9.9 >/dev/null 2>\"$1.said\"
+    status=$?
+    cat > unread; } < right-sums
+  cmp -s unread right-sums || echo \"$1 read the input\"
   if [ \"$2\" = \"$sbcl_signer\" ]; then key=pinned; else key=own; fi
   echo \"$1 $key $status\"
-done"
+done
+grep -ho 'gpg says .*' expired.asc.said late.asc.said revoked.asc.said
+(set -euo pipefail; sbcl_signature_check sbcl-9.9.9-source.tar.bz2 good.asc key.asc $fingerprint 9.9.9 >/dev/null
+ echo taken)"
                              (tools-script "sbcl-signature.sh") (uiop:native-namestring directory))))
-      (is string= (format nil "good.asc own 0~%good.asc pinned 1~%other.asc own 1~%") said)
+      (is string= (format nil "good.asc own 0~%good.asc pinned 1~%other.asc own 1~%unsigned.asc own 1~%~
+                               detached.asc own 1~%expired.asc own 1~%late.asc own 1~%revoked.asc own 1~%~
+                               gpg says EXPKEYSIG~%gpg says EXPSIG~%gpg says REVKEYSIG~%taken~%")
+          said)
       (true (search "sbcl_signer=D6839CA0A67F74D9DFB70922EBD595A9100D63CD" (tools-text "sbcl-signature.sh")))
       (true (search "tools/sbcl-signature.sh" (tools-text "ci-setup.sh"))))))
+
+(defun repository-text (name)
+  "The text of the file NAME of this repository."
+  (uiop:read-file-string (asdf:system-relative-pathname :tuatara name)))
+
+(defun write-test-script (directory name text)
+  "Write TEXT to NAME under DIRECTORY as a program that can be run, and return its native path."
+  (let ((path (uiop:native-namestring (write-test-file directory name text))))
+    (sb-posix:chmod path #o755)
+    path))
+
+(defun copy-repository-files (directory &rest names)
+  "Copy the files NAMES of this repository to the same places under DIRECTORY."
+  (dolist (name names)
+    (let ((to (merge-pathnames name directory)))
+      (ensure-directories-exist to)
+      (uiop:copy-file (asdf:system-relative-pathname :tuatara name) to))))
+
+(define-test (tools release-carries-a-build-record)
+  ;; what a release carries is recorded as built by the workflow (its build provenance), by an action pinned to a
+  ;; commit, in a job that has the two rights this takes and is the only one with them; the draft waits for it
+  (let* ((workflow (repository-text ".github/workflows/release.yml"))
+         (jobs (search (format nil "~%jobs:~%") workflow))
+         (record (search (format nil "~%  record:~%") workflow))
+         (end (and record (search (format nil "~%  draft:~%") workflow :start2 record))))
+    (true (cl-ppcre:scan "(?m)^permissions: \\{\\}$" (subseq workflow 0 jobs)))
+    (true (and record end))
+    (when (and record end)
+      (dolist (right '("id-token: write" "attestations: write"))
+        (true (search right workflow :start2 record :end2 end))
+        (is = 1 (length (cl-ppcre:all-matches-as-strings (format nil "(?m)^ +~a" right) workflow))))
+      (true (cl-ppcre:scan "uses: actions/attest@[0-9a-f]{40} # v[0-9.]+" workflow :start record :end end))
+      ;; the record itself is released beside the files, so that checking one needs no account
+      (true (search "path: ${{ steps.attest.outputs.bundle-path }}" workflow :start2 record :end2 end))
+      (true (search "dist/tuatara-$GITHUB_REF_NAME.attestation.json" workflow :start2 end))
+      (false (search "actions/checkout" workflow :start2 record :end2 end))
+      (true (cl-ppcre:scan "needs: \\[build, record\\]" workflow :start end)))
+    ;; the command given holds a file to this workflow and to the version's tag
+    (loop for (name version) in '(("README.org" "VERSION") (".github/release-notes.md" "@VERSION@"))
+          for text = (repository-text name)
+          do (true (search "gh attestation verify FILE --repo Tuatara-Editor/tuatara" text) name)
+             (dolist (part (list (format nil "--bundle tuatara-~a.attestation.json" version)
+                                 "--signer-workflow Tuatara-Editor/tuatara/.github/workflows/release.yml"
+                                 (format nil "--source-ref refs/tags/~a" version)))
+               (true (search part text) "~a: ~a" name part)))))
+
+(define-test (tools package-licences-read-once-built)
+  ;; the licence field of the packages is made from the lists of what was just built: read after tools/release.sh,
+  ;; and with either of them missing the script stops rather than naming fewer licences
+  (let* ((text (tools-text "distro-packages.sh"))
+         (from (search "library_licences=" text))
+         (to (and from (search "sort -u)" text :start2 from))))
+    (true (and from to))
+    (when (and from to)
+      (true (< (search (format nil "~%tools/release.sh >/dev/null") text) from))
+      (with-test-directory (directory)
+        (flet ((licences ()
+                 (string-trim '(#\Newline)
+                              (uiop:run-program
+                               (list "bash" "-c" (format nil "set -euo pipefail~%~a~%echo \"$licences\""
+                                                         (subseq text from (+ to 8))))
+                               :directory directory :output :string :error-output nil :ignore-error-status t))))
+          (write-test-file directory "syntax/grammars.tsv" (format nil "#~%g	u	c	Zlib AND MIT~%"))
+          (is string= "" (licences))
+          (write-test-file directory "build/terminal/licenses/licenses.tsv" (format nil "a	ISC OR 0BSD~%"))
+          (is string= "GPL-3.0-or-later AND MIT AND (ISC OR 0BSD) AND Zlib" (licences)))))))
+
+(define-test (tools grammar-difference-shows-whatever-is-compiled)
+  ;; the difference to read before a pin moves holds a file of any name that a scanner may include, what is compiled
+  ;; first; of the generated parser only that it changed
+  (with-test-directory (directory)
+    (let ((repo (uiop:native-namestring (merge-pathnames "repo/" directory))))
+      (copy-repository-files directory "tools/check-grammar-sources.sh" "tools/grammar-build.sh" "tools/fetch.sh")
+      (flet ((committed (mark)
+               (dolist (file '("README" "bindings/binding.c" "src/parser.c" "src/scanner.c" "src/TokenTree.inc"
+                               "src/my_parser.c"))
+                 (write-test-file directory (format nil "repo/~a" file) (format nil "~a ~a~%" file mark)))
+               (string-trim '(#\Newline)
+                            (bash-output "cd \"$1\" && { [ -d .git ] || git init -q; } && git add -A &&
+git -c user.name=t -c user.email=t@example.invalid commit -q -m x && git rev-parse HEAD" repo)))
+             (manifest (commit)
+               (write-test-file directory "syntax/grammars.tsv" (format nil "g	file://~a	~a	MIT~%" repo commit))))
+        (manifest (committed "one"))
+        (bash-output "cd \"$1\" && git init -q && git add syntax &&
+git -c user.name=t -c user.email=t@example.invalid commit -q -m x" (uiop:native-namestring directory))
+        (manifest (committed "two"))
+        (uiop:run-program (list "env" "GIT_ALLOW_PROTOCOL=file" "bash"
+                                (uiop:native-namestring (merge-pathnames "tools/check-grammar-sources.sh" directory)))
+                          :output nil :error-output nil :ignore-error-status t)
+        (let ((diff (merge-pathnames "build/grammar-check/g.diff" directory)))
+          (true (probe-file diff))
+          (when (probe-file diff)
+            (let ((text (uiop:read-file-string diff)))
+              (dolist (file '("src/scanner.c" "src/TokenTree.inc" "src/my_parser.c" "README"))
+                (true (search (format nil "+~a two" file) text) file))
+              (true (< (or (search "+src/TokenTree.inc two" text) 0) (or (search "+README two" text) 0)))
+              (dolist (file '("src/parser.c" "bindings/binding.c"))
+                (false (search (format nil "+~a two" file) text) file)
+                (true (search (format nil " ~a " file) text) "~a named in the list" file)))))))))
+
+(define-test (tools weekly-check-counts-what-it-could-not-ask-apart)
+  ;; a server not reached says nothing of a newer version: counted apart, with no notice; what the others said is
+  ;; told, though no grammar's answered; with none reached, the last report is kept and the check fails, which is
+  ;; shown on the desktop once that report is weeks old
+  (with-test-directory (directory)
+    (copy-repository-files directory "tools/check-updates.sh" "tools/fetch.sh" "tools/containers.sh"
+                           "tools/inside.sh" "tools/toolbox-setup.sh" "tools/ci-setup.sh" "tools/appimage.sh"
+                           "tools/appimage-runtime.sh" "tools/lisp-archives.sh" "lisp/terminal/library.pin"
+                           ".github/workflows/release.yml" ".github/workflows/checks.yml")
+    (let ((report (merge-pathnames "build/bumpcheck.org" directory))
+          (noticed (merge-pathnames "noticed" directory))
+          (old (make-string 40 :initial-element #\a)))
+      (write-test-file directory "syntax/grammars.tsv"
+                       (format nil "one	https://example.org/one	~a	MIT~%two	https://example.org/two	~:*~a	MIT~%" old))
+      (dolist (program '("curl" "gh" "skopeo"))
+        (write-test-script directory (format nil "bin/~a" program) (format nil "#!/bin/sh~%exit 1~%")))
+      (write-test-script directory "bin/notify-send"
+                         (format nil "#!/bin/sh~%echo \"$@\" >> '~a'~%" (uiop:native-namestring noticed)))
+      (flet ((check (reached)
+               ;; git answers for the repository whose address ends in REACHED alone, whose newest commit is another
+               (write-test-script directory "bin/git"
+                                  (format nil "#!/bin/sh~%case \"$*\" in *~a) printf '~a\\tHEAD\\n' ;; ~
+                                               *) exit 1 ;; esac~%"
+                                          reached (make-string 40 :initial-element #\b)))
+               (multiple-value-bind (out error status)
+                   (uiop:run-program
+                    (list "env" "-i" (format nil "PATH=~a:/usr/bin:/bin"
+                                             (uiop:native-namestring (merge-pathnames "bin/" directory)))
+                          (format nil "HOME=~a" (uiop:native-namestring directory)) "bash"
+                          (uiop:native-namestring (merge-pathnames "tools/check-updates.sh" directory)))
+                    :output :string :error-output :string :ignore-error-status t)
+                 (values status (concatenate 'string out error)))))
+        (write-test-file directory "build/bumpcheck.org" "last week's")
+        (multiple-value-bind (status said) (check "none")
+          (is = 1 status "~a" said)
+          (true (search "no server could be asked" said) "~a" said)
+          (is string= "last week's" (uiop:read-file-string report))
+          (false (probe-file noticed)))
+        (uiop:run-program (list "touch" "-d" "30 days ago" (uiop:native-namestring report)))
+        (is = 1 (check "none"))
+        (true (and (probe-file noticed) (search "No server could be asked since" (uiop:read-file-string noticed))))
+        (is string= "last week's" (uiop:read-file-string report))
+        (delete-file noticed)
+        (multiple-value-bind (status said) (check "ghostty")
+          (is = 0 status "~a" said)
+          (true (search "1 libraries or programs and 0 grammars have newer versions" said) "~a" said)
+          (true (search "| ghostty |" (uiop:read-file-string report)))
+          (true (probe-file noticed)))
+        (when (probe-file noticed) (delete-file noticed))
+        (multiple-value-bind (status said) (check "example.org/one")
+          (is = 0 status "~a" said)
+          (true (search "0 libraries or programs and 1 grammars have newer versions" said) "~a" said)
+          (true (search "could not be asked" said) "~a" said)
+          (let ((text (uiop:read-file-string report)))
+            (true (search "* Grammars (1 of 2 repositories" text))
+            (true (< (search "* Could not be asked (" text) (search "| two |" text)))))
+        (true (probe-file noticed) "a grammar with a newer commit is told of")
+        ;; the workflows shared with other repositories, whose version is said on the line above their pin
+        (multiple-value-bind (status said) (check "Tuatara-Editor/.github")
+          (is = 0 status "~a" said)
+          (true (search "2 libraries or programs and 0 grammars have newer versions" said) "~a" said)
+          (dolist (workflow '("approved-author" "sign-off"))
+            (true (search (format nil "| action Tuatara-Editor/.github/.github/workflows/~a.yml |" workflow)
+                          (uiop:read-file-string report))
+                  workflow)))))))
+
+(defun fuzz-grammars-tree (directory log)
+  "Make in DIRECTORY a tree where tools/fuzz-grammars.sh runs with stand-ins for what builds and fuzzes: the
+grammars a and b of one repository each, b in a directory of its own, whose fuzzer writes LOG. Return a function
+of the script's arguments giving what it says and its exit status."
+  (copy-repository-files directory "tools/fuzz-grammars.sh" "tools/grammar-build.sh" "tools/fetch.sh")
+  (write-test-file directory "tools/inside.sh" (format nil "inside() { \"$@\"; }~%"))
+  (write-test-script directory "tools/grammars.sh" (format nil "#!/bin/sh~%"))
+  ;; the hostile run's texts are what comes after its first nine arguments
+  (write-test-file directory "tools/fuzz-grammars-inside.sh"
+                   (format nil "kind=$1; shift~%if [ $kind = hostile ]; then shift 9; echo \"~~ $*\" >> texts; fi~%~
+                                [ $kind = harness ] || cat <<'END'~%~a~%END~%"
+                           log))
+  (write-test-file directory "syntax/grammars.tsv" (format nil "a	u	c	MIT~%b	u	c	MIT	b~%"))
+  (write-test-file directory "lisp/modes/languages.lisp" "")
+  (write-test-file directory "test/languages.lisp" "(defparameter *language-samples* '())")
+  (write-test-file directory "build/grammar-sources/a/src/scanner.c" "")
+  (write-test-file directory "build/grammar-sources/b/b/src/scanner.c" "")
+  (write-test-file directory "build/grammar-sources/b/test/corpus/deep/case" "x")
+  (lambda (&rest arguments)
+    (multiple-value-bind (out error status)
+        (uiop:run-program (list* "bash" (uiop:native-namestring (merge-pathnames "tools/fuzz-grammars.sh" directory))
+                                 arguments)
+                          :output :string :error-output :string :ignore-error-status t)
+      (values (concatenate 'string out error) status))))
+
+(define-test (tools grammar-fuzzer-fails-with-nothing-fuzzed)
+  ;; a grammar whose every case is left out, one with no case run and one with no corpus at all have not passed
+  (dolist (case (list (list "b" 0 (format nil "  1. x - corpus - one~%  2. x - corpus - two~%Incorrect initial parse"))
+                      (list "b" 1 (format nil "  1. x - corpus - one~%Incorrect initial parse"))
+                      (list "b" 1 "nothing")
+                      (list "a" 1 "")))
+    (destructuring-bind (name expected log) case
+      (with-test-directory (directory)
+        (multiple-value-bind (said status) (funcall (fuzz-grammars-tree directory log) name)
+          (is = expected status "~a" said)
+          (is eq (= expected 1) (and (search "NOTHING FUZZED" said) t) "~a" said)
+          (is eq (= expected 0) (and (search "passed" said) t) "~a" said))))))
+
+(define-test (tools hostile-texts-hold-the-whole-corpus)
+  ;; the hostile run is given the corpus the plain run finds: at the top of the repository for a grammar in a
+  ;; directory of it, in directories of the corpus's own and under any name
+  (with-test-directory (directory)
+    (multiple-value-bind (said status) (funcall (fuzz-grammars-tree directory "b: done") "--hostile" "b")
+      (is = 0 status "~a" said)
+      (true (search "/b/test/corpus/deep/case" (uiop:read-file-string (merge-pathnames "texts" directory)))))))
+
+(define-test (tools helper-fuzzer-fails-with-nothing-made)
+  ;; a syntax helper that closes every connection, or refuses every request, answers none of them well: the fuzzer
+  ;; says that nothing is known of it and fails; a reply to another request fails it too, the requests sent kept
+  (with-test-directory (directory)
+    (let ((log (merge-pathnames "log" directory)))
+      (flet ((fuzzed (on-connection)
+               (uiop:delete-file-if-exists (merge-pathnames "log.last" directory))
+               (let ((helper (write-test-script directory "helper" (format nil "#!/usr/bin/python3 -I
+import array, os, socket, struct
+s = socket.socket(fileno=0); s.sendall(struct.pack('<4I', 4, 0, 24, ~d))
+def answered(c, status, off):
+    while True:
+        head = c.recv(12, socket.MSG_WAITALL)
+        if len(head) < 12: return
+        n, num, op = struct.unpack('<3I', head)
+        if n: c.recv(n, socket.MSG_WAITALL)
+        c.sendall(struct.pack('<3I', 0, num + off, status))
+while True:
+    m, a, f, _ = s.recvmsg(12, 200)
+    if not m: break
+    if not a: continue
+    c = socket.socket(fileno=array.array('i', a[0][2])[0])
+    ~a
+    c.close()
+" tuatara.syntax::+helper-protocol+ on-connection))))
+                 (multiple-value-bind (out error status)
+                     (uiop:run-program (list "python3" "-I" (tools-script "fuzz-helper.py") helper "none" "3" "1"
+                                             (uiop:native-namestring log))
+                                       :output :string :error-output :string :ignore-error-status t)
+                   (values status (concatenate 'string out error))))))
+        (dolist (nothing '("pass" "answered(c, 1, 0)"))
+          (multiple-value-bind (status said) (fuzzed nothing)
+            (is = 1 status "~a" said)
+            (true (search "nothing is known of the helper" said) "~a" said)))
+        (multiple-value-bind (status said) (fuzzed "answered(c, 0, 1)")
+          (is = 1 status "~a" said)
+          (true (search "log.last" said) "~a" said)
+          (true (probe-file (merge-pathnames "log.last" directory))))))))
+
+(define-test (tools licence-exception-kept-with-its-licence)
+  ;; a licence file naming the Apache License with LLVM's exception beside another licence: the exception is written
+  ;; with the licence it is to, whatever comes between their names
+  (is equal '("Apache-2.0 WITH LLVM-exception" "Apache-2.0 WITH LLVM-exception AND MIT" "Apache-2.0 AND MIT")
+      (uiop:split-string
+       (string-trim '(#\Newline)
+                    (uiop:run-program
+                     (list "python3" "-I" "-c"
+                           (format nil "import sys; sys.path.insert(0, '~a'); import licenses~%~
+                                        for names in (['Apache-2.0', 'LLVM-exception'], ~
+                                                      ['Apache-2.0', 'MIT', 'LLVM-exception'], ['Apache-2.0', 'MIT']):~%    ~
+                                        licenses.licence_files = lambda directory: ['LICENSE']~%    ~
+                                        licenses.names_in = lambda paths: names~%    ~
+                                        print(licenses.label(['x']))"
+                                   (tools-script "languages")))
+                     :output :string))
+       :separator '(#\Newline))))
+
+(define-test (tools manual-published-from-what-is-committed)
+  ;; the pages say which version they are of: a repository with a change that is in no commit is refused before
+  ;; anything is built or fetched
+  (with-test-directory (directory)
+    (copy-repository-files directory "tools/manual-publish.sh")
+    (write-test-file directory "tools/inside.sh" "")
+    (write-test-script directory "tools/manual-html.sh" (format nil "#!/bin/sh~%touch built~%exit 3~%"))
+    (write-test-file directory ".gitignore" (format nil "built~%"))
+    (flet ((published ()
+             (multiple-value-bind (out error status)
+                 (uiop:run-program (list "bash" (uiop:native-namestring
+                                                 (merge-pathnames "tools/manual-publish.sh" directory))
+                                         "none" "--no-push")
+                                   :output :string :error-output :string :ignore-error-status t)
+               (declare (ignore out))
+               (values status error))))
+      (bash-output "cd \"$1\" && git init -q && git add -A &&
+git -c user.name=t -c user.email=t@example.invalid commit -q -m x" (uiop:native-namestring directory))
+      (write-test-file directory "doc.org" "a change")
+      (multiple-value-bind (status said) (published)
+        (is = 1 status)
+        (true (search "changes that are in no commit" said) "~a" said)
+        (false (probe-file (merge-pathnames "built" directory))))
+      (delete-file (merge-pathnames "doc.org" directory))
+      (is = 3 (published) "built when all is committed"))))
+
+(define-test (tools autostart-directory-named-as-it-is)
+  ;; a configuration directory with characters a pathname treats specially: the entry is named, and so written, in
+  ;; that directory, not one named with backslashes
+  (with-test-directory (directory)
+    (let ((home (concatenate 'string (uiop:native-namestring directory) "a[b]*"))
+          (before (sb-posix:getenv "XDG_CONFIG_HOME")))
+      (sb-posix:setenv "XDG_CONFIG_HOME" home 1)
+      (unwind-protect
+           (progn (is string= (concatenate 'string home "/autostart/tuatara-daemon.desktop")
+                      (tuatara.program::autostart-path tuatara.defaults:*daemon-default-name*))
+                  (is string= (concatenate 'string home "/autostart/tuatara-daemon-work.desktop")
+                      (tuatara.program::autostart-path "work")))
+        (if before (sb-posix:setenv "XDG_CONFIG_HOME" before 1) (sb-posix:unsetenv "XDG_CONFIG_HOME"))))))

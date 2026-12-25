@@ -323,6 +323,17 @@ package repository's tests load theirs."
       ;; a function of no package loaded is refused
       (fail (tuatara:sandbox-call 'car '() output) 'tuatara.runtime:refusal))))
 
+(define-test (sandbox-call drive-kept-from-filling)
+  ;; a function is stopped once the drive it writes on has less than a gigabyte free, and that is said
+  (with-test-directory (dir)
+    (with-room-left ((1- (expt 2 30)))
+      (multiple-value-bind (value words outcome)
+          (tuatara:sandbox-call 'tuatara.defaults::office-about-shut-in '() (namestring dir)
+                                :arguments (list :docx) :label "The reader")
+        (is eq nil value)
+        (is eq :full outcome)
+        (true (search "has less than 1" words) "~a" words)))))
+
 (define-test (sandbox-call memory-told-by-its-own-words)
   ;; a failure whose words say something was exhausted is the failure it said, not a lack of memory; SBCL's own
   ;; words of a heap exhausted are a lack of memory when nothing else was said

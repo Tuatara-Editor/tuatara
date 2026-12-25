@@ -16,8 +16,27 @@
 date's pattern and a size of at most 80, so that a place is never longer than
 *TEMPLATE-PLACE-LONGEST*.")
 
+(defparameter *template-place-scanner* (cl-ppcre:create-scanner *template-place-re*)
+  "Finds the places of a template (*TEMPLATE-PLACE-RE*).")
+
 (defparameter *template-place-longest* 256
   "The most characters a place of a template (*TEMPLATE-PLACE-RE*) may have.")
+
+(defun template-take-in (text)
+  "Have *ORG-EXPORT* know the template whose text is TEXT before its places are filled: the
+pictures it asks for that are refused (TEMPLATE-REFUSED-PICTURES). A template with a mark
+round a text ({{{redact(...)}}}), or a call of a macro of the note's that holds one, is
+refused: a template reads no macros, so the text would be printed."
+  (map-org-hiding-calls (lambda (start end name from to)
+                          (declare (ignore start end))
+                          (when (org-hides-words-p (subseq text from to))
+                            (refuse "The template~@[ ~a~] holds {{{~a(...)}}}: a template hides nothing, so its text ~
+                                     would be printed; not exported. Take it out of the template, or put the text in ~
+                                     a line of the note that the template names"
+                                    (and (not *secret-at-hand*) (org-template-name)) name)))
+                        text :every-opening t
+                             :hiding-p (lambda (name) (gethash (string-downcase name) (org-macro-hiding-kinds))))
+  (setf (org-export-refused *org-export*) (template-refused-pictures text)))
 
 (defun template-refused-pictures (text)
   "The names of the pictures TEXT, a template's, asks the note for
@@ -25,7 +44,7 @@ date's pattern and a size of at most 80, so that a place is never longer than
 \(TEMPLATE-PICTURE-PATH, which says so after the export): their places, and
 the conditions on them, are filled as if the note gave none."
   (let ((names '()))
-    (cl-ppcre:do-scans (start end group-starts group-ends *template-place-re* text)
+    (cl-ppcre:do-scans (start end group-starts group-ends *template-place-scanner* text)
       (when (and (aref group-starts 2) (string-equal "path" (subseq text (aref group-starts 2) (aref group-ends 2))))
         (pushnew (string-downcase (subseq text (aref group-starts 1) (aref group-ends 1))) names :test #'string=)))
     (remove-if (lambda (name)
@@ -41,7 +60,7 @@ reads it: a plist of :NAME (lower case), :WAY (:TEXT, :RAW or :PATH), :DATE
 :CONDITION (#\\# #\\^ or #\\/) and :END (where it ends in TEXT); NIL for no
 such place."
   (multiple-value-bind (start end groups-start groups-end)
-      (cl-ppcre:scan *template-place-re* text)
+      (cl-ppcre:scan *template-place-scanner* text)
     (when (and start (zerop start) (or (not whole) (= end (length text))))
       (flet ((group (i) (and (aref groups-start i) (subseq text (aref groups-start i) (aref groups-end i)))))
         (let ((way (group 2)))
@@ -79,40 +98,45 @@ too, when HAS-VALUE-P, called with NAME, is true; {{{^NAME}}}...{{{/NAME}}}
 when it is not; a condition's end with no beginning is dropped. A brace
 before a place, as in {{{{title}}}}, stays a brace. A condition with no end
 within the one it stands in is refused, or with UNCLOSED :SKIP, only its mark is
-dropped."
-  (let ((n (length text)) (closing-of (template-closings text)))
+dropped. Conditions may stand within one another however deep."
+  (let* ((n (length text))
+         (closing-of (template-closings text))
+         ;; the conditions being read, innermost first: where each one's content ends, and where its closing mark does
+         (open '())
+         (end n) (i 0) (from 0))
     (labels ((place-at (i)
                (when (and (<= (+ i 3) n) (string= "{{{" text :start2 i :end2 (+ i 3)))
                  (let ((place (template-place (subseq text i (min n (+ i *template-place-longest*))))))
                    (when place
                      (values place (+ i (getf place :end)))))))
-             (walk (start end)
-               (let ((i start) (from start))
-                 (flet ((flush (to) (when (< from to) (funcall on-text from to))))
-                   (loop while (< i end)
-                         do (multiple-value-bind (place after) (and (char= (char text i) #\{) (place-at i))
-                              (cond ((null place) (incf i))
-                                    (t (flush i)
-                                       (let ((condition (getf place :condition)))
-                                         (cond
-                                           ((member condition '(#\# #\^))
-                                            (let* ((name (getf place :name))
-                                                   (closing (format nil "{{{/~a}}}" name))
-                                                   (stop (funcall closing-of name after)))
-                                              (cond ((and stop (< stop end))
-                                                     (when (eq (char= condition #\#)
-                                                               (and (funcall has-value-p name) t))
-                                                       (walk after stop))
-                                                     (setf i (+ stop (length closing))))
-                                                    ((eq unclosed :refuse)
-                                                     (refuse "The template has ~a with no {{{/~a}}}"
-                                                             (subseq text i after) name))
-                                                    (t (setf i after)))))
-                                           (condition (setf i after))
-                                           (t (funcall on-place place i) (setf i after))))
-                                       (setf from i)))))
-                   (flush end)))))
-      (walk 0 n))))
+             (flush (to) (when (< from to) (funcall on-text from to)))
+             (go-on (at) (setf i at from at))
+             (condition-at (place after)
+               (let* ((name (getf place :name))
+                      (stop (funcall closing-of name after)))
+                 (cond ((and stop (< stop end))
+                        (let ((past (+ stop (length "{{{/}}}") (length name))))
+                          (cond ((eq (char= (getf place :condition) #\#) (and (funcall has-value-p name) t))
+                                 (push (cons stop past) open)
+                                 (setf end stop)
+                                 (go-on after))
+                                (t (go-on past)))))
+                       ((eq unclosed :refuse)
+                        (refuse "The template has ~a with no {{{/~a}}}" (subseq text i after) name))
+                       (t (go-on after))))))
+      (loop
+        (cond ((< i end)
+               (multiple-value-bind (place after) (and (char= (char text i) #\{) (place-at i))
+                 (cond ((null place) (incf i))
+                       (t (flush i)
+                          (case (getf place :condition)
+                            ((#\# #\^) (condition-at place after))
+                            ((nil) (funcall on-place place i) (go-on after))
+                            (t (go-on after)))))))
+              (t (flush end)
+                 (unless open (return))
+                 (go-on (cdr (pop open)))
+                 (setf end (if open (car (first open)) n))))))))
 
 (defun map-template-text (text on-text on-place has-value-p &key (unclosed :refuse))
   "Read TEXT, a template's, as MAP-TEMPLATE-SPANS does: ON-TEXT is called with
@@ -122,12 +146,88 @@ each stretch of plain text itself, ON-PLACE with each place alone."
                       (lambda (place start) (declare (ignore start)) (funcall on-place place))
                       has-value-p :unclosed unclosed))
 
+(defun office-map-edits (words start edits on-words on-edit)
+  "Go through WORDS, some of a paragraph's words, those from START of them on, as
+EDITS say, each (START END XML), in order and apart: XML in place of the words
+from START below END. ON-WORDS is called with where in WORDS each stretch that
+stays begins and ends, ON-EDIT with the XML of each edit that begins in WORDS, in
+order. True when an edit touches WORDS."
+  (let ((end (+ start (length words))) (p start) (touched nil))
+    (loop for (from to xml) in edits
+          while (< from end)
+          when (> to start)
+            do (setf touched t)
+               (when (< p from) (funcall on-words (- p start) (- from start)))
+               (when (>= from start) (funcall on-edit xml))
+               (setf p (max p (min to end))))
+    (when (< p end) (funcall on-words (- p start) (- end start)))
+    touched))
+
+(defun office-map-tokens (xml function)
+  "Call FUNCTION with each piece of XML in order, where it begins and ends and
+what it is: :TEXT, :OPEN, :CLOSE or :EMPTY for a tag, :OTHER for a comment, an
+instruction, a declaration or a CDATA section."
+  (tuatara.text:map-xml-pieces
+   (lambda (kind start end)
+     (funcall function start end
+              (case kind
+                (:text :text)
+                (:end-tag :close)
+                (:tag (if (and (> end (+ start 2)) (char= (char xml (- end 2)) #\/)) :empty :open))
+                (t :other))))
+   xml))
+
+(defun office-tag-name (xml start)
+  "The name in the opening or empty tag of XML at START."
+  (subseq xml (1+ start) (or (position-if #'xml-name-end-p xml :start (1+ start)) (length xml))))
+
+(defun template-words-elsewhere (xml)
+  "What XML holds beside its words, and its words, two strings: every attribute
+of it with the instructions of its fields and the words a tracked change took
+out, and its text, however its words are split."
+  (let ((tags (make-string-output-stream)) (text (make-string-output-stream)) (beside nil))
+    (office-map-tokens xml (lambda (start end kind)
+                             (case kind
+                               (:text (let ((words (xml-text-value (subseq xml start end))))
+                                        (if beside (write-line words tags) (write-string words text))))
+                               ((:open :empty)
+                                (setf beside (and (eq kind :open)
+                                                  (member (office-tag-name xml start)
+                                                          '("w:instrText" "w:delText" "w:delInstrText")
+                                                          :test #'string=)))
+                                (write-line (xml-text-value (subseq xml start end)) tags))
+                               (:close (setf beside nil)))))
+    (values (get-output-stream-string tags) (get-output-stream-string text))))
+
+(defun template-note-places-left (parts words-of)
+  "Say of the template PARTS, each (NAME . XML), which places written in them are
+in the document as they are written, for none can be filled in there
+\(EXPORT-NOTE): one in an address, a field's instruction or a picture's
+description, one in a part that is not filled, and one whose name is none a place
+may have. WORDS-OF, a function of a part's name and XML, gives the words of it
+whose places are filled, an empty string for a part that is copied."
+  (let ((left (make-hash-table :test 'equal)))
+    (flet ((marks (text) (cl-ppcre:all-matches-as-strings "\\{\\{\\{[^{}]{1,256}\\}\\}\\}" text)))
+      (loop for (name . xml) in parts
+            when (or (search "{{{" xml) (search "%7B%7B%7B" xml :test #'char-equal))
+              do (let ((filled (make-hash-table :test 'equal)))
+                   (dolist (mark (marks (funcall words-of name xml)))
+                     (when (template-place mark :whole t) (incf (gethash mark filled 0))))
+                   (multiple-value-bind (tags text) (template-words-elsewhere xml)
+                     (dolist (mark (append (marks text) (marks (tuatara.io:percent-decoded tags))))
+                       (if (plusp (gethash mark filled 0))
+                           (decf (gethash mark filled))
+                           (setf (gethash (list mark name) left) t)))))))
+    (dolist (place (sort (alexandria:hash-table-keys left) #'string< :key (lambda (l) (format nil "~{~a~^ ~}" l))))
+      (export-note "The template has ~a in ~a where nothing is filled in: it is in the document as written"
+                   (first place) (second place)))))
+
 (defun template-places (text)
   "The names of the places TEXT, a template's, holds ({{{NAME}}}, its
 conditions {{{#NAME}}} and the like, a picture's {{{NAME:path:height=..}}}),
 in lower case, sorted, each once."
   (let ((names '()))
-    (cl-ppcre:do-scans (start end group-starts group-ends *template-place-re* text)
+    (cl-ppcre:do-scans (start end group-starts group-ends *template-place-scanner* text)
       (pushnew (string-downcase (subseq text (aref group-starts 1) (aref group-ends 1))) names :test #'string=))
     (sort names #'string<)))
 
@@ -225,9 +325,17 @@ DIRECTORY, sets its tables against the left margin: its other halves do too."
          t)))
 
 (defun template-merge-into (xml closing addition)
-  "XML with ADDITION put before its CLOSING tag."
+  "XML, a part of a template, with ADDITION at the end of the element that ends
+with the tag CLOSING (</w:styles>), the last of that name; one that closes itself
+is opened for it. A part with no such element is refused, for nothing would open
+what came of it."
   (let ((at (search closing xml :from-end t)))
-    (if at (concatenate 'string (subseq xml 0 at) addition (subseq xml at)) (concatenate 'string xml addition))))
+    (if at
+        (concatenate 'string (subseq xml 0 at) addition (subseq xml at))
+        (let* ((name (string-trim "</>" closing)) (empty (xml-element xml name)))
+          (unless empty (refuse "The template has a part with no ~a to add to" name))
+          (let ((end (position #\/ xml :end (cdr empty) :from-end t)))
+            (concatenate 'string (subseq xml 0 end) ">" addition closing (subseq xml (cdr empty))))))))
 
 (defvar *template-part-texts* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "The texts of the parts of each template read so far, by its list of

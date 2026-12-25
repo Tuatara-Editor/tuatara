@@ -406,7 +406,8 @@
                                               (asdf:system-source-directory :tuatara))
                              :external-format :utf-8))
                   (editor (nth-value 1 (run-keys "SPC O b" :file (namestring path) :width 100 :height 20))))
-             (is string= expected (session-text editor) "~a" name)
+             ;; but for what a block with headings says of its text
+             (is string= expected (cl-ppcre:regex-replace-all " :made \"[^\"]*\"" (session-text editor) "") "~a" name)
              (forget-file-buffers)))
       (forget-file-buffers))))
 

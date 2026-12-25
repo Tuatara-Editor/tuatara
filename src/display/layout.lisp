@@ -791,10 +791,10 @@ next row. O(1) for an ellipsis of a few characters."
 for a fold (START . END), *FOLD-ELLIPSIS* in :fold-ellipsis; for (START END
 TEXT FACE), TEXT in FACE, kept in its face where nothing is hidden, its
 control and invisible characters and raw bytes written out (SHOWN-NAME), as
-it may come from elsewhere (a language server's hint). An
-ellipsis that does not fit ROW's LIMIT columns takes its last columns in
+it may come from elsewhere (a language server's hint), cut to what is left of
+ROW's LIMIT columns. An ellipsis that does not fit them takes the last ones in
 place of the text there (ROW-END-IN-ELLIPSIS), and true is returned then.
-O(LIMIT)."
+Complexity: O(LIMIT + the length of TEXT)."
   (multiple-value-bind (text face) (if (consp (cdr entry))
                                        (values (shown-name (third entry)) (fourth entry))
                                        (values *fold-ellipsis* :fold-ellipsis))
@@ -803,8 +803,9 @@ O(LIMIT)."
              (row-end-in-ellipsis row text face limit at)
              t)
             (t
-             (row-add row text at (string-columns text) face)
-             (when (= (car entry) (hidden-end entry))
+             (multiple-value-bind (chars columns) (chars-in-columns text (max 0 (- limit (row-columns row))))
+               (row-add row (if (< chars (length text)) (subseq text 0 chars) text) at columns face))
+             (when (and (= (car entry) (hidden-end entry)) (< from (length (row-string row))))
                (push (cons from (length (row-string row))) (row-set-in row)))
              nil)))))
 
@@ -939,6 +940,8 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
           (before 0)
           (anchor nil)
           (line-scale 1)
+          ;; the height of the row being laid out: its line's, more for one that begins below what is floated
+          (tall 1)
           ;; the line's first row is left out when it shows nothing; it begins below what is floated
           (leave-out nil) (clear nil) (float-start nil)
           (used 0)
@@ -952,7 +955,7 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
           (strong nil)
           (waiting 0))
       (declare (type fixnum position total full-limit before waiting float-columns)
-               (type rational line-scale used float-until))
+               (type rational line-scale tall used float-until))
       ;; a window beginning inside a line, where lines wrap, begins with a row that continues it
       (when (/= start line-start)
         (setf continuation (and wrap t) before -1
@@ -978,16 +981,17 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                            float-start (and leave-out position)))))
                (unless (< used float-until) (setf float-side nil))
                ;; a line that begins below what is floated: its first row as much taller
+               (setf tall line-scale)
                (when (and clear float-side)
-                 (incf line-scale (- float-until used))
+                 (incf tall (- float-until used))
                  (setf float-side nil))
                ;; a large row fits, or nothing more is laid out (but a first row, made to fit)
                (let ((room (- height used)))
-                 (when (> line-scale room)
-                   (if (plusp (length rows)) (return) (setf line-scale room))))
+                 (when (> tall room)
+                   (if (plusp (length rows)) (return) (setf tall room))))
                (let ((row (make-row position width spares))
                      (limit (max 1 (floor (min full-limit (if (eq float-side :right) (- width float-columns) width))
-                                          (text-scale line-scale))))
+                                          (text-scale tall))))
                      (skipped 0)         ; columns consumed before the hscroll offset (truncate mode)
                      (wrapped nil)
                      (finished nil)
@@ -1008,7 +1012,7 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                      (row-add-prefix row text face continuation full-limit)))
                  ;; blank beside what the text goes round on the left
                  (when (eq float-side :left)
-                   (dotimes (i (- (ceiling float-columns (text-scale line-scale)) (row-columns row)))
+                   (dotimes (i (- (ceiling float-columns (text-scale tall)) (row-columns row)))
                      (row-add row #\Space -1 1)))
                  (loop
                    ;; the columns scrolled off, walked over at once as far as the next fold
@@ -1151,7 +1155,7 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                                                break-chars (length (row-string row))
                                                break-columns (row-columns row)
                                                break-hidden hidden))))))))))
-                 (setf (row-scale row) line-scale)
+                 (setf (row-scale row) tall)
                  (if (and leave-out (not continuation) (not wrapped) (not finished) (< (row-end row) total)
                           (notany (lambda (byte) (>= byte 0)) (row-char-bytes row)))
                      ;; a line showing nothing that takes no row: the next line's row begins in its place
@@ -1175,7 +1179,7 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                          (setf bidi (or bidi (make-bidi-cache)))
                          (reorder-line-rows bidi rows waiting rope line-start total direction limit (zerop hscroll))
                          (setf waiting (length rows)))
-                       (incf used line-scale)
+                       (incf used tall)
                        (setf position (row-end row)
                              continuation wrapped)
                        (when finished (return))))))

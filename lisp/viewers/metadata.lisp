@@ -35,18 +35,15 @@ is kept.")
   "The most fields read of one kind of metadata in a file: past them the
 rest is left out, and that is said.")
 
-(defparameter *metadata-text-most* 4096
-  "The most octets of one text a file keeps of itself (a comment, a PNG's
-text) read for the note, as EXIF's are: the rest is left out, so that a
-text claiming the whole file is not made into a string whole.")
-
-(defparameter *metadata-value-most* 500
-  "The most characters of one value the note shows (METADATA-VALUE); a PNG's
-text is cut to them as it is read.")
-
 (defparameter *metadata-xmp-most* (* 4 1024 1024)
   "The most octets of one XMP packet read for the note: a larger one is
 named, its size given, and not read.")
+
+(defvar *metadata-file* nil
+  "While what a file says of itself is read from its start and its end alone, a
+list of its open file descriptor (FD), its size and where the part read at its
+end begins, so that a packet of XMP lying over the edge of either is read on in
+the file; else NIL.")
 
 (defvar *file-metadata-functions* '()
   "Functions of a file's PATH and its kind (TUATARA.IO:OCTETS-KIND's keyword),
@@ -72,6 +69,16 @@ those with no value left out; an empty string when none has one."
 
 ;;; Reading octets safely
 
+(defun fields-kept (fields)
+  "FIELDS, each (LABEL . VALUE), as the note lists them: the first
+*METADATA-MOST-FIELDS* of them, and for more, a field saying how many of those
+read were left out."
+  (let ((more (- (length fields) *metadata-most-fields*)))
+    (if (plusp more)
+        (append (subseq fields 0 *metadata-most-fields*)
+                (list (cons "Not listed" (format nil "at least ~:d field~:p more (*metadata-most-fields*)" more))))
+        fields)))
+
 (defun file-octets-for-metadata (fd size)
   "The octets of the file open as file descriptor (FD), of SIZE octets, read
 to find what it says of itself, as two values. When the file is no larger
@@ -96,10 +103,18 @@ from the end."
 ;;; EXIF: a TIFF structure of tags
 
 (defparameter *exif-tags*
-  '((#x0100 . "ImageWidth") (#x0101 . "ImageLength") (#x010E . "ImageDescription") (#x010F . "Make") (#x0110 . "Model")
-    (#x0112 . "Orientation") (#x011A . "XResolution") (#x011B . "YResolution") (#x0128 . "ResolutionUnit")
+  '((#x00FE . "SubfileType") (#x0100 . "ImageWidth") (#x0101 . "ImageLength") (#x0102 . "BitsPerSample")
+    (#x0103 . "Compression") (#x0106 . "PhotometricInterpretation") (#x010E . "ImageDescription") (#x010F . "Make")
+    (#x0110 . "Model") (#x0111 . "StripOffsets") (#x0112 . "Orientation") (#x0115 . "SamplesPerPixel")
+    (#x0116 . "RowsPerStrip") (#x0117 . "StripByteCounts") (#x011A . "XResolution") (#x011B . "YResolution")
+    (#x011C . "PlanarConfiguration") (#x011D . "PageName") (#x0128 . "ResolutionUnit") (#x0129 . "PageNumber")
     (#x0131 . "Software") (#x0132 . "DateTime") (#x013B . "Artist") (#x013C . "HostComputer")
-    (#x0201 . "ThumbnailOffset") (#x0202 . "ThumbnailLength") (#x0213 . "YCbCrPositioning") (#x8298 . "Copyright")
+    (#x013D . "Predictor") (#x0140 . "ColorMap") (#x0142 . "TileWidth") (#x0143 . "TileLength")
+    (#x0144 . "TileOffsets") (#x0145 . "TileByteCounts") (#x014A . "SubIFDs") (#x0152 . "ExtraSamples")
+    (#x0153 . "SampleFormat") (#x015B . "JPEGTables")
+    (#x0201 . "ThumbnailOffset") (#x0202 . "ThumbnailLength") (#x0213 . "YCbCrPositioning") (#x02BC . "XMP")
+    (#x8298 . "Copyright")
+    (#x83BB . "IPTC") (#x8649 . "Photoshop's resources") (#x8773 . "its colour profile (ICC)")
     (#x829A . "ExposureTime") (#x829D . "FNumber") (#x8822 . "ExposureProgram") (#x8827 . "ISOSpeedRatings")
     (#x8830 . "SensitivityType") (#x9000 . "ExifVersion") (#x9003 . "DateTimeOriginal") (#x9004 . "DateTimeDigitized")
     (#x9010 . "OffsetTime") (#x9011 . "OffsetTimeOriginal") (#x9012 . "OffsetTimeDigitized")
@@ -114,8 +129,15 @@ from the end."
     (#xA402 . "ExposureMode") (#xA403 . "WhiteBalance") (#xA404 . "DigitalZoomRatio") (#xA405 . "FocalLengthIn35mmFilm")
     (#xA406 . "SceneCaptureType") (#xA420 . "ImageUniqueID") (#xA430 . "CameraOwnerName") (#xA431 . "BodySerialNumber")
     (#xA432 . "LensSpecification") (#xA433 . "LensMake") (#xA434 . "LensModel") (#xA435 . "LensSerialNumber")
-    (#xC4A5 . "PrintImageMatching"))
+    (#x935C . "Photoshop's layers") (#xA436 . "ImageTitle") (#xA437 . "Photographer") (#xA438 . "ImageEditor")
+    (#xA439 . "CameraFirmware") (#xA43A . "RAWDevelopingSoftware") (#xA43B . "ImageEditingSoftware")
+    (#xA43C . "MetadataEditingSoftware") (#xB000 . "MPFVersion") (#xB001 . "NumberOfImages") (#xB002 . "MPEntry")
+    (#xB003 . "ImageUIDList") (#xB004 . "TotalFrames") (#xC4A5 . "PrintImageMatching"))
   "The names of the EXIF tags of a picture's main and EXIF parts, by number.")
+
+(defparameter *exif-table-tags* '(#x0111 #x0117 #x0120 #x0121 #x012D #x0140 #x0144 #x0145 #x014A #xB002)
+  "The EXIF (TIFF) tags whose values are lists of places and sizes or tables of
+colours, which hold no words.")
 
 (defparameter *exif-gps-tags*
   '((0 . "GPSVersionID") (1 . "GPSLatitudeRef") (2 . "GPSLatitude") (3 . "GPSLongitudeRef") (4 . "GPSLongitude")
@@ -125,75 +147,192 @@ from the end."
     (27 . "GPSProcessingMethod") (29 . "GPSDateStamp") (31 . "GPSHPositioningError"))
   "The names of the EXIF tags of a picture's GPS part, by number.")
 
+;; 129 is EXIF 3.0's text in UTF-8, 16 to 18 the wide numbers of BigTIFF
 (defun exif-type-size (type)
   "The octets one item of an EXIF (TIFF) field of TYPE takes, or NIL for a type not known."
-  (case type ((1 2 6 7) 1) ((3 8) 2) ((4 9 11) 4) ((5 10 12) 8) (t nil)))
+  (case type ((1 2 6 7 129) 1) ((3 8) 2) ((4 9 11 13) 4) ((5 10 12 16 17 18) 8) (t nil)))
 
-(defun exif-read (octets start &key pages)
+(defun account-for-exif-tables (octets fields)
+  "Account for those of FIELDS, one directory's as EXIF-READ gives them, that are
+tables of numbers (*EXIF-TABLE-TAGS*) in OCTETS, each as long as the size of the
+picture and the way it is kept make it."
+  (labels ((number (tag &optional default)
+             (let ((value (third (find tag fields :key #'second))))
+               (if (and (consp value) (integerp (first value)) (plusp (first value))) (first value) default)))
+           (pieces (size piece) (if (and size piece) (ceiling size piece) nil))
+           (items (tag)
+             (let ((planes (if (= 2 (number 284 1)) (number 277 1) 1)) (colours (ash 1 (min 16 (number 258 1)))))
+               (case tag
+                 ((273 279) (let ((rows (number 257))) (and rows (* planes (pieces rows (number 278 rows))))))
+                 ((324 325) (let ((across (pieces (number 256) (number 322))) (down (pieces (number 257) (number 323))))
+                              (and across down (* planes across down))))
+                 (320 (* 3 colours))
+                 (301 (* (if (eql colours (sixth (find 301 fields :key #'second))) 1 3) colours))))))
+    (tuatara.runtime:job-check-stop)
+    (loop for (part tag nil size at count) in fields
+          when (and size count (plusp size) (plusp count) (member tag *exif-table-tags*))
+            do (let ((items (items tag)))
+                 (account-for-table octets at (+ at size) (and items (* items (floor size count)))
+                                    (exif-tag-name part tag) :colours (member tag '(320 301)))))))
+
+(defun exif-tag-name (part tag)
+  "The name of TAG, its number, in PART of an EXIF (EXIF-READ), or its number in words."
+  (or (cdr (assoc tag (case part
+                        (:gps *exif-gps-tags*)
+                        (:interop '((1 . "InteroperabilityIndex") (2 . "InteroperabilityVersion")))
+                        (t *exif-tags*))))
+      (format nil "Tag 0x~4,'0x" tag)))
+
+(defun account-for-octet-value (part tag at total shown)
+  "Account for the TOTAL octets from AT that are the value of TAG of PART of an
+EXIF, kept as octets, of which the report shows the first SHOWN, or none."
+  (let ((name (if (= tag #x927C) "MakerNote, the maker's own notes" (exif-tag-name part tag))))
+    (cond ((member tag *exif-table-tags*) nil) ; once its directory is read (ACCOUNT-FOR-EXIF-TABLES)
+          ;; these have readers of their own (TIFF-DATA-SECTIONS)
+          ((and (eq part :image) (member tag '(#x02BC #x83BB #x8649))) (account-for at (+ at total) :within name))
+          ((plusp shown)
+           (account-for at (+ at total) :within name)
+           (account-for at (+ at (min shown total)) :read))
+          (t (account-for at (+ at total) :not-read name)))))
+
+(defun exif-comment-words (octets at end name big)
+  "A user's comment kept in OCTETS from AT below END, NAME in words, as the value
+of a field: its first eight octets name its characters, BIG when the EXIF has the
+most significant octet first. One without such a name is read from its first octet."
+  (flet ((marked-p (mark) (and (<= (+ at 8) end) (tuatara.text:octets-at-p octets mark at))))
+    (let ((encoding (cond ((marked-p '(85 78 73 67 79 68 69 0)) (if big :utf-16be :utf-16le))
+                          ((marked-p '(74 73 83 0 0 0 0 0)) :jis)
+                          ((marked-p '(65 83 67 73 73 0 0 0)) :unsaid)
+                          ((and (<= (+ at 8) end) (every #'zerop (subseq octets at (+ at 8)))) :unsaid))))
+      (when encoding (account-for at (+ at 8) :read))
+      (kept-words octets (if encoding (+ at 8) at) end name :encoding (or encoding :unsaid)))))
+
+(defun exif-numbers (int at type count)
+  "COUNT numbers of the EXIF TYPE from AT, read by INT as TIFF-ENTRIES' second value reads, a fraction as a pair."
+  (loop with size = (exif-type-size type)
+        for p from at by size
+        repeat count
+        collect (flet ((int (at n) (funcall int at n)))
+                  (ecase type
+                    (3 (int p 2)) (8 (octets-signed (int p 2) 16))
+                    ((4 13) (int p 4)) (9 (octets-signed (int p 4) 32))
+                    ((16 18) (int p 8)) (17 (octets-signed (int p 8) 64))
+                    (5 (cons (int p 4) (int (+ p 4) 4)))
+                    (10 (cons (octets-signed (int p 4) 32) (octets-signed (int (+ p 4) 4) 32)))))))
+
+(defun exif-value (octets start int part entry big)
+  "The value ENTRY, one TIFF-ENTRIES gives of PART of the EXIF in OCTETS from
+START, INT reading a number as TIFF-ENTRIES' second value does, BIG when the most
+significant octet comes first: four values, the value, how many octets it has as
+the file keeps it, where they begin, and how many items it is of. Text
+and octets to their first 4 KB, and 64 numbers. NIL when
+it cannot be read, or the report has no room for it, which is said (PART-ENDED)."
+  (destructuring-bind (tag type number value inline) entry
+    (declare (ignore value))
+    (let* ((size (exif-type-size type))
+           (total (and size (* size number)))
+           (at (cond ((null total) nil) ((<= total 4) inline) (t (funcall int inline 4))))
+           (from (and at (+ start at)))
+           (name (exif-tag-name part tag)))
+      (cond ((null size)
+             (part-ended :limit (+ start inline) "names ~a of a type not known here, ~d, so that it is not read" name
+                         type))
+            ((> (+ from total) (length octets))
+             (part-ended :outside from "names a value past the end, ~a's, of ~:d octets" name total))
+            ((zerop number) (values (and (member type '(2 129)) "(blank)") 0 from))
+            ((member type '(2 129)) (values (kept-words octets from (+ from total) name) total from))
+            ;; Windows' titles, in UTF-16
+            ((and (member type '(1 7)) (<= #x9C9B tag #x9C9F))
+             (values (kept-words octets from (+ from total) name :encoding :utf-16le) total from))
+            ((and (member type '(1 7)) (= tag #x9286))
+             (values (exif-comment-words octets from (+ from total) name big) total from))
+            ((not (report-room-p (+ 512 (min total 4096)))) (account-for from (+ from total) :not-read name))
+            ((member type '(1 6 7 11 12))
+             (account-for-octet-value part tag from total (if (<= total 32) total 0))
+             (values (subseq octets from (+ from (min total 4096))) total from number))
+            (t (account-for-octet-value part tag from total (* 64 size))
+               (values (exif-numbers int at type (min number 64)) total from number))))))
+
+(defun exif-read (octets start &key pages (named "its EXIF") directory (seen (list nil)))
   "The tags of the TIFF structure (EXIF) in OCTETS from START, as a list of
-\(PART TAG VALUE) in order, TAG its number, PART one of :IMAGE, :EXIF, :GPS and
-:THUMBNAIL; with PAGES, for a TIFF file whose directories after the first are
-its further pages, those are left out, not read as a thumbnail's; each offset
-checked, each part read once, at most *METADATA-MOST-FIELDS* tags. Values are
-read as their type says: text, numbers, fractions as written (1/125), dates as
-written; text and octets to their first 4 KB."
-  (let* ((big (cond ((tuatara.text:octets-at-p octets "MM" start) t)
-                    ((tuatara.text:octets-at-p octets "II" start) nil)
-                    (t (return-from exif-read '()))))
-         (fields '()) (seen '()) (count 0))
-    (labels ((int (at n) (octets-integer octets (+ start at) n :big-endian big))
-             (value (type number at)
-               ;; the value of NUMBER items of TYPE whose octets begin at AT of the structure
-               (let* ((size (exif-type-size type))
-                      (total (and size (* size number))))
-                 (cond ((or (null size) (> (+ start at (or total 0)) (length octets)) (minusp at)) nil)
-                       ;; text and octets kept to their first 4 KB: a field may claim the whole file, a thousand times
-                       ((= type 2) (string-right-trim '(#\Space)
-                                                      (octets-text octets (+ start at) (+ start at (min total 4096)))))
-                       ((member type '(1 6 7)) (subseq octets (+ start at) (+ start at (min total 4096))))
-                       (t (loop for i from 0 below (min number 64)
-                                for p = (+ at (* i size))
-                                collect (case type
-                                          (3 (int p 2)) (8 (octets-signed (int p 2) 16))
-                                          (4 (int p 4)) (9 (octets-signed (int p 4) 32))
-                                          (5 (cons (int p 4) (int (+ p 4) 4)))
-                                          (10 (cons (octets-signed (int p 4) 32) (octets-signed (int (+ p 4) 4) 32)))
-                                          (t nil)))))))
-             (walk (at part)
-               (loop while (and at (plusp at) (not (member at seen)) (< count *metadata-most-fields*))
-                     do (push at seen)
-                        (multiple-value-bind (entries reader next)
-                            (tuatara.io:tiff-entries octets :start start :ifd at :most 1000 :little (not big))
-                          (declare (ignore reader))
-                          (loop for (tag type number nil inline) in entries
-                                do (let* ((where (if (<= (* (or (exif-type-size type) 1) number) 4)
-                                                     inline
-                                                     (int inline 4)))
-                                          (v (and where (< number (* 16 1024 1024)) (value type number where))))
-                                     (cond ((and (= tag #x8769) (eq part :image))
-                                            (walk (and (consp v) (first v)) :exif))
-                                           ((and (= tag #x8825) (eq part :image)) (walk (and (consp v) (first v)) :gps))
-                                           ((= tag #xA005))
-                                           (t (incf count)
-                                              (push (list part tag v) fields)))))
-                          ;; the part after the picture's own: its thumbnail
-                          (if (and (eq part :image) (not pages)) (setf at next part :thumbnail) (return))))))
-      (walk (int 4 4) :image))
-    (nreverse fields)))
+\(PART TAG VALUE SIZE AT COUNT) in order, TAG its number, PART one of :IMAGE,
+:EXIF, :GPS, :INTEROP and :THUMBNAIL, SIZE the octets the value has in the file
+and COUNT its items, of which VALUE may be only the first, and AT where in
+OCTETS they are, those three NIL for one not read; and as a second value
+where the directory after the picture's is, 0 when it is the last. With
+PAGES, for a file whose directories after the first are its further pages, that
+one is left to the caller, else it is read as a thumbnail's. The picture's is the
+one at DIRECTORY, an offset from START, or else the first. Each offset is
+checked, each directory read once, those of SEEN, a list whose first is NIL, not
+again, no more than one past *METADATA-MOST-FIELDS* tags of each. Values are read
+as their type says (EXIF-VALUE). How the reading ended is said of the part NAMED
+\(READING-PART)."
+  (let ((big (tuatara.text:octets-at-p octets "MM" start)) (fields '()) (most (1+ *metadata-most-fields*)) (after 0))
+    (labels ((walk (at part)
+               (when (report-spent-p) (return-from walk nil))
+               (when (or (null at) (<= (length octets) (+ start at 1)))
+                 (return-from walk (part-ended :outside at "names a place for its ~(~a~) tags past the end" part)))
+               (when (or (zerop at) (member at (cdr seen)))
+                 (return-from walk (part-ended :damaged (+ start at) "names no place of its own for its ~(~a~) tags"
+                                               part)))
+               (push at (cdr seen))
+               (multiple-value-bind (entries int next count)
+                   (tuatara.io:tiff-entries octets :start start :ifd at :most most :little (not big))
+                 (let ((end (+ start at 2 (* 12 count))))
+                   (account-for (+ start at) (if (> count most) (+ start at 2 (* 12 most)) (+ end (if next 4 0)))
+                                :read)
+                   (cond ((< (length entries) (min count most))
+                          (part-ended :outside (+ start at) "names ~:d ~(~a~) tags, of which ~:d are there" count part
+                                      (length entries)))
+                         ((> count most)
+                          (part-ended :limit (+ start at) "names ~:d ~(~a~) tags, of which ~:d were read ~
+                                                           (*metadata-most-fields*)" count part most))
+                         ;; a program may leave out the place of the next directory, or write half of it
+                         ((and (null next) (> (- (length octets) end) 2))
+                          (part-ended :outside (+ start at) "is cut short after its ~(~a~) tags" part)))
+                   (read-entries entries int part)
+                   ;; the part after the picture's own: its thumbnail
+                   (when (eq part :image)
+                     (setf after (or next 0))
+                     (unless (or pages (zerop after)) (walk after :thumbnail))))))
+             (read-entries (entries int part)
+               (let ((before fields))
+                 (dolist (entry entries) (read-entry entry int part))
+                 (account-for-exif-tables octets (remove part (ldiff fields before) :key #'first :test-not #'eq))))
+             (read-entry (entry int part)
+               (multiple-value-bind (value size from count) (exif-value octets start int part entry big)
+                 (let ((below (cond ((eq part :image) (case (first entry) (#x8769 :exif) (#x8825 :gps)))
+                                    ((and (eq part :exif) (= (first entry) #xA005)) :interop))))
+                   (if below
+                       (when value (walk (and (consp value) (first value)) below))
+                       (push (list part (first entry) value size from count) fields))))))
+      (reading-part (named)
+        (let ((mark (tuatara.text:octets-integer octets (+ start 2) 2 :big-endian big)))
+          ;; 42, or what a camera's raw writes in its place (Panasonic's, Olympus's)
+          (if (and (or big (tuatara.text:octets-at-p octets "II" start)) (member mark '(42 #x55 #x4F52 #x5352)))
+              (progn (account-for start (+ start 8) :read)
+                     (walk (or directory (tuatara.text:octets-integer octets (+ start 4) 4 :big-endian big)) :image)
+                     (part-ended :whole))
+              (part-ended :damaged start "does not begin as EXIF does")))))
+    (values (nreverse fields) after)))
 
 (defun exif-tags (octets &key (start 0) (end (length octets)))
   "The tags of the EXIF whose TIFF structure lies in OCTETS from START to END
 \(in a JPEG, its APP1 segment after \"Exif\" and two zero octets; a TIFF file
-from 0), as a list of (PART TAG VALUE) in order. PART is :IMAGE, :EXIF, :GPS or
-:THUMBNAIL, TAG the tag's number (#x010F the maker of the device). VALUE is a
-string for text, a vector of octets for octets, else a list of the numbers
-the tag holds, each fraction a pair (NUMERATOR . DENOMINATOR). Every offset is
-checked against END, each part read once, and at most
-*METADATA-MOST-FIELDS* tags kept; text and octets to their first 4 KB.
-Nothing outside START to END is read. NIL when there is no TIFF structure."
+from 0), as a list of (PART TAG VALUE SIZE) in order. PART is :IMAGE, :EXIF,
+:GPS, :INTEROP or :THUMBNAIL, TAG the tag's number (#x010F the maker of the
+device). VALUE is a string for text, Windows' titles and a user's comment among
+it, with what must be said when its characters are not certain, a vector of octets
+for octets, else a list
+of the numbers the tag holds, each fraction a pair (NUMERATOR . DENOMINATOR),
+NIL for none; SIZE is how many octets it takes in the file. Every offset is
+checked against END, each part read once, and at most one past
+*METADATA-MOST-FIELDS* tags of each kept; text and octets to their first 4 KB,
+and 64 numbers. More may stand in each list after these. Nothing outside START
+to END is read. NIL when there is no TIFF structure."
   (cond ((not (<= 0 start end (length octets))) '())
-        ((= end (length octets)) (exif-read octets start))
-        (t (exif-read (subseq octets start end) 0))))
+        ((= end (length octets)) (values (exif-read octets start)))
+        (t (values (exif-read (subseq octets start end) 0)))))
 
 (defun exif-tag (tags part tag)
   "The value of TAG, its number, of PART in TAGS, as EXIF-TAGS gives them;
@@ -207,8 +346,11 @@ and its compression (6 a JPEG, 1 none); NIL when they name none."
   (let ((offset (first (exif-tag tags :thumbnail #x0201)))
         (length (first (exif-tag tags :thumbnail #x0202)))
         (compression (first (exif-tag tags :thumbnail #x0103))))
-    (when (and (integerp offset) (integerp length))
-      (values offset length (and (integerp compression) compression)))))
+    (cond ((and (integerp offset) (integerp length))
+           (values offset length (and (integerp compression) compression)))
+          ((or offset length)
+           (part-ended :unusual nil "names ~:[the length of a thumbnail and not its place~;~
+                                     the place of a thumbnail and not its length~]" offset)))))
 
 (defun exif-resolution (tags)
   "The resolution TAGS, as EXIF-TAGS gives them, give the picture, as
@@ -230,26 +372,28 @@ and its compression (6 a JPEG, 1 none); NIL when they name none."
           ((and (< (abs n) d) (= 1 (abs n))) (format nil "~d/~d" n d))
           (t (string-right-trim "." (string-right-trim "0" (format nil "~,4f" (/ n d))))))))
 
-(defun exif-value-words (tag value)
-  "VALUE of the EXIF TAG (its number) as words."
-  (cond ((stringp value) value)
-        ((and (vectorp value) (member tag '(#x9C9B #x9C9C #x9C9D #x9C9E #x9C9F))) (utf-16-text value))
-        ((and (vectorp value) (= tag #x9286) (>= (length value) 8))
-         ;; a comment: its first eight octets name its characters
-         (if (tuatara.text:octets-at-p value "UNICODE")
-             (utf-16-text value :start 8)
-             (octets-text value 8 (length value))))
-        ((and (vectorp value) (member tag '(#x9000 #xA000 0)) (<= (length value) 8))
-         (if (= tag 0) (format nil "~{~d~^.~}" (coerce value 'list)) (octets-text value 0 (length value))))
-        ((and (vectorp value) (= tag #x927C)) (format nil
-                                                      "~:d octets of the maker's own notes (not read)"
-                                                      (length value)))
-        ((vectorp value) (if (<= (length value) 32)
-                             (tuatara.text:octets-hex value :upper-case t)
-                             (format nil "~:d octets" (length value))))
-        ((listp value)
-         (format nil "~{~a~^ ~}" (mapcar (lambda (v) (if (consp v) (exif-rational-words v) v)) value)))
-        (t (princ-to-string value))))
+(defun exif-value-words (field)
+  "The value of FIELD, one EXIF-READ gives, as words, with its size in the file when it was not read whole."
+  (destructuring-bind (tag value size at count) (rest field)
+    (declare (ignore at))
+    (cond ((null value) (if (eql size 0) "(blank)" ""))
+          ((stringp value) value)
+          ((and (vectorp value) (member tag '(#x9000 #xA000 #xB000 0 2)) (<= (length value) 8))
+           (if (or (= tag 0) (find 0 value))
+               (format nil "~{~d~^.~}" (coerce value 'list))
+               (octets-text value 0 (length value))))
+          ;; data of other formats, given in sections of their own
+          ((and (listp value) (member tag '(#x83BB #x8649 #x8773))) (format nil "~:d octets" size))
+          ((and (vectorp value) (= tag #x927C)) (format nil "~:d octets of the maker's own notes (not read)" size))
+          ((vectorp value) (if (<= size 32)
+                               (format nil "~a~@[ (as text: ~s)~]" (tuatara.text:octets-hex value :upper-case t)
+                                       (and (text-p value 0 size) (likely-words value 0 size)))
+                               (format nil "~:d octets" size)))
+          ((listp value)
+           (format nil "~{~a~^ ~}~@[ (the first ~:d of ~:d numbers)~]"
+                   (mapcar (lambda (v) (if (consp v) (exif-rational-words v) v)) value)
+                   (and (> count (length value)) (length value)) count))
+          (t (princ-to-string value)))))
 
 (defun exif-degrees (value reference)
   "The degrees, minutes and seconds VALUE (three fractions) of a GPS position,
@@ -262,367 +406,41 @@ south or west by REFERENCE (S, W), as a signed decimal, or NIL."
                       (/ (/ (car (third value)) (cdr (third value))) 3600))))
       (* (if (member reference '("S" "W") :test #'equal) -1 1) degrees))))
 
-(defun exif-section (octets start where &key pages)
-  "The section of the note giving the EXIF of the TIFF structure in OCTETS from
-START, found WHERE (in its APP1 segment): its position as decimal degrees
-first when it has one, then each tag, the thumbnail's size; an empty string
-when it has none. PAGES as EXIF-READ takes it."
-  (let ((fields (exif-read octets start :pages pages)))
-    (if (null fields)
-        ""
-        (flet ((tag (part number) (exif-tag fields part number)))
-          (let* ((latitude (exif-degrees (tag :gps 2) (tag :gps 1)))
-                 (longitude (exif-degrees (tag :gps 4) (tag :gps 3)))
-                 (altitude (let ((a (first (tag :gps 6))))
-                             (and (consp a) (cdr a) (plusp (cdr a)) (/ (car a) (cdr a)))))
-                 (below (let ((r (tag :gps 5))) (and (vectorp r) (plusp (length r)) (= 1 (aref r 0)))))
-                 (thumbnail (first (tag :thumbnail #x0202))))
-            (metadata-section
-             (format nil "EXIF (~a)" where)
-             (append
-              (and latitude longitude
-                   (list (cons "Position" (format nil "~,6f, ~,6f~@[ (~a m ~:[above~;below~] sea level)~]"
-                                                  (float latitude 1d0) (float longitude 1d0)
-                                                  (and altitude
-                                                       (let ((metres (format nil "~,1f" (float altitude))))
-                                                         (string-right-trim "." (string-right-trim "0" metres))))
-                                                  below))))
-              (and thumbnail (integerp thumbnail)
-                   (list (cons "Thumbnail" (format nil "~:d octets, a picture of its own kept inside it (it may show ~
-                                                        it as it was before a change)"
-                                                   thumbnail))))
-              (loop for (part number value) in fields
-                    unless (and (eq part :thumbnail) (member number '(#x0201 #x0202)))
-                      collect (cons (format nil "~a~@[ (~a)~]"
-                                            (or (cdr (assoc number (if (eq part :gps) *exif-gps-tags* *exif-tags*)))
-                                                (format nil "Tag 0x~4,'0x" number))
-                                            (and (eq part :thumbnail) "thumbnail"))
-                                    (exif-value-words number value))))))))))
+(defun exif-position (tags)
+  "The place TAGS (EXIF-READ) give, in words, its degrees as decimals and its height; NIL when they give none."
+  (flet ((tag (number) (exif-tag tags :gps number)))
+    (let ((latitude (exif-degrees (tag 2) (tag 1))) (longitude (exif-degrees (tag 4) (tag 3)))
+          (altitude (let ((a (first (tag 6)))) (and (consp a) (cdr a) (plusp (cdr a)) (/ (car a) (cdr a)))))
+          (below (let ((r (tag 5))) (and (vectorp r) (plusp (length r)) (= 1 (aref r 0))))))
+      (and latitude longitude
+           (format nil "~,6f, ~,6f~@[ (~a m ~:[above~;below~] sea level)~]"
+                   (float latitude 1d0) (float longitude 1d0)
+                   (and altitude (string-right-trim "." (string-right-trim "0" (format nil "~,1f" (float altitude)))))
+                   below)))))
 
-;;; Pictures: where each kind keeps its EXIF and text
-
-(defun jpeg-metadata (octets)
-  "The sections of the note for the JPEG picture in OCTETS: its EXIF and its comments."
-  (let ((sections '()) (comments '()))
-    (tuatara.io:jpeg-segments
-     octets (lambda (marker start end)
-              (cond ((and (= marker #xE1) (tuatara.text:octets-at-p octets (format nil "Exif~c~c" #\Nul #\Nul) start)
-                          (< (+ start 6) end))
-                     (push (exif-section (subseq octets (+ start 6) end) 0 "in its APP1 segment") sections))
-                    ((= marker #xFE)
-                     (push (octets-text octets start (min end (+ start *metadata-text-most*))) comments)))
-              nil))
-    (append (nreverse sections)
-            (list (metadata-section "JPEG comments" (mapcar (lambda (c) (cons "Comment" c)) (nreverse comments)))))))
-
-(defparameter *png-text-inflated* (* 64 1024)
-  "The most octets one packed text of a PNG (zTXt, iTXt) is inflated to for
-the note: a longer one is left out.")
-
-(defparameter *png-text-inflated-in-all* (* 16 1024 1024)
-  "The most octets the packed texts of one PNG are inflated to for the note,
-all together: those past it are left out.")
-
-(defun png-time-words (octets data)
-  "When the tIME chunk of the PNG in OCTETS whose data begins at DATA says the
-picture was last changed, in words."
-  (destructuring-bind (year month day hour minute second)
-      (cons (octets-integer octets data 2 :big-endian t) (coerce (subseq octets (+ data 2) (+ data 7)) 'list))
-    (if (and (valid-date-p year month day) (< hour 24) (< minute 60) (< second 61))
-        (utc-time-words (utc-universal-time year month day hour minute second))
-        (format nil "no such time: year ~d, month ~d, day ~d, ~d:~d:~d" year month day hour minute second))))
-
-(defun png-text-value (octets type nul end inflated most)
-  "The text of the PNG text chunk of TYPE (tEXt, zTXt, iTXt) in OCTETS whose
-key ends at NUL and whose data ends at END, packed text inflated by
-INFLATED, a function of where the zlib data starts and ends; NIL when there
-is none. At most MOST octets of plain text are read, and the text is cut to
-*METADATA-VALUE-MOST* characters before it is made a string."
-  (flet ((cut (text start end)
-           ;; a character of UTF-8 takes four octets at most
-           (octets-text text start (min end (+ start (* 4 *metadata-value-most*))))))
-    (let ((value (cond ((string= type "tEXt")
-                        (tuatara.text:octets-latin-1 octets :start (1+ nul)
-                                                            :end (min end (+ nul 1 (min most *metadata-value-most*)))))
-                       ((string= type "zTXt")
-                        (let ((text (funcall inflated (+ nul 2) end)))
-                          (and text (tuatara.text:octets-latin-1 text :end (min (length text)
-                                                                                *metadata-value-most*)))))
-                       (t (let* ((compressed (and (< (1+ nul) end) (= 1 (aref octets (1+ nul)))))
-                                 (language-end (and (< (+ nul 3) end) (position 0 octets :start (+ nul 3) :end end)))
-                                 (translated-end (and language-end
-                                                      (position 0 octets :start (1+ language-end) :end end))))
-                            (when translated-end
-                              (if compressed
-                                  (let ((text (funcall inflated (1+ translated-end) end)))
-                                    (and text (cut text 0 (length text))))
-                                  (cut octets (1+ translated-end) (min end (+ translated-end 1 most))))))))))
-      (and value (subseq value 0 (min (length value) *metadata-value-most*))))))
-
-(defparameter *png-standard-chunks*
-  '("IHDR" "PLTE" "IDAT" "IEND" "tRNS" "cHRM" "gAMA" "iCCP" "sBIT" "sRGB" "cICP" "mDCV" "mDCv" "cLLI" "cLLi"
-    "tEXt" "zTXt" "iTXt" "bKGD" "hIST" "pHYs" "sPLT" "eXIf" "tIME" "acTL" "fcTL" "fdAT" "oFFs" "pCAL" "sCAL"
-    "sTER" "gIFg" "gIFx" "gIFt" "dSIG" "fRAc")
-  "The chunks the PNG standard and its registered extensions name: the others
-a PNG holds are a program's own, listed by M-x show-file-metadata.")
-
-(defun png-own-chunk-words (type)
-  "What a PNG chunk of TYPE, one no standard names, is known to hold, in words, or NIL."
-  (cond ((uiop:string-prefix-p "mk" type) "Adobe Fireworks' own data (its layers, pages and objects), not read")
-        ((string= type "prVW") "Adobe Fireworks' preview of the picture, not read")
-        ((string= type "iDOT") "Apple's note of where the picture data is split, for reading it in parts")
-        ((string= type "CgBI") "Apple's changed PNG for iPhones (its pixels stored otherwise)")))
-
-(defun png-metadata (octets)
-  "The sections of the note for the PNG picture in OCTETS: its EXIF, its text,
-when it says it was last changed, and the chunks no standard names (a
-program's own data, Adobe Fireworks' layers among them), each with how many
-and how large. Each packed text is inflated to no more than
-*PNG-TEXT-INFLATED*; the texts, packed or plain, are read to no more than
-*PNG-TEXT-INFLATED-IN-ALL* together, and no more than *METADATA-MOST-FIELDS*
-of them, the note saying when some were left out; the kinds of chunk no
-standard names are listed to *METADATA-MOST-FIELDS* too. In a job, asking it
-to stop ends the reading between two chunks."
-  (let ((sections '()) (texts '()) (budget *png-text-inflated-in-all*) (left 0)
-        (own (make-hash-table :test 'equal)) (own-order '()))
-    (flet ((inflated (start end)
-             ;; the most a packed text could cost counted against what is left for all of them
-             (tuatara.runtime:job-check-stop)
-             (when (plusp budget)
-               (let ((limit (min budget *png-text-inflated*)))
-                 (decf budget limit)
-                 (zlib-octets octets start end :limit limit)))))
-      (map-png-chunks
-       (lambda (type data end)
-         (tuatara.runtime:job-check-stop)
-         (cond ((string= type "eXIf")
-                (push (exif-section (subseq octets data end) 0 "in its eXIf chunk") sections))
-               ((and (string= type "tIME") (= (- end data) 7))
-                (push (cons "Last changed (tIME)" (png-time-words octets data)) texts))
-               ((member type '("tEXt" "zTXt" "iTXt") :test #'string=)
-                ;; a keyword is 79 octets at most: a chunk with none so short is not read
-                (let ((nul (position 0 octets :start data :end (min end (+ data 80)))))
-                  (cond ((null nul))
-                        ((or (<= budget 0) (>= (length texts) *metadata-most-fields*)) (incf left))
-                        (t (let ((plain (min (- end nul 1) budget)))
-                             (unless (string= type "zTXt") (decf budget (max 1 plain)))
-                             (push (cons (octets-text octets data nul)
-                                         (png-text-value octets type nul end #'inflated plain))
-                                   texts))))))
-               ((not (member type *png-standard-chunks* :test #'string=))
-                (let ((kept (gethash type own)))
-                  (if kept
-                      (progn (incf (first kept)) (incf (second kept) (- end data)))
-                      (progn (setf (gethash type own) (list 1 (- end data)))
-                             (push type own-order)))))))
-       octets))
-    (append (nreverse sections)
-            (list (metadata-section "PNG text"
-                                    (append (remove-if (lambda (f) (search "xmpmeta" (or (cdr f) ""))) (nreverse texts))
-                                            (and (plusp left)
-                                                 (list (cons "Not read"
-                                                             (format nil "~:d text~:p more, past the most read ~
-                                                                          (*metadata-most-fields*, ~
-                                                                          *png-text-inflated-in-all*)"
-                                                                     left))))))
-                  (metadata-section "Chunks no standard names"
-                                    (append
-                                     (loop for type in (reverse own-order)
-                                           for k below *metadata-most-fields*
-                                           collect (destructuring-bind (count size) (gethash type own)
-                                                     (cons (escape-controls type)
-                                                           (format nil "~d chunk~:p, ~a~@[: ~a~]" count
-                                                                   (octets-words size) (png-own-chunk-words type)))))
-                                     (let ((more (- (hash-table-count own) *metadata-most-fields*)))
-                                       (and (plusp more)
-                                            (list (cons "Not listed"
-                                                        (format nil "~:d kind~:p more (*metadata-most-fields*)"
-                                                                more)))))))))))
-
-(defun webp-metadata (octets)
-  "The sections of the note for the WebP picture in OCTETS: its EXIF."
-  (let ((at 12) (sections '()) (count 0))
-    (loop while (< (+ at 8) (length octets))
-          do (let* ((type (octets-text octets at (+ at 4)))
-                    (length (octets-integer octets (+ at 4) 4))
-                    (data (+ at 8)) (end (and length (+ data length))))
-               (when (or (null length) (> end (length octets)) (> (incf count) 10000)) (return))
-               (when (string= type "EXIF")
-                 (let ((start (min end (if (tuatara.text:octets-at-p octets "Exif" data) (+ data 6) data))))
-                   (push (exif-section (subseq octets start end) 0 "in its EXIF chunk") sections)))
-               (setf at (+ end (mod length 2)))))
-    (nreverse sections)))
-
-;;; Boxes: MP4, QuickTime, HEIF
-
-(defparameter *mp4-items*
-  '(("©nam" . "Title") ("©ART" . "Artist") ("©alb" . "Album") ("©day" . "Date") ("©cmt" . "Comment")
-    ("©too" . "Encoder") ("©gen" . "Genre") ("©wrt" . "Composer") ("©xyz" . "Position") ("©mak" . "Make")
-    ("©mod" . "Model") ("©swr" . "Software") ("©des" . "Description") ("cprt" . "Copyright") ("desc" . "Description")
-    ("aART" . "Album artist"))
-  "The names of an MP4 or QuickTime file's own items, by type.")
-
-(defun mp4-data-text (octets start end)
-  "The value of a data box (from START below END of OCTETS) of an MP4 item: text
-as its type says, a number, or its size."
-  (let* ((type (octets-integer octets start 4 :big-endian t)) (from (+ start 8))
-         (cut (min end (+ from *metadata-text-most*))))
-    (cond ((or (null type) (> from end)) nil)
-          ((member type '(1 4)) (octets-text octets from cut))
-          ((member type '(2 5)) (utf-16-text octets :start from :end cut :big-endian t))
-          ((and (member type '(0 21 22)) (<= 1 (- end from) 8))
-           (princ-to-string (octets-integer octets from (- end from) :big-endian t)))
-          (t (format nil "~:d octets" (- end from))))))
-
-(defun mp4-metadata (octets)
-  "The sections of the note for the MP4, QuickTime or M4A file in OCTETS:
-when it was made and changed (as its movie header says), its length, its
-brand, and its own items (title, maker, model, place, software)."
-  (let* ((n (length octets))
-         (fields '())
-         (brand (let ((ftyp (tuatara.io:box-find octets 0 n "ftyp")))
-                  (and ftyp (octets-text octets (second ftyp) (+ 4 (second ftyp))))))
-         (mvhd (tuatara.io:box-find octets 0 n "moov" "mvhd")))
-    (when brand (push (cons "Brand" brand) fields))
-    (when (and mvhd (< (second mvhd) (third mvhd)))
-      (let* ((at (second mvhd)) (version (aref octets at)) (wide (= version 1))
-             (made (octets-integer octets (+ at 4) (if wide 8 4) :big-endian t))
-             (changed (octets-integer octets (+ at (if wide 12 8)) (if wide 8 4) :big-endian t))
-             (scale (octets-integer octets (+ at (if wide 20 12)) 4 :big-endian t))
-             (duration (octets-integer octets (+ at (if wide 24 16)) (if wide 8 4) :big-endian t)))
-        ;; seconds since 1904, in universal time
-        (flet ((when-words (s) (and s (plusp s) (time-words (+ s (* 1460 86400))))))
-          (push (cons "Made (its movie header)" (when-words made)) fields)
-          (push (cons "Changed (its movie header)" (when-words changed)) fields)
-          (when (and scale (plusp scale) duration)
-            (push (cons "Length" (format nil "~,1f seconds" (/ duration scale))) fields)))))
-    ;; QuickTime's items, each in udta with a length and a language before its text
-    (let ((udta (tuatara.io:box-find octets 0 n "moov" "udta")))
-      (when udta
-        (dolist (box (tuatara.io:box-children octets (second udta) (third udta)))
-          (let ((name (cdr (assoc (first box) *mp4-items* :test #'string=))))
-            (when (and name
-                       (char= (char (first box) 0) #\©)
-                       (not (tuatara.io:box-find octets (second box) (third box) "data")))
-              (let ((length (octets-integer octets (second box) 2 :big-endian t)))
-                (when (and length (<= (+ (second box) 4 length) (third box)))
-                  (push (cons name (octets-text octets (+ (second box) 4)
-                                                (+ (second box) 4 (min length *metadata-text-most*))))
-                        fields))))))))
-    ;; MP4's items (in udta's meta, or moov's), and QuickTime's keyed items (moov's meta with keys)
-    (dolist (path '(("moov" "udta" "meta") ("moov" "meta")))
-      (let ((meta (apply #'tuatara.io:box-find octets 0 n path)))
-        (when meta
-          (let* ((inner (if (tuatara.text:octets-at-p octets "hdlr" (+ (second meta) 4))
-                            (second meta)
-                            (+ (second meta) 4)))
-                 (keys (let ((box (find "keys"
-                                        (tuatara.io:box-children octets inner (third meta))
-                                        :key #'first
-                                        :test #'string=)))
-                         (when box
-                           (let ((count (octets-integer octets (+ (second box) 4) 4 :big-endian t))
-                                 (at (+ (second box) 8))
-                                 (names '()))
-                             (dotimes (i (min (or count 0) 1000) (coerce (nreverse names) 'vector))
-                               (let ((size (octets-integer octets at 4 :big-endian t)))
-                                 (unless (and size (>= size 8) (<= (+ at size) (third box)))
-                                   (return (coerce (nreverse names) 'vector)))
-                                 (push (octets-text octets (+ at 8) (+ at size)) names)
-                                 (incf at size)))))))
-                 (ilst (find "ilst" (tuatara.io:box-children octets inner (third meta)) :key #'first :test #'string=)))
-            (when ilst
-              (dolist (item (tuatara.io:box-children octets (second ilst) (third ilst)))
-                (let* ((index (octets-integer octets (- (second item) 4) 4 :big-endian t))
-                       (name (or (cdr (assoc (first item) *mp4-items* :test #'string=))
-                                 (and keys index (<= 1 index (length keys)) (aref keys (1- index)))
-                                 (first item)))
-                       (data (find "data"
-                                   (tuatara.io:box-children octets (second item) (third item))
-                                   :key #'first
-                                   :test #'string=)))
-                  (when data (push (cons name (mp4-data-text octets (second data) (third data))) fields)))))))))
-    (list (metadata-section "What the video or sound says of itself" (nreverse fields)))))
-
-(defun heif-metadata (octets)
-  "The sections of the note for the HEIF picture (HEIC, AVIF) in OCTETS: the
-EXIF its item of that kind holds (HEIF-STRUCTURE)."
-  (let* ((exif (find "Exif" (heif-structure octets) :key (lambda (i) (getf (cdr i) :kind)) :test #'equal))
-         (place (and exif (getf (cdr exif) :at)))
-         (n (length octets))
-         ;; the item begins with the offset of the TIFF structure within it
-         (start (and place (let ((skip (octets-integer octets place 4 :big-endian t))) (and skip (+ place 4 skip))))))
-    (and start (< start n) (list (exif-section octets start "in its Exif item")))))
-
-;;; XMP, wherever a file keeps it
-
-(defun xmp-fields (tree)
-  "The fields of TREE, an XMP packet read as XML, each (NAME . VALUE): the
-values of each description's attributes and elements, lists joined, a list
-of structures (an edit history) one field per item."
-  (let ((fields '()))
-    (labels ((text (node)
-               ;; an element's value: its list's items joined, a structure's fields joined, or its text
-               (let ((list (find-if (lambda (c) (member (xml-name c) '("rdf:Seq" "rdf:Bag" "rdf:Alt") :test #'equal))
-                                    (xml-children node))))
-                 (if list
-                     (format nil "~{~a~^; ~}" (mapcar #'text (xml-local-children list "li")))
-                     (let ((attributes (remove-if (lambda (a)
-                                                    (or (uiop:string-prefix-p "xmlns" (car a))
-                                                        (member (car a)
-                                                                '("rdf:about" "rdf:parseType" "xml:lang")
-                                                                :test #'string=)))
-                                                  (second node)))
-                           (elements (remove-if-not #'consp (xml-children node))))
-                       (if (or attributes elements)
-                           (format nil
-                                   "~{~a~^, ~}"
-                                   (append (mapcar (lambda (a) (format nil "~a ~a" (car a) (cdr a))) attributes)
-                                           (mapcar (lambda (e) (format nil "~a ~a" (xml-name e) (text e))) elements)))
-                           (string-trim '(#\Space #\Newline #\Tab) (xml-all-text node 2000)))))))
-             (walk (node)
-               (when (consp node)
-                 (if (equal (xml-name node) "rdf:Description")
-                     (progn
-                       (dolist (a (second node))
-                         (unless (or (uiop:string-prefix-p "xmlns" (car a))
-                                     (member (car a) '("rdf:about") :test #'string=))
-                           (push (cons (car a) (cdr a)) fields)))
-                       (dolist (child (xml-children node))
-                         (when (consp child) (push (cons (xml-name child) (text child)) fields))))
-                     (mapc #'walk (xml-children node))))))
-      (walk tree))
-    (let ((fields (nreverse fields)))
-      (subseq fields 0 (min (length fields) *metadata-most-fields*)))))
-
-(defun xmp-sections (octets)
-  "The sections of the note giving each XMP packet in OCTETS (at most four),
-the text of edits and of who made the file as programs keep it. A packet
-larger than *METADATA-XMP-MOST* is named with its size, not read."
-  (let ((start-mark (map '(vector (unsigned-byte 8)) #'char-code "<x:xmpmeta"))
-        (end-mark (map '(vector (unsigned-byte 8)) #'char-code "</x:xmpmeta>"))
-        (sections '()) (at 0))
-    (loop for counted below 4
-          for start = (tuatara.text:octets-search start-mark octets :start at)
-          for end = (and start (tuatara.text:octets-search end-mark octets :start start))
-          while end
-          do (let* ((size (- (+ end (length end-mark)) start))
-                    (heading (format nil "XMP~@[ (packet ~d)~]"
-                                     (and (or sections (tuatara.text:octets-search start-mark octets :start (1+ end)))
-                                          (1+ (length sections)))))
-                    (tree (and (<= size *metadata-xmp-most*)
-                               (ignoring-errors-reported ("reading an XMP packet")
-                                 (xml-parse (octets-text octets start (+ end (length end-mark))))))))
-               (cond (tree (push (metadata-section heading (xmp-fields tree)) sections))
-                     ((> size *metadata-xmp-most*)
-                      (push (metadata-section heading
-                                              (list (cons "Not read"
-                                                          (format nil "~a, more than ~a (*metadata-xmp-most*)"
-                                                                  (octets-words size)
-                                                                  (octets-words *metadata-xmp-most*)))))
-                            sections))))
-             (setf at (1+ end)))
-    (nreverse sections)))
+(defun exif-section (tags where)
+  "The section of the note giving TAGS, an EXIF's (EXIF-READ), found WHERE (in its
+APP1 segment): its position as decimal degrees first when it has one, then each
+tag, the thumbnail's size; an empty string when there are none."
+  (let ((thumbnail (first (exif-tag tags :thumbnail #x0202))))
+    (metadata-section
+     (format nil "EXIF (~a)" where)
+     (append
+      (list (cons "Position" (exif-position tags))
+            (cons "Thumbnail" (and (integerp thumbnail)
+                                   (if (zerop thumbnail)
+                                       "none, but a place for one, of 0 octets"
+                                       (format nil "~:d octets, a picture of its own kept inside it (it may show ~
+                                                    it as it was before a change)" thumbnail)))))
+      (fields-kept
+       (loop for field in tags
+             for (part number) = field
+             unless (and (eq part :thumbnail) (member number '(#x0201 #x0202)))
+               collect (cons (format nil "~a~@[ (~a)~]" (exif-tag-name part number)
+                                     (and (eq part :thumbnail) "thumbnail"))
+                             (let ((words (exif-value-words field)))
+                               ;; one with nothing in it is listed too; one not read has been told of
+                               (if (and (third field) (zerop (length words))) "(blank)" words)))))))))
 
 ;;; PDF
 
@@ -646,19 +464,39 @@ time."
   "The names whose presence in a PDF the note tells of under Holds, each with
 what it says of them: what in the file could act, none of it run.")
 
-(defun pdf-information-fields (octets info)
-  "The fields of INFO, a PDF's document information as a dictionary or a
-reference to one, each (NAME . WORDS), read from the PDF in OCTETS: the
-values it names followed there, dates in words. NIL when INFO names no
-dictionary there."
-  (let ((info (pdf-resolve octets info)))
-    (loop for (key . value) in (and (pdf-dictionary-p info) info)
-          for v = (pdf-resolve octets value)
-          collect (cons (subseq key 1)
-                        (cond ((and (stringp v) (member key '("/CreationDate" "/ModDate") :test #'string=))
-                               (pdf-date-words v))
-                              ((stringp v) v)
-                              (t (princ-to-string v)))))))
+(defun pdf-information-fields (octets reference)
+  "The fields of the document information of the PDF in OCTETS, REFERENCE a
+dictionary or a reference to one, each (NAME . WORDS): the values it names
+followed there, dates in words, a text that names no encoding as the likeliest
+reading of it (LIKELY-WORDS). One that could not be read, or may not be the
+last the file has, is said to be so on its own line (PDF-DOUBT-WORDS); what the
+file still writes of one that could not be read follows it, as \"Older
+information\", with where it stands (PDF-OLDER-OBJECT). NIL when REFERENCE names
+no dictionary there."
+  (labels ((value-words (key v)
+             (cond ((not (stringp v)) (princ-to-string v))
+                   ((member key '("/CreationDate" "/ModDate") :test #'string=) (pdf-date-words v))
+                   (t (octet-characters-words v))))
+           (older (reference fields)
+             "What REFERENCE named before, by FIELDS, a function of that value giving (NAME . WORDS) for each."
+             (multiple-value-bind (object where) (pdf-older-object octets reference)
+               (loop for (name . words) in (and object (funcall fields (pdf-indirect-value object)))
+                     collect (cons "Older information" (format nil "~a ~a (~a)" name words where)))))
+           (fields (info doubt)
+             (loop for (key . value) in (and (pdf-dictionary-p info) info)
+                   for name = (subseq key 1)
+                   for v = (pdf-resolve octets value)
+                   for own = (or (pdf-doubt-words value) doubt)
+                   for text = (if (and own (null v)) own (value-words key v))
+                   ;; many fields may name one long value: the words of each count
+                   while (pdf-spend :kept (* 4 (length text)))
+                   collect (cons name (format nil "~a~@[ (~a)~]" text (and v own)))
+                   when (and own (null v))
+                     append (older value (lambda (old) (and old (list (cons name (value-words key old)))))))))
+    (let* ((info (pdf-resolve octets reference)) (doubt (pdf-doubt-words reference)))
+      (if (and doubt (null info))
+          (cons (cons "Information" doubt) (older reference (lambda (old) (fields old nil))))
+          (fields info doubt)))))
 
 (defun pdf-scanned-information (octets)
   "The document information the last /Info written in OCTETS, part of a PDF,
@@ -672,15 +510,17 @@ names: a dictionary, or a reference to one; NIL when there is none."
 of its last trailer, read by its cross-reference; for a file read in part,
 that the last trailer in TAIL names, its objects found by scanning TAIL,
 else OCTETS. Else that of the last /Info written in OCTETS, found by
-scanning (PDF-READ-NOTES)."
+scanning. A second value is true when any of it was found by scanning."
   (let ((trailer (and (not tail) (pdf-trailer octets))))
+    (note-pdf :scanned nil)
     (if trailer
-        (pdf-information-fields octets (pdf-get trailer "/Info"))
+        (let ((fields (pdf-information-fields octets (pdf-get trailer "/Info"))))
+          (values fields (getf (pdf-read-notes) :scanned)))
         (let ((info (and tail (pdf-scanned-information tail))))
-          (note-pdf-scanned)
-          (or (and info (with-pdf-objects-found (pdf-information-fields tail info)))
-              (and info (pdf-ref-p info) (pdf-information-fields octets info))
-              (pdf-information-fields octets (pdf-scanned-information octets)))))))
+          (values (or (and info (with-pdf-objects-found (pdf-information-fields tail info)))
+                      (and info (pdf-ref-p info) (pdf-information-fields octets info))
+                      (pdf-information-fields octets (pdf-scanned-information octets)))
+                  t)))))
 
 (defun pdf-metadata-sections (octets tail)
   "The sections of PDF-METADATA's note for the PDF in OCTETS, TAIL its end
@@ -688,9 +528,12 @@ when OCTETS is only its start: its saves then counted in both parts, at
 least so many, the middle not read."
   (let* ((version (let ((header (tuatara.io:pdf-header-at octets)))
                     (and header (octets-text octets (+ header 5) (min (length octets) (+ header 8))))))
+         ;; first, while nothing else in the file has used up what may be read of it
+         (information (multiple-value-list (pdf-information octets tail)))
+         (fields (progn (unless tail (note-pdf-lost octets))
+                        (first information)))
          (saves (+ (length (pdf-eof-lines octets))
                    (if tail (length (with-pdf-objects-found (pdf-eof-lines tail))) 0)))
-         (fields (pdf-information octets tail))
          (wanted (cons "/Encrypt" (mapcar #'car *pdf-acting-names*)))
          (names '())
          (unread (multiple-value-bind (found unread) (pdf-names-found octets wanted)
@@ -702,7 +545,8 @@ least so many, the middle not read."
                        unread)))
          (encrypted (member "/Encrypt" names :test #'string=))
          (acts (loop for (name . words) in *pdf-acting-names*
-                     when (member name names :test #'string=) collect words)))
+                     when (member name names :test #'string=) collect words))
+         (editing (pdf-editing-data-fields octets)))
     (list (metadata-section
            "What the PDF says of itself"
            (append (list (cons "PDF version" version)
@@ -712,11 +556,13 @@ least so many, the middle not read."
                                                     tail saves (> saves 1))))
                          (cons "Encrypted" (and encrypted "yes: what it says of itself may be scrambled")))
                    fields
-                   (list (cons "Information found" (and fields (getf (pdf-read-notes) :scanned)
+                   (list (cons "Information found" (and fields (second information)
                                                         "by scanning the file, not from the cross-reference"))
                          (cons "Cross-reference" (and (getf (pdf-read-notes) :too-many)
                                                       (format nil "lists more than ~:d objects: the rest were not read"
-                                                              *pdf-most-entries*))))
+                                                              *pdf-most-entries*)))
+                         ;; said once all else is read, of the start and the end of the file alike
+                         (cons "Read in part" (pdf-read-in-part-words encrypted)))
                    (list (cons "Holds"
                                (and acts
                                     (format nil
@@ -728,164 +574,7 @@ least so many, the middle not read."
                                                  encryption and what could act too: ~{~{~a (~:d)~}~^; ~}"
                                             (reduce #'+ unread :key #'cdr)
                                             (mapcar (lambda (u) (list (car u) (cdr u))) unread)))))))
-          (metadata-section "Editing data kept inside it" (pdf-editing-data-fields octets)))))
-
-;;; Sound: MP3's ID3 tags, FLAC's comments
-
-(defparameter *id3-frames*
-  '(("TIT2" . "Title") ("TPE1" . "Artist") ("TALB" . "Album") ("TYER" . "Year") ("TDRC" . "Recorded") ("TCON" . "Genre")
-    ("TRCK" . "Track") ("TENC" . "Encoded by") ("TSSE" . "Encoder settings") ("TCOP" . "Copyright")
-    ("TPE2" . "Album artist") ("TCOM" . "Composer") ("TDEN" . "Encoded") ("TDTG" . "Tagged") ("TLEN" . "Length (ms)")
-    ("COMM" . "Comment") ("USLT" . "Lyrics") ("APIC" . "Picture") ("TT2" . "Title") ("TP1" . "Artist") ("TAL" . "Album")
-    ("TYE" . "Year") ("COM" . "Comment") ("PIC" . "Picture") ("TEN" . "Encoded by") ("TSS" . "Encoder settings"))
-  "The names of an MP3's ID3 frames, by their ids.")
-
-(defun id3-text (octets start end encoding)
-  "OCTETS from START below END as ID3 text of ENCODING (0 Latin-1, 1 UTF-16 with
-its mark, 2 UTF-16 big-endian, 3 UTF-8)."
-  (case encoding
-    ((1 2) (utf-16-text octets :start start :end end :big-endian (= encoding 2)))
-    (3 (octets-text octets start end))
-    (t (tuatara.text:octets-latin-1 octets :start start :end (or (position 0 octets :start start :end end) end)))))
-
-(defun id3-split (octets start end encoding)
-  "Where the first string of ENCODING in OCTETS from START below END ends,
-and where the next begins, past its null (NUL) (two octets wide in UTF-16)."
-  (if (member encoding '(1 2))
-      (loop for i from start below (1- end) by 2
-            when (and (zerop (aref octets i)) (zerop (aref octets (1+ i)))) return (values i (+ i 2))
-            finally (return (values end end)))
-      (let ((nul (position 0 octets :start start :end end)))
-        (if nul (values nul (1+ nul)) (values end end)))))
-
-(defun id3-values (octets start end encoding)
-  "The values of the ID3 text frame of ENCODING in OCTETS from START below
-END, joined by /: a frame of version 2.4 keeps several (two artists) apart
-by a null (NUL), and one after the last ends it."
-  (format nil "~{~a~^/~}"
-          (loop with at = start
-                while (< at end)
-                collect (multiple-value-bind (stop next) (id3-split octets at end encoding)
-                          (prog1 (id3-text octets at stop encoding) (setf at next))))))
-
-(defun id3-synchsafe (octets at)
-  "The number ID3 writes synchsafe in the four octets of OCTETS from AT, seven
-bits in each."
-  (loop for i from 0 below 4 sum (ash (logand (aref octets (+ at i)) #x7F) (* 7 (- 3 i)))))
-
-(defun id3-metadata (octets &key (end octets))
-  "The sections of the note for the MP3 in OCTETS: its ID3 tags, version 2 at
-its start and version 1 at its end, END being the octets the file ends with
-when OCTETS is only its start."
-  (let ((fields '()))
-    (when (and (tuatara.text:octets-at-p octets "ID3") (> (length octets) 10))
-      (let* ((major (aref octets 3)) (flags (aref octets 5))
-             (size (id3-synchsafe octets 6))
-             (end (min (length octets) (+ 10 size)))
-             (tag (if (logtest flags #x80)
-                      ;; unsynchronised: each FF 00 stands for FF
-                      (let ((out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
-                        (loop for i from 10 below end
-                              do (unless (and (zerop (aref octets i)) (> i 10) (= #xFF (aref octets (1- i))))
-                                   (vector-push-extend (aref octets i) out)))
-                        (coerce out '(simple-array (unsigned-byte 8) (*))))
-                      (subseq octets 10 end)))
-             ;; an extended header: its size leaves out its own four octets in version 2.3, and is
-             ;; synchsafe and takes them in from 2.4
-             (at (cond ((not (and (logtest flags #x40) (>= major 3) (>= (length tag) 4))) 0)
-                       ((= major 3) (+ 4 (octets-integer tag 0 4 :big-endian t)))
-                       (t (id3-synchsafe tag 0))))
-             (id-size (if (= major 2) 3 4)) (header (if (= major 2) 6 10)) (count 0))
-        (loop while (and (<= (+ at header) (length tag)) (< (incf count) *metadata-most-fields*))
-              do (let* ((id (octets-text tag at (+ at id-size)))
-                        (length (cond ((= major 2) (octets-integer tag (+ at 3) 3 :big-endian t))
-                                      ((= major 4) (id3-synchsafe tag (+ at 4)))
-                                      (t (octets-integer tag (+ at 4) 4 :big-endian t))))
-                        (data (+ at header)) (data-end (and length (+ data length))))
-                   (when (or (zerop (length id))
-                             (not (alphanumericp (char id 0)))
-                             (null length)
-                             (> data-end (length tag)))
-                     (return))
-                   (let ((name (or (cdr (assoc id *id3-frames* :test #'string=)) id))
-                         (encoding (if (< data data-end) (aref tag data) 0))
-                         ;; a text no longer than *METADATA-TEXT-MOST* octets is made into a string
-                         (cut (min data-end (+ data 4 *metadata-text-most*))))
-                     (push (cons name
-                                 (cond ((zerop length) "")
-                                       ((member id '("TXXX" "WXXX" "TXX" "WXX") :test #'string=)
-                                        (multiple-value-bind (stop next) (id3-split tag (1+ data) cut encoding)
-                                          (format nil "~a: ~a" (id3-text tag (1+ data) stop encoding)
-                                                  (if (char= (char id 0) #\W)
-                                                      (octets-text tag next cut)
-                                                      (id3-text tag next cut encoding)))))
-                                       ((char= (char id 0) #\T) (id3-values tag (1+ data) cut encoding))
-                                       ((char= (char id 0) #\W) (octets-text tag data cut))
-                                       ((member id '("COMM" "USLT" "COM" "ULT") :test #'string=)
-                                        ;; a frame too short for its language is read as empty
-                                        (multiple-value-bind (stop next)
-                                            (id3-split tag (min (+ data 4) cut) cut encoding)
-                                          (declare (ignore stop))
-                                          (id3-text tag next cut encoding)))
-                                       ((member id '("APIC" "PIC") :test #'string=)
-                                        (format nil "~:d octets of a picture kept inside it" length))
-                                       ((string= id "PRIV")
-                                        ;; its owner, then its data: the data's size counted from the owner's end
-                                        (multiple-value-bind (stop next) (id3-split tag data data-end 0)
-                                          (format nil "~a: ~:d octets" (octets-text tag data (min stop cut))
-                                                  (- data-end next))))
-                                       (t (format nil "~:d octets" length))))
-                           fields))
-                   (setf at data-end)))))
-    (let ((v1 (- (length end) 128)))
-      (when (and (>= v1 0) (tuatara.text:octets-at-p end "TAG" v1))
-        (loop for (label start width) in '(("Title (ID3v1)" 3 30) ("Artist (ID3v1)" 33 30) ("Album (ID3v1)" 63 30)
-                                           ("Year (ID3v1)" 93 4) ("Comment (ID3v1)" 97 30))
-              for from = (+ v1 start)
-              do (push (cons label (tuatara.text:octets-latin-1
-                                    end :start from :end (or (position 0 end :start from :end (+ from width))
-                                                             (+ from width))))
-                       fields))))
-    (list (metadata-section "ID3 tags" (nreverse fields)))))
-
-(defun flac-metadata (octets)
-  "The sections of the note for the FLAC sound in OCTETS: its length and its comments."
-  (let ((at 4) (fields '()) (count 0))
-    (loop while (and (< (+ at 4) (length octets)) (< (incf count) 1000))
-          do (let* ((header (aref octets at)) (type (logand header #x7F))
-                    (length (octets-integer octets (1+ at) 3 :big-endian t))
-                    (data (+ at 4)) (end (+ data length)))
-               (when (> end (length octets)) (return))
-               (case type
-                 ;; STREAMINFO: 18 octets at least, else it is passed over
-                 (0 (let ((bits (and (>= length 18) (octets-integer octets (+ data 10) 8 :big-endian t))))
-                      (when bits
-                        (let ((rate (ldb (byte 20 44) bits)) (samples (ldb (byte 36 0) bits)))
-                          (when (plusp rate)
-                            (push (cons "Length"
-                                        (format nil "~,1f seconds, ~:d samples a second" (/ samples rate) rate))
-                                  fields))))))
-                 ;; a comment block too short for its vendor's length is passed over
-                 (4 (let* ((vendor (and (>= length 8) (octets-integer octets data 4)))
-                           (p (min end (+ data 4 (or vendor 0)))))
-                      (when vendor
-                        (push (cons "Made by" (octets-text octets (+ data 4) (min p (+ data 4 *metadata-text-most*))))
-                              fields))
-                      (let ((items (and vendor (<= (+ p 4) end) (octets-integer octets p 4))))
-                        (incf p 4)
-                        (dotimes (i (min (or items 0) *metadata-most-fields*))
-                          (let ((size (octets-integer octets p 4)))
-                            (unless (and size (<= (+ p 4 size) end)) (return))
-                            (let* ((text (octets-text octets (+ p 4) (+ p 4 (min size *metadata-text-most*))))
-                                   (equals (position #\= text)))
-                              (push (if equals
-                                        (cons (subseq text 0 equals) (subseq text (1+ equals)))
-                                        (cons "Comment" text)) fields))
-                            (incf p (+ 4 size)))))))
-                 (6 (push (cons "Picture" (format nil "~:d octets of a picture kept inside it" length)) fields)))
-               (when (logbitp 7 header) (return))
-               (setf at end)))
-    (list (metadata-section "FLAC comments" (nreverse fields)))))
+          (metadata-section "Editing data kept inside it" editing))))
 
 ;;; Office and OpenDocument files: their text view's own account
 
@@ -905,7 +594,8 @@ kind's reader. DIRECTORY is not written in."
   (declare (ignore directory))
   (let ((path (first inputs))
         (office (find kind *office-formats* :key (lambda (f) (getf f :kind)))))
-    (office-about (funcall (getf office :read) path :octets (tuatara.io:file-octets path :limit *docx-largest-file*)))))
+    (office-about (funcall (getf office :read) path
+                           :octets (tuatara.io:file-octets path :limit *office-largest-file*)))))
 
 (defun office-metadata (path kind &key fd size safe &allow-other-keys)
   "The section of the note giving what the Office or OpenDocument file at PATH,
@@ -929,7 +619,8 @@ with SAFE or for any other, the section saying why."
                   (cond ((eq outcome :done) (if (stringp about) about ""))
                         ((and (eq outcome :unavailable) (not safe) (read-here-p path))
                          (handling-errors-reported ("reading what ~a says of itself" path)
-                             (or (office-about (funcall read path :octets (fd-octets fd path size *docx-largest-file*)))
+                             (or (office-about (funcall read path
+                                                        :octets (fd-octets fd path size *office-largest-file*)))
                                  "")
                            (error (e) (unread e))))
                         (t (unread failure))))
@@ -952,8 +643,8 @@ its STAMP, KIND and WORDS (by its contents) and its SHA-256 SUM."
     (flet ((time-of (key) (let ((n (getf times key))) (and n (time-words (mtime-universal-time n))))))
       (metadata-section
        "The file"
-       (list (cons "Path" (tuatara.io:native path))
-             (cons "Link to" link)
+       (list (cons "Path" (escape-controls (tuatara.io:native path)))
+             (cons "Link to" (and link (escape-controls link)))
              (cons "Kind"
                    (format nil
                            "~a~:[~; (its name says otherwise: ~a)~]"
@@ -1044,25 +735,19 @@ encrypted file is for (*METADATA-LOOK-UP-KEY-OWNERS*).")
 its first 256 KB, and its headers (Version, Comment) as (NAME . VALUE); NIL
 when OCTETS are not armoured."
   (when (tuatara.text:octets-at-p octets "-----BEGIN PGP MESSAGE-----")
-    (let* ((first-end (or (position 10 octets) (length octets)))
-           (headers '())
-           (at (1+ first-end)))
-      ;; the headers run to the first empty line
-      (loop for line-end = (or (position 10 octets :start (min at (length octets))) (length octets))
-            for line = (string-right-trim '(#\Return)
-                                          (tuatara.text:octets-latin-1 octets :start (min at line-end) :end line-end))
-            while (and (< at (length octets)) (plusp (length line)) (< (length headers) 50))
-            do (let ((colon (search ": " line)))
-                 (if colon
-                     (push (cons (subseq line 0 colon) (octets-text octets (+ at colon 2) line-end)) headers)
-                     (return)))
-               (setf at (1+ line-end)))
-      (setf at (min at (length octets)))
-      (let* ((most (min (length octets) (+ at (* 256 1024))))
-             (end (or (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "-----END")) octets
-                                                :start at :end most)
-                      most)))
-        (values (tuatara.text:base64-octets octets :start (min at end) :end end) (nreverse headers))))))
+    (let ((rope (tuatara.text:octets->rope (coerce octets 'tuatara.text:octets)
+                                           :end (min (length octets) (* 256 1024)))))
+      (multiple-value-bind (at headers) (openpgp-after-headers rope (nth-value 1 (openpgp-armour-line rope 0)))
+        (values (and at
+                     (tuatara.text:base64-octets
+                      octets :start at
+                             :end (or (tuatara.text:octets-search
+                                       (load-time-value (tuatara.text:string-octets "-----END")) octets
+                                       :start at :end (tuatara.text:rope-octet-length rope))
+                                      (tuatara.text:rope-octet-length rope))))
+                (loop for line in headers
+                      for colon = (position #\: line)
+                      collect (cons (subseq line 0 colon) (string-left-trim " " (subseq line (1+ colon))))))))))
 
 (defun openpgp-octets-hex (octets start end)
   "OCTETS from START below END in hexadecimal capitals; NIL when they are cut short."
@@ -1220,75 +905,209 @@ read, so that the rest is still shown."
        ,@body
      ((or error storage-condition) (e)
       (list (format nil "* Not read~%Some of what it says of itself could not be read: ~a~%~%"
-                    (metadata-value (princ-to-string e)))))))
+                    (metadata-value (tuatara.runtime:condition-words e)))))))
 
-(defun octets-metadata (octets kind &key tail)
+(defparameter *metadata-kinds-read*
+  '(:jpeg :tiff :raw :png :gif :bmp :webp :heif :avif :svg :pdf :mp3 :flac :openpgp :mp4)
+  "The kinds of file (TUATARA.IO:OCTETS-KIND's keywords) OCTETS-METADATA has a reader for.")
+
+(defun metadata-of-kind (octets kind tail tail-at)
+  "The sections of the note that the reader of files of KIND makes of OCTETS, a
+file or its start, TAIL being its end, from TAIL-AT on, when it is only its
+start; NIL for a kind without a reader."
+  (case kind
+    (:jpeg (jpeg-metadata octets))
+    ((:tiff :raw) (tiff-metadata octets kind))
+    (:png (reading-part ("its chunks") (png-metadata octets)))
+    (:gif (reading-part ("its blocks") (gif-metadata octets)))
+    (:bmp (reading-part ("the picture") (bmp-metadata octets)))
+    (:webp (reading-part ("its chunks") (webp-metadata octets)))
+    ((:heif :avif) (heif-metadata octets))
+    (:svg (reading-part ("the SVG") (svg-metadata octets)))
+    (:pdf (account-for-pdf octets tail tail-at)
+     (pdf-metadata octets :tail tail))
+    ((:mp3 :flac) (sound-metadata octets tail tail-at))
+    (:openpgp (account-for 0 (length octets) :within "its packets: whom it is for is told above, what is encrypted")
+     (openpgp-metadata octets))
+    (:mp4 (reading-part ("its boxes")
+            (part-ended :whole)
+            (if (and tail *metadata-file*)
+                (mp4-metadata-of-large octets (first *metadata-file*) (second *metadata-file*))
+                (mp4-metadata octets))))))
+
+(defun octets-metadata (octets kind &key tail (tail-at 0) (size (length octets)))
   "The sections of a note giving what a file of KIND (TUATARA.IO:OCTETS-KIND's
 keyword) whose contents are OCTETS says of itself. For a picture these are
-its EXIF, comments and text (JPEG, PNG, TIFF, a camera's raw, WebP, HEIF);
-for a PDF, sound or video its own fields; and XMP wherever it is kept, its
+its EXIF, IPTC, comments and text (JPEG, PNG, GIF, TIFF, a camera's raw, WebP,
+HEIF), or the colour profile it names (BMP); for a PDF, sound or video its own fields; and XMP wherever it is kept, its
 edit history too. Each section is Org text: a heading, then a line
 - LABEL :: VALUE for each field. All of it is read as data, nothing in the
-file run, every offset checked; what cannot be read is said in a section
-of its own and the rest still given. For a file read only in part, OCTETS
-is its start and TAIL its end: places the file points to are looked up in
-OCTETS alone, and XMP, an MP3's ID3v1 tag and the names a PDF writes are
-looked for in TAIL as well, each part on its own."
-  (append (metadata-part
-           (case kind
-             (:jpeg (jpeg-metadata octets))
-             ;; a camera's raw of TIFF's shape keeps its tags as a TIFF does; a TIFF's further directories
-             ;; are its pages, listed under Pictures inside, and a raw's are its thumbnail
-             ((:tiff :raw) (and (tuatara.io:tiff-octets-p octets)
-                                (list (exif-section octets 0 "its own tags" :pages (eq kind :tiff)))))
-             (:png (png-metadata octets))
-             (:webp (webp-metadata octets))
-             ((:heif :avif) (heif-metadata octets))
-             (:pdf (pdf-metadata octets :tail tail))
-             (:mp3 (id3-metadata octets :end (or tail octets)))
-             (:flac (flac-metadata octets))
-             (:openpgp (openpgp-metadata octets))
-             (:mp4 (mp4-metadata octets))))
-          ;; an MP3's ID3 tag may come before what the contents are told by
-          (when (and (not (eq kind :mp3)) (tuatara.text:octets-at-p octets "ID3"))
-            (metadata-part (id3-metadata octets)))
-          (metadata-part (append (xmp-sections octets) (and tail (xmp-sections tail))))))
+file run, every offset checked. Every octet of the file is accounted for: what
+was not read, and what is damaged, is said in a section of its own, and the rest
+still given. A kind that is not read is said not to be. For a file read only in
+part, OCTETS is its start, SIZE its octets and TAIL its end, from its octet
+TAIL-AT on: places the file points to are looked up in OCTETS alone, and XMP, the
+tags at the end of a sound and the names a PDF writes are looked for in TAIL as
+well, each part on its own."
+  (let* ((kind (if (and (or (eq kind :utf-16) (tuatara.io:text-kind-p kind)) (svg-octets-p octets)) :svg kind))
+         (reader (and (member kind *metadata-kinds-read*)
+                      (or (not (eq kind :raw)) (tuatara.io:tiff-octets-p octets)))))
+    (flet ((sections ()
+             (append (metadata-part (and reader (metadata-of-kind octets kind tail tail-at)))
+                     (metadata-part (xmp-sections octets :tail tail :kind kind)))))
+      (with-report-room
+        ;; of several files that share the room, each says itself what was refused it
+        (setf (report-room-refused *report-room*) '())
+        (append
+         (unless reader (kind-not-read-section octets kind))
+         (call-with-endings-said
+          (lambda ()
+            (reading-part ("the file" :read-of (and tail (format nil "its first ~a" (octets-words (length octets)))))
+              (part-ended :whole)
+              (if reader
+                  (call-with-file-accounted #'sections octets size tail tail-at)
+                  (sections))))))))))
+
+(defun kind-not-read-section (octets kind)
+  "The section of the note saying that what a file of KIND, which begins with
+OCTETS, says of itself is not read, but for XMP; NIL for text, which says nothing
+of itself, and for the Office files read elsewhere (OFFICE-METADATA)."
+  (let ((head (subseq octets 0 (min (length octets) tuatara.io:+binary-sample+))))
+    (unless (or (and kind (tuatara.io:text-kind-p kind))
+                (find kind *office-formats* :test (lambda (kind format) (member kind (getf format :kinds))))
+                (and (null kind) (not (tuatara.io:binary-head-p head))))
+      (list (metadata-section
+             "What it says of itself"
+             (list (cons "Not read" (format nil "Tuatara does not read this kind of file's metadata (~a); ~
+                                                 only XMP was looked for in it"
+                                            (or (tuatara.io:octets-kind head) "a kind not told by its contents")))))))))
+
+(defun account-for-pdf (octets tail tail-at)
+  "Account for the PDF in OCTETS, TAIL its end from TAIL-AT on when that is only
+its start: its objects are searched for what the note tells, and what else they
+and their streams hold is not read; what comes before its header, or after its
+last end mark, is told of apart."
+  (let* ((start (or (tuatara.io:pdf-header-at octets) 0)) (last (or tail octets)) (base (if tail tail-at 0))
+         (mark (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "%%EOF")) last :from-end t))
+         (end (and mark (+ base mark 5))) (size (+ base (length last))))
+    (account-for 0 start :within "what comes before the PDF begins")
+    (account-for start (or end size) :not-read
+                 "its pages, pictures, forms and notes, but for what is told here")
+    (when end
+      ;; the line ends there
+      (loop for octet in '(13 10)
+            when (eql octet (tuatara.text:octet-at last (- end base)))
+              do (account-for end (1+ end) :read)
+                 (incf end))
+      (account-for end size :within "what follows the last end mark of the PDF"))))
+
+(defparameter *picture-telling-labels*
+  (loop for (what . labels) in
+        '(("camera" "make$|model|lens|serial|makernote|exposure|fnumber|iso|aperture|shutter|brightness|metering"
+           "|lightsource|flash(?!pix)|focal|subject(?:distance|area)|sensing|filesource|scene|customrendered"
+           "|whitebalance|digitalzoom|sensitivity|printimage")
+          ("date" "date|(?<!exposure)time(?!code)|when$|last changed|subsec")
+          ("place (GPS)" "^position$|gps|city|country|location|province|^place|latitude|longitude")
+          ("author" "artist|author|creator(?!tool)|copyright|owner|rights|credit|by-?line|writer|contributor|publisher"
+           "|^source$|contact|user's name")
+          ("comment" "comment|description|title|subject(?!distance|area)|keyword|caption|headline|instruction"
+           "|label|abstract")
+          ("program" "software|creatortool|hostcomputer|program|producer|history")
+          ("a small picture within it" "^thumbnail$|xmp:thumbnails|^preview"))
+        collect (cons what (cl-ppcre:create-scanner (format nil "~{~a~}" labels) :case-insensitive-mode t)))
+  "The kinds of data in a picture that can tell of a person, a place or a time,
+each (WORDS . SCANNER): what matches the label the report of its metadata gives one.")
+
+(defparameter *picture-plain-labels*
+  (cl-ppcre:create-scanner
+   (concatenate 'string "^(?:(?:tiff|exif|photoshop|dc):)?(?:image(?:width|length|height)|orientation|[xy]resolution|"
+                "resolutionunit|ycbcr\\w*|bitspersample|samplesperpixel|compression|photometric\\w*|"
+                "planarconfiguration|stripoffsets|stripbytecounts|rowsperstrip|predictor|exifversion|"
+                "flashpixversion|componentsconfiguration|compressedbitsperpixel|colorspace|colormode|"
+                "iccprofile|pixel[xy]dimension|nativedigest|format|"
+                "gamma|interoperability\\w*)(?: \\(thumbnail\\))?$")
+   :case-insensitive-mode t)
+  "Matches the labels of a picture's size, resolution, colours and how it is kept, which tell of nobody.")
+
+(defparameter *picture-plain-parts*
+  (cl-ppcre:create-scanner
+   (concatenate 'string "^- Not read :: (?:(?:, )?(?:its colour profile(?: \\([A-Za-z0-9 ,]+\\))?"
+                "|the blanks that fill up its XMP) \\([0-9,]+ octets? from octet [0-9,]+\\))+$"))
+  "Matches the line of the report naming parts not read that tell of nobody.")
+
+(defun picture-label-kinds (label line)
+  "The kinds of data that can tell of a person, a place or a time (camera, date) a
+field of a picture is, from its LABEL in the report and, for XMP, the names of the
+fields within its LINE, NIL for any other; other data for one of no kind known here."
+  (let ((names (cons label (and line (cl-ppcre:all-matches-as-strings "\\w+:[A-Za-z]\\w*(?= )" line)))))
+    (or (loop for (what . scanner) in *picture-telling-labels*
+              when (some (lambda (name) (cl-ppcre:scan scanner name)) names) collect what)
+        '("other data"))))
+
+(defun picture-telling-data (octets kind)
+  "The kinds of data that can tell of a person, a place or a time in the picture of
+KIND whose contents are OCTETS, in words (camera, date, place (GPS)), and as a second
+value true when some of what it says of itself could not be read. They are told from
+the report of its metadata (OCTETS-METADATA), within that report's limits, and hold
+none of its values."
+  (let ((kinds '()) (unread (> (length octets) *metadata-largest-read*)))
+    (dolist (section (and (not unread) (octets-metadata octets kind)))
+      (let* ((lines (tuatara.text:text-lines section)) (heading (or (first lines) "")))
+        (when (search "further pictures" heading) (push "a small picture within it" kinds))
+        (dolist (line (rest lines))
+          (let ((end (and (uiop:string-prefix-p "- " line) (search " :: " line))))
+            (when end
+              (let ((label (subseq line 2 end)) (xmp (and (uiop:string-prefix-p "* XMP" heading) line)))
+                (cond ((cl-ppcre:scan *picture-plain-parts* line))
+                      ((cl-ppcre:scan "^(?:Not read|Not listed|Not known|Damaged.*)$" label) (setf unread t))
+                      ((or (string= label "Unusual") (cl-ppcre:scan *picture-plain-labels* label)))
+                      (t (setf kinds (union kinds (picture-label-kinds label xmp) :test #'string=))))))))))
+    (values (remove-if-not (lambda (what) (member what kinds :test #'string=))
+                           (append (mapcar #'car *picture-telling-labels*) '("other data")))
+            unread)))
+
+(defun picture-kept (name octets kind)
+  "What is told of the picture NAME, of KIND, whose contents OCTETS go into a file
+as they are: :PICTURES when it carries data that can tell of a person, a place or a
+time (PICTURE-TELLING-DATA), :UNREAD-PICTURES when that could not be read, NIL when
+there is nothing to tell; and NAME with the kinds of data, and none of the data
+itself, as a second value."
+  (multiple-value-bind (kinds unread) (with-report-room (picture-telling-data octets kind))
+    (when (or kinds unread)
+      (values (if kinds :pictures :unread-pictures)
+              (format nil "~a~@[ (~{~a~^, ~}~:[~;; not all of it could be read~])~]" (escape-controls name) kinds
+                      unread)))))
 
 (defun built-in-metadata (path kind &key fd size &allow-other-keys)
   "The sections of the note giving what the file at PATH, of KIND, open as
 file descriptor (FD), of SIZE octets, says of itself (OCTETS-METADATA). A
 file larger than *METADATA-LARGEST-READ* is read at its start and end, and
-the note says so; a video or sound read so is not looked into, as its parts
-can be anywhere in it."
+the note says so; of a video so large the box that says what it is is read
+wherever it stands."
   (declare (ignore path))
   (multiple-value-bind (octets tail) (file-octets-for-metadata fd size)
-    (append (octets-metadata octets (if (and tail (eq kind :mp4)) nil kind) :tail tail)
-            (when tail
-              (list (if (eq kind :mp4)
-                        (format nil "* What the video or sound says of itself~%Not read: it is larger than ~a ~
-                                     (*metadata-largest-read*), and its parts can be anywhere in it.~%~%"
-                                (octets-words *metadata-largest-read*))
-                        (metadata-section "How it was read"
-                                          (list (cons "Read" (format nil "its first and last ~a of ~a ~
-                                                                          (*metadata-largest-read*): what it ~
-                                                                          points to past its first ~a is not ~
-                                                                          read, and what is counted or looked ~
-                                                                          for covers those parts only"
-                                                                     (octets-words (floor *metadata-largest-read* 2))
-                                                                     (octets-words size)
-                                                                     (octets-words
-                                                                      (floor *metadata-largest-read* 2))))))))))))
+    (let* ((tail-at (if tail (- size (length tail)) 0)) (*metadata-file* (and tail (list fd size tail-at)))
+           (half (octets-words (floor *metadata-largest-read* 2))))
+      (append (octets-metadata octets kind :size size :tail tail :tail-at tail-at)
+              (when tail
+                (list (metadata-section
+                       "How it was read"
+                       (list (cons "Read" (format nil "its first and last ~a of ~a (*metadata-largest-read*)~
+                                                       ~:[~; and the box moov~]: what it points to past its first ~a ~
+                                                       is not read, and what is counted or looked for covers those ~
+                                                       parts only"
+                                                  half (octets-words size) (eq kind :mp4) half))))))))))
 
 (defun file-metadata-note
     (path &key (cancel (list nil)) (done (list 0)) (look-up-keys (eq *metadata-look-up-key-owners* t)) safe)
   "The Org note of what the file at PATH is and says of itself, as
-\\[show-file-metadata] shows it, every part of it read from one opening of the
-file; its SHA-256 summed with CANCEL and DONE as FD-SHA256 takes them; with
+\\[show-file-metadata] shows it, what it holds read from one opening of the
+file, its link and its times by its path; its SHA-256 summed with CANCEL and DONE as FD-SHA256 takes them; with
 LOOK-UP-KEYS, the owners of the keys an encrypted file is for looked up in
 your keyring; with SAFE, nothing of it read by a reader that would run in the
 editor (*FILE-METADATA-FUNCTIONS*' SAFE). Signals an error when it cannot be
 read."
-  (let ((*metadata-looking-up-keys* look-up-keys))
+  (let ((*metadata-looking-up-keys* look-up-keys) (*report-room* (make-report-room)))
     (tuatara.io:call-with-file
      path
      (lambda (fd native size)
@@ -1300,7 +1119,7 @@ read."
                                                                                      :safe safe)))))
              (concatenate 'string
                           (format nil "#+title: Metadata of ~a~%~%"
-                                  (org-safe-line (tuatara.io:native-file-name native)))
+                                  (metadata-line (tuatara.io:native-file-name native)))
                           (file-facts-section native stamp kind words (fd-sha256 fd native :cancel cancel :done done))
                           (xattr-section fd)
                           (format nil "~{~a~}" (remove "" sections :test #'string=))))))))))

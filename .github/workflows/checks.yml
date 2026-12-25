@@ -13,13 +13,13 @@ on:
 permissions: {}
 jobs:
   author:
-    # main of 2026-11-23
-    uses: Tuatara-Editor/.github/.github/workflows/approved-author.yml@bd5ac4348fa292aaab824d2091df238c642f3b9e
+    # main of 2026-12-23
+    uses: Tuatara-Editor/.github/.github/workflows/approved-author.yml@3689ef9778dca542fe30efac04bc81dff00febef
     permissions:
       pull-requests: write
   sign-off:
     needs: author
-    # main of 2026-11-23
-    uses: Tuatara-Editor/.github/.github/workflows/sign-off.yml@bd5ac4348fa292aaab824d2091df238c642f3b9e
+    # main of 2026-12-23
+    uses: Tuatara-Editor/.github/.github/workflows/sign-off.yml@3689ef9778dca542fe30efac04bc81dff00febef
     permissions:
       pull-requests: read

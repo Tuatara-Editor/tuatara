@@ -43,11 +43,11 @@ name begins as another entry of its directory does. With =public= and =pubman=
 in =~/Projects/=, ~DEL~ on =~/Projects/public/= paints =lic=. The next ~DEL~
 deletes it, leaving =pub=, which matches both, and paints =pub=. The one after
 leaves =~/Projects/= with all it holds listed. Typing adds to the path as ever,
-and any other key takes the paint away. The same goes for a file's name typed whole: with =todo.org= and
-=todo.txt= side by side, ~DEL~ after =todo.org= paints =org=. In a name you are
-still typing, ~DEL~ deletes one character. It is the reverse of ~TAB~.
-=*path-delete-by-branches*= set to =:directories= keeps this to directories,
-and =nil= has ~DEL~ delete one character everywhere.
+and any other key takes the paint away. The same goes for a file's name typed
+whole: with =todo.org= and =todo.txt= side by side, ~DEL~ after =todo.org=
+paints =org=. In a name you are still typing, ~DEL~ deletes one character. It is
+the reverse of ~TAB~. =*path-delete-by-branches*= set to =:directories= keeps
+this to directories, and =nil= has ~DEL~ delete one character everywhere.
 
 Beside each file the list shows its permissions, its size and when it last
 changed. Where a file is one you opened safely before, the list marks it, and
@@ -75,9 +75,10 @@ opens as a list of its files.
 When Tuatara runs in a window of its own, you can also drag files from your
 file manager and drop them on it. Each one opens in the window it was dropped
 on. Of more than 1,024 dropped at once, the first 1,024 open and the echo area
-says how many were left out. If you want these opened safely, which is the careful way described in
-chapter 12, set =*open-dropped-files-safely*=. With ~C-u~ before ~C-x C-f~ a
-file opens safely too. ~M-x find-file-safely~ does the same.
+says how many were left out. If you want these opened safely, which is the
+careful way described in chapter 12, set =*open-dropped-files-safely*=. With
+~C-u~ before ~C-x C-f~ a file opens safely too. ~M-x find-file-safely~ does the
+same.
 
 =*last-used-first*= is =t=. The questions that ask for a file or a directory
 then start in the directory you chose from last time, whichever of them it was,
@@ -141,8 +142,8 @@ not there. The buffer is empty and nothing exists on disk until you save. That
 suits a letter or a note: open the name, type, save, or throw the buffer away.
 
 If the directory you named does not exist either, the echo area says so when you
-open the file, and saving asks =The directory ... is not there; make it?= with a
-single key. ~y~ makes the directory and saves. ~n~ stops and writes nothing. You
+open the file, and saving asks =Make directory ...?= with a single key. ~y~
+makes the directory and saves. ~n~ stops and writes nothing. You
 can name a file three directories deep in one go this way. If Tuatara cannot
 make the directory, because you may not write where it would go, the buffer is
 read-only and the message says why.
@@ -150,7 +151,7 @@ read-only and the message says why.
 A name that says a file is encrypted but is not encrypted by GnuPG, for
 instance one ending =.age=, is refused when you save it, because the text
 would be there to read. Names that end =.gpg= are encrypted every time they
-are saved. 
+are saved.
 The file gets the permissions your account normally gives a new file. A
 directory listing, chapter 10, can show a file's permissions.
 
@@ -293,8 +294,8 @@ buffer. It asks first when the buffer has changes you have not saved. The
 file is read in the background, so a slow drive never holds you up, and the
 text comes in once it is read; if you edit the buffer meanwhile, your edit is
 kept and the file is not taken. The
-reading is one step in the undo history, so ~C-x u~ (modal: ~u~) takes it back if
-you made a mistake. Point and the window stay on the same text, so you do not
+reading is one step in the undo history, so ~C-x u~ (modal: ~u~) takes it back
+if you made a mistake. Point and the window stay on the same text, so you do not
 lose your place. If the file only grew, only the new part is added.
 
 Opening the file again, with ~C-x C-f~ or with ~RET~ in a list such as the git
@@ -336,9 +337,9 @@ which writes yours over it.
 2. In a terminal, run =echo "Add a pinch of salt" >> ~/recipe.txt=.
 3. Go back to Tuatara. The echo area, and the mode line, say that
    =recipe.txt= changed on disk, and that ~M-x revert-buffer~ reads it again.
-4. Run ~M-x revert-buffer~. The new line is there. Press ~C-x u~ (modal: ~u~) and
-   it is gone again, since a revert is one step of undo. Press ~C-x U~ (modal:
-   ~U~) to bring it back.
+4. Run ~M-x revert-buffer~. The new line is there. Press ~C-x u~ (modal: ~u~)
+   and it is gone again, since a revert is one step of undo. Press ~C-x U~
+   (modal: ~U~) to bring it back.
 5. Run ~M-x follow-file~. The mode line says =Following=. Run
    =echo "Serve warm" >> ~/recipe.txt= in the terminal again. The line appears
    in Tuatara at once, with no command from you.
@@ -377,7 +378,7 @@ way, whatever the endings. A search for =^= or =$= matches at every line end.
 
 Tuatara works in UTF-8, the way of writing letters that nearly all modern
 files use. It holds accented letters, letters of other alphabets and
-emoji, and it saves them back as they were. 
+emoji, and it saves them back as they were.
 
 There is no setting for the encoding of a file, and no command to change it.
 If a file is not UTF-8, Tuatara does not stop. Every part that is not valid
@@ -389,7 +390,11 @@ changed by opening and saving it. If you need to turn such a file into UTF-8,
 use a tool such as =iconv= outside Tuatara.
 
 A file that begins with a UTF-8 byte order mark opens normally. The mark is
-kept when you save.
+kept when you save. It counts as the first character, though nothing is drawn
+for it. The cursor starts before it, and so does what you type there: press
+~C-f~ once to put text after the mark. Sorting, reversing and transposing lines
+leave the mark first. Deleting the mark, or everything, takes it out of the
+file.
 
 A setting described in chapter 12 shows characters that draw nothing as their
 codes, in files opened safely. It helps you find what a file hides.
@@ -461,9 +466,9 @@ identifier is kept if the file's name has one. If not, the one in the file's
 header is taken, as =#+identifier:= in Org; else one is made from the time
 the file last changed. When another file in the directory already has the
 header's identifier, a new one is made, written in the header too, and the
-message says so. The extension is kept. A buffer that shows the file follows the new
-name, and the list of recent files is updated. The title and the keywords are
-written into the header the file has, also one that stands below a drawer of
+message says so. The extension is kept. A buffer that shows the file follows the
+new name, and the list of recent files is updated. The title and the keywords
+are written into the header the file has, also one that stands below a drawer of
 properties or a comment in Org, or between lines of =+++= in Markdown. A file
 without a header gets one.
 
@@ -474,7 +479,8 @@ Giving no keywords takes them off every file, after a question.
 
 #+begin_try Try it, with some notes
 1. Add =(setf *formatted-file-directory* "~/notes/")= to your init file and run
-   it, or restart Tuatara. Make the directory in a terminal with =mkdir ~/notes=.
+   it, or restart Tuatara. Make the directory in a terminal with
+   =mkdir ~/notes=.
 2. Press ~C-x n n~. Answer the title with =Pikelets for Sunday=, the directory
    with ~RET~, the keywords with =recipe, house= and ~RET~ twice, and the kind
    with ~RET~ for Org.
@@ -685,10 +691,20 @@ Compare the fingerprint with one you got from whoever runs the server. Then
 type =yes= and press ~RET~. You can type the fingerprint instead. Anything else
 refuses, a plain =y= as well. A key that has changed since ssh last saw it is
 never offered. ssh refuses the connection, and the echo area says the key
-differs from the one ssh knows. That is the sign of a machine that has been
-replaced, or of one pretending to be it. Ask the person who runs the server.
-Fetching, pulling and pushing with git over ssh ask in the same way
-(chapter 15).
+differs from the one ssh knows, with the command that takes the old key away,
+made from the name you gave. What a server itself writes while ssh connects is
+always said to be perhaps the server's. A changed key is the sign of a machine
+that has been replaced, or of one pretending to be it. Ask the person who runs
+the server. A key marked as revoked in your known hosts is said to be so: do not
+connect. Your own =LogLevel= in =~/.ssh/config= changes none of this. Fetching,
+pulling and pushing with git over ssh ask in the same way (chapter 15).
+
+If you go through a jump host (=ProxyJump=), ssh connects to it itself. What it
+writes about the jump host, a changed key among it, is shown whole but said to
+be perhaps the server's, as the two come the same way. Here your own =LogLevel=
+does count: with =QUIET= or =FATAL=, ssh says little or nothing of it. When the
+jump host was not reached, or did not reach the server, you are told so, with
+the ssh command that shows why in a terminal.
 
 *** Passwords
 
@@ -745,8 +761,8 @@ These steps need a machine you can reach with ssh. Use your own name for
 
 1. In a terminal, run =ssh pinetree= once, so you know the login works. Leave
    it again with =exit=.
-2. In Tuatara, press ~C-x C-f~ and type =/ssh:pinetree:=. Your home directory there
-   is offered. Add =notes.txt= and press ~RET~. The buffer is empty.
+2. In Tuatara, press ~C-x C-f~ and type =/ssh:pinetree:=. Your home directory
+   there is offered. Add =notes.txt= and press ~RET~. The buffer is empty.
 3. Press ~i~, type =Sheep: 41 counted on Friday= and press ~C-g~. Press
    ~C-x C-s~. The echo area says =Wrote /ssh:pinetree:notes.txt=.
 4. In another terminal, run =ssh pinetree 'echo "Gate fixed" >> notes.txt'=.
@@ -754,8 +770,8 @@ These steps need a machine you can reach with ssh. Use your own name for
    echo area says the file changed on the server since it was read and was not
    written. Your buffer is unchanged.
 5. Run ~M-x revert-buffer~. The line =Gate fixed= is there.
-6. Press ~C-x d~ and type =/ssh:pinetree:=, then ~RET~. Your home directory opens
-   as a list. Move to =notes.txt= and press ~P~ to see it beside the list.
+6. Press ~C-x d~ and type =/ssh:pinetree:=, then ~RET~. Your home directory
+   opens as a list. Move to =notes.txt= and press ~P~ to see it beside the list.
 7. If you wish, press ~C-x k~ on the buffer. The file on pinetree is as you
    saved it. The private copy stays in the cache, and opening the file again
    uses it while the file on pinetree is unchanged.
@@ -802,7 +818,8 @@ compared. If any differs, the file is fetched again whole, never joined from
 two versions.
 
 A file you open safely (~C-u C-x C-f~), or one that is or may be evidence, is
-always fetched again over SFTP. A kept copy never stands in for it, and
+always fetched again over SFTP, also when you ask while it is being read for a
+visit as usual: that read stops. A kept copy never stands in for it, and
 nothing else is run on the server for it, not even =sha256sum=.
 
 An entry in use is never cleared. It is in use while a buffer or list shows
@@ -859,8 +876,8 @@ is followed through a link. A pin can keep only a directory in the cache.
 3. Press ~C-c p~. The line now says =pinned=. Press ~C-c p~ again to unpin it.
 4. Press ~RET~. The file opens, and the echo area says =kept copy from=, the
    time, and how the copy was compared with the file on pinetree.
-5. Press ~C-x k~, then ~M-x cache-manager~ again. Move to the line, press ~d~ and
-   then ~x~, and answer =yes=. The copy is gone. The file on pinetree is not
+5. Press ~C-x k~, then ~M-x cache-manager~ again. Move to the line, press ~d~
+   and then ~x~, and answer =yes=. The copy is gone. The file on pinetree is not
    touched.
 #+end_try
 
@@ -871,9 +888,9 @@ is followed through a link. A pin can keep only a directory in the cache.
 ** Encrypted files
 
 Some of your own files should be read by nobody else. Tuatara uses GnuPG (the
-program =gpg=) to encrypt and sign them. Encrypting turns text into something that only a key or a
-passphrase can turn back. Signing adds a mark that shows who wrote a file and
-that it has not been changed since.
+program =gpg=) to encrypt and sign them. Encrypting turns text into something
+that only a key or a passphrase can turn back. Signing adds a mark that shows
+who wrote a file and that it has not been changed since.
 
 *** A file that ends in .gpg
 
@@ -887,14 +904,24 @@ passphrase and not to a key, gpg-agent's prompt asks at once. When the
 minibuffer is what asks (next section), the buffer waits until you press ~RET~
 first. ~M-x gpg-decrypt-with-passphrase~ is the same. It also tries again
 when decrypting failed for another reason, as when gpg-agent gave no answer in
-time or a card was not in its reader.
+time or a card was not in its reader, and after a passphrase typed wrong ~RET~
+asks for it again.
+
+A file may be signed as well as encrypted. It opens all the same when you lack
+the signer's key, and the echo area says what the signature comes to: who
+signed it, that the key is one you do not have, or, as a warning, that the
+signature is bad. A save encrypts the text again without the signature. A file
+can also hide whom it is encrypted to. Tuatara says so as it opens one, since a
+save cannot encrypt to a recipient it does not know.
 
 Whom a file is encrypted to is a choice for each save.
-~M-x gpg-choose-encryption-keys~ chooses again, between keys and a passphrase,
-and the next save uses the new choice. ~M-x gpg-lock~ makes gpg-agent forget
-every passphrase it keeps, so the next file you open asks again. It does not
-close buffers you already have open: kill those too, if you want their text gone
-from memory.
+~M-x gpg-choose-encryption-keys~ chooses again, between keys and a passphrase.
+The file stays encrypted as it was until you save, so the buffer counts as
+changed until then, and ~C-x C-s~ writes it. When none of the keys chosen is
+yours, Tuatara asks first, as you could not open the file again. ~M-x gpg-lock~
+makes gpg-agent forget every passphrase it keeps, so the next file you open asks
+again. It does not close buffers you already have open: kill those too, if you
+want their text gone from memory.
 
 When gpg will not encrypt to a key, the save fails and the echo area says why:
 the key has expired, is revoked, or is not among your keys. A key you trust
@@ -925,6 +952,28 @@ directory gpg takes its keys and options from (=~/.gnupg=, or the directory
 the check fails, gpg is not run, and the message says which directory is wrong
 and why.
 
+Your =gpg.conf= still counts: which keyring, which keys to trust, how to
+encrypt. A few of its lines are set aside while Tuatara runs gpg: a log file,
+debugging, a clock of its own, text mode, and the option that leaves the blanks
+at a line's end out of a signature.
+
+A few other lines cannot be set aside and could cost you a file. =output= has
+gpg write over the file it names. =logger-fd= can leave you with an empty file
+where the decrypted one should be. With one of these in your =gpg.conf=, or in
+the system's =/etc/gnupg/gpg.conf=, gpg is not run and no file changes. The
+message names the file, the line and what it does; put a =#= before the line and
+try again. The lines are the options that name a file descriptor (they end in
+=-fd=), =output=, =status-file=, =attribute-file=, =no-literal=, =unwrap=,
+=dry-run=, and those that tell gpg what to make, as =sign= and =encrypt=. A
+=gpg.conf= of more than 1 MB is refused as well.
+
+When the passphrase is asked for in the terminal itself, ~C-c~ there gives up
+the question: nothing is decrypted or saved, and Tuatara goes on as before.
+~C-\~ does the same and ~C-z~ does nothing. Close the terminal while it asks,
+and what you had not saved is kept as when it is closed at any other time. Asked
+to end meanwhile, as when you log out, Tuatara gives up the question first and
+does not wait for an answer.
+
 *** Encrypting and decrypting
 
 ~M-x gpg-encrypt-file~ encrypts the file shown into =FILE.gpg=. In a directory
@@ -940,6 +989,19 @@ Say no if you are not sure, since a wiped file cannot be recovered and a solid
 state disk may keep old copies anyway. An original that could not be read to its
 end, or that changed since, is never wiped. ~M-x wipe-file~ does that wipe by
 itself.
+
+The new file takes its place in one step, when gpg is done and everything was
+checked. Stop the work before that, with ~M-x stop-job~, and a file already
+there is as it was. Stop it after, and Tuatara says that the file was made; the
+files marked after it are left, and no original is wiped.
+
+Until it is whole, the new file has no name, so a crash or a power cut leaves
+none of the text on the disk under one. A few file systems cannot do that, such
+as NFS and many of those on USB sticks. There a file called =.tuatara-write-=
+and some letters can stay behind, with the text decrypted so far. The next time
+you decrypt into that directory, Tuatara names such files. It does not delete
+them.
+
 ~M-x gpg-decrypt-file~ writes a decrypted copy, after warning you that its text
 is then on disk: for one file to a name you give, for several to their names
 without =.gpg=. Of several that would get one name (=a.gpg= and =a.asc=), only
@@ -950,12 +1012,30 @@ encrypted file, open the =.gpg= file instead. While its buffer still waits for
 the passphrase, or shows that it could not be decrypted, nothing is saved from
 it, so those words never take the place of the encrypted file.
 
-You can also encrypt part of a buffer. Select some text and use
-~M-x gpg-encrypt-region~. The text becomes a block that starts with
-=-----BEGIN PGP MESSAGE-----=. This is useful for one paragraph of a note that
-you still want to share as plain text. ~M-x gpg-decrypt-region~ turns the block
-under the cursor, or the nearest one, back into text in place. The buffer is
-then kept from the disk as an encrypted file is: no auto-save, no clipboard. A
+A file is decrypted only when it holds one encrypted message and nothing else.
+gpg opens the first message it finds and passes over what stands beside it, so a
+file with text around the encrypted block, or a second message after the first,
+is refused, and the answer says that there is more in it. The same is done with
+what stands inside the encryption beside the text. To look there Tuatara runs
+gpg a second time with the key of that one message, so you are asked for nothing
+again, and nothing of it is written to the disk. When it could not look, the
+text opens and the message line says so.
+
+You can also encrypt part of a buffer. Select some text and use ~M-x
+gpg-encrypt-region~. The text becomes a block that starts with =-----BEGIN PGP
+MESSAGE-----=. This is useful for one paragraph of a note that you still want to
+share as plain text. ~M-x gpg-decrypt-region~ turns the block under the cursor
+back into text in place. With the cursor in none, it decrypts nothing and says
+so. With text selected it takes the first block in the selection. Text beside
+the block was never encrypted or signed, and once the block is gone nothing on
+the screen tells it apart. So the answer begins with it, as in "text after NOT
+part of it", and gives the lines of the decrypted text. When that text does not
+end its last line and more follows, a line end is put in between, so that the
+two never run together, and the answer says so. The buffer is then kept from the
+disk as an encrypted file is: no auto-save, no clipboard. A language server that
+had the file forgets it, LaTeX formulas in it stay as they are written, its
+words are not offered in other files, and its headings are not told on the
+desktop; a reminder of the note that stands in clear on the disk still is. A
 save asks before writing the decrypted text unencrypted, so a habit of pressing
 ~C-x C-s~ does not leave it on the disk.
 
@@ -970,20 +1050,86 @@ signature, =FILE.sig=, which leaves the file as it is; clear-signed text,
 =FILE.asc=; or a signed file, =FILE.gpg=. ~M-x gpg-sign-region~ clear-signs the
 selected text in place. ~M-x gpg-verify-file~ and ~M-x gpg-verify-region~ check
 a signature. They say who signed, when, and how far that key is trusted. Given
-a file with =FILE.sig= or =FILE.asc= beside it, ~M-x gpg-verify-file~ checks
+a file with =FILE.sig=, =FILE.sign=, =FILE.asc= or =FILE.sig.asc= beside it,
+~M-x gpg-verify-file~ checks
 that signature against it, and says which signature file it used. Clear-signed
 text, and a file whose neighbour is no signature (a key, an encrypted copy),
-is checked by its own signature instead. Text
-with more than one signature gets each in turn, as in "2 signatures: good
-signature by ...; BAD signature by ...". The answer begins "Good signature"
+is checked by its own signature instead. When =report.pdf.sig= turns out to hold
+signed text of its own, the answer begins by saying that =report.pdf= was not
+checked: anyone can put such a text beside a changed file. A signature says
+nothing of text that stands before or after the signed part, or in a comment
+line of its block. When a file has any, the answer says in the same line that
+there is more in it that was not signed, and quotes a comment line. The line
+=Version: GnuPG v2=, which gpg itself used to write, is quoted too, but does not
+count against the signature.
+
+What is wrong comes first in the answer, in a few words that are always the
+same, so that no long name pushes it out of the window: "BAD signature", "NOT
+checked", "NOT all signed", "key NOT trusted". A key is trusted when it is
+yours or you trust it fully. Anyone can make a key in any name, so the name
+stands in quotes, and a long one is cut. Read what is outside the quotes first.
+
+You trust a key under a name: the one you, or someone you trust, has certified.
+Its owner can add other names to it later, yours among them. The answer gives
+the name that is certified. When the key puts another first, the answer begins
+"another name NOT trusted" and says what the key also calls itself. When none of
+its names is certified, or gpg cannot list them, the key is not trusted.
+
+A =trust-model= line in your =gpg.conf= changes this. With =direct= you trust
+the key itself, and gpg then holds every name on it valid, also one its owner
+added later. With =always= gpg says nothing of trust, so every key is said to
+be NOT trusted, your own too.
+
+gpg does not check every octet it shows. In clear-signed text it passes over
+control characters at the end of a line and a =- = put before one. A signature
+made in gpg's text mode covers only the first 19,993 octets of a line. Someone
+can change those places and the signature still holds. When the text has such a
+place the answer names the first, as in "the control characters line 4 ends in",
+and how many more lines have one. Spaces and tabs at the end of a line are not
+signed either, but many an honest mail has them. They leave the signature good,
+and the answer ends "blanks at line ends are not signed".
+
+When the text you clear-sign has such blanks, Tuatara asks "Take away blanks at
+line ends?" before it asks for a passphrase. ~y~ signs the text without them. A
+file stays as it is, only =FILE.asc= is without them; a selection changes, and
+one undo brings it back. ~n~ goes on to ask whether to make a detached signature
+instead, which covers every octet; for a selection nothing is signed. In a mail,
+the line =-- = above your name is known by its blank, so there you may want to
+say ~n~. Text with a line longer than 19,993 octets is not clear-signed, as gpg
+would cut that line short in the file it writes.
+
+A signature file should hold signatures and nothing else. When it holds more,
+the file beside it is not checked at all and the answer begins with its name and
+"was NOT checked".
+
+~M-x gpg-verify-region~ checks every signed message in the text you selected.
+Anyone can put a line of their own beside a message that is truly signed, so
+when the selection holds text before, between or after the messages, the answer
+begins by saying so, as in "text after NOT signed". Of several messages it says
+how many are not good, how many are by keys you do not trust and how many are
+good, and the lines of all but the good. A window lists what was found of each.
+
+With nothing selected it checks the message the cursor is in, and names its
+lines, as in "Lines 2 to 14 alone: Good signature by ...", when the buffer holds
+more than that. When the cursor is in none, nothing is checked, and the answer
+says where one begins. A message begins with a line that holds =-----BEGIN PGP
+SIGNED MESSAGE-----= and nothing else. A line that only looks like that, with a
+space before it or dashes of another kind, begins none, and the answer names it.
+~C-g~ in the same buffer stops the check. In another buffer it does not, and the
+answer then begins with the name of the buffer it is about. When the text
+changes before the answer comes, you get none, and can check again.
+
+Text with more than one signature gets each in turn, those that are not good
+first, as in "2 signatures: BAD signature by ...; good signature by ...". The
+answer begins "Good signature"
 only when there is one signature, it holds, and gpg ended without an error.
 When gpg fails after a good signature, as when a forged block follows a signed
 one, the answer begins "Not verified".
 
-Of several files marked in a directory list, one message says how many have a
-good signature and names those that have not. What was found of each is listed in
-a window of its own, unless every signature is good and by a key you trust fully
-or your own.
+Of several files marked in a directory list, one message says how many are not
+good, are by keys you do not trust or are good, and names all but the good. What
+was found of each is listed in a window of its own, unless every signature is
+good and by a key you trust fully or your own.
 
 Read the answer for what it says. A good signature tells you the text has not
 changed since that key signed it. It does not tell you the text is safe, and it

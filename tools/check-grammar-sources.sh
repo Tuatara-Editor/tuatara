@@ -20,11 +20,12 @@
 #     (reported, not stopped on), and whether the pin is on a tag alone, its
 #     branch rewritten since (WATCH);
 #   - for each pin that differs from the one committed (git HEAD's manifest),
-#     how far it moved, and the difference in what is compiled (src/, the
-#     scanner and its headers, and grammar.js with the other .js files it may
-#     require, in any directory, which a patched grammar is generated from;
-#     bindings/ left out), written to build/grammar-check/NAME.diff to be read by
-#     hand before the bump goes in: tools/grammars.sh compiles a grammar only
+#     how far it moved, and the difference, written to
+#     build/grammar-check/NAME.diff to be read by hand before the bump goes in:
+#     every text file, as a scanner may include one of any name, those of src/
+#     and the .js files first; only what tree-sitter generates (src/parser.c,
+#     src/grammar.json and src/node-types.json) and bindings/ are left out, their
+#     sizes in the list at the top. tools/grammars.sh compiles a grammar only
 #     when what it compiles hashes as syntax/grammar-inputs.sha256 records.
 # Nothing in the repository is changed, and nothing fetched is run: only the
 # history of each repository is fetched (no files), into
@@ -41,6 +42,8 @@ work="$root/build/grammar-check"
 . "$root/tools/grammar-build.sh"
 grammars_listed_or_stop tools/check-grammar-sources.sh "$@"
 mkdir -p "$work"
+# what is compiled comes first in a difference
+printf '%s\n' 'src/*' '*/src/*' '*.js' > "$work/order"
 stale_days=730
 now=$(date +%s)
 stops=() reports=() watches=() diffs=()
@@ -57,6 +60,11 @@ rows() {
     fi
   done
 }
+
+if [ -z "$(rows "$@")" ]; then
+  echo "tools/check-grammar-sources.sh: syntax/grammars.tsv names no repository: nothing was checked." >&2
+  exit 1
+fi
 
 # the pin and the repository of NAME in the manifest as git HEAD has it, or nothing
 committed_pin() {
@@ -355,9 +363,10 @@ while IFS=$'\t' read -r name url commit; do
         echo
         https_git -C "$files" diff --stat "$old" "$commit"
         echo
-        # the scanner and headers in full; the generated parser's size only
-        https_git -C "$files" diff "$old" "$commit" -- '*.js' ':(exclude,glob)**/bindings/**' '*.h' '*scanner.c' \
-          '*scanner.cc' '*.c' ':!*parser.c'
+        # whatever a scanner could include; of the generated files, the sizes above only
+        https_git -C "$files" diff -O"$work/order" "$old" "$commit" -- . ':(exclude,glob)**/bindings/**' \
+          ':(exclude,glob)**/src/parser.c' ':(exclude,glob)**/src/grammar.json' \
+          ':(exclude,glob)**/src/node-types.json'
       } | shown > "$out"
       diffs+=("$name: $out")
     else

@@ -722,6 +722,20 @@ directories asked for are looked at again only when the setting changes."
       (when (directory-index-reading index) (setf working t)))
     working))
 
+(defun indexed-directory-read-at (path)
+  "The stamp the directory PATH, a native name ending in /, had when a
+directory kept read last listed it; NIL when none did, or when several did at
+different stamps."
+  (let ((stamp nil))
+    (dolist (index *directory-indexes* stamp)
+      (let* ((tree (directory-index-tree index))
+             (directory (and tree (gethash path tree))))
+        (when directory
+          (let ((read (index-directory-stamp directory)))
+            (if (and read (or (null stamp) (tuatara.io:same-state-p stamp read)))
+                (setf stamp read)
+                (return nil))))))))
+
 (defvar *indexed-directories-watched* (cons nil '())
   "The indexes the directories to watch were last gathered for, and those
 directories: the same list is given while the indexes are the same, so that
@@ -811,4 +825,5 @@ faint (MODE-LINE-SIGN)."
 change on disk, the mode line showing *INDEXING-INDICATOR* meanwhile and
 *SEARCHING-INDICATOR* while they are searched (MODE-LINE-SIGNS)."
   (pushnew 'indexes-tick *tick-functions*)
-  (follow-directories-for 'indexed-directories-watched 'indexed-directories-changed :tells t))
+  (follow-directories-for 'indexed-directories-watched 'indexed-directories-changed
+                          :tells t :read 'indexed-directory-read-at))

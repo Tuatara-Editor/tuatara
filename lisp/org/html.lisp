@@ -58,11 +58,16 @@ reference, the last first.")
 
 (defun org-html-text (string newlines)
   "STRING, plain text of the note, as HTML: escaped, its --, --- and ... made
-dashes and an ellipsis unless #+OPTIONS: -:nil; each line break a <br> with NEWLINES."
+dashes and an ellipsis, and its \\- a place to break a word, unless #+OPTIONS: -:nil;
+each line break a <br> with NEWLINES."
   (let ((text (xml-escape (if (org-export-option "-")
                               (cl-ppcre:regex-replace-all
-                               "---?|\\.\\.\\." string
-                               (lambda (match) (cond ((string= match "---") "—") ((string= match "--") "–") (t "…")))
+                               "---?|\\.\\.\\.|\\\\-" string
+                               (lambda (match)
+                                 (cond ((string= match "---") "—")
+                                       ((string= match "--") "–")
+                                       ((string= match "...") "…")
+                                       (t (string (code-char #xAD)))))
                                :simple-calls t)
                               string))))
     (if newlines
@@ -88,9 +93,9 @@ HTML and the rest escaped, each line break a <br> with NEWLINES."
                                    (org-html-objects-between objects begin end out newlines))))
 
 (defun org-html-line (string)
-  "STRING, a line of Org text such as a keyword's value, as HTML (ORG-PARSE-LINE)."
+  "STRING, a line of Org text such as a keyword's value, as HTML (ORG-EXPORT-LINE)."
   (let ((*org-export-text* string))
-    (org-html-objects-text (org-parse-line string))))
+    (org-html-objects-text (org-export-line string))))
 
 ;;; Headings and places
 
@@ -137,15 +142,18 @@ words."
 (defun org-html-linked-title (headline)
   "The title of HEADLINE, one the export has a record of, as the HTML a link to
 it shows (its line in the contents too): emphasis kept, its links as their
-words, its places and footnotes left out. Written once; a title that links to
-itself with no description shows its own words as the note has them."
+words, its places and footnotes left out (ORG-EXPORT-LINKED-TITLE). Written once."
   (let ((record (gethash headline (org-html-records *org-html*))))
     (or (third record)
-        (let ((outer (org-html-linked *org-html*)))
-          (setf (third record) (xml-escape (org-property headline :raw-value))
-                (org-html-linked *org-html*) t)
-          (unwind-protect (setf (third record) (org-html-headline-title headline))
-            (setf (org-html-linked *org-html*) outer))))))
+        (let* ((outer (org-html-linked *org-html*))
+               (title (org-export-linked-title headline
+                                               (lambda ()
+                                                 (setf (org-html-linked *org-html*) t)
+                                                 (unwind-protect (org-html-headline-title headline)
+                                                   (setf (org-html-linked *org-html*) outer)))
+                                               #'xml-escape)))
+          ;; one written within another may show less of the titles it links to: kept only when it is whole
+          (if *org-linked-titles* title (setf (third record) title))))))
 
 (defun org-html-gather-headings (tree)
   "Record each headline of TREE left in the export (ORG-HTML-RECORDS): its level
@@ -323,9 +331,11 @@ instead when the page may not show it (ORG-HTML-PICTURE-ALLOWED-P)."
          (name (tuatara.io:native-file-name full))
          (width (getf attributes :width)))
     (if (org-html-picture-allowed-p path full)
-        (format nil "<img src=\"~a\" alt=\"~a\"~@[ width=\"~a\"~]>" (xml-escape (org-export-file-address path))
+        (progn
+          (export-note-kept-picture full full *office-picture-kinds*)
+          (format nil "<img src=\"~a\" alt=\"~a\"~@[ width=\"~a\"~]>" (xml-escape (org-export-file-address path))
                 (xml-escape (or (getf attributes :alt) name))
-                (and width (cl-ppcre:scan "^\\d+%?$" width) width))
+                (and width (cl-ppcre:scan "^\\d+%?$" width) width)))
         (format nil "<code>~a</code>" (xml-escape name)))))
 
 (defun org-html-paragraph (node out)
@@ -589,7 +599,8 @@ as HTML. :HEADINGS, a record (LEVEL NUMBER TITLE ID) for each heading;
 :LANGUAGE, the language its #+LANGUAGE: gives, en otherwise. :OUTPUT, where
 #+EXPORT_FILE_NAME says to write it, a full name ending in .html, or NIL;
 :NOTES, what else to say of it, a list of sentences. Read as the enhanced PDF
-export reads it (its macros expanded, what redact and protect hide never in it).
+export reads it (its macros expanded, what redact hides, and protect with
+#+OPTIONS: protect:t, never in it).
 Without CHAPTER, BODY begins with its title and contents as #+OPTIONS: says.
 With CHAPTER, the number of its first headline in a larger work, that headline
 is the top of the chapter and BODY has no title of its own. KEYS true makes

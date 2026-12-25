@@ -1,0 +1,54 @@
+Many links to different addresses, then fewer columns, ended the program.
+
+Ghostty's commit 078c188f0deb7632be0aaf194ea3c056d55bf84a ("terminal: don't
+grow a capacity to a max that adds no room", by PRIHLOP), without its tests.
+It is on Ghostty's main branch, in no vt- tag yet: remove this file when
+lisp/terminal/library.pin moves to a commit that holds it.
+
+diff --git a/src/terminal/PageList.zig b/src/terminal/PageList.zig
+index e10a273e3..49cdba2ae 100644
+--- a/src/terminal/PageList.zig
++++ b/src/terminal/PageList.zig
+@@ -5131,7 +5131,20 @@ fn grownCapacity(
+                     // Our final doubling would overflow since maxInt is
+                     // 2^N - 1 for an unsignged int of N bits. So, if we overflow
+                     // and we haven't used all the bits, use all the bits.
+-                    if (old < std.math.maxInt(Int)) break :overflow std.math.maxInt(Int);
++                    //
++                    // Page.layout rounds some dimensions up, such as the
++                    // sets and maps to a power of two, so the largest
++                    // value can round to the same storage as `old`. Then
++                    // using all the bits adds no room, and a caller that
++                    // retries its write after growing fails again. Report
++                    // OutOfSpace instead so the caller moves to a new page.
++                    if (old < std.math.maxInt(Int)) {
++                        var max_cap = cap;
++                        @field(max_cap, field_name) = std.math.maxInt(Int);
++                        if (layoutCapacity(max_cap, tag) > layoutCapacity(cap, tag)) {
++                            break :overflow std.math.maxInt(Int);
++                        }
++                    }
+                     return error.OutOfSpace;
+                 };
+             };
+@@ -5247,6 +5260,20 @@ fn grownCapacity(
+     return cap;
+ }
+ 
++/// Returns how much storage a page with `cap` has for `dim` once
++/// `Page.layout` has rounded the requested value. Only useful to compare
++/// two capacities: the unit depends on the dimension.
++fn layoutCapacity(cap: Capacity, comptime dim: IncreaseCapacity) usize {
++    const layout = Page.layout(cap);
++    return switch (dim) {
++        .styles => layout.styles_layout.cap,
++        .grapheme_bytes => layout.grapheme_alloc_layout.total_size,
++        .string_bytes => layout.string_alloc_layout.total_size,
++        .hyperlink_bytes => layout.hyperlink_set_layout.cap,
++        .hyperlink_cells => layout.hyperlink_map_layout.capacity,
++    };
++}
++
+ /// Returns `cap` with more rows, enough to fill the memory a pooled page
+ /// takes up anyway. If a page with `cap` is too large for the pool, this
+ /// returns `cap` unchanged.

@@ -1005,7 +1005,7 @@ seconds, and take them in, as the editor does."
     (is equal '("Li  Wu") (found (format nil "{{{redact(Li Wu)}}} said so.~%Later Li  Wu left.~%") :org))
     (is equal '("Li~Wu") (found (format nil "\\R{Li Wu} met Li~~Wu.~%") :latex))
     (is equal '("Li\\,Wu") (found (format nil "\\R{Li Wu} met Li\\,Wu.~%") :latex))
-    (is equal '() (found (format nil "{{{redact(Li Wu)}}} said so.~%Later LiWu left.~%") :org))
+    (is equal '("LiWu") (found (format nil "{{{redact(Li Wu)}}} said so.~%Later LiWu left.~%") :org))
     ;; a no-break space on either side
     (is equal (list (format nil "Li~cWu" (code-char #xA0)))
         (found (format nil "{{{redact(Li Wu)}}} said so.~%Later Li~cWu left.~%" (code-char #xA0)) :org))
@@ -1048,7 +1048,7 @@ seconds, and take them in, as the editor does."
       ;; before the enhanced export: asked; no, and nothing is made
       (let ((f (export-session file (list (export-command "org-export-latex-pdf-enhanced") "n RET") :width 200)))
         (true (tuatara.frontend.fake:fake-frame-showing-across-rows
-               f "1 place shows text hidden elsewhere in the note: *Redactions* lists where."))
+               f "1 place shows text hidden elsewhere in the note (see *Redactions*):"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Make the PDF anyway?"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Not exported: *Redactions* lists where hidden text shows"))
         (false (probe-file (merge-pathnames "leak.pdf" dir))))
@@ -1165,10 +1165,15 @@ after the other, without the archive's own headers between them."
       (false (search "denote:" all))
       (true (search "nowhere" all)))))
 
+(defparameter *one-pixel-png*
+  (coerce (loop with hex = "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc0000003010100c9fe92ef0000000049454e44ae426082"
+                for i from 0 below (length hex) by 2 collect (parse-integer hex :start i :end (+ i 2) :radix 16))
+          '(vector (unsigned-byte 8)))
+  "A PNG picture of one pixel, for the tests.")
+
 (define-test (latex-export docx-written)
   (with-test-directory (dir)
-    (alexandria:write-byte-vector-into-file (coerce (png-octets 2 2) '(vector (unsigned-byte 8)))
-                                            (merge-pathnames "pic.png" dir))
+    (alexandria:write-byte-vector-into-file *one-pixel-png* (merge-pathnames "pic.png" dir))
     (let* ((file (namestring (merge-pathnames "note.org" dir)))
            (note (format nil "#+title: The Survey~%#+author: {{{P(Ann Nelson)}}}~%#+options: protect:t~%~
                               * Findings~%Subject {{{R(John Otago)}}} met *Bo*.[fn:1] See [[Logons]] and [[*Annex][the annex]].~%~%~
@@ -2146,12 +2151,6 @@ Shut in.
             (true (search "PROBE-TEXT:private words" (said)))
             (is eq :ready (tuatara.io:sandbox-status))))))))
 
-(defparameter *one-pixel-png*
-  (coerce (loop with hex = "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc0000003010100c9fe92ef0000000049454e44ae426082"
-                for i from 0 below (length hex) by 2 collect (parse-integer hex :start i :end (+ i 2) :radix 16))
-          '(vector (unsigned-byte 8)))
-  "A PNG picture of one pixel, for the tests.")
-
 (define-test (latex-export error-lines-found-quickly)
   ;; the line of each missing character is found without counting the note's lines again each time
   (flet ((seconds (lines)
@@ -2506,11 +2505,13 @@ Shut in.
        (format nil "* Survey~%Subject {{{redact(Bo Raglan)}}}.~%Later Bo Raglan wrote.~%") file)
       (export-session file (list (lambda ()
                                    (let* ((b (tuatara.buffer:find-buffer "leak.org"))
-                                          (job (tuatara.export::make-docx-export b (tuatara.buffer:buffer-text b)
-                                                                                 (namestring file) :file)))
+                                          (job (tuatara.export::make-note-export
+                                               b (tuatara.buffer:buffer-text b) (namestring file) :file
+                                               (first tuatara.export::*note-export-formats*))))
                                      (setf (tuatara.export::export-job-looked job) (tuatara.buffer:buffer-text b)
-                                           (tuatara.export::export-job-again job) (lambda ()))
-                                     (false (tuatara.export::export-looked-through-p job :org))
+                                           (tuatara.export::export-job-again job) #'identity)
+                                     (tuatara.export::export-looked-through-p job :org)
+                                     (false (tuatara.export::export-openly-agreed-p job '() '() '()))
                                      (tuatara.buffer:buffer-delete b 0 (tuatara.buffer:buffer-size b))
                                      (tuatara.buffer:buffer-insert b 0 (format nil "Gone.~%"))
                                      ;; asked, and answered no
@@ -3072,8 +3073,9 @@ Shut in.
       (let ((text (format nil "#+title: ~a)}}}~%" openings)))
         (tuatara.defaults::with-org-note-keywords (text nil)
           (tuatara.defaults::org-export-read-options tuatara.defaults::*org-export*)
-          (quickly (lambda () (tuatara.defaults::org-export-check-hidden openings openings nil)))
-          (quickly (lambda () (tuatara.defaults::org-export-check-hidden text text nil))))))))
+          (dolist (text (list openings text (format nil "#+caption: ~a)}}}~%| a |~%" openings)))
+            (let ((tree (tuatara.defaults::org-parse text)))
+              (quickly (lambda () (tuatara.defaults::org-export-check-hidden tree text text))))))))))
 
 (defun stand-in-tex-helpers (directory &key (engine "xelatex") also)
   "Stand-ins in DIRECTORY for a LaTeX program, ENGINE, and for biber, bibtex and
@@ -3638,7 +3640,8 @@ done"))))
           (link (namestring (merge-pathnames "notes.synctex" dir))))
       (alexandria:write-string-into-file "\\R{Bo} and Bo" tex)
       (let ((job (tuatara.export::make-pdf-export nil tex :latex :file nil nil nil)))
-        (setf (tuatara.export::export-job-looked job) "\\R{Bo} and nothing else")
+        (setf (tuatara.export::export-job-looked job) "\\R{Bo} and nothing else"
+              (tuatara.export::export-job-agreed job) '())
         (true (handler-case (progn (tuatara.export::export-looked-through-p job :latex tex) nil)
                 (error (e) (search "changed since it was looked through" (princ-to-string e))))))
       (sb-posix:symlink tex link)
@@ -3944,12 +3947,14 @@ done"))))
 printf '%s:3: I can'\"'\"'t write on file `d%s/x.aux'\"'\"'.\\n' \"$tex\" \"$n\" > \"$out/$stem.log\"; exit 1"))))
       (alexandria:write-string-into-file
        (format nil "\\documentclass{article}~%\\begin{document}~%x~%\\end{document}~%") tex)
-      (export-session tex (export-command "latex-export-pdf") :width 250)
-      (true (tuatara.buffer:find-buffer "*LaTeX errors*"))
-      ;; the first run and at most four more
-      (is <= 5
-          (length (uiop:read-file-lines (concatenate 'string (tuatara.export::latex-build-directory tex "xelatex-noisy")
-                                                     "runs.txt"))))))
+      (let ((runs 0))
+        (sb-int:encapsulate 'tuatara.export::run-tex-program 'counted
+                            (lambda (old &rest arguments) (incf runs) (apply old arguments)))
+        (unwind-protect (export-session tex (export-command "latex-export-pdf") :width 250)
+          (sb-int:unencapsulate 'tuatara.export::run-tex-program 'counted))
+        (true (tuatara.buffer:find-buffer "*LaTeX errors*"))
+        ;; the first run and at most four more
+        (true (<= 2 runs 5) "~d runs" runs))))
   (with-test-directory (dir)
     (let ((tex (namestring (merge-pathnames "thesis.tex" dir)))
           (tuatara-user:*latex-engines*
@@ -3978,3 +3983,165 @@ done"))))
       (alexandria:write-string-into-file
        (format nil "\\include{a/one}~%\\include{b/two}~%\\include{a/one}~%\\include{c/three}~%") tex)
       (is equal '(("a/one" "b/two") 1) (multiple-value-list (tuatara.export::included-names tex))))))
+
+(define-test (latex-export command-arguments-read-in-time)
+  ;; many \include left open on a line, a brace after them all: read once through, not once for each
+  (with-test-directory (dir)
+    (let ((tex (namestring (merge-pathnames "open.tex" dir))))
+      (alexandria:write-string-into-file
+       (with-output-to-string (out)
+         (loop repeat 40000 do (write-string "\\include{" out))
+         (format out "~%\\include {a/one}~%}~%"))
+       tex)
+      (let ((start (get-internal-real-time)))
+        (is equal '("a/one") (tuatara.export::included-names tex))
+        (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second))))))
+  ;; the starred form is a picture's too
+  (is equal '("a.png" "b.png")
+      (tuatara.export::included-picture-names "\\includegraphics*{a.png} \\includegraphics* [width=2cm] {b.png}")))
+
+(define-test (latex-export aux-files-read-once)
+  ;; an .aux file naming itself is read once, and those past the most characters are counted, not read
+  (with-test-directory (dir)
+    (let ((directory (namestring dir)) (reads 0))
+      (flet ((put (name format &rest arguments)
+               (alexandria:write-string-into-file (apply #'format nil format arguments) (merge-pathnames name dir)
+                                                  :if-exists :supersede)))
+        (put "a.aux" "\\citation{kiwi}~%~{\\@input{~a.aux}~%~}" (make-list 30 :initial-element "a"))
+        (sb-int:encapsulate 'tuatara.export::export-file-text 'counted
+                            (lambda (f &rest arguments) (incf reads) (apply f arguments)))
+        (unwind-protect
+             (is string= (format nil "\\citation{kiwi}~%")
+                 (tuatara.export::bibtex-lines directory (concatenate 'string directory "a.aux")))
+          (sb-int:unencapsulate 'tuatara.export::export-file-text 'counted))
+        (is = 1 reads)
+        (put "b.aux" "\\citation{weka}~%\\@input{c.aux}~%\\@input{d.aux}~%")
+        (put "c.aux" "\\citation{c}~%")
+        (put "d.aux" "\\citation{d}~%")
+        (let ((tuatara.export::*bibtex-lines-most* 10))
+          (is equal (list (format nil "\\citation{weka}~%") 2)
+              (multiple-value-list
+               (tuatara.export::bibtex-lines directory (concatenate 'string directory "b.aux")))))))))
+
+(defmacro with-stand-in-tex-run ((job tex run &key (engines ''(("one" . "/x/one") ("two" . "/x/two")))) &body body)
+  "Run BODY with JOB, an export of the LaTeX file TEX by ENGINES, each run of a TeX program being a call of RUN, a
+function of the program's path and its working directory, giving what RUN-TEX-PROGRAM does."
+  `(let ((,job (tuatara.export::make-pdf-export nil ,tex :latex :file nil nil nil)))
+     (setf (tuatara.export::pdf-export-engines ,job) ,engines)
+     (with-functions-replaced ((tuatara.export::latex-run-mode (constantly t))
+                               (tuatara.export::latex-program-place #'identity)
+                               (tuatara.export::run-tex-program
+                                (lambda (job tex path arguments directory &rest more)
+                                  (declare (ignore job tex arguments more))
+                                  (funcall ,run path directory))))
+       ,@body)))
+
+(define-test (latex-export out-of-time-tried-once)
+  ;; a document that never ends: said after the first program ran out of time, not begun again without its
+  ;; working files, nor by the next program, which is said to be untried, and how to have it tried
+  (with-test-directory (dir)
+    (let ((tex (namestring (merge-pathnames "loop.tex" dir))) (runs '()))
+      (alexandria:write-string-into-file "\\documentclass{article}" tex)
+      (with-stand-in-tex-run (job tex (lambda (path directory)
+                                        (declare (ignore directory))
+                                        (push path runs)
+                                        (values nil "one was stopped after 60 seconds" :timeout)))
+        (handler-case (progn (tuatara.export::export-work job) (fail "it went on"))
+          (error (e)
+            (let ((words (princ-to-string e)))
+              (true (search "one was stopped after 60 seconds" words) "~a" words)
+              (false (search "wrote no log" words) "~a" words)
+              (true (search "two was not tried" words) "~a" words)
+              (true (search "%!TEX program = two" words) "~a" words)))))
+      (is equal '("/x/one") runs))))
+
+(define-test (latex-export untried-programs-named-as-each-kind-names-them)
+  ;; a LaTeX file names its program in its first line, an Org note on a line of its own
+  (let ((words (tuatara.export::not-tried-words "xelatex" '("lualatex") :org)))
+    (true (search "the line #+latex_compiler: lualatex has lualatex tried first" words) "~a" words)
+    (false (search "%!TEX" words)))
+  (true (search "the first line %!TEX program = lualatex" (tuatara.export::not-tried-words "xelatex" '("lualatex")
+                                                                                          :latex)))
+  ;; a log begun and left empty, as on a full drive, is not said not to be there
+  (flet ((said (begun) (getf (first (tuatara.export::latex-run-problems "" "one failed" nil begun)) :message)))
+    (is string= "one failed and its log is empty" (said t))
+    (is string= "one failed and wrote no log" (said nil))))
+
+(define-test (latex-export copy-refused-names-the-file-written)
+  (with-test-directory (dir)
+    (let ((made (namestring (merge-pathnames "made.pdf" dir))) (target (namestring (merge-pathnames "case.pdf" dir))))
+      (alexandria:write-string-into-file "%PDF-1.7 new" made)
+      (sb-int:encapsulate 'tuatara.io:copy-fd-contents 'full
+                          (lambda (old in out size &key path)
+                            (declare (ignore old in out size))
+                            (error 'tuatara.io:file-system-error :operation "write" :path path
+                                                                 :reason "No space left on device")))
+      (unwind-protect (handler-case (progn (tuatara.export::put-copy made target) (true nil "it was written"))
+                        (error (e) (true (search "case.pdf" (princ-to-string e)) "~a" e)
+                          (false (search "made.pdf" (princ-to-string e)) "~a" e)))
+        (sb-int:unencapsulate 'tuatara.io:copy-fd-contents 'full)))))
+
+(define-test (latex-export nothing-kept-of-a-run-that-failed)
+  ;; an export that ran out of time leaves nothing the next one reads; one that ended well leaves its working
+  ;; files, but not once they were there when one ran out of time
+  (with-test-directory (dir)
+    (let ((tex (namestring (merge-pathnames "aux.tex" dir))) (outcome :timeout) (met '()))
+      (alexandria:write-string-into-file "\\documentclass{article}" tex)
+      (flet ((made-again ()
+               (setf met '())
+               (with-stand-in-tex-run (job tex (lambda (path directory)
+                                                 (declare (ignore path))
+                                                 (let ((aux (concatenate 'string directory "aux.aux")))
+                                                   (push (and (probe-file aux) t) met)
+                                                   (alexandria:write-string-into-file "x" aux :if-exists :supersede)
+                                                   (when (eq outcome :done)
+                                                     (alexandria:write-string-into-file
+                                                      "%PDF" (concatenate 'string directory "aux.pdf")
+                                                      :if-exists :supersede))
+                                                   (values (eq outcome :done) "stopped" outcome)))
+                                       :engines '(("one" . "/x/one")))
+                 (handler-case (tuatara.export::export-work job) (error (e) (princ-to-string e))))
+               (first (last met))))
+        (false (made-again))
+        (setf outcome :done)
+        (false (made-again) "what the run stopped left was read")
+        (true (made-again) "what the run that ended well left was not")
+        (true (probe-file (merge-pathnames "aux.pdf" dir)))
+        (setf outcome :timeout)
+        (true (made-again))
+        (setf outcome :done)
+        (false (made-again) "what was there when a run was stopped was read again")
+        ;; no working directory of an export is left
+        (is equal '("one") (mapcar #'first (remove :directory (tuatara.io:directory-entries
+                                                               (tuatara.export::latex-build-place tex))
+                                                   :key #'second :test-not #'eq)))))))
+
+(define-test (latex-export two-exports-at-once-apart)
+  ;; two exports of one file at once each write in a directory of their own
+  (with-test-directory (dir)
+    (let ((tex (namestring (merge-pathnames "both.tex" dir))) (directories '())
+          (lock (sb-thread:make-mutex)) (both (sb-thread:make-semaphore)))
+      (alexandria:write-string-into-file "\\documentclass{article}" tex)
+      (flet ((run (path directory)
+               (declare (ignore path))
+               (when (sb-thread:with-mutex (lock) (pushnew directory directories :test #'string=)
+                       (= 2 (length directories)))
+                 (sb-thread:signal-semaphore both 2))
+               (sb-thread:wait-on-semaphore both :timeout 5)
+               (sb-thread:signal-semaphore both)
+               (alexandria:write-string-into-file "%PDF" (concatenate 'string directory "both.pdf")
+                                                  :if-exists :supersede)
+               (values t nil :done)))
+        (with-stand-in-tex-run (one tex #'run :engines '(("one" . "/x/one")))
+          (let* ((two (tuatara.export::make-pdf-export nil tex :latex :file nil nil nil))
+                 (thread (progn (setf (tuatara.export::pdf-export-engines two) '(("one" . "/x/one")))
+                                (sb-thread:make-thread (lambda () (tuatara.export::export-work two))))))
+            (tuatara.export::export-work one)
+            (sb-thread:join-thread thread :timeout 20 :default nil)
+            (is = 2 (length directories))
+            (true (tuatara.export::pdf-export-pdf one))
+            (true (tuatara.export::pdf-export-pdf two))))))))
+
+(define-test (latex-export no-program-named-said)
+  (let ((tuatara-user:*latex-engines* '()))
+    (true (search "*latex-engines* names no program" (tuatara.export:latex-export-words)))))

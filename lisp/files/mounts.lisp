@@ -10,7 +10,8 @@
 (in-package #:tuatara.defaults)
 
 (defparameter *mounts-info-file* "/proc/self/mountinfo"
-  "Where the drives mounted, and the directory of each shown at each place, are read from.")
+  "Where the drives mounted, and the directory of each shown at each place, are
+read from.")
 
 (defun mount-table-lines (file)
   "The lines of FILE, a table of the drives mounted as the system writes it
@@ -83,6 +84,24 @@ call, nothing kept, so that it may be called from any thread."
   (loop for (nil nil place type) in (ignoring-errors-reported ("reading the drives mounted") (mounts-shown))
         collect (cons (tuatara.io:without-end-slash place)
                       (if type (tuatara.io:mount-type-class type) :local))))
+
+(defparameter *drive-answer-seconds* 5
+  "The seconds DRIVE-ANSWERS-P gives a drive served by another machine to answer:
+enough for one asleep or mounted only as it is asked for.")
+
+(defun drive-answers-p (path)
+  "True when the drive the file at PATH is on answers: at once for a drive of
+this machine (PATH-MOUNT-CLASS); for one another machine or a program serves,
+once a program of its own has read the first octet of PATH, or been told there
+is none, NIL when that takes more than *DRIVE-ANSWER-SECONDS*. A thread of the
+editor waiting on a drive that does not answer would stop at its next garbage
+collection every other thread too, so none ever looks there first. For the
+editor's thread, before it reads a file it cannot go on without."
+  (or (not (eq (path-mount-class path) :remote))
+      (let ((head (tuatara.io:system-program "head")))
+        ;; the output is a text, though an empty one, once the program has ended, whether it found the file or not
+        (or (null head)
+            (and (tuatara.io:program-output (list head "-c" "1" "--" path) :seconds *drive-answer-seconds*) t)))))
 
 (defun path-mount-class (path)
   "How files on the file system holding the file at PATH are handled,

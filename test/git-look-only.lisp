@@ -204,6 +204,25 @@ since their commit."
                (false (tuatara.defaults::project-look-only-reason top))))
         (tuatara.defaults::state-list-drop tuatara.defaults::*trusted* (list real))))))
 
+(define-test (git hunk-of-a-file-only-looked-at-refused)
+  ;; a hunk staged from the file's own buffer by repeat, in a repository looked at only, is refused as the command
+  ;; itself is
+  (with-test-directory (dir)
+    (scratch-repository dir :trusted nil)
+    (put-file (merge-pathnames "a.txt" dir) "changed")
+    (let ((tuatara.defaults::*modal-editing* nil)
+          (tuatara-user:*untrusted-directories* '()))
+      (with-looked-at-only (dir)
+        (auto-save-session
+         (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed (native-in dir "a.txt")))
+               (lambda ()
+                 (setf (tuatara.command:editor-repeatable tuatara.command:*editor*)
+                       (list 'tuatara.git::git-stage-hunk nil)))
+               "C-x z"
+               (list :until (asking-said "git-stage-hunk is not run")))
+         :width 160)))
+    (is string= "" (git-output dir "diff" "--cached" "--name-only"))))
+
 (define-test (git trust-project-says-the-answer-kept)
   ;; trust-project's y, then no at the question that confirms it, keeps the answer before and says so
   (with-test-directory (dir)
@@ -691,6 +710,8 @@ in the private cache, not those of other sessions sharing the cache."
                           (lambda (function &rest arguments) (incf looks) (apply function arguments)))
       (unwind-protect
            (progn
+             ;; the trust given is written in the background, which counts as a change of the list
+             (tuatara.defaults::finish-state-writes)
              (false (tuatara.git::git-reads-only-p top))
              (let ((kept (copy-list (gethash top tuatara.git::*git-reads-only-seen*))))
                (false (tuatara.git::git-reads-only-p top))
@@ -700,6 +721,7 @@ in the private cache, not those of other sessions sharing the cache."
              (forget-trusted-under dir)
              (true (tuatara.git::git-reads-only-p top))
              (trust-test-repository dir)
+             (tuatara.defaults::finish-state-writes)
              (false (tuatara.git::git-reads-only-p top))
              (is = 2 looks)
              ;; .git made a file naming a directory elsewhere: looked at again
@@ -766,7 +788,7 @@ in the private cache, not those of other sessions sharing the cache."
                           (apply f arguments)))
     (unwind-protect
          (progn
-           (tuatara.git::install-git)
+           (tuatara.git:forget-old-git-shadows-later)
            (true (tuatara.runtime:wait-until (lambda () thread) 10))
            (false (eq thread here)))
       (sb-int:unencapsulate 'tuatara.defaults:forget-abandoned-directories 'where))))

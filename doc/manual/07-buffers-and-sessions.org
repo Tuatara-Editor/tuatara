@@ -48,12 +48,13 @@ control, a few loose notes, and the log of what the echo area said.
 
 Each buffer has one line, starting under the text of its section's heading,
 the titles of the columns above in line with it. The line gives the buffer's
-marks, its place on the buffer wheel (see below; the figure has none), its name, its size, its major mode (the kind of text it is, such as
-Text or Org) and the file it visits. The marks come first. A =>= means you
-marked the buffer for a command to act on. A =D= means you marked it for
-deletion. A =*= means it has changes that are not saved, and a =%= means it is
-read-only. In the figure, =council.txt= is marked and has unsaved changes,
-and =old-draft.txt= is marked for deletion.
+marks, its place on the buffer wheel (see below; the figure has none), its name,
+its size, its major mode (the kind of text it is, such as Text or Org) and the
+file it visits. The marks come first. A =>= means you marked the buffer for a
+command to act on. A =D= means you marked it for deletion. A =*= means it has
+changes that are not saved, and a =%= means it is read-only. In the figure,
+=council.txt= is marked and has unsaved changes, and =old-draft.txt= is marked
+for deletion.
 
 The names of buffers that Tuatara made itself, such as =*Messages*=, are set
 apart in their own colour, as are read-only buffers, help buffers and marked
@@ -241,7 +242,6 @@ comes back with the group and goes to the client that takes the group up. A
 buffer the session does not keep, such as a help buffer, is not on the wheel the
 next time.
 
-
 #+table: commands buffer-wheel-next buffer-wheel-toggle buffer-wheel-add buffer-wheel-remove
 
 ** Saving and killing buffers
@@ -280,19 +280,36 @@ buffers?= with their names beside it:
 
 - ~y~ then ~RET~ saves them, waits for the saves, then leaves. When a save
   is refused or fails, or a buffer has no file to save to, Tuatara stays and
-  says which buffers are not saved, their changes written to their
-  auto-saved copies. The last thing the echo area says is the outcome,
+  says which buffers are not saved, their changes written to the auto-saved
+  copies they may have. A file opened safely (chapter 12) is never saved, so
+  ~y~ stays for it too: ~C-g~, then ~C-x C-w~ in the buffer writes what you
+  changed to another file. The last thing the echo area says is the outcome,
   =Not exited: NAME not saved=.
-- ~n~ then ~RET~ leaves without saving. Every change is first written to its
-  auto-saved copy, so ~M-x recover-file~ takes it back the next time you visit
-  the file. A buffer no copy keeps is named beside the question as lost: a new
+- ~n~ then ~RET~ leaves without saving. Every change a copy may keep is first
+  written to its auto-saved copy, so ~M-x recover-file~ takes it back the next
+  time you visit the file. The changes no copy keeps are lost: those of a new
   buffer with no file, an encrypted file, a file opened safely, or all of them
-  when =*auto-save*= is nil.
+  when =*auto-save*= is nil. If a copy that should be made cannot be written,
+  because the disk is full for instance, or is not written within thirty
+  seconds, Tuatara asks once more before it leaves without those changes.
 - ~C-g~ stays.
 
-When the terminal Tuatara runs in goes away, or its window is closed so that
-the terminal hangs up, there is no one to ask. Tuatara then writes every change
-not saved to its auto-saved copy, as ~n~ does above, and ends.
+What each answer does to these buffers stands beside the question, with the
+names of those ~y~ cannot save and those whose changes ~n~ loses.
+
+When the terminal Tuatara runs in goes away, or the system asks Tuatara to end
+(SIGTERM, as at logout or with =kill=), there is no one to ask. This holds in a
+terminal and in a window. Tuatara then writes every change not saved to its
+auto-saved copy, as ~n~ does above, waits up to thirty seconds for the saves
+already begun, and ends. A question waiting for your answer, or a command still
+waiting for something, is given up. The terminal, if it is still there, and the
+log =~/.cache/tuatara/stderr.log= say how many buffers were auto-saved, and
+which held changes no copy keeps. Closing the terminal's window is no error: the
+log says no more than that, and the exit code is 0.
+
+Tuatara may also be too busy to hear that it must end. After five seconds the
+copies are then written without waiting for it, from each buffer's text as it
+last was, and after 60 seconds it is ended all the same.
 
 #+table: commands kill-buffer kill-project-buffers save-some-buffers save-buffers-kill-editor
 
@@ -442,7 +459,7 @@ opens it again the next time it starts without a file named. You see your
 windows as they were, each on its file, at the place where the cursor was.
 It is off until you turn it on.
 
-Put this line in your init file, the file described in chapter 8:
+Put this line in your init file, the file described in chapter 20:
 
 #+begin_example
 (setf *keep-session* t)
@@ -450,10 +467,10 @@ Put this line in your init file, the file described in chapter 8:
 
 The session is also written now and then while Tuatara runs, as often as
 =*keep-session-interval*= seconds when something has changed, and never more
-than once a second. If Tuatara crashes, you lose at most that long. The file that holds it is in Tuatara's
-state directory and only you can read it. A file or a directory listing you
-opened with care, because you do not trust it, is opened with the same care
-next time. A file that is no longer there is left out.
+than once a second. If Tuatara crashes, you lose at most that long. The file
+that holds it is in Tuatara's state directory and only you can read it. A file
+or a directory listing you opened with care, because you do not trust it, is
+opened with the same care next time. A file that is no longer there is left out.
 
 If you start Tuatara with a file name, as in =tuatara letter.txt=, you get that
 file, and the session's files are opened behind it. The session is not
@@ -486,10 +503,11 @@ passed.
 If Tuatara stops without your saving, whether because of a crash, a power cut or
 a quit without saving, the copy stays. When you open the file again, Tuatara
 tells you it holds changes that are newer than the file. ~M-x recover-file~
-takes them into the buffer, after asking. They arrive as one edit. ~C-x u~ (modal:
-~u~) takes it back if you change your mind, and ~C-x C-s~ writes it to the file
-if you do not. A copy made while =*auto-save-size-limit*= was higher is taken
-back too: the question then says how big it is.
+takes them into the buffer, after asking, with when the copy was written shown
+beside the question. They arrive as one edit. ~C-x u~ (modal: ~u~) takes it back
+if you change your mind, and ~C-x C-s~ writes it to the file if you do not. A
+copy made while =*auto-save-size-limit*= was higher is taken back too: how big
+it is stands beside the question.
 
 You can also see every copy that is waiting with ~M-x auto-saves-manager~. The
 copies newer than their file, the ones worth taking back, come first in a
@@ -513,8 +531,11 @@ file:
 A buffer larger than =*auto-save-size-limit*=
 octets is not copied, because each copy is written whole. Files opened with
 care are never copied. =*auto-save-directory*= says where the copies go, and
-you can point it at a directory on another drive. =*auto-save-idle*= and
-=*auto-save-interval*= set the two waits.
+you can point it at a directory on another drive. When that drive stops
+answering, you can go on working, and Tuatara asks before it exits without the
+copies. If =*state-directory*= names a drive that is not there, the copies are
+in memory until it is back. They are gone when you log out, so Tuatara asks then
+too. =*auto-save-idle*= and =*auto-save-interval*= set the two waits.
 
 #+begin_try Try it, with a letter
 1. Open =~/letter.txt=. Press ~i~, type =P.S. Thank you for the plums.= and

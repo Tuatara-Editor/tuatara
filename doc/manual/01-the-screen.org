@@ -136,8 +136,8 @@ A buffer is a piece of text Tuatara holds in memory. When you open a file,
 Tuatara reads it into a buffer. Your changes go to the buffer, and the file on
 disk changes only when you save with ~C-x C-s~. Not every buffer has a file.
 =*Messages*=, the log of what the echo area said, is a buffer. So is the list of
-files you get from =find-file=. Buffers that Tuatara makes itself have their
-names between stars.
+the files in a directory that =rimu= shows. Buffers that Tuatara makes for
+messages and reports have their names between stars.
 
 A window is a view of one buffer. Two windows may show the same buffer, each
 at its own place, or different buffers. Closing a window never closes its
@@ -220,7 +220,7 @@ drag a mode line up or down, or the line between two windows left or right.
 
 | Modal | Non-modal                    | Command                    | What it does           |
 |-------+------------------------------+----------------------------+------------------------|
-| none  | ~C-v~, ~<next>~              | =scroll-up-command=        | Scrolls forward by nearly a screenful. A number scrolls that many rows. At the end of the text, it goes on along a long line cut off at the edge, a screenful to the right each time. |
+| none  | ~C-v~, ~<next>~              | =scroll-up-command=        | Scrolls forward by nearly a screenful. A number scrolls that many rows, and ~C-u -~ goes back a screenful. At the end of the text, it goes on along a long line cut off at the edge, a screenful to the right each time. |
 | none  | ~M-v~, ~<prior>~             | =scroll-down-command=      | Scrolls back by nearly a screenful. At the top, it goes back along a line scrolled sideways. |
 | ~z z~ | ~C-l~                        | =recenter=                 | Puts the cursor's line in the middle of the window. ~z z~ works in NORMAL state. |
 | none  | ~C-M-v~                      | =scroll-other-window=      | Scrolls the next window forward. |
@@ -330,7 +330,7 @@ and in what state. The mode line of the window you are working in is drawn
 brighter than the others. Here is a typical one.
 
 #+attr_html: :screen t :ml 2 :signs PD :lit P
-#+caption: Figure 1.2. A mode line. The sign P is lit: a job is running.
+#+caption: Figure 1.3. A mode line. The sign P is lit: a job is running.
 #+begin_example
 Dear Hana, thank you for the lovely weekend.
  TUATARA[N] PD [-] letter.txt  L1 C1  Text  ~/letters/
@@ -416,6 +416,7 @@ colour of its own.
 | Evidence  | The file is in a directory listed in =*evidence-directories*=. It is never written to.                        |
 | Narrow    | The buffer shows only a part of its text (~C-x x n~, ~C-x x s~). ~C-x x w~ shows all of it again.             |
 | Look only | The buffer belongs to a git repository opened for looking at only. Commands that would change it are refused. |
+| Init file | Your init file was not read, or a line of it failed: =*Init file*= tells which. Mend it and start again.       |
 
 *** The name, the line and the column
 
@@ -528,7 +529,7 @@ your init file, for example =(set-face :mode-line-sign :fg "#e0a33a")=.
 | =:mode-line-sign=         | theme   | A sign while its work goes on.                                                           |
 | =:mode-line-sign-idle=    | theme   | A sign while nothing happens. Worked out from the mode line's colours unless you set it. |
 | =:mode-line-state=        | theme   | L and T while a language server or a syntax tree serves the buffer.                      |
-| =:mode-line-state-failed= | theme   | L or T once the server died or the grammar went wrong.                                   |
+| =:mode-line-state-failed= | theme   | L or T once the server died or the grammar went wrong, and Init file.                    |
 | =:mode-line-narrowed=     | theme   | The word Narrow.                                                                         |
 | =:mode-line-evidence=     | theme   | The word Evidence.                                                                       |
 | =:mode-line-look-only=    | theme   | The words Look only.                                                                     |
@@ -544,10 +545,19 @@ message stays until the next key you press does something. It also shows the
 keys of a long sequence while you are typing it, and asks questions that one
 key answers, such as yes or no.
 
-Every message is also kept in the =*Messages*= buffer. A message said twice in
-a row is written once with a count, as in =Saved [3 times]=. The buffer is
-read-only, and it holds the last 1000 lines. Messages said while a password or
-other secret was at hand are shown but not kept.
+Every message is also kept in the =*Messages*= buffer. Each line begins with
+the time it was said, faint, as your clock shows it and with how far that is
+from universal time:
+
+#+begin_example
+2026-12-24T10:11:35+01:00  Saved
+#+end_example
+
+A message said twice in a row is written once with a count, as in
+=Saved [3 times]=, and the time it was last said. A message of several lines has
+the time on its first, the others lined up under it. The echo area shows no
+time. The buffer is read-only, and it holds the last 1000 lines. Messages said
+while a password or other secret was at hand are shown but not kept.
 
 Only the keys Tuatara writes into a message are coloured as keys. A file's
 name in a message shows every character it has: U+FDD0 and U+FDD1, which
@@ -577,7 +587,7 @@ is the place to look when a message went by too fast.
 | Modal | Non-modal | Command                   | What it does                     |
 |-------+-----------+---------------------------+----------------------------------|
 | none  | ~C-h e~   | =view-echo-area-messages= | Shows the =*Messages*= log.      |
-| none  | ~C-h N~   | =view-notifications=      | Shows the =*Notifications*= log, each line dated. |
+| none  | ~C-h N~   | =view-notifications=      | Shows the =*Notifications*= log, each line timed. |
 | none  | ~C-g~     | =keyboard-quit=           | Stops what is going on, drops a selection and closes a question. |
 
 *** Settings
@@ -594,11 +604,11 @@ is the place to look when a message went by too fast.
 When a command needs something from you, a file name, a word to search for, a
 yes or no, it asks in the minibuffer, a row at the bottom of the frame
 (Figure 1.1). The words that ask are the prompt, such as =Find file:=, and
-your answer follows it (Figure 1.3). The prompt is drawn in bold. A frame
+your answer follows it (Figure 1.4). The prompt is drawn in bold. A frame
 that has a question open keeps its window text where it was, and its cursor
 is drawn as an outline there while you type in the minibuffer.
 
-#+caption: Figure 1.3. The parts of the minibuffer.
+#+caption: Figure 1.4. The parts of the minibuffer.
 #+name: fig-minibuffer
 #+begin_example
  3/12 Find file: ~/notes/sh
@@ -681,7 +691,7 @@ and a choice has to match all of them, in any order. The letters that matched
 are coloured, one colour for each word.
 
 #+attr_html: :screen t :ml 2 :pr 3 :signs PD
-#+caption: Figure 1.3. Choosing a file. The prompt is above the choices.
+#+caption: Figure 1.5. Choosing a file. The prompt is above the choices.
 #+begin_example
 Mix the batter and let it rest.
  TUATARA[N] PD [-] pancakes.txt  L2 C1  Text  ~/notes/

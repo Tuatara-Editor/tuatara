@@ -65,7 +65,7 @@ def read_arguments(arguments):
         argument = arguments[at]
         if argument == "--":
             return options, operation, forward, flags, arguments[at + 1], arguments[at + 2:]
-        if argument in ("-o", "-O", "-L", "-R", "-F"):
+        if argument in ("-o", "-O", "-L", "-R", "-F", "-E"):
             value = arguments[at + 1]
             at += 2
             if argument == "-o":
@@ -73,8 +73,8 @@ def read_arguments(arguments):
                 options[name] = setting
             elif argument == "-O":
                 operation = value
-            elif argument == "-F":
-                options["-F"] = value
+            elif argument in ("-F", "-E"):
+                options[argument] = value
             elif argument == "-R":
                 forward = ("R", value)
             else:
@@ -392,7 +392,8 @@ def main():
 
 
 def say_settings(host):
-    """Write what STAND_IN_CONFIG's Host block for HOST sets, as ssh -G does."""
+    """Write what STAND_IN_CONFIG's Host block for HOST ([user@]machine) sets, as ssh -G does."""
+    host = host.rpartition("@")[2]
     settings, keys = {"hostname": host}, []
     path = os.environ.get("STAND_IN_CONFIG")
     if path and os.path.exists(path):

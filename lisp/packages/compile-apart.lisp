@@ -125,7 +125,7 @@ its path, or NIL when it could not be made, why in *Messages*."
                        (let ((words (format nil "No core to compile packages apart from could be made: ~a ~
                                                  (a library missing is brought by tools/lisp-archives.sh fetch)"
                                             (tuatara.text:one-line (or said "it failed")))))
-                         (defer-action (lambda () (log-message words))))
+                         (log-message words))
                        nil))))))))
 
 (defun package-compiler-command ()
@@ -198,8 +198,7 @@ is refused for names this Tuatara lacks only as it loads in the editor
                                          (reverse (mapcar (lambda (l) (string-trim " ;" l))
                                                           (remove "" (subseq said 0 (min kept limit))
                                                                   :test #'string=))))))
-                      ;; *Messages* is the editor's
-                      (defer-action (lambda () (log-message words))))
+                      (log-message words))
                     nil)))
       (dolist (made (list request (structures-file request)))
         (handler-case (delete-file made) (file-error () nil))))))

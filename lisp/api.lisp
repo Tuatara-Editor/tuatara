@@ -193,7 +193,8 @@ next day."
     rope-string tuatara.text:make-rope tuatara.text:rope-line-start tuatara.text:rope-line-end
     ;; asking and waiting
     tuatara.command:read-string tuatara.command:finish-minibuffer tuatara.command:quit tuatara.command:completing-read
-    tuatara.command:completing-read-value tuatara.command:make-candidate tuatara.command:yes-or-no-p*
+    tuatara.command:completing-read-value tuatara.command:make-candidate
+    tuatara.command:candidate-string tuatara.command:candidate-value tuatara.command:yes-or-no-p*
     tuatara.command:y-or-n-p* tuatara.command:complete-in-minibuffer tuatara.command:*question-variables*
     tuatara.command:*buffers-asked-about* read-date tuatara.dates:read-date-text read-path read-file-path
     read-directory-path read-native-path read-new-native-path read-whole-number tuatara.command:wait-interruptibly
@@ -270,7 +271,8 @@ next day."
     tuatara.text:octets tuatara.text:octets-at-p tuatara.text:octets-search tuatara.text:octets-integer
     tuatara.text:octets-signed tuatara.text:base64-octets tuatara.text:base64-string tuatara.text:octets-words
     tuatara.text:octets-string
-    tuatara.text:octets-latin-1 tuatara.text:charset-text tuatara.text:utf-16-text tuatara.text:utf-16-octets tuatara.text:string-octets
+    tuatara.text:octets-latin-1 tuatara.text:charset-text tuatara.text:utf-16-text
+    tuatara.text:utf-16-octets tuatara.text:string-octets
     tuatara.text:string-at-p tuatara.text:octets-put-integer
     tuatara.text:string-octet-length tuatara.text:char-octet-length tuatara.text:string-octet-char-index
     tuatara.text:fold-content-line
@@ -279,6 +281,7 @@ next day."
     tuatara.text:lenient-string tuatara.text:merge-ranges tuatara.text:string-hash tuatara.text:octets-hash
     tuatara.runtime:bisect
     tuatara.text:blank-text-p tuatara.text:xml-entity tuatara.text:xml-tag-end tuatara.text:xml-text-value
+    tuatara.text:html-fetches
     tuatara.io:fd-octets tuatara.io:file-octets tuatara.text:xml-escape tuatara.text:xml-attribute
     tuatara.text:xml-children tuatara.text:xml-root tuatara.text:xml-local-name tuatara.text:xml-local-children
     tuatara.text:xml-find-all tuatara.text:xml-all-text tuatara.text:json-read tuatara.text:json-get
@@ -316,7 +319,7 @@ next day."
     tuatara.io:pdf-header-at pdf-white-p pdf-get pdf-dictionary-p
     pdf-ref-p pdf-array-items map-pdf-dictionary pdf-indirect-object-at pdf-indirect-get map-pdf-written-objects
     pdf-eof-lines pdf-startxref pdf-offset-base map-pdf-cross-reference-table map-pdf-cross-reference-stream
-    pdf-stream-filters pdf-stream-octets *pdf-picture-filters* pdf-object-stream-offsets pdf-packed-object
+    pdf-stream-filters pdf-stream-octets pdf-resolve *pdf-picture-filters* pdf-object-stream-offsets pdf-packed-object
     map-pdf-content
     ;; octets shown as a hex dump, text shortened, and text from a file with its control characters shown
     show-octets-in-hex tuatara.text:octets-hex tuatara.display:shorten-string tuatara.display:escape-controls
@@ -330,7 +333,8 @@ next day."
     tuatara.io:call-with-program tuatara.io:filter-through-program tuatara.text:command-words
     tuatara.io:sandbox-find-program run-on-copies copies-original-names
     run-on-copies-for-report sandbox-outcome-words sandbox-pdf program-self-check-words user-program-path
-    start-detached open-externally-file new-private-directory private-cache-directory private-state-directory
+    start-detached open-externally-file new-private-directory delete-private-directory
+    private-cache-directory private-state-directory
     ;; entries of the cache kept to be used again, and the copies of files read from other machines
     define-cache-kind find-cache-entry make-cache-entry note-cache-entry remote-copy-origin
     forget-kept-files
@@ -346,6 +350,8 @@ next day."
     rimu-mode *rimu-keymap* rimu-paths-marked-apart *rimu-master-mark* rimu-mark-master rimu-unmark-paths
     rimu-take-out rimu-each-line rimu-show-paths rimu-show-file rimu-list-p rimu-list-directory rimu-path
     rimu-set-column
+    ;; the modes of an HTML file and of a PDF's view
+    html-mode pdf-view-mode
     ;; delimited data, regular expressions, and lines changed all at once
     csv-mode tsv-mode mode-record-fields make-record-fields csv-delimiter
     csv-field-spans csv-field-bounds csv-value-bounds csv-field-value csv-header-names csv-record-end list-header-p

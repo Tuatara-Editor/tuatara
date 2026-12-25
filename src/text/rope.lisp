@@ -1214,11 +1214,15 @@ uses it to let the kernel copy what comes from files."
   nil)
 
 (defun rope-copy-into (rope start end out &optional (out-start 0) shown)
-  "Copy ROPE's octets from byte START below END into OUT at OUT-START, which must
-have room; return the number of octets copied. Allocates nothing. Refused
-\(NOT-ARRIVED) when any is part of a file not arrived yet, unless SHOWN: a
-display, showing that part as such, reads around it."
+  "Copy ROPE's octets from byte START below END into OUT at OUT-START; return
+the number of octets copied. Allocates nothing. An error, nothing copied,
+when OUT has no room for them all from OUT-START on. Refused (NOT-ARRIVED)
+when any is part of a file not arrived yet, unless SHOWN: a display, showing
+that part as such, reads around it."
   (declare (type fixnum start end out-start) (type octets out))
+  ;; a mapped file's octets are copied to memory unchecked
+  (unless (<= 0 out-start (- (length out) (max 0 (- end start))))
+    (error "No room for ~d octet~:p from index ~d of a vector of ~d" (- end start) out-start (length out)))
   (let ((pos out-start))
     (declare (type fixnum pos))
     ;; on the stack, as is POS
@@ -1565,32 +1569,6 @@ is after START. Else it is at END. As LINE-TEXT-END has it for octets."
       (1- end)
       end))
 
-(defun rope-find-octet (rope value &key (start 0) (end (rope-octet-length rope)))
-  "Return the byte offset of the first octet equal to VALUE in ROPE from START
-below END, or NIL. Complexity: O(log n + distance scanned)."
-  (declare (type (unsigned-byte 8) value) (type fixnum start end))
-  (let ((pos start))
-    (declare (type fixnum pos))
-    (block scan
-      ;; on the stack, as is POS: a search for the next newline makes nothing
-      (flet ((look (node s e)
-               (declare (type fixnum s e))
-               (let ((hit (etypecase node
-                            (leaf (let ((octets (leaf-octets node)) (base (leaf-start node)))
-                                    (declare (type octets octets) (type fixnum base))
-                                    (loop for i of-type fixnum from (+ base s) below (+ base e)
-                                          when (= (aref octets i) value) return (- i base))))
-                            (span (let ((sap (span-sap node s e)) (base (span-offset node)))
-                                    (declare (type sb-sys:system-area-pointer sap) (type fixnum base))
-                                    (loop for i of-type fixnum from (+ base s) below (+ base e)
-                                          when (= (sb-sys:sap-ref-8 sap i) value) return (- i base)))))))
-                 (when hit
-                   (return-from scan (+ pos (- hit s))))
-                 (incf pos (- e s)))))
-        (declare (dynamic-extent #'look))
-        (map-leaf-pieces #'look rope :start start :end end))
-      nil)))
-
 (defun rope-find-line-end (rope &key (start 0) (end (rope-octet-length rope)))
   "Return the byte offset of the first octet of ROPE from START below END
 that ends a line (LINE-END-OCTET-P: a newline, or a carriage return that no
@@ -1625,7 +1603,8 @@ with FROM-END (read when the macro is expanded) from the end back: LOW and
 HIGH bound the window, BLOCK holds its octets from index 0. Windows start at
 256 octets and double up to 64 KB, so that a search that ends soon reads
 little and a long one reads in large blocks; BLOCK is a scratch vector
-\(WITH-SCRATCH-VECTORS), so that none of it is garbage. BODY must not keep BLOCK, and leaves with RETURN-FROM."
+\(WITH-SCRATCH-VECTORS), so that none of it is garbage. BODY must not keep
+BLOCK, and leaves with RETURN-FROM."
   (let ((r (gensym "ROPE")) (s (gensym "START")) (e (gensym "END")) (size (gensym "SIZE")))
     `(let ((,r ,rope) (,s ,start) (,e ,end) (,size 256))
        (declare (type fixnum ,s ,e ,size))
@@ -1775,6 +1754,16 @@ Complexity: O(log n + distance scanned + spans before POSITION)."
                                (when (zerop depth)
                                  (return-from rope-bracket-match (values (1+ q) (same-kind-p (aref block i)))))))))
                 nil)))))))
+
+(defun rope-find-octet (rope value &key (start 0) (end (rope-octet-length rope)))
+  "Return the byte offset of the first octet equal to VALUE in ROPE from START
+below END, or NIL. Complexity: O(log n + distance scanned)."
+  (declare (type (unsigned-byte 8) value) (type fixnum start end))
+  (check-byte-offset rope start) (check-byte-offset rope end)
+  (do-rope-windows (block low high) (rope start end)
+    (let ((hit (position value block :end (- high low))))
+      (when hit (return-from rope-find-octet (+ low hit)))))
+  nil)
 
 (defun rope-find-octet-backward (rope value &key (end (rope-octet-length rope)) (start 0))
   "Return the byte offset of the last octet equal to VALUE in ROPE from START

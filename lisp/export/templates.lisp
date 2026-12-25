@@ -2,10 +2,10 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; M-x export-template-from-docx, M-x export-template-from-odt and
-;;;; M-x export-template-from-latex ask for the
-;;;; document and the template's name, make the template and its note
-;;;; template in the background (docx-import.lisp, odt-import.lisp, latex-import.lisp), then
-;;;; show a new note begun from the note template; M-x insert-formatted-note-template
+;;;; M-x export-template-from-latex ask for the document and the template's
+;;;; name, make the template and its note template in the background
+;;;; (docx-import.lisp, odt-import.lisp, latex-import.lisp), then show a new
+;;;; note begun from the note template; M-x insert-formatted-note-template
 ;;;; begins each one after.
 
 (in-package #:tuatara.export)
@@ -13,15 +13,17 @@
 (define-record (template-import-job (:include tuatara.runtime:job) (:constructor make-template-import-job
                                                                                 (buffer path name make)) (:copier nil))
   "A document at PATH being made the template NAME and its note template by
-MAKE, a function of PATH and NAME (DOCX-IMPORT, ODT-IMPORT, LATEX-IMPORT), a job for
-BUFFER; NOTE, the note template's path once made; WORDS, what to say of it."
+MAKE, a function of PATH and NAME (DOCX-IMPORT, ODT-IMPORT, LATEX-IMPORT), a
+job for BUFFER; NOTE, the note template's path once made; WORDS, what to say
+of it."
   (path nil :documentation "The path of the document TEMPLATE-IMPORT-JOB makes a template of.")
   (name nil :documentation "The name of the template TEMPLATE-IMPORT-JOB makes.")
   (make nil
         :documentation "The function of the path and the name that makes the template for TEMPLATE-IMPORT-JOB
-\(DOCX-IMPORT, LATEX-IMPORT).")
+\(DOCX-IMPORT, ODT-IMPORT, LATEX-IMPORT).")
   (note nil :documentation "The path of the note template made by TEMPLATE-IMPORT-JOB, once made.")
-  (words nil :documentation "What TEMPLATE-IMPORT-JOB says of its work."))
+  (words nil :documentation "What TEMPLATE-IMPORT-JOB says of its work.")
+  (details nil :documentation "What TEMPLATE-IMPORT-JOB says of its work in *Messages* alone, lines."))
 
 (tuatara.runtime:define-job-words template-import-job
     :doing "Making the template"
@@ -40,6 +42,7 @@ BUFFER; NOTE, the note template's path once made; WORDS, what to say of it."
         (set-major-mode buffer 'org-mode)
         (tuatara.buffer:buffer-insert buffer 0
                                       (formatted-template-text (list name :file (template-import-job-note job))))
+        (mapc #'log-message (template-import-job-details job))
         (message (concatenate 'string "Template ~a made: ~{~a~^; ~}. A new note begun from it; "
                               "\\[insert-formatted-note-template] ~a begins another")
                  name (template-import-job-words job) name))
@@ -69,11 +72,13 @@ is refused before anything is asked, nothing of it read."
           (t (tuatara.runtime:start-job-thread
               (make-template-import-job (current-buffer) path name make)
               (lambda (job)
-                (multiple-value-bind (note words)
+                (multiple-value-bind (note words details)
                     (funcall (template-import-job-make job)
                              (template-import-job-path job)
                              (template-import-job-name job))
-                  (setf (template-import-job-note job) note (template-import-job-words job) words)))
+                  (setf (template-import-job-note job) note
+                        (template-import-job-words job) words
+                        (template-import-job-details job) details)))
               :name "tuatara template import")
              (message "Making ~a the template ~a..." (tuatara.io:native-file-name path) name)))))
 

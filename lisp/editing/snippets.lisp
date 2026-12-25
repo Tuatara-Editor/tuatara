@@ -455,7 +455,8 @@ text, else once its text is typed over or left."
 (defun put-snippet (buffer start end snippet &key selected)
   "Put SNIPPET in BUFFER in place of the text from START below END (its key,
 or the selection, SELECTED its text), one change to undo, and go to its first
-field."
+field. With several cursors, each gets it filled in as the snippet gives it,
+and goes to its end."
   (multiple-value-bind (text fields)
       (render-snippet (parse-snippet-body (snippet-body snippet)) buffer selected (snippet-indent buffer start))
     (tuatara.buffer:buffer-replace buffer start end text)
@@ -471,9 +472,12 @@ field."
           (let ((session (make-snippet-session buffer fields (order-fields fields)
                                                (tuatara.text:make-anchor version start :bias :before)
                                                (tuatara.text:make-anchor version after :bias :after))))
-            (setf (tuatara.buffer:buffer-local buffer 'snippet-session) session
-                  (buffer-owned-keymap buffer 'snippet) *snippet-keymap*)
-            (go-to-field session 0))))))
+            (cond ((split-here-p buffer)
+                   (fill-mirrors session)
+                   (leave-snippet session))
+                  (t (setf (tuatara.buffer:buffer-local buffer 'snippet-session) session
+                           (buffer-owned-keymap buffer 'snippet) *snippet-keymap*)
+                     (go-to-field session 0))))))))
 
 (define-command snippet-next-field ()
   "Go to the next field of the snippet being filled in; past the last, end it where it puts the cursor."
@@ -487,10 +491,14 @@ field."
     (when session
       (go-to-field session (max 0 (1- (snippet-session-at session)))))))
 
+(defparameter *snippet-replacing-commands* '(self-insert-command yank insert-pasted-text)
+  "The commands whose text takes the place of a field's as the snippet gave it.")
+
 (defun snippet-before-command (editor command)
-  "Before a command in a buffer filling a snippet in: typing or yanking into
+  "Before a command in a buffer filling a snippet in: typing or pasting into
 a field as the snippet gave it replaces its text, and the fields within it
-are gone; undoing ends the snippet, its fields no longer following the text."
+are gone, as they are when its text is deleted; undoing ends the snippet, its
+fields no longer following the text."
   (declare (ignore editor))
   (let* ((buffer (current-buffer))
          (session (buffer-snippet buffer)))
@@ -498,15 +506,16 @@ are gone; undoing ends the snippet, its fields no longer following the text."
           ((member command '(undo redo)) (end-snippet session))
           ((snippet-session-fresh session)
            (setf (snippet-session-fresh session) nil)
-           (when (member command '(self-insert-command yank))
-             (let ((field (current-field session)))
+           (let ((field (current-field session)) (deletes (deletes-selection-p command buffer)))
+             (when (or deletes (member command *snippet-replacing-commands*))
                (multiple-value-bind (start end) (snippet-field-bounds session field)
                  (when (< start end)
-                   (setf (tuatara.buffer:buffer-mark-active-p buffer) nil
-                         (snippet-session-undo-since session) (tuatara.buffer:buffer-undo-stack buffer))
-                   (tuatara.buffer:buffer-delete buffer start end)
+                   (setf (snippet-session-undo-since session) (tuatara.buffer:buffer-undo-stack buffer))
                    (drop-fields-within session field)
-                   (goto start)))))))))
+                   (unless deletes
+                     (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)
+                     (tuatara.buffer:buffer-delete buffer start end)
+                     (goto start))))))))))
 
 (defun fill-mirrors (session)
   "Fill in the places each field of SESSION's number stands again as the field

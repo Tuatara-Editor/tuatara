@@ -274,10 +274,10 @@ Text.
                      ("Pictures/bad.png" . "%!PS-Adobe-3.0 EPSF-3.0")))))
       (import-odt-into dir source "pictures")
       (let ((content (odt-made-part dir "pictures" "content.xml")))
-        (true (search "good.png" content))
+        (true (search "Pictures/part_1.png" content))
         (false (search "bad.png" content))
         (false (search "JSFQ" content))
-        (true (probe-file (merge-pathnames "pictures-odt/Pictures/good.png" dir)))
+        (true (probe-file (merge-pathnames "pictures-odt/Pictures/part_1.png" dir)))
         (false (probe-file (merge-pathnames "pictures-odt/Pictures/bad.png" dir)))))))
 
 (define-test (odt-templates odt-conditions-in-linear-time)

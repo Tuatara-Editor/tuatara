@@ -42,9 +42,14 @@ in /) for the one at RELATIVE, its path from there (a directory's ending in
          (path (concatenate 'string directory name))
          (stamp (tuatara.io:path-stamp path :follow nil :failure nil)))
     (when stamp
-      (tuatara.io:make-listed name (tuatara.text:string-octets name) stamp (tuatara.io:stamp-size stamp) nil nil
-                              (and (eq (tuatara.io:stamp-kind stamp) :symlink)
-                                   (tuatara.io:path-stamp path :failure nil))))))
+      (multiple-value-bind (target-stamp failure)
+          (and (eq (tuatara.io:stamp-kind stamp) :symlink)
+               (handling-errors-reported ("examining where ~a leads" path)
+                   (values (tuatara.io:path-stamp path))
+                 (tuatara.io:file-system-error (condition)
+                   (values nil (tuatara.io:file-system-error-reason condition)))))
+        (tuatara.io:make-listed name (tuatara.text:string-octets name) stamp (tuatara.io:stamp-size stamp) nil nil
+                                target-stamp nil failure)))))
 
 (defun rimu-found-entries (directory relatives)
   "The entries of a list of files found under DIRECTORY for those at
@@ -145,11 +150,10 @@ text as SPEC says counts its files again in the line under it."
                                       ((every #'minusp groups) (rimu-listing-found listing))
                                       (t #'rimu-duplicates-words))))
         (make-rimu-listing directory (map 'simple-vector #'car kept) nil nil
-                           (let ((words (rimu-listing-found listing)))
-                             (if (member (getf spec :kind) '(:name :text))
-                                 (rimu-found-words (length kept) spec
-                                                   (and words (uiop:string-suffix-p words " (stopped)")))
-                                 words))))))
+                           (if (member (getf spec :kind) '(:name :text))
+                               (rimu-found-words (length kept) spec (rimu-listing-stopped listing))
+                               (rimu-listing-found listing))
+                           nil (rimu-listing-stopped listing)))))
 
 ;;; Finding, as a job of the list
 
@@ -215,8 +219,12 @@ is one JOB looks for by name or by text."
     (ecase (getf spec :kind)
       (:name (glob-match (getf spec :pattern) name :test (rimu-search-name-test job)))
       (:text (and (not directory-p)
-                  (lines-on-disk path relative (getf spec :directory) (getf spec :text)
-                                 :cancel (rimu-search-cancel job) :most 1 :parallel nil))))))
+                  (multiple-value-bind (lines unread deep)
+                      (lines-on-disk path relative (getf spec :directory) (getf spec :text)
+                                     :cancel (rimu-search-cancel job) :most 1 :parallel nil)
+                    (declare (ignore unread))
+                    ;; a file that may hold it is never passed over in silence
+                    (or lines (and deep (error 'tuatara.runtime:too-deep)))))))))
 
 (defun rimu-search-walk (job root each &key directories)
   "On JOB's thread, call EACH with the path and the path from ROOT of each file
@@ -366,9 +374,9 @@ or text it looks for (RIMU-SEARCH-NAME), as a RIMU-LISTING."
                                         (let ((entry (rimu-found-entry directory relative)))
                                           (when entry (push entry found)))))
                       :directories (if (eq (getf spec :kind) :name) :also nil))
-    (let ((entries (coerce (nreverse found) 'simple-vector)))
-      (make-rimu-listing directory entries nil nil
-                         (rimu-found-words (length entries) spec (car (rimu-search-cancel job)))))))
+    (let ((entries (coerce (nreverse found) 'simple-vector))
+          (stopped (car (rimu-search-cancel job))))
+      (make-rimu-listing directory entries nil nil (rimu-found-words (length entries) spec stopped) nil stopped))))
 
 (defun rimu-search-found (job)
   "Find the files JOB searches for, on its thread: a RIMU-LISTING, or NIL when

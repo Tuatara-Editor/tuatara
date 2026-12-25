@@ -120,7 +120,7 @@ not fetched."
 
 (defun package-signed-words (where)
   "Who signs the versions of the source WHERE, as the package manager says it:
-the signer's name or key remembered (*PACKAGE-TRUST*), unsigned, nothing yet
+the signer's key remembered (*PACKAGE-TRUST*), unsigned, nothing yet
 or for a directory of your disk; \"unencrypted\" first for an address of
 http:// or git://."
   (if (local-source-p where)
@@ -130,7 +130,7 @@ http:// or git://."
                 (remove nil (list (and (plain-transport-p where) "unencrypted")
                                   (cond ((null trusted) nil)
                                         ((string= (second trusted) "unsigned") "unsigned")
-                                        (t (or (third trusted) (second trusted))))))))))
+                                        (t (second trusted)))))))))
 
 (defun package-name-face (mark condition)
   "The face of a package's name in the package manager: that of its MARK
@@ -242,13 +242,13 @@ was read."
   (let ((found '()))
     (let* ((*package* (find-package :tuatara-user))
            (*read-eval* nil)
-           (stopped (map-text-forms (tuatara.io:file-text file)
+           (stopped (map-text-forms (init-file-text (tuatara.io:native file))
                                     (lambda (form line)
                                       (when (load-package-form-p form)
                                         (push (list form line nil) found)
                                         (dolist (inner (swallowed-package-forms form))
                                           (push (list inner line t) found)))))))
-      (values (nreverse found) (and stopped (cons (car stopped) (princ-to-string (cdr stopped))))))))
+      (values (nreverse found) (and stopped (cons (car stopped) (init-form-failure-words (cdr stopped))))))))
 
 (defun scan-init-file-packages (file &optional names)
   "Load each package the init file FILE names with load-package and :source

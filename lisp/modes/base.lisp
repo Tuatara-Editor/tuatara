@@ -66,7 +66,8 @@ never changed by them (a CSV, a log).")
 (defgeneric mode-link-search (mode buffer search)
   (:documentation "Go to what SEARCH, the part after :: of a link to a file
 \([[file:notes.org::A heading]]), names in BUFFER, that file visited in
-major mode MODE; true when it is found. A text is searched as an Org link
+major mode MODE; true when it is found, or looked for in the background, what
+comes of it said then. A text is searched as an Org link
 searches it; an image's view shows the picture inside it a search of
 picture 2 names."))
 

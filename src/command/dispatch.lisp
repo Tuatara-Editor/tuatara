@@ -339,11 +339,11 @@ you do something there."
 
 (defun tell-frame-waits (editor frame)
   "Say in FRAME, one of EDITOR's frames, that what is typed there waits for
-the question asked in another frame, and paint it so."
+the question asked in another frame, and paint it so when its display shows it."
   (let ((words (substitute-command-keys "Waiting for the question in another frame (\\`C-g' there ends it)")))
     (unless (equal (frame-message frame) words)
       (setf (frame-message frame) words)
-      (paint-other-frame editor frame))))
+      (when (frame-shown-p frame) (paint-other-frame editor frame)))))
 
 (defun take-to-its-frame (editor event reading)
   "Deal with EVENT, just read, as the frame of EDITOR it happened in wants.
@@ -378,10 +378,11 @@ that frame's turn."
                                                                   (lambda ()
                                                                     (resize editor (tuatara.frontend:event-width event)
                                                                             (tuatara.frontend:event-height event))))))
-             (paint-other-frame editor frame)
+             (when (frame-shown-p frame) (paint-other-frame editor frame))
              nil)
             ((eq reading :between-commands)
-             (when (or (tuatara.frontend:input-event-p event) (eq (tuatara.frontend:event-kind event) :focus))
+             (when (and (or (tuatara.frontend:input-event-p event) (eq (tuatara.frontend:event-kind event) :focus))
+                        (not (eq (tuatara.frontend:event-kind event) :detached)))
                (select-frame editor frame))
              t)
             ;; a client gone: its frame closed now, its question given up once reached; its words for later
@@ -410,25 +411,50 @@ that frame's turn."
        (eq (tuatara.frontend:event-kind event) :key)
        (tuatara.frontend:mouse-key-p (tuatara.frontend:event-key event))))
 
+(defvar *last-input-time* (get-internal-real-time)
+  "When the editor last read something you did (a key, a paste, the mouse), in
+internal time units: how long you have left the editor alone.")
+
+(defun note-input (event)
+  "Note the time when EVENT, just read from a frontend, is something you did
+\(*LAST-INPUT-TIME*)."
+  (when (tuatara.frontend:input-event-p event)
+    (setf *last-input-time* (get-internal-real-time))))
+
 (defun keep-or-quit-event (editor event)
   "Deal with EVENT, read from the frontend while EDITOR is busy with work of
 its own: true when it is \\`C-g' (QUIT-KEY-P), which is to stop that work.
 Any other key is kept to be handled after it, as typed (EDITOR-UNREAD); a
-window resized is drawn again; a window closed or gone, files dropped, text
-pasted or words to say are dealt with after it. What happened in another
-frame waits for its turn there (TAKE-TO-ITS-FRAME): \\`C-g' there stops nothing here.
+window resized is drawn again; a window closed or gone, the terminal gone,
+files dropped, text pasted or words to say are dealt with after it. What
+happened in another frame waits for its turn there (TAKE-TO-ITS-FRAME): \\`C-g'
+there stops nothing here.
 A key of the mouse while it is not to work is dropped (MOUSE-IGNORED-P)."
+  (unless (mouse-ignored-p event) (note-input event))
   (case (and (not (mouse-ignored-p event)) (take-to-its-frame editor event nil) (tuatara.frontend:event-kind event))
     (:key (or (quit-key-p (tuatara.frontend:event-key event))
               (progn (setf (editor-unread editor) (append (editor-unread editor) (list event)))
                      nil)))
     (:resize (resize editor (tuatara.frontend:event-width event) (tuatara.frontend:event-height event))
-             (tuatara.runtime:ignoring-errors-reported ("drawing the resized window") (redisplay editor))
+             (redisplay-or-say editor)
              nil)
     ((:close :drop :paste :detached :said)
      (setf (editor-deferred editor) (append (editor-deferred editor) (list event)))
      nil)
+    ;; a terminal gone says so at each read: kept once
+    (:quit (unless (frame-closing-p editor)
+             (setf (editor-deferred editor) (append (editor-deferred editor) (list event))))
+           nil)
     (t nil)))
+
+(defun frame-closing-p (editor)
+  "True when the window of the frame worked in was closed, or its terminal is
+gone, and that waits to be dealt with (KEEP-OR-QUIT-EVENT)."
+  (some (lambda (waiting)
+          (and (tuatara.frontend:event-p waiting)
+               (member (tuatara.frontend:event-kind waiting) '(:close :detached :quit))
+               t))
+        (editor-deferred editor)))
 
 (defun pending-quit-p (editor)
   "Read what is waiting to be read from EDITOR's frontend while EDITOR is busy
@@ -439,18 +465,26 @@ with as KEEP-OR-QUIT-EVENT deals with them. NIL at once when nothing waits."
           while (tuatara.frontend:frontend-input-pending-p frontend)
             thereis (keep-or-quit-event editor (tuatara.frontend:frontend-read-event-timeout frontend 1/100)))))
 
+(defun take-in-other-frames (editor)
+  "While a question is open and EDITOR was woken: take in what work in the
+background brought other frames, in an editor running in the background the
+clients that came, and that the editor was asked to end."
+  (when (or (rest (editor-frames editor)) (editor-idle-frontend editor)
+            (host-ending-asked-p tuatara.runtime:*host* editor))
+    (run-inside-question editor nil nil)))
+
 (defun read-event (editor &key timeout ticks pastes between-commands)
   "Read the next event from the frontend, handling a resize here: the screen is
 painted again at the new size at once.
 With TICKS (the command loop), an event of kind :TICK comes back when another
-thread wakes the editor, after a resize, and when no key arrives within
-TIMEOUT seconds. :FOCUS comes back when a frame's window is given the
-keyboard. Without TICKS, only keys and :QUIT come back, for the loops reading
-keys inside a command (the minibuffer, search). The window closed, files
-dropped or text pasted there end the command's question as \\`C-g' does, and
-are handled once the command is done (EDITOR-DEFERRED). A question whose frame
-was closed meanwhile is given up so too. With PASTES (the minibuffer), text
-pasted comes back too.
+thread wakes the editor, after a resize, when no key arrives within TIMEOUT
+seconds, and, in a question, after something done in another frame. :FOCUS
+comes back when a frame's window is given the keyboard. Without TICKS, only
+keys and :QUIT come back, for the loops reading keys inside a command. The
+window closed, files dropped or text pasted there end the command's question
+as \\`C-g' does, and are handled once the command is done (EDITOR-DEFERRED). A
+question whose frame was closed meanwhile is given up so too. With PASTES (the
+minibuffer), text pasted comes back too.
 While it waits the editor counts as idle (TUATARA.RUNTIME:NOTE-EDITOR-BUSY).
 While recorded keys are played their keys come first (PLAYED-EVENT). While
 keys are recorded each key and paste read as typed is added (RECORD-EVENT).
@@ -471,12 +505,15 @@ is read (MOUSE-IGNORED-P)."
                               (tuatara.frontend:frontend-read-event-timeout (frame-frontend frame) timeout)
                               (tuatara.frontend:frontend-read-event (frame-frontend frame)))))
                (tuatara.runtime:note-editor-busy t)
-               (if (mouse-ignored-p event) nil event))))
+               (unless (mouse-ignored-p event)
+                 (note-input event)
+                 event))))
       (loop
         ;; the frame asking was closed by what ran inside its question: the question is given up there
         (when (and (not between-commands) (frame-deleted asking))
           (setf (editor-frame editor) asking)
           (keyboard-quit-signal))
+        (unless (editor-keys-playing editor) (paint-frames-named editor))
         (let* ((frame (editor-frame editor))
                (playing (frame-keys-playing frame))
                (event (cond (playing (played-event editor playing timeout ticks))
@@ -493,11 +530,8 @@ is read (MOUSE-IGNORED-P)."
                              (return (tuatara.frontend:make-event :tick))
                              (redisplay-or-say editor)))
                 ((:tick :focus)
-                 ;; a wake while a question is open: what other frames' work brought is taken in now, and
-                 ;; in an editor in the background, the clients that come and its ending
-                 (when (and (not between-commands) (not playing) (eq (tuatara.frontend:event-kind event) :tick)
-                            (or (rest (editor-frames editor)) (editor-idle-frontend editor)))
-                   (run-inside-question editor nil nil))
+                 (when (and (not between-commands) (not playing) (eq (tuatara.frontend:event-kind event) :tick))
+                   (take-in-other-frames editor))
                  (when ticks (return event)))
                 ;; words from the frontend: said once the question is done, which goes on
                 (:said (if ticks
@@ -514,7 +548,10 @@ is read (MOUSE-IGNORED-P)."
                                event
                                (let ((event (escape-as-quit event)))
                                  (when recording (record-event recording event))
-                                 event))))))))))))
+                                 event)))))))
+          ;; done in another frame, inside the question: a search that gave way to it may go on
+          (when (and ticks (not between-commands) (not playing) (not (frame-deleted asking)))
+            (return (tuatara.frontend:make-event :tick))))))))
 
 (defvar *repeat-maps* (make-hash-table :test 'eq)
   "For each command that can be repeated by a key alone, the keymap of the keys
@@ -697,7 +734,8 @@ WHAT: and its words, or as SAID, a function of the words, has it; a refusal
 in debug mode's log carries the calls under way inside THUNK, cut at the call
 to the function named STOP, under the name NAMING, a function of no
 arguments, gives when given. Running out of memory or stack says Stopped and
-what ran out. The calls are captured in debug mode, or when TRACE-WANTED, a
+what ran out; of memory, once room is made (MAKE-ROOM), that your files are
+best saved. The calls are captured in debug mode, or when TRACE-WANTED, a
 function of no arguments, says so, and SHOWN, when given, is called with the
 error and them. The value is NIL then, else what THUNK returns.
 Work in a buffer whose text is secret (TUATARA.RUNTIME:SECRET-BUFFER-P) counts
@@ -713,12 +751,19 @@ as a secret at hand: the debug log gets no strings of it."
                                   ;; a secret at hand where it was signalled stays so as it is said
                                   (setf secret-then tuatara.runtime:*secret-at-hand*)
                                   (when (and (or tuatara.runtime:*debug-on* (and trace-wanted (funcall trace-wanted)))
-                                             (not (typep e 'quit)))
+                                             ;; with the memory run out there is no room to take down the calls
+                                             (not (typep e '(or quit storage-condition))))
                                     (setf trace (capture-backtrace :stop stop))))))
             (funcall thunk))
         (quit (c)
           (when (eq quit :pass) (error c))
           (when quit (message "~a" (or (quit-words c) quit)))
+          nil)
+        ;; before the errors: running out of memory is one too
+        (storage-condition (e)
+          (let* ((room (make-room e)) (headline (tuatara.runtime:condition-words e :headline t)))
+            (message "Stopped: ~a~@[; ~a~]" headline (and room (save-now-words)))
+            (tuatara.runtime:debug-report :error "~(~a~): ~a" (what) headline))
           nil)
         (error (e)
           (let* ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* secret-then))
@@ -729,11 +774,6 @@ as a secret at hand: the debug log gets no strings of it."
             (tuatara.runtime:debug-report :error "~(~a~): ~a~{~%    ~a~}"
                                           (what) (tuatara.runtime:failure-words e) trace)
             (when shown (funcall shown e trace)))
-          nil)
-        (storage-condition (e)
-          (let ((headline (tuatara.runtime:condition-words e :headline t)))
-            (message "Stopped: ~a" headline)
-            (tuatara.runtime:debug-report :error "~(~a~): ~a" (what) headline))
           nil)))))
 
 (defun call-guarded (what function &rest arguments)
@@ -824,28 +864,30 @@ were given up may be run again later (RUN-COMMAND-BODY)."
          (undo-buffer (current-buffer))
          (undo-since (cons undo-buffer (tuatara.buffer:buffer-undo-stack undo-buffer)))
          (finished nil))
-    (cond
-      ((null function) (message "No command ~a" command))
-      (refusal (message "~a" refusal))
-      (t
-        (flet ((backtrace-shown-p () *backtrace-on-error*)
-               (call ()
-                 (let ((*current-buffer* nil)
-                       (tuatara.buffer:*narrowing-in-force* undo-buffer)
-                       (*command-notes* (list '()))
-                       (*command-undo-since* undo-since))
-                   (setf finished (run-command-body command function undo-buffer))))
-               (naming () (or (editor-this-command editor) command)))
-          (flet ((shown (e trace)
-                   (when (and trace (backtrace-shown-p))
-                     (host-show-backtrace tuatara.runtime:*host* e trace))))
-            (declare (dynamic-extent #'backtrace-shown-p #'call #'naming #'shown))
-            (call-with-guard #'call command 'run-command-body
-                             :naming #'naming :said #'identity :trace-wanted #'backtrace-shown-p
-                             :shown #'shown)))))
-    (unless finished (note-command-failed))
-    (when (live-buffer-p undo-buffer)
-      (tuatara.buffer:merge-undo-groups undo-buffer (cdr undo-since))))
+    ;; no undo limit cuts the steps before they are one
+    (tuatara.buffer:with-histories-kept ()
+      (cond
+        ((null function) (message "No command ~a" command))
+        (refusal (message "~a" refusal))
+        (t
+          (flet ((backtrace-shown-p () *backtrace-on-error*)
+                 (call ()
+                   (let ((*current-buffer* nil)
+                         (tuatara.buffer:*narrowing-in-force* undo-buffer)
+                         (*command-notes* (list '()))
+                         (*command-undo-since* undo-since))
+                     (setf finished (run-command-body command function undo-buffer))))
+                 (naming () (or (editor-this-command editor) command)))
+            (flet ((shown (e trace)
+                     (when (and trace (backtrace-shown-p))
+                       (host-show-backtrace tuatara.runtime:*host* e trace))))
+              (declare (dynamic-extent #'backtrace-shown-p #'call #'naming #'shown))
+              (call-with-guard #'call command 'run-command-body
+                               :naming #'naming :said #'identity :trace-wanted #'backtrace-shown-p
+                               :shown #'shown)))))
+      (unless finished (note-command-failed))
+      (when (live-buffer-p undo-buffer)
+        (tuatara.buffer:merge-undo-groups undo-buffer (cdr undo-since)))))
   (call-guarded 'popup-follow #'popup-follow editor)
   ;; a command may name itself after what it did (EDITOR-THIS-COMMAND), so
   ;; that the next command sees that as the last one; C-u, which only starts
@@ -887,7 +929,10 @@ multiplying it as it runs."
   (let ((base (and (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key))
                    (tuatara.frontend:key-base key)))
         (arg (editor-prefix-argument editor)))
-    (cond ((and (characterp base) (digit-char-p base))
+    (cond ((and (eq arg :minus) (eql base #\0))
+           ;; no figure yet, the sign kept: -05 is -5
+           (echo "\\[universal-argument] -0-") t)
+          ((and (characterp base) (digit-char-p base))
            (let ((digit (digit-char-p base)))
              ;; digits after a C-u that gave 16 begin a number of their own
              (set-prefix editor
@@ -964,7 +1009,7 @@ count, and does nothing else."
     (setf (editor-collecting-prefix editor) nil)
     (case (editor-prefix-argument editor)
       (:fresh (set-prefix editor 4))
-      (:minus (set-prefix editor -1))))
+      (:minus (set-prefix editor -1 :minus))))
   (let* ((spec (tuatara.frontend:key-spec key))
          (specs (append (editor-pending editor) (list spec)))
          (binding (or (resolve-keys editor specs key)

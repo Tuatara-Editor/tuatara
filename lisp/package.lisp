@@ -29,16 +29,17 @@
                 #:octets-words #:parse-decimal #:search-count #:space-or-tab-char-p
                 #:space-or-tab-octet-p #:spaces #:string-at-p
                 #:unescape-with #:string-line-end #:string-line-start #:text-lines
-                #:utf-16-text #:whole-number #:word-char-p #:xml-all-text #:xml-attribute #:xml-child #:xml-children
+                #:utf-16-text #:whole-number #:word-char-p #:word-goes-on-p #:combining-mark-p
+                #:xml-all-text #:xml-attribute #:xml-child #:xml-children
                 #:*xml-deepest* #:xml-element #:xml-element-inner #:xml-element-inside #:xml-elements #:xml-entity
                 #:xml-escape #:xml-find-all #:xml-first-text #:xml-local-children #:xml-local-name #:xml-outermost
                 #:*xml-most-elements*
-                #:xml-name #:xml-parse #:xml-replace-elements #:xml-root #:xml-standard-names #:xml-tag-end
-                #:xml-map-attributes #:xml-text-value #:xml-top-elements #:xml-value)
+                #:xml-name #:xml-name-end-p #:xml-parse #:xml-replace-elements #:xml-root #:xml-standard-names
+                #:xml-tag-end #:xml-map-attributes #:xml-text-value #:xml-top-elements #:xml-value)
   (:documentation "The defaults compiled into the image: the base editing commands, the
 standard key bindings, the modal editing layer (TUATARA NORMAL and INSERT), and the setup function that installs
 them into an editor.")
-  (:export #:install-defaults #:*config-file* #:load-user-config
+  (:export #:install-defaults #:*config-file* #:load-user-config #:drive-answers-p
            #:modal-state #:tuatara-normal #:tuatara-insert
            #:*tuatara-normal-keymap*
            #:*tuatara-insert-keymap*
@@ -49,8 +50,11 @@ them into an editor.")
            ;; what the program's start (src/program/main.lisp) and its window use
            #:*starter-config* #:*daemon-default-name* #:*ssh-program* #:system-ssh #:*client-nursery-octets*
            #:run-bounded #:ssh-environment #:set-collection-policy #:plain-path-p #:daemon-path #:ssh-settings
+           #:ssh-known-name
+           #:ssh-error-path #:ssh-log-arguments #:ssh-refusal-words #:ssh-way-words #:ssh-written
            #:ssh-option-arguments #:gpgconf-path #:write-starter-config #:tuatara-tutor #:start-bare
-           #:ssh-askpass-window-p #:show-start-places #:server-permissions #:say-started-bare #:run-daemon-editor
+           #:write-init-file-report #:call-ending-on-signals
+           #:ssh-window-askpass #:show-start-places #:server-permissions #:say-started-bare #:run-daemon-editor
            #:openssh-version #:open-start-frames #:open-daemon #:merge-files-into #:make-owned-directory
            #:host-refusal #:forget-abandoned-directories #:end-daemon-on-terminate #:directory-refusal
            #:delete-private-directory #:data-file-text #:daemon-name-p #:daemon-directory #:config-path

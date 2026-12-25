@@ -62,7 +62,10 @@ file already there keeps its permissions; a new one is made with MODE less the
 umask; with PRIVATE, the file is for you alone (600) either way. It is written
 into a new file beside it, renamed over it once written and put on disk, so
 that the file is always whole, the old contents or the new, after a power cut
-too. The new file is taken away when it cannot be written whole (a full disk).
+too. The new file has no name until it is whole (OPEN-UNNAMED-AT), so that a
+crash or a power cut leaves nothing of it; where the file system has no such
+files, it is there as .tuatara-write-... (CUT-SHORT-WRITES). It is taken away
+when it cannot be written whole (a full disk).
 Refused (WRITING-REFUSED) where nothing may be written, told by the directory
 opened, in which the new file is made and renamed."
   (let* ((name (native path))
@@ -77,29 +80,59 @@ opened, in which the new file is made and renamed."
              ;; a link not followed is replaced as a new file is made, its target's permissions not taken
              (existing (let ((entry (statx-stamp dirfd own +at-symlink-nofollow+)))
                          (and entry (not (eq (stamp-kind entry) :symlink)) entry))))
-         (call-with-new-entry
-          dirfd temporary mode
-          (lambda (fd)
-            (cond (private (sb-posix:fchmod fd #o600))
-                  (existing (sb-posix:fchmod fd (logand (stamp-mode existing) #o777))))
-            (if (functionp octets)
-                (funcall octets fd)
-                (write-octets fd octets :path name))
-            (flush-fd fd name)
-            (with-octets-sap (old (terminated-octets (tuatara.text:string-octets temporary)))
-              (with-octets-sap (new (terminated-octets own))
-                (multiple-value-bind (result errno) (rename-entry dirfd old dirfd new 0)
-                  (unless (zerop result) (fail "write" name errno))))))
-          :path name)
+         (labels ((write-whole (fd writing)
+                    "The file at FD written by WRITING, a function of it, and on disk."
+                    (cond (private (sb-posix:fchmod fd #o600))
+                          (existing (sb-posix:fchmod fd (logand (stamp-mode existing) #o777))))
+                    (funcall writing fd)
+                    (flush-fd fd name))
+                  (write-contents (fd)
+                    (if (functionp octets) (funcall octets fd) (write-octets fd octets :path name)))
+                  (rename ()
+                    (with-octets-sap (old (terminated-octets (tuatara.text:string-octets temporary)))
+                      (with-octets-sap (new (terminated-octets own))
+                        (multiple-value-bind (result errno) (rename-entry dirfd old dirfd new 0)
+                          (unless (zerop result) (fail "write" name errno))))))
+                  (write-named (writing)
+                    (call-with-new-entry dirfd temporary mode
+                                         (lambda (fd) (write-whole fd writing) (rename))
+                                         :path name)))
+           (let ((unnamed (and (proc-fd-available-p) (open-unnamed-at dirfd mode))))
+             (if (null unnamed)
+                 (write-named #'write-contents)
+                 (unwind-protect
+                      (progn
+                        (write-whole unnamed #'write-contents)
+                        (if (link-unnamed-at unnamed dirfd temporary)
+                            (let ((renamed nil))
+                              (unwind-protect (progn (rename) (setf renamed t))
+                                (unless renamed (unlink-entry-at dirfd temporary))))
+                            ;; a system that will not name it: what it holds written again under a name
+                            (write-named (lambda (fd)
+                                           (sb-posix:lseek unnamed 0 sb-posix:seek-set)
+                                           (copy-descriptor unnamed fd :path name :wipe t)))))
+                   (tuatara.runtime:close-fd-quietly unnamed "the new file for ~a" name)))))
          (sync-directory (parent-path name))))
      :writing "write")
     path))
 
+(defun cut-short-writes (directory &key (seconds 600))
+  "The names in DIRECTORY of new files of REPLACE-FILE that never took the place
+of theirs, as Tuatara or the system went down meanwhile: yours, holding
+something, and not written to for SECONDS, as one still being written would be."
+  (remove-if-not (lambda (name)
+                   (let ((stamp (path-stamp (path-join directory name) :follow nil :failure nil)))
+                     (and stamp (eq (stamp-kind stamp) :regular) (plusp (stamp-size stamp))
+                          (= (stamp-uid stamp) (sb-posix:geteuid))
+                          (> (- (now-nanoseconds) (stamp-mtime stamp)) (* seconds 1000000000)))))
+                 (directory-names directory :keep (lambda (name) (tuatara.text:octets-at-p name ".tuatara-write-")))))
+
 (defun write-private-file (path text &key follow-links)
   "Write TEXT, a string, as the whole of the file at PATH in UTF-8, readable
-and writable by its owner only, in one step (REPLACE-FILE). A symbolic link
-at PATH is replaced, or with FOLLOW-LINKS followed, as REPLACE-FILE says."
-  (replace-file path text :mode #o600 :follow-links follow-links))
+and writable by its owner only, whatever the permissions of a file there
+before, in one step (REPLACE-FILE). A symbolic link at PATH is replaced, or
+with FOLLOW-LINKS followed, as REPLACE-FILE says."
+  (replace-file path text :private t :follow-links follow-links))
 
 (defun write-new-file (path contents &key end (mode #o400) sync)
   "Write CONTENTS, a string (in UTF-8) or octets (the first END of them, when

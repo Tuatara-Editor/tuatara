@@ -496,6 +496,8 @@ character removed from the working out (an embedding, an override or their
 end, a boundary neutral) takes the level of the one before it, an end of
 embedding that of the one after it. Returns the paragraph's level. Makes no
 garbage. Complexity: O(n), but for brackets O(n × 63)."
+  (when (zerop n)
+    (return-from resolve-levels (or paragraph-level 0)))
   (let* ((classes (bidi-scratch-classes scratch))
          (types (bidi-scratch-types scratch))
          (levels (bidi-scratch-levels scratch))
@@ -844,6 +846,8 @@ as large again as needed, so that a line growing a character at a time
 makes them anew seldom."
   (let ((scratch (bidi-cache-scratch cache)) (n 0))
     (declare (type fixnum n))
+    ;; no text's until it is filled: left on the way by an error or C-g, it is not found again for what it held
+    (setf (bidi-paragraph-rope paragraph) nil)
     ;; room for its characters made at once, when it must be; more as they are read, should they be more
     (bidi-scratch-room scratch room)
     (paragraph-room cache paragraph room)

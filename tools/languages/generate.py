@@ -354,6 +354,8 @@ OVERRIDES = {"pascal": {"drop": ["inc"]}, "php": {"drop": ["inc"]}, "sourcepawn"
              "bitbake": {"drop": [{"glob": "conf/*.conf"}, {"glob": "conf/*/*.{inc,conf}"}]},
              "cpp": {"drop": [{"glob": ".hpp.in"}, {"glob": ".h.in"}],
                      "add": [{"glob": "*.hpp.in"}, {"glob": "*.h.in"}]},
+             # debian/rules is a makefile
+             "debian": {"drop": [{"glob": "debian/rules"}]}, "make": {"add": [{"glob": "debian/rules"}]},
              "dbml": {"comment": "//"}, "kconfig": {"comment": "#"}, "wren": {"comment": "//"},
              "hdl": {"comment": "//"}, "pip-requirements": {"comment": "#"},
              "blade": {"block_comment": {"start": "{{--", "end": "--}}"}},

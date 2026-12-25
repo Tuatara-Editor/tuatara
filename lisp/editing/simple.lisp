@@ -37,25 +37,21 @@ too, leaving -N spaces."
 (define-command cycle-spacing ()
   "Change the spaces around point in turn: once, one space (\\[just-one-space],
 a count as there); pressed again, none; a third time, the spaces as they were."
-  (let* ((b (current-buffer))
-         (state (tuatara.buffer:buffer-local b 'cycle-spacing))
-         (again (and state (eq (editor-last-command *editor*) 'cycle-spacing))))
-    (if (not again)
-        (let ((n (prefix)))
-          (multiple-value-bind (start end) (space-bounds b (point) :newlines (minusp n))
-            (setf (tuatara.buffer:buffer-local b 'cycle-spacing)
-                  (list :step 1 :newlines (minusp n)
-                        :original (tuatara.buffer:buffer-string b :start start :end end)
-                        :point-offset (- (point) start)))
-            (goto (tuatara.buffer:buffer-replace b start end (spaces (insert-count (abs n)))))))
-        (destructuring-bind (&key step newlines original point-offset) state
-          (multiple-value-bind (start end) (space-bounds b (point) :newlines newlines)
-            (if (= step 1)
-                (progn (setf (getf (tuatara.buffer:buffer-local b 'cycle-spacing) :step) 2)
-                       (goto (tuatara.buffer:buffer-replace b start end "")))
-                (progn (setf (tuatara.buffer:buffer-local b 'cycle-spacing) nil)
-                       (tuatara.buffer:buffer-replace b start end original)
-                       (goto (+ start point-offset)))))))))
+  (let ((b (current-buffer)))
+    (with-last-run (state b 'cycle-spacing)
+      (destructuring-bind (&key (step 0) (newlines (minusp (prefix))) original point-offset) state
+        (multiple-value-bind (start end) (space-bounds b (point) :newlines newlines)
+          (ecase step
+            (0 (let ((spaces (spaces (insert-count (abs (prefix)))))
+                     (original (tuatara.buffer:buffer-string b :start start :end end))
+                     (point-offset (- (point) start)))
+                 (goto (tuatara.buffer:buffer-replace b start end spaces))
+                 (list :step 1 :newlines newlines :original original :point-offset point-offset)))
+            (1 (goto (tuatara.buffer:buffer-replace b start end ""))
+             (list* :step 2 state))
+            (2 (tuatara.buffer:buffer-replace b start end original)
+             (goto (+ start point-offset))
+             nil)))))))
 
 (defun lisp-buffer-p (buffer)
   "True when BUFFER is in Lisp mode or a mode of a language of its family,
@@ -266,14 +262,14 @@ large buffer is done in the background, as \\[replace-regexp] does it."
 ;;; Transposing
 
 (defun char-mover (buffer position count)
-  "Where COUNT characters on from POSITION of BUFFER is, back when COUNT is
-negative; past either end, an error: \"End of buffer\" or
+  "Where COUNT characters as a reader counts them (CLUSTER-FORWARD) on from
+POSITION of BUFFER is, back when COUNT is negative; past either end, an error: \"End of buffer\" or
 \"Beginning of buffer\"."
   (let ((p position))
     (dotimes (i (abs count) p)
       (cond ((and (plusp count) (>= p (tuatara.buffer:buffer-size buffer))) (refuse "~a" (edge-words t nil)))
             ((and (minusp count) (<= p 0)) (refuse "~a" (edge-words nil nil))))
-      (setf p (tuatara.buffer:buffer-forward-char buffer p (if (plusp count) 1 -1))))))
+      (setf p (cluster-forward buffer p (if (plusp count) 1 -1))))))
 
 (defun word-mover (buffer position count)
   "Where COUNT words on from POSITION of BUFFER end, or where -COUNT words back
@@ -286,7 +282,8 @@ start, as \\[forward-word] and \\[backward-word] go (WORDS-FORWARD)."
   "Where the start of the line COUNT lines on from POSITION's is, back when
 COUNT is negative, for \\[transpose-lines]: going forward past the last line
 makes the line ends it lacks; of a narrowed buffer, the lines of the part
-shown alone."
+shown alone. A byte-order mark the text begins with is no part of its first
+line."
   (if (plusp count)
       (let ((p position) (left count))
         (loop while (and (plusp left) (< (next-line-start buffer p) (tuatara.buffer:buffer-end buffer)))
@@ -303,10 +300,12 @@ shown alone."
               (insert-blank-lines buffer p left)
               (setf p (tuatara.buffer:buffer-end buffer)))))
         p)
-      (let ((p (tuatara.buffer:buffer-line-start buffer position)))
+      (let* ((start (tuatara.buffer:buffer-start buffer))
+             (first (+ start (byte-order-mark-length (tuatara.buffer:buffer-text buffer) start)))
+             (p (max first (tuatara.buffer:buffer-line-start buffer position))))
         (dotimes (i (- count) p)
-          (when (<= p (tuatara.buffer:buffer-start buffer)) (return p))
-          (setf p (tuatara.buffer:buffer-line-start buffer (1- p)))))))
+          (when (<= p first) (return p))
+          (setf p (max first (tuatara.buffer:buffer-line-start buffer (1- p))))))))
 
 (defun mover-aux (mover)
   "The objects MOVER moves over, as TRANSPOSE-OBJECTS takes them: a function
@@ -392,7 +391,7 @@ forward past N characters (back when N is negative); with 0, interchange the
 characters at point and at the mark."
   (let ((b (current-buffer)) (arg (prefix-argument)))
     (when (and (null arg) (plusp (point)) (= (point) (tuatara.buffer:buffer-line-end b (point))))
-      (goto (tuatara.buffer:buffer-forward-char b (point) -1)))
+      (goto (cluster-forward b (point) -1)))
     (transpose-objects b (mover-aux #'char-mover) (prefix))))
 
 (define-command transpose-words ()
@@ -538,8 +537,8 @@ any other in either case."
                      p))
            (found (find-char-occurrence b from char count fold)))
       (cond ((eq found :far)
-             (refuse "~:[~s~;The character~*~] not found within ~d MB"
-                     *secret-at-hand* (string char) (floor *text-scan-limit* (* 1024 1024))))
+             (refuse "~:[~s~;The character~*~] not found within ~a"
+                     *secret-at-hand* (string char) (scan-limit-words)))
             ((null found) (refuse "Search failed~:[: ~s~;~*~]" *secret-at-hand* (string char))))
       (let ((end (if up-to
                      (if forward
@@ -601,7 +600,8 @@ the lines search filters hide, not counted."
 (defun text-counter (double-space abbreviations)
   "Two functions: one that takes a text a character at a time, in order, and one
 that, once the text has ended, gives its sentences, words and characters as
-three values. Words are runs of letters and digits; a sentence ends where
+three values. Words are runs of letters and digits, with the marks joined to
+them; a sentence ends where
 sentence motion ends it (SENTENCE-GAP: at . ? ! … and the closing marks after
 them followed by a blank or a line end, two blanks where sentences are two
 spaces apart, DOUBLE-SPACE), not at the full stop of an abbreviation
@@ -640,7 +640,7 @@ ABBREVIATIONS-READ-BACK), at a blank line, or at the end."
                (setf return-before (char= char #\Return))
                (setf (schar ring (mod chars (length ring))) char)
                (incf chars)
-               (let ((word (word-char-p char)) (blank (blank-char-p char)))
+               (let ((word (word-goes-on-p char in-word)) (blank (blank-char-p char)))
                  (when (and word (not in-word)) (incf words))
                  (setf in-word word)
                  (when ending (follow-ending char blank))

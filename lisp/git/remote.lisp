@@ -29,9 +29,10 @@ whoever wrote that file chose the address, not you.")
 
 (defun git-into-submodules-p (top arguments)
   "On a job's thread: true when git running ARGUMENTS for the repository at
-TOP may clone what .gitmodules names: git submodule, but for submodule add,
-whose address is given it; any command told to take the submodules too; a pull
-or a fetch where the settings say every command does (submodule.recurse)."
+TOP may clone what .gitmodules names. Git submodule may, but for submodule
+add, whose address is given it; so may any command told to take the submodules
+too, and a pull or a fetch where the settings say every command does
+\(submodule.recurse)."
   (let* ((words (git-command-words arguments))
          (command (first words))
          (options (subseq words 0 (position "--" words :test #'string=))))
@@ -67,20 +68,29 @@ directory would find. With SSH, the command running ssh, and ASKING, its
 environment (CALL-ANSWERING-SSH), what ssh asks is put to you in the
 minibuffer: a key not seen before, a key's passphrase. Without, a key's
 passphrase the agent does not hold is asked in ssh's own window on a desktop
-\(SSH-ASKPASS-WINDOW-P), never on the terminal, with no desktop ssh asks
+\(SSH-WINDOW-ASKPASS), never on the terminal, with no desktop ssh asks
 nothing and fails, and a server whose key ssh does not know yet is refused.
-With no ssh installed, git is given a command that fails at once."
-  (let* ((askpass (and (null ssh) (ssh-askpass-window-p)))
+With no ssh installed, git is given a command that fails at once. Ssh keeps its
+log and its error output, where a server's banner comes, in
+*GIT-SSH-DIRECTORY*, when it is set, so that neither passes for git's words,
+each connection its own there, as git may reach several servers."
+  (let* ((askpass (and (null ssh) (ssh-window-askpass)))
          (program (or (first ssh) (system-ssh)))
          ;; a shell runs it: the path quoted unless plain; with none, a failure of the shell's own, found nowhere
          (word (cond ((null program) "exit 1 #")
                      ((plain-path-p program) program)
-                     (t (tuatara.text:shell-quoted program)))))
-    (append (cond (ssh (cons (format nil "GIT_SSH_COMMAND=~a~{ ~a~}" word (rest ssh)) asking))
+                     (t (tuatara.text:shell-quoted program))))
+         ;; git's shell puts the host and the command after it, and its process ID, another each time, for $$
+         (kept (if *git-ssh-directory*
+                   (destructuring-bind (option log &rest level) (ssh-log-arguments *git-ssh-directory*)
+                     (format nil " ~a ~a.$$~{ ~a~} 2>>~a.$$" option (tuatara.text:shell-quoted log) level
+                             (tuatara.text:shell-quoted (ssh-error-path *git-ssh-directory*))))
+                   "")))
+    (append (cond (ssh (cons (format nil "GIT_SSH_COMMAND=~a~{ ~a~}~a" word (rest ssh) kept) asking))
                   (askpass
-                   (list (format nil "GIT_SSH_COMMAND=~a -o StrictHostKeyChecking=yes" word)
+                   (list (format nil "GIT_SSH_COMMAND=~a -o StrictHostKeyChecking=yes~a" word kept)
                          (format nil "SSH_ASKPASS=~a" askpass) "SSH_ASKPASS_REQUIRE=force"))
-                  (t (list (format nil "GIT_SSH_COMMAND=~a -o BatchMode=yes" word))))
+                  (t (list (format nil "GIT_SSH_COMMAND=~a -o BatchMode=yes~a" word kept))))
             (list (format nil "GIT_ALLOW_PROTOCOL=~a" protocols) (format nil "GIT_CONFIG_COUNT=~d" (length settings)))
             (loop for (key value) in settings
                   for i from 0
@@ -96,13 +106,14 @@ the places it may reach when it takes their addresses from .gitmodules
 meanwhile when someone can answer (CALL-ANSWERING-SSH)."
   (if (eq (first environment) :network)
       (call-answering-ssh (format nil "the server of git ~a" (or (first (git-command-words arguments)) ""))
-                          (lambda (ssh asking)
-                            (funcall function
-                                     (append (git-network-variables ssh asking '()
-                                                                    (if (git-into-submodules-p top arguments)
-                                                                        *git-submodule-protocols*
-                                                                        *git-protocols*))
-                                             (rest environment)))))
+                          (lambda (ssh asking directory)
+                            (let ((*git-ssh-directory* directory))
+                              (funcall function
+                                       (append (git-network-variables ssh asking '()
+                                                                      (if (git-into-submodules-p top arguments)
+                                                                          *git-submodule-protocols*
+                                                                          *git-protocols*))
+                                               (rest environment))))))
       (funcall function environment)))
 
 (defparameter *git-network-commands* '("fetch" "pull" "push" "clone" "ls-remote" "fetch-pack" "send-pack"

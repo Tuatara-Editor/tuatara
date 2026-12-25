@@ -368,6 +368,35 @@ given)."
                    while (< (the fixnum (first entry)) end)
                    collect entry)))))
 
+(defun csv-column-keep (state result stamp)
+  "Keep RESULT, just read, first among those STATE holds, STAMP the state's
+before it was read. Those for the text as it was, or for narrower widths, are
+let go, then the oldest past *CSV-COLUMN-RESULTS-KEPT* of them or past the
+replacements they may hold (*CSV-COLUMN-ENTRIES-KEPT*). When a column widened,
+what was given before for this text is drawn anew."
+  (let ((kept (csv-column-state-kept state))
+        (version (csv-column-result-version result))
+        (stamp-now (csv-column-result-stamp result)))
+    (when (and (/= stamp-now stamp)
+               (find-if (lambda (r) (eq (csv-column-result-version r) version)) kept))
+      (incf tuatara.display:*replacements-generation*))
+    (flet ((current-p (r)
+             (and (eq (csv-column-result-version r) version) (= (csv-column-result-stamp r) stamp-now))))
+      (let ((cap (max *csv-column-entries-kept*
+                      (* 4 (loop for r in (cons result kept)
+                                 when (current-p r)
+                                   maximize (length (csv-column-result-tails r)))))))
+        (declare (type fixnum cap))
+        (setf (csv-column-state-kept state)
+              (cons result
+                    (loop with entries of-type fixnum = (length (csv-column-result-tails result))
+                          for r in kept
+                          for count from 1 below *csv-column-results-kept*
+                          when (current-p r)
+                            do (incf entries (length (csv-column-result-tails r)))
+                               (when (> entries cap) (loop-finish))
+                            and collect r)))))))
+
 (defun csv-column-replacements (buffer start end)
   "What a window shows in place of the text of BUFFER, a CSV or TSV buffer
 set in columns (\\[csv-column-mode]), from START below END, as
@@ -378,8 +407,10 @@ Each stretch asked for is answered from one read before that holds it, while
 the text, the widths and the settings are as they were
 \(*CSV-COLUMN-RESULTS-KEPT*); else the records from the one holding START are
 read, no more than +CSV-COLUMN-REACH+ octets of them, a column's width
-growing to its widest field read, never narrowing. Complexity: O(log
-replacements kept) for a stretch held, O(the octets read) for one read."
+growing to its widest field read, never narrowing; what a record holds past
+that is given as it is, nothing read. Complexity: O(the stretches kept, at
+most *CSV-COLUMN-RESULTS-KEPT*, and log the replacements in one) for a stretch
+held, O(the octets read) for one read."
   (declare (type fixnum start end))
   (let* ((state (csv-column-state buffer))
          (version (tuatara.buffer:buffer-version buffer))
@@ -399,52 +430,43 @@ replacements kept) for a stretch held, O(the octets read) for one read."
             (fill-pointer (csv-column-state-parts state)) 0)
       (csv-column-measure state buffer 0 (min size +csv-column-header-reach+) limit :one t))
     (let* ((kept (csv-column-state-kept state))
-           (held (find-if (lambda (result)
-                            (and (eq (csv-column-result-version result) version)
-                                 (= (csv-column-result-stamp result) (csv-column-state-stamp state))
-                                 (= (csv-column-result-tab-width result) tab-width)
-                                 (= (csv-column-result-limit result) limit)
-                                 (eq (csv-column-result-hide result) hide)
-                                 (eq (csv-column-result-invisible result) invisible)
-                                 (eq (csv-column-result-crlf result) crlf)
-                                 (<= (csv-column-result-from result) start)
-                                 (or (<= end (csv-column-result-stop result))
-                                     (= (csv-column-result-stop result) size))))
-                          kept)))
-      (cond (held
+           (record nil)
+           (held (flet ((held-p (result)
+                          (and (eq (csv-column-result-version result) version)
+                               (= (csv-column-result-stamp result) (csv-column-state-stamp state))
+                               (= (csv-column-result-tab-width result) tab-width)
+                               (= (csv-column-result-limit result) limit)
+                               (eq (csv-column-result-hide result) hide)
+                               (eq (csv-column-result-invisible result) invisible)
+                               (eq (csv-column-result-crlf result) crlf))))
+                   (or (find-if (lambda (result)
+                                  (and (held-p result)
+                                       (<= (csv-column-result-from result) start)
+                                       (or (<= end (csv-column-result-stop result))
+                                           (= (csv-column-result-stop result) size))))
+                                kept)
+                       ;; a record longer than is read of one: what was read of it is all there is to give
+                       (progn
+                         (setf record (csv-record-start buffer (tuatara.text:rope-line-start rope (min start size))))
+                         (find-if (lambda (result)
+                                    (and (held-p result)
+                                         (= (csv-column-result-from result) record)
+                                         (= (csv-column-result-stop result) (+ record +csv-column-reach+))))
+                                  kept))))))
+      (cond ((and record (>= start (+ record +csv-column-reach+))) '())
+            (held
              ;; the one used last first
              (unless (eq held (first kept))
                (setf (csv-column-state-kept state) (cons held (delete held kept :count 1))))
              (csv-column-answer held start end))
             (t
-             (let* ((record (csv-record-start buffer (tuatara.text:rope-line-start rope (min start size))))
-                    (stop (min end size (+ record +csv-column-reach+))))
+             (let* ((stop (min end size (+ record +csv-column-reach+))))
                (setf (fill-pointer (csv-column-state-parts state)) 0)
                (csv-column-measure state buffer record stop limit)
-               (let* ((stamp-now (csv-column-state-stamp state))
-                      (result (make-csv-column-result version stamp-now tab-width limit hide invisible crlf record stop
-                                                      (csv-column-entries state buffer limit))))
-                 ;; widened: what was given before for this text is padded too narrow now
-                 (when (and (/= stamp-now stamp)
-                            (find-if (lambda (r) (eq (csv-column-result-version r) version)) kept))
-                   (incf tuatara.display:*replacements-generation*))
-                 ;; those for text as it was, or narrower widths, let go; then the oldest past the limits
-                 (flet ((current-p (r)
-                          (and (eq (csv-column-result-version r) version) (= (csv-column-result-stamp r) stamp-now))))
-                   (let ((cap (max *csv-column-entries-kept*
-                                   (* 4 (loop for r in (cons result kept)
-                                              when (current-p r)
-                                                maximize (length (csv-column-result-tails r)))))))
-                     (declare (type fixnum cap))
-                     (setf (csv-column-state-kept state)
-                           (cons result
-                                 (loop with entries of-type fixnum = (length (csv-column-result-tails result))
-                                       for r in kept
-                                       for count from 1 below *csv-column-results-kept*
-                                       when (current-p r)
-                                         do (incf entries (length (csv-column-result-tails r)))
-                                            (when (> entries cap) (loop-finish))
-                                         and collect r)))))
+               (let ((result (make-csv-column-result version (csv-column-state-stamp state) tab-width limit hide
+                                                     invisible crlf record stop
+                                                     (csv-column-entries state buffer limit))))
+                 (csv-column-keep state result stamp)
                  (csv-column-answer result start end))))))))
 
 (define-command csv-column-widen (:cursors :once)

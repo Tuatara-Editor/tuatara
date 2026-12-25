@@ -926,3 +926,45 @@ struct S {
            (tuatara.defaults::show-list-text b "one two" '() (vector (list 4 7 (lambda () nil))) :point :button)
            (is = 4 (tuatara.buffer:buffer-point b)))
       (tuatara.buffer:kill-buffer b))))
+
+(define-test (lists fill-leaves-point-by-its-word-in-a-comment)
+  ;; the marks before each line's words are counted neither before nor after the fill
+  (let ((tuatara-user:*fill-ask-column* nil) (tuatara.defaults::*modal-editing* nil))
+    (loop for (mode form at) in '((:lisp-mode ";; one two~%;; three four five~%;; six seven~%" "seven")
+                                  (:lisp-mode ";; one two~%;; three four five~%;; six seven~%" "four")
+                                  (:text-mode "> one two~%> three four five~%> six seven~%" "seven")
+                                  (:text-mode "- one two~%  three four five~%  six seven~%" "four"))
+          do (let* ((text (format nil form))
+                    (editor (nth-value 1 (session-in mode text "C-u 1 4 M-q" :point (+ 2 (search at text)))))
+                    (point (session-point editor)))
+               (is string= at (subseq (session-text editor) (- point 2) (+ point (length at) -2)) "~a ~s" mode at)))))
+
+(define-test (lists fill-in-a-narrowed-buffer)
+  ;; the part of the paragraph shown is filled, the rest left
+  (let ((tuatara-user:*fill-ask-column* nil))
+    (flet ((filled (mode text from to)
+             (session-text (nth-value 1 (run-keys-in-turns
+                                         (list (lambda ()
+                                                 (let ((b (tuatara.command:current-buffer)))
+                                                   (tuatara.buffer:narrow-buffer b (search from text) (search to text))
+                                                   (setf (tuatara.buffer:buffer-point b) (search from text))))
+                                               "C-u 7 0 M-q")
+                                         :text text :mode mode)))))
+      (is string= (format nil "a~%b c~%d~%")
+          (filled 'tuatara.defaults::text-mode (format nil "a~%b~%c~%d~%") "b" "d"))
+      (is string= (format nil "(defun f ()~%  \"S.~%a~%b c~%d\"~%  1)")
+          (filled 'tuatara.defaults::lisp-mode (format nil "(defun f ()~%  \"S.~%a~%b~%c~%d\"~%  1)")
+                  (format nil "b~%c") (format nil "d\""))))))
+
+(define-test (lists fill-region-fills-what-is-selected-when-asked)
+  ;; text put in before the selection while the column is asked for: the lines selected are filled all the same
+  (let ((tuatara-user:*fill-ask-column* t))
+    (is string= (format nil "new~%new~%~%a~%b~%~%c d~%")
+        (session-text (nth-value 1 (run-keys-in-turns
+                                    (list "M-x f i l l - r e g i o n RET"
+                                          (lambda ()
+                                            (tuatara.buffer:buffer-insert (tuatara.buffer:find-buffer "*scratch*") 0
+                                                                          (format nil "new~%new~%~%")))
+                                          "RET")
+                                    :text (format nil "a~%b~%~%c~%d~%") :point 5 :mark 9
+                                    :mode 'tuatara.defaults::text-mode))))))

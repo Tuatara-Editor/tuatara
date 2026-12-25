@@ -50,6 +50,29 @@ threads, the scope let go once they have all ended."
                                       :capture nil :seconds 10 :environment (scope-environment)))
          path)))
 
+(sb-ext:defglobal **scope-holds-memory** :untried
+  "Whether the memory of a scope is seen to be held (SCOPE-HOLDS-MEMORY-P): T
+or NIL, or :UNTRIED before it is first needed.")
+
+(defun scope-holds-memory-p (path)
+  "True when a program put in a scope by systemd-run at PATH (TRY-SCOPE) reads
+in its control group the limit of memory the scope was given. NIL when it reads
+another or none, as where the service manager may not hold memory and says
+nothing of it. Tried the first time it is needed; a try that read no limit at
+all, as one that took too long, is made again the next time."
+  (if (not (eq **scope-holds-memory** :untried))
+      **scope-holds-memory**
+      (let* ((total (* 64 1024 1024))
+             (read (program-output
+                    (append (list path) (scope-arguments total (scope-name))
+                            '("/bin/sh" "-c"
+                              "IFS=: read -r _ _ group < /proc/self/cgroup && cat \"/sys/fs/cgroup$group/memory.max\""))
+                    :seconds 10 :environment (scope-environment)))
+             (held (equal (format nil "~d~%" total) read)))
+        (when (plusp (length read))
+          (setf **scope-holds-memory** held))
+        held)))
+
 ;;; Scopes named for the editor that made them
 
 (defparameter *scope-prefix* "tuatara-sandbox-"

@@ -30,32 +30,6 @@ NAME/."
 
 ;;; The words of paragraphs, and other words put in their place
 
-(defun odt-map-tokens (xml function)
-  "Call FUNCTION with each piece of XML in order, where it begins and ends and
-what it is: :TEXT, :OPEN, :CLOSE or :EMPTY for a tag, :OTHER for a comment or a
-declaration."
-  (let ((p 0) (n (length xml)))
-    (loop while (< p n)
-          do (let* ((tag (char= (char xml p) #\<))
-                    (next (and tag (< (1+ p) n) (char xml (1+ p))))
-                    (comment (and (eql next #\!) (eql p (search "<!--" xml :start2 p :end2 (min n (+ p 4))))))
-                    (end (cond ((not tag) (or (position #\< xml :start p) n))
-                               (comment (let ((close (search "-->" xml :start2 (+ p 4)))) (if close (+ close 3) n)))
-                               (t (let ((close (xml-tag-end xml p))) (if close (1+ close) n))))))
-               (funcall function p end
-                        (cond ((not tag) :text)
-                              ((member next '(#\! #\?)) :other)
-                              ((eql next #\/) :close)
-                              ((and (> end (+ p 2)) (char= (char xml (- end 2)) #\/)) :empty)
-                              (t :open)))
-               (setf p end)))))
-
-(defun odt-tag-name (xml start)
-  "The name in the opening or empty tag of XML at START."
-  (subseq xml (1+ start) (or (position-if (lambda (c) (find c '(#\Space #\Tab #\Newline #\Return #\/ #\>))) xml
-                                          :start (1+ start))
-                             (length xml))))
-
 (defun odt-element-character (name)
   "The character the element NAME, one that holds nothing, stands for in a
 paragraph's words, as a string: a space, a tab or a line end; NIL for another."
@@ -75,19 +49,14 @@ each (START END XML), in order and apart: XML where the words from START below
 END begin, nothing for the rest of them. Not for a chunk no edit touches."
   (dolist (chunk chunks)
     (destructuring-bind (start words element-p) (rest chunk)
-      (let ((end (+ start (length words))) (p start) (touched nil))
-        ;; those before this chunk are done with
-        (loop while (and edits (<= (second (first edits)) start)) do (pop edits))
-        (let ((new (with-output-to-string (out)
-                     (loop for (from to xml) in edits
-                           while (< from end)
-                           do (setf touched t)
-                              (when (< p from) (xml-escape words :stream out :start (- p start) :end (- from start)))
-                              (when (>= from start) (write-string xml out))
-                              (setf p (max p (min to end))))
-                     (when (and touched (< p end) (not element-p))
-                       (xml-escape words :stream out :start (- p start))))))
-          (when touched (funcall put chunk new)))))))
+      (declare (ignore element-p))
+      ;; those before this chunk are done with
+      (loop while (and edits (<= (second (first edits)) start)) do (pop edits))
+      (let ((out (make-string-output-stream)))
+        (when (office-map-edits words start edits
+                                (lambda (from to) (xml-escape words :stream out :start from :end to))
+                                (lambda (xml) (write-string xml out)))
+          (funcall put chunk (get-output-stream-string out)))))))
 
 (defun odt-map-paragraphs (xml function)
   "XML, a part of an OpenDocument text, with each paragraph and heading changed
@@ -116,55 +85,41 @@ note, are not its own: their paragraphs come first. Complexity: O(XML)."
                          (change (odt-replace-in-chunks chunks change
                                                         (lambda (chunk new)
                                                           (setf (aref tokens (first chunk)) new)))))))))
-      (odt-map-tokens
+      (office-map-tokens
        xml
        (lambda (start end kind)
          (vector-push-extend (subseq xml start end) tokens)
          (case kind
            (:text (add (xml-text-value (subseq xml start end)) nil))
-           (:empty (let ((character (odt-element-character (odt-tag-name xml start))))
+           (:empty (let ((character (odt-element-character (office-tag-name xml start))))
                      (when character (add character t))))
-           (:open (let ((name (odt-tag-name xml start)))
+           (:open (let ((name (office-tag-name xml start)))
                     (cond ((member name '("text:p" "text:h") :test #'string=)
                            (push (list name (1- (fill-pointer tokens)) '() 0) open))
                           ((odt-paragraph-holder-p name) (push (list name) open)))))
-           (:close (let ((name (odt-tag-name xml (1+ start))))
+           (:close (let ((name (office-tag-name xml (1+ start))))
                      (when (equal name (first (first open)))
                        (let ((ended (pop open)))
                          (when (rest ended) (finish ended))))))))))
     (with-output-to-string (out) (loop for token across tokens do (write-string token out)))))
 
+(defun odt-paragraph-words (paragraph)
+  "The words of PARAGRAPH, a paragraph or heading of an OpenDocument text as XML,
+without those of a frame's text box or a note in it."
+  (let ((words ""))
+    ;; what it holds comes first, its own words last
+    (odt-map-paragraphs paragraph (lambda (own tag) (declare (ignore tag)) (setf words own) nil))
+    words))
+
 (defun odt-xml-text (xml)
   "The words of XML, a part of an OpenDocument text or an element of one, its tags left out."
   (with-output-to-string (out)
-    (odt-map-tokens xml (lambda (start end kind)
+    (office-map-tokens xml (lambda (start end kind)
                           (case kind
                             (:text (write-string (xml-text-value (subseq xml start end)) out))
-                            (:empty (write-string (or (odt-element-character (odt-tag-name xml start)) "") out)))))))
+                            (:empty (write-string (or (odt-element-character (office-tag-name xml start)) "") out)))))))
 
 ;;; Filling
-
-(defun odt-template-edits (text)
-  "What stands for the places and conditions in TEXT, a paragraph's words, as
-ODT-MAP-PARAGRAPHS takes it."
-  (let ((edits '()) (p 0))
-    (flet ((up-to (start) (when (< p start) (push (list p start "") edits))))
-      (map-template-spans text
-                          (lambda (start end)
-                            (up-to start)
-                            (setf p end))
-                          (lambda (place start)
-                            (up-to start)
-                            (let ((*template-date-format* (getf place :date)) (size (getf place :size)))
-                              (setf p (+ start (getf place :end)))
-                              (push (list start p
-                                          (or (apply #'office-field (getf place :name) (getf place :way)
-                                                     (and size (list (first size) (office-length (second size)))))
-                                              ""))
-                                    edits)))
-                          #'office-has-value-p :unclosed :skip)
-      (up-to (length text)))
-    (nreverse edits)))
 
 (defun odt-fill-xml (xml)
   "XML, a part of a template, its places filled (rows, runs of paragraphs, then
@@ -172,7 +127,10 @@ each paragraph); a paragraph holding only {{{body}}} as *OFFICE-BODY-MARK*, one
 holding only {{{contents}}} as the contents, and one holding only a picture's
 place that has none left out."
   (odt-map-paragraphs
-   (office-keep-blocks (office-keep-rows xml "table:table-row" #'odt-xml-text) "text:p" #'odt-xml-text)
+   (office-without-empty-tables
+    (office-keep-blocks (office-keep-rows xml "table:table-row" #'odt-xml-text) '("text:p" "text:h")
+                        #'odt-paragraph-words)
+    "table:table" "table:table-row")
    (lambda (text tag)
      (let ((alone (string-trim '(#\Space #\Tab) text)))
        (cond ((not (search "{{{" text)) nil)
@@ -184,7 +142,7 @@ place that has none left out."
              (t (multiple-value-bind (name way) (office-place alone)
                   (if (and name (eq way :path) (not (office-has-value-p name)))
                       ""
-                      (odt-template-edits text)))))))))
+                      (office-template-edits text)))))))))
 
 ;;; What the template's styles and pages say
 
@@ -227,7 +185,7 @@ styles it is based on, or from what all paragraphs have; NIL for none."
 (defun odt-page-begun (tag)
   "The mark of a new page (ODT-BREAK) when the paragraph of the template that TAG
 opens begins one, else an empty string: what takes its place begins it too."
-  (let* ((name (xml-value tag (odt-tag-name tag 0) "text:style-name"))
+  (let* ((name (xml-value tag (office-tag-name tag 0) "text:style-name"))
          (styles (odt-template-styles *office-document*))
          (master (and styles name (odt-style-master styles "paragraph" name))))
     (cond ((null styles) "")
@@ -333,7 +291,7 @@ written: said to be anything else, its words could be read as tags."
          (added '()))
     (loop for (prefix . uri) in (odt-namespaces)
           for name = (concatenate 'string "xmlns:" prefix)
-          for bound = (xml-value (concatenate 'string tag ">") (odt-tag-name xml at) name)
+          for bound = (xml-value (concatenate 'string tag ">") (office-tag-name xml at) name)
           do (cond ((null bound) (push (format nil " ~a=\"~a\"" name uri) added))
                    ((string/= bound uri)
                     (refuse "The template writes ~a: for ~a, not for what OpenDocument means by it" prefix bound))))
@@ -342,9 +300,8 @@ written: said to be anything else, its words could be read as tags."
 (defun odt-add-styles (xml holder before styles)
   "XML, a part of a template, with STYLES, XML of styles, at the end of its
 element HOLDER, made in front of the element BEFORE when it has none."
-  (let ((xml (cl-ppcre:regex-replace (format nil "<~a\\s*/>" holder) xml (format nil "<~a></~:*~a>" holder)))
-        (closing (format nil "</~a>" holder)))
-    (if (search closing xml)
+  (let ((closing (format nil "</~a>" holder)))
+    (if (xml-element xml holder)
         (template-merge-into xml closing styles)
         (let ((at (or (search (format nil "<~a" before) xml) (refuse "The template has no ~a" before))))
           (format nil "~a<~a>~a~a~a" (subseq xml 0 at) holder styles closing (subseq xml at))))))
@@ -424,18 +381,25 @@ already."
 note's text written: its content and styles filled, with the styles they need
 added, and its settings and pictures as they are. What says who made the
 template is never among them."
-  (setf (org-export-refused *org-export*) (template-refused-pictures (odt-template-text parts)))
+  (template-take-in (odt-template-text parts))
+  (template-note-places-left (loop for name in '("content.xml" "styles.xml")
+                                   for xml = (template-part-text parts name)
+                                   when xml collect (cons name xml))
+                             (lambda (name xml)
+                               (declare (ignore name))
+                               (with-output-to-string (out)
+                                 (odt-map-paragraphs xml (lambda (words tag)
+                                                           (declare (ignore tag))
+                                                           (write-line words out)
+                                                           nil)))))
   (let* ((content (odt-fill-xml (odt-bind-namespaces (template-part-text parts "content.xml"))))
-         (at (search *office-body-mark* content))
-         (content (if at
-                      (concatenate 'string (subseq content 0 at) body
-                                   (subseq content (+ at (length *office-body-mark*))))
-                      (progn (export-note "The template has no {{{body}}} alone in a paragraph: the text is left out")
-                             content)))
+         (content (multiple-value-bind (before after) (office-around-body content)
+                    (if before (concatenate 'string before body after) content)))
          (content (odt-place-breaks content))
          (turned (getf (odt-masters *office-document*) :landscape))
          (styles (odt-fill-xml (odt-bind-namespaces (or (template-part-text parts "styles.xml")
                                                         (odt-part "document-styles" "<office:master-styles/>")))))
+         (styles (office-without-body styles *office-body-in-header*))
          (styles (odt-template-styles-part styles))
          (styles (if (and turned (search (format nil "style:master-page-name=\"~a\"" turned) (odt-made-styles)))
                      (odt-add-landscape styles)

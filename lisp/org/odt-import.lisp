@@ -30,14 +30,15 @@
 (defparameter *odt-import-left-out*
   (let ((table (make-hash-table :test 'equal)))
     (loop for (words . names) in
-          '(("its tracked changes left out, as if accepted" "text:tracked-changes" "text:change" "text:change-start"
-             "text:change-end")
+          `((,*template-changes-left-out* "text:tracked-changes" "text:change" "text:change-start"
+             "text:change-end" "table:tracked-changes" "office:change-info")
             ("its comments left out" "office:annotation" "office:annotation-end")
             ("its macros left out" "office:scripts" "office:event-listeners" "script:event-listener"
              "script:event-listeners" "presentation:event-listener" "text:script")
             ("its forms left out" "office:forms" "form:form" "draw:control" "xforms:model")
             ("its embedded objects left out" "draw:object" "draw:object-ole" "draw:applet" "draw:plugin"
              "draw:floating-frame" "math:math")
+            ("its signature lines left out" "loext:signatureline")
             ("its pictures written into the text itself left out" "office:binary-data")
             ("what it takes from databases and other documents left out" "text:section-source" "office:dde-source"
              "text:dde-connection-decls" "text:dde-connection-decl" "table:table-source" "table:cell-range-source"
@@ -52,106 +53,73 @@
   "The elements an import of an OpenDocument text leaves out whole, each with
 what is said of it, or T when nothing is.")
 
-(defparameter *odt-import-unwrapped*
-  (let ((table (make-hash-table :test 'equal)))
-    (dolist (name '("placeholder" "conditional-text" "variable-set" "variable-get" "variable-input" "user-field-get"
-                    "user-field-input" "user-defined" "expression" "execute-macro" "dde-connection" "database-display"
-                    "database-name" "database-row-number" "file-name" "template-name" "sheet-name" "author-initials"
-                    "sender-firstname" "sender-lastname" "sender-initials" "sender-title" "sender-position"
-                    "sender-email" "sender-phone-private" "sender-fax" "sender-company" "sender-phone-work"
-                    "sender-street" "sender-city" "sender-postal-code" "sender-country" "sender-state-or-province"
-                    "subject" "keywords" "description" "printed-by" "print-time" "print-date" "creation-time"
-                    "creation-date" "modification-time" "modification-date" "editing-cycles" "editing-duration"
-                    "measure" "text-input" "drop-down" "title" "creator" "initial-creator" "author-name")
-                  table)
-      (setf (gethash (concatenate 'string "text:" name) table) t))
-    (setf (gethash "loext:content-control" table) t)
-    table)
-  "The elements of an OpenDocument text, its fields, whose words an import keeps as text.")
-
-(defun odt-import-link-p (address)
-  "True when ADDRESS, what words of a document are linked to, is a page, mail or
-a place in the document itself, never a script or a file."
-  (and (cl-ppcre:scan "(?i)\\A(?:https?://|mailto:|#)" address) t))
+(defun odt-import-picture-original (name)
+  "The part of the document being imported whose name in the template is NAME (ODT-IMPORT-PICTURE-NAME)."
+  (loop for (kind . original) being the hash-keys of (template-import-names *template-import*) using (hash-value own)
+        when (and original (eq kind :part) (uiop:string-prefix-p (format nil "Pictures/~a" own) name)
+                  (string= name (odt-import-picture-name original)))
+          return original
+        finally (return name)))
 
 (defun odt-import-picture-p (address)
   "True when ADDRESS, what a picture of a document is, is a picture among its
 own parts (OFFICE-PICTURE-PART-P)."
   (and (uiop:string-prefix-p "Pictures/" address) (safe-part-name-p address) (office-picture-part-p address)))
 
+(defun odt-import-picture-name (part)
+  "The name a template has for the picture PART of the document it is made from:
+its own where LibreOffice gave it, else one like it with a number."
+  (if (cl-ppcre:scan "\\APictures/(?:[0-9A-F]{8,64}|image\\d*)\\.[A-Za-z]{3,4}\\z" part)
+      part
+      (format nil "Pictures/~a~@[~a~]" (template-import-own-name :part part "part_~d")
+              (cl-ppcre:scan-to-strings "\\.[A-Za-z]{1,5}\\z" part))))
+
 (defun odt-import-reaching-p (name address)
   "True when the element NAME with the xlink:href ADDRESS leads anywhere but
 where a template may: a link's to a page, anything else's to the document's own
 pictures."
-  (not (if (string= name "text:a") (odt-import-link-p address) (odt-import-picture-p address))))
+  (not (if (string= name "text:a") (template-import-link-p address) (odt-import-picture-p address))))
 
-;;; One pass over the XML
-
-(defun odt-change-elements (xml decide)
-  "XML with its elements changed as DECIDE says, called with the name and tag of
-each in order: NIL keeps it, :DROP takes it away with all in it, :UNWRAP keeps
-what is in it alone, and a function is called with the XML in it, changed
-already, and returns what stands in the element's place. Comments and
-declarations are left out, but for the one XML begins with. Complexity: O(XML)."
-  ;; the elements open, innermost first: (WHAT OUT), OUT the stream written to before it
-  (let ((open '()) (out (make-string-output-stream)) (dropped 0))
-    (odt-map-tokens
-     xml
-     (lambda (start end kind)
-       (ecase kind
-         (:other (when (and (zerop start) (uiop:string-prefix-p "<?xml " xml))
-                   (write-string xml out :start start :end end)))
-         (:text (when (zerop dropped) (write-string xml out :start start :end end)))
-         ((:open :empty)
-          (let* ((empty (eq kind :empty))
-                 (what (if (plusp dropped) :drop (funcall decide (odt-tag-name xml start) (subseq xml start end)))))
-            (cond (empty (cond ((null what) (write-string xml out :start start :end end))
-                               ((functionp what) (write-string (funcall what "") out))))
-                  (t (push (list what out) open)
-                     (when (> (length open) *xml-deepest*)
-                       (refuse "The document nests its XML more than ~d deep: nothing made" *xml-deepest*))
-                     (cond ((null what) (write-string xml out :start start :end end))
-                           ((eq what :drop) (incf dropped))
-                           ((functionp what) (setf out (make-string-output-stream))))))))
-         (:close
-          (destructuring-bind (&optional what before) (or (pop open) (refuse "The document's XML is not whole"))
-            (cond ((null what) (write-string xml out :start start :end end))
-                  ((eq what :drop) (decf dropped))
-                  ((functionp what)
-                   (let ((inside (get-output-stream-string out)))
-                     (setf out before)
-                     (write-string (funcall what inside) out)))))))))
-    (when open (refuse "The document's XML is not whole"))
-    (get-output-stream-string out)))
-
-(defun odt-import-field (name tag)
-  "What makes the field NAME of a document, its opening TAG, a place: a function
-of the XML in it (ODT-CHANGE-ELEMENTS) that notes the field; NIL for an element
-that is no field to fill, or says no name."
-  (flet ((of (attribute)
-           (let ((value (xml-value tag name attribute))) (and value (plusp (length value)) value)))
-         (place (key kind label)
-           (lambda (inside)
-             (let ((choices (mapcar #'xml-text-value
-                                    (cl-ppcre:all-matches-as-strings
-                                     #.(concatenate 'string "(?<=<loext:list-item loext:display-text=\")[^\"]+|"
-                                                    "(?<=<text:label text:value=\")[^\"]+")
-                                     inside))))
-               (template-field key (if choices :list kind) :example (string-trim " " (odt-xml-text inside))
-                                                           :label label :choices choices))
-             (format nil "{{{~a}}}" key))))
-    (let ((label (cond ((string= name "loext:content-control") (or (of "loext:tag") (of "loext:alias")))
-                       ((string= name "text:text-input") (of "text:description"))
-                       ((member name '("text:drop-down" "text:user-defined" "text:user-field-get") :test #'string=)
-                        (of "text:name")))))
-      (cond (label (place (template-field-key label)
-                          (cond ((or (of "loext:date") (template-date-label-p label)) :date)
-                                ((of "loext:checkbox") :checkbox)
-                                (t :text))
-                          (or (of "loext:alias") label)))
-            ((string= name "text:title") (place "title" :text "Title"))
-            ((member name '("text:creator" "text:initial-creator" "text:author-name") :test #'string=)
-             (place "author" :text "Author"))))))
+(defun odt-import-field (name tag kind)
+  "What stands in a template for the field NAME of a document, its opening TAG,
+of KIND (*ODT-KNOWN-ELEMENTS*), as OFFICE-CHANGE-ELEMENTS takes it: a place, its
+field noted, or the field with nothing in it (:TODAY)."
+  (labels ((of (attribute)
+             (let ((value (xml-value tag name attribute))) (and value (plusp (length value)) value)))
+           (gone () (template-import-took :fields (subseq name 5)) :drop)
+           (place (key kind label &key shown)
+             ;; with SHOWN its words are what the field has to begin with
+             (lambda (inside)
+               (let ((choices (mapcar #'xml-text-value
+                                      (cl-ppcre:all-matches-as-strings
+                                       #.(concatenate 'string "(?<=<loext:list-item loext:display-text=\")[^\"]+|"
+                                                      "(?<=<text:label text:value=\")[^\"]+")
+                                       inside))))
+                 (template-field key (if choices :list kind)
+                                 :example (and shown (string-trim " " (odt-xml-text inside)))
+                                 :label label :choices choices))
+               (format nil "{{{~a}}}" key)))
+           (labelled (label &rest more)
+             (apply #'place (template-field-key label)
+                    (cond ((or (of "loext:date") (template-date-label-p label)) :date)
+                          ((of "loext:checkbox") :checkbox)
+                          (t :text))
+                    (or (let ((alias (of "loext:alias"))) (and alias (template-design-name alias))) label) more))
+           (fact (label)
+             (template-import-took :facts label)
+             (labelled label)))
+    (ecase kind
+      (:today (lambda (inside)
+                (declare (ignore inside))
+                (format nil "~a</~a>" (cl-ppcre:regex-replace "\\s*/>$" (odt-known-tag name tag) ">") name)))
+      (:dated (place "date" :date "Date"))
+      (:author (place "author" :text "Author"))
+      (:title (place "title" :text "Title" :shown t))
+      (:fact (fact (string-capitalize (subseq name 5))))
+      (:named-fact (let ((label (or (of "text:name") (of "text:column-name")))) (or (and label (fact label)) (gone))))
+      (:field (let ((label (template-field-name (of "loext:tag") (of "loext:alias") (of "text:description")
+                                                (of "text:name"))))
+                (if label (labelled label :shown t) :unwrap))))))
 
 (defun odt-import-hidden-p (name tag)
   "True when the element NAME, its opening TAG, is one the document does not
@@ -172,30 +140,43 @@ condition holds, or a header that is off."
 (defun odt-import-without-hidden-paragraphs (xml)
   "XML without the paragraphs a field in them hides (text:hidden-paragraph)."
   (if (search "<text:hidden-paragraph" xml)
-      (let ((mark (string (code-char #xD800))))
-        (odt-change-elements
-         xml
-         (lambda (name tag)
-           (cond ((string= name "text:hidden-paragraph") (constantly mark))
-                 ((member name '("text:p" "text:h") :test #'string=)
-                  (lambda (inside)
-                    (cond ((search mark inside) (template-import-note "its hidden text left out") "")
-                          ((char= (char tag (- (length tag) 2)) #\/) tag)
-                          (t (concatenate 'string tag inside "</" name ">")))))))))
+      (office-change-elements
+       xml
+       (lambda (name tag)
+         (cond ((string= name "text:hidden-paragraph") '(:mark :hidden))
+               ((member name '("text:p" "text:h") :test #'string=)
+                (list :ask tag (lambda (names marks)
+                                 (declare (ignore names))
+                                 (cond ((member :hidden marks)
+                                        (template-import-note "its hidden text left out")
+                                        nil)
+                                       (t t))))))))
       xml))
 
-(defun odt-import-clean (xml &key fields leaving)
-  "XML, of a document being imported (ODT-IMPORT-PLAIN), without what runs something, fetches from
-elsewhere or tells of its writer, each noted (TEMPLATE-IMPORT-NOTE); its fields
-places with FIELDS (ODT-IMPORT-FIELD), else their words; the elements named in
-LEAVING left out too."
-  (odt-change-elements
+(defun odt-import-clean (xml &key fields text leaving)
+  "XML, of a document being imported (ODT-IMPORT-PLAIN), without what runs
+something or fetches from elsewhere, and with what is known to name nobody alone
+\(*ODT-KNOWN-ELEMENTS*, ODT-KNOWN-VALUE), the rest taken out and noted. Its fields
+are places with FIELDS (ODT-IMPORT-FIELD). With TEXT, as the note's text is read
+from it, only what tells of the writer goes, its other fields made their words.
+The elements named in LEAVING are left out too."
+  (office-change-elements
    xml
    (lambda (name tag)
      (let ((left-out (gethash name *odt-import-left-out*))
-           (address (xml-value tag name "xlink:href")))
-       (cond (left-out
-              (when (stringp left-out) (template-import-note left-out))
+           (address (xml-value tag name "xlink:href"))
+           (kind (if (or (uiop:string-prefix-p "text:" name) (string= name "loext:content-control"))
+                     (gethash name *odt-known-elements*)
+                     :kept)))
+       (cond ((and (member name '("office:scripts" "office:forms") :test #'string=)
+                   (not (uiop:string-suffix-p tag "/>")))
+              ;; LibreOffice writes them in every text: only what is in one is a macro or a form
+              (lambda (inside)
+                (when (find #\< inside) (template-import-note left-out))
+                ""))
+             (left-out
+              (when (and (stringp left-out) (not (member name '("office:scripts" "office:forms") :test #'string=)))
+                (template-import-note left-out))
               :drop)
              ((member name leaving :test #'string=) :drop)
              ((odt-import-hidden-p name tag)
@@ -207,15 +188,26 @@ LEAVING left out too."
                      :unwrap)
                     (t (template-import-note "what it shows from elsewhere left out")
                        :drop)))
-             ((and fields (odt-import-field name tag)))
-             ((gethash name *odt-import-unwrapped*) :unwrap))))))
+             ((or (eq kind :telling) (and text (eq kind :author)) (and (null kind) (not text)))
+              (template-import-took :fields (subseq name (1+ (position #\: name))))
+              :drop)
+             (text (if (member kind '(:kept :today)) (template-tag-without-paths tag) :unwrap))
+             ((eq kind :words) :unwrap)
+             ((not (eq kind :kept)) (if fields (odt-import-field name tag kind) :unwrap))
+             ;; what a picture is called or described as may be where it was on its writer's computer
+             ((and (member name '("svg:title" "svg:desc" "table:title" "table:desc") :test #'string=)
+                   (not (uiop:string-suffix-p tag "/>")))
+              (lambda (inside) (format nil "<~a>~a</~:*~:*~a>" name (template-described inside))))
+             (t (or (odt-known-tag name tag) :drop)))))
+   :words-p #'odt-known-words-p))
 
 ;;; What the file must be
 
 (defparameter *odt-import-namespaces*
   (let ((table (make-hash-table :test 'equal)))
     (loop for uri being the hash-keys of *odf-namespaces* using (hash-value prefix)
-          unless (member prefix '("form" "script" "anim" "smil" "presentation" "manifest") :test #'string=)
+          unless (member prefix '("form" "script" "anim" "smil" "presentation" "manifest" "meta" "dc" "chart"
+                                    "dr3d") :test #'string=)
             do (setf (gethash uri table) prefix))
     (loop for (uri . prefix) in '(("urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" . "loext")
                                   ("http://openoffice.org/2010/draw" . "drawooo")
@@ -236,10 +228,10 @@ text keeps, each with its prefix; those of any other are left out.")
 (defun odt-import-attribute-kept-p (name)
   "True when an import keeps the attribute NAME: one of the format's own, or of
 XML's an identity, a language or how blanks count; no formula, which may take
-from another document, and no password's sum."
+from another document, but a drawing's, and no password's sum."
   (or (member name '("xml:id" "xml:lang" "xml:space") :test #'string=)
       (and (odt-import-prefix-kept-p name)
-           (not (cl-ppcre:scan ":(?:formula|protection-key.*|src|action|base)\\z" name)))))
+           (not (cl-ppcre:scan "(?<!draw):formula\\z|:(?:protection-key.*|src|action|base)\\z" name)))))
 
 (defun odt-import-plain (path name xml)
   "XML, the part NAME of the document at PATH being imported, written anew in
@@ -249,7 +241,7 @@ in a namespace an import does not keep (*ODT-IMPORT-NAMESPACES*). So what is
 looked for in it is found, however the file writes it. A part no office program
 writes is refused: with a document type, a CDATA section, another encoding, or
 a namespace the format has under a prefix that is not its own."
-  (let ((standard (make-hash-table :test 'equal)) (open '()) (dropped 0))
+  (let ((standard (make-hash-table :test 'equal)) (open '()) (dropped 0) (*template-import-part* name))
     (dolist (table (list *odf-namespaces* *odt-import-namespaces*))
       (loop for prefix being the hash-values of table do (setf (gethash prefix standard) t)))
     (labels ((refused (what) (refuse "~a's ~a ~a, as no office program writes it: nothing made"
@@ -284,14 +276,14 @@ a namespace the format has under a prefix that is not its own."
         (unless (string-equal encoding "UTF-8") (refused (format nil "says it is ~s, not UTF-8" encoding))))
       (with-output-to-string (out)
         (write-string *xml-declaration* out)
-        (odt-map-tokens
+        (office-map-tokens
          xml
          (lambda (start end kind)
            (ecase kind
              (:other)
              (:text (when (and open (zerop dropped)) (xml-escape (xml-text-value (subseq xml start end)) :stream out)))
              ((:open :empty)
-              (let* ((element (odt-tag-name xml start)) (kept (odt-import-prefix-kept-p element)))
+              (let* ((element (office-tag-name xml start)) (kept (odt-import-prefix-kept-p element)))
                 (check-tag element start end)
                 (unless kept
                   (let ((words (gethash element *odt-import-left-out*)))
@@ -304,10 +296,10 @@ a namespace the format has under a prefix that is not its own."
                     (refuse "The document nests its XML more than ~d deep: nothing made" *xml-deepest*)))))
              (:close
               (destructuring-bind (&optional element . kept) (pop open)
-                (unless (equal element (odt-tag-name xml (1+ start))) (refuse "The document's XML is not whole"))
+                (unless (equal element (office-tag-name xml (1+ start))) (template-import-refuse-broken))
                 (cond ((not kept) (decf dropped))
                       ((zerop dropped) (format out "</~a>" element))))))))
-        (when open (refuse "The document's XML is not whole"))))))
+        (when open (template-import-refuse-broken))))))
 
 (defun odt-import-refuse-active (path parts)
   "Refuse the document at PATH, being imported, when one of PARTS, the parts of
@@ -329,7 +321,8 @@ looked at."
                                   do (when (or (not (or (uiop:string-prefix-p "xmlns" attribute)
                                                         (odt-import-attribute-kept-p attribute)))
                                                (and (cl-ppcre:scan "(?:\\A|:)href\\z" attribute)
-                                                    (odt-import-reaching-p element value)))
+                                                    (odt-import-reaching-p element
+                                                                            (odt-import-picture-original value))))
                                        (refused (format nil "~a of ~a" attribute element)))))
                           (mapc #'walk (xml-children node)))))
                (mapc #'walk (xml-children (xml-standard-names (xml-parse xml) *odf-namespaces*))))))
@@ -401,7 +394,10 @@ a header row is left as it is."
                 (places (template-row-places
                          (loop for row across rows
                                collect (loop for (start . end) across row
-                                             collect (odt-xml-text (subseq table start end))))))
+                                             collect (odt-xml-text (subseq table start end))))
+                         (lambda (r c)
+                           (destructuring-bind (start . end) (aref (aref rows r) c)
+                             (search "<draw:" table :start2 start :end2 end)))))
                 (p 0))
            (with-output-to-string (out)
              (loop for (r c key) in places
@@ -430,15 +426,13 @@ FRONT as it takes it), each in the look its words began in."
   (odt-map-paragraphs
    xml
    (lambda (text tag)
-     (let* ((name (odt-tag-name tag 0))
+     (let* ((name (office-tag-name tag 0))
             (style (xml-value tag name "text:style-name")))
        (loop for (start end key) in (template-paragraph-places
-                                     text :front front :beside t
+                                     text :front front
                                           :style (find-if (lambda (shown) (odf-style-named-p style shown))
                                                           '("Title" "Subtitle")))
-             ;; the blanks after a label's colon stay
-             collect (list (or (position-if-not #'blank-char-p text :start start :end end) start) end
-                           (format nil "{{{~a}}}" key)))))))
+             collect (list start end (format nil "{{{~a}}}" key)))))))
 
 ;;; The design of the text, and its other parts
 
@@ -448,7 +442,7 @@ lines of tuatara.txt, the style most of its paragraphs have, its lists' styles
 and where its first table stands."
   (let ((counts (make-hash-table :test 'equal)) (bullets nil) (numbers nil) (position nil))
     (dolist (xml text)
-      (let ((name (odt-tag-name xml 0)))
+      (let ((name (office-tag-name xml 0)))
         (cond ((string= name "text:p")
                (let* ((style (xml-value xml name "text:style-name"))
                       ;; a style made for one paragraph is based on the one it was given
@@ -480,26 +474,29 @@ text style: ~@[~a~]~%table position: ~@[~a~]~%bullets: ~@[~a~]~%numbers: ~@[~a~]
 (defun odt-import-settings ()
   "The settings.xml of the template made of the document being imported, or NIL
 when it has none: of its settings the switches (true or false) that say how a
-text is laid out, and none that names a printer, a file or a person, or says how
-the program saves."
+text is laid out, with how finely its lines are measured, and none that names a
+printer, a file or a person, or says how the program saves."
   (let ((tree (office-reading-part "settings.xml")))
     (when tree
       (format nil "~a<office:document-settings ~
 xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ~
 xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\" xmlns:ooo=\"http://openoffice.org/2004/office\" ~
 office:version=\"1.2\"><office:settings><config:config-item-set config:name=\"ooo:configuration-settings\">~
-~:{<config:config-item config:name=\"~a\" config:type=\"boolean\">~a</config:config-item>~}~
+~:{<config:config-item config:name=\"~a\" config:type=\"~a\">~a</config:config-item>~}~
 </config:config-item-set></office:settings></office:document-settings>~%"
               *xml-declaration*
               (loop for item in (xml-find-all tree "config:config-item")
                     for name = (or (xml-attribute item "config:name") "")
                     for value = (string-trim " " (xml-all-text item))
-                    when (and (equal (xml-attribute item "config:type") "boolean")
-                              (member value '("true" "false") :test #'string=)
-                              (cl-ppcre:scan "\\A[A-Za-z0-9]{1,80}\\z" name)
-                              (not (cl-ppcre:scan "(?i)print|read|user|save|load|embed|link|template|redline|data"
-                                                  name)))
-                      collect (list name value))))))
+                    for type = (xml-attribute item "config:type")
+                    when (or (and (equal type "boolean")
+                                  (member value '("true" "false") :test #'string=)
+                                  (cl-ppcre:scan "\\A[A-Za-z0-9]{1,80}\\z" name)
+                                  (not (cl-ppcre:scan "(?i)print|read|user|save|load|embed|link|template|redline|data"
+                                                      name)))
+                             (and (equal type "string") (string= name "PrinterIndependentLayout")
+                                  (member value '("disabled" "low-resolution" "high-resolution") :test #'string=)))
+                      collect (list name type value))))))
 
 (defun odt-import-pictures (parts)
   "The pictures of the document being imported that PARTS, the XML parts of the
@@ -509,7 +506,8 @@ template made of it, show, as parts too: not those of the text left out."
           do (cl-ppcre:do-register-groups (address) ("xlink:href=\"(Pictures/[^\"]*)\"" xml)
                (pushnew (xml-text-value address) names :test #'string=)))
     (loop for name in (nreverse names)
-          for octets = (and (odt-import-picture-p name) (office-reading-octets-of name))
+          for part = (odt-import-picture-original name)
+          for octets = (and (odt-import-picture-p part) (office-reading-octets-of part))
           when octets collect (cons name octets))))
 
 (defun odt-import-note-parts-left-out ()
@@ -529,29 +527,21 @@ for each of FIELDS, then the document's text TEXT, its elements' XML, as Org;
 CONTENTS true for a table of contents. Headings numbered in the document, by
 their style or typed, are numbered by the export."
   (let* ((*office-read-writing* t)
-         (*odf-changes* (make-hash-table :test 'equal))
-         (*odf-open-changes* '())
-         (*odf-inserted* (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
-         (*odf-notes* '())
-         (*odf-note-numbers* '())
-         (*odf-list-counts* (make-hash-table :test 'equal))
          (tree (xml-parse (format nil "<office:text>~{~a~}</office:text>" text)))
-         (body (office-written-text (lambda (s) (odf-read-block (xml-root tree) s))))
-         (typed "(?m)^(\\*+ )\\d+(?:\\.\\d+)*\\.?\\s+")
-         (numbered (or (cl-ppcre:scan typed body)
-                       (cl-ppcre:scan "<text:outline-level-style\\s[^>]*style:num-format=\"[^\"]"
-                                      (or (office-reading-text "styles.xml") "")))))
-    (template-note-text name (or title name) fields
-                        (format nil "~a~:{~%[fn:~a] ~a~%~}" (cl-ppcre:regex-replace-all typed body "\\1")
-                                (loop for (label . words) in (reverse *odf-notes*) collect (list label words)))
-                        :contents contents :numbered (and numbered t))))
-
-(defun odt-import-title ()
-  "The title of the document being imported: its title field's, else the one it gives of itself, or NIL."
-  (or (third (find "title" (template-import-fields *template-import*) :key #'first :test #'string=))
-      (let* ((meta (office-reading-part "meta.xml"))
-             (title (and meta (first (xml-find-all meta "dc:title")))))
-        (and title (plusp (length (xml-all-text title))) (xml-all-text title)))))
+         (notes '())
+         (body (odf-call-reading-text (lambda ()
+                                        (prog1 (office-written-text (lambda (s) (odf-read-block (xml-root tree) s)))
+                                          (setf notes (reverse *odf-notes*))))
+                                      :changes (make-odf-changes))))
+    (multiple-value-bind (body typed) (template-without-typed-numbers body)
+      (template-note-text name (or title name) fields
+                          (format nil "~a~:{~%[fn:~a] ~a~%~}" body
+                                  (loop for (label . words) in notes collect (list label words)))
+                          :contents contents
+                          :numbered (or typed
+                                        (and (cl-ppcre:scan "<text:outline-level-style\\s[^>]*style:num-format=\"[^\"]"
+                                                            (or (office-reading-text "styles.xml") ""))
+                                             t))))))
 
 ;;; The whole
 
@@ -560,8 +550,8 @@ their style or typed, are numbered by the export."
   "Make of the OpenDocument text at PATH the OpenDocument half of the template
 NAME, in DIRECTORY, as this file's header says, and its note template NOTE with
 its pictures in the directory NAME-media beside it, unless there is one: it is
-kept as it is. Returns the note template's path, and as a second value what to
-say of it, a list of sentences. Signals an error when the document cannot be
+kept as it is. Returns the note template's path, and what to say of
+it as TEMPLATE-IMPORT-RESULT does. Signals an error when the document cannot be
 read; writes over nothing that exists."
   (let* ((*office-reading* (office-reading-of path :namespaces *odf-namespaces*))
          (*template-import* (make-template-import))
@@ -577,8 +567,16 @@ read; writes over nothing that exists."
           (styles (office-reading-text "styles.xml")))
       (setf content (odt-import-plain path "content.xml" content)
             styles (and styles (odt-import-plain path "styles.xml" styles)))
+      (template-import-note-changes (odf-text-changes))
       (let ((*odf-styles* (odf-read-styles)) (*odt-import-content* content))
         (setf content (odt-import-without-hidden-paragraphs content))
+        ;; what was deleted stands before the text, and is none of it
+        (setf content (xml-replace-elements content "text:tracked-changes"
+                                            (lambda (element)
+                                              (declare (ignore element))
+                                              (template-import-note (gethash "text:tracked-changes"
+                                                                             *odt-import-left-out*))
+                                              nil)))
         (multiple-value-bind (before front text after) (odt-import-split content)
           (multiple-value-bind (front contents) (odt-import-contents front)
             (let* ((front (odt-import-paragraphs
@@ -601,7 +599,7 @@ read; writes over nothing that exists."
                    (settings (odt-import-settings))
                    (parts (if settings (append parts (list (cons "settings.xml" settings))) parts))
                    (cleaned (loop for xml in text
-                                  collect (odt-import-clean xml :leaving '("text:table-of-content"
+                                  collect (odt-import-clean xml :text t :leaving '("text:table-of-content"
                                                                            "text:alphabetical-index"
                                                                            "text:illustration-index" "text:table-index"
                                                                            "text:object-index" "text:user-index")))))
@@ -610,18 +608,16 @@ read; writes over nothing that exists."
               (let* ((parts (append parts (odt-import-pictures parts)
                                     (list (cons *template-design-file* (odt-import-design text)))))
                      (*office-read-media* (abbreviated-path media))
-                     (*office-read-pictures* '())
+                     (*office-read-pictures* (make-import-pictures))
                      (written (unless noted
                                 (odt-import-note name cleaned (template-import-fields *template-import*)
-                                                 (odt-import-title) contents))))
+                                                 (template-import-title "meta.xml") contents))))
                 (when noted (template-import-note "its note template was there already, and is as it was"))
                 ;; written once all is made
                 (template-import-commit
                  places
                  (append (loop for (part . contents) in parts
                                collect (cons (concatenate 'string directory part) contents))
-                         (loop for (part . file) in *office-read-pictures*
-                               for octets = (and (odt-import-picture-p part) (office-reading-octets-of part))
-                               when octets collect (cons (tuatara.io:native (tuatara.io:expand-path file)) octets))
+                         (template-import-media-files parts #'odt-import-picture-p)
                          (when written (list (cons note written)))))
                 (template-import-result note)))))))))

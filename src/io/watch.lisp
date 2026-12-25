@@ -40,7 +40,9 @@ that stops answering holds the editor up. NIL until needed.")
 (defvar *watcher-requests* (sb-concurrency:make-mailbox :name "tuatara watcher requests")
   "Requests for the watcher: (:WATCH ITEMS) to watch the files of ITEMS, lists
 of (BUFFER PATH STAMP CLASS), from now on instead of those before;
-\(:DIRECTORIES DIRECTORIES) to watch DIRECTORIES whole.")
+\(:DIRECTORIES DIRECTORIES READ) to watch DIRECTORIES whole
+\(REWATCH-DIRECTORIES); (:CALL FUNCTION) to call FUNCTION, of no arguments, once
+\(CALL-ON-WATCHER).")
 
 (defvar *look-results* (sb-concurrency:make-mailbox :name "tuatara file looks done")
   "What the watcher found: (:NEWS . RESULTS), RESULTS being lists of (BUFFER
@@ -166,19 +168,36 @@ system, which are polled; each once."
                                      unless (watch-item-remote item)
                                        append (mapcar #'car (watch-item-keys item))))))
 
-(defun rewatch-directories (watches wanted inotify directories wds items)
+(defun directory-as-read-p (stamp read)
+  "True when a directory with STAMP now is as it was each time it was read:
+READ is the STAMPs it had then, a list, a NIL among them for a reading whose
+stamp is not known. NIL when READ is empty."
+  (and read (every (lambda (then) (and stamp then (same-state-p stamp then))) read)))
+
+(defun rewatch-directories (watches wanted inotify directories wds items &optional read)
   "The directory watches for WANTED, native names of directories, keeping what
 WATCHES knew of each, with the inotify watches of INOTIFY made and ended to
 match those of ITEMS, the files watched, too. A directory no watch can be had
-for is looked at every *POLL-INTERVAL* seconds."
+for is looked at every *POLL-INTERVAL* seconds. One new here is told of
+straight away unless it is as it was when it was read (DIRECTORY-AS-READ-P),
+READ being a table of the STAMPs it was read at by its name: a change made
+after its list was read and before its watch began is not missed, however
+long that took."
   (let* ((now (get-internal-real-time))
          (known (watches-by-directory watches))
          (new (mapcar (lambda (directory)
-                        (or (gethash directory known)
-                            (make-directory-watch directory (path-stamp directory :failure nil))))
+                        (or (gethash directory known) (make-directory-watch directory nil)))
                       wanted)))
     (sync-inotify-watches inotify directories wds (watched-directory-names items wanted))
     (dolist (watch new)
+      (unless (gethash (directory-watch-directory watch) known)
+        ;; examined once it is watched: what changes after is an event, or shows against this stamp
+        (let* ((directory (directory-watch-directory watch))
+               (stamp (path-stamp directory :failure nil)))
+          (setf (directory-watch-stamp watch) stamp)
+          (unless (directory-as-read-p stamp (and read (gethash directory read)))
+            (setf (directory-watch-first watch) now
+                  (directory-watch-due watch) now))))
       ;; polled while no watch can be had, and no longer once one can
       (setf (directory-watch-polled watch) (not (gethash (directory-watch-directory watch) directories)))
       (when (and (directory-watch-polled watch) (null (directory-watch-due watch)))
@@ -382,12 +401,12 @@ watcher found (TAKE-FILE-LOOKS)."
 the files whose time has come, report what changed, and wait for the next of
 these, which may be a long time; no looking without cause but for polled files.
 A file or a listed directory polled for want of a watch has its watch asked
-for again as often as it is looked at. What goes wrong in one turn costs that turn, not the watcher
-\(a failed look at a file costs that file alone): for *POLL-INTERVAL* after it
-no file or directory is looked at and the watcher is woken only by requests,
-so that a fault that comes back every turn is not met again at once;
-inotify's events wait until then, or the next request. The inotify descriptor
-is closed when the thread ends."
+for again as often as it is looked at. What goes wrong in one turn costs that
+turn, not the watcher (a failed look at a file costs that file alone): for
+*POLL-INTERVAL* after it no file or directory is looked at and the watcher is
+woken only by requests, so that a fault that comes back every turn is not met
+again at once; inotify's events wait until then, or the next request. The
+inotify descriptor is closed when the thread ends."
   (let ((inotify (inotify-open))
         (buffer (make-array 65536 :element-type '(unsigned-byte 8)))
         (directories (make-hash-table :test 'equal))
@@ -407,8 +426,10 @@ is closed when the thread ends."
                (dolist (request (sb-concurrency:receive-pending-messages *watcher-requests*))
                  (ecase (first request)
                    (:watch (watch (second request)))
+                   (:call (tuatara.runtime:ignoring-errors-reported ("work handed to the file watcher")
+                            (funcall (second request))))
                    (:directories (setf watches (rewatch-directories watches (second request) inotify directories wds
-                                                                    items)
+                                                                    items (third request))
                                        by-name (watches-by-directory watches)))))
                (let ((now (get-internal-real-time)))
                  (when inotify
@@ -459,15 +480,26 @@ due or not; else at DUE, the soonest look due, or never (NIL)."
 (defun send-watcher (request)
   "Send REQUEST to the watcher, starting it first when needed, and wake it. A
 watcher started again, the one before having ended, is told first of all the
-files and directories watched so far (*WATCHED*, *WATCHED-DIRECTORIES*)."
+files and directories watched so far (*WATCHED*, *WATCHED-DIRECTORIES*), all
+of those directories then told of, as any may have changed meanwhile."
   (unless *watcher-wake* (setf *watcher-wake* (make-wake-pipe)))
   (unless (and *watcher* (sb-thread:thread-alive-p *watcher*))
+    (when (and *watcher* *watched-directories*)
+      (sb-concurrency:send-message *watcher-requests* (list :directories *watched-directories*)))
     (setf *watcher* (tuatara.runtime:make-guarded-thread #'watcher-loop :name "tuatara file watcher"))
-    (when *watched* (sb-concurrency:send-message *watcher-requests* (list :watch *watched*)))
-    (when *watched-directories*
-      (sb-concurrency:send-message *watcher-requests* (list :directories *watched-directories*))))
+    (when *watched* (sb-concurrency:send-message *watcher-requests* (list :watch *watched*))))
   (sb-concurrency:send-message *watcher-requests* request)
   (wake *watcher-wake*))
+
+(defun call-on-watcher (function)
+  "Have the watcher call FUNCTION, of no arguments, as soon as it can, and return
+true; NIL when no watcher runs, as while no file has been visited. For work that
+must not wait for the editor's thread, nor for a thread to be made. Any thread
+may ask. The files are not looked at while FUNCTION runs."
+  (when (and *watcher* (sb-thread:thread-alive-p *watcher*))
+    (sb-concurrency:send-message *watcher-requests* (list :call function))
+    (wake *watcher-wake*)
+    t))
 
 (defun watch-files (buffers)
   "Have the watcher watch the files of BUFFERS on disk from now on, and no
@@ -492,18 +524,28 @@ not watched: they change as they are read."
       (setf *watched* (loop for buffer in buffers when (watched-p buffer) collect (item buffer)))
       (send-watcher (list :watch *watched*)))))
 
-(defun watch-directories (directories)
-  "Have the watcher watch DIRECTORIES (native names ending in /) whole from now
-on, and no others, for lists of them, telling it only when that changed: what
-changes in them comes back through TAKE-DIRECTORY-NEWS. Tens of thousands of
-directories are compared in time growing with their number alone."
-  (let ((wanted (unique-strings directories)))
+(defun watch-directories (lists)
+  "Have the watcher watch the directories of LISTS whole from now on, and no
+others, telling it only when that changed: what changes in them comes back
+through TAKE-DIRECTORY-NEWS. Each of LISTS is (DIRECTORIES . READ):
+DIRECTORIES native names ending in /, READ NIL or a function giving, for one
+of them, the STAMP it had when what the caller knows of it was read
+\(DIRECTORY-ENTRIES's third value), or NIL. A directory not watched until now
+is told of straight away unless each READ of the lists it is in gives the
+stamp it still has. Tens of thousands of directories are compared in time
+growing with their number alone. Returns the directories watched, each once."
+  (let ((wanted (unique-strings (loop for (directories) in lists append directories)))
+        (watched (make-hash-table :test 'equal :size (max 16 (length *watched-directories*)))))
+    (dolist (d *watched-directories*) (setf (gethash d watched) t))
     (unless (and (= (length wanted) (length *watched-directories*))
-                 (let ((watched (make-hash-table :test 'equal :size (max 16 (length wanted)))))
-                   (dolist (d *watched-directories*) (setf (gethash d watched) t))
-                   (every (lambda (d) (gethash d watched)) wanted)))
-      (setf *watched-directories* wanted)
-      (send-watcher (list :directories wanted)))
+                 (every (lambda (d) (gethash d watched)) wanted))
+      (let ((stamps (make-hash-table :test 'equal)))
+        (loop for (directories . read) in lists
+              do (dolist (d directories)
+                   (unless (gethash d watched)
+                     (push (and read (funcall read d)) (gethash d stamps)))))
+        (setf *watched-directories* wanted)
+        (send-watcher (list :directories wanted stamps))))
     wanted))
 
 (defun take-directory-news ()
@@ -529,4 +571,5 @@ file that goes on growing)."
             (multiple-value-bind (state new) (note-disk-status buffer (disk-status buffer stamp now))
               (cond (new (pushnew buffer changed))
                     (state (pushnew buffer again))))))))
-    (values (nreverse changed) (nreverse (set-difference again changed)))))
+    (let ((grown (nreverse (set-difference again changed))))
+      (values (nreverse changed) grown))))

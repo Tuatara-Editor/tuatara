@@ -65,6 +65,10 @@ an exported document.
 | ==verbatim==   | Text shown exactly as written                 |
 | =[fn:1]=       | A footnote, its text on a line beginning with the same mark |
 
+A mark such as the star of =*bold*= counts where it stands beside a space or
+punctuation. Inside a word, put a zero-width space (~C-x 8 RET~, =200b=) beside
+it.
+
 *** How a note is shown
 
 Tuatara shows an Org file a little tidier than it is written. A heading shows
@@ -147,9 +151,10 @@ headings, is called a subtree.
 Folding hides text without changing it. Press ~TAB~ on a heading and
 everything under it is hidden. Three dots after the heading say there is
 more. Where lines are cut off at the window's edge and the heading is too long
-to show whole, the dots stand in its last columns in place of its text. Press ~TAB~ again and you see the headings directly under it, each
-still folded. A third press shows all of it, and a fourth folds it again.
-The echo area names each step. Figure 14.1 shows the three.
+to show whole, the dots stand in its last columns in place of its text. Press
+~TAB~ again and you see the headings directly under it, each still folded. A
+third press shows all of it, and a fourth folds it again. The echo area names
+each step. Figure 14.1 shows the three.
 
 #+caption: Figure 14.1. What TAB shows on the heading Vegetables, step by step.
 #+name: fig-org-folding
@@ -331,8 +336,9 @@ bracket is typed like any other character and you write the box yourself.
 
 ~C-c C-c~ on the item's line ticks the box, which then reads =[X]=, or clears
 it again. A counter before the box, as in =1. [@3] [ ] Buy milk=, is left as it
-is, and ~C-c C-c~, ~RET~ and the agenda find the box after it. In NORMAL state ~RET~ on the line goes round three states: empty,
-=[-]= for half done, and ticked.
+is, and ~C-c C-c~, ~RET~ and the agenda find the box after it. In NORMAL state
+~RET~ on the line goes round three states: empty, =[-]= for half done, and
+ticked.
 
 =*org-return-cycles-checkboxes*= is the setting for ~RET~. At =t=, the
 standard, ~RET~ in NORMAL state on an item with a box goes round the three
@@ -537,7 +543,7 @@ the look of =WAIT=:
 (push '("NEXT" . :org-wait) *org-todo-keyword-faces*)
 #+end_example
 
-The colours of the faces come from your theme, chapter 2.
+The colours of the faces come from your theme, chapter 20.
 
 *** Priorities
 
@@ -726,9 +732,10 @@ written with a mark after it, as in =<2026-10-13 Tue +1w>= for every week, in
 the heading's line or under it. When you mark a repeating task =DONE=, it is
 not closed. Its date moves on to the next time, it becomes =TODO= again, and a
 note of when you last did it is kept under it. This is the way to keep track of
-the rubbish day, the rent and watering the lemon tree. A task done late goes on to its first date still
-to come; the weeks missed are not owed. =++1w= is read as =+1w=, and =.+1w=
-counts the week from the day you mark it done.
+the rubbish day, the rent and watering the lemon tree. A task done late goes on
+to its first date still to come; the weeks missed are not owed. =++1w= is read
+as =+1w=, and =.+1w= counts the week from the day you mark it done. A limit
+after a slash, as in =.+1w/2w=, is kept with the date and otherwise not used.
 
 Tuatara can also keep a record of each time a task is moved on. These
 settings take =:time= or =nil=. =*org-log-repeat*= is =:time= as it comes: a
@@ -870,7 +877,8 @@ calendar. You look at it in the morning to see what the day holds.
 The agenda reads the files named in =*org-agenda-files*=. As it comes, that is
 the one file =~/org/agenda.org=. Set it in your init file to the files or
 directories where you keep tasks. A directory stands for every =.org= file in
-it.
+it. A file that cannot be read is named at the top of the agenda with the
+reason, and the entries of the others are shown.
 
 #+begin_example
 (setf *org-agenda-files* '("~/org/" "~/holiday.org"))
@@ -1002,13 +1010,12 @@ because the day and the time column already say it. =t= leaves it in.
 *** Moving about
 
 ~j~ and ~k~ move from line to line. ~l~ or ~C-f~ shows the next week, and ~h~
-or ~C-b~ the one before. ~g h~ comes back to today. ~C-c D~, ~C-c W~, ~C-c M~ and ~C-c Y~
-change the span to a day, a week, a month or a year, and ~g l~ returns to the
-view you had before.
-~RET~ opens the entry on the line in its file, and ~TAB~ shows it in another
-window while you stay in the agenda. ~c~ opens the calendar on the line's
-day, and ~a~ in the calendar shows the agenda of the week of the day the
-cursor is on. ~q~ closes the agenda.
+or ~C-b~ the one before. ~g h~ comes back to today. ~C-c D~, ~C-c W~, ~C-c M~
+and ~C-c Y~ change the span to a day, a week, a month or a year, and ~g l~
+returns to the view you had before. ~RET~ opens the entry on the line in its
+file, and ~TAB~ shows it in another window while you stay in the agenda. ~c~
+opens the calendar on the line's day, and ~a~ in the calendar shows the agenda
+of the week of the day the cursor is on. ~q~ closes the agenda.
 
 The agenda keeps itself current. It is drawn again when one of its files
 changes, every ten minutes and just after midnight. It is drawn again too in
@@ -1037,11 +1044,11 @@ the entry of the line the cursor is on, and change it in its file.
 | none  | ~s~               | Saves every agenda file that has changes     |
 
 These are the keys of the file itself. Changes made from the agenda are in the
-files' buffers and are not on disk until you press ~s~. If you want them saved as they are made, name the
-files in =*org-agenda-autosave-files*=. It is =nil= as standard, no file. =t=
-saves every agenda file at once, and a list names some, as =*org-agenda-files*=
-does, files, directories or patterns. A change is a keyword, a date, tags, a
-note or the clock. For one file:
+files' buffers and are not on disk until you press ~s~. If you want them saved
+as they are made, name the files in =*org-agenda-autosave-files*=. It is =nil=
+as standard, no file. =t= saves every agenda file at once, and a list names
+some, as =*org-agenda-files*= does, files, directories or patterns. A change is
+a keyword, a date, tags, a note or the clock. For one file:
 
 #+begin_example
 (setf *org-agenda-autosave-files* '("~/notes/agenda.org"))
@@ -1061,8 +1068,8 @@ which is described below.
    If booking the bach falls in the coming week, press ~l~ to see it there.
 3. Press ~g h~ to come back. Press ~C-x a a~ and then ~t~. Every open task is
    listed, =Book the bach at Kaiteriteri= among them.
-4. Move to that line and press ~C-c C-t~. It becomes =WAIT=. Press ~u~ to take the
-   change back.
+4. Move to that line and press ~C-c C-t~. It becomes =WAIT=. Press ~u~ to take
+   the change back.
 5. Press ~TAB~. The task is shown in its file in another window.
 6. Press ~s~ to save, and ~q~ to close the agenda.
 #+end_try
@@ -1209,7 +1216,7 @@ share with others:
 (setf *capture-template-directories* '("~/org/templates/"))
 #+end_example
 
-The templates are then read from there, and Tuatara's four are still offered.
+The templates are then read from there, and Tuatara's six are still offered.
 
 ~M-x describe-capture-template-settings~ lists the lines a template's head
 holds, where it can file its text, and every =%= placeholder its text takes.
@@ -1226,6 +1233,45 @@ the headings of your agenda files and of the file you are in, each written
 as a path such as =house.org/Garden/Fruit=. Type a few letters to narrow the
 list and press ~RET~. The heading is put at the end of what is under the one
 you chose, one level below it.
+
+Both files are saved for you when they had no changes of their own. The file the
+entry left is saved only once the other, looked at on disk, holds the entry with
+all its lines. Until then it stays unsaved, and the echo area says so. When the
+other file had changes of its own, it is for you to save. If you save the file
+the entry left first, you are asked whether to save the other before it; answer
+~n~ and neither is written.
+
+When entries went both ways between two files, or round between several, no file
+can be saved before the others. You are asked once whether to save them
+together. Each is then written whole beside its own file first, and only when
+all are on disk does the first take its file's place, so every entry is on disk
+at every moment. A file that is formatted before it is saved, or has a key to
+choose, holds the others up until it is ready, and you are not asked again. When
+one cannot be written that way (its directory is read-only, it is another
+user's, or it has a second name), none is. The echo area says which one: save it
+as another file with ~C-x C-w~, or undo one of the refilings. Should the power
+go halfway, the new text of =house.org= is in =.house.org.tuatara-new= beside
+it, and Tuatara says so when you open =house.org=. Files on another machine are
+written together here and then sent there one after another.
+
+When the other file is not saved after all, the first is not either, and the
+echo area says so: you answered no to one of its questions or left one with
+~C-g~, chose no key to encrypt it to, or it could not be written.
+
+If you close the other file without saving it, or change the entry or undo the
+refiling there before you save, its file does not hold the entry as it was
+refiled, and the echo area says that. The file the entry left stays unsaved. It
+is looked for again each time you save the other file, and when it is there, the
+first is saved. Otherwise undo the refiling in the first too, or save it: you
+are then asked whether to save it without the entry.
+
+Text you decrypted is not moved into a file that is not encrypted without a
+question: "Put decrypted text in an unencrypted file?" Refiling asks it, and so
+do a capture begun in such a buffer, or in an agenda that shows entries of one,
+and a stored link to a heading of it, also when you change the link at the
+prompt. Answer ~n~ and nothing is changed. Between two encrypted files nothing
+is asked. A dynamic block that reads several files, a clock table over the
+agenda for instance, leaves the decrypted ones out and says which.
 
 With ~C-u~ first, the command goes to the heading you choose and moves
 nothing. That makes it a quick way to get anywhere in your agenda files.
@@ -1258,11 +1304,11 @@ you started. While the clock runs, the mode line of every window shows the
 time so far and the task's name, so you cannot forget it. Starting the clock
 on another task stops the first.
 
-~C-x a o~ stops the clock from any buffer, and ~C-c C-x O~ in an Org file. The line is finished with the
-time you stopped and how long that was. With no clock running, it looks in
-your agenda files for one left running, as after a restart. When the files
-to read are large, it looks in the background and says so; the clock it
-finds runs again, and ~C-x a o~ then stops it:
+~C-x a o~ stops the clock from any buffer, and ~C-c C-x O~ in an Org file. The
+line is finished with the time you stopped and how long that was. With no clock
+running, it looks in your agenda files for one left running, as after a restart.
+When the files to read are large, it looks in the background and says so; the
+clock it finds runs again, and ~C-x a o~ then stops it:
 
 #+begin_example
 CLOCK: [2026-10-13 Tue 10:00]--[2026-10-13 Tue 10:45] =>  0:45
@@ -1273,11 +1319,12 @@ drawer and fold away with it. With =(setf *org-clock-into-drawer* nil)= the
 =CLOCK:= lines are written right under the heading instead.
 
 ~C-x a j~ takes you to the task that is being clocked, from wherever you
-are, and ~C-c C-x J~ does the same in an Org file, ~C-c J~ in the agenda. ~C-c C-x C~ stops the clock and removes its line, for when you
-started it by mistake. In the agenda, ~C-c I~, ~C-c O~ and ~C-c C~
-start, stop and cancel the clock on the line's entry, the same letters
-as in an Org file, where they come after ~C-c C-x~. Large agenda files changed since they were last read are
-read in the background, as for tags, and their headings are offered once read.
+are, and ~C-c C-x J~ does the same in an Org file, ~C-c J~ in the agenda.
+~C-c C-x C~ stops the clock and removes its line, for when you started it by
+mistake. In the agenda, ~C-c I~, ~C-c O~ and ~C-c C~ start, stop and cancel the
+clock on the line's entry, the same letters as in an Org file, where they come
+after ~C-c C-x~. Large agenda files changed since they were last read are read
+in the background, as for tags, and their headings are offered once read.
 
 If you leave Tuatara while the clock runs, it asks whether to stop it. If
 you say no, the clock is found again at the next start and goes on counting.
@@ -1382,14 +1429,18 @@ is worked out rather than a sum of the wrong fields. A relative reference
 
 The numbers do not change by themselves when you change a field. Press
 ~C-c *~ anywhere in the table to work the formulas out again, or ~C-c C-c~
-on the =#+TBLFM:= line.
+on the =#+TBLFM:= line. A table may have several such lines, one under the
+other: ~C-c *~ works out the first, ~C-c C-c~ the one the cursor is on.
 
 ~M-x describe-table-formula-settings~ lists what a formula may say: the
 references, operators, functions and flags, with small examples.
 
 You do not have to write that line by hand. ~C-c =~ asks for the formula of
 the column the cursor is in and adds it to the line for you. With ~C-u~
-first, it asks for a formula for the one field.
+first, it asks for a formula for the one field. You can also type a formula
+into a field, an equals sign and then the sum, =$2*$3=, and press ~TAB~. Text
+after an equals sign that cannot be read as a formula stays in the field as
+you typed it, and the echo area says why.
 
 A field that cannot be worked out shows =#ERROR=. Usually a field the
 formula reads holds a word where a number should be, or the formula names a
@@ -1548,11 +1599,11 @@ The garden as it was in March:
 
 ~C-x T p~ switches this on and off for the buffer you are in. It is off as
 standard. It does what ~C-c C-x C-v~ does in Emacs's Org, and sits with the
-other display switches under ~C-x T~. The picture takes rows of its own, as many as its height needs,
-and the lines after it move down to make room. The text itself does not
-change: saving, searching, copying and undo all see the link. Move the
-cursor onto the picture's line and the link shows again, so that you can
-change it; move off and the picture comes back.
+other display switches under ~C-x T~. The picture takes rows of its own, as many
+as its height needs, and the lines after it move down to make room. The text
+itself does not change: saving, searching, copying and undo all see the link.
+Move the cursor onto the picture's line and the link shows again, so that you
+can change it; move off and the picture comes back.
 
 Pictures are drawn in the background, only those you can see, by the same
 program that draws a picture you open, shut in the sandbox. The size is read
@@ -1740,7 +1791,9 @@ cannot set. Drawing stopped with ~C-g~, or that failed, is not begun again
 until the text changes. When the LaTeX program takes too long, as it can the
 first time while it builds its font caches, the formulas are tried once more
 after half a minute; taking too long again, they wait for the text to change,
-and the echo area says so.
+and the echo area says so. A preamble no formula can be drawn after, because a
+package it names is not installed, is tried again a minute later at the
+earliest.
 
 Each formula is drawn after =*formula-preamble*= (amsmath and amssymb as
 standard) and the note's =#+LATEX_HEADER:= lines above its first heading,
@@ -1784,6 +1837,12 @@ snippets, which chapter 13 describes.
 echo "Water the beds at dawn"
 ,#+end_src
 #+end_example
+
+The language servers of chapter 13 work in a source block too. What a server
+changes there keeps the block's indentation, and a line Org would take for a
+heading or a keyword gets its comma. An import goes above the first code of its
+language in the note. A change that would reach outside the code is not made,
+and the echo area says why.
 
 The code in a source block is coloured as it would be in a file of that
 language. Org's name for a language is sometimes different from Tuatara's.
@@ -1960,7 +2019,15 @@ work is done in the background and the editor stays free meanwhile.
 
 A block that cannot be made is left as it was, and the echo area says why: no
 writer has that name, a regular expression is not one, the note has no
-identifier. A =#+BEGIN:= line inside a source block is code and is left alone.
+identifier, or the block has no =#+END:= before the next heading. A block never
+reaches past a heading, so that nothing under one is ever taken for its text.
+One whose text has headings of its own, as =formatted-files-as-headings=
+writes, says so on its =#+BEGIN:= line: =:made "312-1f3a9c5d7e20"= is the length
+of the text and a digest of it, and Tuatara writes it. While the text is as it
+was made, the block can be made again. Once you have changed it by hand, the
+block is left alone and you are told, also when you took the headings out; to
+make it again, delete its text first. A
+=#+BEGIN:= line inside a source block is code and is left alone.
 A block reads the notes you have open as they are now, edited or not; any other
 file you have open and changed, such as a data file, is read from disk, as last
 saved. A large one is then not copied while you wait.
@@ -2480,9 +2547,7 @@ Check [[denote:20261001T090000::#turning][when to turn the compost]] first.
 Tie the shoots in weekly. Feed them with the sieved
 [[denote:20261001T090000][Compost heap]].
 
-
 --------------------------------------------------
-
 
 ,* Seeds
 Sweet peas, runner beans and dwarf beans.
@@ -2817,10 +2882,10 @@ Clean the gutters: 20 minutes
 ** Exporting
 
 A note is for you. A letter, a report or a set of minutes is for someone else,
-who wants a PDF, a Word document or a text for LibreOffice. Exporting makes
-one from the note. The headings become numbered sections, the lists become
-lists, the tables become tables, and the marks for bold and italic become bold
-and italic.
+who wants a PDF, a Word document or a text for LibreOffice. Exporting makes one
+from the note, or a web page. The headings become numbered sections, the lists
+become lists, the tables become tables, and the marks for bold and italic
+become bold and italic.
 
 Tuatara makes a PDF by way of LaTeX, a typesetting system that produces
 handsome pages. You do not need to know LaTeX, but it must be installed: the
@@ -2829,8 +2894,9 @@ self-check~ tells you whether Tuatara found one. A Word document needs
 nothing else installed.
 
 The export commands have no keys. Run them with ~M-x~. The command you ran
-last is offered first there, so exporting again after a change is ~M-x RET~. An export that replaces a file, a PDF beside a LaTeX file for
-one, keeps the permissions of the file it replaces.
+last is offered first there, so exporting again after a change is ~M-x RET~. An
+export that replaces a file, a PDF beside a LaTeX file for one, keeps the
+permissions of the file it replaces.
 
 *** What goes at the top of the note
 
@@ -2880,7 +2946,13 @@ Two more commands do the same and differ only in what happens afterwards.
 org-export-latex-pdf-enhanced-externally~ opens it in your desktop's PDF reader.
 
 The export takes the note as the buffer has it, saved or not. To export only
-part of a note, select the lines first.
+part of a note, select the lines first, or type ~C-u~ before the command for
+the heading the cursor is under. The settings of the whole note count for the
+part too, its author, language and options. A line that writes something where
+it stands, such as =#+toc:= or =#+latex:=, counts only when it is in the part.
+A bibliography is such a line too: with =natbib= or =bibtex= a part that cites
+and has no =#+print_bibliography:= of its own names no =.bib= file, and its
+citations stay unresolved.
 
 A link to a heading, an id or a target the note does not have, such as
 =[[*Missing one]]=, is written as its words (=Missing one=), and the echo area
@@ -2931,16 +3003,32 @@ LaTeX is allowed gets one run more to take it in. biber unpacks itself once
 into a directory kept beside the export's working directory, not on every
 run. If one of them finds a fault, the PDF is made all the same and
 =*LaTeX errors*= lists what it said under its name, each error with the line
-of the =.bib= file where there is one; ~M-g n~ takes you there. A program that is not
-installed is mentioned once in the echo area when the PDF is written, and
+of the =.bib= file where there is one; ~M-g n~ takes you there. A program that
+is not installed is mentioned once in the echo area when the PDF is written, and
 the bibliography or index is left out.
 
 They run as LaTeX does, shut in the sandbox (chapter 12): they read the
 document's directory and the TeX installation, and write only in the export's
 own working directory. Keep the =.bib= file beside the note, or name it from a
-trusted note by its path, so that they can read it. What they leave in that working directory is read
-back only when it is a file of its own: a symbolic link there, which a
-document could make to lead to any file of yours, is never followed.
+trusted note by its path, so that they can read it. What they leave in that
+working directory is read back only when it is a file of its own: a symbolic
+link there, which a document could make to lead to any file of yours, is never
+followed.
+
+*** What the pictures say of themselves
+
+A photograph's file may say which camera took it, where and when, and a
+picture's file who made it. The Word document and the OpenDocument text take the
+file of a PNG or JPEG as it is, that data with it. A PDF takes a JPEG as it is
+and of a PNG only what you see. A web page has its pictures beside it, and they
+go along when you send it.
+
+Nothing is taken out of your pictures. When one carries data that can tell of a
+person, a place or a time, the echo area says how many do as the export is done,
+and =*Messages*= (~C-h e~) names each with the kinds of data, as in =Kept,
+picture with data of its own: photo.jpg (camera, date, place (GPS))=. One whose
+data could not be read is named too. To send a picture without it, make a copy
+in a picture program that leaves it out, and let the note name the copy.
 
 *** Making a Word document
 
@@ -2984,9 +3072,10 @@ org-export-odt-externally~ also opens it in your desktop's word processor.
 Tuatara writes the file itself, so LibreOffice need not be installed.
 
 It has the same words, numbering, tables, pictures and links as the Word
-document, and reads the same =:EXPORT:= drawers. What =redact= and =protect=
-hide is a black bar there too, and nowhere in the file. The file names the
-title and the author the note gives, and nothing else of who made it.
+document, and reads the same =:EXPORT:= drawers. What =redact= hides, and with
+=#+options: protect:t= what =protect= hides, is a black bar there too, and
+nowhere in the file. The file names the title and the author the note gives, and
+nothing else of who made it.
 
 It takes its look from the template named with =#+template:= when that has an
 OpenDocument half, a directory of its own in =odt-templates/= in your
@@ -2995,11 +3084,26 @@ that names no template gets Tuatara's own look, and so does one whose template
 has no such half; for the second the echo area says so. LibreOffice fills in the
 page numbers of the contents.
 
+*** Making a web page
+
+~M-x org-export-html~ writes the note as a web page (=.html=) beside it, and
+~M-x org-export-html-externally~ also opens it in your desktop's web browser.
+It takes the whole note, and nothing else needs installing.
+
+The page is one file with its stylesheet inside, in the colours of the Ao
+theme, light or dark as the reader's system prefers. Pictures are not inside
+it: the page points to them, so send them along. A page that
+=#+EXPORT_FILE_NAME= puts somewhere other than beside the note shows only the
+pictures named by a full path. A link to another note leads to that note's
+=.html=. What =redact= hides, and with =#+options: protect:t= what =protect=
+hides, is a black bar. =#+HTML:= lines and other raw HTML are left out, and the
+echo area says so, so a note from someone else cannot make the page do anything.
+
 *** Two kinds of export
 
-The commands above all have "enhanced" in their name or, for Word and
-OpenDocument, behave that way. There is a second, plainer family without the
-word.
+The commands above all have "enhanced" in their name or, for Word, OpenDocument
+and the web page, behave that way. There is a second, plainer family without
+the word.
 
 | Family   | Commands begin               | What you get                        |
 |----------+------------------------------+-------------------------------------|
@@ -3021,6 +3125,12 @@ writes its working files in a directory of the editor's own, never beside the
 document. The directories of the first 256 files it takes in are made before
 the program runs, and a few more as the program asks for them; when there
 are more, the echo area says how many.
+
+Each export works in a directory of its own, so two exports of one document at
+once do not disturb each other. What an export that made its PDF leaves there is
+kept for the next, which then needs fewer runs. An export that fails, runs out
+of time or is stopped with ~C-g~ leaves nothing behind, and one that runs out of
+time also has the files kept before it deleted, since they may be the cause.
 
 *** From a line to the PDF and back
 
@@ -3099,15 +3209,45 @@ built-in templates to your directory and opens it for you to change. If someone
 gives you a Word or LaTeX document and asks for reports that look like it, ~M-x
 export-template-from-docx~ and ~M-x export-template-from-latex~ make a template
 from that document, and ~M-x export-template-from-odt~ does the same with an
-OpenDocument text. What a Word document says of itself and of who made it (its
-author and company, its own properties, the picture of its first page) is left
-out of the template. Its pictures are kept when they are PNG, JPEG, GIF, BMP,
-TIFF or WebP; a drawing (SVG, EMF, WMF) is left out, and so is anything that
-only has a picture's name. Macros, embedded objects, add-ins, other documents it
-takes in and a mail merge's data are left out too, and the echo area names what
-was. A document from outside or in an evidence directory is not read: Tuatara
-reads it with its own readers, outside the sandbox, so it says why and makes
-nothing.
+OpenDocument text.
+
+A template is given to other people, so what the import does not know to name
+nobody is taken out. The words of the document, its layout, styles, lists
+and page numbers stay. What is taken out or changed is this:
+
+- what the document says of itself: who wrote and changed it and when, its
+  company, its own properties, the picture of its first page;
+- fields that tell of a person or a computer, such as the file's name and the
+  sender's address, and every field the import does not know;
+- the author, who becomes a place for the author of the new note, and the
+  title, dates and properties, which become places too;
+- the names given to pictures and tables, and descriptions that are a file's
+  name; bookmarks are called =place_1=, =place_2= and on, and the places a
+  person named in a drawing get such names too;
+- the names, tags and choices of content controls, which stay the kind of
+  control they were;
+- links to files, which become plain text;
+- macros, embedded objects, charts, forms, add-ins, other documents it takes in
+  and a mail merge's data.
+
+Some things stay although they may name somebody: links to web pages, mail
+addresses, the names of styles and fonts that no office program brings with it,
+descriptions of pictures, and what the note template says a field had or could
+be. A long number, such as a telephone number or a case number, counts as a name
+there. The echo area names what was taken out and says how many of these there
+are; =*Messages*= lists each of them. Look through that list, and through the
+words of the template, before you pass it on.
+
+Its pictures are kept when they are PNG, JPEG, GIF, BMP, TIFF or WebP; a drawing
+(SVG, EMF, WMF) is left out, and so is anything that only has a picture's name.
+What a picture's file itself says, such as a photograph's camera and position,
+stays in it. The echo area says how many pictures carry data that can tell of a
+person, a place or a time, and =*Messages*= names each, as it is called in the
+template, with the kinds of data: camera, date, place (GPS), author, comment,
+program or a small picture within it. A picture whose data could not be read is
+counted and named as well. A document from outside or in an evidence directory
+is not read: Tuatara reads it with its own readers, outside the sandbox, so it
+says why and makes nothing.
 
 One template can serve the PDF, the Word document and the OpenDocument text.
 To give a template you have an OpenDocument half:
@@ -3122,11 +3262,22 @@ The document is kept as it is up to its first heading, with its headers,
 footers, styles and pages. The text from there on is where a note's text goes.
 Macros, comments, tracked changes, hidden text, forms, embedded objects and
 whatever the document fetches from elsewhere are left out, and the echo area
-names what was. Of its pictures the PNG, JPEG, GIF, BMP, TIFF and WebP ones are
-kept; a drawing (SVG, EMF, WMF) is left out, so save a logo as PNG first. Its
-lists and its paragraphs then have the template's styles; the file =tuatara.txt=
-in the template's directory names them, one on a line (=text style=, =bullets=,
+names what was; for tracked changes it says how many each person made, and
+=*Messages*= lists them. Of its pictures the PNG, JPEG, GIF, BMP, TIFF and WebP
+ones are kept, and those with data of their own are named as above; a drawing
+(SVG, EMF, WMF) is left out, so save a logo as PNG first. Its lists and its
+paragraphs then have the template's styles; the file =tuatara.txt= in the
+template's directory names them, one on a line (=text style=, =bullets=,
 =numbers=, =table position=), to change by hand.
+
+A place in a template is a name between three braces, ={{{author}}}=. The export
+puts the note's keyword of that name there, and the note's text where
+={{{body}}}= stands alone in a paragraph. In a Word or OpenDocument template the
+places in the text, the headers and the footers are filled. A place elsewhere,
+in a link's address or a picture's description, stays in the document as it is
+written, and the export names it. The export also says so when a template has no
+={{{body}}}=, for the note's text is then left out, and when it has more than
+one: the text goes where the first stands.
 
 A note template is the other half: the lines a new note of some kind starts
 with, such as the =#+template:= line and the headings every report has.
@@ -3140,6 +3291,11 @@ installed elsewhere, works too. A note or a LaTeX file that names its program
 in its first line (=#+latex_compiler: lualatex= in Org, or =%!TEX program =
 lualatex= in LaTeX) has that one tried first when it is in the list.
 =(setf *latex-engines* '("lualatex"))= tries only that one.
+
+A program that runs out of time, after =*latex-sandbox-seconds*=, is the last
+one tried: a document that never ends would take the next as long. The message
+names the program, how long it had, the ones that were not tried and how to have
+one of them tried first.
 
 The fonts of the enhanced export are =*latex-main-font*= for the text,
 =*latex-sans-font*= and =*latex-mono-font*=. Each is the name of a font
@@ -3200,10 +3356,127 @@ character or as A and a ring), with a soft hyphen or a zero-width space in
 it, with a curly apostrophe, and in a LaTeX file with its letters written as
 commands (=J\"org=, =\AA sa=) or broken by =\-=, ={}= or a comment at a
 line end. It looks in the background, so you can go on writing; the list
-comes when it is done. The export runs the same check in
-the background before it writes anything, and when it finds such a place
-it lists them and asks whether to go on. Only the enhanced export hides
-text. The plain export refuses a note that asks for it.
+comes when it is done. Only the enhanced export hides text. The plain export
+refuses a note that asks for it.
+
+The export makes the same check in the background, and then looks through the
+document it made, before it writes anything. Both looks go by the same rules.
+They look for each hidden text, for each word of it of three letters or more,
+and for a surname of two, in the text, the addresses of links, file names,
+bookmarks, the title and the other properties. What counts:
+
+- the name with an ending: hiding "Anna Ek" finds "Annas" and "Eks";
+- a word that begins with a name of five letters or more, whatever follows:
+  "Söderbergska", but also "Martini" for Martin, as the two cannot be told
+  apart;
+- a name anywhere in an address, a file name or an identifier:
+  =foto_söderberg_1.jpg=, =S%C3%B6derberg=, =pEva.org=;
+- a name anywhere in Chinese, Japanese, Korean, Thai and other scripts written
+  without spaces: 田中 in 田中さん;
+- a number however its digits are parted: hiding 070-123 45 67 finds 0701234567
+  and +46 70 123 45 67, hiding ABC 123 finds ABC123, and an identity number is
+  found with and without its century, dash or plus: 19850312-1234, 850312-1234;
+- in the names of files, addresses and links, a letter with or without its
+  accent: hiding Söderberg finds =foto-soderberg.png=.
+
+A name in the middle of another word of running text does not count: Ellen is
+not found in "excellent". A name of one letter is not looked for, nor is a
+nickname, a misspelling, initials, or a letter written as two (Mueller for
+Müller): those you must look for yourself. When a name stands openly somewhere,
+one question names each place, with the word as it stands there and its line in
+the note where it has one, and asks whether to go on. A place outside the note
+is named as such, a template also when the name is on a line of the note too:
+
+- the name of the note's file, which is the title when the note has no
+  =#+title:=, and what ={{{input-file}}}= writes;
+- your own name. A note with no =#+author:= gets the name in
+  =*user-full-name*=, or, when that is not set, the full name of your account on
+  this computer, as its author. An =#+author:= line of your own, or
+  =#+options: author:nil=, keeps it out;
+- the text of a template of your own.
+
+Words that the document holds whatever the note says, "Table" or "Normal" in the
+names of its styles, are not asked about. A yes covers what was found then and
+no more.
+
+A mark works in the text, headings, tables, captions, footnotes and the title.
+A macro of your own whose text holds a mark, a macro =suspect= that puts its
+argument in =R= for instance, hides that text too. A macro that hides an
+argument in one place and prints it in another, in a file's name for instance,
+gives the name away. The export refuses it on the line that uses it, and names
+the macro and the argument.
+
+The export also proves that nothing got out of a mark. It makes the document
+twice: once from your note, and once from a copy in which every hidden text is
+exchanged for other letters, as many and of the same kind. The two must be the
+same to the last character, in the text, the addresses of links, names, comments
+and properties. Only letters and digits are exchanged, so a hidden text of signs
+alone (☎, ✂) is not proved to be out. If they differ anywhere, what you hid
+shows there, whole or in part, and no file is written. The message names the
+place. You are not asked, as there is no reason to send such a file. The copy is
+only in memory. A document with hidden text takes two to three times as long to
+make as one without.
+
+Some things are not looked at. A picture may show the name, or hold it in its
+own data. The PDF is made by LaTeX from the source that was compared, and is not
+read itself: a =.bib= file, or a file the source takes in with =\input=, can put
+the name in it. The box is as wide as the text it hides, so its length can be
+seen.
+
+The export also stops, writes no file and says which line it is, when a mark
+cannot do its work:
+
+- where Org reads no macros and the mark would be printed with its text: in a
+  code or example block, in =~code~=, in a link's address, or in a keyword line
+  a template prints as it is written;
+- when the mark is not quite right: two braces where three belong, square
+  brackets or braces in place of the round ones, a bracket missing, a space or a
+  line end before the bracket, a name mistyped, no end, or the text after the
+  braces and not between them;
+- in a note that hides something, when one brace stands where three belong, as
+  in ={R(Otago)}=, when it calls a macro nobody defined, or when anything but a
+  name stands between three braces and a bracket, as in ={{{*R*(Otago)}}}=;
+- when a macro puts the mark together from its arguments;
+- when the lines you selected hold only half of it;
+- when a setup file the note names was not read, or it has an =#+include:=,
+  which no export reads: the macro that hides may be in there.
+
+Take the name out of that line, or put the mark right. Where you mean the braces
+as they stand, put a space after the first one, ={ R(x)}=, which no export takes
+for a mark. In a title or another keyword line, where =\redact{Otago}= cannot be
+shown as code, take the backslash out.
+
+A note without one whole mark may be about something else, and have ={P(rain)}=
+or ={{R(data)}}= in its text. The export then asks: it names each of them with
+its line, says that it hides nothing and will be printed, and writes the file
+only on a yes. A formula and a program are not asked about. To show in a note
+how a mark is written, write it with no letters inside: ={{{redact(...)}}}=.
+
+With =#+options: redact:nil= the texts marked =R= are printed, and the export
+asks first, as below.
+
+The mark =P=, or =protect=, is for a note with two readers. Its text is printed
+as standard, and is a black box only in a copy made with =#+options: protect:t=.
+Do not use it for a name that must never go out: that is =R=. The option is
+written without a blank after the colon, as Org reads it: =protect: t= sets
+nothing. A subtree exported alone may have its own, in the property
+=EXPORT_OPTIONS=, which wins over the note's lines.
+
+Before a marked text is printed, by =P= or by =redact:nil=, every export asks.
+The document is made first, and the question says how many different texts
+marked so are in it, whether they come from the note, a macro, a setup file or
+the title. The properties of the file count too, as they hold the title and the
+author even when the page does not show them. A mark in a comment, under a
+heading left out or in a macro never called is not in the document and is not
+counted, nor is one with no letter or digit inside. A yes is for those texts:
+should another be printed when the export is made again, it asks again. Answer
+no and nothing is written, opened or handed to LaTeX. The plain LaTeX export
+hides nothing: when the note has a =#+macro:= line of its own for =redact= or
+=protect=, that export asks in the same way.
+
+Two places are refused and not asked about. A mark in =#+export_file_name:=
+stops the export, as everyone who is given the file sees its name. So does a
+mark in the text of a template: a template reads no macros, and would print it.
 
 *** Notes from other people
 
@@ -3302,8 +3575,8 @@ that Emacs opens too. The last column is what Org 9.8.7 does with the line.
 | =#+logo: FILE=             | The picture a template's logo takes, from =*logos-directory*= | Ignored |
 | A line =#+KEY:= that a template names | What the template puts in its place | Ignored |
 | =#+export_select_tags:=, =#+export_exclude_tags:= | Keep or leave out headings by tag; Org's =#+select_tags:= and =#+exclude_tags:= are read as well | Ignored. Org's keywords are =#+select_tags:= and =#+exclude_tags:= |
-| The macros =redact(TEXT)=, =R(TEXT)=, =protect(TEXT)= and =P(TEXT)=, each written in triple curly braces | Hide the text in the enhanced PDF, the Word document and the web page | An error, =Undefined Org macro: redact; aborting=, and no export |
-| =#+options: redact:nil= and =protect:t= | Print the redacted text; hide the protected | Ignored |
+| The macros =redact(TEXT)=, =R(TEXT)=, =protect(TEXT)= and =P(TEXT)=, each written in triple curly braces | =redact= and =R= hide the text in the enhanced PDF, the Word document, the OpenDocument text and the web page; =protect= and =P= only with =#+options: protect:t=, and else print it, once you say yes | An error, =Undefined Org macro: redact; aborting=, and no export |
+| =#+options: redact:nil= and =protect:t= | Print the redacted text, once you say yes; hide the protected | Ignored |
 | =:appendix:= tag; =annex: yes= in a drawer | Begins the annexes in the enhanced export | Kept as a tag, printed after the title |
 | =:TOC:= tag, =:TOC_3_gh:= | A table of contents kept under the heading | Kept as a tag, printed after the title. The Emacs package toc-org reads it as Tuatara does |
 | =#+BEGIN: formatted-links= and the other =formatted-= blocks | Lists of files with formatted names. The names =denote-links= and the rest make the same blocks | An error, =void-function org-dblock-write:formatted-links=, and the block is left as it was. With the Denote package, the =denote-= names work |
@@ -3346,11 +3619,11 @@ them.
 
 *** Hidden text
 
-Text inside =redact= or =protect= is a black box in the PDF that the enhanced
-export makes, and in the Word, OpenDocument and web page exports. Org has no
-such macro.
-Emacs stops at the first call, with an error and no file. To export the same
-note in Emacs, give it a macro of that name:
+Text inside =redact= is a black box in the PDF that the enhanced export makes,
+and in the Word, OpenDocument and web page exports. Text inside =protect= is one
+only with =#+options: protect:t=, and is printed otherwise. Org has no such
+macros. Emacs stops at the first call, with an error and no file. To export the
+same note in Emacs, give it a macro of that name:
 
 #+begin_example
 ,#+macro: redact $1

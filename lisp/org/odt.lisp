@@ -330,13 +330,16 @@ to begin a new page of KIND (ODT-BREAK)."
                  :attributes (if master (format nil "style:master-page-name=\"~a\"" (xml-escape master)) attributes)))))
 
 (defparameter *odt-break-scanner*
-  (cl-ppcre:create-scanner
-   (format nil "((?:~a[PLSF]\\s*(?:</text:section>\\s*)?)+)((?:<text:list[^>]*>\\s*)*)~
-(?:<(text:[ph]|table:table) (?:text|table):style-name=\"([^\"]*)\"|(</|$))?"
-           *odt-break-mark*))
-  "The marks of new pages side by side, the end of columns after one or not, and
-what follows them: the paragraph or
-table that begins the page, within a list or not, or the end of what they are in.")
+  (cl-ppcre:create-scanner (format nil "^~a[PLSF]\\s*(?:</text:section>\\s*)?" *odt-break-mark*))
+  "The mark of a new page, the end of columns after it or not.")
+
+(defparameter *odt-list-begun-scanner* (cl-ppcre:create-scanner "^<text:list[^>]*>\\s*")
+  "The beginning of a list or of one of its items.")
+
+(defparameter *odt-after-break-scanner*
+  (cl-ppcre:create-scanner "^(?:<(text:[ph]|table:table) (?:text|table):style-name=\"([^\"]*)\"|</|$)")
+  "What a new page's marks stand before, the lists begun there passed: the
+paragraph or table that begins the page, or the end of what they are in.")
 
 (defun odt-break-kind (marks)
   "The kind of new page (ODT-BREAK) that MARKS, marks side by side, ask for: the
@@ -358,22 +361,38 @@ last that turns the page, else the page as before."
 a line of its own before anything else; and left out where nothing follows, so
 that no empty page ends the document. Of marks side by side the last that turns
 the page counts. Complexity: O(the text)."
-  (cl-ppcre:regex-replace-all
-   *odt-break-scanner* xml
-   (lambda (match marks lists element style end)
-     (declare (ignore match))
-     (let ((kind (odt-break-kind marks)) (ends (odt-ends marks)) (lists (or lists "")))
-       (cond ((and element (not (gethash style (odt-foreign *office-document*))))
-              (let ((family (if (string= element "table:table") "table" "paragraph")))
-                (format nil "~a~a<~a ~:[text~;table~]:style-name=\"~a\"" ends lists element (string= family "table")
-                        (odt-begins-page kind family style))))
-             (end (concatenate 'string ends lists end))
-             ;; before anything else, and before a paragraph of a template's in a style of its own
-             (t (format nil "~a<text:p text:style-name=\"~a\"/>~a~:[~*~*~*~;<~a ~:[text~;table~]:style-name=\"~a\"~]"
-                        ends
-                        (odt-begins-page kind "paragraph" (odt-space-style 1)) lists
-                        element element (equal element "table:table") style)))))
-   :simple-calls t))
+  (flet ((past-all (scanner from)
+           ;; where what SCANNER finds, one after another from FROM, ends
+           (loop for end = (nth-value 1 (cl-ppcre:scan scanner xml :start from))
+                 while end do (setf from end)
+                 finally (return from)))
+         (search-break (from) (position *odt-break-mark* xml :start from)))
+    (with-output-to-string (out)
+      (loop with p = 0
+            for at = (search-break p)
+            while at
+            do (write-string xml out :start p :end at)
+               (let ((marks-end (past-all *odt-break-scanner* at)))
+                 (let* ((marks (subseq xml at marks-end))
+                        (kind (odt-break-kind marks))
+                        (lists-end (past-all *odt-list-begun-scanner* marks-end)))
+                   (multiple-value-bind (after end starts ends)
+                       (cl-ppcre:scan *odt-after-break-scanner* xml :start lists-end)
+                     (let* ((element (and after (aref starts 0) (subseq xml (aref starts 0) (aref ends 0))))
+                            (style (and element (subseq xml (aref starts 1) (aref ends 1)))))
+                       (write-string (odt-ends marks) out)
+                       (cond ((and element (not (gethash style (odt-foreign *office-document*))))
+                              (let ((family (if (string= element "table:table") "table" "paragraph")))
+                                (write-string xml out :start marks-end :end lists-end)
+                                (format out "<~a ~:[text~;table~]:style-name=\"~a\"" element (string= family "table")
+                                        (odt-begins-page kind family style))
+                                (setf p end)))
+                             ;; before anything else, and before a paragraph of a template's in a style of its own
+                             (t (unless (and after (null element))
+                                  (format out "<text:p text:style-name=\"~a\"/>"
+                                          (odt-begins-page kind "paragraph" (odt-space-style 1))))
+                                (setf p marks-end)))))))
+            finally (write-string xml out :start p)))))
 
 (defun odt-space-style (twips)
   "The style of an empty line TWIPS high."
@@ -716,8 +735,7 @@ second value where #+EXPORT_FILE_NAME says to write it, a full name ending in
    (make-odt) text file
    (lambda (tree directory)
      (let* ((named (org-template-name))
-            (dir (and named (odt-template-directory named directory)))
-            (own (and dir (template-read-directory dir))))
+            (own (own-office-template named directory 'odt-template-directory)))
        (cond (own
               (odt-template-start own)
               (setf (odt-tables-left *office-document*) (template-tables-left-p named directory))

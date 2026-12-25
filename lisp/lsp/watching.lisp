@@ -35,13 +35,16 @@ build makes.
 (define-record (watched-tree (:constructor make-watched-tree (root)) (:copier nil))
   "The directories of the project at ROOT watched for its servers: DIRECTORIES,
 native names ending in /, and STAMPS, by directory, a table of what each holds,
-by name, a file's mark (FILE-MARK) or :DIRECTORY; READY once they were found.
+by name, a file's mark (FILE-MARK) or :DIRECTORY; READ-AT, by directory, the
+stamp it had as it was listed, or NIL; READY once they were found.
 Once ready, it is changed only by the work on what changed (WATCHED-CHANGES),
 one at a time."
   (root nil :documentation "The root directory of the project WATCHED-TREE watches.")
   (directories '() :documentation "The directories of WATCHED-TREE as native names ending in /.")
   (stamps (make-hash-table :test 'equal)
           :documentation "A table by directory of what each holds, by name: a file's mark (FILE-MARK) or :DIRECTORY.")
+  (read-at (make-hash-table :test 'equal :synchronized t)
+           :documentation "A table by directory of the stamp each had as it was listed (TUATARA.IO:DIRECTORY-ENTRIES).")
   (ready nil :documentation "True once the directories of WATCHED-TREE were found."))
 
 (defvar *lsp-watched-trees* (make-hash-table :test 'equal)
@@ -97,8 +100,11 @@ the whole path; those that cannot be read left out."
 down (WALK-DIRECTORY), as native names ending in /, and what each holds (a
 table by directory, as WATCHED-TREE's STAMPS): hidden ones and those
 *LSP-WATCH-SKIPPED* names left out, *LSP-WATCHED-MOST* at most, a symbolic
-link to a directory not followed (as DIRECTORY-MADE has it). Two values."
-  (let ((stamps (make-hash-table :test 'equal)) (found '()))
+link to a directory not followed (as DIRECTORY-MADE has it). The stamp each
+had as it was listed is the third of three values, a table by directory (as
+WATCHED-TREE's READ-AT)."
+  (let ((stamps (make-hash-table :test 'equal)) (found '())
+        (read-at (make-hash-table :test 'equal :synchronized t)))
     (walk-directory root
                     (lambda (directory relative entry)
                       (declare (ignore relative))
@@ -106,12 +112,13 @@ link to a directory not followed (as DIRECTORY-MADE has it). Two values."
                           (not (watch-skipped-p (first entry)))
                           (push directory found)))
                     :list (lambda (directory)
-                            (multiple-value-bind (entries read) (listed-entries directory)
+                            (multiple-value-bind (entries read stamp) (listed-entries directory)
                               (when read
-                                (setf (gethash directory stamps) (entries-contents entries)))
+                                (setf (gethash directory stamps) (entries-contents entries)
+                                      (gethash directory read-at) stamp))
                               entries))
                     :breadth-first t :follow-links nil :limit *lsp-watched-most*)
-    (values (nreverse found) stamps)))
+    (values (nreverse found) stamps read-at)))
 
 (defun watch-skipped-p (name)
   "True when the directory called NAME is never watched: hidden, or in *LSP-WATCH-SKIPPED*."
@@ -128,19 +135,23 @@ room."
 (defun listed-entries (directory)
   "The entries of DIRECTORY with their stamps (TUATARA.IO:DIRECTORY-ENTRIES),
 and as a second value true when it could be read: an empty directory gives
-none and true."
-  (let ((read nil))
+none and true. The third value is its own stamp as it was read, or NIL."
+  (let ((read nil) (stamp nil))
     (values (ignoring-errors-reported ("reading ~a" directory)
-              (prog1 (tuatara.io:directory-entries directory :stamps t)
-                (setf read t)))
-            read)))
+              (multiple-value-bind (entries reason read-at) (tuatara.io:directory-entries directory :stamps t)
+                (declare (ignore reason))
+                (setf read t
+                      stamp read-at)
+                entries))
+            read
+            stamp)))
 
 (defun directory-contents (directory)
   "What DIRECTORY holds, a table by name of each file's mark (FILE-MARK), or
 :DIRECTORY for a directory, empty for an empty directory; NIL when it cannot
-be read."
-  (multiple-value-bind (entries read) (listed-entries directory)
-    (and read (entries-contents entries))))
+be read. The second value is its own stamp as it was read, or NIL."
+  (multiple-value-bind (entries read stamp) (listed-entries directory)
+    (values (and read (entries-contents entries)) stamp)))
 
 (defun entries-contents (entries)
   "ENTRIES of a directory, as TUATARA.IO:DIRECTORY-ENTRIES gives them with stamps,
@@ -161,9 +172,10 @@ background, once."
       (setf (gethash root *lsp-watched-trees*) tree)
       (tuatara.runtime:make-guarded-thread
        (lambda ()
-         (multiple-value-bind (directories stamps) (project-directories root)
+         (multiple-value-bind (directories stamps read-at) (project-directories root)
            (setf (watched-tree-directories tree) directories
-                 (watched-tree-stamps tree) stamps)
+                 (watched-tree-stamps tree) stamps
+                 (watched-tree-read-at tree) read-at)
            (publish (watched-tree-ready tree) t)
            (directories-followed-changed)))
        :name "tuatara project directories"))))
@@ -192,14 +204,35 @@ projects watched and their directories are the same."
       (setf *lsp-watched-list* (cons key (loop for list in key append list))))
     (cdr *lsp-watched-list*)))
 
+(defun lsp-directory-read-at (directory)
+  "The stamp DIRECTORY, a native name ending in /, had when the project
+watched that holds it last listed it; NIL when that is not known, or when
+several listed it at different stamps."
+  (let ((stamp nil))
+    (loop for tree being the hash-values of *lsp-watched-trees*
+          do (when (published (watched-tree-ready tree))
+               (multiple-value-bind (read listed) (gethash directory (watched-tree-read-at tree))
+                 (when listed
+                   (if (and read (or (null stamp) (tuatara.io:same-state-p stamp read)))
+                       (setf stamp read)
+                       (return-from lsp-directory-read-at nil))))))
+    stamp))
+
 ;;; What changed
+
+(defun list-watched-directory (tree directory)
+  "What DIRECTORY of TREE holds now (DIRECTORY-CONTENTS), the stamp it was
+listed at kept in TREE (LSP-DIRECTORY-READ-AT)."
+  (multiple-value-bind (contents stamp) (directory-contents directory)
+    (setf (gethash directory (watched-tree-read-at tree)) stamp)
+    contents))
 
 (defun directory-changes (tree directory)
   "What changed in DIRECTORY of TREE since it was last listed, each (PATH
 TYPE), TYPE 1 made, 2 changed, 3 deleted; its table brought up to date, a
 directory made watched (its files made), one gone let go (its files deleted)."
   (let ((old (gethash directory (watched-tree-stamps tree)))
-        (new (directory-contents directory))
+        (new (list-watched-directory tree directory))
         (changes '()))
     (flet ((path (name) (format nil "~a~a" directory name)))
       (when new
@@ -243,7 +276,7 @@ so a link back up never has one directory watched again and again."
         (changes '()))
     (labels ((walk (directory)
                (unless (eq (tuatara.io:path-kind (string-right-trim "/" directory) :follow nil) :symlink)
-                 (let ((inside (directory-contents directory)))
+                 (let ((inside (list-watched-directory tree directory)))
                    (push directory made)
                    (incf count)
                    (setf (gethash directory (watched-tree-stamps tree)) inside)
@@ -267,7 +300,8 @@ so a link back up never has one directory watched again and again."
       (let ((held (gethash d (watched-tree-stamps tree))))
         (when held
           (maphash (lambda (n w) (unless (eq w :directory) (push (list (format nil "~a~a" d n) 3) changes))) held)))
-      (remhash d (watched-tree-stamps tree)))
+      (remhash d (watched-tree-stamps tree))
+      (remhash d (watched-tree-read-at tree)))
     (setf (watched-tree-directories tree)
           (remove-if (lambda (d) (uiop:string-prefix-p directory d)) (watched-tree-directories tree)))
     (directories-followed-changed)
@@ -336,4 +370,4 @@ under way wait for it."
 
 (defun install-lsp-watching ()
   "Watch the directories of the projects whose language servers asked to be told of their files changed on disk."
-  (follow-directories-for 'lsp-watched-directories 'lsp-watched-changed :tells t))
+  (follow-directories-for 'lsp-watched-directories 'lsp-watched-changed :tells t :read 'lsp-directory-read-at))

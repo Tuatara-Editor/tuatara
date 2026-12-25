@@ -7,11 +7,18 @@ import sys
 from pathlib import Path
 
 
+def packages_directory():
+    """The directory of the package repositories, relative to this checkout: beside it, or beside the one it is a
+    worktree of, four directories up when it lies in the repository; the first when neither is there."""
+    here = Path(__file__).resolve().parent.parent
+    beside, above = "../tuatara-packages", "../../../../tuatara-packages"
+    return above if (here / above).is_dir() and not (here / beside).is_dir() else beside
+
+
 def package_roots():
-    """The package repositories beside this checkout (../tuatara-packages/tuatara-*/), in name order. Only
-    repositories of their own, with a .git directory: the worktrees of their branches, which have a .git file,
-    are left out."""
-    beside = Path(__file__).resolve().parent.parent.parent / "tuatara-packages"
+    """The package repositories beside this checkout (PACKAGES_DIRECTORY), in name order. Only repositories of
+    their own, with a .git directory: the worktrees of their branches, which have a .git file, are left out."""
+    beside = (Path(__file__).resolve().parent.parent / packages_directory()).resolve()
     return sorted(p for p in beside.glob("tuatara-*") if (p / ".git").is_dir())
 
 
@@ -53,10 +60,11 @@ def report_roots(argv):
 
 def report(argv, files, find, total):
     """Print a report over the repositories the command line ARGV names (REPORT_ROOTS) and return its exit status,
-    2 when one is not a directory or its files cannot be listed, else 0. For each repository FILES gives the
-    relative paths of its files to read, and FIND, given a file's path (the repository's joined to it) and its
-    text, the rows found in it, each a string. Each row is printed as REPOSITORY/PATH:ROW, or with --summary
-    each file's count, then the count of all of them followed by TOTAL, the words that say what was counted."""
+    2 when one is not a directory, its files cannot be listed or it has none to read, else 0. For each repository
+    FILES gives the relative paths of its files to read, and FIND, given a file's path (the repository's joined to
+    it) and its text, the rows found in it, each a string. Each row is printed as REPOSITORY/PATH:ROW, or with
+    --summary each file's count, then the count of all of them followed by TOTAL, the words that say what was
+    counted."""
     count = 0
     for root in report_roots(argv):
         if not root.is_dir():
@@ -68,10 +76,14 @@ def report(argv, files, find, total):
         except OSError as error:
             print(f"{Path(sys.argv[0]).name}: {error}", file=sys.stderr)
             return 2
+        if not names:
+            print(f"{Path(sys.argv[0]).name}: {root} has no file to look at", file=sys.stderr)
+            return 2
         for name in names:
             try:
                 text = (root / name).read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
+            except (OSError, UnicodeDecodeError) as error:
+                print(f"{Path(sys.argv[0]).name}: {label}/{name} not looked at: {error}", file=sys.stderr)
                 continue
             found = find(root / name, text)
             count += len(found)

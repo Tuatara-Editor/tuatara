@@ -152,6 +152,64 @@ FILE-SYSTEM-ERROR; FD is let go either way, never to be closed again."
   (handler-case (sb-posix:close fd)
     (sb-posix:syscall-error (e) (fail "close" path (sb-posix:syscall-errno e)))))
 
+(defun rename-new-copy (dirfd temp own target)
+  "Rename TEMP, the file holding the new text of TARGET beside it, over TARGET, whose name
+is OWN (octets) in the directory open as DIRFD. True when done; NIL when the file system
+refuses it."
+  (with-octets-sap (old (terminated-octets (tuatara.text:string-octets (native-file-name temp))))
+    (with-octets-sap (new (terminated-octets own))
+      (multiple-value-bind (result errno) (rename-entry dirfd old dirfd new 0)
+        (cond ((zerop result) t)
+              ((member errno (list sb-posix:exdev sb-posix:eperm sb-posix:eacces sb-posix:ebusy
+                                   sb-posix:eopnotsupp sb-posix:etxtbsy))
+               nil)
+              (t (fail "rename a new copy over" target errno)))))))
+
+(defun take-away-new-copy (temp)
+  "Take away TEMP, a file holding a new text that is not to take its file's place."
+  (tuatara.runtime:ignoring-errors-reported ("taking away ~a" temp) (sb-posix:unlink temp)))
+
+(defun write-new-copy (rope target existing &key cancel progress nofollow mode)
+  "Write ROPE, the new text of TARGET, to a new file beside it, on disk whole and with
+the owner, group, permissions and extended attributes of EXISTING, TARGET's STAMP, where
+they can be given; MODE and NOFOLLOW as WRITE-BY-RENAME has them. Returns the hidden name
+of the new file; or, nothing left behind, :STOPPED when cancelled, or :REFUSED when the
+file system lets it have no name."
+  (let* ((directory (parent-path target))
+         (made-mode (if existing #o600 #o666))
+         (fd (open-unnamed-file directory made-mode))
+         (temp nil)
+         (written nil))
+    (unless fd
+      (setf temp (scratch-name directory "save")
+            fd (call-with-directory directory
+                                    (lambda (dirfd)
+                                      (multiple-value-bind (fd errno)
+                                          (open-new-entry dirfd (native-file-name temp) made-mode)
+                                        (or fd (fail "create a file in" directory errno))))
+                                    "save in")))
+    ;; the new file let go of however this ends short of its end, even by no error
+    (unwind-protect
+         (progn
+           (unless (write-rope fd rope :path target :cancel cancel :progress progress)
+             (return-from write-new-copy :stopped))
+           (flush-fd fd target)
+           (when progress
+             (funcall progress (tuatara.text:rope-octet-length rope) (tuatara.text:rope-octet-length rope)))
+           (when existing
+             (take-over-file fd target existing nofollow))
+           (when mode
+             (give-mode fd mode target))
+           (unless (or temp (setf temp (name-unnamed-file fd directory "save")))
+             (return-from write-new-copy :refused))
+           ;; FD is gone once close is asked, whatever it says: never closed again
+           (close-written-fd (shiftf fd nil) target)
+           (setf written t)
+           temp)
+      (unless written
+        (when fd (tuatara.runtime:close-fd-quietly fd "the new file for ~a" target))
+        (when temp (take-away-new-copy temp))))))
+
 (defun write-by-rename (rope target existing &key cancel progress nofollow mode)
   "Save ROPE as TARGET by writing a new file beside it and renaming it over
 TARGET, so that the file is whole, the old text or the new, at any moment;
@@ -161,65 +219,24 @@ file found at TARGET just before the rename is refused. MODE, a function of
 the permissions the new file has, gives those it gets instead. Returns :DONE,
 :STOPPED when cancelled (TARGET untouched), or :REFUSED when the file system
 refuses the rename or the naming, for the caller to write in place."
-  (let* ((directory (parent-path target))
-         (made-mode (if existing #o600 #o666))
-         (fd (open-unnamed-file directory made-mode))
-         (temp nil))
-    (unless fd
-      (setf temp (scratch-name directory "save")
-            fd (call-with-directory directory
-                                    (lambda (dirfd)
-                                      (multiple-value-bind (fd errno)
-                                          (open-new-entry dirfd (native-file-name temp) made-mode)
-                                        (or fd (fail "create a file in" directory errno))))
-                                    "save in")))
-    (let ((renamed nil))
-      ;; the new file let go of however this ends short of the rename, even by no error
-      (unwind-protect
-           (progn
-             (unless (write-rope fd rope :path target :cancel cancel :progress progress)
-               (return-from write-by-rename :stopped))
-             (flush-fd fd target)
-             (when progress
-               (funcall progress (tuatara.text:rope-octet-length rope) (tuatara.text:rope-octet-length rope)))
-             (when existing
-               (take-over-file fd target existing nofollow))
-             (when mode
-               (give-mode fd mode target))
-             (unless temp
-               (setf temp (name-unnamed-file fd directory "save"))
-               (unless temp
-                 (return-from write-by-rename :refused)))
-             ;; FD is gone once close is asked, whatever it says: never closed again
-             (close-written-fd (shiftf fd nil) target)
-             (when nofollow
-               (let ((now (path-stamp target :follow nil)))
-                 (when (and now (not (eq (stamp-kind now) :regular)))
-                   (error 'file-system-error :operation "save to" :path target
-                                             :reason (format nil "it is ~a now" (kind-words (stamp-kind now)))))))
-             (check-unchanged target existing)
-             ;; renamed within the directory held open, looked at again where it really is
-             (call-with-parent
-              target
-              (lambda (dirfd own)
-                (with-octets-sap (old (terminated-octets (tuatara.text:string-octets (native-file-name temp))))
-                  (with-octets-sap (new (terminated-octets own))
-                    (multiple-value-bind (result errno) (rename-entry dirfd old dirfd new 0)
-                      (unless (zerop result)
-                        (if (member errno (list sb-posix:exdev sb-posix:eperm sb-posix:eacces sb-posix:ebusy
-                                                sb-posix:eopnotsupp sb-posix:etxtbsy))
-                            (return-from write-by-rename :refused)
-                            (fail "rename a new copy over" target errno)))))))
-              :writing "save")
-             (setf renamed t)
-             (sync-directory directory)
-             :done)
-        (unless renamed
-          (when fd
-            (tuatara.runtime:close-fd-quietly fd "the new file for ~a" target)
-            (setf fd nil))
-          (when temp
-            (tuatara.runtime:ignoring-errors-reported ("taking away ~a" temp) (sb-posix:unlink temp))))))))
+  (let ((temp (write-new-copy rope target existing :cancel cancel :progress progress :nofollow nofollow :mode mode))
+        (renamed nil))
+    (if (keywordp temp)
+        temp
+        (unwind-protect
+             (progn
+               (when nofollow
+                 (let ((now (path-stamp target :follow nil)))
+                   (when (and now (not (eq (stamp-kind now) :regular)))
+                     (error 'file-system-error :operation "save to" :path target
+                                               :reason (format nil "it is ~a now" (kind-words (stamp-kind now)))))))
+               (check-unchanged target existing)
+               ;; within the directory held open, looked at again where it really is
+               (setf renamed (call-with-parent target (lambda (dirfd own) (rename-new-copy dirfd temp own target))
+                                               :writing "save"))
+               (cond (renamed (sync-directory (parent-path target)) :done)
+                     (t :refused)))
+          (unless renamed (take-away-new-copy temp))))))
 
 (defun backup-copy (target existing &key cancel nofollow)
   "Copy TARGET, described by EXISTING, to a backup beside it (or in the cache
@@ -298,7 +315,7 @@ heeded until the file itself is touched. Returns :DONE, or :STOPPED."
         (return-from write-in-place :stopped))
       (when backup-fd
         (dolist (mapping mappings)
-          (let ((fd (sb-posix:dup backup-fd)))
+          (let ((fd (duplicate-fd backup-fd)))
             (unless (tuatara.text:retarget-mapping mapping fd)
               (sb-posix:close fd))))
         ;; they read the backup now: a lease on the file would only hold up this write
@@ -354,6 +371,34 @@ heeded until the file itself is touched. Returns :DONE, or :STOPPED."
       (drop-backup)
       :done)))
 
+(defun check-save-target (target existing expected directory class)
+  "Signal why TARGET, in DIRECTORY on a file system of CLASS, cannot be saved to, when it
+cannot: EXISTING, its STAMP, is not the one EXPECTED (WRITE-TEXT-FILE) or no regular file's,
+or its directory is not there."
+  ;; a pseudo file changes as it is read: there is nothing to guard
+  (unless (or (eq expected :any) (eq class :pseudo) (null existing)
+              (and expected (same-content-p expected existing)))
+    (error 'file-changed-on-disk :path target))
+  (when (and existing (not (eq (stamp-kind existing) :regular)))
+    (error 'file-system-error :operation "save to" :path target
+                              :reason (format nil "it is ~a" (kind-words (stamp-kind existing)))))
+  (unless (path-stamp directory)
+    (error 'file-system-error :operation "save" :path target :reason "its directory does not exist")))
+
+(defun save-target-found (path expected follow-links)
+  "The file a save as PATH writes, links followed with FOLLOW-LINKS, its STAMP, or NIL
+when it is not there, and its FILE-SYSTEM-CLASS, once it is seen that it can be saved to
+\(CHECK-SAVE-TARGET, EXPECTED as WRITE-TEXT-FILE has it). A save in place of it cut short
+is put right first, so that it is the file last read. Refused (WRITING-REFUSED) where
+nothing may be written."
+  (let ((target (if follow-links (resolve-links path) (expand-path path))))
+    (check-writing target "save")
+    (let* ((stamp (path-stamp target :follow follow-links))
+           (existing (or (recover-before-saving target stamp) stamp))
+           (class (directory-class (parent-path target))))
+      (check-save-target target existing expected (parent-path target) class)
+      (values target existing class))))
+
 (defun write-text-file (rope path &key (expected :any) mappings cancel progress (follow-links t) mode)
   "Save ROPE as the file at PATH, renamed over it (WRITE-BY-RENAME) or in
 place. EXPECTED is the STAMP the buffer last read or wrote, NIL for a file that
@@ -373,24 +418,10 @@ opened when it is written in place. While some place is refused
 \(WRITING-REFUSED-ANYWHERE-P), a file with other names is never written in
 place, for one of them may be in such a place: it is saved as a file of its
 own, its other names keeping what they held, and that is told (TELL-WRITING)."
-  (let* ((target (if follow-links (resolve-links path) (expand-path path)))
-         (existing (let ((stamp (progn (check-writing target "save")
-                                       (path-stamp target :follow follow-links))))
-                     ;; a save in place cut short is put right first, so that the file is the one last read
-                     (or (recover-before-saving target stamp) stamp)))
-         (directory (parent-path target))
-         (class (directory-class directory))
-         (in-place nil))
-    ;; a pseudo file changes as it is read: there is nothing to guard
-    (unless (or (eq expected :any) (eq class :pseudo) (null existing)
-                (and expected (same-content-p expected existing)))
-      (error 'file-changed-on-disk :path target))
-    (when (and existing (not (eq (stamp-kind existing) :regular)))
-      (error 'file-system-error :operation "save to" :path target
-                                :reason (format nil "it is ~a" (kind-words (stamp-kind existing)))))
-    (unless (path-stamp directory)
-      (error 'file-system-error :operation "save" :path target :reason "its directory does not exist"))
-    (let* ((names (and existing (stamp-nlink existing)))
+  (multiple-value-bind (target existing class) (save-target-found path expected follow-links)
+    (let* ((directory (parent-path target))
+           (in-place nil)
+           (names (and existing (stamp-nlink existing)))
            ;; another name of it may be evidence: written as a file of its own, never in place
            (apart (and names (> names 1) (not (eq class :pseudo)) (writing-refused-anywhere-p)))
            (result
@@ -409,7 +440,8 @@ own, its other names keeping what they held, and that is told (TELL-WRITING)."
                                                                        its own beside them, and ~a may not be written ~
                                                                        in"
                                                                   names (native directory))))
-                      (let* ((plan (and *ext4-save-in-place* mappings existing (not apart) (not mode) (eq class :local)
+                      (let* ((plan (and *ext4-save-in-place* mappings existing (not apart) (not mode)
+                                        (eq class :local)
                                         (not (shares-blocks-p directory))
                                         (in-place-plan rope existing mappings)))
                              (r (or (and plan
@@ -435,6 +467,141 @@ own, its other names keeping what they held, and that is told (TELL-WRITING)."
           :stopped
           (values (path-stamp target :follow follow-links) target (eq in-place :done))))))
 
+;;; Files written together
+
+(defun new-copy-refusal (path)
+  "Why no new file can be written beside the file a save as PATH writes and take its place,
+in words, or NIL when one can."
+  (let* ((target (resolve-links path)) (existing (path-stamp target)) (directory (parent-path target)))
+    (cond ((eq (directory-class directory) :pseudo) "it is one of the system's own files")
+          ((null existing) (and (not (writable-p directory)) "nothing can be made in its directory"))
+          ((> (stamp-nlink existing) 1) "the file has a second name (a hard link)")
+          ((not (can-give-owner-p existing)) "a new file cannot be given its owner and group")
+          ((not (writable-p directory)) "nothing can be made in its directory"))))
+
+(defun new-text-path (target)
+  "Where the new text of the file TARGET is until it takes the file's place, when several
+are saved together (WRITE-TEXT-FILES): beside it, named .NAME.tuatara-new."
+  (hidden-beside target "tuatara-new"))
+
+(defun new-text-left (path)
+  "The file beside the one at PATH holding a new text of it that a save cut short, or
+failed, never put in its place (NEW-TEXT-PATH), or NIL."
+  (let ((left (new-text-path (resolve-links path))))
+    (and (path-stamp left :follow nil :failure nil) left)))
+
+(define-record (new-copy (:constructor make-new-copy (target existing)) (:copier nil))
+  "The new text of TARGET, a file EXISTING describes (its STAMP, or NIL), being written
+beside it together with others (WRITE-TEXT-FILES)."
+  (target nil :read-only t :documentation "The file NEW-COPY is to take the place of.")
+  (existing nil :read-only t :documentation "The STAMP of the file NEW-COPY is to take the place of, or NIL.")
+  (text nil :documentation "The text of NEW-COPY, a rope, once it is worked out.")
+  (temp nil :documentation "The file NEW-COPY is in, beside its target, or NIL.")
+  (placed nil :documentation "True from just before NEW-COPY takes its target's place.")
+  (result nil :documentation "What came of NEW-COPY: a list of the stamp and the name of the file written; or of NIL,
+why it could not take its place, in words, and the file its text is in."))
+
+(defun write-beside (copy cancel progress)
+  "Write COPY, a NEW-COPY, beside its target, on disk under the name that says what it is
+\(NEW-TEXT-PATH), or one of its own when that is taken. True when done; NIL when cancelled."
+  (let* ((target (new-copy-target copy)) (directory (parent-path target)) (name (new-text-path target))
+         (temp (write-new-copy (new-copy-text copy) target (new-copy-existing copy)
+                               :cancel cancel :progress progress)))
+    (case temp
+      (:stopped nil)
+      (:refused (error 'file-system-error :operation "save" :path target
+                                          :reason "the file system lets no new file have a name"))
+      (t (setf (new-copy-temp copy) temp)
+         (when (tuatara.runtime:ignoring-errors-reported ("naming the new text of ~a" target)
+                 (call-with-directory
+                  directory
+                  (lambda (dirfd)
+                    (rename-without-replacing dirfd (tuatara.text:string-octets (native-file-name temp))
+                                              dirfd (tuatara.text:string-octets (native-file-name name)) name)
+                    t)
+                  "save in"))
+           (setf (new-copy-temp copy) name))
+         (sync-directory directory)
+         t))))
+
+(defun put-copies-in-place (copies stopped-p)
+  "Rename each of COPIES, NEW-COPYs on disk beside their targets, over its target, the
+directories all held open and looked at first and no target changed since. True once the
+first has its place: what comes of each is its result, and one that cannot take its place
+stays where it is, named there. NIL, none renamed, when STOPPED-P, a function, is true
+just before."
+  (labels ((failed (copy condition)
+             (let ((temp (new-copy-temp copy)))
+               (list nil (format nil "~a~@[; its new text is in ~a~]" condition (and temp (native temp))) temp)))
+           (put (held)
+             (when (funcall stopped-p) (return-from put-copies-in-place nil))
+             (dolist (copy copies) (check-unchanged (new-copy-target copy) (new-copy-existing copy)))
+             (loop with begun = nil
+                   for (copy dirfd own) in held
+                   for target = (new-copy-target copy)
+                   do (setf (new-copy-placed copy) t)
+                      (handler-case
+                          (cond ((rename-new-copy dirfd (new-copy-temp copy) own target)
+                                 (setf begun t (new-copy-temp copy) nil)
+                                 (sync-directory (parent-path target))
+                                 (setf (new-copy-result copy) (list (path-stamp target) target)))
+                                (t (error 'file-system-error :operation "save" :path target
+                                                             :reason "the file system lets no new file take its name")))
+                        ;; also one asked to stop: the first has its place, and what holds the others' text is said
+                        (serious-condition (e)
+                          ;; nothing has changed yet: all stay as they were
+                          (unless begun
+                            (setf (new-copy-placed copy) nil)
+                            (error e))
+                          (setf (new-copy-result copy) (failed copy e)))))
+             t)
+           (hold (left held)
+             (if (null left)
+                 (put (reverse held))
+                 (call-with-parent (new-copy-target (first left))
+                                   (lambda (dirfd own) (hold (rest left) (cons (list (first left) dirfd own) held)))
+                                   :writing "save"))))
+    (hold copies '())))
+
+(defun write-text-files (files &key cancel progress)
+  "Save several FILES together, all of them or none, so that what went from one to another
+is on disk in one of them at every moment, a crash included. Each of FILES is a list of its
+path, the stamp it is expected to have (as WRITE-TEXT-FILE has it) and a function giving
+its text, a rope. All are looked at first, then every text is worked out, then each written
+whole beside its file, on disk, and only then does the first take its file's place. Returns
+a list, for each a list of its new stamp and the file written, or, when one could not take
+its place after others had, of NIL, why, in words, and the file its new text is in. Returns :STOPPED when CANCEL
+stopped it, and signals what went wrong, with every file as it was. PROGRESS is called with
+the path, the octets written and their total."
+  (let ((copies (loop for (path expected) in files
+                      collect (multiple-value-bind (target existing) (save-target-found path expected t)
+                                (let ((why (new-copy-refusal target)))
+                                  (when why (error 'file-system-error :operation "save" :path target :reason why)))
+                                (make-new-copy target existing))))
+        (placed nil))
+    (unless (= (length copies) (length (remove-duplicates copies :key #'new-copy-target :test #'equal)))
+      (refuse "Two of the texts to save together are of one file"))
+    (flet ((stopped-p () (and cancel (car cancel))))
+      (unwind-protect
+           (progn
+             (loop for copy in copies
+                   for (nil nil text) in files
+                   do (when (stopped-p) (return-from write-text-files :stopped))
+                      (setf (new-copy-text copy) (funcall text)))
+             (loop for copy in copies
+                   for (path) in files
+                   do (unless (write-beside copy cancel
+                                            (let ((path path))
+                                              (and progress
+                                                   (lambda (done total) (funcall progress path done total)))))
+                        (return-from write-text-files :stopped)))
+             (setf placed (put-copies-in-place copies #'stopped-p))
+             (if placed (mapcar #'new-copy-result copies) :stopped))
+        ;; once one has taken its place, the others' new texts may be all there is of what went from it
+        (unless (or placed (some #'new-copy-placed copies))
+          (dolist (copy copies)
+            (when (new-copy-temp copy) (take-away-new-copy (new-copy-temp copy)))))))))
+
 (defun protected-mappings (buffer)
   "The mappings of BUFFER that read its file's own octets, which a write in place must move first."
   (let ((mapping (tuatara.buffer:buffer-mapping buffer)))
@@ -450,6 +617,7 @@ file where nothing changed, kept as before."
         (buffer-file-stamp buffer) stamp
         (tuatara.buffer:buffer-local buffer :disk-state) nil)
   (note-file-tail buffer rope)
+  (forget-new-text-left buffer)
   (tuatara.buffer:buffer-mark-saved buffer content)
   (when (and (not in-place) (member (file-isolation buffer) '(:direct :pending :leased)))
     (stop-snapshots-of buffer)
@@ -498,9 +666,8 @@ save.")
 checked first as every save is (BEGIN-SAVE): a file changed on disk since the
 buffer read or saved it signals FILE-CHANGED-ON-DISK unless FORCE. Returns the
 file written."
-  (multiple-value-bind (path expected version transform mappings) (begin-save buffer path force)
-    (let ((content (tuatara.buffer:buffer-content-number buffer))
-          (written (transformed-text transform (tuatara.text:version-rope version))))
+  (multiple-value-bind (path expected version content transform mappings) (begin-save buffer path force)
+    (let ((written (transformed-text transform (tuatara.text:version-rope version))))
       (multiple-value-bind (stamp target in-place) (write-text-file written path :expected expected :mappings mappings)
         (record-save buffer path stamp content written in-place)
         target))))
@@ -521,7 +688,10 @@ only the changes were written."
   (stamp nil :documentation "The stamp of the file a finished save job wrote.")
   (target nil :documentation "The file a finished save job wrote: a symlink's target.")
   (written nil :documentation "The text a save job writes, as transformed for the file, or NIL until it is worked out.")
-  (in-place nil :documentation "True when a finished save job wrote only the changes, in place."))
+  (in-place nil :documentation "True when a finished save job wrote only the changes, in place.")
+  (mates '() :documentation "The save jobs whose files are written together with a save job's, it among them; NIL for
+one saved alone.")
+  (left nil :documentation "The file a failed save job left its new text in, written whole, or NIL."))
 
 (setf (documentation 'save-job-buffer 'function) "The buffer a save job saves."
       (documentation 'save-job-status 'function) "A save job's status: :RUNNING, :DONE, :STOPPED or :FAILED."
@@ -573,11 +743,22 @@ file on disk is then the editor's own doing."
 (defmethod tuatara.runtime:job-shows-processing-p ((job save-job)) nil)
 
 (defmethod tuatara.runtime:job-take-in ((job save-job))
-  "A save done marks its buffer saved as of the text it wrote."
+  "A save done marks its buffer saved as of the text it wrote; one that failed with its new text written beside its
+file has that noted with the buffer."
   (when (eq (tuatara.runtime:published (save-job-status job)) :done)
     (record-save (save-job-buffer job) (save-job-path job) (save-job-stamp job) (save-job-content job)
                  (or (save-job-written job) (tuatara.text:version-rope (save-job-version job)))
-                 (save-job-in-place job))))
+                 (save-job-in-place job)))
+  (when (save-job-left job)
+    (setf (tuatara.buffer:buffer-local (save-job-buffer job) :new-text-left)
+          (cons (save-job-left job) (path-stamp (save-job-left job) :follow nil :failure nil)))))
+
+(defun forget-new-text-left (buffer)
+  "Take away the file a failed save of BUFFER left its new text in, unless another has
+taken its place: BUFFER is saved now."
+  (destructuring-bind (&optional left . stamp) (shiftf (tuatara.buffer:buffer-local buffer :new-text-left) nil)
+    (when (and left stamp (same-content-p stamp (path-stamp left :follow nil :failure nil)))
+      (take-away-new-copy left))))
 
 (defun begin-save (buffer path force)
   "Begin a save of BUFFER as PATH, on the editor's thread, as every save
@@ -585,58 +766,162 @@ begins: refused when BUFFER cannot be saved there (CHECK-SAVABLE) or is being
 saved already, and with FILE-CHANGED-ON-DISK when the file there is not as the
 buffer last read or saved it, unless FORCE; a file with the journal of a save
 in place cut short beside it is put right first and checked then, as it is
-written (WRITE-TEXT-FILE). Five values: PATH in full, the stamp the file is
-expected to have (SAVE-EXPECTED), BUFFER's version now, the transform of its
-text (HOST-SAVE-TRANSFORM) and the mappings the writing must leave whole."
-  (check-savable buffer path)
-  (when (save-of buffer)
-    (refuse "Buffer ~a is already being saved" (tuatara.buffer:buffer-name buffer)))
-  (let* ((path (expand-path path))
-         (expected (save-expected buffer path force)))
-    (unless (or (eq expected :any) (eq (tuatara.buffer:buffer-local buffer :file-class) :pseudo))
-      (let* ((target (resolve-links path))
-             (existing (tuatara.runtime:ignoring-errors-reported ("examining ~a" path)
-                         (path-stamp target))))
-        (unless (or (null existing) (and expected (same-content-p expected existing)) (journal-there-p target))
-          (error 'file-changed-on-disk :path path))))
-    (let ((mappings (protected-mappings buffer)))
-      (values path expected (tuatara.buffer:buffer-version buffer)
-              (host-save-transform tuatara.runtime:*host* buffer path) mappings))))
+written (WRITE-TEXT-FILE). The transform may ask something first, BUFFER's text
+changing while the answer is waited for: what is saved is the text as it is
+once it was answered. It is refused when the buffer's file has another name by
+then, renamed or saved elsewhere meanwhile. Six values: PATH in full, the stamp
+the file is expected to have (SAVE-EXPECTED), BUFFER's version and its content
+number, the transform of its text (HOST-SAVE-TRANSFORM) and the mappings the
+writing must leave whole."
+  (flet ((check (listed)
+           ;; one never listed, as a program may save, counts as there
+           (when (and listed (not (tuatara.buffer:live-buffer-p buffer)))
+             (refuse "Buffer ~a was killed meanwhile: nothing saved" (tuatara.buffer:buffer-name buffer)))
+           (check-savable buffer path)
+           (when (save-of buffer)
+             (refuse "Buffer ~a is already being saved" (tuatara.buffer:buffer-name buffer)))))
+    (check nil)
+    (let* ((path (expand-path path))
+           (own (equal path (tuatara.buffer:buffer-file buffer)))
+           (expected (save-expected buffer path force)))
+      (unless (or (eq expected :any) (eq (tuatara.buffer:buffer-local buffer :file-class) :pseudo))
+        (let* ((target (resolve-links path))
+               (existing (tuatara.runtime:ignoring-errors-reported ("examining ~a" path)
+                           (path-stamp target))))
+          (unless (or (null existing) (and expected (same-content-p expected existing)) (journal-there-p target))
+            (error 'file-changed-on-disk :path path))))
+      (let* ((listed (tuatara.buffer:live-buffer-p buffer)) (begun nil)
+             (transform (host-save-transform tuatara.runtime:*host* buffer path)))
+        ;; looked at again, for another save, a revert or a kill may have come while a question waited
+        (unwind-protect
+             (progn (check listed)
+                    ;; what is at the old name now is not the buffer's file, nor what the question was about
+                    (when (and own (not (equal path (tuatara.buffer:buffer-file buffer))))
+                      (refuse "The file of buffer ~a was given another name meanwhile: nothing saved"
+                              (tuatara.buffer:buffer-name buffer)))
+                    (multiple-value-prog1
+                        (values path (save-expected buffer path force) (tuatara.buffer:buffer-version buffer)
+                                (tuatara.buffer:buffer-content-number buffer) transform (protected-mappings buffer))
+                      (setf begun t)))
+          (when (and transform (not begun)) (ignore-errors (funcall transform nil))))))))
+
+(defun let-transform-go (transform)
+  "Have TRANSFORM (HOST-SAVE-TRANSFORM), or NIL, which is never given the text, let go of what it holds."
+  (when transform (ignore-errors (funcall transform nil))))
+
+(defun make-save-of (buffer path version content &rest more)
+  "The job that saves BUFFER's text at VERSION, whose content number is CONTENT, as PATH, with MORE of its slots."
+  (apply #'%make-save-job :buffer buffer :path path :version version :content content
+                          :total (tuatara.text:rope-octet-length (tuatara.text:version-rope version))
+                          more))
 
 (defun start-save (buffer &key (path (tuatara.buffer:buffer-file buffer)) force)
   "Save BUFFER as PATH in the background: its text as it is now is written while
 the buffer stays usable, edits included. Checked first as every save is
 \(BEGIN-SAVE). Returns the job; FINISH-SAVES takes it in."
-  (multiple-value-bind (path expected version transform mappings) (begin-save buffer path force)
-    (let ((job (%make-save-job :buffer buffer :path path :version version
-                               :content (tuatara.buffer:buffer-content-number buffer)
-                               :total (tuatara.text:rope-octet-length (tuatara.text:version-rope version)))))
-      (let ((handed nil))
-        (flet ((let-go ()
-                 ;; the transform never given the text lets go of what it holds
-                 (when (and transform (not handed))
-                   (ignore-errors (funcall transform nil)))))
-          (tuatara.runtime:start-job-thread
-           job (lambda (job)
-                 (unwind-protect
-                      (progn
-                        (setf handed t
-                              (save-job-written job) (transformed-text transform (tuatara.text:version-rope version)))
-                        (multiple-value-bind (stamp target in-place)
-                            (write-text-file (save-job-written job) path :expected expected :mappings mappings
-                                             :cancel (save-job-cancel job)
-                                             :progress (lambda (done total) (declare (ignore total))
-                                                         (setf (save-job-done job) done)))
-                          (if (eq stamp :stopped)
-                              (tuatara.runtime:publish (save-job-status job) :stopped)
-                              (progn (setf (save-job-stamp job) stamp (save-job-target job) target
-                                           (save-job-in-place job) in-place)
-                                     (tuatara.runtime:publish (save-job-status job) :done)))))
-                   (let-go)))
-           :name "tuatara save")
-          ;; no thread to write on: the job has failed, and its work never runs
-          (unless (tuatara.runtime:job-thread job) (let-go))))
+  (multiple-value-bind (path expected version content transform mappings) (begin-save buffer path force)
+    (let ((job (make-save-of buffer path version content)))
+      (flet ((let-go () (let-transform-go (shiftf transform nil))))
+        (tuatara.runtime:start-job-thread
+         job (lambda (job)
+               (unwind-protect
+                    (progn
+                      (setf (save-job-written job)
+                            (transformed-text (shiftf transform nil) (tuatara.text:version-rope version)))
+                      (multiple-value-bind (stamp target in-place)
+                          (write-text-file (save-job-written job) path :expected expected
+                                           :mappings mappings :cancel (save-job-cancel job)
+                                           :progress (lambda (done total) (declare (ignore total))
+                                                       (setf (save-job-done job) done)))
+                        (if (eq stamp :stopped)
+                            (tuatara.runtime:publish (save-job-status job) :stopped)
+                            (progn (setf (save-job-stamp job) stamp (save-job-target job) target
+                                         (save-job-in-place job) in-place)
+                                   (tuatara.runtime:publish (save-job-status job) :done)))))
+                 (let-go)))
+         :name "tuatara save")
+        ;; no thread to write on: the job has failed, and its work never runs
+        (unless (tuatara.runtime:job-thread job) (let-go)))
       job)))
+
+(defun start-saves (buffers &key force)
+  "Save each of BUFFERS as its file in the background, all of them or none
+\(WRITE-TEXT-FILES), their texts as they all are now. Each is checked first as every save
+is (BEGIN-SAVE), those of FORCE, a list, written over whatever is there. One thread does
+the work, and the jobs, one for each of BUFFERS and in their order, end together
+\(SAVE-JOB-MATES). Returns the jobs."
+  (let ((files '()) (jobs '()) (begun nil))
+    (flet ((let-go () (dolist (file files) (let-transform-go (shiftf (third file) nil)))))
+      (unwind-protect
+           (progn
+             (dolist (buffer buffers)
+               (multiple-value-bind (path expected version content transform)
+                   (begin-save buffer (tuatara.buffer:buffer-file buffer) (member buffer force))
+                 (declare (ignore version content))
+                 (push (list path expected transform) files)))
+             (setf files (nreverse files))
+             ;; a question about one may have waited while another was killed, or its file given another name
+             (loop for buffer in buffers
+                   for (path) in files
+                   do (unless (and (tuatara.buffer:live-buffer-p buffer)
+                                   (equal path (expand-path (tuatara.buffer:buffer-file buffer))))
+                        (refuse "Buffer ~a was killed, or its file given another name, meanwhile: nothing saved"
+                                (tuatara.buffer:buffer-name buffer)))
+                      (check-savable buffer path))
+             ;; every text taken at one moment, so that what went from one to another is in one of them
+             (setf jobs (loop with cancel = (list nil)
+                              for buffer in buffers
+                              for (path) in files
+                              collect (make-save-of buffer path (tuatara.buffer:buffer-version buffer)
+                                                    (tuatara.buffer:buffer-content-number buffer) :cancel cancel)))
+             (dolist (job jobs) (setf (save-job-mates job) jobs))
+             (tuatara.runtime:start-job-thread
+              (first jobs)
+              (lambda (first)
+                (declare (ignore first))
+                (unwind-protect (write-saves-together jobs files)
+                  (let-go)))
+              :with (rest jobs) :name "tuatara save")
+             (setf begun (tuatara.runtime:job-thread (first jobs))))
+        (unless begun (let-go))))
+    jobs))
+
+(defun write-saves-together (jobs files)
+  "The work of START-SAVES: write the texts of JOBS to FILES, each a list of the path, the
+stamp expected there and the transform of the text, taken out as it is given the text."
+  (let ((results (write-text-files
+                  (loop for job in jobs
+                        for file in files
+                        collect (let ((job job) (file file))
+                                  (list (first file) (second file)
+                                        (lambda ()
+                                          (setf (save-job-written job)
+                                                (transformed-text (shiftf (third file) nil)
+                                                                  (tuatara.text:version-rope
+                                                                   (save-job-version job))))))))
+                  :cancel (save-job-cancel (first jobs))
+                  :progress (lambda (path done total)
+                              (declare (ignore total))
+                              (setf (save-job-done (find path jobs :key #'save-job-path :test #'equal)) done)))))
+    ;; the first, whose thread this is, last: once it is seen to have ended they all have
+    (loop for (job . result) in (reverse (mapcar #'cons jobs (if (listp results) results (mapcar (constantly results)
+                                                                                                 jobs))))
+          do (cond ((eq result :stopped) (tuatara.runtime:publish (save-job-status job) :stopped))
+                   ((null (first result))
+                    (setf (save-job-error job) (second result) (save-job-left job) (third result))
+                    (tuatara.runtime:publish (save-job-status job) :failed))
+                   (t (setf (save-job-stamp job) (first result) (save-job-target job) (second result))
+                      (tuatara.runtime:publish (save-job-status job) :done))))))
+
+(defun await-save (job)
+  "In the thread of another job, wait until JOB, a save, has ended, looking now and then
+whether that other was asked to stop: a drive may never answer. True when JOB wrote its
+file."
+  (loop with thread = (save-job-thread job)
+        while (and thread (sb-thread:thread-alive-p thread))
+        do (tuatara.runtime:job-check-stop)
+           (sb-thread:join-thread thread :timeout 1/5 :default nil))
+  (eq :done (save-job-status job)))
 
 (defun finish-saves ()
   "Take in the saves that have ended, on the editor's thread: a finished one

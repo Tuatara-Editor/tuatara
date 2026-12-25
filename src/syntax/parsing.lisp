@@ -67,7 +67,8 @@ for, such as binary data. NIL for no limit.")
 (defgeneric host-say-syntax-slow (host syntax)
   (:documentation "Say, on the editor's thread, that a parse of SYNTAX's text took longer than
 *SYNTAX-TIME-LIMIT*, or more memory than *SYNTAX-MEMORY-LIMIT*, and was given
-up.")
+up, that memory ran short, or that tree-sitter refuses the language, as
+SYNTAX-BROKEN has it.")
   (:method ((host tuatara.runtime:host) syntax)
     (declare (ignore syntax))
     nil))
@@ -114,10 +115,11 @@ internal time units. FAULT is the condition when the grammar's own code failed
 while reading; LIMIT is how many seconds the parse may take and BUDGET how many
 octets of memory (NIL: no limit), SLOW :SLOW when it took longer (or the program
 parsing was ended for it), :MEMORY when it took more and :SHORT when memory ran
-short, and was given up. REFRESH is set for a parse afresh of a text left alone
-\(REFRESH-SYNTAX), which an edit stops. SETTINGS calls a function with the
-settings for starting a helper as they were where the parse was asked for
-\(WITH-HELPER-SETTINGS), for the thread parsing."
+short, and was given up, or :REFUSED when tree-sitter refuses the language.
+REFRESH is set for a parse afresh of a text left alone (REFRESH-SYNTAX), which
+an edit stops. SETTINGS calls a function with the settings for starting a helper
+as they were where the parse was asked for (WITH-HELPER-SETTINGS), for the
+thread parsing."
   (rope nil :read-only t :documentation "The text the job parses.")
   (settings (with-helper-settings) :read-only t
             :documentation "The function that calls another with the settings for starting a helper as they were where
@@ -137,7 +139,8 @@ while reading, or NIL.")
   (budget nil :documentation "The octets of memory the job's parse may take, or NIL for no limit.")
   (slow nil :documentation "Why the job's parse was given up: :SLOW when it
 took too long, :MEMORY when it took too much memory, :SHORT when the memory
-of the program parsing ran short; else NIL.")
+of the program parsing ran short, :REFUSED when tree-sitter refuses the
+language; else NIL.")
   (refresh nil :documentation "True when the job parses afresh a text left
 alone, which an edit stops."))
 
@@ -183,7 +186,9 @@ next edited, a parse afresh of it having been given up.")
   (broken nil :documentation "True when the text could not be parsed; :SLOW when
 parsing it took too long, :MEMORY when it took too much memory, :SHORT when the
 memory of the program parsing ran short, the text then parsed again at its
-next edit once memory is back.")
+next edit once memory is back; :REFUSED when tree-sitter refuses the language.")
+  (said nil :documentation "What BROKEN was when the text's not being parsed was last said, or NIL
+once it was parsed since: the same is not said again.")
   (too-big nil :documentation "True while the text is too large to parse.")
   (last-update nil :documentation "How long the last parse after an edit took, in
 internal time units, or NIL.")
@@ -454,7 +459,10 @@ and nothing is parsed; why a parse was given up is noted in JOB."
                             (or (syntax-parser syntax)
                                 (multiple-value-bind (made kept)
                                     (setf-syntax-held (syntax-parser syntax)
-                                                      (make-parser (syntax-grammar syntax) helper))
+                                                      (handler-bind ((error (lambda (e)
+                                                                              (declare (ignore e))
+                                                                              (setf (parse-job-slow job) :refused))))
+                                                        (make-parser (syntax-grammar syntax) helper)))
                                   (unless kept
                                     (when made (delete-parser made))
                                     (return-from parse-for-job nil))
@@ -631,6 +639,7 @@ another parse if the tree is not current."
                ((parse-job-obsolete job) ", of no use: the text changed")
                (t ", no tree")))
         (cond (tree
+               (setf (syntax-said syntax) nil)
                ;; how long updating the tree takes, as opposed to parsing afresh
                (if (parse-job-old job)
                    (setf (syntax-last-update syntax) (- (parse-job-ended job) (parse-job-started job))
@@ -658,9 +667,12 @@ another parse if the tree is not current."
               ((parse-job-slow job)
                ;; not parsed again, which would take as long, or as much
                (setf (syntax-broken syntax) (parse-job-slow job))
-               (tuatara.runtime:ignoring-errors-reported ("saying parsing ~a is given up"
-                                                          (tuatara.buffer:buffer-name (syntax-buffer syntax)))
-                 (host-say-syntax-slow tuatara.runtime:*host* syntax)))
+               ;; once, not after every edit while memory stays short
+               (unless (eq (syntax-said syntax) (parse-job-slow job))
+                 (setf (syntax-said syntax) (parse-job-slow job))
+                 (tuatara.runtime:ignoring-errors-reported ("saying parsing ~a is given up"
+                                                            (tuatara.buffer:buffer-name (syntax-buffer syntax)))
+                   (host-say-syntax-slow tuatara.runtime:*host* syntax))))
               ((not (parse-job-obsolete job))
                ;; not stopped on purpose: the text could not be read
                (setf (syntax-broken syntax) t)))))
@@ -752,7 +764,8 @@ SECONDS for it to finish; SYNTAX-READY-TREE then gives the tree it made."
 at all while updates of the tree take longer than that, nor for a parse
 afresh of a text left alone (REFRESH-SYNTAX), whose tree is current already."
   (catch-up syntax)
-  (loop with wait = (* *syntax-wait* internal-time-units-per-second)
+  ;; whole units: a single float is off by seconds once added to the clock of an editor days old
+  (loop with wait = (round (* *syntax-wait* internal-time-units-per-second))
         with slow = (let ((last (syntax-last-update syntax))) (and last (> last wait)))
         with deadline = (+ (get-internal-real-time) wait)
         for job = (syntax-job syntax)
@@ -774,9 +787,7 @@ afresh of a text left alone (REFRESH-SYNTAX), whose tree is current already."
 once in the background. Returns the SYNTAX; NIL when GRAMMAR has failed and
 reads nothing more."
   (detach-syntax buffer)
-  (when (grammar-faulted grammar)
-    (return-from attach-syntax nil))
-  ;; the grammar went wrong on this buffer's text before
+  ;; the grammar went wrong, on this buffer's text or on several
   (when (grammar-off-p grammar buffer)
     (return-from attach-syntax nil))
   ;; its helper started now, or as it is first parsed (RUN-PARSE-JOB) when

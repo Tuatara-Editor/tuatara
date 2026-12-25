@@ -168,6 +168,24 @@ unset, each in it set to its value there."
                     (error (condition) (princ-to-string condition))))
           "GNUPGHOME ~a" gnupg)))
 
+(define-test (tools stale-fences-removed-by-several-at-once)
+  ;; programs that start together find the same fences left by one that has ended: each is removed, no program fails
+  (with-test-directory (dir)
+    (let* ((ended (sb-ext:run-program "/bin/true" '()))
+           (names (loop for i below 40 collect (format nil "tuatara-fence-~d-~16,'0x/" (sb-ext:process-pid ended) i))))
+      (dolist (name names)
+        (dolist (place '("home/" "runtime/" "downloads/" "state/"))
+          (ensure-directories-exist (merge-pathnames (concatenate 'string name place) dir))))
+      (let ((threads (loop repeat 6
+                           collect (sb-thread:make-thread
+                                    (lambda ()
+                                      (let ((uiop:*temporary-directory* dir))
+                                        (handler-case (progn (tuatara.fence::remove-stale-fences) :done)
+                                          (error (why) (princ-to-string why)))))))))
+        (dolist (thread threads)
+          (is equal :done (sb-thread:join-thread thread))))
+      (is equal '() (uiop:subdirectories dir)))))
+
 (define-test (tools tests-use-the-tools-fence)
   ;; the tests' own fence is the one the tools load, not a copy of it
   (true (search "tools/fence.lisp" (uiop:read-file-string (asdf:system-relative-pathname :tuatara "test/fences.lisp"))))
@@ -345,7 +363,7 @@ unset, each in it set to its value there."
   ;; the launcher loads it before the fuzzer of the kind, which sets no init file of its own
   (true (search "--load \"$root/tools/fuzz-common.lisp\" --load \"$root/tools/fuzz-$kind.lisp\""
                 (tools-text "fuzz-lisp-inside.sh")))
-  (dolist (name '("fuzz-pdf.lisp" "fuzz-remote.lisp" "fuzz-sftp.lisp"))
+  (dolist (name '("fuzz-pdf.lisp" "fuzz-remote.lisp" "fuzz-sftp.lisp" "fuzz-terminal.lisp"))
     (false (search "*config-file*" (tools-text name)) "~a keeps the fence's init file" name))
   (true (search "(tuatara.fence:fence-person-data nil)" (tools-text "manual-tables.lisp")))
   (is = 2 (count-matches "(tuatara.fence:fence-person-data nil)" (tools-text "manual-html.lisp")))
@@ -425,6 +443,7 @@ unset, each in it set to its value there."
   ;; run of it keeps it: DBML's comments begin //
   (let ((source (tools-text "languages/generate.py")))
     (true (search "\"dbml\": {\"comment\": \"//\"}" source))
+    (true (search "\"make\": {\"add\": [{\"glob\": \"debian/rules\"}]}" source))
     (true (search "\"latex\": {\"definitions\":" source)))
   (is equal '("//" "//") (multiple-value-list (tuatara.modes:mode-comment-syntax
                                                 (make-instance 'tuatara.defaults::dbml-mode)))))

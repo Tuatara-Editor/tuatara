@@ -356,9 +356,12 @@ key:value tags. JSON Lines offers its keys, strings read with their escapes
 undone, a path of keys apart by dots (user.id) reaching inside. A .gitignore
 and every list try the whole line. A line longer than *REWRITE-LINE-LIMIT*
 octets has its column tried on its first part alone, and the mode line says how
-many lines were. The filter is kept with the others, the next narrowing what it
-leaves; \\[search-filter-list] lists them and \\[search-filter-remove-all]
-takes them all away. \\[list-keep-records] deletes the others instead."
+many lines were. A CSV record over several lines is shown or hidden whole; one
+of more than a megabyte is taken for lines of their own, each tried apart, though
+\\[list-keep-records] keeps or deletes such a record whole. The filter is kept
+with the others, the next narrowing what it leaves; \\[search-filter-list] lists
+them and \\[search-filter-remove-all] takes them all away.
+\\[list-keep-records] deletes the others instead."
   (filter-records-by 'search-filter-show-records nil))
 
 (define-command search-filter-hide-records (:cursors :once)

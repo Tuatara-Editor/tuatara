@@ -872,7 +872,13 @@ case writes it."
          (second-start (+ (length filler) (length block) (length filler)))
          (pattern (key-string "BEGIN[\\s\\S]*?END")))
     (flet ((after (keys) (run-keys keys :text text :width 80 :height 10)))
-      (is = first-end (session-point (nth-value 1 (after (format nil "C-s ~a C-s RET" pattern)))))
+      ;; each key typed once the search for those before it has ended, as on a machine that keeps up: the pattern
+      ;; looked for from the start all at once is too long a match to be found so
+      (is = first-end
+          (session-point (nth-value 1 (after (append '("C-s")
+                                                     (loop for key in (uiop:split-string pattern :separator " ")
+                                                           append (list key :wait))
+                                                     '("C-s" :wait "RET"))))))
       (multiple-value-bind (f editor)
           (after (format nil "M-x ~a RET ~a C-s RET" (key-string "regex-search-forward-thorough") pattern))
         (true (tuatara.frontend.fake:fake-frame-showing f "Thorough regex search forward: "))
@@ -961,25 +967,26 @@ case writes it."
   ;; a text of no more than a megabyte is counted at once whatever went before
   (let ((rate tuatara.defaults::**count-rate**)
         (tuatara.defaults::*count-at-once-least* 0)
+        ;; typing has not paused yet, however long a busy machine takes over the test
+        (tuatara.defaults::*typing-pause* 1000)
         (tuatara.defaults::*last-typed* (get-internal-real-time)))
     (unwind-protect
          (flet ((timed (octets stopped seconds &optional (value 7))
                   (tuatara.defaults::count-timed octets (list stopped) (lambda () (sleep seconds) value))))
            (is = 7 (timed 1000 nil 0.05))
            (let ((slow tuatara.defaults::**count-rate**))
-             ;; 1000 octets over a sleep of 0.05 s, which may end a few microseconds early
-             (true (<= 15000 slow 20100) "~d octets a second" slow))
+             ;; 1000 octets over a sleep of 0.05 s, which may end a few microseconds early, or late
+             (true (<= 1 slow 20100) "~d octets a second" slow))
            (true (tuatara.defaults::typing-pause-left 1000) "1000 octets wait after a slow count")
            (let ((tuatara.defaults::*count-at-once-least* (* 1024 1024)))
              (false (tuatara.defaults::typing-pause-left 1000) "1000 octets counted at once all the same"))
            ;; in a session: the count of a text that is no longer small waits for the pause
-           (let ((tuatara.defaults::*typing-pause* 1000))
-             (multiple-value-bind (f editor)
-                 (run-keys (list "C-s o" :tick "C-g")
-                           :text (format nil "~{~a~^ ~}" (make-list 300 :initial-element "foo")) :width 80)
-               (declare (ignore editor))
-               (true (tuatara.frontend.fake:fake-frame-showing f "       Regex search forward: o"))
-               (false (tuatara.frontend.fake:fake-frame-showing f "/600    Regex search forward: o"))))
+           (multiple-value-bind (f editor)
+               (run-keys (list "C-s o" :tick "C-g")
+                         :text (format nil "~{~a~^ ~}" (make-list 300 :initial-element "foo")) :width 80)
+             (declare (ignore editor))
+             (true (tuatara.frontend.fake:fake-frame-showing f "       Regex search forward: o"))
+             (false (tuatara.frontend.fake:fake-frame-showing f "/600    Regex search forward: o")))
            (timed (* 64 1024 1024 1024) nil 0.001)
            (false (tuatara.defaults::typing-pause-left (* 1024 1024 1024)) "a gigabyte at once after a quick count")
            (let ((high tuatara.defaults::**count-rate**))
@@ -1183,16 +1190,26 @@ in turn."
     (declare (ignore f))
     (is string= "a<1>b<2>" (session-text editor))))
 
-(defun background-search-ended ()
-  "Wait until the search in the background, when one goes on, has ended, for
-at most 20 seconds."
+(defun search-work-ended (reader)
+  "Wait until the work in the background that READER, a function of the search
+open, gives has ended, when there is any, for at most 20 seconds."
   (loop with deadline = (tuatara.runtime:deadline-in 20)
         for state = tuatara.defaults::*search*
         until (or (null state)
-                  (let ((background (tuatara.defaults::search-state-background state)))
-                    (or (null background) (tuatara.runtime:background-work-value background)))
+                  (let ((work (funcall reader state)))
+                    (or (null work) (tuatara.runtime:background-work-value work)))
                   (<= (tuatara.runtime:seconds-left deadline) 0))
         do (sleep 0.02)))
+
+(defun background-search-ended ()
+  "Wait until the search in the background, when one goes on, has ended
+\(SEARCH-WORK-ENDED)."
+  (search-work-ended #'tuatara.defaults::search-state-background))
+
+(defun search-count-ended ()
+  "Wait until the matches being counted, when they are, have been
+\(SEARCH-WORK-ENDED)."
+  (search-work-ended #'tuatara.defaults::search-state-counting))
 
 (define-test (incremental-search searched-in-the-background)
   ;; a search that takes more than a moment goes on in the background: RET while it does
@@ -1214,6 +1231,299 @@ at most 20 seconds."
         (false tuatara.defaults::*search*))
       ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
       (true (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second))))))
+
+;; A pattern too deep for the text is said to be so by a search, on the editor's thread and in the background, by its
+;; count and by a replacement, which changes nothing. No match is made up.
+(define-test (incremental-search too-deep-said)
+  (let ((text (with-output-to-string (o)
+                (format o "a~%START~%")
+                (dotimes (i 20000) (format o "ERROR ~7,'0d something wrong~%" i))
+                (format o "END~%")))
+        (typed (key-string "START\\n(?:ERROR.*\\n)+END")))
+    (dolist (seconds '(20 0))
+      (let ((tuatara.defaults::*search-foreground-seconds* seconds))
+        (multiple-value-bind (f editor)
+            (run-keys (list (format nil "M-x ~a RET ~a" (key-string "regex-search-forward-thorough") typed)
+                            #'background-search-ended :tick #'background-search-ended :tick "C-g")
+                      :text text :width 120)
+          (true (tuatara.frontend.fake:fake-frame-showing f "Search failed: the pattern is too deep for this text"))
+          (is = 0 (session-point editor)))))
+    (multiple-value-bind (f editor) (run-keys-in-turns (list (format nil "C-x h r r ~a / X RET" typed) "") :text text)
+      (true (tuatara.frontend.fake:fake-frame-showing f "Could not replace: the pattern is too deep for this text"))
+      (is string= text (session-text editor)))))
+
+;; RET on a search that went too deep says why again, not that there is no match, which was not found out.
+(define-test (incremental-search too-deep-said-by-ret)
+  (let ((text (with-output-to-string (o)
+                (format o "a~%START~%")
+                (dotimes (i 20000) (format o "ERROR ~7,'0d something wrong~%" i))
+                (format o "END~%")))
+        (typed (key-string "START\\n(?:ERROR.*\\n)+END")))
+    (flet ((said (keys)
+             (string-right-trim " " (echo-text (run-keys (list keys #'background-search-ended :tick "RET")
+                                                         :text text :width 120)))))
+      (dolist (keys '("M-x ~a RET" "M-> M-x ~a RET"))
+        (is string= "Search failed: the pattern is too deep for this text"
+            (said (format nil "~@? ~a" keys
+                          (key-string (if (char= (char keys 2) #\>)
+                                          "regex-search-backward-thorough"
+                                          "regex-search-forward-thorough"))
+                          typed))
+            "~a" keys))
+      ;; C-s and C-r look less far, and say so when they find nothing
+      (dolist (keys '("C-s" "M-> C-r"))
+        (is string= (format nil "No match found, but a long one may be missed: M-x regex-search-~:[forward~;backward~]~
+-thorough finds it" (search "C-r" keys))
+            (said (format nil "~a ~a" keys (key-string "wrong[^;]*;"))) "~a" keys)))
+    ;; a search that went to its end says there is none
+    (is string= "No match for zzz after point: C-s in the search goes on from the start"
+        (string-right-trim " " (echo-text (run-keys '("C-s z z z RET") :text text :width 120))))))
+
+;; A search that failed past its last match, an empty one, goes on to what comes after it, not to that one again:
+;; text that comes at once, and once nothing goes on for the question any more, as after a while.
+(define-test (incremental-search text-comes-past-the-last-empty-match)
+  (loop for (keys text more wanted) in `(("C-s \\ b C-s C-s C-s C-s" "foo bar" " baz" (8 . 8))
+                                         ("C-s $ C-s C-s" ,(format nil "a~%b") ,(format nil "c~%d") (4 . 4))
+                                         ;; nothing it finds: it still fails
+                                         ("C-s \\ b C-s C-s C-s C-s" "foo bar" "" :failing)
+                                         ("C-s \\ b C-s C-s C-s C-s" "foo bar" "x" (8 . 8)))
+        do (dolist (later '(nil t))
+             (let ((stands nil)
+                   ;; each C-s is done before the next, however busy the machine
+                   (tuatara.defaults::*search-foreground-seconds* 20)
+                   (tuatara.runtime:*slow-call-seconds* 20))
+               (run-keys (list keys :tick
+                               ;; taken in at the next tick, after which nothing goes on
+                               (if later #'search-count-ended :tick) :tick
+                               (lambda ()
+                                 (let ((b (tuatara.command:current-buffer)))
+                                   (tuatara.buffer:buffer-insert b (tuatara.buffer:buffer-size b) more)))
+                               :tick #'background-search-ended :tick
+                               (lambda ()
+                                 (let ((state tuatara.defaults::*search*))
+                                   (setf stands (if (tuatara.defaults::search-state-failing state)
+                                                    :failing
+                                                    (tuatara.defaults::search-state-match state)))))
+                               "C-g")
+                         :text text)
+               (is equal wanted stands "~s then ~s, ~:[at once~;later~]" text more later)))))
+
+;; A search that gave way to a key that is not for it, one moving the cursor in the question or typed in another
+;; frame, goes on once no key waits: it never stands as it did before, saying what was so of a shorter pattern.
+(define-test (incremental-search goes-on-after-a-key-that-is-not-for-it)
+  (let ((text (concatenate 'string "k ke " (make-string 3000000 :initial-element #\x) " kea")))
+    (dolist (keys '((0 "C-b") (1 "C-f")))
+      (let ((typing t) (stands nil))
+        (run-frames (list (list 0 (lambda ()
+                                    (setf (tuatara.frontend.fake:fake-pending
+                                           (tuatara.command:editor-frontend tuatara.command:*editor*))
+                                          (lambda (f) (declare (ignore f)) typing))))
+                          '(0 "C-s k e a")
+                          ;; the last key waiting is KEYS
+                          (list 0 (lambda () (setf typing nil))) keys
+                          (list 0 #'background-search-ended) (list 0 (lambda () nil))
+                          (list 0 (lambda ()
+                                    (let ((state tuatara.defaults::*search*))
+                                      (setf stands (list (tuatara.defaults::search-state-stopped state)
+                                                         (tuatara.defaults::search-state-match state))))))
+                          '(0 "C-g"))
+                    :count 2 :text text)
+        (is equal '(nil (3000006 . 3000009)) stands "~s" keys)))))
+
+;; C-g while a search of recorded keys is looked for ends the play there: the keys after it do not search again.
+(define-test (incremental-search c-g-ends-a-recorded-search)
+  (let ((looks 0) (stopping nil))
+    (sb-int:encapsulate 'tuatara.defaults::looked-for-waiting 'stopped
+                        (lambda (function &rest arguments)
+                          (cond (stopping (incf looks) (values nil :stopped))
+                                (t (apply function arguments)))))
+    (unwind-protect
+         (let ((editor (nth-value 1
+                                  (run-keys (list "C-x ( C-s f RET C-d C-x ) M-<" (lambda () (setf stopping t)) "C-x e")
+                                            :text "a foo f"))))
+           (is = 1 looks)
+           (is string= "a fo f" (session-text editor))
+           (is = 0 (session-point editor)))
+      (sb-int:unencapsulate 'tuatara.defaults::looked-for-waiting 'stopped))))
+
+;; C-s typed again before the search has ended goes one match further, and round the end from the last, however often
+;; it is typed; RET then ends at the match it comes to.
+(define-test (incremental-search typed-again-while-it-looks)
+  (let ((text (with-output-to-string (out)
+                (dotimes (i 3)
+                  (loop repeat 300000 do (write-string "xxxxxxxxxx" out))
+                  (format out " kea~d" (1+ i))))))
+    (loop for (keys place) in '(("C-s k e a" 1) ("C-s k e a C-s" 2) ("C-s k e a C-s C-s" 3) ("C-s k e a C-s C-s C-s" 0)
+                                ("C-s k e a C-s C-s C-s C-s" 1) ("C-s k e a C-s RET" 2))
+          do (dolist (waiting (if (search "RET" keys) '(nil) '(t nil)))
+               ;; with keys waiting the search gives way to each; without, it goes on in the background
+               (let* ((typing waiting) (tuatara.defaults::*search-foreground-seconds* 0) (stands nil)
+                      (looked (lambda ()
+                                (setf stands (let ((state tuatara.defaults::*search*))
+                                               (if state
+                                                   (and (not (eq t (tuatara.defaults::search-state-failing state)))
+                                                        (car (tuatara.defaults::search-state-match state)))
+                                                   (- (tuatara.buffer:buffer-point (tuatara.command:current-buffer))
+                                                    3)))))))
+                 (run-keys (append (list (lambda ()
+                                           (setf (tuatara.frontend.fake:fake-pending
+                                                  (tuatara.command:editor-frontend tuatara.command:*editor*))
+                                                 (lambda (f) (declare (ignore f)) typing)))
+                                         keys (lambda () (setf typing nil)) :tick)
+                                   (loop repeat 6 collect #'background-search-ended collect :tick)
+                                   (list looked "C-g"))
+                           :text text)
+                 (is eql (and (plusp place) (search (format nil "kea~d" place) text)) stands
+                     "~a, ~:[no key~;keys~] waiting" keys waiting))))))
+
+;; What a count may miss is said: a match longer than a search or a replacement looks for has an ellipsis after the
+;; count, and the count a replacement makes says so in words.
+(define-test (incremental-search count-says-what-it-may-miss)
+  (flet ((counted (keys text)
+           (nth-value 0 (run-keys (list keys #'wait-for-search-count :tick #'wait-for-search-count :tick "C-g")
+                                  :text text :width 120)))
+         (block-of (lines) (format nil "BEGIN~%~{~a~%~}END~%b BEGIN~%END~%" (loop repeat lines collect "0123456789"))))
+    (let ((keys (format nil "C-s ~a" (key-string "BEGIN[\\d\\n]*END"))))
+      (true (tuatara.frontend.fake:fake-frame-showing (counted keys (block-of 20)) "1/2    Regex"))
+      ;; past what a search looks for
+      (true (tuatara.frontend.fake:fake-frame-showing (counted keys (block-of 30000)) "1/1…   Regex"))
+      ;; found whole by a replacement, up to 1 MB
+      (let ((keys (format nil "C-x h r r ~a / x" (key-string "BEGIN[\\d\\n]*END"))))
+        (true (tuatara.frontend.fake:fake-frame-showing (counted keys (block-of 30000)) "2      Regex"))
+        (true (tuatara.frontend.fake:fake-frame-showing (counted keys (block-of 220000)) "1…     Regex"))))
+    (dolist (threshold (list tuatara.defaults::*rewrite-threshold* 0))
+      (let ((tuatara.defaults::*rewrite-threshold* threshold))
+        (flet ((said (lines)
+                 (nth-value 0 (run-keys-in-turns
+                               (list (format nil "C-x h r r ~a RET" (key-string "BEGIN[\\d\\n]*END/x")) "")
+                               :text (block-of lines)))))
+          (true (tuatara.frontend.fake:fake-frame-showing (said 220000)
+                                                          "a match may be longer than the 1.0 MiB looked through"))
+          (false (tuatara.frontend.fake:fake-frame-showing (said 2000) "looked for")))))))
+
+;; A search going on in the background as its last key is taken back is stopped, and the one gone back to stands at
+;; its own match, or is searched for again when it had not ended either.
+(define-test (incremental-search key-taken-back-stops-its-search)
+  (let ((text (concatenate 'string "xxxa" (make-string 3000000 :initial-element #\x) "ab"
+                           (make-string 9 :initial-element #\x)))
+        (tuatara.defaults::*search-foreground-seconds* 0))
+    (dolist (case (list ;; found, a key more, that key taken back
+                        (list "C-s a" #'background-search-ended :tick "b DEL" #'background-search-ended :tick "RET")
+                        ;; both keys typed before the first was found
+                        (list "C-s a b DEL" #'background-search-ended :tick "RET")
+                        ;; a key that finds nothing
+                        (list "C-s a" #'background-search-ended :tick "q DEL" #'background-search-ended :tick "RET")))
+      (multiple-value-bind (f editor) (run-keys case :text text :width 80)
+        (true (tuatara.frontend.fake:fake-frame-showing f "search forward: a"))
+        (is = 4 (session-point editor) "~s" case)))))
+
+;; A search turned round leaves point at its match's start, on the editor's thread and in the background alike.
+(define-test (incremental-search turned-round-in-the-background)
+  (let ((text (concatenate 'string "xxab" (make-string 3000000 :initial-element #\x) "abxx")))
+    (dolist (seconds '(20 0))
+      (let ((tuatara.defaults::*search-foreground-seconds* seconds))
+        (multiple-value-bind (f editor)
+            (run-keys (list "C-s a b" #'background-search-ended :tick "C-s" #'background-search-ended :tick
+                            "C-r" #'background-search-ended :tick "RET")
+                      :text text :width 80)
+          (declare (ignore f))
+          (is = 2 (session-point editor) "~d s" seconds))))))
+
+;; Text put in or taken out while a search goes on in the background, or stands at a match, moves what was found with
+;; it: the search ends where one begun after the edit would.
+(define-test (incremental-search edited-under-an-open-search)
+  (let ((text (concatenate 'string "xx" (make-string 3000000 :initial-element #\x) "ab"
+                           (make-string 9 :initial-element #\x)))
+        (tuatara.defaults::*search-foreground-seconds* 0))
+    (flet ((edit (position less more)
+             (lambda ()
+               (let ((b (tuatara.command:current-buffer)))
+                 (tuatara.buffer:buffer-delete b position (+ position less))
+                 (tuatara.buffer:buffer-insert b position more)))))
+      (loop for (keys point) in
+            (list (list (list "C-s a b" (edit 0 0 "12345") #'background-search-ended :tick #'background-search-ended
+                              :tick "RET")
+                        3000009)
+                  (list (list "C-s a b" (edit 0 2 "") #'background-search-ended :tick #'background-search-ended :tick
+                              "RET")
+                        3000002)
+                  ;; a match put in before the one found, or the one found taken out
+                  (list (list "C-s a b" (edit 10 0 "ab") #'background-search-ended :tick #'background-search-ended :tick
+                              "RET")
+                        12)
+                  (list (list "C-s a b" (edit 3000002 2 "") #'background-search-ended :tick #'background-search-ended
+                              :tick "RET")
+                        0)
+                  ;; edited once it was found, then gone back to
+                  (list (list "C-s a b" #'background-search-ended :tick (edit 0 0 "12345") :tick
+                              "x x" #'background-search-ended :tick "DEL DEL RET")
+                        3000009))
+            do (is = point (session-point (nth-value 1 (run-keys keys :text text :width 80))) "~s" keys)))))
+
+;; The same held against a plain scan of the text as it ends up, on random text, patterns and edits, going either
+;; way, some edits made while the part changed is searched again. The text is read in windows and pieces small enough
+;; that matches lie over their edges.
+(define-test (incremental-search edited-while-searched-as-searched-after)
+  (let ((*random-state* (sb-ext:seed-random-state 24)) (tuatara.defaults::*search-edit-margin* 10) (rounds 0)
+        (window tuatara.syntax:*serial-window*) (piece tuatara.syntax:*parallel-piece*))
+    (unwind-protect
+         (dolist (end (list (format nil "~%") (format nil "~c~%" #\Return) (string #\Return)))
+           (flet ((words (count)
+                    (with-output-to-string (o)
+                      (dotimes (i count)
+                        (write-string (aref #("a" "b" "aab" "x" " " "xx" "é" "yy y") (random 8)) o)
+                        (when (zerop (random 9)) (write-string end o))))))
+             (dotimes (i 150)
+               ;; set, not bound: the search runs on another thread
+               (setf tuatara.syntax:*serial-window* (+ 60 (random 6000))
+                     tuatara.syntax:*parallel-piece* (+ 30 (random 3000)))
+               (with-test-buffer (b (tuatara.buffer:unique-buffer-name "edited") :text (words 9000))
+                 (tuatara.command:with-buffer-current (b)
+                   (labels ((place () (tuatara.text:rope-char-start (tuatara.buffer:buffer-text b)
+                                                                    (random (tuatara.buffer:buffer-size b))))
+                            (edit ()
+                              (let ((at (if (zerop (random 3)) (tuatara.buffer:buffer-size b) (place))))
+                                (if (or (zerop (random 2)) (= at (tuatara.buffer:buffer-size b)))
+                                    (tuatara.buffer:buffer-insert b at (if (zerop (random 3)) "aqb" (words 3)))
+                                    (tuatara.buffer:buffer-delete b at (tuatara.buffer:buffer-forward-char b at 3)))))
+                            (pick (vector) (aref vector (random (length vector)))))
+                     (let* ((forward (zerop (random 3)))
+                            (from (if (zerop (random 3)) (if forward 0 (tuatara.buffer:buffer-size b)) (place)))
+                            (regex (plusp (random 4)))
+                            (pattern (if regex (pick #("aab" "q" "a+b" "aqb" "x$" "^b" "(?<=x)b" "b\\s+a" "q\\b"
+                                                       "[bq]x+"))
+                                         (pick #("aab" "q" "yy yaab" "aqb"))))
+                            (state (tuatara.defaults::make-search-state from forward regex)))
+                       (setf (tuatara.defaults::search-state-string state) pattern
+                             (tuatara.defaults::search-state-version state) (tuatara.buffer:buffer-version b))
+                       (tuatara.defaults::search-in-background state from)
+                       (dotimes (k (random 4)) (edit))
+                       (loop repeat 4000
+                             do (tuatara.defaults::search-keep-up state)
+                                (when (and (tuatara.runtime:background-work-value
+                                            (tuatara.defaults::search-state-background state))
+                                           (not (tuatara.defaults::search-take-in state)))
+                                  ;; searched again: edited again meanwhile now and then
+                                  (incf rounds)
+                                  (when (zerop (random 3)) (edit)))
+                             while (tuatara.defaults::search-state-background state) do (sleep 0.001))
+                       (let* ((from (tuatara.defaults::search-state-origin state))
+                              (rope (tuatara.buffer:buffer-text b))
+                              (expected (multiple-value-bind (start end)
+                                            (funcall (tuatara.defaults::search-finder state from) (constantly nil))
+                                          (and start (cons start end))))
+                              (string (tuatara.text:rope-string rope))
+                              (plain (cl-ppcre:scan (tuatara.syntax:compile-regex
+                                                     (if regex pattern (cl-ppcre:quote-meta-chars pattern)))
+                                                    string :start (length (tuatara.text:rope-string rope :end from))
+                                                           :real-start-pos 0)))
+                         (is equal expected (tuatara.defaults::search-state-match state)
+                             "~s from ~d ~:[back~;on~] in ~s" pattern from forward end)
+                         (when forward
+                           (is eql (and plain (tuatara.text:string-octet-length (subseq string 0 plain))) (car expected)
+                               "~s from ~d" pattern from))))))))))
+      (setf tuatara.syntax:*serial-window* window tuatara.syntax:*parallel-piece* piece))
+    (true (> rounds 10) "~d searched again" rounds)))
 
 (define-test (incremental-search background-search-passes-hidden-lines)
   ;; a search gone on in the background passes over the matches in the lines filters hide,
@@ -1582,11 +1892,10 @@ than holding the run."
          (dolist (regex '(nil t))
            (let ((matcher (tuatara.defaults::make-pattern-matcher "zz" :regex regex))
                  (high (tuatara.buffer:buffer-size buffer)))
-             (flet ((next (&rest keys)
-                      (funcall (apply #'tuatara.defaults::pieces-next-match buffer matcher regex (list (cons 0 high)) keys)
-                               0)))
-               (is eq :stopped (next :stop (constantly t)))
-               (is = (- high 2) (first (next))))))
+             (flet ((next (halt)
+                      (funcall (tuatara.defaults::pieces-next-match buffer matcher regex (list (cons 0 high))) 0 halt)))
+               (is eq :stopped (next (constantly t)))
+               (is = (- high 2) (first (next (constantly nil)))))))
       (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (incremental-search literal-return)
@@ -1611,6 +1920,82 @@ than holding the run."
           (false (search long question) "~s" question)))))
   (is string= "f0o" (session-text (nth-value 1 (run-keys "M-% o RET 0 RET SPC q" :text "foo")))))
 
+;; What is typed at a pattern's end may let it match before the match at hand: the search then goes on from where it
+;; began, however the pattern was typed.
+(define-test (incremental-search pattern-widened-at-its-end)
+  (flet ((ends-at (keys text) (session-point (nth-value 1 (run-keys keys :text text)))))
+    (loop for (keys text point) in '(("a | x" "zz xx bb a" 4) ("b ?" "xx bb" 0) ("b *" "xx bb" 0)
+                                     ("b { 0 , 1 }" "xx bb" 0)
+                                     ("\\ x 6 1" "xx b a" 6) ("b b" "xx b bb" 7) ("b +" "xx bb" 5) ("b c" "xx b bc" 7)
+                                     ;; an unfinished pattern between
+                                     ("a ( b | c ) | x" "zz xx ab" 4))
+          do (is = point (ends-at (format nil "C-s ~a RET" keys) text) "~a in ~s" keys text))
+    ;; literal text: | stands for itself
+    (is = 9 (ends-at "C-s M-r a | x RET" "zz xx a|x a") "literal")))
+
+;; The matches a replacement counts are those it replaces, found whole, from the / on.
+(define-test (incremental-search replacement-counted-as-replaced)
+  (with-test-buffer (b "*counted*" :text (with-output-to-string (o)
+                                           (dotimes (i 300)
+                                             (format o "BEGIN~%~a~%END~%"
+                                                     (make-string (+ 9000 (* 7 i)) :initial-element #\a)))))
+    (tuatara.command:with-buffer-current (b)
+      (let ((state (tuatara.defaults::make-search-state 0 t t (cons 0 (tuatara.buffer:buffer-size b)) (list :flags "")))
+            (tuatara.defaults::*typing-pause* 0))
+        (flet ((counted (string)
+                 (setf (tuatara.defaults::search-state-string state) string)
+                 (loop repeat 1000
+                       while (tuatara.defaults::update-search-count state) do (sleep 0.01))
+                 (tuatara.defaults::pattern-count-total (tuatara.defaults::search-state-tally state))))
+          (counted "BEGIN[\\s\\S]*?END")
+          (is eql 300 (counted "BEGIN[\\s\\S]*?END/"))
+          (is eql 300 (counted "BEGIN[\\s\\S]*?END/Q")))))))
+
+;; A search open while its text is edited: a match that looks at text beside it goes when that text does, and grows with
+;; it; one stood at is kept when another comes before it; a search that failed goes on by itself when what it looks for
+;; arrives.
+(define-test (incremental-search match-kept-right-beside-edits)
+  (flet ((insert (at text)
+           (lambda ()
+             (let ((b (tuatara.command:current-buffer)))
+               (tuatara.buffer:buffer-insert b (or at (tuatara.buffer:buffer-size b)) text))))
+         (cut (start end) (lambda () (tuatara.buffer:buffer-delete (tuatara.command:current-buffer) start end)))
+         (ends-at (text &rest keys)
+           (session-point (nth-value 1 (run-keys (loop for k in keys
+                                                       append (list k #'background-search-ended :tick
+                                                                    #'background-search-ended :tick))
+                                                 :text text :width 100)))))
+    (is = 11 (ends-at "one two" "C-s x y z" (insert nil " xyz") "RET") "text arrives")
+    (is = 14 (ends-at "aa foo bar zz foo bar" "C-s f o o ( ? = . b )" (cut 7 10) "RET") "what follows goes")
+    (is = 14 (ends-at (format nil "aa foo~%bb foo") "C-s \\ b f o o \\ b" (insert 6 "d") "RET") "the word goes on")
+    (is = 13 (ends-at (format nil "aa foo x yy~%bb") "C-s f o o . * y" (insert 10 " y") "RET") "the match grows")
+    (is = 13 (ends-at "aa bb foo" "C-s f o o" (insert 0 "foo ") "RET") "one comes before")
+    (is = 6 (ends-at "aa foo bb" "C-s f o o" (cut 3 6) (insert 3 "foo") "RET") "gone and put back")
+    (is = 6 (ends-at "aa fo foo" "C-s f o" "o" (cut 3 5) "DEL" "RET") "gone back to, edited since")))
+
+;; Telling which match a search is at never holds a key up: a pattern too slow for the text is left to the count in
+;; the background.
+(define-test (incremental-search slow-place-left-to-the-background)
+  (with-test-buffer (b "*slow place*" :text (with-output-to-string (o)
+                                              (format o "aab~%")
+                                              (dotimes (i 200) (format o "~a~%" (make-string 26 :initial-element #\a)))
+                                              (format o "aab~%")))
+    (tuatara.command:with-buffer-current (b)
+      (let ((state (tuatara.defaults::make-search-state 0 t t))
+            (size (tuatara.buffer:buffer-size b)))
+        (setf (tuatara.defaults::search-state-string state) "(a+)+b"
+              (tuatara.defaults::search-state-match state) (cons (- size 4) (- size 1))
+              (tuatara.defaults::search-state-count state)
+              (tuatara.defaults::make-search-count (tuatara.defaults::search-count-key state) 2 0 1))
+        (let ((start (get-internal-real-time)))
+          (false (tuatara.defaults::search-count-place state))
+          (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 1)))
+        ;; a quick one is told at once
+        (setf (tuatara.defaults::search-state-string state) "aab"
+              (tuatara.defaults::search-state-count state)
+              (tuatara.defaults::make-search-count (tuatara.defaults::search-count-key state) 2 0 1))
+        (is = 2 (tuatara.defaults::search-count-place state))))))
+
 (define-test (incremental-search replacement-edited-keeps-the-match)
   ;; a change within the replacement, which leaves the pattern, scope and case as they were, keeps the
   ;; match the question is at
@@ -1619,7 +2004,7 @@ than holding the run."
       (let ((state (tuatara.defaults::make-search-state 0 t t nil (list :flags ""))))
         (setf (tuatara.defaults::search-state-string state) "a/b"
               (tuatara.defaults::search-state-match state) (cons 0 1))
-        (tuatara.defaults::search-set-string state "a/xb" :afresh t)
+        (tuatara.defaults::search-set-string state "a/xb")
         (is equal '(0 . 1) (tuatara.defaults::search-state-match state))))))
 
 (define-modal-test (incremental-search search-lets-the-cursors-go)

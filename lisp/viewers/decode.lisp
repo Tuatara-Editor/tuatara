@@ -244,7 +244,10 @@ part of it, without the program's name and where in its source it said it
                        (uiop:split-string (or said "") :separator '(#\Newline)))))
     (and line (escape-controls
                (string-trim " " (cl-ppcre:regex-replace "(?: [`'(].*| @ .*)$"
-                                                        (cl-ppcre:regex-replace "^[a-z]+: " line "") ""))))))
+                                                        ;; magick:, convert-im6.q16:, gm convert:
+                                                        (cl-ppcre:regex-replace "^[a-z][a-z0-9.-]*(?: convert)?: "
+                                                                                line "")
+                                                        ""))))))
 
 (defparameter *pdf-info-fields*
   '(("Title" "Subject" "Keywords" "Author" "Creator" "Producer" "CreationDate" "ModDate")
@@ -560,7 +563,7 @@ stands, as two values; NIL when it cannot be."
   (let* ((little (= (aref head 0) 73))
          (ifd (tuatara.text:octets-integer head 4 4 :big-endian (not little)))
          (count-octets (and ifd (tuatara.io:read-fd-exactly fd 2 ifd)))
-         (count (and count-octets (min 512 (tuatara.text:octets-integer count-octets 0 2 :big-endian (not little)))))
+         (count (and count-octets (tuatara.text:octets-integer count-octets 0 2 :big-endian (not little))))
          (directory (and count (plusp count) (tuatara.io:read-fd-exactly fd (+ 2 (* 12 count)) ifd)))
          (entries (and directory (tuatara.io:tiff-entries directory :ifd 0 :little little)))
          (width (fourth (assoc 256 entries)))
@@ -832,7 +835,7 @@ when the program cannot list them."
               when (and policy
                         (cond ((string= name "CONFIGURE_PATH")
                                (or (eq :directory (tuatara.io:path-kind directory))
-                                   (tuatara.io:writable-p (tuatara.io:parent-path directory))))
+                                   (tuatara.io:writable-p (tuatara.io:parent-path directory) :wait nil)))
                               ((member name '("SHARE_PATH" "SHAREARCH_PATH" "DOCUMENTATION_PATH") :test #'string=)
                                (tuatara.io:path-kind policy))))
                 collect policy)
@@ -1156,7 +1159,14 @@ layers are left out and FRAME counts its pages alone."
              ;; JPEG of it
              (let ((preview (and (eq kind :raw) (raf-preview fd head))))
                (when preview
-                 (return-from decode-image (decode-picture preview :jpeg width height :cancel cancel))))
+                 (multiple-value-bind (image notes) (decode-picture preview :jpeg width height :cancel cancel
+                                                                                               :enlarge enlarge)
+                   (return-from decode-image
+                     (values image
+                             (cons (cons (format nil ", the JPEG the camera kept in it, not the raw itself, which ~a ~
+                                                      could not develop" program)
+                                         :comment)
+                                   notes))))))
              (done nil (if (and (eq outcome :failed) (cl-ppcre:scan "(?i)no decode delegate" (or said "")))
                            (format nil ", not shown: ~a here cannot read ~a pictures~@[: it was built or installed ~
                                         without ~a~]"

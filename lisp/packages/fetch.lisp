@@ -55,12 +55,17 @@ printed, as text; an error with what it said when it fails, or when it takes
 more than *PACKAGE-GIT-SECONDS*. A package's own scratch repository may fetch
 the files a sparse checkout needs from its address as it goes. A repository
 made by init is given *PACKAGE-ATTRIBUTES* as its own."
-  (multiple-value-bind (octets ok too-large said)
-      (run-git-program (git-for-packages) directory arguments :environment (package-git-environment) :errors t
-                       :seconds *package-git-seconds* :lazy-fetch t)
-    (declare (ignore too-large))
-    (unless ok
-      (refuse "~a" (git-failure-words (first arguments) (or said ""))))
+  (let ((octets (call-with-ssh-directory
+                 (lambda (ssh-directory)
+                   (let ((*git-ssh-directory* ssh-directory))
+                     (multiple-value-bind (octets ok too-large said)
+                         (run-git-program (git-for-packages) directory arguments
+                                          :environment (package-git-environment) :errors t
+                                          :seconds *package-git-seconds* :lazy-fetch t)
+                       (declare (ignore too-large))
+                       (unless ok
+                         (refuse "~a" (git-failure-words (first arguments) (or said ""))))
+                       octets))))))
     (when (equal (first arguments) "init")
       (let ((info (format nil "~a.git/info/" (tuatara.io:native directory))))
         (tuatara.io:ensure-private-directory info)
@@ -121,8 +126,8 @@ call it from a job's thread."
 asking it from DIRECTORY, a repository of no commit made for it. \"latest\" is
 its main branch's newest commit. \"release\" is its newest tag by date, its
 name never read. NIL is the same, or its newest commit when it has no tag.
-Anything else is that tag, branch or commit as written. Every commit's name is
-checked to be one (PACKAGE-COMMIT-NAME)."
+Anything else is that tag, else that branch, else that commit, as written.
+Every commit's name is checked to be one (PACKAGE-COMMIT-NAME)."
   (labels ((first-word (text)
              (first (uiop:split-string (string-trim '(#\Newline #\Space) text) :separator '(#\Space #\Tab))))
            (newest-commit ()
@@ -146,9 +151,14 @@ checked to be one (PACKAGE-COMMIT-NAME)."
                                        (format nil "refs/tags/~a" version) (format nil "refs/tags/~a^{}" version)
                                        (format nil "refs/heads/~a" version)))
                   (lines (tuatara.text:split-words listed '(#\Newline)))
-                  (peeled (find-if (lambda (line) (search "^{}" line)) lines)))
-             (cond (lines (values (package-commit-name (first-word (or peeled (first lines))) where)
-                                  (and (search "refs/tags/" (or peeled (first lines))) version)))
+                  ;; a tag before a branch of its name, whichever is listed first; a tag of its own words
+                  ;; by the commit it names
+                  (line (some (lambda (form)
+                                (let ((ref (format nil "~c~@?" #\Tab form version)))
+                                  (find-if (lambda (line) (uiop:string-suffix-p line ref)) lines)))
+                              '("refs/tags/~a^{}" "refs/tags/~a" "refs/heads/~a"))))
+             (cond (line (values (package-commit-name (first-word line) where)
+                                 (and (search "refs/tags/" line) version)))
                    ((git-hash-p version) (values version nil))
                    ((git-hash-p version :short t)
                     (refuse "~a has no tag or branch called ~a, and a commit is fetched by its whole name, ~
@@ -561,15 +571,22 @@ when it loads later."
          (t
           (let ((back (and before (not how) (package-directory-of name where before))))
             (when (and back (native-path-exists-p back))
-              (state-list-put *fetched-packages* (list before))
               (message "The package ~a could not be loaded (~a): the version before it, ~a, is loaded in its place ~
                         once who signed it is checked"
                        name (cdr (assoc name *package-failures* :test #'string=))
                        (package-version-words (second before) (third before)))
-              (when *package-job-deciding*
-                (let-package-go *package-job-deciding*))
-              (start-package-check name where nil file (first before) before :quiet t)
+              (take-version-before name where file before)
               :previous))))))))
+
+(defun take-version-before (name where file before)
+  "Remember BEFORE, what was remembered of an earlier version of the package
+NAME from WHERE (as *FETCHED-PACKAGES* has it), as the one taken again, and
+load it, FILE its entry when given, once who signed it is checked against the
+trust in force now (START-PACKAGE-CHECK)."
+  (state-list-put *fetched-packages* (list before))
+  (when *package-job-deciding*
+    (let-package-go *package-job-deciding*))
+  (start-package-check name where nil file (first before) before :quiet t))
 
 (defun refuse-package-version (name where words &optional remember)
   "Refuse the version of the package NAME fetched from WHERE, WORDS saying
@@ -979,6 +996,20 @@ is loaded, and older versions are then deleted (PRUNE-PACKAGE-VERSIONS)."
                        (say-package-needs-restart name (package-version-words commit tag))))
                     (prune-package-versions name where)))))
 
+(defun keep-version-before (job before)
+  "After n to the version JOB fetched of a package: BEFORE, what was
+remembered of the version let load before it, is the one taken still. It goes
+on running, or is loaded now (TAKE-VERSION-BEFORE) when none is; the version
+declined is offered again by \\[package-update]."
+  (let* ((name (package-fetch-name job)) (where (package-fetch-where job))
+         (directory (package-directory-of name where before)))
+    (message "The package ~a is kept at ~a; ~a offers ~a again" name
+             (package-version-words (second before) (third before)) (substitute-command-keys "\\[package-update]")
+             (package-version-words (package-fetch-commit job) (package-fetch-tag job)))
+    (if (and (not (package-loaded-p name)) directory (native-path-exists-p directory))
+        (take-version-before name where (package-fetch-file job) before)
+        (state-list-put *fetched-packages* (list before)))))
+
 (defun package-fetched-accepted (job had verdict words remember)
   "Load the version JOB fetched of a package, or ask about it, as PACKAGE-FETCHED
 says. HAD is what was remembered of the package before; VERDICT, WORDS and
@@ -1008,7 +1039,10 @@ REMEMBER are what PACKAGE-TRUST-VERDICT said of its signer."
            ;; taken before its source's signer was remembered: asked again, who signed it shown
            (package-question name where directory load words))
           (t (state-list-put *fetched-packages* (list (list key commit tag nil previous previous-tag signer)))
-             (package-question name where directory load words)))))
+             (let ((before (cond (accepted-other had) (previous (list key previous previous-tag t)))))
+               (package-question name where directory load words
+                                 (and before (package-version-words previous previous-tag))
+                                 (lambda () (keep-version-before job before))))))))
 
 (defun package-fetched (job)
   "Take the version of a package JOB fetched, or refuse it. One that needs a

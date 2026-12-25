@@ -326,19 +326,44 @@ The other way round holds too: when =~/cases/2026-0001= is a link to a drive,
 the drive's =evidence= directory is evidence under its own path as well, and
 ~M-x self-check~ lists it. Links and cases made after the editor started are
 followed as well, and so is a second name (a hard link) given to a file of
-evidence. Tuatara is told of them by the system the moment they are made.
-While a link made a moment ago is still being looked at, a write waits for the
-look or is refused, saying so. The same holds just after the setting is read,
-until the links its entries match have all been looked for: over 200,000
-directories that took nine seconds here, and the look keeps about 1 KB of
-memory for each directory. On a network drive, and past the 100,000th
-directory, Tuatara cannot be told; it looks through those directories again
-in the background, a little each second. Until it comes round to a link made
-there, the directory the link leads to can still be written by its own name:
-measured here, a round took about a second for each thousand such
-directories, 94 seconds over 100,000. A write through the link is refused at
-once. A directory a link leads to stays evidence when
+evidence. Tuatara is told of them by the system the moment they are made. While
+a link made a moment ago is still being looked at, a write waits for the look.
+The same holds just after the setting is read, until the links its entries
+match have all been looked for: over 200,000 directories that took nine seconds
+here, and the look keeps about 1 KB of memory for each directory. On a network
+drive, past the 100,000th directory, and where other programs have used up what
+the system can watch, Tuatara cannot be told. Before each write it then
+examines all those directories in the background, and the write waits for that.
+A save goes on in the background as always. A command that makes, renames or
+deletes something waits as well, the echo area saying so, and ~C-g~ gives the
+command up. So does ending Tuatara: ~C-x C-c~, a closed window or the logout of
+your desktop is heard at once, and what waited is not written. Nothing is
+written when the look fails or is not over after ten minutes, and the message
+says why. A file you open meanwhile can be edited: whether it may be written is
+asked again as you save it. A directory a link leads to stays evidence when
 another program renames it.
+
+Two things are written without waiting for such a look, so that your changes
+are always copied: the auto-saved copies, wherever they go, and what Tuatara
+keeps for itself in =~/.local/state/tuatara/= and =~/.cache/tuatara/=. So do not
+make a link inside evidence that leads to one of them: Tuatara may still write
+there just after the link is made. An entry that names one of them itself still
+keeps everything out of it. Everything else waits, also in a directory that
+=*auto-save-directory*=, =*state-directory*= or =*cache-directory*= names.
+
+As Tuatara starts, it writes nothing in those two directories before your init
+file has been read to its end, as any line of it, a package's settings or a file
+it loads may name evidence. What is to go there until then is kept in memory,
+the log and newly compiled packages too, and put in its place after, also when
+the init file could not be read, or only in part (chapter 20). When the cache
+directory is itself evidence, it stays in memory: packages are compiled again
+each time, and the log is written on the terminal as Tuatara ends. With no room
+in memory a package is loaded without being compiled first. What Tuatara keeps
+in memory goes as it ends, or, if it was killed, at the next start.
+
+When the state directory is evidence, no auto-saved copy is written there. Name
+a directory of yours in =*auto-save-directory*=, or what you have not saved is
+lost if Tuatara is told to end, as when you log out; it says so in the log.
 
 A link inside evidence that leads out of it does not make where it leads
 evidence: writing there never changes the link kept in the evidence, and disk
@@ -355,10 +380,22 @@ entry that cannot be read, such as a typo or a broken pattern, is reported in
 evidence but those of Tuatara's own configuration directory,
 =~/.config/tuatara/=: each opens safely and nothing is written, and the mode
 line says =Evidence: setting unread=. A mistyped entry can never let evidence be
-written, and you mend it in your init file as usual. Give =:name= and =:regex=
-entries a =:within=. Without it, Tuatara cannot tell from the setting alone
-which repositories hold evidence and has to search for it, and a link made later
-to a directory elsewhere counts only once it has been used.
+written, and you mend it in your init file as usual. When Tuatara starts with
+such an entry, the buffer =*Init file*= opens and says so.
+
+When the init file itself could not be read, or the line that sets
+=*evidence-directories*= failed, Tuatara does not know which directories hold
+evidence. Nothing is locked for that: *no file is treated as evidence in that
+session*, and the buffer =*Init file*= says so as Tuatara starts (chapter 20).
+The same holds for a file read only part of the way, as when a bracket is not
+closed: directories named as evidence further down are not treated as evidence.
+Mend the init file and start again before you open evidence; if you cannot
+wait, open the file with ~C-u C-x C-f~, which shows it read-only.
+
+Give =:name= and =:regex= entries a =:within=. Without it, Tuatara cannot tell
+from the setting alone which repositories hold evidence and has to search for
+it, and a link made later to a directory elsewhere counts only once it has been
+used.
 
 *** What happens to a file of evidence
 
@@ -480,8 +517,8 @@ with =chmod -R a-w evidence/=. Tuatara's guard does not replace it.
    =mkdir -p ~/cases/2026-0001/evidence ~/cases/2026-0001/work/more= and
    =printf 'The report, as it was given.\n' > ~/cases/2026-0001/evidence/report.txt=.
 2. Open your init file with ~C-x C-f ~/.config/tuatara/init.lisp RET~ and add
-   =(setf *evidence-directories* '("~/cases/*/evidence/"))=. Save, and start Tuatara
-   again.
+   =(setf *evidence-directories* '("~/cases/*/evidence/"))=. Save, and start
+   Tuatara again.
 3. Open =~/cases/2026-0001/evidence/report.txt= with ~C-x C-f~, not the safe
    way. The mode line shows =Evidence= and =Safe=.
 4. Press ~M-x describe-evidence~ and ~RET~. It says yes, and names the entry.
@@ -492,8 +529,8 @@ with =chmod -R a-w evidence/=. Tuatara's guard does not replace it.
    copy is written, nothing asked. The buffer is now the copy: =Evidence= is
    gone, =Safe= stays.
 7. Open the original again, and press ~M-x copy-from-evidence~. Give
-   =~/cases/2026-0001/work/more/= as the directory. Look in it with ~C-x d~ for the
-   copy and the log.
+   =~/cases/2026-0001/work/more/= as the directory. Look in it with ~C-x d~ for
+   the copy and the log.
 #+end_try
 
 *** Commands, settings and faces
@@ -636,6 +673,12 @@ The limits are settings. A decoder gets 10 seconds (=*sandbox-seconds*=) and 1
 GB of memory (=*sandbox-memory*=). All the decoders working on one file may use
 2 GB together (=*sandbox-total-memory*=), where your system can hold them to it.
 
+A program in the sandbox that writes on a drive, as the packing of an archive or
+a PDF export does, is stopped when fewer than 128 MB are left free there (half
+of what was free, on a drive with little room from the start), and that is said.
+One that has ended by then, all of it written, keeps what it wrote. Unpacking an
+archive keeps =*archive-free-reserve*= free instead.
+
 A decoder never reads your file itself, but a copy that nothing can change. The
 copy of a file up to 256 MB is kept in memory and sealed
 (=*sandbox-memory-copy-limit*=). A larger file, such as a mailbox or a PDF of
@@ -652,9 +695,9 @@ on a LUKS drive or with fscrypt, to keep these copies there (chapter 20). The
 directory must be on ext4 (or ext2 or ext3), XFS, btrfs, F2FS or bcachefs,
 local file systems that can hold a file with no name. Elsewhere, on tmpfs
 (which is memory), FUSE, SMB, NFS, FAT and the rest, a large file is not
-decoded, and the echo area says why and what to set. While that drive is not mounted, large files are
-not decoded either, and the echo area names the missing directory: their
-copies are never put in memory in its place.
+decoded, and the echo area says why and what to set. While that drive is not
+mounted, large files are not decoded either, and the echo area names the missing
+directory: their copies are never put in memory in its place.
 
 The copy must leave 1 GB free on its drive. When it would not, the file is not
 decoded. It opens as bytes, and the echo area says how much room is needed,
@@ -708,11 +751,11 @@ For such a project, the first time you open ~C-x g~ (the git status, chapter
 15), start a language server with ~C-c L~, or compile, Tuatara asks. The
 question says everything a yes would allow. There are three answers.
 
-| Modal | Non-modal | What it does                                                          |
-|-------+-----------+-----------------------------------------------------------------------|
-| none  | ~y~       | Trust the project. Its programs may run. You are then asked once more, ~y~ and ~RET~, because trusting cannot be taken back after programs ran. |
-| none  | ~l~       | Look only. Git reads the project and nothing it names is run. The answer is remembered. |
-| none  | ~n~       | Not now. Nothing runs, and you are asked again next time.             |
+| Key | What it does                                                          |
+|-----+-----------------------------------------------------------------------|
+| ~y~ | Trust the project. Its programs may run. You are then asked once more, ~y~ and ~RET~, because trusting cannot be taken back after programs ran. |
+| ~l~ | Look only. Git reads the project and nothing it names is run. The answer is remembered. |
+| ~n~ | Not now. Nothing runs, and you are asked again next time.             |
 
 In a look-only repository the git status works and shows branches, commits and
 changes. Git reads the working files and a private copy of the repository's

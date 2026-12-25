@@ -4,12 +4,12 @@
 ;;;; Run by the tests of test/emulator.lisp that feed a terminal output that
 ;;;; could end the process showing it, with sbcl --script: CASE OUT DIRECTORY.
 ;;;; Starts a terminal from these sources, has its program show what CASE
-;;;; names (clear, line-limit or narrowed), written as a file in DIRECTORY,
-;;;; and writes to OUT what the terminal shows after, a property list: :text
-;;;; the first row of the screen, :bold whether the character the case looks
-;;;; at is bold, :link the address of its link, :history the whole of its
-;;;; text, :columns the terminal's columns. Nothing is written when the
-;;;; process ends before.
+;;;; names (clear, line-limit, narrowed, links-by-output, links-by-resize or
+;;;; zlib-picture), written as a file in DIRECTORY, and writes to OUT what the
+;;;; terminal shows after, a property list: :text the first row of the screen,
+;;;; :bold whether the character the case looks at is bold, :link the address
+;;;; of its link, :history the whole of its text, :columns the terminal's
+;;;; columns, :grown the octets the process's memory grew by. Nothing is written when the process ends before.
 
 (load (merge-pathnames "../../tools/quicklisp.lisp" *load-truename*))
 (push (merge-pathnames "../../" (make-pathname :name nil :type nil :defaults *load-truename*)) asdf:*central-registry*)
@@ -48,6 +48,33 @@ or a list of a count and such a string, written that many times."
   "Resize EMULATOR to COLUMNS by ROWS, again while its library is busy."
   (loop repeat 100 until (eq t (tuatara.terminal-emulator::emulator-resize emulator columns rows)) do (sleep 1/20)))
 
+(defun history-once-shown (emulator text)
+  "The whole text of EMULATOR, once it holds TEXT, looked for as if its rows
+were one, or 20 seconds have passed."
+  (let ((deadline (tuatara.runtime:deadline-in 20)))
+    (loop for shown = (tuatara.terminal-emulator::emulator-text emulator)
+          until (or (search text (remove #\Newline shown)) (<= (tuatara.runtime:seconds-left deadline) 0))
+          do (sleep 1/50)
+          finally (return shown))))
+
+(defun most-memory ()
+  "The most octets of memory this process has had at once."
+  (with-open-file (in "/proc/self/status")
+    (loop for line = (read-line in)
+          when (uiop:string-prefix-p "VmHWM:" line)
+            return (* 1024 (parse-integer line :start 6 :junk-allowed t)))))
+
+(defun many-links ()
+  "The parts of a file (WRITE-CASE-FILE) of 2,053 links, each to an address of
+its own and one character long. The empty lines among them leave the
+library's page of 132 columns with room for as many links as it can ever
+have, though the number it keeps for that room could still grow."
+  (let ((esc (string #\Escape)) (line-end (format nil "~c~c" #\Return #\Newline)))
+    (loop for i below 2053
+          collect (format nil "~a]8;;https://e/~d~ca~a]8;;~c" esc i (code-char 7) esc (code-char 7))
+          when (= i 28) collect (list 162 line-end)
+          when (= i 1574) collect (list 186 line-end))))
+
 (defvar *started* '()
   "The terminals RUN-CASE started, stopped before the process ends.")
 
@@ -84,16 +111,31 @@ or a list of a count and such a string, written that many times."
          ;; a screen 65,535 columns wide made 2 wide and 1 high, its text read rather than
          ;; its frames, which would each draw all 65,535 cells
          (let ((e (run "printf hello; sleep 30" :columns 65535 :rows 1)))
-           (flet ((text-shows (text)
-                    (let ((deadline (tuatara.runtime:deadline-in 20)))
-                      (loop for shown = (tuatara.terminal-emulator::emulator-text e)
-                            until (or (search text (remove #\Newline shown))
-                                      (<= (tuatara.runtime:seconds-left deadline) 0))
-                            do (sleep 1/50)
-                            finally (return shown)))))
-             (text-shows "hello")
-             (resize-when-free e 2 1)
-             (list :history (text-shows "hello") :columns (tuatara.terminal-emulator::emulator-columns e)))))))))
+           (history-once-shown e "hello")
+           (resize-when-free e 2 1)
+           (list :history (history-once-shown e "hello") :columns (tuatara.terminal-emulator::emulator-columns e))))
+        ((string= case "links-by-output")
+         ;; a program that makes the screen 132 columns wide, writes many links, then goes back to 80
+         (apply #'write-case-file file
+                (append (list (format nil "~a[?40h~:*~a[?3h" esc)) (many-links) (list (format nil "~a[?3lshown" esc))))
+         (list :history (history-once-shown (run (format nil "cat '~a'; sleep 30" file)) "shown")))
+        ((string= case "links-by-resize")
+         ;; the same links on a screen of 132 columns, made 80 as a window made narrower does
+         (apply #'write-case-file file (append (many-links) (list "shown")))
+         (let ((e (run (format nil "cat '~a'; sleep 30" file) :columns 132)))
+           (history-once-shown e "shown")
+           (resize-when-free e 80 24)
+           (list :history (history-once-shown e "shown") :columns (tuatara.terminal-emulator::emulator-columns e))))
+        ((string= case "zlib-picture")
+         ;; 400 MB of zeros compressed (gzip's, its header made zlib's), sent in pieces as a picture's pixels
+         (uiop:run-program (list "sh" "-c" "{ printf '\\170\\234'
+head -c 400000000 /dev/zero | gzip -nc | tail -c +11; } |
+base64 -w 4096 | awk '{ printf \"\\033_G%sm=1;%s\\033\\\\\", NR == 1 ? \"a=t,f=32,s=10000,v=10000,i=1,o=z,q=2,\" : \"\", $0 }
+END { printf \"\\033_Gm=0;\\033\\\\shown\" }' > \"$1\"" "sh" file))
+         (let ((e (run (format nil "read -r go; cat '~a'; sleep 30" file) :pictures t :cell-width 10 :cell-height 20)))
+           (let ((before (most-memory)))
+             (tuatara.terminal-emulator::emulator-input e (format nil "go~c" #\Return))
+             (list :history (history-once-shown e "shown") :grown (- (most-memory) before)))))))))
 
 (destructuring-bind (case out directory) (rest sb-ext:*posix-argv*)
   (let ((result (run-case case (uiop:ensure-directory-pathname directory))))

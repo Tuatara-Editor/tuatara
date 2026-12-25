@@ -75,14 +75,18 @@ hyphenation patterns' file \(loadhyph-PATTERNS.tex) and the TeX Live package
 holding it, and the words Word's export prints for a table, a picture and the
 contents.")
 
-(defun export-language (code)
-  "The row of *EXPORT-LANGUAGES* for CODE, a language code as #+LANGUAGE: gives
-it (sv, en-GB, pt_BR; the language alone when its country has no row of its
-own); NIL when CODE is none of them."
+(defun language-code-row (code rows)
+  "The one of ROWS, each a list whose first is a language's code, for CODE, a
+code as #+LANGUAGE: gives it (sv, en-GB, pt_BR): the whole code's, else that of
+the language alone; NIL when neither has one."
   (let* ((code (string-downcase (substitute #\- #\_ (string-trim " " (or code "")))))
          (dash (position #\- code)))
-    (or (assoc code *export-languages* :test #'string=)
-        (and dash (assoc (subseq code 0 dash) *export-languages* :test #'string=)))))
+    (or (assoc code rows :test #'string=)
+        (and dash (assoc (subseq code 0 dash) rows :test #'string=)))))
+
+(defun export-language (code)
+  "The row of *EXPORT-LANGUAGES* for CODE (LANGUAGE-CODE-ROW), or NIL."
+  (language-code-row code *export-languages*))
 
 (defun export-language-code ()
   "The code the note being written gives for its language (#+LANGUAGE:), or
@@ -176,9 +180,5 @@ alone (de). A language not here, or a note with none, gets
 closing single) for the note being written, by its #+LANGUAGE:; worked out
 once for its keywords, not for each quote mark."
   (flet ((marks ()
-           (let* ((code (substitute #\- #\_ (string-downcase (or (export-language-code) "en"))))
-                  (language (subseq code 0 (position #\- code))))
-             (or (rest (assoc code *export-quote-marks* :test #'string=))
-                 (rest (assoc language *export-quote-marks* :test #'string=))
-                 *english-quote-marks*))))
+           (or (rest (language-code-row (export-language-code) *export-quote-marks*)) *english-quote-marks*)))
     (if *org-export* (org-export-per-keywords 'quote-marks #'marks) (marks))))

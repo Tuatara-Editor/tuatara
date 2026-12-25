@@ -676,6 +676,140 @@ grep -c : /proc/net/dev; ls /proc | grep -c '^[0-9]'")
     (is eq :cancelled (nth-value 1 (tuatara.io:sandbox-run "sleep" '("30") :seconds nil :cancel cancel)))
     (true (< (- (get-internal-real-time) start) (* 3 internal-time-units-per-second)))))
 
+(defmacro with-room-left ((octets &key on) &body body)
+  "Run BODY with every drive, or the one of the places whose name holds ON,
+said to have what OCTETS, evaluated each time, gives free (TUATARA.IO:FREE-OCTETS)."
+  `(progn
+     (sb-int:encapsulate 'tuatara.io:free-octets 'room
+                         (lambda (original path)
+                           (if (search ,(or on "") (namestring path)) ,octets (funcall original path))))
+     (unwind-protect (progn ,@body)
+       (sb-int:unencapsulate 'tuatara.io:free-octets 'room))))
+
+(define-test (sandbox drive-written-to-watched)
+  ;; a program that writes is ended once a drive it writes on has too little room left: while it prints, after it
+  ;; shut its outputs, beside a caller's own watch; what others write there ends none; one that has filled it by the
+  ;; time it ends is said to have
+  (with-test-directory (dir)
+    ;; an overlay's writes kept on a file system that can hold them
+    (with-test-directory (cached :in-cache t)
+      (let* ((into (namestring (merge-pathnames "into/" dir)))
+             (upper (namestring (merge-pathnames "upper/" cached)))
+             (work (namestring (merge-pathnames "work/" cached)))
+             (standard tuatara.io::*sandbox-least-free*) (looks 0)
+             (write (format nil "echo x > '~asub/file'; " into)))
+        (dolist (place (list (concatenate 'string into "sub/") upper work)) (ensure-directories-exist place))
+        (labels ((falling (from to)
+                   ;; what is free as the program starts, then ever after
+                   (if (= 1 (incf looks)) from to))
+                 (run (script keys)
+                   (setf looks 0)
+                   (multiple-value-bind (output outcome said)
+                       (apply #'tuatara.io:sandbox-run "sh" (list "-c" script) :seconds 20 keys)
+                     (declare (ignore output))
+                     (when (eq outcome :full) (true (search "less than the " said) "~a" said))
+                     outcome))
+                 (outcome (script &rest keys) (run script (list* :writable (list into) keys))))
+          (with-room-left ((falling (* 4 standard) (1- standard)))
+            (is eq :full (outcome (format nil "~asleep 15" write)))
+            (is eq :full (outcome (format nil "exec >&- 2>&-; ~asleep 15" write)))
+            (is eq :full (outcome (format nil "~asleep 15" write) :watch (constantly nil)))
+            (is eq :full (outcome (format nil "echo x > '~agone'; rm '~:*~agone'; sleep 15" into))
+                "a file deleted since")
+            (is eq :full (outcome write :least-free standard) "it ended before the next look")
+            (is eq :done (outcome write) "written whole, under the limit as it ended")
+            (is eq :full (outcome (format nil "~aexit 3" write)))
+            (is eq :full (outcome (format nil "~asleep 15" write) :least-free nil) "nil is the standard limit")
+            (is eq :done (outcome (format nil "~asleep 1.5" write) :least-free 0) "0 is none")
+            (is eq :done (outcome "sleep 1.5") "others write there")
+            (is eq :done (run "sleep 1.5" '()) "writing on no drive")
+            (is eq :full (outcome "sleep 15" :least-free standard) "a figure the caller gives stays as given")
+            (is eq :done (outcome "sleep 1.5" :least-free (1- standard))))
+          ;; one that ended well may have ignored a write that failed only when next to nothing is free
+          (with-room-left ((falling (* 4 standard) (1- (expt 2 20))))
+            (is eq :full (outcome write)))
+          (with-room-left ((falling (* 4 standard) (expt 2 20)))
+            (is eq :done (outcome write)))
+          ;; a single file it may write in counts by its own stamp alone
+          (let ((file (concatenate 'string into "single")))
+            (alexandria:write-string-into-file "x" file)
+            (with-room-left ((falling (* 4 standard) 1))
+              (is eq :done (run "sleep 1.5" (list :writable (list file))) "others write there")
+              (is eq :full (run (format nil "echo x > '~a'; sleep 15" file) (list :writable (list file))))))
+          ;; a drive nearly full from the start is written on still, to half of what was free
+          (with-room-left ((falling 1000 500))
+            (is eq :done (outcome (format nil "~asleep 1.5" write))))
+          (with-room-left ((falling 1000 499))
+            (is eq :full (outcome (format nil "~asleep 15" write))))
+          (with-room-left ((falling (* 4 standard) 1) :on "upper")
+            (when (tuatara.io::bwrap-version-at-least-p 0 11)
+              (is eq :full (run (format nil "echo x > '~afile'; sleep 15" into)
+                                (list :overlays (list (list into upper work))))))
+            (is eq :done (run "sleep 1.5" (list :overlays (list (list into upper work))))))
+          (when (tuatara.io::landlock-program)
+            (with-room-left ((falling (* 4 standard) 1) :on "/held/")
+              (is eq :full (run "echo x > ~/file; sleep 15" (list :landlock t)) "its home in the cache")
+              (is eq :done (run "sleep 1.5" (list :landlock t)))))
+          ;; a drive that does not say ends nothing
+          (with-room-left (nil)
+            (is eq :done (outcome (format nil "~asleep 1.5" write)))
+            (is eq :enough (outcome "sleep 15" :watch (constantly :enough)))))
+        (when (probe-file (concatenate 'string work "work/"))
+          (sb-posix:chmod (concatenate 'string work "work") #o700))))))
+
+(define-test (sandbox memory-held-together-or-not-run)
+  ;; a run whose programs are to be held together is, no process alone, and is not started where they cannot be
+  (let ((ate "for i in 1 2 3; do awk 'BEGIN { s = \"a\"; while (length(s) < 40000000) s = s s; system(\"sleep 1\"); print \"ok\" }' & done; wait"))
+    (flet ((run (memory &rest keys)
+             (apply #'tuatara.io:sandbox-run "sh" (list "-c" (format nil "ulimit -v; ~a" ate)) :memory memory keys))
+           (ok (output) (count #\k (map 'string #'code-char output))))
+      (multiple-value-bind (output outcome) (run :together)
+        (is eq :done outcome)
+        (true (uiop:string-prefix-p "unlimited" (map 'string #'code-char output)))
+        (is = 3 (ok output)))
+      (true (< (ok (run (list :together (* 96 1024 1024)))) 3))
+      (fail (run '(:together)))
+      (fail (run :apart))))
+  (with-test-directory (dir)
+    (let ((mark (namestring (merge-pathnames "started" dir)))
+          (scope tuatara.io::**sandbox-scope**) (held tuatara.io::**held-scope**)
+          (seen tuatara.io::**scope-holds-memory**))
+      (flet ((refused (memory why &rest keys)
+               (multiple-value-bind (output outcome said)
+                   (apply #'tuatara.io:sandbox-run "touch" (list mark) :writable (list (namestring dir)) :memory memory
+                          keys)
+                 (is = 0 (length output))
+                 (is eq :unavailable outcome)
+                 (true (search why said) "~a" said)
+                 (false (tuatara.io:path-kind mark) "nothing started"))))
+        (unwind-protect
+             (progn
+               (let ((tuatara-user:*sandbox-total-memory* nil))
+                 (refused :together "*sandbox-total-memory*"))
+               (refused (list :together 1) "too little memory")
+               (setf tuatara.io::**scope-holds-memory** nil)
+               (refused :together "is not kept here")
+               ;; tried again with the sandbox, and by the next run when a try did not come to its end
+               (tuatara.io:sandbox-status :again t)
+               (is eq :done (nth-value 1 (tuatara.io:sandbox-run "true" '() :memory :together)))
+               (setf tuatara.io::**scope-holds-memory** :untried)
+               (sb-int:encapsulate 'tuatara.io:program-output 'late (constantly nil))
+               (unwind-protect (refused :together "is not kept here")
+                 (sb-int:unencapsulate 'tuatara.io:program-output 'late))
+               (is eq :done (nth-value 1 (tuatara.io:sandbox-run "true" '() :memory (list :together (expt 2 24)))))
+               (setf tuatara.io::**scope-holds-memory** seen
+                     tuatara.io::**sandbox-scope** nil
+                     tuatara.io::**held-scope** nil)
+               (refused :together "cannot be held together")
+               (refused (list :together (* 512 1024 1024)) "cannot be held together")
+               (when (tuatara.io::landlock-program)
+                 (refused :together "cannot be held together" :landlock t))
+               ;; without it asked for, each process is held alone, as before
+               (is eq :done (nth-value 1 (tuatara.io:sandbox-run "true" '()))))
+          (setf tuatara.io::**sandbox-scope** scope
+                tuatara.io::**held-scope** held
+                tuatara.io::**scope-holds-memory** seen))))))
+
 (define-test (sandbox shut-outputs-waited-for-without-waking)
   ;; a program that shuts its outputs and runs on is waited for until it ends, not looked at many times a second
   (let ((looks 0) (here sb-thread:*current-thread*))
@@ -692,6 +826,31 @@ grep -c : /proc/net/dev; ls /proc | grep -c '^[0-9]'")
              (is eq :done outcome "~a" said)))
       (sb-int:unencapsulate 'sb-ext:process-alive-p 'counted))
     (true (< looks 10) "looked ~d times" looks)))
+
+(define-test (sandbox saved-image-keeps-nothing-found-here)
+  ;; what was found of the sandbox on this machine is forgotten as an image is saved, to be found again where it runs
+  (let ((state tuatara.io::**sandbox-state**) (scope tuatara.io::**sandbox-scope**))
+    (unwind-protect
+         (progn
+           (setf tuatara.io::**sandbox-state** (list :ready "found here" nil "/usr/bin/bwrap")
+                 tuatara.io::**sandbox-scope** (list "/usr/bin/systemd-run")
+                 (gethash "/found-here/bwrap" tuatara.io::*bwrap-versions*) "bubblewrap 0.1.0"
+                 (gethash "/found-here/bwrap" tuatara.io::*bwrap-descriptor-binds*) t)
+           (tuatara.io::forget-sandboxes)
+           (false tuatara.io::**sandbox-state**)
+           (false tuatara.io::**sandbox-scope**)
+           (is = 0 (hash-table-count tuatara.io::*bwrap-versions*))
+           (is = 0 (hash-table-count tuatara.io::*bwrap-descriptor-binds*)))
+      (remhash "/found-here/bwrap" tuatara.io::*bwrap-versions*)
+      (remhash "/found-here/bwrap" tuatara.io::*bwrap-descriptor-binds*)
+      (setf tuatara.io::**sandbox-state** state
+            tuatara.io::**sandbox-scope** scope))))
+
+(define-test (sandbox calls-that-mount-refused)
+  ;; every call that makes or changes a mount is refused on both processors, open_tree_attr, the newest, among them
+  (dolist (entry tuatara.io::*seccomp-refused*)
+    (dolist (call '(428 429 430 431 432 433 442 467))
+      (true (member call (cddr entry)) "~a ~d" (first entry) call))))
 
 (defun gone-within (mark seconds)
   "True once no process has MARK in its command line, looked for over SECONDS
@@ -768,7 +927,7 @@ process with MARK is killed after, whatever FUNCTION did."
        (sb-ext:process-wait process)
        (true (loop repeat 50 thereis (= 1 (processes-running mark)) do (sleep 0.02))
              "its first process left behind")
-       (true (plusp (processes-running running)))
+       (true (loop repeat 100 thereis (plusp (processes-running running)) do (sleep 0.02)))
        (tuatara.io:sandbox-status :again t)
        (true (gone-within mark 2))
        (true (plusp (processes-running running)) "the editor's own running sandbox kept"))
@@ -906,10 +1065,13 @@ list, the command run in them included, has TEXT."
   (is string= "pdftotext failed: Syntax Error: no xref"
       (tuatara.command:sandbox-outcome-words :failed (format nil "Syntax Error: no xref~%more~%") :label "pdftotext"))
   (is string= "the program failed" (tuatara.command:sandbox-outcome-words :failed ""))
-  (is string= "It runs only shut in the sandbox, and there is none here: bwrap is not installed"
+  (is string= "It is not run here: bwrap is not installed"
       (tuatara.command:sandbox-outcome-words :unavailable "bwrap is not installed" :label "It"))
   (is string= "It was stopped" (tuatara.command:sandbox-outcome-words :cancelled "" :label "It"))
   (is string= "It printed more than it may" (tuatara.command:sandbox-outcome-words :too-much "" :label "It"))
+  (is string= "It had too little room to write in" (tuatara.command:sandbox-outcome-words :full "" :label "It"))
+  (is string= "It had too little room to write in: the drive of /x/ has 1 B free"
+      (tuatara.command:sandbox-outcome-words :full "the drive of /x/ has 1 B free" :label "It"))
   ;; what it said cut short on one line
   (is = (+ (length "It failed: ") 300)
       (length (tuatara.command:sandbox-outcome-words :failed (make-string 1000 :initial-element #\x) :label "It"))))
@@ -1672,7 +1834,8 @@ but its standard input and outputs, and put back what was open there after."
   (let ((tuatara-user:*sandbox-total-memory* 100))
     (is = 100 (tuatara.io:total-memory-for nil))
     (is = 100 (tuatara.io:total-memory-for 50))
-    (is = 200 (tuatara.io:total-memory-for 200)))
+    (is = 200 (tuatara.io:total-memory-for 200))
+    (is = 100 (tuatara.io:total-memory-for :together)))
   (let ((tuatara-user:*sandbox-total-memory* nil))
     (false (tuatara.io:total-memory-for 200))))
 

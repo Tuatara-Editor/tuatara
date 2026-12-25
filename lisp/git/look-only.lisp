@@ -485,6 +485,12 @@ is not made while they are deleted, so it is never taken for one of theirs."
   (sb-thread:with-mutex (*git-shadows-directory-lock*)
     (forget-abandoned-directories "git-shadow/" :own (car *git-shadows-directory*))))
 
+(defun forget-old-git-shadows-later ()
+  "Delete the shadows of sessions that ended (FORGET-OLD-GIT-SHADOWS) on a thread
+of its own, as the editor starts: once the init file is read, as the cache
+directory may be evidence."
+  (tuatara.runtime:make-guarded-thread #'forget-old-git-shadows :name "tuatara old git shadows"))
+
 (defun git-file-row (path &optional stamp)
   "What a shadow knows of the file or directory at PATH, a link not followed:
 its kind, device, inode, size, and the times of its change, in nanoseconds;

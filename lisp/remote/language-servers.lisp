@@ -153,9 +153,10 @@ script."
 of *PROGRAM-MACHINES*, the number of the account logged in, and its glibc's
 version as a list of numbers, NIL when it says none; refused when it cannot
 be reached, is a kind not known or says no number for the account."
-  (multiple-value-bind (code output said)
+  (multiple-value-bind (code output said written)
       (run-on-server host '("uname -m; id -u; getconf GNU_LIBC_VERSION 2>/dev/null; true") :seconds 30)
-    (let ((why (server-unreached-words host code said 30)))
+    (declare (ignore said))
+    (let ((why (server-unreached-words host code written 30)))
       (when why (refuse "~a" why)))
     (let* ((lines (uiop:split-string output :separator '(#\Newline)))
            (name (first lines))
@@ -201,9 +202,10 @@ that are not a plain name and a sum of 64 hex digits left out; empty when
 there is no list. Refused when it holds more than *SERVER-MANIFEST-MOST*
 lines: it is written back whole, never in part."
   (let ((path (manifest-path)))
-    (multiple-value-bind (code output said)
+    (multiple-value-bind (code output said written)
         (run-on-server host (list (format nil "cat -- ~a 2>/dev/null || [ ! -e ~a ]" path path)) :seconds 30)
-      (let ((why (or (server-unreached-words host code said 30)
+      (declare (ignore said))
+      (let ((why (or (server-unreached-words host code written 30)
                      (and (not (eql code 0)) (format nil "the list of what was brought to ~a cannot be read" host)))))
         (when why (refuse "~a" why)))
       (let ((lines (uiop:split-string (string-right-trim '(#\Newline) output) :separator '(#\Newline))))
@@ -291,7 +293,7 @@ being taken away.")
     :doing (ecase (server-program-job-stage job)
              (:starting "Starting") (:checking "Checking") (:copying "Copying") (:verifying "Verifying")
              (:taking-away "Taking away"))
-    :description (format nil "~:[Taking away~;Bringing~] ~a on ~a" (server-program-job-path job)
+    :description (format nil "~:[Taking ~a away from ~a~;Bringing ~a to ~a~]" (server-program-job-path job)
                          (server-program-job-program job) (server-program-job-host job))
     :verb (if (server-program-job-path job) "bring it" "take it away")
     :left-words (if (server-program-job-path job)

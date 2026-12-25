@@ -13,6 +13,28 @@
        (unwind-protect (progn (setf tuatara-user:*evidence-directories* ,value) ,@body)
          (setf tuatara-user:*evidence-directories* ,old)))))
 
+(define-test (evidence visit-that-fails-leaves-no-buffer)
+  ;; a file there opened as usual is read-only from the first, and when its visit fails no buffer of it is left
+  (with-test-directory (dir)
+    (let ((path (namestring (merge-pathnames "seized.txt" dir))) (seen '()))
+      (alexandria:write-string-into-file "as found" path)
+      (with-evidence-directories ((list (namestring dir)))
+        (sb-int:encapsulate 'tuatara.io::note-file-tail 'failing
+                            (lambda (original buffer rope)
+                              (declare (ignore original rope))
+                              (push (and (tuatara.buffer:buffer-read-only-p buffer) (tuatara.io:safe-visit-p buffer))
+                                    seen)
+                              (error "No room for it.")))
+        (unwind-protect (fail (tuatara.io:visit-file path))
+          (sb-int:unencapsulate 'tuatara.io::note-file-tail 'failing))
+        (is equal '(t) seen)
+        (false (tuatara.io:buffer-for-file path))
+        (multiple-value-bind (buffer existing) (tuatara.io:visit-file path)
+          (false existing)
+          (true (tuatara.buffer:buffer-read-only-p buffer))
+          (is eq :evidence (tuatara.io:safe-visit-kind buffer))
+          (tuatara.buffer:kill-buffer buffer))))))
+
 (defun operation-refusal (job)
   "Why JOB, a rimu operation, did nothing as it would have written in an
 evidence directory, once it has ended; NIL when it did not refuse. It is
@@ -618,6 +640,18 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
           (false (tuatara.io:path-kind (concatenate 'string case "d") :follow nil))
           (is eq :symlink (tuatara.io:path-kind (concatenate 'string case "w") :follow nil)))))))
 
+(define-test (evidence many-archive-links-judged-in-step-with-their-number)
+  ;; 60,000 links of an archive: the time grows with their number, not with its square
+  (with-test-directory (dir)
+    (let ((links (loop for i below 60000 collect (cons (format nil "l~d" i) "nowhere")))
+          (start (monotonic-seconds)))
+      (with-functions-replaced ((tuatara.defaults::archive-link-allowed-p (constantly nil)))
+        (multiple-value-bind (left refused)
+            (tuatara.defaults::place-links links (namestring dir) (concatenate 'string (namestring dir) "passing/"))
+          (is = 0 (length left))
+          (is = 60000 (length refused))))
+      (true (< (- (monotonic-seconds) start) (* 4 (machine-slowdown)))))))
+
 (define-test (evidence archive-links-of-two-unpacks-not-combined)
   ;; two unpacks one after the other into work/, beside evidence/: a link whose way runs through a name not
   ;; there yet and then .. is not made, so that what the second makes (q -> .) cannot turn it to evidence
@@ -723,8 +757,8 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
            (kept (namestring (put-file (merge-pathnames "kept.txt" dir) "kept")))
            (tuatara.runtime:*host*
              (make-answering-host 'tuatara.io:host-writing-refusal
-                                  (lambda (path &key dirfd fd follow)
-                                    (declare (ignore follow))
+                                  (lambda (path &key dirfd fd follow wait)
+                                    (declare (ignore follow wait))
                                     (cond ((null path) t)
                                           ((or dirfd fd) "refused by the directory held open"))))))
       (true (handler-case (progn (tuatara.io:write-new-file (concatenate 'string root "n.txt") "x") nil)
@@ -835,6 +869,35 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
                                                                  (list (cons work nil)))))
              (true (search "could not all be looked through" words)))
         (sb-int:unencapsulate 'tuatara.defaults::search-holding 'failing)))))
+
+(define-test (evidence unfinished-holding-look-made-again)
+  ;; a directory not all looked through counts as holding evidence only until it can be: asked anew, once
+  ;; what was too much is gone; asked by what only reads, some seconds later; one holding a match stays told
+  (with-case-directory (root evidence work)
+    (with-evidence-directories ('((:name "evidence")))
+      (wait-for-evidence-links)
+      (let ((tree (concatenate 'string root "tree/"))
+            (most tuatara.defaults::*evidence-holding-search-directories*)
+            (kept tuatara.defaults::*evidence-holding-kept*))
+        (flet ((holds (&key anew) (values (tuatara.defaults::directory-holds-evidence-p tree :anew anew))))
+          (unwind-protect
+               (progn
+                 (dolist (name '("a/" "b/" "c/")) (ensure-directories-exist (concatenate 'string tree name)))
+                 (setf tuatara.defaults::*evidence-holding-search-directories* 2)
+                 (true (search "more than 2 directories" (holds)))
+                 (true (search "more than 2 directories" (holds :anew t)) "still too many: still refused")
+                 (dolist (name '("a" "b" "c")) (sb-posix:rmdir (concatenate 'string tree name)))
+                 (true (search "more than 2 directories" (holds)) "kept some seconds for what only reads")
+                 (false (holds :anew t) "asked anew: looked through again")
+                 (dolist (name '("a/" "b/" "c/")) (ensure-directories-exist (concatenate 'string tree name)))
+                 (true (search "more than 2 directories" (holds)))
+                 (setf tuatara.defaults::*evidence-holding-search-directories* most
+                       tuatara.defaults::*evidence-holding-kept* 0)
+                 (false (holds) "looked through again once those seconds are over")
+                 (ensure-directories-exist (concatenate 'string tree "b/evidence/"))
+                 (true (search "is an evidence directory" (holds :anew t))))
+            (setf tuatara.defaults::*evidence-holding-search-directories* most
+                  tuatara.defaults::*evidence-holding-kept* kept)))))))
 
 (define-test (evidence unknown-answer-counts-as-evidence)
   ;; a file whose place cannot be told is shown and kept as evidence, not as a plain file
@@ -1231,11 +1294,15 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
   (with-test-directory (dir)
     (let ((file (put-file (merge-pathnames "p.txt" dir) "x"))
           (calls 0)
+          (here sb-thread:*current-thread*)
           (old tuatara-user:*untrusted-directories*)
           (functions '(tuatara.io:real-path-so-far tuatara.io:real-path tuatara.io:resolve-links)))
       (setf tuatara-user:*untrusted-directories* '())
       (dolist (function functions)
-        (sb-int:encapsulate function 'counting (lambda (f &rest arguments) (incf calls) (apply f arguments))))
+        ;; a thread that kept the rules of a test before may still be ending
+        (sb-int:encapsulate function 'counting (lambda (f &rest arguments)
+                                                 (when (eq here sb-thread:*current-thread*) (incf calls))
+                                                 (apply f arguments))))
       (sb-int:encapsulate 'tuatara.defaults::untrusted-cache-p 'left-out
                           (lambda (f &rest arguments) (declare (ignore f arguments)) nil))
       (unwind-protect
@@ -2010,6 +2077,97 @@ gives another device."
                      (true (and words (search "were not all looked for" words)) "~s" words))))
             (setf tuatara.defaults::*evidence-link-search-directories* searched)))))))
 
+(defun link-then-write-refused-p (root out)
+  "True when a file written in the directory OUT, a link to OUT having been made a
+moment before among the directories of ROOT's cases/, is refused and not there."
+  (dotimes (n 300)
+    (ensure-directories-exist (format nil "~acases/d~d/" root n)))
+  (ensure-directories-exist out)
+  (with-evidence-directories ((list (list :name "evidence" :within (concatenate 'string root "cases/"))))
+    (wait-for-evidence-links)
+    ;; past the stamps being too new to tell by
+    (sleep 3/10)
+    (false (tuatara.defaults::evidence-writing-refusal (concatenate 'string out "f")))
+    (sb-posix:symlink (string-right-trim "/" out) (concatenate 'string root "cases/d299/evidence"))
+    (and (refused (tuatara.io:write-new-file (concatenate 'string out "f") "written"))
+         (not (probe-file (concatenate 'string out "f"))))))
+
+(define-test (evidence link-made-where-no-watch-is-left)
+  ;; the system gives no watch, or no inotify at all, as when other programs hold them all: a file is not written
+  ;; into evidence through a link made a moment before
+  (with-test-directory (dir)
+    (let ((root (namestring dir)))
+      (with-functions-replaced ((tuatara.io::inotify-watch (constantly nil)))
+        (true (link-then-write-refused-p (concatenate 'string root "a/") (concatenate 'string root "out/a/"))))
+      (with-functions-replaced ((tuatara.io::inotify-open (constantly nil)))
+        (true (link-then-write-refused-p (concatenate 'string root "b/") (concatenate 'string root "out/b/")))))))
+
+(define-test (evidence link-behind-the-first-look)
+  ;; a link made in a directory the first look had gone through already, a write waiting for that look: refused
+  (with-test-directory (dir)
+    (let* ((root (namestring dir)) (out (concatenate 'string root "out/r7/")) (made nil))
+      (ensure-directories-exist out)
+      (ensure-directories-exist (concatenate 'string root "cases/a/"))
+      (sb-int:encapsulate 'tuatara.defaults::entry-link-targets 'link-after
+                          (lambda (function &rest arguments)
+                            (multiple-value-prog1 (apply function arguments)
+                              (unless made
+                                (setf made t)
+                                (sb-posix:symlink (string-right-trim "/" out)
+                                                  (concatenate 'string root "cases/a/evidence"))))))
+      (unwind-protect
+           (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+             (true (refused (tuatara.io:write-new-file (concatenate 'string out "f") "written")))
+             (true made)
+             (false (probe-file (concatenate 'string out "f"))))
+        (sb-int:unencapsulate 'tuatara.defaults::entry-link-targets 'link-after)))))
+
+(define-test (evidence look-that-failed-refuses)
+  ;; a look for new links ended by an error: the write that asked is refused, saying so, and the next one is told by
+  ;; a look at every directory
+  (with-test-directory (dir)
+    (let* ((root (namestring dir)) (out (concatenate 'string root "out/r8/")) (failures 0))
+      (ensure-directories-exist out)
+      (ensure-directories-exist (concatenate 'string root "cases/a/"))
+      (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+        (wait-for-evidence-links)
+        (sb-int:encapsulate 'tuatara.defaults::new-link-targets 'failing
+                            (lambda (function entry rules &rest more)
+                              (tuatara.io:directory-changes-take (tuatara.defaults::evidence-rules-changes rules) entry)
+                              (if (plusp (incf failures)) (error "no memory") (apply function entry rules more))))
+        (unwind-protect
+             (progn
+               (sb-posix:symlink (string-right-trim "/" out) (concatenate 'string root "cases/a/evidence"))
+               (let ((words (tuatara.defaults::evidence-writing-refusal (concatenate 'string out "f"))))
+                 (true (and words (search "could not be looked for" words)) "~s" words))
+               (let ((words (tuatara.defaults::evidence-writing-refusal (concatenate 'string out "f"))))
+                 (true (and words (search "is an evidence directory" words)) "~s" words))
+               (is = 1 failures)
+               (false (tuatara.defaults::evidence-writing-refusal (concatenate 'string root "plain/f"))))
+          (sb-int:unencapsulate 'tuatara.defaults::new-link-targets 'failing))))))
+
+(define-test (evidence rules-replaced-while-a-write-waits)
+  ;; other rules put in force while a write waits for a look by the ones before: told by the new ones
+  (with-test-directory (dir)
+    (let* ((root (namestring dir)) (out (concatenate 'string root "out/r9/")) (replaced nil))
+      (ensure-directories-exist out)
+      (ensure-directories-exist (concatenate 'string root "cases/a/"))
+      (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+        (wait-for-evidence-links)
+        (sb-int:encapsulate 'tuatara.defaults::take-in-new-links 'replacing
+                            (lambda (function &rest arguments)
+                              (prog1 (apply function arguments)
+                                (unless replaced
+                                  (setf replaced t)
+                                  (sb-posix:symlink (string-right-trim "/" out)
+                                                    (concatenate 'string root "cases/a/evidence"))
+                                  (let ((fresh (tuatara.defaults::read-evidence-rules
+                                                tuatara-user:*evidence-directories*)))
+                                    (tuatara.defaults::publish-evidence-rules fresh)
+                                    (tuatara.defaults::start-evidence-keeper fresh))))))
+        (unwind-protect (true (tuatara.defaults::evidence-writing-refusal (concatenate 'string out "f")))
+          (sb-int:unencapsulate 'tuatara.defaults::take-in-new-links 'replacing))))))
+
 (define-test (evidence glob-looked-through-no-deeper-than-it-reaches)
   ;; cases/*/evidence/ is looked for in each case's directory, not in the directories below them
   (with-test-directory (dir)
@@ -2106,13 +2264,12 @@ gives another device."
           (true (< used (* 3/100 internal-time-units-per-second))
                 "~,1f ms of processor time in 3 s" (/ used (/ internal-time-units-per-second 1000))))))))
 
-(define-test (evidence saves-go-on-past-the-watched-directories)
-  ;; directories told by their stamps, as past the most watched or on a network drive, and slow to examine: a save
-  ;; elsewhere from the editor's thread is neither refused nor kept waiting, and a link made among them is told
-  ;; once the background has come round to it
+(defun call-with-slow-stamps (function)
+  "Call FUNCTION with a directory, a native name, whose 300 directories cases/dN/
+evidence is looked for in, each told by its stamp, as past the most watched or
+on a network drive, and slow to examine: a millisecond each."
   (with-test-directory (dir)
-    (let ((root (namestring dir)) (most tuatara.io::*directory-changes-most*)
-          (out (namestring (ensure-directories-exist (merge-pathnames "out/r5/" dir)))))
+    (let ((root (namestring dir)) (most tuatara.io::*directory-changes-most*))
       (dotimes (n 300)
         (ensure-directories-exist (merge-pathnames (format nil "cases/d~d/" n) dir)))
       (unwind-protect
@@ -2122,20 +2279,275 @@ gives another device."
                (wait-for-evidence-links)
                (sb-int:encapsulate 'tuatara.io:unchanged-since-p 'slow
                                    (lambda (function &rest arguments) (sleep 1/1000) (apply function arguments)))
-               (unwind-protect
-                    (progn
-                      (with-functions-replaced ((tuatara.command:on-editor-thread-p (constantly t)))
-                        (dotimes (n 3)
-                          (let ((start (get-internal-real-time)))
-                            (false (tuatara.defaults::evidence-writing-refusal (concatenate 'string root "plain/f")))
-                            (true (< (- (get-internal-real-time) start)
-                                     (* 15/100 internal-time-units-per-second (machine-slowdown)))))))
-                      (sb-posix:symlink (string-right-trim "/" out) (concatenate 'string root "cases/d150/evidence"))
-                      (true (wait-until (lambda ()
-                                          (tuatara.defaults::evidence-writing-refusal (concatenate 'string out "f")))
-                                        30)))
+               (unwind-protect (funcall function root)
                  (sb-int:unencapsulate 'tuatara.io:unchanged-since-p 'slow))))
         (setf tuatara.io::*directory-changes-most* most)))))
+
+(defmacro with-slow-stamps ((root) &body body)
+  "Run BODY with ROOT a directory whose looks for evidence are slow (CALL-WITH-SLOW-STAMPS)."
+  `(call-with-slow-stamps (lambda (,root) ,@body)))
+
+(defmacro at-once (form)
+  "Test that FORM takes no longer than the editor's thread may wait, and give what it gives."
+  (let ((start (gensym)))
+    `(let ((,start (get-internal-real-time)))
+       (multiple-value-prog1 ,form
+         (true (< (- (get-internal-real-time) ,start)
+                  (* 15/100 internal-time-units-per-second (machine-slowdown)))
+               "~s at once" ',form)))))
+
+(define-test (evidence saves-go-on-past-the-watched-directories)
+  ;; directories slow to examine: a write elsewhere waits for them and is made, on the editor's thread too; what
+  ;; only asks is told at once; a link made among them is told to the first write after it
+  (with-slow-stamps (root)
+    (let ((out (concatenate 'string root "out/r5/")) (file (concatenate 'string root "plain.txt")))
+      (ensure-directories-exist out)
+      (put-file file "x")
+      (with-functions-replaced ((tuatara.command:on-editor-thread-p (constantly t)))
+        (true (at-once (tuatara.io:writable-p file :wait nil)))
+        (true (at-once (tuatara.io::file-writable-p file)))
+        (false (at-once (tuatara.io:writable-p file :wait :briefly)))
+        (false (tuatara.defaults::evidence-writing-refusal file))
+        (tuatara.io:make-directory (concatenate 'string root "made"))
+        (tuatara.io:rename-path (concatenate 'string root "made") (concatenate 'string root "named"))
+        (true (uiop:directory-exists-p (concatenate 'string root "named/"))))
+      (false (tuatara.defaults::evidence-writing-refusal file))
+      (sb-posix:symlink (string-right-trim "/" out) (concatenate 'string root "cases/d150/evidence"))
+      (with-functions-replaced ((tuatara.command:on-editor-thread-p (constantly t)))
+        (true (tuatara.defaults::evidence-writing-refusal (concatenate 'string out "f"))))
+      (true (tuatara.defaults::evidence-writing-refusal (concatenate 'string out "f"))))))
+
+(define-test (evidence own-directories-written-without-a-look)
+  ;; the standard state and cache directories, and the copy of changes not saved, are written though a look for
+  ;; links goes on; what an entry names itself is refused all the same
+  (with-slow-stamps (root)
+    (let ((copies (concatenate 'string root "copies/")) (homes (concatenate 'string root "homes/")))
+      (ensure-directories-exist copies)
+      (ensure-directories-exist homes)
+      (with-functions-replaced ((tuatara.io:standard-own-directories
+                                 (lambda ()
+                                   (list (concatenate 'string homes "state/") (concatenate 'string homes "out/"))))
+                                (tuatara.command:on-editor-thread-p (constantly t)))
+        (sb-posix:mkdir (concatenate 'string homes "state") #o700)
+        (dolist (place '("state/" "state/recent-files" "state/a/b"))
+          (false (at-once (tuatara.defaults::evidence-writing-refusal (concatenate 'string homes place))) "~a" place))
+        (flet ((own-p (name follow)
+                 (tuatara.defaults::own-place-p tuatara.defaults::*evidence-rules* (concatenate 'string homes name)
+                                                nil follow)))
+          ;; a link there is judged by where it leads
+          (sb-posix:symlink root (concatenate 'string homes "state/out"))
+          (false (own-p "state/out" t))
+          (true (own-p "state/out" nil))
+          (false (own-p "state/../plain" t))
+          ;; a directory your home is in is none of Tuatara's own
+          (sb-posix:symlink "/" (concatenate 'string homes "out"))
+          (false (own-p (format nil "out~aplain" (user-homedir-pathname)) t)))
+        (let ((copy (concatenate 'string copies "a.txt")))
+          (at-once (tuatara.defaults::write-auto-save (tuatara.text:string->rope "changes") "/nowhere/a.txt" copy))
+          (is string= "changes" (file-text copy))
+          (with-evidence-directories ((list copies))
+            (fail (tuatara.defaults::write-auto-save (tuatara.text:string->rope "more") "/nowhere/a.txt" copy)
+                  'tuatara.io:writing-refused)
+            (is string= "changes" (file-text copy))))))))
+
+(define-test (evidence settings-free-no-directory-from-the-wait)
+  ;; a link made in evidence a moment ago leads into a directory a setting gives Tuatara: a write of a person's
+  ;; or a package's there waits for the look, and is refused, as anywhere else
+  (with-slow-stamps (root)
+    (let ((ours (concatenate 'string root "documents/")))
+      (flet ((write-behind-link (name)
+               (let ((target (concatenate 'string ours name)))
+                 (ensure-directories-exist (concatenate 'string target "/"))
+                 (sb-posix:symlink target (format nil "~acases/~a/evidence" root name))
+                 (fail (tuatara.io:write-text-file (tuatara.text:string->rope "x")
+                                                   (concatenate 'string target "/new.txt"))
+                       'tuatara.io:writing-refused)
+                 (false (probe-file (concatenate 'string target "/new.txt")) "~a" name))))
+        (let ((tuatara-user:*auto-save-directory* ours)) (write-behind-link "d1"))
+        (let ((tuatara-user:*state-directory* ours)) (write-behind-link "d2"))
+        (let ((tuatara-user:*cache-directory* ours)) (write-behind-link "d3"))
+        ;; the writer of a copy waits for nothing but its own file
+        (tuatara.io:with-file-at-once ((concatenate 'string ours "d4/copy"))
+          (write-behind-link "d5"))))))
+
+(define-test (evidence only-places-named-as-own-are-looked-at)
+  ;; a write elsewhere asks nothing of the drives of Tuatara's own directories: one that does not answer costs
+  ;; what is kept on it alone
+  (with-slow-stamps (root)
+    (let ((asked '()) (drive (concatenate 'string root "drive/")))
+      (sb-int:encapsulate 'tuatara.io:real-path-so-far 'noted
+                          (lambda (function path &rest more)
+                            (push (tuatara.io:native path) asked)
+                            (apply function path more)))
+      (unwind-protect
+           (let ((tuatara-user:*auto-save-directory* drive) (tuatara-user:*state-directory* drive)
+                 (tuatara-user:*cache-directory* drive))
+             (false (tuatara.defaults::evidence-writing-refusal (concatenate 'string root "plain.txt")))
+             (false (find-if (lambda (path)
+                               (or (search "/drive" path)
+                                   (string= path (tuatara.io:without-end-slash
+                                                  (tuatara.io:native (user-homedir-pathname))))))
+                             asked)))
+        (sb-int:unencapsulate 'tuatara.io:real-path-so-far 'noted)))))
+
+(define-test (evidence look-waited-for-with-the-keys-read)
+  ;; in a session: a file visited is not read-only; a directory made waits, saying what for; C-g gives it up
+  (with-slow-stamps (root)
+    (let ((file (concatenate 'string root "plain.txt")) (read-only :unknown) (quit nil))
+      (put-file file "x")
+      (let ((f (auto-save-session
+                (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
+                      (list :until (lambda ()
+                                     (let ((buffer (tuatara.buffer:find-buffer "plain.txt")))
+                                       (when buffer
+                                         (setf read-only (tuatara.defaults::buffer-read-only-p buffer))
+                                         t))))
+                      (list :until (lambda () (tuatara.io:make-directory (concatenate 'string root "made")) t))
+                      (list :until (lambda ()
+                                     (with-functions-replaced ((tuatara.command::pending-quit-p (constantly t)))
+                                       (handler-case (tuatara.io:make-directory (concatenate 'string root "left"))
+                                         (tuatara.command:quit () (setf quit t))))
+                                     t)))
+                :width 120)))
+        (false read-only)
+        (true (uiop:directory-exists-p (concatenate 'string root "made/")))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Looking for links to evidence directories"))
+        (true quit)
+        (false (uiop:directory-exists-p (concatenate 'string root "left/")))))))
+
+(define-test (evidence setting-changed-while-a-write-waits)
+  ;; the setting changed while a write waits for a look, nothing having asked it since: told by what it says now
+  (with-slow-stamps (root)
+    (let ((kept (concatenate 'string root "kept/")))
+      (ensure-directories-exist kept)
+      (let ((writer (sb-thread:make-thread
+                     (lambda () (tuatara.defaults::evidence-writing-refusal (concatenate 'string kept "f"))))))
+        (sleep 1/10)
+        (setf tuatara-user:*evidence-directories*
+              (list (concatenate 'string root "cases/**/evidence/") kept))
+        (let ((words (sb-thread:join-thread writer :timeout 20 :default :late)))
+          (true (and (stringp words) (search "is an evidence directory" words)) "~s" words))))))
+
+(defmacro with-looks-failing ((failing) &body body)
+  "Run BODY with every look at the links an entry matches ended by an error while
+FAILING, a variable bound here to true, is."
+  `(let ((,failing t))
+     (sb-int:encapsulate 'tuatara.defaults::entry-link-targets 'failing
+                         (lambda (function &rest arguments)
+                           (if ,failing (error "no memory") (apply function arguments))))
+     (unwind-protect (progn ,@body)
+       (sb-int:unencapsulate 'tuatara.defaults::entry-link-targets 'failing))))
+
+(define-test (evidence first-look-that-failed-refuses)
+  ;; the first look for links ended by an error: a write is refused at once, saying so, not after ten minutes, and
+  ;; the look is made again for the next one
+  (with-test-directory (dir)
+    (let* ((root (namestring dir)) (file (concatenate 'string root "f")) (out (concatenate 'string root "out")))
+      (ensure-directories-exist (concatenate 'string root "cases/a/"))
+      (ensure-directories-exist (concatenate 'string out "/"))
+      (sb-posix:symlink out (concatenate 'string root "cases/a/evidence"))
+      (flet ((words (path)
+               (sb-thread:join-thread
+                (sb-thread:make-thread (lambda () (tuatara.defaults::evidence-writing-refusal path)))
+                :timeout 10 :default "none")))
+        (with-looks-failing (failing)
+          (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+            (true (search "could not be looked for" (words file)))
+            (setf failing nil)
+            (false (words file))
+            (true (search "is an evidence directory" (words (concatenate 'string out "/f"))))
+            ;; as the drives change
+            (let ((rules (tuatara.defaults::evidence-rules)))
+              (setf failing t)
+              (tuatara.defaults::note-mounts-changed)
+              (true (wait-until (lambda () (tuatara.defaults::evidence-rules-failed rules)) 10))
+              (true (search "could not be looked for" (words file)))
+              (setf failing nil)
+              (false (words file))
+              (false (eq rules (tuatara.defaults::evidence-rules)) "the change is taken in")
+              (false tuatara.defaults::*mounts-changed*))))))))
+
+(define-test (evidence stopped-job-waits-no-longer)
+  ;; a job stopped while its write waits for a look that does not end: it ends, and writes nothing
+  (with-slow-stamps (root)
+    (let ((go-on (sb-thread:make-semaphore)) (cancel (list nil)) (file (concatenate 'string root "new.txt")))
+      (sb-int:encapsulate 'tuatara.defaults::new-link-targets 'held
+                          (lambda (function &rest arguments)
+                            (sb-thread:wait-on-semaphore go-on :timeout 30)
+                            (apply function arguments)))
+      (unwind-protect
+           (let ((writer (sb-thread:make-thread
+                          (lambda ()
+                            (let ((tuatara.runtime::*work-cancel* cancel))
+                              (handler-case (tuatara.io:write-text-file (tuatara.text:string->rope "x") file)
+                                (tuatara.runtime:job-stopped () :stopped)))))))
+             (sleep 1/5)
+             (setf (car cancel) t)
+             (is eq :stopped (sb-thread:join-thread writer :timeout 10 :default :late))
+             (false (probe-file file)))
+        (sb-int:unencapsulate 'tuatara.defaults::new-link-targets 'held)
+        (sb-thread:signal-semaphore go-on 1000)))))
+
+(define-test (evidence writes-at-once-share-a-look)
+  ;; forty writes asked for together wait for a look or two, not for one each
+  (with-slow-stamps (root)
+    (let ((looks 0))
+      (sb-int:encapsulate 'tuatara.defaults::new-link-targets 'counted
+                          (lambda (function &rest arguments) (incf looks) (apply function arguments)))
+      (unwind-protect
+           (let ((threads (loop for n below 40
+                                collect (let ((path (format nil "~aw~d" root n)))
+                                          (sb-thread:make-thread
+                                           (lambda () (tuatara.defaults::evidence-writing-refusal path)))))))
+             (is equal (make-list 40) (mapcar #'sb-thread:join-thread threads))
+             (true (<= 1 looks 6) "~d looks" looks))
+        (sb-int:unencapsulate 'tuatara.defaults::new-link-targets 'counted)))))
+
+(define-test (evidence look-going-on-is-not-one-that-failed)
+  ;; writers asking for looks one after another: one whose look is over as the next begins is not refused
+  (with-test-directory (dir)
+    (let ((root (namestring dir)) (most tuatara.io::*directory-changes-most*))
+      (dotimes (n 3)
+        (ensure-directories-exist (merge-pathnames (format nil "cases/d~d/" n) dir)))
+      (unwind-protect
+           (progn
+             (setf tuatara.io::*directory-changes-most* 0)
+             (with-evidence-directories ((list (concatenate 'string root "cases/**/evidence/")))
+               (wait-for-evidence-links)
+               (let ((threads (loop for n below 6
+                                    collect (let ((path (format nil "~aw~d" root n)))
+                                              (sb-thread:make-thread
+                                               (lambda ()
+                                                 (loop repeat 500
+                                                       count (tuatara.defaults::evidence-writing-refusal path))))))))
+                 (is equal '(0 0 0 0 0 0) (mapcar #'sb-thread:join-thread threads)))))
+        (setf tuatara.io::*directory-changes-most* most)))))
+
+(define-test (evidence change-taken-by-a-look-going-on)
+  ;; a look has taken in that a link was made, and not yet put it in force: a write meanwhile waits, and is refused
+  (with-test-directory (dir)
+    (let* ((root (namestring dir)) (out (concatenate 'string root "out/r12/"))
+           (taken (sb-thread:make-semaphore)) (first t))
+      (ensure-directories-exist out)
+      (ensure-directories-exist (concatenate 'string root "cases/a/"))
+      (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+        (wait-for-evidence-links)
+        (sb-int:encapsulate 'tuatara.defaults::new-link-targets 'held
+                            (lambda (function &rest arguments)
+                              (multiple-value-prog1 (apply function arguments)
+                                (when (shiftf first nil)
+                                  (sb-thread:signal-semaphore taken)
+                                  (sleep 1/2)))))
+        (unwind-protect
+             (progn
+               (sb-posix:symlink (string-right-trim "/" out) (concatenate 'string root "cases/a/evidence"))
+               (let ((other (sb-thread:make-thread
+                             (lambda () (tuatara.defaults::evidence-writing-refusal (concatenate 'string root "f"))))))
+                 (true (sb-thread:wait-on-semaphore taken :timeout 10))
+                 (let ((words (tuatara.defaults::evidence-writing-refusal (concatenate 'string out "f"))))
+                   (true (and words (search "is an evidence directory" words)) "~s" words))
+                 (false (sb-thread:join-thread other))))
+          (sb-int:unencapsulate 'tuatara.defaults::new-link-targets 'held))))))
 
 (define-test (evidence far-drive-looked-through-anew-before-a-delete)
   ;; on a drive of another machine, a directory told a moment ago to hold no evidence directory, given one since:
@@ -2210,8 +2622,8 @@ gives another device."
       (false (probe-file (concatenate 'string work "through.txt"))))))
 
 (define-test (evidence save-not-held-by-a-stalled-drive)
-  ;; a directory told by its stamp that is slow to answer, as on a stalled network drive: a save from the editor's
-  ;; thread elsewhere is answered within a tenth of a second or so all the same
+  ;; a directory told by its stamp that is slow to answer, as on a stalled network drive: what only asks on the
+  ;; editor's thread, and what is to wait briefly, is answered within a tenth of a second or so all the same
   (with-test-directory (dir)
     (let ((root (namestring dir)) (most tuatara.io::*directory-changes-most*) (stalled nil))
       (dotimes (n 20)
@@ -2234,7 +2646,9 @@ gives another device."
                       (with-functions-replaced ((tuatara.runtime::host-waits-briefly-p (constantly t))
                                                 (tuatara.command:on-editor-thread-p (constantly t)))
                         (let ((start (get-internal-real-time)))
-                          (tuatara.defaults::evidence-writing-refusal (concatenate 'string root "plain/f"))
+                          (tuatara.defaults::evidence-writing-refusal (concatenate 'string root "plain/f") :wait nil)
+                          (true (tuatara.defaults::evidence-writing-refusal (concatenate 'string root "plain/f")
+                                                                            :wait :briefly))
                           (true (< (- (get-internal-real-time) start)
                                    (* 1/2 internal-time-units-per-second (machine-slowdown)))))))
                  (sb-int:unencapsulate 'tuatara.io:unchanged-since-p 'stall))))
@@ -2309,3 +2723,29 @@ gives another device."
                    (true (< used (* 2/100 internal-time-units-per-second))
                          "~,1f ms of processor time in 5 s" (/ used (/ internal-time-units-per-second 1000)))))))
         (setf tuatara.io::*directory-changes-most* most)))))
+
+(define-test (evidence files-open-beside-a-cache-in-evidence)
+  ;; a file outside the evidence opens whatever becomes of the cache directory: the standard one not made or there,
+  ;; or one a setting names; what the cache holds from outside is told by its name still
+  (with-case-directory (root evidence work)
+    (let ((file (tuatara.io:native (put-file (concatenate 'string work "notes.txt") "words of my own"))))
+      (flet ((opens (case cache)
+               (is string= (concatenate 'string cache "remote/")
+                   (concatenate 'string (tuatara.io:native (tuatara.io:cache-directory :name-only t)) "remote/") case)
+               (true (tuatara.defaults::untrusted-cache-p (concatenate 'string cache "remote/x/a.txt")) "~a" case)
+               (true (tuatara.frontend.fake:fake-frame-showing
+                      (run-keys (format nil "C-x C-f C-a C-k ~a RET" (key-string file)) :width 120 :height 12)
+                      "words of my own")
+                     "~a" case)
+               (kill-buffers-visiting root)))
+        (with-evidence-directories ((list evidence))
+          (let ((standard (concatenate 'string evidence "tuatara/")) (tuatara-user:*cache-directory* nil))
+            (with-environment-variable ("XDG_CACHE_HOME" evidence)
+              (opens "the standard one, not made" standard)
+              (false (probe-file standard))
+              (sb-posix:mkdir standard #o700)
+              (opens "the standard one, there" standard)))
+          (let ((tuatara-user:*cache-directory* evidence))
+            (opens "one a setting names" evidence)))
+        (is equal '("a.txt" "b.pdf" "sub" "tuatara") (sort (mapcar #'first (tuatara.io:directory-entries evidence))
+                                                          #'string<))))))

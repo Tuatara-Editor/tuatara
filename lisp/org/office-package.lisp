@@ -77,6 +77,7 @@ counted, and the note says how many.")
                   "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
                   "http://purl.oclc.org/ooxml/officeDocument/extendedProperties")
                  ("mc" "http://schemas.openxmlformats.org/markup-compatibility/2006")
+                 ("w14" "http://schemas.microsoft.com/office/word/2010/wordml")
                  ("wps" "http://schemas.microsoft.com/office/word/2010/wordprocessingShape")
                  ("v" "urn:schemas-microsoft-com:vml")
                  ("cp" "http://schemas.openxmlformats.org/package/2006/metadata/core-properties")
@@ -102,8 +103,10 @@ their names, the first of each."
   "An Office file being read: its OCTETS, its zip ENTRIES, BY-NAME and
 BY-LOWER-NAME, the entries by their names as written and in small letters (the
 first of each). NAMESPACES, the prefixes its parts' names are read with
-\(*OOXML-NAMESPACES* unless given, XML-STANDARD-NAMES). The PARTS read so far by
-name, as XML trees, and their TEXTS; the RELATIONS of each part read so far
+\(*OOXML-NAMESPACES* unless given, XML-STANDARD-NAMES). What is kept of a part is
+kept under the name its entry has (OFFICE-ENTRY), so once, however many ways the
+file writes that name: the PARTS read so far, as XML trees, and their TEXTS; the
+RELATIONS of each part read so far
 \(OFFICE-PART-RELATIONS), and RELATION-IDS, each list of them by id.
 GRAPHIC-WORDS, the words of its charts and diagrams by part. UNPACKED, the
 octets of its parts unpacked so far, each counted once (the names in
@@ -137,7 +140,8 @@ true to stop the reading, or NIL."
                  :documentation "The words of each chart or diagram part OFFICE-READING has read so far, by part name,
 each (WORDS . MORE) as OFFICE-GRAPHIC-WORDS gives them.")
   (pictures (make-hash-table :test 'equal)
-            :documentation "Whether each part of OFFICE-READING asked about is a picture, by name (OFFICE-PICTURE-PART-P)."))
+            :documentation "Whether each part of OFFICE-READING asked about is a picture, by its
+name (OFFICE-PICTURE-PART-P)."))
 
 (define-condition office-note-full (error) ()
   (:report "The note has as many characters as *OFFICE-NOTE-SIZE-LIMIT* allows")
@@ -156,25 +160,22 @@ out, a text box's text as it is, a picture a link to its file under
 (defvar *office-read-media* nil
   "Where an office document read to write in has its pictures saved, a directory's
 name as its links write it (~ for your home directory), or NIL; the pictures
-linked are gathered in *OFFICE-READ-PICTURES*, each (TARGET . FILE).")
+linked are gathered in *OFFICE-READ-PICTURES*.")
 
-(defvar *office-read-pictures* '()
-  "The pictures an office document read to write in links to, each (TARGET . FILE).")
+(defvar *office-read-pictures* nil
+  "The pictures an office document read to write in links to, as IMPORT-PICTURES.")
 
 (defun office-picture-part-p (name)
   "True when the part NAME of the document being read is a picture a template or
 a note may keep, a PNG, JPEG, GIF, BMP, TIFF or WebP by its octets, whatever its
 name says: LibreOffice goes by them too, and hands PostScript to a program."
-  (let ((known (office-reading-pictures *office-reading*)))
-    (multiple-value-bind (picture found) (gethash name known)
-      (if found
-          picture
-          (setf (gethash name known)
-                (let ((octets (office-reading-octets-of name)))
-                  (and octets
-                       (member (nth-value 1 (tuatara.io:octets-kind (subseq octets 0 (min 65536 (length octets)))))
-                               '(:png :jpeg :gif :bmp :tiff :webp))
-                       t)))))))
+  (office-part-once #'office-reading-pictures name
+                    (lambda (name)
+                      (let ((octets (office-reading-octets-of name)))
+                        (and (member (nth-value 1 (tuatara.io:octets-kind
+                                                   (subseq octets 0 (min 65536 (length octets)))))
+                                     *office-picture-kinds*)
+                             t)))))
 
 (defun office-saved-picture (part)
   "A link to the file the picture of PART, a part of the document being read to
@@ -184,27 +185,39 @@ or its name may be no file's."
   (when (and *office-read-writing* *office-read-media* part
              (safe-part-name-p (tuatara.io:native-file-name part) :link t)
              (office-picture-part-p part))
-    (let ((file (import-picture-file part *office-read-media* (tuatara.io:native-file-name part)
-                                     *office-read-pictures*)))
-      (pushnew (cons part file) *office-read-pictures* :test #'equal)
-      (format nil "[[file:~a]]" file))))
+    (format nil "[[file:~a]]" (import-picture-file part *office-read-media* (tuatara.io:native-file-name part)
+                                                   *office-read-pictures*))))
 
 (defun office-reading-part (name)
   "The part NAME of the document being read, as an XML tree, or NIL when it
 has none; its elements and those of the parts read before it no more than
 *XML-MOST-ELEMENTS* together. Its names are written with the prefixes the
 reading gives their namespaces (XML-STANDARD-NAMES), whatever the file binds."
-  (let ((reading *office-reading*))
-    (multiple-value-bind (tree found) (gethash name (office-reading-parts reading))
-      (if found
-          tree
-          (setf (gethash name (office-reading-parts reading))
-                (let ((text (office-reading-text name :keep nil)))
-                  (and text
-                       (multiple-value-bind (tree elements)
-                           (xml-parse text :most (- *xml-most-elements* (office-reading-elements reading)))
-                         (incf (office-reading-elements reading) elements)
-                         (xml-standard-names tree (office-reading-namespaces reading))))))))))
+  (office-part-once #'office-reading-parts name
+                    (lambda (name)
+                      (let ((reading *office-reading*))
+                        (multiple-value-bind (tree elements)
+                            (xml-parse (office-reading-text name :keep nil)
+                                       :most (- *xml-most-elements* (office-reading-elements reading)))
+                          (incf (office-reading-elements reading) elements)
+                          (xml-standard-names tree (office-reading-namespaces reading)))))))
+
+(defun office-entries-told-apart (entries)
+  "The zip ENTRIES, each with a name of its own: a second one of a name is called
+\(second) and that name, its :NAMED the name it has in the file, so that each is
+read, and what is said of one is not taken for the other's. O(ENTRIES)."
+  (let ((counts (make-hash-table :test 'equal)) (names (make-hash-table :test 'equal)))
+    (dolist (entry entries) (setf (gethash (getf entry :name) names) t))
+    (loop for entry in entries
+          for name = (getf entry :name)
+          collect (if (= 1 (incf (gethash name counts 0)))
+                      entry
+                      (let ((own (loop for own = (format nil "(~:r) ~a" (gethash name counts) name)
+                                       while (gethash own names)
+                                       do (incf (gethash name counts))
+                                       finally (return own))))
+                        (setf (gethash own names) t)
+                        (list* :name own :named name entry))))))
 
 (defun office-reading-of (path &key octets cancel (namespaces *ooxml-namespaces*) (make #'make-office-reading))
   "The OFFICE-READING of the document at PATH, a zip archive, from its OCTETS
@@ -213,8 +226,8 @@ when they are given; the file is read whole (TUATARA.IO:FILE-OCTETS, held to
 its car turns true; NAMESPACES, the prefixes its parts are read with; MAKE, what
 makes the reading, of one kind of file when it keeps more. Signals ZIP-ERROR
 for one that is no zip archive, or one locked."
-  (let* ((octets (or octets (tuatara.io:file-octets path :limit *docx-largest-file*)))
-         (entries (zip-entries octets)))
+  (let* ((octets (or octets (tuatara.io:file-octets path :limit *office-largest-file*)))
+         (entries (office-entries-told-apart (zip-entries octets))))
     (funcall make :octets octets :entries entries :cancel cancel :namespaces namespaces
                   :by-name (office-entries-by entries #'identity)
                   :by-lower-name (office-entries-by entries #'string-downcase))))
@@ -308,6 +321,22 @@ else of that name in any case, as Word finds parts; NIL when it has none."
   (or (gethash name (office-reading-by-name *office-reading*))
       (gethash (string-downcase name) (office-reading-by-lower-name *office-reading*))))
 
+(defun office-part-name (name)
+  "The name the document being read has the part NAME under (word/header1.xml
+for Word/Header1.xml), or NAME itself when it has no such part."
+  (or (getf (office-entry name) :name) name))
+
+(defun office-part-once (table name maker)
+  "What MAKER, a function of a part's name, makes of the part NAME of the
+document being read, made the first time it is asked for and kept in the TABLE of
+the reading, one of its accessors (OFFICE-READING-PARTS), under the name the part
+has there; NIL, nothing kept, when the document has no such part."
+  (let ((entry (office-entry name)))
+    (when entry
+      (let ((name (getf entry :name)) (kept (funcall table *office-reading*)))
+        (multiple-value-bind (value found) (gethash name kept)
+          (if found value (setf (gethash name kept) (funcall maker name))))))))
+
 (defun office-main-part (&optional (usual "word/document.xml"))
   "The name of the document's main part, the one its program shows: the one
 its _rels/.rels names, USUAL as standard (word/document.xml for a Word
@@ -344,21 +373,20 @@ each .. going a directory up (never above the top). A TARGET longer than
 
 (defun office-part-relations (part)
   "The relations of PART of the document being read, each a plist (:ID :TARGET
-:TYPE :OUTSIDE), TARGET the name of the part it leads to (OFFICE-TARGET-PART),
-or for one leading outside the document (OUTSIDE true) the address as written."
-  (let ((known (office-reading-relations *office-reading*)))
-    (multiple-value-bind (relations found) (gethash part known)
-      (if found
-          relations
-          (setf (gethash part known)
-                (let ((rels (office-reading-part (office-relations-part part))))
-                  (loop for rel in (and rels (xml-find-all rels "Relationship"))
-                        for outside = (equal (xml-attribute rel "TargetMode") "External")
-                        collect (list :id (xml-attribute rel "Id")
-                                      :type (or (xml-attribute rel "Type") "")
-                                      :outside outside
-                                      :target (let ((target (or (xml-attribute rel "Target") "")))
-                                                (if outside target (office-target-part part target)))))))))))
+:TYPE :OUTSIDE), TARGET the name of the part it leads to (OFFICE-TARGET-PART), as
+the document has it (OFFICE-PART-NAME), or for one leading outside the document
+\(OUTSIDE true) the address as written."
+  (office-part-once #'office-reading-relations (office-relations-part part)
+                    (lambda (name)
+                      (loop for rel in (xml-find-all (office-reading-part name) "Relationship")
+                            for outside = (equal (xml-attribute rel "TargetMode") "External")
+                            collect (list :id (xml-attribute rel "Id")
+                                          :type (or (xml-attribute rel "Type") "")
+                                          :outside outside
+                                          :target (let ((target (or (xml-attribute rel "Target") "")))
+                                                    (if outside
+                                                        target
+                                                        (office-part-name (office-target-part part target)))))))))
 
 (defun office-relation-with-id (relations id)
   "The relation among RELATIONS (OFFICE-PART-RELATIONS) whose id is ID, the
@@ -429,32 +457,84 @@ read."
           (refuse "The document's parts unpacked take more than ~:d octets together" *office-largest-unpacked*)))
       (zip-entry-octets (office-reading-octets reading) entry))))
 
+(defun office-xml-encoding (octets)
+  "The encoding OCTETS, the beginning of an XML part or all of it, are in when it
+is not UTF-8, as the name of a charset: what their byte-order mark says, else
+their first two characters (<? or an element) in UTF-16, else the encoding the
+part declares, where it is one known here; NIL for UTF-8."
+  (flet ((begins (&rest first) (and (>= (length octets) (length first)) (every #'eql first octets))))
+    (cond ((or (begins 0 0 #xFE #xFF) (begins 0 0 0 #x3C)) "utf-32be")
+          ((or (begins #xFF #xFE 0 0) (begins #x3C 0 0 0)) "utf-32le")
+          ((or (begins #xFE #xFF) (begins 0 #x3C)) "utf-16be")
+          ((or (begins #xFF #xFE) (begins #x3C 0)) "utf-16le")
+          ((begins #xEF #xBB #xBF) nil)
+          (t (cl-ppcre:register-groups-bind (declared)
+                 ("\\A\\s*<\\?xml\\s[^>]*?encoding\\s*=\\s*[\"']([^\"']*)"
+                  (tuatara.text:octets-latin-1 octets :end (min 256 (length octets))))
+               ;; one of two or four octets a character would have been seen above
+               (and (tuatara.text:charset-encoding declared)
+                    (not (cl-ppcre:scan "(?i)utf|ucs|ascii" declared))
+                    declared))))))
+
+(defun office-xml-text (octets)
+  "OCTETS, those of a part of an office file, as text, read in the encoding they
+are in (OFFICE-XML-ENCODING); what is none of it as ? in UTF-8. Every part read as
+text is read here."
+  (let ((encoding (office-xml-encoding octets)))
+    (string-left-trim '(#\ZERO_WIDTH_NO-BREAK_SPACE) ; a byte-order mark
+                      (if encoding
+                          (tuatara.text:charset-text octets encoding)
+                          (tuatara.text:lenient-string octets)))))
+
+(defun office-part-xml-p (name)
+  "True when the part NAME of the document being read begins as XML does, by its
+first octets, the rest not unpacked: whatever it is called and said to be. One that
+cannot be unpacked counts as one, so that it is told of."
+  (let ((entry (office-entry name)))
+    (when entry
+      (destructuring-bind (&key data packed method &allow-other-keys) entry
+        (handler-case
+            (let* ((octets (office-reading-octets *office-reading*)) (end (min (length octets) (+ data packed)))
+                   (head (if (eql method 0)
+                             (subseq octets (min data end) (min end (+ data 1024)))
+                             (tuatara.io:inflate octets :start (min data end) :end end
+                                                        :limit 1024 :size 1024 :prefix t))))
+              (cl-ppcre:scan "\\A\\s*<" (office-xml-text head)))
+          (tuatara.io:zip-error () t))))))
+
 (defun office-reading-text (name &key (keep t))
-  "The part NAME of the document being read as text (UTF-8, what is not as ?),
+  "The part NAME of the document being read as text (OFFICE-XML-TEXT),
 or NIL; an error when it is larger than *OFFICE-LARGEST-XML*. With KEEP, as
 standard, the text is kept, and a part is unpacked once however often its text
 is asked for."
-  (let ((entry (office-entry name)) (texts (office-reading-texts *office-reading*)))
-    (when (and entry (> (getf entry :size) *office-largest-xml*))
-      (refuse "The document's part ~a takes ~:d octets unpacked, more than ~:d" name (getf entry :size)
-              *office-largest-xml*))
-    (multiple-value-bind (text found) (gethash name texts)
-      (cond (found text)
-            (t (let* ((octets (office-reading-octets-of name))
-                      (text (and octets (tuatara.text:lenient-string octets))))
-                 (if keep (setf (gethash name texts) text) text)))))))
+  (let ((entry (office-entry name)))
+    (when entry
+      (when (> (getf entry :size) *office-largest-xml*)
+        (refuse "The document's part ~a takes ~:d octets unpacked, more than ~:d" name (getf entry :size)
+                *office-largest-xml*))
+      (flet ((text (name) (office-xml-text (office-reading-octets-of name))))
+        (cond (keep (office-part-once #'office-reading-texts name #'text))
+              ((gethash (getf entry :name) (office-reading-texts *office-reading*)))
+              (t (text name)))))))
 
 (defun office-marked-text (text look &optional before after)
-  "TEXT with Org's markup for LOOK around it, when it has letters at its ends;
-hidden text as [hidden: TEXT]. BEFORE and AFTER, the characters written next
+  "TEXT with Org's markup for LOOK around it, when it has letters at its ends,
+the blanks and line breaks (\\\\ at a line's end) there outside the marks; hidden
+text as [hidden: TEXT]. BEFORE and AFTER, the characters written next
 to it (or NIL), keep a mark off an end that touches a letter or digit there,
 where Org would not read one."
-  (let ((trimmed (string-trim " " text)))
-    (if (zerop (length trimmed))
+  (let ((start 0) (end (length text)))
+    (loop while (< start end)
+          do (cond ((blank-char-p (char text start)) (incf start))
+                   ((string-at-p (format nil "\\\\~%") text start end) (incf start 3))
+                   (t (return))))
+    (loop while (< start end)
+          do (cond ((and (<= (+ start 3) end) (string-at-p (format nil "\\\\~%") text (- end 3))) (decf end 3))
+                   ((blank-char-p (char text (1- end))) (decf end))
+                   (t (return))))
+    (if (= start end)
         text
-        (let* ((lead (subseq text 0 (position-if-not (lambda (c) (char= c #\Space)) text)))
-               (tail (subseq text (1+ (position-if-not (lambda (c) (char= c #\Space)) text :from-end t))))
-               (inner trimmed))
+        (let ((lead (subseq text 0 start)) (tail (subseq text end)) (inner (subseq text start end)))
           (when (member :hidden look)
             (if *office-read-writing*
                 (return-from office-marked-text (if (and (plusp (length lead)) (plusp (length tail))) " " ""))
@@ -484,7 +564,7 @@ same look are marked as one (MARKED-RUN, MARKED-RUNS-END)."
   "Write the run RUNS holds (OFFICE-MARKED-TEXT), NEXT the text coming after it, if known.
 Call it before anything else is written to the stream of RUNS, and at the end."
   (when (marked-runs-text runs)
-    (let ((text (apply #'concatenate 'string (reverse (marked-runs-text runs)))))
+    (let ((text (with-output-to-string (s) (dolist (piece (reverse (marked-runs-text runs))) (write-string piece s)))))
       (write-string (office-marked-text text (marked-runs-look runs) (marked-runs-before runs)
                                         (and next (plusp (length next)) (char next 0)))
                     (marked-runs-out runs))
@@ -503,8 +583,8 @@ has the same look, else that one is written first."
                      (marked-runs-text runs) (list text))))))
 
 (defun xml-flag-p (node name)
-  "True when the attribute NAME of the element NODE is 1 or true."
-  (and (member (xml-attribute node name) '("1" "true") :test #'equal) t))
+  "True when the attribute NAME of the element NODE is 1, true or on."
+  (and (member (xml-attribute node name) '("1" "true" "on") :test #'equal) t))
 
 (defun office-part-words (target)
   "The words of the chart or diagram part TARGET of the file being read (a
@@ -512,33 +592,30 @@ diagram's text, a chart's titles, series names and labels), each paragraph
 once, in order, as two values: at most *OFFICE-MOST-LISTED* of them, and how
 many more there are. Each part is walked once in a reading, however many
 drawings name it, and the walk stops when the reading is asked to."
-  (let ((reading *office-reading*))
-    (destructuring-bind (words . more)
-        (or (gethash target (office-reading-graphic-words reading))
-            (setf (gethash target (office-reading-graphic-words reading))
-                  (let ((tree (office-reading-part target))
-                        (seen (make-hash-table :test 'equal))
-                        (words '()) (kept 0) (more 0) (walked 0))
-                    (labels ((add (text)
-                               (let ((text (string-trim *blank-characters* text)))
-                                 (when (and (plusp (length text)) (not (gethash text seen)))
-                                   (setf (gethash text seen) t)
-                                   (if (< kept *office-most-listed*)
-                                       (progn (push text words) (incf kept))
-                                       (incf more)))))
-                             (walk (node cached)
-                               ;; CACHED within a chart's c:strCache, whose values are its words
-                               (when (consp node)
-                                 (when (zerop (mod (incf walked) 4096)) (office-check-stop))
-                                 (let ((name (xml-name node)))
-                                   (cond ((string= name "a:p")
-                                          (add (format nil "~{~a~}" (mapcar #'xml-all-text (xml-find-all node "a:t")))))
-                                         ((and cached (string= name "c:v")) (add (xml-all-text node)))
-                                         (t (let ((cached (or cached (string= name "c:strCache"))))
-                                              (dolist (child (xml-children node)) (walk child cached)))))))))
-                      (walk tree nil))
-                    (cons (nreverse words) more))))
-      (values words more))))
+  (flet ((words (name)
+           (let ((seen (make-hash-table :test 'equal))
+                 (words '()) (kept 0) (more 0) (walked 0))
+             (labels ((add (text)
+                        (let ((text (string-trim *blank-characters* text)))
+                          (when (and (plusp (length text)) (not (gethash text seen)))
+                            (setf (gethash text seen) t)
+                            (if (< kept *office-most-listed*)
+                                (progn (push text words) (incf kept))
+                                (incf more)))))
+                      (walk (node cached)
+                        ;; CACHED within a chart's c:strCache, whose values are its words
+                        (when (consp node)
+                          (when (zerop (mod (incf walked) 4096)) (office-check-stop))
+                          (let ((name (xml-name node)))
+                            (cond ((string= name "a:p")
+                                   (add (format nil "~{~a~}" (mapcar #'xml-all-text (xml-find-all node "a:t")))))
+                                  ((and cached (string= name "c:v")) (add (xml-all-text node)))
+                                  (t (let ((cached (or cached (string= name "c:strCache"))))
+                                       (dolist (child (xml-children node)) (walk child cached)))))))))
+               (walk (office-reading-part name) nil))
+             (cons (nreverse words) more))))
+    (destructuring-bind (&optional words . more) (office-part-once #'office-reading-graphic-words target #'words)
+      (values words (or more 0)))))
 
 (defun office-graphic-words (frame relations)
   "What FRAME, a drawing of a Word document or a slide, shows from another
@@ -560,17 +637,30 @@ many more it has, as OFFICE-PART-WORDS gives them; NIL when it is neither."
   "ELEMENT's ATTRIBUTE as an integer, or NIL."
   (and element (foreign-whole-number (xml-attribute element attribute))))
 
+(defun metadata-line (text)
+  "TEXT, words of a file (its name, a value in it), as a line of a note shows
+them: each character that hides, or turns text round, as its code
+\(ESCAPE-CONTROLS), and none read as markup (ORG-SAFE-LINE). All words of a file
+go into the notes on it through here."
+  (org-safe-line (escape-controls text)))
+
 (defun metadata-value (text)
   "TEXT, a value a file holds, as the note shows it: its first
-*METADATA-VALUE-MOST* characters, on one line, kept from being read as markup
-\(ORG-SAFE-LINE), and how many characters it has when they are more. It is cut
-before it is kept from markup, so that a long value is never escaped whole and
-the cut never falls within what keeps a character from markup."
+*METADATA-VALUE-MOST* characters, on one line, each that hides or turns text
+round shown as its code and kept from being read as markup (METADATA-LINE), and
+how many characters it has when they are more. It is cut first, so that a long
+value is never escaped whole and the cut never falls within what keeps a
+character from markup."
   (let ((text (string-trim '(#\Space #\Tab #\Nul) (or text "")))
         (most *metadata-value-most*))
-    (if (> (length text) most)
-        (format nil "~a... (~:d characters)" (org-safe-line (subseq text 0 most)) (length text))
-        (org-safe-line text))))
+    (flet ((shown (text)
+             ;; line ends become a space, which is how a value of several lines is shown
+             (metadata-line (if (find-if (lambda (c) (member c '(#\Return #\Newline #\Tab))) text)
+                                (cl-ppcre:regex-replace-all "[\\r\\n\\t]+" text " ")
+                                text))))
+      (if (> (length text) most)
+          (format nil "~a... (~:d characters)" (shown (subseq text 0 most)) (length text))
+          (shown text)))))
 
 (defun metadata-lines (fields out)
   "Write to OUT a line - LABEL :: VALUE for each of FIELDS, each (LABEL .
@@ -581,6 +671,16 @@ program reading the note."
   (loop for (label . value) in fields
         when (plusp (length value))
         do (format out "- ~a :: ~a~%" (org-safe-term (metadata-value label) :escaped t) (metadata-value value))))
+
+(defun office-parts-of-one-name ()
+  "What the note says of the parts of the file being read whose names another part
+has too, in any case: each name with those its parts are called by here."
+  (let ((by-name (make-hash-table :test 'equal)))
+    (dolist (entry (office-reading-entries *office-reading*))
+      (unless (uiop:string-suffix-p (getf entry :name) "/") ; a directory's
+        (push (getf entry :name) (gethash (string-downcase (or (getf entry :named) (getf entry :name))) by-name))))
+    (loop for names being the hash-values of by-name
+          when (rest names) collect (format nil "~{~a~^ and ~}" (reverse names)))))
 
 (defun office-about-section (what path fields &key more macros events embedded outside reaching (comments 0))
   "The first section of a note read from the office file at PATH, WHAT in
@@ -604,11 +704,15 @@ so that what it says has room first."
                   (when more (write-string more h)))))
       (office-room-for (length head))
       (write-string head s))
+    (let ((twins (office-parts-of-one-name)))
+      (when twins
+        (format s "- Parts of one name :: ~{~a~^, ~} (which of them a program shows is not certain)~%"
+                (mapcar #'metadata-line (office-listed twins)))))
     (when macros
-      (format s "- Macros :: yes (~{~a~^, ~}), never run~%" (mapcar #'org-safe-line (office-listed macros))))
+      (format s "- Macros :: yes (~{~a~^, ~}), never run~%" (mapcar #'metadata-line (office-listed macros))))
     (flet ((names (label names after)
              (when names
-               (format s "- ~a :: ~{~a~^, ~} ~a~%" label (mapcar #'org-safe-line (office-listed names)) after))))
+               (format s "- ~a :: ~{~a~^, ~} ~a~%" label (mapcar #'metadata-line (office-listed names)) after))))
       (names "Macros run on events" events "(never run)")
       (names "Embedded files" embedded "(not opened)")
       (names "Links outside it" outside "(none followed)")
@@ -616,44 +720,110 @@ so that what it says has room first."
     (when (plusp comments) (format s "- Comments :: ~d~%" comments))
     (terpri s)))
 
-(defun office-about-changes (about changes)
-  "ABOUT, the first section of a note (OFFICE-ABOUT-SECTION), with a last line
-saying how many tracked CHANGES the file has, when it has any: they are
-known only once its text has been read."
-  (if (plusp changes)
-      (format nil "~a~%- Tracked changes :: ~d (listed at the end)~%~%" (string-right-trim '(#\Newline) about) changes)
+(defun office-about-changes (about changes &key hidden unread)
+  "ABOUT, the first section of a note (OFFICE-ABOUT-SECTION), with what is known
+only once the file's text has been read: how many tracked CHANGES it has, the names
+of its parts whose words the note does not show, HIDDEN, and of those that could not
+be read, UNREAD, each when there are any."
+  (if (or (plusp changes) hidden unread)
+      (with-output-to-string (s)
+        (format s "~a~%" (string-right-trim '(#\Newline) about))
+        (when (plusp changes) (format s "- Tracked changes :: ~d (listed at the end)~%" changes))
+        (loop for (label names) in `(("Parts with words not shown here" ,hidden)
+                                  ("Parts that could not be read" ,unread))
+              when names
+                do (format s "- ~a :: ~{~a~^, ~}~%" label (mapcar #'org-safe-line (office-listed names))))
+        (terpri s))
       about))
+
+(define-record (office-output (:constructor make-office-output (text)))
+  "What a pass over a document's XML has written so far."
+  (text "" :type (simple-array character (*))
+           :documentation "What a pass over a document's XML has written, with room after it.")
+  (fill 0 :type fixnum :documentation "How many characters of its text a pass over a document's XML has written."))
+
+(defun office-put (output string start end)
+  "Write STRING from START below END at the end of OUTPUT, an OFFICE-OUTPUT."
+  (let* ((fill (office-output-fill output)) (needed (+ fill (- end start))))
+    (when (> needed (length (office-output-text output)))
+      (setf (office-output-text output)
+            (replace (make-string (* 2 needed)) (office-output-text output) :end2 fill)))
+    (replace (office-output-text output) string :start1 fill :start2 start :end2 end)
+    (setf (office-output-fill output) needed)))
+
+(defun office-output-from (output start)
+  "What OUTPUT, an OFFICE-OUTPUT, holds from START on."
+  (subseq (office-output-text output) start (office-output-fill output)))
 
 (defun office-pages-words (pages words)
   "How a note says how many PAGES and WORDS a document says it has, each as it
 writes them, or NIL: 2 pages, 40 words; NIL for neither."
   (and (or pages words) (format nil "~@[~a pages~]~:[~;, ~]~@[~a words~]" pages (and pages words) words)))
 
+(defun office-change-author (author)
+  "AUTHOR, whom a document names as who made a tracked change, or what the note says where it names nobody."
+  (if (or (null author) (string= "" (string-trim *blank-characters* author))) "an unnamed author" author))
+
+(defun office-changes-by (changes)
+  "Who made CHANGES, as OFFICE-CHANGES-SECTION takes them, and how many each: 3 by Ann."
+  (let ((counts (make-hash-table :test 'equal)))
+    (dolist (change changes) (incf (gethash (office-change-author (second change)) counts 0)))
+    (loop for author in (office-listed (sort (alexandria:hash-table-keys counts) #'string<))
+          collect (format nil "~@[~d by ~]~a" (gethash author counts) (office-line author)))))
+
+(defun office-changed-text (text)
+  "TEXT, what a tracked change put in or took out, as the list of changes shows
+it: a page break (#\\Page) in it is the end of a paragraph; where it is blanks
+alone each is said ([tab], [3 spaces]); NIL where there is none."
+  (cond ((string= text "") nil)
+        ((string/= "" (string-trim *blank-characters* text))
+         (string-trim *blank-characters* (substitute #\Space #\Page text)))
+        (t (format nil "~{~a~^ ~}"
+                   (loop with start = 0
+                         while (< start (length text))
+                         collect (let* ((char (char text start))
+                                        (end (or (position char text :start start :test #'char/=) (length text)))
+                                        (count (- end start))
+                                        (one (case char
+                                               (#\Tab "tab") (#\Newline "line break") (#\Page "end of a paragraph")
+                                               (t "space"))))
+                                   (setf start end)
+                                   (cond ((= count 1) (format nil "[~a]" one))
+                                         ((char= char #\Page) (format nil "[~d ends of paragraphs]" count))
+                                         (t (format nil "[~d ~as]" count one)))))))))
+
+(defun office-change-words (change)
+  "What the note says of CHANGE, as OFFICE-CHANGES-SECTION takes them, as a term
+and its words; that it has no author or no time said."
+  (destructuring-bind (kind author date words &optional within) change
+    (format nil "~a by ~a, ~a~@[, ~a~] :: ~a"
+            (cond ((eq kind :inserted) "Inserted") ((eq kind :deleted) "Deleted")
+                  ((stringp kind) (office-term kind)) (t "Formatting changed"))
+            (office-term (office-change-author author))
+            (if (or (null date) (string= date "")) "no time given" (office-term date))
+            (and within (string/= within "") (office-term within))
+            (office-line words))))
+
 (defun office-changes-section (changes)
   "The section listing CHANGES, the tracked changes of a document, each (KIND
-AUTHOR DATE WORDS), KIND :INSERTED, :DELETED or another for formatting
-changed; an empty string when there are none. At most *OFFICE-MOST-LISTED*
-are listed, the rest counted, each value as long as a value is shown
-\(OFFICE-VALUE), the section cut where the note is full."
+AUTHOR DATE WORDS WITHIN), KIND :INSERTED, :DELETED, words that say it, or another
+for formatting changed, WITHIN where it stands or none; an empty string when there
+are none. At most *OFFICE-MOST-LISTED* are listed, the rest counted, with who made
+how many of all, each value as long as a value is shown (OFFICE-VALUE), the
+section cut where the note is full."
   (if (null changes)
       ""
       (office-written-text
        (lambda (s)
          (format s "* Tracked changes~%")
-         (office-write-lines
-          s changes
-          (lambda (change)
-            (destructuring-bind (kind author date words) change
-              (format nil "- ~a by ~a~@[, ~a~] :: ~a~%"
-                      (case kind (:inserted "Inserted") (:deleted "Deleted") (t "Formatting changed"))
-                      (office-term (or author "someone"))
-                      (and date (office-term date))
-                      (office-line words)))))
+         (office-write-lines s changes (lambda (change) (format nil "- ~a~%" (office-change-words change))))
+         (when (> (length changes) *office-most-listed*)
+           (format s "- All of them :: ~{~a~^, ~}~%" (office-changes-by changes)))
          (terpri s)))))
 
 (defun office-note (path &rest sections)
   "The note read from the office file at PATH: its name as the title, then SECTIONS, strings, one after the other."
-  (apply #'concatenate 'string (format nil "#+title: ~a~%~%" (org-safe-line (tuatara.io:native-file-name path)))
+  (apply #'concatenate 'string (format nil "#+title: ~a~%~%" (metadata-line (tuatara.io:native-file-name path)))
          sections))
 
 (defun office-text-section (text)
@@ -708,8 +878,9 @@ and how many COMMENTS it has."
 (defun office-listed (names)
   "NAMES, strings, as a list a note shows: sorted, each once and no longer
 than *OFFICE-VALUE-LENGTH-LIMIT* characters, at most *OFFICE-MOST-LISTED* of
-them, then how many more there are (and 12 more). Each is taken from the room
-left for the note (OFFICE-SPEND), the list ending where the note is full."
+them, then how many more there are (and 12 more). While an office file is read
+each is taken from the room left for the note (OFFICE-SPEND), the list ending
+where the note is full."
   (let* ((seen (make-hash-table :test 'equal))
          (keys (sort (loop for name in names
                            unless (gethash name seen) collect (setf (gethash name seen) name))
@@ -717,7 +888,7 @@ left for the note (OFFICE-SPEND), the list ending where the note is full."
          (shown (loop for key in keys
                       for n below *office-most-listed*
                       for text = (tuatara.display:shorten-string key *office-value-length-limit*)
-                      while (office-room-for (length text))
+                      while (or (null *office-reading*) (office-room-for (length text)))
                       collect text))
          (more (- (length keys) (length shown))))
     (if (plusp more)
@@ -728,7 +899,7 @@ left for the note (OFFICE-SPEND), the list ending where the note is full."
   "The line of a note's first section saying a file's data CONNECTIONS, names
 as OFFICE-LISTED gives them, none made; the empty string for none."
   (if connections
-      (format nil "- Data connections :: ~{~a~^, ~} (none made)~%" (mapcar #'org-safe-line (office-listed connections)))
+      (format nil "- Data connections :: ~{~a~^, ~} (none made)~%" (mapcar #'metadata-line (office-listed connections)))
       ""))
 
 (defparameter *office-embedding-relations* '("/oleobject" "/package" "/control" "/activexcontrolbinary" "/afchunk")
@@ -743,9 +914,9 @@ fetch, as three lists, none of them run, opened or followed: the parts that
 are macros, those embedded in it, and the addresses outside it its relations
 lead to. A part is found by the type of each relation leading to it (as its
 program finds it, whatever it is called), by the type [Content_Types].xml
-gives it, and by its name, in any case. MAIN, the main part's name, is
-among the macros, said so, when its type says it holds macros and no part
-of macros is found."
+gives it, by itself or by its ending, and by its name, in any case. MAIN, the
+main part's name, is among the macros, said so, when its type says it holds
+macros and no part of macros is found."
   (let ((macros '()) (embedded '()) (outside '()))
     (flet ((kind-of (text)
              (let ((lower (string-downcase text)))
@@ -764,25 +935,48 @@ of macros is found."
                     (if (equal (xml-attribute rel "TargetMode") "External")
                         (push target outside)
                         (case (kind-of (or (xml-attribute rel "Type") ""))
-                          (:macro (push (office-target-part part target) macros))
-                          (:embedded (push (office-target-part part target) embedded)))))))
+                          (:macro (push (office-part-name (office-target-part part target)) macros))
+                          (:embedded (push (office-part-name (office-target-part part target)) embedded)))))))
               (let* ((name (getf entry :name)) (lower (string-downcase name)))
                 (cond ((or (search "vbaproject" lower) (search "vbadata" lower) (search "/macrosheets/" lower))
                        (push name macros))
                       ((or (search "/embeddings/" lower) (search "/activex/" lower))
                        (push name embedded)))))))
-      (let ((types (office-reading-part "[Content_Types].xml")) (enabled nil))
+      (let ((types (office-reading-part "[Content_Types].xml")) (enabled nil)
+            (typed (make-hash-table :test 'equalp)) (endings (make-hash-table :test 'equalp)))
         (dolist (override (and types (xml-find-all types "Override")))
           (let ((part (string-left-trim "/" (or (xml-attribute override "PartName") "")))
                 (type (or (xml-attribute override "ContentType") "")))
+            (setf (gethash part typed) t)
             (case (kind-of type)
               (:macro (push part macros))
               (:embedded (push part embedded)))
             (when (and (string-equal part main) (search "macroenabled" (string-downcase type)))
               (setf enabled t))))
+        ;; the type of an ending is that of each part with it that has none of its own
+        (dolist (default (and types (xml-find-all types "Default")))
+          (let ((kind (kind-of (or (xml-attribute default "ContentType") ""))))
+            (when kind (setf (gethash (or (xml-attribute default "Extension") "") endings) kind))))
+        (when (plusp (hash-table-count endings))
+          (dolist (entry (office-reading-entries *office-reading*))
+            (let* ((name (getf entry :name)) (dot (position #\. name :from-end t)))
+              (unless (or (null dot) (gethash name typed))
+                (case (gethash (subseq name (1+ dot)) endings)
+                  (:macro (push name macros))
+                  (:embedded (push name embedded)))))))
         (when (and enabled (null macros))
           (push (format nil "~a: its type says it holds macros" main) macros))))
     (values macros embedded outside)))
+
+(defun own-office-template (named directory find)
+  "The parts of the half of the template NAMED a note in DIRECTORY has, as
+TEMPLATE-READ-DIRECTORY gives them, FIND the function of both that finds its directory;
+NIL when it has none. Read once for one document (ORG-READ-ONCE)."
+  (and named
+       (org-read-once (list find named directory)
+                      (lambda ()
+                        (let ((half (funcall find named directory)))
+                          (and half (template-read-directory half)))))))
 
 (defun template-read-directory (directory)
   "Every file under DIRECTORY, a half of a template unpacked, as (NAME .

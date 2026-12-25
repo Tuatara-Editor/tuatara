@@ -72,7 +72,7 @@
     ("C-z TAB" tab-to-tab-stop)
     ("C-q" quoted-insert)
     ("DEL" delete-backward-char)
-    ("<delete>" delete-char)
+    ("<delete>" delete-forward-char)
     ("C-d" delete-char) ("C-k" kill-line) ("C-y" yank) ("C-w" kill-region) ("M-w" kill-ring-save)
     ("C-SPC" set-mark-command) ("C-x C-SPC" pop-global-mark) ("C-x C-x" exchange-point-and-mark) ("C-x z" repeat)
     ("C-x r SPC" rectangle-mark-mode) ("C-x r k" kill-rectangle) ("C-x r M-w" copy-rectangle-as-kill)
@@ -302,6 +302,7 @@ the mode line."
   (install-list-marks)
   (install-recent-files)
   (install-auto-save)
+  (install-memory-short)
   (install-session)
   (install-encrypted)
   (tuatara.lsp:install-lsp editor)
@@ -372,7 +373,11 @@ tables, formulas and agenda."
   (install-org-folding editor)
   (install-org-parts)
   (install-org-editing)
-  (install-org-links editor) (install-markdown-links) (install-linking) (install-org-clock) (install-org-schedule)
+  (install-org-links editor)
+  (install-markdown-links)
+  (install-linking)
+  (install-org-clock)
+  (install-org-schedule)
   (install-org-items)
   (install-org-tables)
   (install-org-formulas)
@@ -423,7 +428,12 @@ gutter, and what a question acts on."
     ;; every mode's keys of one character under C-c too, once all are bound
     (mirror-context-keys)
     (install-theme)
-    (load-user-config)
+    ;; until it is read, nothing is written where it may name evidence; this thread reads it
+    (when tuatara.io:*own-directories-held-back*
+      (setf tuatara.io:*own-directories-held-back* sb-thread:*current-thread*))
+    (unwind-protect (load-user-config)
+      (tuatara.io:free-own-directories))
+    (pushnew 'init-file-mode-line *mode-line-name-functions*)
     ;; each directory the init file named looked at now, so that one not there is said at once
     (after-init-step "Making the directories the init file chose"
                      (lambda ()
@@ -434,18 +444,19 @@ gutter, and what a question acts on."
                        (when *packages-directory*
                          (ignoring-errors-reported ("making the packages directory")
                            (tuatara.packages:packages-directory)))))
-    (after-init-step "Looking for directories kept in memory"
+    (after-init-step "Looking for directories kept in memory" (lambda () (tell-directories-in-memory editor)))
+    ;; the logs in the cache directory the init file chose, unless that is evidence
+    (after-init-step "Opening the logs in *cache-directory*"
                      (lambda ()
-                       (let ((words (tuatara.io:directories-in-memory-words)))
-                         (when words (message "~{~a~^; ~}" words)))))
-    ;; the logs in the cache directory the init file chose
-    (after-init-step "Moving the logs to *cache-directory*"
-                     (lambda ()
-                       (tuatara.io:move-session-log)
+                       (tuatara.io:open-held-session-log)
                        (unless tuatara.runtime:*debug-log-path*
                          (setf tuatara.runtime:*debug-log-path*
-                               (handler-case (namestring (merge-pathnames "debug.log" (tuatara.io:cache-directory)))
-                                 ((or file-error sb-posix:syscall-error) () nil))))))
+                               (ignoring-errors-reported ("finding the debug log")
+                                 (let ((path (merge-pathnames "debug.log" (tuatara.io:cache-directory))))
+                                   (tuatara.io:check-writing (tuatara.io:native path) "write the log")
+                                   (namestring path)))))))
+    (after-init-step "Deleting the git shadows of sessions that ended" #'tuatara.git:forget-old-git-shadows-later)
+    (after-init-step "Deleting what sessions that ended left in memory" #'forget-memory-directories)
     ;; debug mode, when the init file asks for it
     (after-init-step "Debug mode" (lambda () (if *debug-mode* (switch-debug-mode t) (tuatara.runtime:set-debug nil))))
     ;; after the init file, which may say which to make
@@ -471,6 +482,9 @@ gutter, and what a question acts on."
                        (setf *theme-before-colourless* nil)
                        (follow-colour-count editor)
                        (pushnew 'follow-colour-count *tick-functions*)))
+    ;; last, so that nothing said by the steps before takes its place
+    (echo-init-file-trouble)
+    (prepare-init-file-report editor)
     editor))
 
 (defun follow-colour-count (editor)

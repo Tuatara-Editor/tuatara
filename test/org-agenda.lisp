@@ -3295,25 +3295,60 @@ buffer of FILE killed first."
            (tuatara.defaults::*org-agenda-files* (list file))
            ;; worked out in the background, as large agenda files are
            (tuatara.defaults::*org-agenda-at-once* 0)
-           (reader (fdefinition 'tuatara.defaults::org-agenda-file-entries))
+           (reader (fdefinition 'tuatara.defaults::org-agenda-span))
            (tries 0) (tries-when-said nil))
       (fresh-agenda-file file (format nil "* TODO Call Ngaio~%SCHEDULED: <2026-10-01 Thu>~%"))
       (unwind-protect
            (progn
-             (setf (fdefinition 'tuatara.defaults::org-agenda-file-entries)
-                   (lambda (path text) (declare (ignore path text)) (incf tries) (error "a made-up failure")))
+             (setf (fdefinition 'tuatara.defaults::org-agenda-span)
+                   (lambda (&rest arguments) (declare (ignore arguments)) (incf tries) (error "a made-up failure")))
              (auto-save-session (list "SPC a a a" (list :until (lambda () (search "Could not" (or (agenda-text) ""))))
                                       (list :until (lambda () (setf tries-when-said tries)))
                                       (list :wait 1.5))
                                 :width 100 :height 20))
-        (setf (fdefinition 'tuatara.defaults::org-agenda-file-entries) reader))
+        (setf (fdefinition 'tuatara.defaults::org-agenda-span) reader))
       ;; once said, not tried again: the files are as they were
       (is = tries-when-said tries)
       (let ((text (agenda-text)))
         (true (search "Could not work out the agenda" text) "~s" text)
-        (true (search "jobs.org could not be read: a made-up failure" text) "~s" text)
+        (true (search "a made-up failure" text) "~s" text)
         (false (search "Working out" text)))
       (fresh-agenda-file file ""))))
+
+(define-modal-test (org agenda-names-a-file-it-cannot-read)
+  ;; an agenda file whose text cannot be read, for an error or a stack used up, is named in the agenda, the others
+  ;; shown; it is read again only once it changes
+  (with-test-directory (dir)
+    (let* ((good (namestring (merge-pathnames "good.org" dir)))
+           (failing (namestring (merge-pathnames "failing.org" dir)))
+           (deep (namestring (merge-pathnames "deep.org" dir)))
+           (tuatara.defaults::*org-agenda-files* (list failing good deep))
+           (reader (fdefinition 'tuatara.defaults::org-agenda-file-entries))
+           (tries 0))
+      (dolist (file (list good failing deep))
+        (fresh-agenda-file file (format nil "* TODO Task of ~a~%SCHEDULED: <2026-10-01 Thu>~%" (pathname-name file))))
+      (unwind-protect
+           (progn
+             (setf (fdefinition 'tuatara.defaults::org-agenda-file-entries)
+                   (lambda (path text)
+                     (cond ((equal path failing) (incf tries) (error "a made-up failure"))
+                           ((equal path deep) (error 'sb-kernel::control-stack-exhausted))
+                           (t (funcall reader path text)))))
+             (dolist (at-once (list tuatara.defaults::*org-agenda-at-once* 0))
+               (setf tries 0)
+               (clrhash tuatara.defaults::*org-agenda-file-cache*)
+               (let ((tuatara.defaults::*org-agenda-at-once* at-once))
+                 (auto-save-session (list "SPC a a t"
+                                          (list :until (lambda () (search "Task of" (or (agenda-text) "")))))
+                                    :width 100 :height 20))
+               (let ((text (agenda-text)))
+                 (true (search "failing.org could not be read: a made-up failure" text) "~s" text)
+                 (true (search "deep.org could not be read: " text) "~s" text)
+                 (true (search "Task of good" text) "~s" text)
+                 (false (search "Task of failing" text) "~s" text)
+                 (is = 1 tries))))
+        (setf (fdefinition 'tuatara.defaults::org-agenda-file-entries) reader))
+      (dolist (file (list good failing deep)) (fresh-agenda-file file "")))))
 
 (define-test (org agenda-files-added-kept)
   ;; the agenda asks a package's functions for its files once in a while, not each time it is drawn

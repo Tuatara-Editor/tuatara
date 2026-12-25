@@ -170,33 +170,43 @@ not known."
       (list-filtering-total filtering)
       (listed-entry-count filtering (list-filtering-source filtering))))
 
+(defun filters-stop-short-p (filtering)
+  "True when one of FILTERING's filters may have missed a match, having come on a
+place where one may be longer than TUATARA.SYNTAX:*REGEX-LONGEST-MATCH*.
+O(filters)."
+  (some #'search-filter-short (search-filter-chain filtering)))
+
 (defun filter-count-words (filtering total)
   "What FILTERING's filters leave of TOTAL entries or records (NIL while not
 known), for a list's first line and a file's mode line, as in Filtered by kiwi,
-nz: 12 of 1,000 records. While they are being worked out in the background,
-it reads Filtered by kiwi: ... of 1,000 records (counting). Records a column
-was tried on the start of alone, being too long (LINES-DECODED), are counted
-after it: 2 lines longer than 16.0 MiB tried on their start."
+nz: 12 of 1,000 records. While they are being worked out in the background, it
+reads Filtered by kiwi: ... of 1,000 records (counting). Records a column was
+tried on the start of alone, being too long (LINES-DECODED), are counted after
+it: 2 lines longer than 16.0 MiB tried on their start. So is it said when longer
+matches there may be were not looked for (FILTERS-STOP-SHORT-P)."
   (let* ((chain (search-filter-chain filtering))
          (patterns (mapcar #'search-filter-words chain))
          (nouns (list-filtering-nouns filtering))
          (left (filter-left filtering total))
          (cut (and left (reduce #'+ chain :key #'search-filter-cut))))
     (if left
-        (format nil "Filtered by ~{~a~^, ~}: ~:d of ~:d ~a~@[; ~:d line~:p longer than ~a tried on their start~]"
-                patterns left (or total 0) nouns (and (plusp cut) cut)
-                (tuatara.text:octets-words *rewrite-line-limit* :binary t))
+        (format nil "Filtered by ~{~a~^, ~}: ~:d of ~:d ~a~@[; ~{~:d line~:p longer than ~a tried on their start~}~]~
+                     ~@[; ~a~]"
+                patterns left (or total 0) nouns
+                (and (plusp cut) (list cut (tuatara.text:octets-words *rewrite-line-limit* :binary t)))
+                (longest-match-words (filters-stop-short-p filtering)))
         (format nil "Filtered by ~{~a~^, ~}: …~@[ of ~:d~] ~a (counting)" patterns total nouns))))
 
 (defun filter-count-figures (buffer)
   "What the filter being typed on BUFFER, a list or a file of records, and the
-ones kept leave of it, as its question shows that before its prompt: 12/1000;
-NIL while not known, or with nothing typed."
+ones kept leave of it, as its question shows that before its prompt: 12/1000, or
+12…/1000 when it may not be all (FILTERS-STOP-SHORT-P); NIL while not known, or
+with nothing typed."
   (let ((filtering (list-filtering buffer)))
     (when (and filtering (list-filtering-typing filtering) (list-filtering-source filtering))
       (let* ((total (filter-total filtering))
              (left (and total (filter-left filtering total))))
-        (and left (format nil "~d/~d" left total))))))
+        (and left (format nil "~d~:[~;…~]/~d" left (filters-stop-short-p filtering) total))))))
 
 (defun filter-summary (filtering)
   "The line a list narrowed by FILTERING's filters starts with: the patterns,

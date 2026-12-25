@@ -20,29 +20,39 @@
   "The octets the zlib data in OCTETS from START below END stands for (its
 two-octet header passed over, when it has one), at most LIMIT of them; NIL
 when it is damaged or stands for more, or with ERRORS, a ZIP-ERROR saying
-why. With PREFIX, data standing for more gives its first LIMIT octets."
+why. With PREFIX, data standing for more gives its first LIMIT octets. A second
+value is where the data and the checksum after it end, NIL when not all of it was
+unpacked."
   (let ((start (if (and (>= (- end start) 2) (= 8 (logand 15 (aref octets start)))
                         (zerop (mod (+ (* 256 (aref octets start)) (aref octets (1+ start))) 31)))
                    (+ start 2)
                    start)))
-    (if errors
-        (inflate octets :start start :end end :limit limit :prefix prefix)
-        (ignoring-errors-reported ("inflating the zlib data at ~:d" start)
-          (handler-case (inflate octets :start start :end end :limit limit :prefix prefix) (zip-error () nil))))))
+    (flet ((unpacked ()
+             (multiple-value-bind (out stop) (inflate octets :start start :end end :limit limit :prefix prefix)
+               (values out (and stop (min end (+ stop 4)))))))
+      (if errors
+          (unpacked)
+          (ignoring-errors-reported ("inflating the zlib data at ~:d" start)
+            (handler-case (unpacked) (zip-error () nil)))))))
 
 ;;; Values
+
+;;; One reading of a PDF, and what it may cost
 
 (defvar *pdf-objects-found* nil
   "While one PDF is read through (WITH-PDF-OBJECTS-FOUND), what PDF-FIND-OBJECT
 knows of it, a hash table. Under :WRITTEN is where each object is written, by
 \(NUMBER . GENERATION), the last first. Under :OBJECT-STREAMS are its object
-streams, and under :OBJECTS every object it writes. Under :PACKED is the
-object stream holding each object, by number. Under :ENTRIES and :TRAILER is
-what its cross-reference says (PDF-CROSS-REFERENCE). Under :DECODED are its
-object streams, decoded, each by where it is written. Under :SCANNED it is true once an object
-was found by scanning the file instead. Under :ASKED it is how many objects
-were looked for. Each object found is there too, by (NUMBER . GENERATION).
-NIL elsewhere: each object is then looked for through the whole file.")
+streams, and under :OBJECTS every object it writes, without its value. Under
+:PACKED is the object stream holding each object, by number. Under :ENTRIES and
+:TRAILER is what its cross-reference says (PDF-CROSS-REFERENCE). Under :DECODED
+are its object streams, decoded, each by where it is written, and under :VALUES
+the values read from each. Under :UNREAD is where the last object stream not
+read is written, and by (:UNREAD NUMBER . GENERATION) the number of the one an
+object not found is in, or T. Under :ASKED is how many objects were looked for.
+Each object found is there too, by (NUMBER . GENERATION), and by (:WRITTEN
+NUMBER . GENERATION) when it was looked for only where the file writes it. NIL
+elsewhere: each object is then looked for through the whole file.")
 
 (defparameter *pdf-walk-reach* (* 16 1024 1024)
   "The most octets a string or a comment of a PDF is read through looking for
@@ -54,19 +64,91 @@ objects written inside an unclosed string, a comment or a stream with no
 endstream, each walked to the end of the file, cost a time in step with the
 file's size, however many there are.")
 
+(defparameter *pdf-most-sections* 64
+  "The most cross-reference sections of one PDF followed by their /Prev
+\(PDF-SECTIONS).")
+
+(defparameter *pdf-most-steps* (* 64 1024 1024)
+  "The most octets of values one reading of a PDF goes through, besides sixteen
+times the file's size (PDF-SPEND): past them no value is read. A value of an
+object asked for again counts again, a quarter of the octets it is written in
+\(PDF-INDIRECT-VALUE), and so does each look in a dictionary, two for an entry
+\(PDF-DICTIONARY-P).")
+
+(defparameter *pdf-most-kept* (* 256 1024 1024)
+  "The most octets of memory one reading of a PDF may keep, its values, the
+places of its objects and its streams decoded together, besides sixteen times
+the file's size (PDF-SPEND): past them no more is kept.")
+
+(defparameter *pdf-object-streams-read* (* 64 1024 1024)
+  "The most octets of a PDF's object streams, and of the other streams read for
+what the file is made of, decoded while it is read through (PDF-SPEND); the
+objects of those past them are not found.")
+
+(define-record (pdf-reading (:constructor make-pdf-reading ()) (:copier nil))
+  "What reading one PDF through has cost so far, counted by PDF-SPEND, and what
+is to be said of how it was read (PDF-READ-NOTES)."
+  (size 0 :type fixnum :documentation "The octets of the file PDF-READING reads.")
+  (walked 0 :type fixnum :documentation "The octets PDF-READING walked through looking for where something ends.")
+  (steps 0 :type fixnum :documentation "The octets of values PDF-READING went through, each time it did.")
+  (kept 0 :type fixnum :documentation "The octets of memory the values PDF-READING keeps take, as near as is told.")
+  (decoded 0 :type fixnum :documentation "The octets of streams PDF-READING decoded.")
+  (looked-up 0 :type fixnum :documentation "How many objects PDF-READING looked for.")
+  (notes '() :documentation "What is to be said of PDF-READING, a plist (NOTE-PDF)."))
+
+(defvar *pdf-reading* nil
+  "The PDF-READING of the PDF being read through (WITH-PDF-OBJECTS-FOUND); NIL
+elsewhere, where nothing is counted.")
+
+(defun note-pdf (note &optional (value t))
+  "Note VALUE under NOTE, a keyword, of the PDF being read through, for
+PDF-READ-NOTES to tell."
+  (when *pdf-reading*
+    (setf (getf (pdf-reading-notes *pdf-reading*) note) value)))
+
+(defun pdf-spend (kind amount)
+  "Count AMOUNT of KIND against what the reading of the PDF may cost: true
+while there is some left, or no PDF is being read through. KIND is :STEPS,
+octets gone through (*PDF-MOST-STEPS*), :KEPT, octets of memory
+\(*PDF-MOST-KEPT*), or :DECODED, octets of streams
+\(*PDF-OBJECT-STREAMS-READ*). Once a kind is spent, that is noted
+\(PDF-READ-NOTES), and no more is counted, as no more of it is done."
+  (declare (type fixnum amount))
+  (let ((reading *pdf-reading*))
+    (or (null reading)
+        (let ((share (* 16 (pdf-reading-size reading))))
+          (flet ((room-p (spent most) (<= (the fixnum spent) (the fixnum most))))
+            (declare (inline room-p))
+            (macrolet ((spend (place most)
+                         `(and (room-p ,place ,most) (room-p (incf ,place amount) ,most))))
+              (or (ecase kind
+                    (:steps (spend (pdf-reading-steps reading) (+ share (the fixnum *pdf-most-steps*))))
+                    (:kept (spend (pdf-reading-kept reading) (+ share (the fixnum *pdf-most-kept*))))
+                    (:decoded (spend (pdf-reading-decoded reading) *pdf-object-streams-read*)))
+                  (progn (note-pdf kind) nil))))))))
+
+(defmacro pdf-letting-go (form)
+  "The values of FORM, which reads values of a PDF that are not kept: the
+memory they took is not counted against the reading (PDF-SPEND)."
+  (alexandria:with-gensyms (reading before)
+    `(let* ((,reading *pdf-reading*) (,before (if ,reading (pdf-reading-kept ,reading) 0)))
+       (multiple-value-prog1 ,form
+         (when ,reading (setf (pdf-reading-kept ,reading) ,before))))))
+
 (defun pdf-walk-reach (octets i &optional (most *pdf-walk-reach*))
   "Where a walk through OCTETS from I looking for where something ends may
 read to: MOST octets on, or 256 once the reading of the PDF has walked its
-share (NOTE-PDF-WALK)."
+share (NOTE-PDF-WALK), which is noted."
   (let ((n (length octets))
-        (spent (if *pdf-objects-found* (gethash :walked *pdf-objects-found* 0) 0)))
-    (min n (+ i (if (> spent (+ (* 8 n) *pdf-walk-reach*)) 256 most)))))
+        (spent (if *pdf-reading* (pdf-reading-walked *pdf-reading*) 0)))
+    (min n (+ i (cond ((> spent (+ (* 8 n) *pdf-walk-reach*)) (note-pdf :walked) 256)
+                      (t most))))))
 
 (defun note-pdf-walk (from to)
   "Count the octets from FROM below TO, walked through looking for where
 something ends, against what the reading of the PDF may walk (PDF-WALK-REACH)."
-  (when *pdf-objects-found*
-    (incf (gethash :walked *pdf-objects-found* 0) (- to from))))
+  (when *pdf-reading*
+    (incf (pdf-reading-walked *pdf-reading*) (- to from))))
 
 (defun pdf-string-text (octets)
   "OCTETS, a PDF text string, as text: UTF-16 with its mark, UTF-8 with its,
@@ -140,6 +222,17 @@ has more than 15 digits."
               do (setf value (+ (* value 10) (- (aref octets j) 48))) (incf j))
         (and (< (- j i) 16) (values value j))))))
 
+(defparameter *pdf-item-limit* 100000
+  "The most items of a PDF array, or entries of a dictionary, kept
+\(PDF-OBJECT-AT): the rest of a longer one is read past, not kept, and noted
+of the PDF being read through (PDF-READ-NOTES).")
+
+(defun note-pdf-cut ()
+  "Say, of the PDF read through (WITH-PDF-OBJECTS-FOUND), that a list or a
+dictionary in it was kept in part, *PDF-ITEM-LIMIT* items of it
+\(PDF-READ-NOTES)."
+  (note-pdf :cut))
+
 (defun walk-pdf-dictionary (function octets i depth)
   "Call FUNCTION with each entry of the << dictionary >> in OCTETS from I,
 nested DEPTH deep, in the order written: its key, its value, where the key
@@ -160,11 +253,13 @@ not reached, as two values."
 
 (defun pdf-dictionary-at (octets i depth)
   "The << dictionary >> in OCTETS from I, nested DEPTH deep, as an alist of
-(NAME . VALUE), and where it ends."
-  (let ((pairs '()))
+(NAME . VALUE), its first *PDF-ITEM-LIMIT* entries, and where it ends: the
+entries past the limit are read over without being kept."
+  (let ((pairs '()) (count 0))
     (flet ((pair (key value after next)
              (declare (ignore after next))
-             (push (cons key value) pairs)))
+             (cond ((>= count *pdf-item-limit*) (note-pdf-cut))
+                   ((pdf-spend :kept 32) (push (cons key value) pairs) (incf count)))))
       (declare (dynamic-extent #'pair))
       (let ((end (walk-pdf-dictionary #'pair octets i depth)))
         (values (nreverse pairs) end)))))
@@ -250,10 +345,6 @@ bracket, or where reading it stops (PDF-WALK-REACH). No more than
     (note-pdf-walk i (min j n))
     (values (if raw (coerce out '(simple-array (unsigned-byte 8) (*))) (pdf-string-text out)) (min j n))))
 
-(defparameter *pdf-item-limit* 1000
-  "The most items of a PDF array kept (PDF-OBJECT-AT): the rest of a longer
-one is read past, not kept.")
-
 (defun pdf-array-at (octets i depth)
   "The [array] in OCTETS from I, nested DEPTH deep, as a list of its first
 *PDF-ITEM-LIMIT* items, and where it ends: past the closing bracket, the items
@@ -265,7 +356,8 @@ read."
       (when (or (>= j n) (= (aref octets j) 93)) (setf j (min n (1+ j))) (return))
       (multiple-value-bind (item next) (pdf-object-at octets j (1+ depth))
         (when (<= next j) (return))
-        (when (< count *pdf-item-limit*) (push item items) (incf count))
+        (cond ((>= count *pdf-item-limit*) (note-pdf-cut))
+              ((pdf-spend :kept 16) (push item items) (incf count)))
         (setf j next)))
     (values (nreverse items) j)))
 
@@ -336,6 +428,30 @@ where it ends; at least one octet long."
 (defvar *pdf-strings-raw* nil
   "True while PDF-RAW-VALUE-AT reads: each string is kept as its octets.")
 
+(defun pdf-value-at (octets at depth)
+  "The PDF object in OCTETS from AT, nested DEPTH deep, and where it ends, as
+PDF-OBJECT-AT gives them, its text counted against what the reading may keep."
+  (let ((n (length octets))
+        (i (pdf-skip-space octets at)))
+    (when (or (>= i n) (> depth 32)) (return-from pdf-value-at (values nil i)))
+    (flet ((text (reader)
+             (multiple-value-bind (value end) (funcall reader)
+               ;; a string's header, four octets for each of its characters and one more, in sixteens
+               (when (vectorp value) (pdf-spend :kept (* 16 (ceiling (+ 20 (* 4 (length value))) 16))))
+               (values value end))))
+      (declare (inline text))
+      (let ((c (aref octets i)))
+        (cond ((and (= c 60) (< (1+ i) n) (= (aref octets (1+ i)) 60)) (pdf-dictionary-at octets i depth))
+              ((= c 60) (text (lambda () (pdf-hex-string-at octets i *pdf-strings-raw*))))
+              ((= c 40) (text (lambda () (pdf-literal-string-at octets i *pdf-strings-raw*))))
+              ((= c 91) (pdf-array-at octets i depth))
+              ((= c 47) (text (lambda () (pdf-name-at octets i))))
+              ((or (<= 48 c 57) (member c '(43 45 46)))
+               (multiple-value-bind (value end) (pdf-number-at octets i)
+                 (typecase value (cons (pdf-spend :kept 48)) (double-float (pdf-spend :kept 16)))
+                 (values value end)))
+              (t (text (lambda () (pdf-word-at octets i)))))))))
+
 (defun pdf-object-at (octets at &optional (depth 0))
   "The PDF object in OCTETS from AT, and where it ends: a dictionary as an
 alist of (NAME . VALUE), an array as a list, a string as text, a name as
@@ -343,17 +459,13 @@ alist of (NAME . VALUE), an array as a list, a string as text, a name as
 is not one. Nested no deeper than 32. The lists, strings and numbers it
 returns are the contract: callers outside Tuatara may rely on this shape, and
 it changes only in a new major version."
-  (let ((n (length octets))
-        (i (pdf-skip-space octets at)))
-    (when (or (>= i n) (> depth 32)) (return-from pdf-object-at (values nil i)))
-    (let ((c (aref octets i)))
-      (cond ((and (= c 60) (< (1+ i) n) (= (aref octets (1+ i)) 60)) (pdf-dictionary-at octets i depth))
-            ((= c 60) (pdf-hex-string-at octets i *pdf-strings-raw*))
-            ((= c 40) (pdf-literal-string-at octets i *pdf-strings-raw*))
-            ((= c 91) (pdf-array-at octets i depth))
-            ((= c 47) (pdf-name-at octets i))
-            ((or (<= 48 c 57) (member c '(43 45 46))) (pdf-number-at octets i))
-            (t (pdf-word-at octets i))))))
+  (let ((reading *pdf-reading*))
+    (cond ((or (null reading) (plusp depth)) (pdf-value-at octets at depth))
+          ((pdf-spend :steps 0)
+           (multiple-value-bind (value end) (pdf-value-at octets at depth)
+             (pdf-spend :steps (- end at))
+             (values value end)))
+          (t (values nil at)))))
 
 (defun pdf-raw-value-at (octets at)
   "The PDF object in OCTETS from AT, and where it ends, as PDF-OBJECT-AT reads
@@ -374,11 +486,18 @@ NUMBER GENERATION); NIL when it is none."
   "True when VALUE is a dictionary: a list of (NAME . VALUE), each NAME
 beginning with a /. Arrays are lists too, told apart only by this shape, so
 an array whose items are all arrays beginning with a name ([[/A 1] [/B 2]])
-passes as well."
+passes as well. While a PDF is read through, each entry looked at counts
+against what the reading may cost (PDF-SPEND), and once that is spent it is
+NIL."
   (and (consp value) (not (eq (first value) :ref))
-       (every (lambda (pair)
-                (and (consp pair) (stringp (car pair)) (plusp (length (car pair))) (char= #\/ (char (car pair) 0))))
-              value)))
+       (let ((entries 0))
+         (declare (type fixnum entries))
+         (and (every (lambda (pair)
+                       (incf entries)
+                       (and (consp pair) (stringp (car pair)) (plusp (length (car pair)))
+                            (char= #\/ (char (car pair) 0))))
+                     value)
+              (pdf-spend :steps (* 2 entries))))))
 
 (defun pdf-get (dictionary key)
   "The value of KEY (a name with its /) in DICTIONARY, or NIL; NIL too when
@@ -408,16 +527,39 @@ when its stream's /Length reaches an endstream, so that where the stream
 ends is known, not guessed."
   (number nil :documentation "The number of PDF-INDIRECT.")
   (generation nil :documentation "The generation number of PDF-INDIRECT.")
-  (value nil :documentation "The value of PDF-INDIRECT.")
+  (held nil :documentation "The value of PDF-INDIRECT, read through PDF-INDIRECT-VALUE alone, which counts it.")
+  (cost 0 :type fixnum
+          :documentation "The octets of memory the value of PDF-INDIRECT was counted as, 0 when others have it too.")
+  (kept-in nil :documentation "The table of an object stream's values that keeps PDF-INDIRECT too, or NIL.")
   (at nil :documentation "The octet where PDF-INDIRECT starts in the file.")
   (end nil :documentation "The octet where PDF-INDIRECT ends in the file.")
   (stream-start nil :documentation "The octet where the stream of PDF-INDIRECT starts, or NIL when it has none.")
   (stream-end nil :documentation "The octet where the stream of PDF-INDIRECT ends, or NIL when it has none.")
   (length nil :documentation "The /Length the stream of PDF-INDIRECT declares.")
   (packed-in nil :documentation "The object stream holding PDF-INDIRECT, or NIL when it is written in the file itself.")
+  (scanned nil
+           :documentation "True when PDF-INDIRECT was found by scanning the file, not by its cross-reference; :DOUBTFUL
+when an object stream written after it was not read, so that it may not be the last.")
   (confirmed nil
              :documentation "True when the /Length of PDF-INDIRECT's stream reaches an endstream, so that where the
 stream ends is known."))
+
+(defun pdf-indirect-value (object)
+  "The value of OBJECT, a PDF-INDIRECT, as PDF-OBJECT-AT reads it. Many places
+of a file may name one object, and whoever asks for its value goes through it,
+so each time counts against what the reading of the PDF may cost (PDF-SPEND),
+in step with how long the value is as written; once that is spent it is NIL."
+  (and (pdf-spend :steps (+ 8 (ash (- (or (pdf-indirect-stream-start object) (pdf-indirect-end object))
+                                      (pdf-indirect-at object))
+                                   -2)))
+       (pdf-indirect-held object)))
+
+(defun pdf-object-costed (octets at)
+  "What PDF-OBJECT-AT reads in OCTETS from AT, where it ends, and the octets of
+memory it was counted as (PDF-SPEND), as three values."
+  (let ((before (if *pdf-reading* (pdf-reading-kept *pdf-reading*) 0)))
+    (multiple-value-bind (value end) (pdf-object-at octets at)
+      (values value end (if *pdf-reading* (- (pdf-reading-kept *pdf-reading*) before) 0)))))
 
 (defun pdf-indirect-get (object field)
   "FIELD of OBJECT, an object of a PDF as the file writes it (from
@@ -482,15 +624,16 @@ look from, when given (else PDF-ENDSTREAM-WITHIN-REACH); its end is confirmed
 when that /Length, written there or in an object written just after the
 stream, reaches an endstream."
   (let ((n (length octets)))
+    (when *pdf-reading* (alexandria:maxf (pdf-reading-size *pdf-reading*) n))
     (multiple-value-bind (number after) (pdf-integer-at octets at)
       (multiple-value-bind (generation after) (and number (or (null only) (eql number only))
                                                    (pdf-integer-at octets after))
         (let ((obj (and generation (pdf-skip-space octets after))))
           (when (and obj (tuatara.text:octets-at-p octets "obj" obj)
                      (or (>= (+ obj 3) n) (pdf-delimiter-p (aref octets (+ obj 3)))))
-            (multiple-value-bind (value value-end) (pdf-object-at octets (+ obj 3))
+            (multiple-value-bind (value value-end cost) (pdf-object-costed octets (+ obj 3))
               (let* ((next (pdf-skip-space octets value-end))
-                     (object (make-pdf-indirect :number number :generation generation :value value
+                     (object (make-pdf-indirect :number number :generation generation :held value :cost cost
                                                 :at at :end value-end)))
                 (when (and (tuatara.text:octets-at-p octets "stream" next)
                            (or (>= (+ next 6) n) (member (aref octets (+ next 6)) '(10 13 32))))
@@ -591,6 +734,42 @@ in step with its size."
                   (read-afresh next))))
             (setf i next)))))))
 
+(defparameter *pdf-most-objects-found* 200
+  "The most objects of one PDF looked for while it is read through
+\(WITH-PDF-OBJECTS-FOUND): a reference past them is not followed, so that a
+file naming a great many is read in a bounded time.")
+
+(defmacro with-pdf-objects-found (&body body)
+  "Run BODY reading one PDF: where its objects are written and which object
+streams hold them found once, at the first object looked for, and at most
+*PDF-MOST-OBJECTS-FOUND* objects looked for (*PDF-OBJECTS-FOUND*)."
+  `(call-with-pdf-objects-found (make-hash-table :test 'equal) (lambda () ,@body)))
+
+(defun call-with-pdf-objects-found (found function)
+  "Call FUNCTION with FOUND, a hash table, for what is known of the PDF being
+read (*PDF-OBJECTS-FOUND*), within the reading there is, whose cost and notes
+are then of both, as for the start and the end of one file, or else a new one
+\(*PDF-READING*)."
+  (let ((*pdf-objects-found* found)
+        (*pdf-reading* (or *pdf-reading* (make-pdf-reading))))
+    (funcall function)))
+
+(defmacro with-more-pdf-objects ((most) &body body)
+  "Run BODY within the reading of a PDF through (WITH-PDF-OBJECTS-FOUND), or
+one begun now, with MOST more objects it may look for. Those it looks for are
+not counted once it ends, so that as many as before are left for what
+follows."
+  `(call-with-more-pdf-objects ,most (lambda () ,@body)))
+
+(defun call-with-more-pdf-objects (most function)
+  "Call FUNCTION with MOST more objects of a PDF that may be looked for
+\(WITH-MORE-PDF-OBJECTS)."
+  (let* ((found (or *pdf-objects-found* (make-hash-table :test 'equal)))
+         (asked (gethash :asked found 0))
+         (*pdf-most-objects-found* (max *pdf-most-objects-found* (+ asked most))))
+    (unwind-protect (call-with-pdf-objects-found found function)
+      (setf (gethash :asked found) asked))))
+
 (defparameter *pdf-most-eof-lines* 100000
   "The most %%EOF lines of one PDF read (PDF-EOF-LINES): a file holding more
 has the rest passed over.")
@@ -632,7 +811,7 @@ it."
                    (progn (push at outside) (incf kept)
                           (setf at (tuatara.text:octets-search mark octets :start (+ at 5)))))))
     (flet ((embedded ()
-             (or embedded (setf embedded (pdf-embedded-file-numbers octets objects)))))
+             (or embedded (setf embedded (pdf-embedded-file-numbers octets)))))
       (let* ((sections (append (mapcar #'car (pdf-sections octets))
                                (loop with kinds = (make-hash-table)
                                      for stream in holding
@@ -664,73 +843,62 @@ it."
                                        (pdf-holds-save-signs-p octets object (embedded)))
                       when signs collect (cons (pdf-indirect-number object) (and (integerp signs) signs))))))))
 
-(defparameter *pdf-object-streams-read* (* 64 1024 1024)
-  "The most octets of a PDF's object streams decoded while it is read through
-\(WITH-PDF-OBJECTS-FOUND); the objects of those past them are not found.")
-
-(defun pdf-embedded-file-numbers (octets objects)
-  "The numbers of the streams the PDF in OCTETS keeps as files, as a hash
-table: those the /EF of a file specification names, the specification
-reached from the document's catalog, by its embedded files' name tree or a
-page's annotation (/FS). Objects are taken from OBJECTS (a vector of
-PDF-INDIRECT, the last of a number written last) and the object streams
-among them, those past *PDF-OBJECT-STREAMS-READ* octets not read; the last
-trailer naming /Root gives the catalog. Each object is read once, however
-many refer to it, and at most 100,000 dictionaries of the two trees are gone
-through. In a job, it ends when the job is asked to stop."
-  (let ((numbers (make-hash-table)) (written (make-hash-table)) (packed (make-hash-table)) (values (make-hash-table))
-        (found (or *pdf-objects-found* (make-hash-table :test 'equal))) (steps 0))
-    (loop for object across objects
-          do (setf (gethash (pdf-indirect-number object) written) object)
-             (when (pdf-object-stream-p object)
-               (multiple-value-bind (data offsets) (pdf-object-stream-decoded octets found object)
-                 (loop for (number . at) across (or offsets #())
-                       do (unless (gethash number packed)
-                            (setf (gethash number packed) (cons data at)))))))
-    (labels ((value (v)
-               (let ((number (pdf-ref-p v)))
-                 (cond ((null number) v)
-                       ((gethash number written) (pdf-indirect-value (gethash number written)))
-                       (t (multiple-value-bind (value known) (gethash number values)
-                            (if known
-                                value
-                                (setf (gethash number values)
-                                      (let ((place (gethash number packed)))
-                                        (and place (values (pdf-object-at (car place) (cdr place))))))))))))
-             (file (spec)
-               (let ((files (value (pdf-get (value spec) "/EF"))))
-                 (tuatara.runtime:job-check-stop)
-                 (when (pdf-dictionary-p files)
-                   (loop for (nil . file) in files
-                         for number = (pdf-ref-p file)
-                         when number do (setf (gethash number numbers) t)))))
-             (walk-tree (function root)
-               ;; FUNCTION on each dictionary of the tree under ROOT, by its /Kids, each object once
-               (let ((seen (make-hash-table)) (waiting '()))
-                 (flet ((add (item)
-                          (let ((number (pdf-ref-p item)))
-                            (unless (or (and number (shiftf (gethash number seen) t)) (>= steps 100000))
-                              (incf steps)
-                              (push item waiting)))))
-                   (add root)
-                   (loop while waiting
-                         do (tuatara.runtime:job-check-stop)
-                            (let ((node (value (pop waiting))))
-                              (when (pdf-dictionary-p node)
-                                (funcall function node)
-                                (mapc #'add (pdf-array-items (value (pdf-get node "/Kids")))))))))))
-      (let ((catalog (value (some (lambda (section) (pdf-given (cdr section) "/Root")) (pdf-sections octets)))))
-        (when (pdf-dictionary-p catalog)
-          (walk-tree (lambda (node)
-                       (loop for (nil spec) on (pdf-array-items (value (pdf-get node "/Names"))) by #'cddr
-                             do (file spec)))
-                     (pdf-get (value (pdf-get catalog "/Names")) "/EmbeddedFiles"))
-          (walk-tree (lambda (node)
-                       (dolist (annotation (pdf-array-items (value (pdf-get node "/Annots"))))
-                         (let ((annotation (value annotation)))
-                           (when (pdf-dictionary-p annotation) (file (pdf-get annotation "/FS"))))))
-                     (pdf-get catalog "/Pages")))))
-    numbers))
+(defun pdf-embedded-file-numbers (octets)
+  "The streams the PDF in OCTETS keeps as files, as a hash table of each one's
+number to where its stream begins, NIL when it is not there: those the /EF of a
+file specification names, the specification reached from the document's
+catalog, by its embedded files' name tree or a page's annotation (/FS). The
+last trailer naming /Root gives the catalog, and each object is the one PDF
+readers take (PDF-FIND-OBJECT), read once however many refer to it. At most
+100,000 dictionaries of the two trees are gone through, and going through more
+is noted (PDF-READ-NOTES). In a job, it ends when the job is asked to stop."
+  (with-more-pdf-objects (300000)
+    (let ((numbers (make-hash-table)) (steps 0) (files-seen (make-hash-table)))
+      (labels ((value (v) (pdf-resolve octets v))
+               (items (v) (pdf-array-items (value v)))
+               (file (spec)
+                 (let ((files (pdf-get (value spec) "/EF")))
+                   (tuatara.runtime:job-check-stop)
+                   ;; the files many specifications name are gone through once
+                   (unless (and (pdf-ref-p files) (shiftf (gethash (pdf-ref-p files) files-seen) t))
+                     (let ((files (value files)))
+                       (when (pdf-dictionary-p files)
+                         (loop for (nil . file) in files
+                               for number = (pdf-ref-p file)
+                               do (when (and number (not (nth-value 1 (gethash number numbers))))
+                                    (let ((object (pdf-find-object octets number (third file))))
+                                      (setf (gethash number numbers)
+                                            (and object (pdf-indirect-stream-start object)))))))))))
+               (walk-tree (function root)
+                 ;; FUNCTION on each dictionary of the tree under ROOT, by its /Kids, each object once
+                 (let ((seen (make-hash-table)) (waiting '()))
+                   (flet ((add (item)
+                            (let ((number (pdf-ref-p item)))
+                              (cond ((and number (shiftf (gethash number seen) t)))
+                                    ((>= steps 100000) (note-pdf :trees))
+                                    (t (incf steps)
+                                       (push item waiting))))))
+                     (add root)
+                     (loop while waiting
+                           do (tuatara.runtime:job-check-stop)
+                              (let ((node (value (pop waiting))))
+                                (when (pdf-dictionary-p node)
+                                  (funcall function node)
+                                  (mapc #'add (items (pdf-get node "/Kids"))))))))))
+        (let ((catalog (value (some (lambda (section) (pdf-given (cdr section) "/Root")) (pdf-sections octets)))))
+          (when (pdf-dictionary-p catalog)
+            (walk-tree (lambda (node)
+                         (loop for (nil spec) on (items (pdf-get node "/Names")) by #'cddr
+                               do (file spec)))
+                       (pdf-get (value (pdf-get catalog "/Names")) "/EmbeddedFiles"))
+            (walk-tree (lambda (node)
+                         (dolist (item (items (pdf-get node "/Annots")))
+                           (let ((annotation (value item)))
+                             (when (pdf-dictionary-p annotation) (file (pdf-get annotation "/FS"))))
+                           ;; a book may have hundreds of thousands of links, none asked for again
+                           (pdf-forget-object item)))
+                       (pdf-get catalog "/Pages")))))
+      numbers)))
 
 (defun pdf-data-header (octets stream)
   "Where the %PDF- header of a file kept within the data of STREAM, a
@@ -768,7 +936,7 @@ an object in use written there: a table, or a cross-reference stream."
   (let ((shift (- start (pdf-offset-base octets))) (found nil))
     (flet ((own-p (number place)
              (and (<= start place) (< place end)
-                  (pdf-indirect-object-at octets place :only number))))
+                  (pdf-letting-go (pdf-indirect-object-at octets place :only number)))))
       (if (map-pdf-cross-reference-table (lambda (number offset generation kind)
                                            (declare (ignore generation))
                                            (and (eq kind :used) (own-p number (+ offset shift)) (setf found t)))
@@ -777,9 +945,7 @@ an object in use written there: a table, or a cross-reference stream."
           (let ((object (and (< -1 at (length octets)) (pdf-indirect-object-at octets at))))
             (when (and object (pdf-indirect-stream-start object)
                        (equal (pdf-get (pdf-indirect-value object) "/Type") "/XRef"))
-              (let ((data (pdf-stream-octets (pdf-indirect-value object) octets
-                                             :start (pdf-indirect-stream-start object)
-                                             :end (pdf-indirect-stream-end object))))
+              (let ((data (pdf-indirect-octets octets object)))
                 (and data
                      (map-pdf-cross-reference-stream
                       (lambda (number type second third)
@@ -790,13 +956,14 @@ an object in use written there: a table, or a cross-reference stream."
 
 (defun pdf-attachment-p (octets stream embedded)
   "True when STREAM, a PDF-INDIRECT of the PDF in OCTETS, is a file kept
-within it: a file specification the document reaches keeps it (its number
-in EMBEDDED, as PDF-EMBEDDED-FILE-NUMBERS gives them), its data begins
-with %PDF- (within its first 1024 octets), and each %%EOF in its data is
-that file's own (PDF-OWN-SAVES-P). A stream merely beginning with %PDF-,
-calling itself an /EmbeddedFile or named by a file specification nothing
-reaches is none."
-  (and (gethash (pdf-indirect-number stream) embedded)
+within it: a file specification the document reaches keeps it (its number in
+EMBEDDED with the place its stream begins at, as PDF-EMBEDDED-FILE-NUMBERS
+gives them, so that another stream given the same number is none), its data begins
+with %PDF- (within its first 1024 octets), and each %%EOF in its data is that
+file's own (PDF-OWN-SAVES-P). A stream merely beginning with %PDF-, calling
+itself an /EmbeddedFile or named by a file specification nothing reaches is
+none."
+  (and (eql (pdf-indirect-stream-start stream) (gethash (pdf-indirect-number stream) embedded))
        (let ((header (pdf-data-header octets stream)))
          (and header (pdf-own-saves-p octets stream header)))))
 
@@ -810,7 +977,7 @@ begins, so that a place named many times is read once."
     (if at
         (let ((kind (or (gethash at kinds)
                         (setf (gethash at kinds)
-                              (let ((object (pdf-indirect-object-at octets at)))
+                              (let ((object (pdf-letting-go (pdf-indirect-object-at octets at))))
                                 (cons (and object (pdf-indirect-number object))
                                       (and object
                                            (equal (pdf-get (pdf-indirect-value object) "/Type") "/XRef"))))))))
@@ -874,9 +1041,8 @@ hash table given to each call for one file, keeps what is written where
 (defun pdf-holds-save-signs-p (octets stream embedded)
   "Where the data of STREAM, a PDF-INDIRECT of the PDF in OCTETS that is no
 file kept within it (PDF-ATTACHMENT-P, EMBEDDED the numbers of the streams
-kept as files), holds a %%EOF, or T when it holds
-an object header (N G obj) but no %%EOF; NIL when it holds neither, or is
-such a file."
+kept as files), holds a %%EOF, or T when it holds an object header
+\(N G obj) but no %%EOF; NIL when it holds neither, or is such a file."
   (let ((start (pdf-indirect-stream-start stream)) (end (pdf-indirect-stream-end stream)))
     (unless (pdf-attachment-p octets stream embedded)
       (or (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "%%EOF")) octets
@@ -950,13 +1116,12 @@ when there is no startxref."
 OCTETS at AT (its xref keyword, white space and comments before it passed
 over), in the order written: the object's number, its offset counted from
 the file's first octet (PDF-OFFSET-BASE; for a free object, the number of
-the next free one), its generation, and :USED or
-:FREE. Stop when FUNCTION returns true. NIL when no table is at AT; else,
-as three values, how its entries ended: :END, at its trailer or the file's
-end; :STOPPED, by FUNCTION; :CUT-SHORT, where the first number and count of
-a part of it could not be read; :UNREADABLE, where an entry could not be
-read. Then the trailer dictionary written where they ended, or NIL; and
-where they ended."
+the next free one), its generation, and :USED or :FREE. Stop when FUNCTION
+returns true. NIL when no table is at AT; else, as three values, how its
+entries ended: :END, at its trailer or the file's end; :STOPPED, by FUNCTION;
+:CUT-SHORT, where the first number and count of a part of it could not be
+read; :UNREADABLE, where an entry could not be read. Then the trailer
+dictionary written where they ended, or NIL; and where they ended."
   (let* ((n (length octets)) (i (pdf-skip-space octets at)) (ending :end) (base 0))
     (when (tuatara.text:octets-at-p octets "xref" i)
       (setf base (pdf-offset-base octets))
@@ -994,9 +1159,10 @@ file, 2 in an object stream; 1 when the stream gives no type) and its two
 fields (an offset or object stream's number, and a generation or index; 0
 when not given), as written. An offset counts from the PDF's header, so that
 PDF-OFFSET-BASE is added to have it in the file. Stop when FUNCTION returns
-true. NIL when /W gives no field widths
-it can be read by; else how its entries ended: :END, as its /Index (or
-/Size) says; :STOPPED, by FUNCTION; :SHORT, its octets ending first."
+true. NIL when /W gives no field widths it can be read by; else how its
+entries ended: :END, as its /Index (or /Size) says; :STOPPED, by FUNCTION;
+:SHORT, its octets ending first; :CUT-SHORT, its /Index longer than was kept
+of it (*PDF-ITEM-LIMIT*)."
   (let* ((widths (pdf-get dictionary "/W"))
          (size (pdf-get dictionary "/Size"))
          (index (or (pdf-get dictionary "/Index") (and (integerp size) (list 0 size)))))
@@ -1019,7 +1185,7 @@ it can be read by; else how its entries ended: :END, as its /Index (or
                      (let* ((type (field 0 1)) (second (field 1 0)) (third (field 2 0)))
                        (when (funcall function (+ start k) type second third)
                          (return-from map-pdf-cross-reference-stream :stopped)))))
-          :end)))))
+          (if (and (listp index) (>= (length index) *pdf-item-limit*)) :cut-short :end))))))
 
 ;;; Streams decoded
 
@@ -1032,14 +1198,37 @@ standard: a stream that would decode to more is read no further.")
   "The filters of picture data, which PDF-STREAM-OCTETS never undoes: a
 stream's decoding ends at one.")
 
-(defun pdf-stream-filters (dictionary)
+(defun pdf-stream-filters (dictionary &optional resolve)
   "The filters a stream's DICTIONARY names, each (NAME . PARAMETERS), in the
-order they are undone."
-  (let ((filters (pdf-array-items (pdf-given dictionary "/Filter")))
-        (parameters (let ((p (pdf-get dictionary "/DecodeParms")))
-                      (if (pdf-dictionary-p p) (list p) (pdf-array-items p)))))
-    (loop for filter in filters for k from 0
-          collect (cons filter (let ((p (nth k parameters))) (and (pdf-dictionary-p p) p))))))
+order they are undone. A reference among them, a parameter's value too, is
+followed by RESOLVE, a function giving what it names, or NIL when that is not
+found (PDF-RESOLVE); /JBIG2Globals, a stream, stays a reference. A second
+value lists those of the filters whose parameters hold a reference not
+followed, as all do without RESOLVE. A filter's name not followed is given as
+the reference."
+  (let ((unread '()))
+    (labels ((follow (value)
+               (or (and resolve (pdf-ref-p value) (funcall resolve value)) value))
+             (parameters (value)
+               (loop for (key . v) in value
+                     collect (cons key (if (string= key "/JBIG2Globals") v (follow v)))))
+             (left-p (given)
+               (loop for (key . v) in given
+                     thereis (and (pdf-ref-p v) (string/= key "/JBIG2Globals")))))
+      (let* ((named (follow (pdf-given dictionary "/Filter")))
+             (filters (mapcar #'follow (if (equal named "null") '() (pdf-array-items named))))
+             (given (follow (pdf-get dictionary "/DecodeParms")))
+             (each (cond ((pdf-dictionary-p given) (list given))
+                         ;; not followed, it may be a list for them all
+                         ((pdf-ref-p given) (make-list (length filters) :initial-element given))
+                         (t (pdf-array-items given)))))
+        (values (loop for name in filters
+                      for value = (follow (pop each))
+                      for given = (and (pdf-dictionary-p value) (parameters value))
+                      for filter = (cons name given)
+                      when (or (pdf-ref-p value) (left-p given)) do (push filter unread)
+                      collect filter)
+                unread)))))
 
 (defun pdf-tiff-predicted (data colours bits columns)
   "DATA undone of TIFF's predictor, in place, and returned: rows of COLUMNS
@@ -1217,7 +1406,32 @@ code early, as standard), as the octets it stands for, at most LIMIT of them."
   "The most filters one stream of a PDF may name to be decoded
 \(PDF-STREAM-OCTETS); no writer nests more than a few.")
 
-(defun pdf-stream-octets (dictionary raw &key (limit *pdf-largest-stream*) (start 0) (end (length raw)) prefix)
+(defun pdf-octets-between (data from to)
+  "The octets of DATA from FROM below TO as a vector of their own: DATA itself
+when that is all of it."
+  (if (and (zerop from) (= to (length data))) data (subseq data from to)))
+
+(defun pdf-filter-undone (name parameters data from to limit prefix)
+  "The octets of DATA from FROM below TO with the filter NAME undone, and the
+predictor its PARAMETERS name, at most LIMIT of them, an error for more or,
+with PREFIX, the first LIMIT; NIL when NAME is no filter read here."
+  (flet ((decoded (decoder &rest more)
+           (catch 'pdf-decoded-prefix
+             (let ((*pdf-decoding-prefix* prefix))
+               (apply decoder (pdf-octets-between data from to) limit more))))
+         (named-p (&rest names) (member name names :test #'equal)))
+    (cond ((named-p "/FlateDecode" "/Fl")
+           (pdf-predicted (zlib-octets data from to :limit limit :errors t :prefix prefix) parameters))
+          ((named-p "/LZWDecode" "/LZW")
+           (pdf-predicted (decoded #'pdf-lzw-decoded (if (eql (pdf-get parameters "/EarlyChange") 0) 0 1))
+                          parameters))
+          ((named-p "/ASCIIHexDecode" "/AHx") (decoded #'pdf-ascii-hex-decoded))
+          ((named-p "/ASCII85Decode" "/A85") (decoded #'pdf-ascii-85-decoded))
+          ((named-p "/RunLengthDecode" "/RL") (decoded #'pdf-run-length-decoded))
+          ((and (named-p "/Crypt") (member (pdf-get parameters "/Name") '(nil "/Identity") :test #'equal))
+           (pdf-octets-between data from to)))))
+
+(defun pdf-stream-octets (dictionary raw &key (limit *pdf-largest-stream*) (start 0) (end (length raw)) prefix resolve)
   "The octets of the stream whose DICTIONARY is given and whose octets in the
 file are RAW from START below END (the whole of it, as standard; the first
 filter reads them there, never copied), its filters undone (Flate, LZW,
@@ -1230,89 +1444,92 @@ be decoded, in words, the octets then NIL, when decoding failed. With PREFIX,
 a stream that decodes to more than LIMIT octets gives its first LIMIT, its
 last filter stopped there and the filters before it held to
 *PDF-LARGEST-STREAM*, rather than none: what a caller needs to tell a stream
-by how it begins, without decoding the rest. A stream whose data another
-file keeps is not read. Nothing in it is run."
-  (let* ((filters (pdf-stream-filters dictionary)) (last (car (last filters))) (data raw) (from start) (to end))
-    (flet ((whole ()
-             ;; the octets as a vector of their own: copied only when they are part of RAW
-             (if (and (zerop from) (= to (length data))) data (subseq data from to))))
-      (cond ((pdf-given dictionary "/F")
-             (values nil "its data is kept in another file, which is not read"))
-            ((> (length filters) *pdf-most-filters*)
-             (values nil (format nil "it names ~:d filters, more than are undone (*pdf-most-filters*)"
-                                 (length filters))))
-            (t
-             (dolist (filter filters (values (whole) nil))
-               (destructuring-bind (name . parameters) filter
-                 (when (member name *pdf-picture-filters* :test #'equal)
-                   (return (values (whole) name)))
-                 (let* ((cut (and prefix (eq filter last)))
-                        (limit (if (and prefix (not cut)) (max limit *pdf-largest-stream*) limit)))
-                   (handling-errors-reported ("decoding a stream's ~a" name)
-                       (setf data
-                             (cond ((member name '("/FlateDecode" "/Fl") :test #'equal)
-                                    (pdf-predicted (zlib-octets data from to :limit limit :errors t :prefix cut)
-                                                   parameters))
-                                   ((member name '("/LZWDecode" "/LZW" "/ASCIIHexDecode" "/AHx" "/ASCII85Decode"
-                                                   "/A85" "/RunLengthDecode" "/RL")
-                                            :test #'equal)
-                                    (let ((decoded
-                                            (catch 'pdf-decoded-prefix
-                                              (let ((*pdf-decoding-prefix* cut))
-                                                (cond ((member name '("/LZWDecode" "/LZW") :test #'equal)
-                                                       (pdf-lzw-decoded (whole) limit
-                                                                        (if (eql (pdf-get parameters "/EarlyChange") 0)
-                                                                            0
-                                                                            1)))
-                                                      ((member name '("/ASCIIHexDecode" "/AHx") :test #'equal)
-                                                       (pdf-ascii-hex-decoded (whole) limit))
-                                                      ((member name '("/ASCII85Decode" "/A85") :test #'equal)
-                                                       (pdf-ascii-85-decoded (whole) limit))
-                                                      (t (pdf-run-length-decoded (whole) limit)))))))
-                                      (if (member name '("/LZWDecode" "/LZW") :test #'equal)
-                                          (pdf-predicted decoded parameters)
-                                          decoded)))
-                                   ((and (equal name "/Crypt")
-                                         (member (pdf-get parameters "/Name") '(nil "/Identity") :test #'equal))
-                                    (whole))
-                                   (t (return (values (whole) (format nil "its filter ~a is not one read here"
-                                                                      name)))))
-                             from 0
-                             to (length data))
-                     (error (e) (return (values nil (format nil "it could not be decoded (~a): ~a" name e)))))))))))))
+by how it begins, without decoding the rest. RESOLVE follows the references
+among the filters and their parameters (PDF-STREAM-FILTERS); a stream whose
+parameters name one not followed is not decoded, and that is said. A stream
+whose data another file keeps is not read. Nothing in it is run."
+  (multiple-value-bind (filters unread) (pdf-stream-filters dictionary resolve)
+    (let ((last (car (last filters))) (data raw) (from start) (to end))
+      (flet ((whole () (pdf-octets-between data from to)))
+        (cond ((pdf-given dictionary "/F")
+               (values nil "its data is kept in another file, which is not read"))
+              ((> (length filters) *pdf-most-filters*)
+               (values nil (format nil "it names ~:d filters, more than are undone (*pdf-most-filters*)"
+                                   (length filters))))
+              (t
+               (dolist (filter filters (values (whole) nil))
+                 (destructuring-bind (name . parameters) filter
+                   (cond ((member name *pdf-picture-filters* :test #'equal) (return (values (whole) name)))
+                         ((and (member filter unread)
+                               (member name '("/FlateDecode" "/Fl" "/LZWDecode" "/LZW" "/Crypt") :test #'equal))
+                          (return (values nil (format nil "what its filter ~a needs to know is in another object, ~
+                                                           which was not found or not looked for" name)))))
+                   (let* ((cut (and prefix (eq filter last)))
+                          (limit (if (and prefix (not cut)) (max limit *pdf-largest-stream*) limit)))
+                     (handling-errors-reported ("decoding a stream's ~a" name)
+                         (setf data (or (pdf-filter-undone name parameters data from to limit cut)
+                                        (return (values (whole)
+                                                        (if (pdf-ref-p name)
+                                                            (format nil "its filter is named by object ~d, which was ~
+                                                                         not found or not looked for" (second name))
+                                                            (format nil "its filter ~a is not one read here" name)))))
+                               from 0
+                               to (length data))
+                       (error (e)
+                         (return (values nil (format nil "it could not be decoded (~a): ~a" name e))))))))))))))
 
 ;;; Object streams
 
 (defun pdf-object-stream-offsets (dictionary data)
   "Where each object an object stream holds begins in DATA, its decoded
 octets, as its DICTIONARY's /N and /First and the list before them say: a
-vector of (NUMBER . OFFSET), in the order listed, at most 100,000; NIL when
-they do not make sense."
+vector of (NUMBER . OFFSET), in the order listed, at most 100,000, and as a
+second value true when it lists more; NIL when they do not make sense."
   (let ((count (pdf-get dictionary "/N")) (first (pdf-get dictionary "/First")))
     (when (and (integerp count) (integerp first) (<= 0 count) (<= 0 first (length data)))
       (let ((pairs (make-array 0 :adjustable t :fill-pointer 0)) (i 0))
         (loop repeat (min count 100000)
               do (multiple-value-bind (number after) (pdf-integer-at data i first)
                    (multiple-value-bind (offset after) (and number (pdf-integer-at data after first))
-                     (unless offset (return))
+                     (unless (and offset (pdf-spend :kept 32)) (return))
                      (vector-push-extend (cons number (+ first offset)) pairs)
                      (setf i after))))
-        pairs))))
+        (values pairs (and (> count 100000) (= (length pairs) 100000)))))))
 
-(defun pdf-packed-object (data offsets number &key index in)
+(defun pdf-packed-object (data offsets number &key index in values)
   "The object NUMBER an object stream holds, as a PDF-INDIRECT read from
 DATA, the stream's decoded octets, by its OFFSETS
 (PDF-OBJECT-STREAM-OFFSETS): the one at INDEX among them when it is that
-object, else wherever it is; IN is the object stream's own number. NIL when
-it holds none."
+object, else wherever it is; IN is the object stream's own number. VALUES,
+when given, is a hash table given to each call for one object stream, by which
+what is written at one place there is read once, however many numbers it has.
+NIL when it holds none."
   (let ((pair (or (and (integerp index)
                        (< -1 index (length offsets))
                        (eql number (car (aref offsets index)))
                        (aref offsets index))
-                  (find number offsets :key #'car))))
+                  (and (pdf-spend :steps (length offsets)) (find number offsets :key #'car)))))
     (when (and pair (< (cdr pair) (length data)))
-      (multiple-value-bind (value end) (pdf-object-at data (cdr pair))
-        (make-pdf-indirect :number number :generation 0 :value value :at (cdr pair) :end end :packed-in in)))))
+      (let ((first (and values (gethash (cdr pair) values))))
+        (if first
+            (progn
+              ;; its value is then of two objects, and is not let go with the first of them
+              (setf (pdf-indirect-cost first) 0)
+              (make-pdf-indirect :number number :generation 0 :held (pdf-indirect-held first)
+                                 :at (cdr pair) :end (pdf-indirect-end first) :packed-in in))
+            (multiple-value-bind (value end cost) (pdf-object-costed data (cdr pair))
+              (let ((object (make-pdf-indirect :number number :generation 0 :held value :cost cost :kept-in values
+                                               :at (cdr pair) :end end :packed-in in)))
+                (when values (setf (gethash (cdr pair) values) object))
+                object)))))))
+
+(defun pdf-packed-object-found (found data offsets number &key index in)
+  "The object NUMBER of an object stream as PDF-PACKED-OBJECT gives it, the
+values read from the stream before kept in FOUND, what is known of the file."
+  (let ((streams (alexandria:ensure-gethash :values found (make-hash-table :test 'eq))))
+    (pdf-packed-object data offsets number
+                       :index index :in in
+                       :values (alexandria:ensure-gethash offsets streams (make-hash-table)))))
 
 (defun pdf-object-stream-p (object)
   "True when OBJECT, a PDF-INDIRECT, is an object stream: a stream whose
@@ -1323,16 +1540,37 @@ leaves its /Type out."
          (or (equal (pdf-get dictionary "/Type") "/ObjStm")
              (and (pdf-get dictionary "/N") (pdf-get dictionary "/First") t)))))
 
+(defun pdf-indirect-octets (octets object &key resolve (limit *pdf-largest-stream*))
+  "The octets of the stream of OBJECT, a PDF-INDIRECT of the PDF in OCTETS, as
+PDF-STREAM-OCTETS decodes them, RESOLVE and LIMIT as it takes them, counted
+against what the reading may decode (PDF-SPEND), as a kilobyte at least, so
+that a great many small streams end too: NIL and why, in words, once that and
+this stream as it is written pass it."
+  (let* ((start (pdf-indirect-stream-start object)) (end (pdf-indirect-stream-end object))
+         (length (max 1024 (- end start))))
+    (tuatara.runtime:job-check-stop)
+    (if (not (pdf-spend :decoded length))
+        (values nil (format nil "the streams read before it pass ~:d octets (*pdf-object-streams-read*)"
+                            *pdf-object-streams-read*))
+        (multiple-value-bind (data why)
+            (pdf-stream-octets (pdf-indirect-value object) octets :start start :end end :resolve resolve :limit limit)
+          ;; what it was decoded to beyond that counts for the next
+          (when *pdf-reading*
+            (incf (pdf-reading-decoded *pdf-reading*) (max 0 (- (length data) length))))
+          (values data why)))))
+
 (defun pdf-object-stream-contents (octets stream)
   "The decoded octets of STREAM, an object stream of the PDF in OCTETS (a
 PDF-INDIRECT), and where each object it holds begins in them
 \(PDF-OBJECT-STREAM-OFFSETS), as two values. When it cannot be decoded or
-does not say where its objects are, NIL, NIL and why, in words."
+does not say where its objects are, NIL, NIL and why, in words. How it is
+decoded is read from it and from objects the file itself writes, never from
+those an object stream holds."
   (let ((dictionary (pdf-indirect-value stream)))
     (multiple-value-bind (data why)
-        (pdf-stream-octets dictionary octets
-                           :start (pdf-indirect-stream-start stream) :end (pdf-indirect-stream-end stream))
-      (let ((offsets (and data (null why) (pdf-object-stream-offsets dictionary data))))
+        (pdf-indirect-octets octets stream :resolve (lambda (value) (pdf-resolve-written octets value)))
+      (multiple-value-bind (offsets more) (and data (null why) (pdf-object-stream-offsets dictionary data))
+        (when more (note-pdf :packed-cut))
         (cond (offsets (values data offsets))
               ((and data (null why)) (values nil nil "it does not say where its objects are"))
               (t (values nil nil (or why "it could not be decoded"))))))))
@@ -1342,83 +1580,120 @@ does not say where its objects are, NIL, NIL and why, in words."
 PDF-INDIRECT), and where its objects begin, as PDF-OBJECT-STREAM-CONTENTS
 gives them, kept in FOUND, what is known of the file, by where the stream is
 written, so that each is decoded once. NIL, NIL and why, in words, when it
-cannot be decoded, or the object streams decoded so far and this one as it is
-written pass *PDF-OBJECT-STREAMS-READ* octets."
-  (let ((decoded (or (gethash :decoded found) (setf (gethash :decoded found) (make-hash-table))))
-        (at (pdf-indirect-at stream))
-        (length (- (pdf-indirect-stream-end stream) (pdf-indirect-stream-start stream))))
-    (tuatara.runtime:job-check-stop)
+cannot be decoded, or what the reading may decode is spent
+\(PDF-INDIRECT-OCTETS): that is noted, as another form of an object it holds
+may then be taken for that one (PDF-READ-NOTES)."
+  (let ((decoded (alexandria:ensure-gethash :decoded found (make-hash-table))))
     (values-list
-     (or (gethash at decoded)
-         (setf (gethash at decoded)
-               (if (> (+ length (gethash :decoded-octets found 0)) *pdf-object-streams-read*)
-                   (list nil nil (format nil "the object streams before it pass ~:d octets ~
-                                              (*pdf-object-streams-read*)"
-                                         *pdf-object-streams-read*))
-                   (let ((contents (multiple-value-list (pdf-object-stream-contents octets stream))))
-                     (incf (gethash :decoded-octets found 0) (max length (length (first contents))))
-                     contents)))))))
-
-(defparameter *pdf-most-objects-found* 200
-  "The most objects of one PDF looked for while it is read through
-\(WITH-PDF-OBJECTS-FOUND): a reference past them is not followed, so that a
-file naming a great many is read in a bounded time.")
-
-(defmacro with-pdf-objects-found (&body body)
-  "Run BODY reading one PDF: where its objects are written and which object
-streams hold them found once, at the first object looked for, and at most
-*PDF-MOST-OBJECTS-FOUND* objects looked for (*PDF-OBJECTS-FOUND*)."
-  `(let ((*pdf-objects-found* (make-hash-table :test 'equal)))
-     ,@body))
+     (alexandria:ensure-gethash
+      (pdf-indirect-at stream) decoded
+      (let* ((packed (- (pdf-indirect-stream-end stream) (pdf-indirect-stream-start stream)))
+             (contents (if (report-room-p packed)
+                           (multiple-value-list (pdf-object-stream-contents octets stream))
+                           (list nil nil "the report of the file has no more room (*report-most-octets*)"))))
+        (report-room-p (max 0 (- (length (first contents)) packed)))
+        (if (third contents)
+            (note-pdf :unread (1+ (or (getf (pdf-read-notes) :unread) 0)))
+            (pdf-spend :kept (length (first contents))))
+        contents)))))
 
 (defun pdf-read-notes ()
   "What is known of how the PDF read through (WITH-PDF-OBJECTS-FOUND) was
-read, as a plist: :SCANNED, true once an object was found by scanning the
-file rather than by its cross-reference; :TOO-MANY, true when its
-cross-reference lists more than *PDF-MOST-ENTRIES* objects."
-  (and *pdf-objects-found*
-       (list :scanned (gethash :scanned *pdf-objects-found*) :too-many (gethash :too-many *pdf-objects-found*))))
+read, as a plist. :SCANNED is true once an object was found by scanning the
+file rather than by its cross-reference. :TOO-MANY is true when its
+cross-reference lists more than *PDF-MOST-ENTRIES* objects, and :SECTIONS when
+it has more than *PDF-MOST-SECTIONS* sections. :CUT is true once a list or a
+dictionary of more than *PDF-ITEM-LIMIT* items was kept in part. :UNFOLLOWED
+is true once an object was not looked for, as *PDF-MOST-OBJECTS-FOUND* had
+been. :UNREAD is how many object streams could not be read, and :PACKED-CUT is
+true when not every object of those read is known. :TREES is true when the
+files kept within it were not looked for through all its pages. :WALKED is
+true once strings, comments and streams were followed 256 octets at most for
+their end (PDF-WALK-REACH). :STEPS, :KEPT and :DECODED are true once that part
+of what a reading may cost was spent (PDF-SPEND)."
+  (and *pdf-reading* (pdf-reading-notes *pdf-reading*)))
 
 (defun note-pdf-scanned ()
   "Say, of the PDF read through (WITH-PDF-OBJECTS-FOUND), that something of it
 was found by scanning the file (PDF-READ-NOTES)."
-  (when *pdf-objects-found*
-    (setf (gethash :scanned *pdf-objects-found*) t)))
+  (note-pdf :scanned))
+
+(defun pdf-reading-ended-words ()
+  "How far the reading of the PDF came when a part of what it may cost was
+spent (PDF-SPEND), in words; NIL when none was."
+  (let ((notes (pdf-read-notes)) (reading *pdf-reading*))
+    (when (or (getf notes :steps) (getf notes :kept))
+      (format nil "read only until ~:[~*~;its values took ~a of memory (*pdf-most-kept*)~]~:[~; and ~]~
+                   ~:[~*~;~a of it had been gone through, some of it over and over (*pdf-most-steps*)~], ~
+                   ~:d object~:p looked for by then"
+              (getf notes :kept) (octets-words (pdf-reading-kept reading))
+              (and (getf notes :kept) (getf notes :steps))
+              (getf notes :steps) (octets-words (pdf-reading-steps reading))
+              (pdf-reading-looked-up reading)))))
+
+(defun pdf-read-in-part-words (&optional encrypted)
+  "What of the PDF read through was not read, in words, one clause for each of
+PDF-READ-NOTES that says so; NIL when all that was asked for was read. With
+ENCRYPTED, it is said that the file is, as its object streams then are too."
+  (let ((notes (pdf-read-notes)))
+    (flet ((when-noted (note format &rest arguments)
+             (and (getf notes note) (list (apply #'format nil format arguments)))))
+      (format nil "~@[~{~a~^; ~}~]"
+              (append
+               (alexandria:ensure-list (pdf-reading-ended-words))
+               (when-noted :walked "strings, comments and streams followed only 256 octets for their end, after ~
+                                     ~a of looking for such ends (*pdf-walk-reach*)"
+                           (octets-words (pdf-reading-walked *pdf-reading*)))
+               (when-noted :cut "a list or dictionary of more than ~:d items, the rest passed over" *pdf-item-limit*)
+               (when-noted :unfollowed "objects named past the first ~:d looked for" (getf notes :unfollowed))
+               (when-noted :unread "~:d object stream~:p not read~:[~; (the file is encrypted, and nothing in it is ~
+                                    decrypted here)~], so that an object may be missing here, or an older form of it ~
+                                    told of"
+                           (getf notes :unread) encrypted)
+               (alexandria:ensure-list (getf notes :structure))
+               (when (getf notes :lost)
+                 (list (format nil "~:d object~:p said to be in an object stream that was not found, the first such ~
+                                    stream ~d" (first (getf notes :lost)) (second (getf notes :lost)))))
+               (when-noted :packed-cut "objects past the first 100,000 of an object stream, or the first million ~
+                                        of all, not known of")
+               (when-noted :sections "cross-reference sections before the last ~:d" *pdf-most-sections*)
+               (when-noted :trees "files kept inside it past the first 100,000 pages and names"))))))
 
 (defun pdf-objects-written (octets)
-  "Where each object of the PDF in OCTETS is written, as four values: a hash
+  "Where each object of the PDF in OCTETS is written, as three values: a hash
 table of (NUMBER . GENERATION) to the offsets of their headers, the last first;
-its object streams, the first 500, in the order written; every object, a vector
-in the order written; and how many object streams it writes past those 500. The
-file is read once, from its start, by MAP-PDF-WRITTEN-OBJECTS: what a stream's
-octets hold is never taken for an object."
-  (let ((table (make-hash-table :test 'equal)) (object-streams '()) (count 0) (past 0)
-        (objects (make-array 0 :adjustable t :fill-pointer 0)))
+its object streams, in the order written; and every object, a vector in the
+order written, the value of each but an object stream let go, as nothing needs
+it and those of a large file would fill the memory. The file is read once,
+from its start, by MAP-PDF-WRITTEN-OBJECTS: what a stream's octets hold is
+never taken for an object."
+  (let ((table (make-hash-table :test 'equal)) (object-streams '())
+        (objects (make-array 0 :adjustable t :fill-pointer 0))
+        (kept (if *pdf-reading* (pdf-reading-kept *pdf-reading*) 0)))
     (map-pdf-written-objects
      (lambda (object)
        (push (pdf-indirect-at object)
              (gethash (cons (pdf-indirect-number object) (pdf-indirect-generation object)) table))
        (vector-push-extend object objects)
-       (when (pdf-object-stream-p object)
-         (if (< count 500)
-             (push object object-streams)
-             (incf past))
-         (incf count))
-       nil)
+       (cond ((pdf-object-stream-p object) (push object object-streams))
+             (t (setf (pdf-indirect-held object) nil)
+                (when *pdf-reading* (setf (pdf-reading-kept *pdf-reading*) kept))))
+       ;; the object itself and its place in the tables; the scan ends where there is no room for more
+       (prog1 (not (pdf-spend :kept 256))
+         (when *pdf-reading* (setf kept (pdf-reading-kept *pdf-reading*)))))
      octets)
-    (values table (nreverse object-streams) objects past)))
+    (values table (nreverse object-streams) objects)))
 
 (defun pdf-objects-scanned (octets &optional (found (or *pdf-objects-found* (make-hash-table :test 'equal))))
   "FOUND, what is known of the PDF in OCTETS (*PDF-OBJECTS-FOUND* while it is
 read through, else a table made now), with where its objects are written
-found once (PDF-OBJECTS-WRITTEN): under :WRITTEN, :OBJECT-STREAMS, :OBJECTS
-and :OBJECT-STREAMS-PAST."
+found once (PDF-OBJECTS-WRITTEN): under :WRITTEN, :OBJECT-STREAMS and
+:OBJECTS."
   (unless (gethash :written found)
-    (multiple-value-bind (written object-streams objects past) (pdf-objects-written octets)
+    (multiple-value-bind (written object-streams objects) (pdf-objects-written octets)
       (setf (gethash :written found) written
             (gethash :object-streams found) object-streams
-            (gethash :objects found) objects
-            (gethash :object-streams-past found) past)))
+            (gethash :objects found) objects)))
   found)
 
 (defun pdf-objects-in-file (octets)
@@ -1428,22 +1703,25 @@ found once while it is read through (PDF-OBJECTS-SCANNED)."
 
 (defun pdf-objects-packed (octets found)
   "The object streams of the PDF in OCTETS holding each object, as a hash
-table of an object's number to (STREAM DATA OFFSETS INDEX), the first
-stream that holds it: those FOUND, what is known of the file, has under
-:OBJECT-STREAMS (PDF-OBJECTS-SCANNED), until *PDF-OBJECT-STREAMS-READ* octets
-of them are decoded, and at most a million objects."
+table of an object's number to (STREAM DATA OFFSETS INDEX), the last stream
+that holds it, as a later save's stands after the one it replaces: those
+FOUND, what is known of the file, has under :OBJECT-STREAMS
+\(PDF-OBJECTS-SCANNED), read from the last back until
+*PDF-OBJECT-STREAMS-READ* octets of them are decoded, and at most a million
+objects, more being noted (PDF-READ-NOTES). FOUND then has under :UNREAD where
+the last of them that was not read, or not all of it, is written."
   (let ((table (make-hash-table)))
-    (dolist (stream (gethash :object-streams found) table)
+    (dolist (stream (reverse (gethash :object-streams found)) table)
       (multiple-value-bind (data offsets) (pdf-object-stream-decoded octets found stream)
+        (unless data (alexandria:maxf (gethash :unread found -1) (pdf-indirect-at stream)))
         (loop for (number) across (or offsets #())
               for index from 0
-              while (< (hash-table-count table) 1000000)
-              do (unless (gethash number table)
-                   (setf (gethash number table) (list stream data offsets index))))))))
-
-(defparameter *pdf-most-sections* 64
-  "The most cross-reference sections of one PDF followed by their /Prev
-\(PDF-SECTIONS).")
+              do (cond ((gethash number table))
+                       ((and (< (hash-table-count table) 1000000) (pdf-spend :kept 128))
+                        (setf (gethash number table) (list stream data offsets index)))
+                       (t (note-pdf :packed-cut)
+                          (alexandria:maxf (gethash :unread found -1) (pdf-indirect-at stream))
+                          (return))))))))
 
 (defparameter *pdf-most-entries* 1000000
   "The most cross-reference entries read from one PDF, all its sections
@@ -1459,7 +1737,7 @@ are read too, cross-reference streams decoded and those a table names by
 /XRefStm: ROW is called with each, the last section's first, as NUMBER and
 :USED OFFSET GENERATION, :PACKED STREAM INDEX, or :FREE and two NILs. At
 most *PDF-MOST-ENTRIES* entries are read; a second value is true when the
-sections list more."
+sections list more. Sections past the limit are noted (PDF-READ-NOTES)."
   (let ((base (pdf-offset-base octets)) (n (length octets)) (at (pdf-startxref octets))
         (sections '()) (count 0) (too-many nil))
     (labels ((entry (number kind first second)
@@ -1469,9 +1747,7 @@ sections list more."
                (let ((object (and (integerp offset) (< -1 offset n) (pdf-indirect-object-at octets offset))))
                  (when (and object (pdf-indirect-stream-start object)
                             (equal (pdf-get (pdf-indirect-value object) "/Type") "/XRef"))
-                   (let ((data (and row (pdf-stream-octets (pdf-indirect-value object) octets
-                                                           :start (pdf-indirect-stream-start object)
-                                                           :end (pdf-indirect-stream-end object)))))
+                   (let ((data (and row (pdf-indirect-octets octets object))))
                      (when data
                        (map-pdf-cross-reference-stream
                         (lambda (number type second third)
@@ -1497,7 +1773,9 @@ sections list more."
                                        (stream-at at))))
                    (unless (or ending dictionary) (return))
                    (push (cons at dictionary) sections)
-                   (setf at (let ((prev (pdf-get dictionary "/Prev"))) (and (integerp prev) (+ base prev))))))))
+                   (setf at (let ((prev (pdf-get dictionary "/Prev"))) (and (integerp prev) (+ base prev)))))))
+      (when (and (>= (length sections) *pdf-most-sections*) (integerp at) (< -1 at n) (not (assoc at sections)))
+        (note-pdf :sections)))
     (values (nreverse sections) too-many)))
 
 (defun pdf-cross-reference (octets)
@@ -1526,16 +1804,19 @@ is read through; NIL when its cross-reference cannot be read."
 
 (defun pdf-cross-reference-known (octets &optional (found (or *pdf-objects-found* (make-hash-table :test 'equal))))
   "FOUND, what is known of the PDF in OCTETS, with its cross-reference read
-\(PDF-CROSS-REFERENCE) once: under :ENTRIES, :TRAILER and :TOO-MANY."
+\(PDF-CROSS-REFERENCE) once: under :ENTRIES and :TRAILER."
   (unless (nth-value 1 (gethash :entries found))
     (multiple-value-bind (entries trailer too-many) (pdf-cross-reference octets)
-      (setf (gethash :entries found) entries (gethash :trailer found) trailer (gethash :too-many found) too-many)))
+      (setf (gethash :entries found) entries (gethash :trailer found) trailer)
+      (when too-many (note-pdf :too-many))))
   found)
 
 (defun pdf-object-by-cross-reference (octets found number generation)
   "The object NUMBER GENERATION where the PDF in OCTETS' cross-reference
-says it is, as a PDF-INDIRECT; :FREE when it says the object is free; NIL
-when it says nothing of it, or it is not where it says."
+says it is, as a PDF-INDIRECT; :FREE when it says the object is free; :UNREAD
+when it says that an object stream holds it which cannot be read or is not
+there, a second value saying so in words; NIL when it says nothing of it, or it is not
+where it says."
   (let* ((entries (gethash :entries (pdf-cross-reference-known octets found)))
          (entry (and entries (gethash number entries))))
     (case (first entry)
@@ -1546,42 +1827,131 @@ when it says nothing of it, or it is not where it says."
       (:packed (destructuring-bind (stream-number index) (rest entry)
                  (multiple-value-bind (data offsets) (and (zerop generation)
                                                           (pdf-object-stream-named octets found stream-number))
-                   (and data (pdf-packed-object data offsets number :index index :in stream-number))))))))
+                   (cond (data (pdf-packed-object-found found data offsets number :index index :in stream-number))
+                         ((zerop generation)
+                          (values :unread (format nil "in object stream ~d, which ~:[could not be read~;was not found~]"
+                                                  stream-number (eq offsets :missing)))))))))))
+
+(defun pdf-older-object (octets reference)
+  "The object REFERENCE names in the PDF in OCTETS, read through now, as the file
+still writes it, a PDF-INDIRECT, when the one its cross-reference tells of could
+not be read (PDF-DOUBT-WORDS): not the file's last, but what it was before. As a
+second value, in words, which object it is, where it stands and that it is not
+the last. NIL when there is none, or the last was read."
+  (when (and *pdf-objects-found* (pdf-ref-p reference))
+    (destructuring-bind (number generation) (rest reference)
+      (let* ((found *pdf-objects-found*)
+             (object (and (stringp (gethash (list* :unread number generation) found))
+                          (values (pdf-scanned-object octets found number generation)))))
+        (and object
+             (values object
+                     (format nil "object ~d, ~:[written at octet ~:d~;in object stream ~:*~d~]; not the file's last"
+                             number (pdf-indirect-packed-in object) (pdf-indirect-at object))))))))
+
+(defun note-pdf-lost (octets)
+  "Note, for PDF-READ-IN-PART-WORDS, what the PDF in OCTETS, read through now,
+says it holds but was not found: its catalog or its page tree, which lead to all
+it shows and keeps, and the objects of an object stream that is not there.
+Object 0 is none, whatever is said of it, as some programs that make PDFs do."
+  (let* ((found (pdf-objects-scanned octets)) (trailer (pdf-trailer octets))
+         (catalog (pdf-resolve octets (pdf-get trailer "/Root")))
+         (streams (make-hash-table)) (count 0) (first nil))
+    (flet ((lost (what reference)
+             (note-pdf :structure
+                       (format nil "the document's ~a~@[ (object ~d)~] was not read~@[: ~a~]" what
+                               (and (pdf-ref-p reference) (second reference)) (pdf-doubt-words reference)))))
+      (cond ((null trailer))
+            ((not (pdf-dictionary-p catalog)) (lost "catalog" (pdf-get trailer "/Root")))
+            ((and (pdf-given catalog "/Pages") (not (pdf-dictionary-p (pdf-resolve octets (pdf-get catalog "/Pages")))))
+             (lost "page tree" (pdf-get catalog "/Pages")))))
+    (dolist (stream (gethash :object-streams found))
+      (setf (gethash (pdf-indirect-number stream) streams) t))
+    (when (gethash :entries found)
+      (loop for number being the hash-keys of (gethash :entries found) using (hash-value entry)
+            for (kind stream) = entry
+            when (and (eq kind :packed) (plusp number) (not (gethash stream streams)))
+              do (incf count)
+                 (setf first (if first (min first stream) stream))))
+    (when first (note-pdf :lost (list count first)))))
 
 (defun pdf-object-stream-named (octets found number)
   "The decoded octets of the object stream NUMBER of the PDF in OCTETS and
 where its objects begin, or why it cannot be read (PDF-OBJECT-STREAM-DECODED,
-FOUND what is known of the file). NIL when it is no object stream. One the
-cross-reference says is itself packed in an object stream, which no PDF may
-have, is taken where the file writes it."
+FOUND what is known of the file). NIL and :MISSING when there is no such stream.
+One the cross-reference says is itself packed in an object stream, which no PDF
+may have, is taken where the file writes it."
   (let* ((entries (gethash :entries (pdf-cross-reference-known octets found)))
          (stream (if (eq :packed (first (and entries (gethash number entries))))
                      (pdf-written-object octets (pdf-objects-scanned octets found) number 0)
                      (pdf-find-object octets number 0))))
-    (when (and stream (null (pdf-indirect-packed-in stream)) (pdf-indirect-stream-start stream))
-      (pdf-object-stream-decoded octets found stream))))
+    (if (and stream (null (pdf-indirect-packed-in stream)) (pdf-indirect-stream-start stream))
+        (pdf-object-stream-decoded octets found stream)
+        (values nil :missing))))
 
 (defun pdf-find-object (octets number generation)
   "The object NUMBER GENERATION of the PDF in OCTETS, as a PDF-INDIRECT, or
 NIL. It is found where its cross-reference sections say it is
 \(PDF-CROSS-REFERENCE). When they say nothing of it, or cannot be read, the
-last one of them written in the file is taken, else the one an object stream
-holds (PDF-OBJECTS-WRITTEN), and then :SCANNED is noted as true in what is
-known of the file. While the PDF is read through (WITH-PDF-OBJECTS-FOUND),
-where objects are is found once for all, and past *PDF-MOST-OBJECTS-FOUND*
-objects looked for, none is found."
-  (let* ((found (or *pdf-objects-found* (make-hash-table :test 'equal)))
-         (*pdf-objects-found* found)
-         (key (cons number generation)))
-    (multiple-value-bind (object known) (gethash key found)
-      (cond (known object)
-            ((> (incf (gethash :asked found 0)) *pdf-most-objects-found*) nil)
-            (t (setf (gethash key found)
-                     (let ((listed (pdf-object-by-cross-reference octets found number generation)))
-                       (cond ((eq listed :free) nil)
-                             (listed)
-                             (t (setf (gethash :scanned found) t)
-                                (pdf-scanned-object octets found number generation))))))))))
+last one of them written in the file is taken, or the last an object stream
+holds, whichever stands later in the file (PDF-SCANNED-OBJECT): finding one so
+is noted (PDF-READ-NOTES). One they say is in an object stream that cannot be
+read is not found: an older one of its number is never taken for it. Why it
+was not, or may not be the last, PDF-DOUBT-WORDS says. While the PDF is read through
+\(WITH-PDF-OBJECTS-FOUND), where objects are is found once for all. Past
+*PDF-MOST-OBJECTS-FOUND* objects looked for, or once what the reading may cost
+is spent (PDF-SPEND), none is found, which is noted too."
+  (if (null *pdf-objects-found*)
+      (with-pdf-objects-found (pdf-find-object octets number generation))
+      (let* ((found *pdf-objects-found*) (key (cons number generation)))
+        (multiple-value-bind (object known) (gethash key found)
+          (cond ((and known (not (eq object :again))))
+                ;; one let go of was counted when it was first asked for
+                ((and (not known) (> (incf (gethash :asked found 0)) *pdf-most-objects-found*))
+                 (note-pdf :unfollowed *pdf-most-objects-found*)
+                 (return-from pdf-find-object nil))
+                ((not (pdf-spend :kept 256)) (return-from pdf-find-object nil))
+                (t (incf (pdf-reading-looked-up *pdf-reading*))
+                   (multiple-value-bind (listed why) (pdf-object-by-cross-reference octets found number generation)
+                     (setf object (case listed
+                                    (:free nil)
+                                    (:unread (setf (gethash (cons :unread key) found) why)
+                                     nil)
+                                    ((nil) (multiple-value-bind (scanned doubtful)
+                                               (pdf-scanned-object octets found number generation)
+                                             (cond (scanned (setf (pdf-indirect-scanned scanned)
+                                                                  (if doubtful :doubtful t)))
+                                                   (doubtful (setf (gethash (cons :unread key) found) t)))
+                                             scanned))
+                                    (t listed))
+                           (gethash key found) object)
+                     (when (and known object) (setf (pdf-indirect-cost object) 0)))))
+          (when (and object (pdf-indirect-scanned object)) (note-pdf-scanned))
+          object))))
+
+(defun pdf-forget-object (value)
+  "Let go of the object VALUE, a reference in the PDF being read through, names,
+once it was looked at and is not likely to be asked for again: the memory it
+took counts no more (PDF-SPEND). Asked for again, it is read again and then
+kept. One whose value another object has too is kept from the start."
+  (when (and *pdf-objects-found* *pdf-reading* (pdf-ref-p value))
+    (let* ((key (cons (second value) (third value))) (object (gethash key *pdf-objects-found*)))
+      (when (and (pdf-indirect-p object) (plusp (pdf-indirect-cost object)))
+        (setf (gethash key *pdf-objects-found*) :again)
+        (when (pdf-indirect-kept-in object) (remhash (pdf-indirect-at object) (pdf-indirect-kept-in object)))
+        (decf (pdf-reading-kept *pdf-reading*) (+ 192 (pdf-indirect-cost object)))))))
+
+(defun pdf-doubt-words (value)
+  "Why what VALUE, a reference in the PDF being read through, names was not
+found, or may be older than the file's last, in words, once it was looked for
+\(PDF-FIND-OBJECT); NIL when neither is so, or VALUE is no reference."
+  (when (and *pdf-objects-found* (pdf-ref-p value))
+    (let* ((key (cons (second value) (third value)))
+           (object (gethash key *pdf-objects-found*))
+           (unread (gethash (cons :unread key) *pdf-objects-found*)))
+      (cond ((stringp unread) unread)
+            (unread "not found, and an object stream was not read")
+            ((and (pdf-indirect-p object) (eq :doubtful (pdf-indirect-scanned object)))
+             "perhaps not the last: an object stream after it was not read")))))
 
 (defun pdf-written-object (octets found number generation)
   "The object NUMBER GENERATION as the PDF in OCTETS writes it last, FOUND
@@ -1590,17 +1960,28 @@ what a scan of the file found (PDF-OBJECTS-SCANNED); NIL when it writes none."
           thereis (pdf-indirect-object-at octets start)))
 
 (defun pdf-scanned-object (octets found number generation)
-  "The object NUMBER GENERATION as the PDF in OCTETS writes it last, else as
-an object stream holds it, found by scanning the file (PDF-OBJECTS-SCANNED,
-FOUND what is known of it); NIL when it is in neither."
+  "The object NUMBER GENERATION as the PDF in OCTETS writes it last, or as the
+last object stream holding it does, found by scanning the file
+\(PDF-OBJECTS-SCANNED, FOUND what is known of it): the one that stands later
+in the file, as each save is written after those before it. One an object
+stream holds is of generation 0, and is taken for another generation only
+when the file writes none. NIL when it is in neither. A second value is true
+when an object stream after it, or any when it is in neither, was not read, so
+that a later one may be there."
   (pdf-objects-scanned octets found)
-  (or (pdf-written-object octets found number generation)
-      (let* ((packed (or (gethash :packed found)
-                         (setf (gethash :packed found) (pdf-objects-packed octets found))))
-             (place (gethash number packed)))
-        (and place
-             (destructuring-bind (stream data offsets index) place
-               (pdf-packed-object data offsets number :index index :in (pdf-indirect-number stream)))))))
+  (let* ((written (pdf-written-object octets found number generation))
+         (packed (or (gethash :packed found)
+                     (setf (gethash :packed found) (pdf-objects-packed octets found))))
+         (place (gethash number packed))
+         (unread (and (or (null written) (zerop generation)) (gethash :unread found)))
+         (within (and place
+                      (or (null written)
+                          (and (zerop generation) (> (pdf-indirect-at (first place)) (pdf-indirect-at written))))
+                      (destructuring-bind (stream data offsets index) place
+                        (pdf-packed-object-found found data offsets number
+                                                 :index index :in (pdf-indirect-number stream)))))
+         (at (cond (within (pdf-indirect-at (first place))) (written (pdf-indirect-at written)) (t -1))))
+    (values (or within written) (and unread (> unread at)))))
 
 (defun pdf-name-written-p (data name)
   "True when DATA, a PDF's octets or an object stream's, writes NAME (a string
@@ -1637,10 +2018,10 @@ writes, in the order of NAMES: looked for in its octets and in its object
 streams decoded, as far as *PDF-OBJECT-STREAMS-READ* allows, a name written with
 #xx escapes (/Java#53cript) taken as the one it stands for. A second value tells
 of the object streams not looked in, as a list of (WHY . COUNT), WHY in words
-\(one could not be decoded, those past *PDF-OBJECT-STREAMS-READ* octets or past
-the first 500): NIL when every one was, so that a name not found was looked for
-everywhere. Within WITH-PDF-OBJECTS-FOUND, the object streams are decoded once
-for all that reads the file."
+\(one could not be decoded, those past *PDF-OBJECT-STREAMS-READ* octets): NIL
+when every one was, so that a name not found was looked for everywhere. Within
+WITH-PDF-OBJECTS-FOUND, the object streams are decoded once for all that reads
+the file."
   (let* ((found (pdf-objects-scanned octets))
          (unread '())
          (places (cons octets (loop for stream in (gethash :object-streams found)
@@ -1648,10 +2029,7 @@ for all that reads the file."
                                                           (pdf-object-stream-decoded octets found stream))
                                     when data collect data
                                     when why do (let ((kept (assoc why unread :test #'string=)))
-                                                  (if kept (incf (cdr kept)) (push (cons why 1) unread))))))
-         (past (gethash :object-streams-past found 0)))
-    (when (plusp past)
-      (push (cons "past the first 500 of them" past) unread))
+                                                  (if kept (incf (cdr kept)) (push (cons why 1) unread)))))))
     (let ((escaped (loop for data in places append (pdf-escaped-names data names))))
       (values (remove-if-not (lambda (name)
                                (or (member name escaped :test #'string=)
@@ -1660,18 +2038,99 @@ for all that reads the file."
               (nreverse unread)))))
 
 (defun pdf-resolve (octets value)
-  "VALUE, an object of the PDF in OCTETS, with a reference followed once to
-what it names (PDF-FIND-OBJECT)."
+  "VALUE, an object of the PDF in OCTETS, or what it names when it is a reference
+\(PDF-REF-P), followed once; NIL when the file has no such object. The object may be
+held in an object stream, which is then decoded. Give PDF-STREAM-OCTETS and
+PDF-STREAM-FILTERS a function calling this as their :RESOLVE, so that a stream
+whose filters or parameters are written in another object is decoded as it
+says."
   (if (pdf-ref-p value)
       (let ((object (pdf-find-object octets (second value) (third value))))
         (and object (pdf-indirect-value object)))
       value))
+
+(defun pdf-resolve-written (octets reference)
+  "What REFERENCE names in the PDF in OCTETS when the file itself writes that
+object, where its cross-reference says or, when that says nothing of it, the
+last one written (PDF-WRITTEN-OBJECT), read once however often it is asked
+for; NIL when it is free or held in an object stream. No stream is decoded for
+it but a cross-reference's."
+  (if (null *pdf-objects-found*)
+      (with-pdf-objects-found (pdf-resolve-written octets reference))
+      (destructuring-bind (number generation) (rest reference)
+        (let* ((found *pdf-objects-found*)
+               (entries (gethash :entries (pdf-cross-reference-known octets found)))
+               (object (alexandria:ensure-gethash
+                        (list* :written number generation) found
+                        (unless (member (first (and entries (gethash number entries))) '(:free :packed))
+                          (or (pdf-object-by-cross-reference octets found number generation)
+                              (let ((written (pdf-written-object octets (pdf-objects-scanned octets found)
+                                                                 number generation)))
+                                (when written (note-pdf-scanned))
+                                written))))))
+          (and object (pdf-indirect-value object))))))
 
 ;;; Content streams
 
 (defparameter *pdf-most-operators* 2000000
   "The most operators of one content stream MAP-PDF-CONTENT reads, as
 standard: past them the rest is not read.")
+
+(defun pdf-operand-at (octets i &optional (depth 0))
+  "The operand or operator written in OCTETS, a content stream, at I, nested
+DEPTH deep in arrays, as MAP-PDF-CONTENT gives it, and where it ends; :SKIP
+for an octet that is part of none."
+  (let ((n (length octets)) (c (aref octets i)))
+    (cond ((= c 40) (pdf-literal-string-at octets i t))
+          ((and (= c 60) (< (1+ i) n) (= (aref octets (1+ i)) 60)) (pdf-object-at octets i))
+          ((= c 60) (pdf-hex-string-at octets i t))
+          ((= c 47) (pdf-name-at octets i))
+          ((= c 91)
+           (let ((items '()) (j (1+ i)))
+             (loop
+               (setf j (pdf-skip-space octets j))
+               (when (or (>= j n) (> depth 16)) (return))
+               (when (= (aref octets j) 93) (incf j) (return))
+               (multiple-value-bind (item end) (pdf-operand-at octets j (1+ depth))
+                 (when (<= end j) (return))
+                 (setf j end)
+                 (unless (eq item :skip) (push item items))))
+             (values (nreverse items) j)))
+          ((or (<= 48 c 57) (member c '(43 45 46)))
+           (multiple-value-bind (number end) (pdf-number-at octets i n)
+             (values (if (numberp number) number :skip) (max end (1+ i)))))
+          ((pdf-delimiter-p c) (values :skip (1+ i)))
+          (t (let ((j i))
+               (loop while (and (< j n) (not (pdf-delimiter-p (aref octets j)))) do (incf j))
+               (values (tuatara.text:octets-latin-1 octets :start i :end j) j))))))
+
+(defun pdf-inline-picture-at (octets i)
+  "The dictionary of the inline picture in OCTETS, a content stream, whose BI
+ends at I, its keys and values to ID, and where its EI ends, its data passed
+over."
+  (let ((n (length octets)) (pairs '()) (j i))
+    (loop
+      (setf j (pdf-skip-space octets j))
+      (when (>= j n) (return))
+      (when (and (tuatara.text:octets-at-p octets "ID" j)
+                 (or (>= (+ j 2) n) (pdf-white-p (aref octets (+ j 2)))))
+        (incf j 3)
+        (return))
+      (multiple-value-bind (key end) (pdf-operand-at octets j)
+        (when (or (<= end j) (>= (pdf-skip-space octets end) n)) (return))
+        (multiple-value-bind (value after) (pdf-operand-at octets (pdf-skip-space octets end))
+          (when (<= after end) (return))
+          (when (stringp key) (push (cons key value) pairs))
+          (setf j after))))
+    (let ((close (loop with mark = (load-time-value (tuatara.text:string-octets "EI"))
+                       for at = (tuatara.text:octets-search mark octets :start j)
+                         then (tuatara.text:octets-search mark octets :start (+ at 2))
+                       while at
+                       when (and (> at 0) (pdf-white-p (aref octets (1- at)))
+                                 (or (>= (+ at 2) n) (pdf-white-p (aref octets (+ at 2)))
+                                     (pdf-delimiter-p (aref octets (+ at 2)))))
+                         return at)))
+      (values (nreverse pairs) (if close (+ close 2) n)))))
 
 (defun map-pdf-content (function octets &key (limit *pdf-most-operators*))
   "Read OCTETS, a content stream (or a CMap), calling FUNCTION with each
@@ -1686,82 +2145,32 @@ as octets, its data passed over. At most LIMIT operators; returns how many
 there were. Nothing in it is run. In a job, it ends when the job is asked to
 stop."
   (let ((n (length octets)) (i 0) (stack '()) (depth 0) (count 0) (from nil))
-    (labels ((value (i depth)
-               ;; one operand at I, and where it ends
-               (let ((c (aref octets i)))
-                 (cond ((= c 40) (pdf-literal-string-at octets i t))
-                       ((and (= c 60) (< (1+ i) n) (= (aref octets (1+ i)) 60))
-                        (pdf-object-at octets i))
-                       ((= c 60) (pdf-hex-string-at octets i t))
-                       ((= c 47) (pdf-name-at octets i))
-                       ((= c 91)
-                        (let ((items '()) (j (1+ i)))
-                          (loop
-                            (setf j (pdf-skip-space octets j))
-                            (when (or (>= j n) (> depth 16)) (return))
-                            (when (= (aref octets j) 93) (incf j) (return))
-                            (multiple-value-bind (item end) (value j (1+ depth))
-                              (when (<= end j) (return))
-                              (setf j end)
-                              (unless (eq item :skip) (push item items))))
-                          (values (nreverse items) j)))
-                       ((or (<= 48 c 57) (member c '(43 45 46)))
-                        (multiple-value-bind (number end) (pdf-number-at octets i n)
-                          (values (if (numberp number) number :skip) (max end (1+ i)))))
-                       ((pdf-delimiter-p c) (values :skip (1+ i)))
-                       (t (let ((j i))
-                            (loop while (and (< j n) (not (pdf-delimiter-p (aref octets j)))) do (incf j))
-                            (values (tuatara.text:octets-latin-1 octets :start i :end j) j))))))
-             (inline-image (i)
-               ;; after BI: its keys and values to ID, then its data to EI
-               (let ((pairs '()) (j i))
-                 (loop
-                   (setf j (pdf-skip-space octets j))
-                   (when (>= j n) (return))
-                   (when (and (tuatara.text:octets-at-p octets "ID" j)
-                              (or (>= (+ j 2) n) (pdf-white-p (aref octets (+ j 2)))))
-                     (incf j 3) (return))
-                   (multiple-value-bind (key end) (value j 0)
-                     (when (or (<= end j) (>= (pdf-skip-space octets end) n)) (return))
-                     (multiple-value-bind (v after) (value (pdf-skip-space octets end) 0)
-                       (when (<= after end) (return))
-                       (when (stringp key) (push (cons key v) pairs))
-                       (setf j after))))
-                 (let ((close (loop with mark = (load-time-value (tuatara.text:string-octets "EI"))
-                                    for at = (tuatara.text:octets-search mark octets :start j)
-                                      then (tuatara.text:octets-search mark octets :start (+ at 2))
-                                    while at
-                                    when (and (> at 0) (pdf-white-p (aref octets (1- at)))
-                                              (or (>= (+ at 2) n) (pdf-white-p (aref octets (+ at 2)))
-                                                  (pdf-delimiter-p (aref octets (+ at 2)))))
-                                      return at)))
-                   (values (nreverse pairs) (if close (+ close 2) n))))))
-      (loop
-        (setf i (pdf-skip-space octets i))
-        (when (or (>= i n) (>= count limit)) (return))
-        (multiple-value-bind (item end) (value i 0)
-          (setf end (max end (1+ i)))
-          (unless (or from (eq item :skip)) (setf from i))
-          (flet ((operand (x)
-                   (push x stack)
-                   (when (> (incf depth) 100000) (setf stack '() depth 0)))
-                 (counted ()
-                   (when (zerop (logand (incf count) 4095)) (tuatara.runtime:job-check-stop))))
-            (cond ((eq item :skip))
-                  ((and (stringp item) (plusp (length item)) (char/= #\/ (char item 0)))
-                   (cond ((string= item "true") (operand :true))
-                         ((string= item "false") (operand :false))
-                         ((string= item "null") (operand :null))
-                         ((string= item "BI")
-                          (multiple-value-bind (dict after) (inline-image end)
-                            (counted)
-                            (funcall function "BI" (list dict) from after)
-                            (setf stack '() depth 0 from nil end after)))
-                         (t (counted)
-                            (funcall function item (reverse stack) from end)
-                            (setf stack '() depth 0 from nil))))
-                  (t (operand item))))
-          (setf i end))))
+    (loop
+      (setf i (pdf-skip-space octets i))
+      (when (or (>= i n) (>= count limit)) (return))
+      (multiple-value-bind (item end) (pdf-operand-at octets i)
+        (setf end (max end (1+ i)))
+        (unless (or from (eq item :skip)) (setf from i))
+        (flet ((operand (x)
+                 (push x stack)
+                 (when (> (incf depth) 100000) (setf stack '() depth 0)))
+               (counted ()
+                 (when (zerop (logand (incf count) 4095)) (tuatara.runtime:job-check-stop))))
+          (cond ((eq item :skip))
+                ((and (stringp item) (plusp (length item)) (char/= #\/ (char item 0)))
+                 (cond ((string= item "true") (operand :true))
+                       ((string= item "false") (operand :false))
+                       ((string= item "null") (operand :null))
+                       ((string= item "BI")
+                        (multiple-value-bind (dict after) (pdf-inline-picture-at octets end)
+                          (counted)
+                          (funcall function "BI" (list dict) from after)
+                          (setf stack '() depth 0 from nil end after)))
+                       (t (counted)
+                          (funcall function item (reverse stack) from end)
+                          (setf stack '() depth 0 from nil))))
+                (t (operand item))))
+        (setf i end)))
     count))
 
 ;;; Pages
@@ -1770,8 +2179,11 @@ stop."
   "VALUE, a rectangle of the PDF in OCTETS (an array of four numbers, or a
 reference to one), as (LEFT BOTTOM RIGHT TOP) in points, its corners put in
 order; NIL when it is no rectangle with some width and height."
-  (let ((numbers (mapcar (lambda (item) (pdf-resolve octets item)) (pdf-array-items (pdf-resolve octets value)))))
-    (when (and (= 4 (length numbers)) (every #'realp numbers))
+  (let* ((items (pdf-array-items (pdf-resolve octets value)))
+         ;; a longer list is no rectangle, and is not gone through
+         (numbers (and (nthcdr 3 items) (null (nthcdr 4 items))
+                       (mapcar (lambda (item) (pdf-resolve octets item)) items))))
+    (when (and numbers (every #'realp numbers))
       (destructuring-bind (x1 y1 x2 y2) numbers
         (and (/= x1 x2) (/= y1 y2)
              (list (min x1 x2) (min y1 y2) (max x1 x2) (max y1 y2)))))))
@@ -1781,22 +2193,20 @@ order; NIL when it is no rectangle with some width and height."
 page's dictionary and its MEDIA box, CROP box and TURN as the page or the
 page tree above it gives them (each NIL when none does): at most MOST pages,
 the tree held to 64 levels and each node read once. Returns the number of
-pages, or NIL when the PDF's page tree cannot be read. In a job, it ends
+pages, or NIL when the PDF's page tree cannot be read, or not all of it for
+what a reading may cost (PDF-SPEND). In a job, it ends
 when the job is asked to stop. Within a reading of the PDF through
 \(WITH-PDF-OBJECTS-FOUND), what that reading found is used, not found again,
 and the objects it may look for are raised by those the walk needs."
-  (let* ((outer *pdf-objects-found*)
-         (*pdf-objects-found* (or outer (make-hash-table :test 'equal)))
-         (*pdf-most-objects-found* (if outer
-                                       (max *pdf-most-objects-found* (+ (gethash :asked outer 0) 64 (* 2 most)))
-                                       (+ 64 (* 2 most)))))
+  (with-more-pdf-objects ((+ 64 (* 2 most)))
     (let* ((*pdf-item-limit* (max *pdf-item-limit* most))
            (trailer (pdf-trailer octets))
            (root (pdf-resolve octets (pdf-get trailer "/Root")))
            (count 0)
            (seen (make-hash-table))
            (stack (list (list (pdf-get root "/Pages") nil nil 0 0)))
-           (popped 0))
+           (popped 0)
+           (whole t))
       (declare (type fixnum popped count))
       (flet ((unseen-p (value)
                ;; each node once, told by its number before it is read
@@ -1822,8 +2232,9 @@ and the objects it may look for are raised by those the walk needs."
                                (when (unseen-p kid)
                                  (push (list kid media crop turn (1+ depth)) stack)))
                              (progn (incf count)
-                                    (funcall function node media crop turn))))))))
-        (and (plusp count) count)))))
+                                    (funcall function node media crop turn)))))
+                     (unless (and (pdf-spend :steps 0) (pdf-spend :kept 0)) (setf whole nil stack nil)))))
+        (and whole (plusp count) count)))))
 
 (defun pdf-page-boxes (octets &key (most 100000))
   "The pages of the PDF in OCTETS in their order, as a vector of (MEDIA CROP
@@ -1835,22 +2246,23 @@ above it when the page leaves it out (MAP-PDF-PAGES, at most MOST pages); a
 page of no media box takes the page's before it, the first a US Letter page,
 as PDF readers take it, so that the Nth page is always the Nth entry. NIL
 when the PDF's page tree cannot be read, or has no page."
-  (let ((pages (make-array 0 :adjustable t :fill-pointer 0))
-        (last-media '(0 0 612 792)))
-    (map-pdf-pages (lambda (node media crop turn)
-                     (declare (ignore node))
-                     (let ((media (if media (setf last-media media) last-media)))
-                       (vector-push-extend
-                        (list media
-                              (if crop
-                                  (destructuring-bind (l b r tp) crop
-                                    (destructuring-bind (ml mb mr mt) media
-                                      ;; a crop box wholly outside the media box: the media box
-                                      (if (and (< (max l ml) (min r mr)) (< (max b mb) (min tp mt)))
-                                          (list (max l ml) (max b mb) (min r mr) (min tp mt))
-                                          media)))
-                                  media)
-                              (or turn 0))
-                        pages)))
-                   octets :most most)
-    (and (plusp (length pages)) (coerce pages 'simple-vector))))
+  (let* ((pages (make-array 0 :adjustable t :fill-pointer 0))
+         (last-media '(0 0 612 792))
+         (count (map-pdf-pages
+                 (lambda (node media crop turn)
+                   (declare (ignore node))
+                   (let ((media (if media (setf last-media media) last-media)))
+                     (vector-push-extend
+                      (list media
+                            (if crop
+                                (destructuring-bind (l b r tp) crop
+                                  (destructuring-bind (ml mb mr mt) media
+                                    ;; a crop box wholly outside the media box: the media box
+                                    (if (and (< (max l ml) (min r mr)) (< (max b mb) (min tp mt)))
+                                        (list (max l ml) (max b mb) (min r mr) (min tp mt))
+                                        media)))
+                                media)
+                            (or turn 0))
+                      pages)))
+                 octets :most most)))
+    (and count (coerce pages 'simple-vector))))

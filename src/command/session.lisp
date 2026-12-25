@@ -47,10 +47,6 @@ loop waits no longer than the soonest for a key. This is how a replacement or
 a save running in the background shows its progress and is taken in, and how
 a file changed on disk is noticed.")
 
-(defvar *last-input-time* (get-internal-real-time)
-  "When the command loop last read something you did (a key, a paste, the
-mouse), in internal time units: how long you have left the editor alone.")
-
 (defvar *tick-interval* 1
   "Seconds the command loop waits for a key while a tick function asks for
 more: how often the progress of work in the background is shown, and at most
@@ -125,7 +121,8 @@ not gone yet is not called (TICK-WANTED)."
 text of a mapped file that another program rewrote in place, for one. The editor
 stays usable: the way out is said, and the minibuffer is shown as it reads
 (\\[execute-extended-command], the questions \\[save-buffers-kill-editor] asks),
-its prompt and what is typed on the last row, else the message there."
+its prompt and what is typed on the last row, else the message there. When
+memory ran out, the first thing said is to save (SAVE-NOW-WORDS)."
   (let ((frontend (editor-frontend editor)))
     (tuatara.runtime:ignoring-errors-reported ("painting a frame saying why the window cannot be shown")
      (tuatara.frontend:frontend-begin-frame frontend)
@@ -135,7 +132,11 @@ its prompt and what is typed on the last row, else the message there."
                                               (tuatara.runtime:failure-words condition)
                                               (tuatara.runtime:condition-words condition :headline t)))))
      (tuatara.frontend:frontend-put-row
-      frontend 1 (substitute-command-keys (concatenate 'string "\\[switch-to-buffer] shows another buffer, "
+      frontend 1 (substitute-command-keys (concatenate 'string
+                                                       (if (tuatara.runtime:heap-exhausted-p condition)
+                                                           (format nil "Memory ran out: ~a. " (save-now-words))
+                                                           "")
+                                                       "\\[switch-to-buffer] shows another buffer, "
                                                        "\\[kill-buffer] kills this one, "
                                                        "\\[save-buffers-kill-editor] quits; if its file changed on "
                                                        "disk, \\[revert-buffer] reads it again.")))
@@ -160,24 +161,28 @@ its prompt and what is typed on the last row, else the message there."
      (tuatara.frontend:frontend-end-frame frontend))))
 
 (defun redisplay-or-say (editor)
-  "Redisplay EDITOR's frame; when that fails, paint one saying why and the way
-out, the minibuffer shown as it reads (PAINT-TROUBLE), and report it, with the
-calls under way in debug mode: so that \\[execute-extended-command] and the
-questions of \\[save-buffers-kill-editor] still work whatever a window's drawing
-does. While a window shows a secret buffer (FRAME-SECRET-P, looked at once by
-REDISPLAY), only the kind of failure is said. A frame closed is not drawn."
+  "Redisplay EDITOR's frame; when that fails, or runs out of stack or memory,
+paint one saying why and the way out, the minibuffer shown as it reads
+\(PAINT-TROUBLE), and report it, with the calls under way in debug mode: so
+that \\[execute-extended-command] and the questions of
+\\[save-buffers-kill-editor] still work whatever a window's drawing does. When
+memory ran out, room is made before anything else (MAKE-ROOM). While a window
+shows a secret buffer (FRAME-SECRET-P, looked at once by REDISPLAY), only the
+kind of failure is said. A frame closed is not drawn."
   (let ((trace nil) (secret-then nil))
     (when (frame-deleted (editor-frame editor))
       (return-from redisplay-or-say nil))
     (handler-case
-        (handler-bind ((error (lambda (e)
-                                (declare (ignore e))
-                                ;; the secret REDISPLAY had at hand, still so once its calls are left
-                                (setf secret-then tuatara.runtime:*secret-at-hand*)
-                                (when tuatara.runtime:*debug-on*
-                                  (setf trace (capture-backtrace :stop 'redisplay-or-say))))))
+        (handler-bind (((or error storage-condition)
+                         (lambda (e)
+                           ;; the secret REDISPLAY had at hand, still so once its calls are left
+                           (setf secret-then tuatara.runtime:*secret-at-hand*)
+                           ;; with the stack or the memory run out there is no room to take down the calls
+                           (when (and tuatara.runtime:*debug-on* (not (typep e 'storage-condition)))
+                             (setf trace (capture-backtrace :stop 'redisplay-or-say))))))
           (redisplay editor))
-      (error (e)
+      ((or error storage-condition) (e)
+        (make-room e)
         (let ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* secret-then)))
           (tuatara.runtime:debug-report :redisplay "the screen could not be drawn: ~a~{~%    ~a~}"
                                         (tuatara.runtime:failure-words e) trace)
@@ -263,8 +268,6 @@ show may have changed (PAINT-OTHER-FRAMES). Each event is handled guarded
                  ;; work handed on from the background, about to run: what any frame shows may change
                  (when (functionp event)
                    (incf *display-generation*))
-                 (when (tuatara.frontend:input-event-p event)
-                   (setf *last-input-time* (get-internal-real-time)))
                  ;; after a key, the tick functions that asked for a while are left until it has gone
                  (setf woken (not (tuatara.frontend:input-event-p event)))
                  (handle-event-guarded editor event)
@@ -292,7 +295,8 @@ with it in the background, is stopped and says so."
 key is bound to, or the work handed on as a function (DEFER-ACTION), and the
 like. A window's close button closes its frame (delete-frame), the last one
 quitting as \\[save-buffers-kill-editor] does. A frame whose screen went away
-\(its client left) is closed, never the editor: the last frame stays."
+\(its client left) is closed, never the editor: the last frame stays, or is
+followed by the one with no screen of an editor running in the background."
   (if (functionp event)
       ;; work handed on to run as a command of its own (DEFER-ACTION): it may ask
       (funcall event)
@@ -314,7 +318,8 @@ quitting as \\[save-buffers-kill-editor] does. A frame whose screen went away
         (:said (message "~a" (escape-controls (tuatara.frontend:event-text event))))
         ;; a client gone: its frame closed, and nothing else
         (:detached (let ((frame (or (tuatara.frontend:event-frame event) (editor-frame editor))))
-                     (if (and (rest (editor-frames editor)) (member frame (editor-frames editor)))
+                     (if (and (or (rest (editor-frames editor)) (editor-idle-frontend editor))
+                              (member frame (editor-frames editor)))
                          (close-screen-gone editor frame)
                          (tuatara.runtime:debug-report :remote "the last frame's screen went away; the frame stays"))))
         (:key (handle-key editor (tuatara.frontend:event-key event))))))
@@ -389,9 +394,11 @@ then asks the work to stop where it safely can.")
 counted as idle meanwhile (no hang is reported), however long it takes, for
 the editor going on before would let commands run with that work half done.
 Once that has taken *EDITOR-HELD-SECONDS*, it is said, in the debug log too,
-and \\`C-g' asks the work to stop where it safely can (HOLD's STOP), the
-waiting going on, said; other keys are kept for after."
+and \\`C-g', or the editor asked to end (ENDING-ASKED-P), asks the work to stop
+where it safely can (HOLD's STOP), the waiting going on, said; other keys are
+kept for after."
   (let* ((editor *editor*)
+         (told nil)
          (frontend (and editor (frame-frontend (editor-frame editor))))
          (go-on (editor-hold-go-on hold)))
     (tuatara.runtime:note-editor-busy nil)
@@ -406,13 +413,15 @@ waiting going on, said; other keys are kept for after."
                                      (format nil "~a is taking long~:[~*~;; ~a stops it where it safely can~]"
                                              (editor-hold-words hold) (editor-hold-stop hold)
                                              (substitute-command-keys "\\`C-g'"))))
-                      (tuatara.runtime:ignoring-errors-reported ("drawing while the editor is held")
-                        (redisplay editor)))))
+                      (redisplay-or-say editor))))
              (tuatara.runtime:debug-report :hang "~a has held the editor for more than ~d seconds"
                                            (editor-hold-words hold) *editor-held-seconds*)
              (say nil)
              (loop (when (sb-thread:wait-on-semaphore go-on :timeout 1/20) (return))
-                   (when (and frontend (pending-quit-p editor) (editor-hold-stop hold))
+                   (when (and frontend
+                              (or (pending-quit-p editor) (and (not told) (ending-asked-p editor)))
+                              (editor-hold-stop hold))
+                     (setf told t)
                      (funcall (editor-hold-stop hold))
                      (say t)))))
       (tuatara.runtime:note-editor-busy t))))

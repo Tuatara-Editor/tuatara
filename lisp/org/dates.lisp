@@ -25,7 +25,7 @@
   "A timestamp read: ACTIVE (<> rather than []), YEAR MONTH DAY, HOUR and
 MINUTE (NIL without a time), END-HOUR and END-MINUTE (a time range, else NIL),
 the REPEATER (:cumulate +, :catch-up ++, :restart .+) with REPEAT-VALUE and
-REPEAT-UNIT (#\\h #\\d #\\w #\\m #\\y), and the WARNING (:all -, :first --) with
+REPEAT-UNIT (#\\h #\\d #\\w #\\m #\\y) and a habit's REPEAT-LIMIT (\"2w\"), and the WARNING (:all -, :first --) with
 WARNING-VALUE and WARNING-UNIT."
   (active nil :documentation "True when a timestamp is active, <> rather than [].")
   (year nil :documentation "The year of a timestamp.")
@@ -38,9 +38,14 @@ WARNING-VALUE and WARNING-UNIT."
   (repeater nil :documentation "A timestamp's repeater: :CUMULATE (+), :CATCH-UP (++), :RESTART (.+), or NIL.")
   (repeat-value nil :documentation "How many units a timestamp repeats every, or NIL.")
   (repeat-unit nil :documentation "The unit a timestamp repeats by: #\\h #\\d #\\w #\\m or #\\y, or NIL.")
+  (repeat-limit nil :documentation "A habit's limit as a timestamp writes it after its repeater and a slash, 2w in
+.+1w/2w: kept, not acted on; or NIL.")
   (warning nil :documentation "A timestamp's warning: :ALL (-), :FIRST (--), or NIL.")
   (warning-value nil :documentation "How many units before its date a timestamp's warning begins, or NIL.")
   (warning-unit nil :documentation "The unit a timestamp's warning is given in: #\\h #\\d #\\w #\\m or #\\y, or NIL."))
+
+(defparameter *repeater-marks* '((:cumulate . "+") (:catch-up . "++") (:restart . ".+"))
+  "How each kind of repeater of an ORG-TS is written, a mark before its count.")
 
 (defparameter *org-timestamp-pattern*
   (format nil "^([<\\[])~a[]>]$" (org-timestamp-body t))
@@ -63,13 +68,16 @@ NIL; one whose time is none (25:00, a range ending 10:00-24:30) is none."
             (let ((ts (make-org-ts :active (char= (char text 0) #\<)
                                    :year (int 1) :month (int 2) :day (int 3)
                                    :hour hour :minute minute :end-hour end-hour :end-minute end-minute)))
-              (cl-ppcre:do-register-groups (mark value unit)
-                ("(\\.\\+|\\+\\+|\\+|--|-)(\\d+)([hdwmy])" text nil :start (aref starts 8) :end (aref ends 8))
-                (let ((value (parse-integer value)) (unit (char unit 0)))
+              (cl-ppcre:do-register-groups (mark value unit limit)
+                ("(\\.\\+|\\+\\+|\\+|--|-)(\\d+)([hdwmy])(?:/(\\d+[hdwmy]))?" text nil
+                 :start (aref starts 8) :end (aref ends 8))
+                ;; more digits than any count of days needs are the most nine can say
+                (let ((value (or (whole-number value :most-digits 9) 999999999)) (unit (char unit 0)))
                   (cond ((member mark '("+" "++" ".+") :test #'string=)
                          (setf (org-ts-repeater ts)
                                (cond ((string= mark "+") :cumulate) ((string= mark "++") :catch-up) (t :restart))
-                               (org-ts-repeat-value ts) value (org-ts-repeat-unit ts) unit))
+                               (org-ts-repeat-value ts) value (org-ts-repeat-unit ts) unit
+                               (org-ts-repeat-limit ts) limit))
                         (t (setf (org-ts-warning ts) (if (string= mark "--") :first :all)
                                  (org-ts-warning-value ts) value (org-ts-warning-unit ts) unit)))))
               ts)))))))
@@ -138,8 +146,8 @@ the day of the month, a date past the month's end counted on into the next:
                           (org-ts-end-hour ts)
                           (org-ts-end-minute ts))
           (and (org-ts-repeater ts)
-               (format nil "~a~d~c" (ecase (org-ts-repeater ts) (:cumulate "+") (:catch-up "++") (:restart ".+"))
-                       (org-ts-repeat-value ts) (org-ts-repeat-unit ts)))
+               (format nil "~a~d~c~@[/~a~]" (cdr (assoc (org-ts-repeater ts) *repeater-marks*))
+                       (org-ts-repeat-value ts) (org-ts-repeat-unit ts) (org-ts-repeat-limit ts)))
           (and (org-ts-warning ts)
                (format nil "~a~d~c" (if (eq (org-ts-warning ts) :first) "--" "-")
                        (org-ts-warning-value ts) (org-ts-warning-unit ts)))
@@ -204,38 +212,52 @@ every 0)."
     (and value (plusp value)
          (list ts value (org-ts-repeat-unit ts) (org-ts-day-number ts)))))
 
+(defun map-org-dates (function scanner text start end)
+  "Call FUNCTION with where each date SCANNER, a regular expression, finds in
+the Org TEXT from START, where a line begins, below END begins and ends, in
+order: those in a source or example block, in ~code~ or =verbatim= and in a
+comment left out (ORG-AS-WRITTEN-P), which are text about a date and no date of
+the entry. TEXT is parsed only once a date is found."
+  (let ((tree nil))
+    (cl-ppcre:do-matches (s e scanner text nil :start start :end end)
+      (unless tree (setf tree (org-parse (subseq text start end))))
+      (unless (org-as-written-p tree (- s start))
+        (funcall function s e)))))
+
 (defun org-repeating-timestamp-in-p (text start end)
   "True when TEXT holds an active timestamp that repeats (ORG-REPEATING-TS-P)
-from START below END."
-  (cl-ppcre:do-matches (s e *org-active-timestamp-scanner* text nil :start start :end end)
-    (when (org-repeating-ts-p (org-read-ts (subseq text s e)))
-      (return t))))
+from START below END, one that is a date of its (MAP-ORG-DATES)."
+  (map-org-dates (lambda (s e)
+                   (when (org-repeating-ts-p (org-read-ts (subseq text s e)))
+                     (return-from org-repeating-timestamp-in-p t)))
+                 *org-active-timestamp-scanner* text start end))
 
 (defun org-repeat-timestamps (text now &optional cancelled)
-  "TEXT with each active timestamp in it that has a repeater moved to its next
-time (ORG-TS-REPEAT), as when their task is done at the universal time NOW,
+  "TEXT, whole lines of an entry, with each active timestamp in it that has a
+repeater moved to its next time (ORG-TS-REPEAT), those in code and examples left
+as they are (MAP-ORG-DATES), as when their task is done at the universal time NOW,
 on past the times CANCELLED (ORG-OCCURRENCE-NOTES) cancels; and how many
 were moved, as a second value. A repeater of 0 (+0d) repeats nothing. One whose
 next time is past the year 9999, which no timestamp writes, is left as it is,
 and that is said."
-  (let ((count 0))
-    (values (cl-ppcre:regex-replace-all
-             *org-active-timestamp-scanner* text
-             (lambda (match &rest groups)
-               (declare (ignore groups))
-               (let ((ts (org-read-ts match)))
-                 (if (org-repeating-ts-p ts)
-                     (progn
-                       (org-ts-repeat ts now)
-                       (org-step-past ts #'org-ts-next
-                                      (lambda (ts)
-                                        (org-cancelled-p cancelled (org-ts-day-number ts) (org-ts-time-of-day ts))))
-                       (if (> (day-date (org-ts-day-number ts)) 9999)
-                           (progn (message "~a would repeat past the year 9999: left as it is" match)
-                                  match)
-                           (progn (incf count) (org-ts-text ts))))
-                     match)))
-             :simple-calls t)
+  (let ((count 0) (copied 0))
+    (values (with-output-to-string (out)
+              (map-org-dates
+               (lambda (s e)
+                 (let ((ts (org-read-ts (subseq text s e))))
+                   (when (org-repeating-ts-p ts)
+                     (org-ts-repeat ts now)
+                     (org-step-past ts #'org-ts-next
+                                    (lambda (ts)
+                                      (org-cancelled-p cancelled (org-ts-day-number ts) (org-ts-time-of-day ts))))
+                     (if (> (day-date (org-ts-day-number ts)) 9999)
+                         (message "~a would repeat past the year 9999: left as it is" (subseq text s e))
+                         (progn (incf count)
+                                (write-string text out :start copied :end s)
+                                (write-string (org-ts-text ts) out)
+                                (setf copied e))))))
+               *org-active-timestamp-scanner* text 0 (length text))
+              (write-string text out :start copied))
             count)))
 
 ;;; One time of a repeat cancelled or moved, the rest going on: a note in
@@ -722,11 +744,14 @@ its days is left after LAST-DONE."
           (t (or before after)))))
 
 (defun org-rule-timestamp-in (text start end)
-  "The first timestamp by rule (ORG-READ-RULE) in TEXT from START below END:
-its ORG-RULE, or NIL; its text as a second value."
-  (cl-ppcre:do-matches (s e *org-rule-timestamp-scanner* text nil :start start :end end)
-    (let ((rule (org-read-rule (subseq text s e))))
-      (when rule (return (values rule (subseq text s e)))))))
+  "The first timestamp by rule (ORG-READ-RULE) in TEXT from START below END
+that is a date of its (MAP-ORG-DATES): its ORG-RULE, or NIL; its text as a
+second value."
+  (map-org-dates (lambda (s e)
+                   (let ((rule (org-read-rule (subseq text s e))))
+                     (when rule
+                       (return-from org-rule-timestamp-in (values rule (subseq text s e))))))
+                 *org-rule-timestamp-scanner* text start end))
 
 (defun org-rule-goes-on-p (rule last-repeat now &optional cancelled)
   "True when a task by RULE, done at the universal time NOW, comes again: a

@@ -82,7 +82,7 @@ cursor, and the region grows as you move away from it.
 |-------+-------------------+----------------------+---------------------------------|
 | none  | ~C-w~             | =kill-region=        | Cuts the region. A rectangle is cut as a block that ~C-y~ pastes as a block. |
 | none  | ~M-w~             | =kill-ring-save=     | Copies the region and leaves it in place. Lines that a search filter hides are left out of the copy. |
-| none  | ~C-y~             | =yank=               | Pastes the newest cut at the cursor, or what another program copied to the system clipboard since. The mark is left at the start of the pasted text, so ~C-x C-x~ selects it. |
+| none  | ~C-y~             | =yank=               | Pastes the newest cut at the cursor, or what another program copied to the system clipboard since. The mark is left at the start of the pasted text, so ~C-x C-x~ selects it. ~C-u C-y~ leaves the cursor at the start and the mark at the end. A number N pastes the Nth newest cut. 0 pastes the oldest, and ~C-u -~ the one before it. |
 | ~D~   | ~C-k~             | =kill-line=          | Cuts from the cursor to the end of the line. At the end of a line, or with only spaces and tabs after the cursor, it cuts the line end too. A number cuts to the start of the line that many lines on, 0 cuts back to the start of the line, and a negative number cuts back that many lines. |
 | none  | ~C-S-<backspace>~ | =kill-whole-line=    | Cuts the whole line and its line end. A number cuts that many lines, a negative number that many lines back, and 0 cuts the line without its line end. |
 | none  | ~M-z~             | =zap-up-to-char=     | Asks for a character, then cuts up to the next one of that kind and leaves it. A number takes the Nth one, and a negative number goes back. In a narrowed buffer only the part shown is looked in. |
@@ -110,19 +110,21 @@ cursor, or on as many characters as the number you gave first.
 If the kill ring is empty, ~p~ says so and changes nothing.
 
 #+begin_try Try it, with a letter
-1. 1. Press ~C-x C-f~, type =~/letter.txt= and press ~RET~. Press ~i~ and type
-   four lines: =Dear Hana,=, =See you at Easter.=, =Thanks for the weekend in
-   Raglan.= and =Love, Aroha=, each followed by ~RET~ except the last. Press
-   ~C-g~ to go back to NORMAL state. 2. The thanks should come before the other
-   line. Press ~g g j j~ to go to the third line, then ~V~ (non-modal: ~C-z V~)
-   to select it and ~d~ to cut it. The line is gone. 3. Press ~k~ (non-modal:
-   ~C-p~) to go up, ~g h~ (non-modal: ~C-a~) to go to the start of the line,
-   then ~p~. The thanks line is pasted above =See you at Easter.= Press ~u~
-   (non-modal: ~C-x u~) to undo it. 4. Press ~V~, then ~y~. The echo area says
-   =Copied=. Press ~g g p~. The copy is pasted above =Dear Hana,=. Press ~u~ to
-   undo it. 5. Press ~g g D~. The text of the first line is cut and the line
-   stays, empty. Press ~u~ to bring it back. The text that ~D~ (non-modal:
-   ~C-k~) cut is on the kill ring, and ~p~ would paste it.
+1. Press ~C-x C-f~, type =~/letter.txt= and press ~RET~. Press ~i~ and type
+   four lines: =Dear Hana,=, =See you at Easter.=,
+   =Thanks for the weekend in Raglan.= and =Love, Aroha=, each followed by
+   ~RET~ except the last. Press ~C-g~ to go back to NORMAL state.
+2. The thanks should come before the other line. Press ~g g j j~ to go to
+   the third line, then ~V~ (non-modal: ~C-z V~) to select it and ~d~ to cut
+   it. The line is gone.
+3. Press ~k~ (non-modal: ~C-p~) to go up, ~g h~ (non-modal: ~C-a~) to go to
+   the start of the line, then ~p~. The thanks line is pasted above
+   =See you at Easter.= Press ~u~ (non-modal: ~C-x u~) to undo it.
+4. Press ~V~, then ~y~. The echo area says =Copied=. Press ~g g p~. The copy
+   is pasted above =Dear Hana,=. Press ~u~ to undo it.
+5. Press ~g g D~. The text of the first line is cut and the line stays,
+   empty. Press ~u~ to bring it back. The text that ~D~ (non-modal: ~C-k~)
+   cut is on the kill ring, and ~p~ would paste it.
 #+end_try
 
 ** The system clipboard and the primary selection
@@ -227,16 +229,18 @@ not act on them. The matches of a search, and those ~r r~ is about to replace,
 show over banked lines in their own colours.
 
 #+begin_try Try it, with a shopping list
-1. 1. Open =~/shopping.txt= from the first try, or make a new file with six
+1. Open =~/shopping.txt= from the first try, or make a new file with six
    lines: =eggs=, =bread=, =milk=, =apples=, =tea=, =butter=. Press ~C-g~ so
-   that you are in NORMAL state. 2. Press ~g g j~ to go to =bread=, then ~m l~
-   (non-modal: ~C-z m l~). The line changes colour and the echo area says
-   =Banked this line (1 total)=, then what to do next. 3. Press ~j j j~ to go to
-   =tea=, then ~m l~ again. Now two lines are banked. 4. Press ~m u~ on =tea=.
-   It leaves the bank. Press ~m l~ to bank it again. 5. Press ~d~. Both lines
-   are cut together and leave the bank, and the echo area says =Deleted 2
-   lines=. 6. Press ~g g p~. =bread= and =tea= are pasted above =eggs=, as one
-   cut. Press ~C-x C-s~ to save.
+   that you are in NORMAL state.
+2. Press ~g g j~ to go to =bread=, then ~m l~ (non-modal: ~C-z m l~). The
+   line changes colour and the echo area says =Banked this line (1 total)=,
+   then what to do next.
+3. Press ~j j j~ to go to =tea=, then ~m l~ again. Now two lines are banked.
+4. Press ~m u~ on =tea=. It leaves the bank. Press ~m l~ to bank it again.
+5. Press ~d~. Both lines are cut together and leave the bank, and the echo
+   area says =Deleted 2 lines=.
+6. Press ~g g p~. =bread= and =tea= are pasted above =eggs=, as one cut.
+   Press ~C-x C-s~ to save.
 #+end_try
 
 | Modal                 | Non-modal                     | Command                | What it does                   |
@@ -267,7 +271,7 @@ When Tuatara asks you a question in the minibuffer, you can paste the answer.
 | none  | ~C-y~, ~C-V~, ~S-<insert>~ | =minibuffer-paste= | Writes in the system clipboard's text, without the line end after it. With nothing on the clipboard it writes the text cut last. A suggested answer that is highlighted is replaced. |
 
 ~C-V~ is Control, Shift and v together, the paste key of most terminals. Typing
-in a prompt does not touch the kill ring: ~C-k~ (modal: ~D~) deletes the rest of
+in a prompt does not touch the kill ring: ~C-k~ deletes the rest of
 the answer and ~C-u~ clears all of it, and neither keeps what it removed. A
 password prompt takes only what is on the clipboard, puts it in the answer and
 nowhere else, and never in the kill ring.

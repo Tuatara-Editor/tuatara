@@ -61,6 +61,47 @@ opens what was made; gpg-lock makes gpg-agent forget its passphrases.")
         (true (tuatara.frontend.fake:fake-frame-showing f "Wiped: notes.txt")))
       (false (probe-file plain)))))
 
+(define-test (wipe auto-saved-changes-too)
+  ;; the auto-saved copy of a file's changes holds its text: it is wiped with the file, its kept name too, and
+  ;; the question says so
+  (with-test-directory (dir)
+    (with-test-directory (copies)
+      (let* ((tuatara-user:*auto-save-directory* (namestring copies))
+             (long (namestring (merge-pathnames (format nil "~a.txt" (make-string 240 :initial-element #\n)) dir)))
+             (copy (tuatara.defaults::auto-save-path long))
+             (path (concatenate 'string copy ".path"))
+             (wiped '()))
+        (put-file long "secret")
+        (false (tuatara.defaults::wipe-copies-words (list long)))
+        (tuatara.io:ensure-private-directory (tuatara.defaults::auto-save-directory))
+        (put-file copy "secret changed")
+        (put-file path long)
+        (true (search "Auto-saved changes" (tuatara.defaults::wipe-copies-words (list long))))
+        (sb-int:encapsulate 'tuatara.io:wipe-file 'noted
+                            (lambda (function file &rest arguments)
+                              (push file wiped)
+                              (apply function file arguments)))
+        (unwind-protect
+             (auto-save-session (list (list :until (lambda () (tuatara.defaults::start-wiping (list long)) t))
+                                      (list :until (lambda () (not (wiping-p))) 20)))
+          (sb-int:unencapsulate 'tuatara.io:wipe-file 'noted))
+        (is equal (list long copy path) (reverse wiped))
+        (dolist (file (list long copy path)) (false (probe-file file)))))))
+
+(define-test (wipe open-changes-said-to-be-copied-again)
+  ;; a file open with changes not saved: they are auto-saved again once it is wiped, which the question and the
+  ;; words after it say
+  (with-test-directory (dir)
+    (with-changed-buffer (b dir)
+      (let ((path (tuatara.io:native (tuatara.buffer:buffer-file b))) (name (tuatara.buffer:buffer-name b)))
+        (let ((words (tuatara.defaults::wipe-copies-words (list path))))
+          (true (search (format nil "auto-saved again after: ~a" name) words) "~a" words))
+        (with-messages-said (said)
+          (auto-save-session (list (list :until (lambda () (tuatara.defaults::start-wiping (list path)) t))
+                                   (list :until (lambda () (not (wiping-p))) 20)))
+          (false (probe-file path))
+          (true (search (format nil "The changes not saved of ~a are auto-saved again" name) (said))))))))
+
 (define-test (wipe many-asked-in-short)
   ;; ten files marked in a list: the question names how many, the names and the caveat are beside it
   (with-test-directory (dir)

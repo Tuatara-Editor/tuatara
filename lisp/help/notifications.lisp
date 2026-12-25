@@ -39,11 +39,12 @@ nothing in them becomes a link or a picture."
   "The *Notifications* buffer, made when there is none (LOG-BUFFER)."
   (log-buffer "*Notifications*"))
 
-(defun notification-line (source title words time)
-  "The line *Notifications* keeps of a notification from SOURCE told at the
-universal TIME: 2026-10-23 Fri 13:50  Agenda  Dentist · 14:00, in 10 min."
-  (format nil "~a  ~a  ~a~@[ · ~a~]" (format-time "%F %a %H:%M" time) source title
-          (and words (plusp (length words)) words)))
+(defun notification-line (source title words at)
+  "The line *Notifications* keeps of a notification from SOURCE told at the time
+AT (TUATARA.RUNTIME:CLOCK-MILLISECONDS):
+2026-10-23T13:50:00+02:00  Agenda  Dentist · 14:00, in 10 min."
+  (tuatara.runtime:stamped (format nil "~a  ~a~@[ · ~a~]" source title (and words (plusp (length words)) words))
+                           at))
 
 (defun log-notification (line)
   "Add LINE at the end of *Notifications*, which keeps the last
@@ -64,7 +65,7 @@ same. Title and words are kept on one line, cut where they are long
 \(NOTIFICATION-TEXT). True when it was shown on the desktop."
   (let* ((title (notification-text title))
          (words (notification-text words))
-         (line (notification-line (notification-text source) title words (get-universal-time)))
+         (line (notification-line (notification-text source) title words (tuatara.runtime:clock-milliseconds)))
          (program (and desktop *notify-program* (tuatara.io:find-program *notify-program*))))
     (if (away-from-editor-p)
         (defer-action (lambda () (log-notification line)))

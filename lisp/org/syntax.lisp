@@ -384,15 +384,16 @@ fewer, or NIL. The headlines of the text are found once a parse."
 (defun org-timestamp-body (&optional groups)
   "What a timestamp holds between its brackets, as a pattern: its date, the
 day's name (any word, lun. too), its time or times, and its repeaters and
-warnings (+1w .+1d ++2m/3m -3d --2d) in any order, spaces before the
-bracket. With GROUPS, the year, month, day, the hour and minute it begins and
+warnings (+1w .+1d ++2m/3m -3d --2d) in any order, six at most, spaces before
+the bracket. With GROUPS, the year, month, day, the hour and minute it begins and
 ends, and the repeaters and warnings together are groups, in that order
 \(ORG-READ-TS)."
   (flet ((g (pattern) (format nil (if groups "(~a)" "(?:~a)") pattern)))
     (format nil "~a-~a-~a(?: +[^]+0-9>\\s-]+)?(?: +~a:~a(?:-~a:~a)?)?~a *"
             (g "\\d{4}") (g "\\d{2}") (g "\\d{2}")
             (g "\\d{1,2}") (g "\\d{2}") (g "\\d{1,2}") (g "\\d{2}")
-            (g "(?: +(?:\\.\\+|\\+\\+|\\+|--|-)\\d+[hdwmy](?:/\\d+[hdwmy])?)*"))))
+            ;; written out six times: a group repeated without end is read with a call for each
+            (g (format nil "~v@{~a~:*~}" 6 "(?: +(?:\\.\\+|\\+\\+|\\+|--|-)\\d+[hdwmy](?:/\\d+[hdwmy])?)?")))))
 
 (defun org-rule-timestamp-body (&optional groups)
   "What a timestamp by rule holds between its brackets, as a pattern: %%, its
@@ -421,7 +422,7 @@ long alone. The timestamps and the times are groups.")
 
 (defparameter *org-paragraph-separate*
   (concatenate 'string
-               "(?i)(?:\\*+ |\\[fn:[-_\\w]+\\]|%%\\(|[ \\t]*(?:$|\\||\\+(?:-+\\+)+[ \\t]*$"
+               "(?i)(?:\\*+ |\\[fn:[-_\\w]+\\]|%%\\(|[ \\t]*(?:$|\\||\\+-(?![-+]*\\+\\+)[-+]*\\+[ \\t]*$"
                 "|#(?: |$|\\+(?:BEGIN_|\\S[^\\s:]*:|\\S[^\\s\\[]*\\[.*\\]:))"
                 "|:(?: |$|[-_\\w]+:[ \\t]*$)"
                 "|-{5,}[ \\t]*$"
@@ -486,17 +487,16 @@ as the parser reads one, a counter before it allowed; the checkbox is a group.")
   "The start of a list item's first line, its parts: bullet, counter, checkbox.
 Its tag follows (ORG-ITEM-TAG-MARK).")
 
-(defun org-item-tag-mark (text start end &key from-end)
+(defun org-item-tag-mark (text start end)
   "Where the :: that ends a list item's tag begins in TEXT, one with a blank
-before it, not before START, and a blank or END after it: the first one, the last
-with FROM-END; NIL for none. Complexity: O(END - START)."
+before it, not before START, and a blank or END after it, the last one: the tag
+may hold others (- a :: b :: c is c, tagged a :: b); NIL for none. Complexity:
+O(END - START)."
   (flet ((mark-p (i)
            (and (char= (char text i) (char text (1+ i)) #\:)
                 (space-or-tab-char-p (char text (1- i)))
                 (or (= (+ i 2) end) (space-or-tab-char-p (char text (+ i 2)))))))
-    (if from-end
-        (loop for i from (- end 2) above start when (mark-p i) return i)
-        (loop for i from (1+ start) to (- end 2) when (mark-p i) return i))))
+    (loop for i from (- end 2) above start when (mark-p i) return i)))
 
 (defun org-tags-at-end (text start end)
   "The tags at the end of the headline of TEXT from START to END, :work:urgent:
@@ -515,7 +515,7 @@ from the end backwards."
                 (if word (1+ word) start))
               (1+ begin) (1+ tags-end)))))
 
-(defparameter *org-drawer-re* "[ \\t]*:((?:\\w|[-_])+):[ \\t]*$"
+(defparameter *org-drawer-re* "[ \\t]*:([-\\w]+):[ \\t]*$"
   "A drawer's first line, its name.")
 
 (defparameter *org-drawer-end-re* "(?i)[ \\t]*:END:[ \\t]*$"
@@ -622,16 +622,42 @@ list read last for an item in more than one; NIL before the first list.")
   "Call FUNCTION with the value of each #+NAME: line of TEXT, its NAME one of
 NAMES in any case, in order: what follows the colon, blanks about it left out,
 \"\" for nothing; with PLACES, with where the line begins and ends in TEXT
-too. The lines of its blocks (#+begin_ to #+end_) are passed over.
+too. The lines of its blocks (#+begin_NAME to #+end_NAME) are passed over; one
+not closed before the next headline is none, as for the parser.
 Complexity: O(the length of TEXT)."
-  (flet ((begins-p (prefix at end) (and (<= (+ at (length prefix)) end)
-                                        (string-equal prefix text :start2 at :end2 (+ at (length prefix))))))
-    (let ((length (length text)) (in-block nil))
+  (let ((length (length text))
+        ;; the name of the block a line is in, and where each #+end_NAME last stands before the next headline
+        (block-name nil) (ends nil))
+    (labels ((begins-p (prefix at end)
+               (and (<= (+ at (length prefix)) end)
+                    (string-equal prefix text :start2 at :end2 (+ at (length prefix)))))
+             (line-end (start) (or (position #\Newline text :start start) length))
+             (headline-p (start end)
+               (let ((after (position #\* text :start start :end end :test #'char/=)))
+                 (and after (> after start) (char= (char text after) #\Space))))
+             (word (from end)
+               (string-downcase
+                (subseq text from (or (position-if #'space-or-tab-char-p text :start from :end end) end))))
+             (section-ends (start)
+               (let ((table (make-hash-table :test 'equal)))
+                 (loop for from = start then (1+ end)
+                       while (< from length)
+                       for end = (line-end from)
+                       until (headline-p from end)
+                       do (let ((at (indentation-end text from end)))
+                            (when (begins-p "#+end_" at end) (setf (gethash (word (+ at 6) end) table) from))))
+                 table)))
       (loop for start = 0 then (1+ end)
-            for end = (or (position #\Newline text :start start) length)
+            for end = (line-end start)
             do (let ((at (indentation-end text start end)))
-                 (cond (in-block (when (begins-p "#+end_" at end) (setf in-block nil)))
-                       ((begins-p "#+begin_" at end) (setf in-block t))
+                 (cond ((headline-p start end) (setf block-name nil ends nil))
+                       (block-name (when (and (begins-p "#+end_" at end) (string= block-name (word (+ at 6) end)))
+                                     (setf block-name nil)))
+                       ((begins-p "#+begin_" at end)
+                        (unless ends (setf ends (section-ends start)))
+                        ;; one never closed before the next headline is no block
+                        (let ((name (word (+ at 8) end)))
+                          (when (> (gethash name ends -1) start) (setf block-name name))))
                        ((begins-p "#+" at end)
                         (let ((colon (position #\: text :start at :end end)))
                           (when (and colon (find-if (lambda (name)
@@ -707,6 +733,18 @@ parent. NIL when there is none."
                  (org-children-in-range node position (1+ position) #'walk))))
       (walk tree))
     found))
+
+(defun org-as-written-p (tree position)
+  "True when the character POSITION of the text TREE is a parse of is in text
+Org keeps as it is written and reads nothing in: a source, example, export or
+comment block, a line of fixed width or a comment, ~code~ or =verbatim=."
+  (and (org-node-at tree position
+                    (lambda (node)
+                      (member (org-node-type node)
+                              '(src-block example-block export-block comment-block comment fixed-width
+                                code verbatim inline-src-block)))
+                    :titles t)
+       t))
 
 (defun org-node-written-end (node)
   "The character where NODE's text ends: its end less POST-BLANK, the spaces
@@ -1215,7 +1253,7 @@ once, whatever the number of edits."
                      (and (plusp (length first)) first)))
          (rest (if language (string-trim *org-blanks* (subseq words (length language))) "")))
     (multiple-value-bind (start end)
-        (cl-ppcre:scan "^(?:[-+][A-Za-z](?:[ \\t]+(?:\"[^\"]*\"|[^-+ \\t:]\\S*))?[ \\t]*)+" rest)
+        (cl-ppcre:scan "^(?:[-+][A-Za-z](?:[ \\t]+(?:\"[^\"]*\"|[^-+ \\t:]\\S*))?[ \\t]*){1,1000}" rest)
       (let ((switches (and start (string-trim *org-blanks* (subseq rest start end))))
             (params (string-trim *org-blanks* (if start (subseq rest end) rest))))
         (values language (and (plusp (length switches)) switches) (and (plusp (length params)) params))))))
@@ -1332,7 +1370,7 @@ are never closed."
              (org-scan (bullet counter checkbox) *org-full-item-re* p
                ;; a numbered item has no tag: " :: " is text in it
                (let ((mark (and (find-if (lambda (c) (find c "-+*")) bullet)
-                                (org-item-tag-mark *org-text* match-end (org-line-end p) :from-end t))))
+                                (org-item-tag-mark *org-text* match-end (org-line-end p)))))
                  (push (list p indent bullet counter checkbox (and mark (subseq *org-text* match-end (1- mark))) nil)
                        open)))
              (setf p (org-next-line p))))
@@ -1380,9 +1418,10 @@ are never closed."
       (let* ((contents-begin
                (org-scan () *org-full-item-re* begin
                          (let ((after (if tag
-                                          ;; past the first " :: " of the line
-                                          (+ 2 (org-item-tag-mark *org-text* (+ begin 1 (org-leading-blanks *org-text* begin))
-                                                                  (org-line-end begin)))
+                                          ;; past the " :: " that ends its tag
+                                          (+ 2 (org-item-tag-mark
+                                                *org-text* (+ begin 1 (org-leading-blanks *org-text* begin))
+                                                (org-line-end begin)))
                                           match-end)))
                            (org-skip-blanks-forward after end))))
              (contents-begin (and (< contents-begin end)
@@ -1396,8 +1435,11 @@ are never closed."
                                                             (and checkbox
                                                                  (list :checkbox (case (char checkbox 1)
                                                                                    (#\X 'on) (#\- 'trans) (t 'off))))
-                                                            (and counter (list :counter (or (whole-number counter)
-                                                                                            counter)))
+                                                            (and counter
+                                                                 (list :counter
+                                                                       (or (whole-number counter :most-digits 9)
+                                                                           (and (alpha-char-p (char counter 0))
+                                                                                counter))))
                                                             (and tag (list :tag tag))))))
         (setf (org-node-post-blank node) (org-count-lines (or contents-end begin) end))
         node))))
@@ -1607,23 +1649,32 @@ tells."
   "True when C is white space around markup (*ORG-WHITE-SPACE*)."
   (member c *org-white-space*))
 
+(defun org-emphasis-space-p (c)
+  "True when C is a space beside a mark of emphasis: white space (ORG-SPACE-P),
+or a space of another width, the no-break and the zero-width one too, as Org
+takes them: with a zero-width space, emphasis stands inside a word."
+  (or (org-space-p c)
+      (and c
+           (let ((code (char-code c)))
+             (or (<= #x2000 code #x200B) (member code '(#xA0 #x202F #x205F #x3000)))))))
+
 (defun org-emphasis-parser (p mark type)
   "The emphasis of TYPE marked by MARK at P (*bold*, /italic/...): MARK after
-the line's start, a space or one of -('\"{, its contents beginning and ending
-with what is no space, the closing MARK before a space, punctuation or the
-line's end."
+the line's start, a space (ORG-EMPHASIS-SPACE-P) or one of -('\"{, its
+contents beginning and ending with what is no space, the closing MARK before a
+space, punctuation or the line's end."
   (let ((before (and (> p *org-object-begin*) (let ((c (org-char (1- p)))) (and (not (eql c #\Newline)) c))))
         (miss (getf *org-emphasis-misses* mark)))
-    (when (and (or (null before) (org-space-p before) (find before "-('\"{"))
-               (org-char (1+ p)) (not (org-space-p (org-char (1+ p))))
+    (when (and (or (null before) (org-emphasis-space-p before) (find before "-('\"{"))
+               (org-char (1+ p)) (not (org-emphasis-space-p (org-char (1+ p))))
                (not (and miss (>= (+ p 2) miss))))
       (or (loop for q from (+ p 2) below *org-object-limit*
                 for c = (org-char q)
-                when (and (eql c mark) (not (org-space-p (org-char (1- q))))
+                when (and (eql c mark) (not (org-emphasis-space-p (org-char (1- q))))
                           (let ((after (org-char (1+ q))))
                             (or (null after)
                                 (>= (1+ q) *org-object-limit*)
-                                (org-space-p after)
+                                (org-emphasis-space-p after)
                                 (find after "-.,;:!?'\")}\\["))))
                   return (let ((node (make-org-node type :begin p)))
                            (if (member type '(code verbatim))
@@ -1672,6 +1723,29 @@ math, (LATEX . MATH), as data/org-entities.txt lists them.")
                                                :begin p :properties (list :name name :use-brackets-p brackets-p))
                                 end))))))
 
+(defun org-entities-as-characters (text)
+  "TEXT with each entity Org knows (\\ouml, \\ouml{}) as the character it stands for."
+  (if (find #\\ text)
+      (cl-ppcre:regex-replace-all "\\\\(there4|sup[123]|frac[13][24]|[a-zA-Z]+)(\\{\\})?" text
+                                  (lambda (match name braces)
+                                    (declare (ignore braces))
+                                    (or (gethash name *org-entities*) match))
+                                  :simple-calls t)
+      text))
+
+(defun org-latex-arguments-end (p)
+  "Where the arguments of a LaTeX command that begin at P end, on its line: one
+after another in [ ] or { }, none holding a bracket of its own; P when none
+does. Any number of them."
+  (let ((limit (org-line-end p)))
+    (loop
+      (let* ((open (and (< p limit) (org-char p)))
+             (close (case open
+                      (#\[ (position-if (lambda (c) (find c "][{}")) *org-text* :start (1+ p) :end limit))
+                      (#\{ (position-if (lambda (c) (find c "{}")) *org-text* :start (1+ p) :end limit)))))
+        (unless (and close (eql (org-char close) (if (eql open #\[) #\] #\}))) (return p))
+        (setf p (1+ close))))))
+
 (defun org-latex-fragment-parser (p)
   "The LaTeX fragment at P: \\=\\(...\\=\\), \\=\\[...\\=\\], $...$, $$...$$ or a \\=\\command."
   (let ((end
@@ -1679,7 +1753,7 @@ math, (LATEX . MATH), as data/org-entities.txt lists them.")
             (#\\ (case (org-char (1+ p))
                    (#\( (let ((close (org-search-close "\\)" (+ p 2)))) (and close (+ close 2))))
                    (#\[ (let ((close (org-search-close "\\]" (+ p 2)))) (and close (+ close 2))))
-                   (t (org-scan () "\\\\[a-zA-Z]+\\*?(?:\\[[^][\\n{}]*\\]|\\{[^{}\\n]*\\})*" p match-end))))
+                   (t (org-scan () "\\\\[a-zA-Z]+\\*?" p (org-latex-arguments-end match-end)))))
             (#\$ (cond ((eql (org-char (1+ p)) #\$)
                         (let ((close (org-search-close "$$" (+ p 2)))) (and close (+ close 2))))
                        ((eql (org-char (1- p)) #\$) nil)
@@ -1724,32 +1798,23 @@ or {{{P(...)}}}, in any case.")
 short name R or P too, any case, *ORG-HIDING-MACROS*); NIL for another macro."
   (first (find-if (lambda (names) (member name names :test #'string-equal)) *org-hiding-macros*)))
 
-(defun org-hiding-name-end (text from)
-  "Where the ( after a name of *ORG-HIDING-MACROS* stands, the name beginning at
-FROM of TEXT, in any case; NIL when no such name and ( begin there."
-  (dolist (names *org-hiding-macros*)
-    (dolist (name names)
-      (let ((paren (+ from (length name))))
-        (when (and (< paren (length text))
-                   (char= (char text paren) #\()
-                   (string-equal name text :start2 from :end2 paren))
-          (return-from org-hiding-name-end paren))))))
-
-(defun map-org-hiding-calls (function text &key every-opening)
-  "Call FUNCTION on each call in TEXT of a macro that hides its text
-\(*ORG-HIDING-MACROS*), over lines as ORG-MACRO-PARSER reads one and in the
-order of the text, with five arguments: where the call begins, where it ends,
-its name as written, and where its text begins and ends. The next call is looked
-for after the end of the last, or with EVERY-OPENING after its opening, so that
-calls begun inside another are found too. One pass through TEXT, however many
-calls are opened and never closed."
+(defun map-org-hiding-calls (function text &key every-opening (hiding-p #'org-hiding-kind))
+  "Call FUNCTION on each call in TEXT of a macro that hides its text, those
+HIDING-P, a function of a macro's name, is true of (*ORG-HIDING-MACROS* unless
+given), over lines as ORG-MACRO-PARSER reads one and in the order of the text,
+with five arguments: where the call begins, where it ends, its name as written,
+and where its text begins and ends. The next call is looked for after the end
+of the last, or with EVERY-OPENING after its opening, so that calls begun
+inside another are found too. One pass through TEXT, however many calls are
+opened and never closed."
   (let ((at 0) (closer nil))
     (loop
       (let ((open (search "{{{" text :start2 at)))
         (unless open (return))
         (let* ((name (+ open 3))
-               (paren (org-hiding-name-end text name)))
-          (if paren
+               (paren (position-if-not (lambda (c) (or (alphanumericp c) (find c "-_"))) text :start name)))
+          (if (and paren (char= (char text paren) #\()
+                   (funcall hiding-p (subseq text name paren)))
               (let ((inside (1+ paren)))
                 (unless (and closer (>= closer inside))
                   (setf closer (search ")}}}" text :start2 inside)))
@@ -1758,7 +1823,150 @@ calls are opened and never closed."
                 (setf at (if every-opening (1+ open) (+ closer 4))))
               (setf at (1+ open))))))))
 
-(defparameter *org-macro-call-re* "\\{\\{\\{([a-zA-Z][-\\w]*)\\(((?:.|\\n)*?)\\)\\}\\}\\}"
+(defun org-mark-crossed-p (inside)
+  "True when INSIDE, the text between a mark's parentheses, holds the beginning of
+another macro call, or its end: the mark was not closed where it was meant to be.
+A call with no arguments ({{{author}}}) is whole there."
+  (let ((rest (if (search "{{{" inside)
+                  (cl-ppcre:regex-replace-all "\\{\\{\\{[-\\w]+\\}\\}\\}" inside "")
+                  inside)))
+    (and (or (search "{{{" rest) (search "}}}" rest)) t)))
+
+(defparameter *org-invisible-characters* '(#\Soft_hyphen #\Zero_width_space #\Zero_width_non-joiner #\Zero_width_joiner
+                                           #\Word_joiner #\Zero_width_no-break_space)
+  "Characters that draw nothing, which may stand unseen in the name of a macro.")
+
+(defparameter *org-mark-opening-scanner*
+  (let ((unseen (coerce *org-invisible-characters* 'string)))
+    (cl-ppcre:create-scanner
+     (format nil "(\\{[\\s{]{0,20})([a-zA-Z~a][-\\w~a]*)?(\\s*)|\\\\([a-zA-Z]+)[ \\t]*\\{" unseen unseen)))
+  "The beginning of what may be a macro call written nearly right: braces, blanks or
+line ends among them, and a name or none, blanks or line ends before and after it,
+characters that draw nothing in it; or a LaTeX command and its brace.")
+
+(defparameter *org-mark-shortest-word* 3
+  "The fewest letters a word of the text has for R or P with one brace before it,
+{R(Zaphod)}, or as a LaTeX command, \\R{Zaphod}, to be taken for a mark written nearly
+right, not for a formula.")
+
+(defun org-mark-text-end (text at)
+  "Where the text of a mark whose words begin at AT in TEXT ends, a bracket or a line end,
+looked for as far as says whether there is a word."
+  (let ((most (min (length text) (+ at 200))))
+    (or (position-if (lambda (c) (find c '(#\) #\] #\} #\Newline))) text :start at :end most) most)))
+
+(defun org-mark-words-p (text at)
+  "True when the text of a mark that begins at AT in TEXT has a letter or a digit."
+  (and (<= at (length text)) (find-if #'alphanumericp text :start at :end (org-mark-text-end text at))))
+
+(defun org-mark-long-word-p (text at)
+  "True when the text of a mark that begins at AT in TEXT has a word of
+*ORG-MARK-SHORTEST-WORD* letters or more."
+  (let ((run 0))
+    (loop for i from at below (org-mark-text-end text at)
+          do (setf run (if (alpha-char-p (char text i)) (1+ run) 0))
+          thereis (>= run *org-mark-shortest-word*))))
+
+(defun org-mark-first-brace (text start end)
+  "The first brace of those of TEXT from START to END that may begin a mark: a brace with a
+blank after it is words, and only the braces after it are looked at."
+  (loop for at = start then after
+        for after = (and (< (1+ at) end) (org-space-p (char text (1+ at)))
+                         (position #\{ text :start (1+ at) :end end))
+        while after finally (return at)))
+
+(defun org-mark-nameless-p (text at)
+  "True when what follows three braces, from AT in TEXT, is no name of a macro but comes to
+a text in brackets on the same line: {{{*R*(Otago)}}}, {{{\\R(Otago)}}}. Not so for a
+macro's own text, whose argument may be the name: {{{$1($2)}}}."
+  (let ((bracket (position-if (lambda (c) (find c "([{}")) text :start at :end (string-line-end text at))))
+    (and bracket
+         (find (char text bracket) "([")
+         (char/= (char text at) #\$)
+         (org-mark-words-p text (1+ bracket))
+         t)))
+
+(defun map-org-broken-marks (function text &key hiding-p known-p names commands)
+  "Call FUNCTION on each place of TEXT where a mark that hides text is written nearly
+right, so that Org reads none there, with four arguments: where it begins, the name as
+written, what is wrong with it, in words, and how sure it is to be a mark: :MARK, three
+braces and the name of a macro that hides, or one near it; :NEAR, two braces and such a
+name, longer than R and P; :COMMAND, \\redact{Otago}, looked for with COMMANDS;
+:LETTER, two braces and R or P; :WEAK, what is easily ordinary text: one brace,
+\\R{Otago}, three braces round no name or that of a macro nobody defined. HIDING-P and
+KNOWN-P are functions of a macro's name, true of one that hides text and of one that is
+defined; NAMES are the names a wrong one may be a mistyping of (NAME-NEAR-P). One whose
+text has no letter or digit is passed over; so is one with a blank after its first brace
+\({ R(x)}) but for what follows it, and one whose braces are kept apart by a zero-width
+space, which makes it words (*ORG-ZERO-WIDTH-SPACE*). One pass through TEXT."
+  (let ((closer nil) (n (length text)))
+    (labels ((closer-after (at)
+               (unless (and closer (>= closer at)) (setf closer (or (search ")}}}" text :start2 at) n)))
+               (and (< closer n) closer))
+             (words-p (at) (org-mark-words-p text at))
+             (long-word-p (at) (org-mark-long-word-p text at))
+             (near-p (name)
+               (some (lambda (known)
+                       (and (> (length known) 3)
+                            (or (name-near-p name known) (uiop:string-prefix-p known (string-downcase name)))))
+                     names))
+             (look-at-three (start blanks written name next paren hiding inside)
+               (cond ((null written)
+                      (when (org-mark-nameless-p text (if (find next "([{") (1- inside) inside))
+                        (funcall function start "" "has no name of a macro after its three braces" :weak)))
+                     ((and hiding (words-p inside))
+                      (let ((why (cond ((string/= name written) "has a character that draws nothing in its name")
+                                       (blanks "has a space or a line end beside its name or its braces")
+                                       ((not paren) "has no ( after its name")
+                                       (t (let ((close (closer-after inside)))
+                                            (cond ((null close) "is never closed with )}}}")
+                                                  ((org-mark-crossed-p (subseq text inside close))
+                                                   "is not closed with )}}} before the next call")))))))
+                        (when why (funcall function start name why :mark))))
+                     ((or hiding (funcall known-p name)))
+                     ((and (> (length name) 2) (near-p name) (or (eql next #\}) (words-p inside)))
+                      (funcall function start name
+                               "is no macro of the note's, and near the name of one that hides text" :mark))
+                     ((or (eql next #\}) (words-p inside))
+                      (funcall function start name "is a macro nobody defines" :weak))))
+             (look-at-call (start end braces blanks written)
+               (let* ((name (remove-if (lambda (c) (find c *org-invisible-characters*)) (or written "")))
+                      (next (and (< end n) (char text end)))
+                      (paren (eql next #\())
+                      (bracket (and (find next "([{") t))
+                      (hiding (and (plusp (length name)) (funcall hiding-p name)))
+                      ;; R and P alone are easily a formula's letters
+                      (long (> (length name) 2))
+                      (inside (if bracket (1+ end) end)))
+                 (cond ((null next))
+                       ((>= braces 3)
+                        (look-at-three start blanks (and (plusp (length name)) written) name next paren hiding
+                                       inside))
+                       ((or (not hiding) (eql next #\})))
+                       ((= braces 2)
+                        (when (and (or long bracket) (words-p inside))
+                          (funcall function start name "has two braces where three begin a macro"
+                                   (if long :near :letter))))
+                       ((and bracket (if long (words-p inside) (long-word-p inside)))
+                        (funcall function start name "has one brace where three begin a macro" :weak))))))
+      (cl-ppcre:do-scans (start end starts ends *org-mark-opening-scanner* text)
+        (unless (and (plusp start) (char= (char text (1- start)) (char *org-zero-width-space* 0)))
+          (if (aref starts 0)
+              (let* ((open-end (aref ends 0))
+                     (first (org-mark-first-brace text start open-end))
+                     (braces (count #\{ text :start first :end open-end)))
+                (when (or (= first start) (>= braces 3))
+                  (unless (and (< (1+ first) n) (< (1+ first) open-end) (org-space-p (char text (1+ first))))
+                    (look-at-call first end braces
+                                  (or (find #\{ text :start first :end open-end :test #'char/=)
+                                      (< (aref starts 2) (aref ends 2)))
+                                  (and (aref starts 1) (subseq text (aref starts 1) (aref ends 1)))))))
+              (let ((name (subseq text (aref starts 3) (aref ends 3))))
+                (when (and commands (member name '("R" "redact") :test #'string=) (long-word-p end))
+                  (funcall function start name "is written as a LaTeX command"
+                           (if (string= name "R") :weak :command))))))))))
+
+(defparameter *org-macro-call-re* "\\{\\{\\{([a-zA-Z][-\\w]*)\\(([\\s\\S]*?)\\)\\}\\}\\}"
   "A call of a macro with arguments, as ORG-MACRO-PARSER reads one: its name
 and what is between its parentheses as its two groups.")
 
@@ -1818,12 +2026,25 @@ holds its arguments, :INSIDE all that is between its parentheses as written."
 (defun org-script-parser (p type)
   "The subscript or superscript (TYPE) at P, after what is no space: _x, ^{...}."
   (when (and (> p *org-object-begin*) (org-char (1- p)) (not (org-space-p (org-char (1- p)))))
-    (org-scan (braced plain) "[_^](?:(\\{(?:[^{}]|\\{[^{}]*\\})*\\})|(\\*|[+-]?[\\p{Alnum}.,\\\\]*\\p{Alnum}))" p
-      (let ((node (make-org-node type :begin p :properties (list :use-brackets-p (and braced t)))))
-        (if braced
-            (setf (org-node-contents-begin node) (+ p 2) (org-node-contents-end node) (1- match-end))
-            (setf (org-node-contents-begin node) (1+ p) (org-node-contents-end node) (+ p 1 (length plain))))
-        (org-object-finish node match-end)))))
+    (let* ((braced (eql (org-char (1+ p)) #\{))
+           (end (if braced
+                    (org-script-end (1+ p))
+                    (org-scan () "[_^](?:\\*|[+-]?[\\p{Alnum}.,\\\\]*\\p{Alnum})" p match-end))))
+      (when end
+        (let ((node (make-org-node type :begin p :properties (list :use-brackets-p braced))))
+          (setf (org-node-contents-begin node) (if braced (+ p 2) (1+ p))
+                (org-node-contents-end node) (if braced (1- end) end))
+          (org-object-finish node end))))))
+
+(defun org-script-end (p)
+  "Where the script in braces beginning at P ends, just past its }, on its line:
+braces within it are balanced and hold none of their own. NIL when it does not
+end so."
+  (let ((depth 0))
+    (loop for q from p below (org-line-end p)
+          do (case (org-char q)
+               (#\{ (when (> (incf depth) 2) (return nil)))
+               (#\} (when (zerop (decf depth)) (return (1+ q))))))))
 
 (defun org-balanced-end (p open close)
   "Where the bracketed text beginning at P with OPEN ends, just past its CLOSE,
@@ -2006,16 +2227,25 @@ before [, ] or the end halved."
                                              (if (plusp (length bracket)) (concatenate 'string "\\" bracket) "")))
                               :simple-calls t))
 
-(defparameter *org-bracket-link-scanner*
-  (cl-ppcre:create-scanner "\\[\\[((?:[^]\\\\]|\\\\.)*)\\](?:\\[(.*?)\\])?\\]")
-  "A bracket link, [[TARGET][LABEL]] or [[TARGET]], its target as written and
-its label the groups.")
+(defun org-link-target-stop (text from)
+  "Where the target of a bracket link beginning at FROM of TEXT stops: at the
+first ] no backslash escapes, or at a backslash with nothing after it on its
+line; the length of TEXT when at neither."
+  (loop with k = from and n = (length text)
+        while (< k n)
+        do (case (char text k)
+             (#\] (return k))
+             (#\\ (if (and (< (1+ k) n) (char/= (char text (1+ k)) #\Newline))
+                       (incf k 2)
+                       (return k)))
+             (t (incf k)))
+        finally (return n)))
 
 (defun org-links-as-labels (text)
   "TEXT with each bracket link written as it is shown: [[target][label]] as
 label, [[target]] as its target with the backslashes of its escapes taken off.
-The links are those *ORG-BRACKET-LINK-SCANNER* finds, a label ending at the
-first ]] on its line. Linear in TEXT's length."
+A target ends as ORG-LINK-TARGET-STOP says, a label at the first ]] on its
+line. Linear in TEXT's length."
   (let ((n (length text))
         (target-end -1)
         (closing -1)
@@ -2023,40 +2253,29 @@ first ]] on its line. Linear in TEXT's length."
         (copied 0)
         (out nil)
         (i (or (search "[[" text) (length text))))
-    (flet ((stop (from)
-             ;; the ] ending a target begun at FROM, or a backslash with nothing after it on its line; N for none
-             (loop with k = from
-                   while (< k n)
-                   do (case (char text k)
-                        (#\] (return k))
-                        (#\\ (if (and (< (1+ k) n) (char/= (char text (1+ k)) #\Newline))
-                                  (incf k 2)
-                                  (return k)))
-                        (t (incf k)))
-                   finally (return n))))
-      (loop while (< (1+ i) n)
-            do (if (and (char= (char text i) #\[) (char= (char text (1+ i)) #\[))
-                   (let* ((start (+ i 2))
-                          (q (progn (when (< target-end start) (setf target-end (stop start)))
-                                    target-end))
-                          (end nil)
-                          (label nil))
-                     (when (and (< q n) (char= (char text q) #\]) (< (1+ q) n))
-                       (case (char text (1+ q))
-                         (#\] (setf end (+ q 2)))
-                         (#\[ (when (< closing (+ q 2))
-                                (setf closing (or (search "]]" text :start2 (+ q 2)) n)))
-                              (when (< line-end (+ q 2))
-                                (setf line-end (or (position #\Newline text :start (+ q 2)) n)))
-                              (when (< closing line-end)
-                                (setf end (+ closing 2)
-                                      label (subseq text (+ q 2) closing))))))
-                     (cond (end (unless out (setf out (make-string-output-stream)))
-                                (write-string text out :start copied :end i)
-                                (write-string (or label (org-link-unescape (subseq text start q))) out)
-                                (setf copied end i end))
-                           (t (incf i))))
-                   (incf i))))
+    (loop while (< (1+ i) n)
+          do (if (and (char= (char text i) #\[) (char= (char text (1+ i)) #\[))
+                 (let* ((start (+ i 2))
+                        (q (progn (when (< target-end start) (setf target-end (org-link-target-stop text start)))
+                                  target-end))
+                        (end nil)
+                        (label nil))
+                   (when (and (< q n) (char= (char text q) #\]) (< (1+ q) n))
+                     (case (char text (1+ q))
+                       (#\] (setf end (+ q 2)))
+                       (#\[ (when (< closing (+ q 2))
+                              (setf closing (or (search "]]" text :start2 (+ q 2)) n)))
+                            (when (< line-end (+ q 2))
+                              (setf line-end (or (position #\Newline text :start (+ q 2)) n)))
+                            (when (< closing line-end)
+                              (setf end (+ closing 2)
+                                    label (subseq text (+ q 2) closing))))))
+                   (cond (end (unless out (setf out (make-string-output-stream)))
+                              (write-string text out :start copied :end i)
+                              (write-string (or label (org-link-unescape (subseq text start q))) out)
+                              (setf copied end i end))
+                         (t (incf i))))
+                 (incf i)))
     (cond (out (write-string text out :start copied)
                (get-output-stream-string out))
           (t text))))
@@ -2120,23 +2339,56 @@ does not run on through the line at each place the object might begin."
          (stop (or (position-if-not test *org-text* :start (min start end) :end end) end)))
     (min end (+ stop 1 more))))
 
-(defun org-bracket-link-reach (p)
-  "Just past the first [ or ] not escaped by a backslash after the [[ at P, or
-the end of the stretch whose objects are parsed: as far as the target of a
-link beginning there can go."
-  (do ((q (+ p 2) (1+ q)))
-      ((>= q *org-object-limit*) *org-object-limit*)
-    (case (org-char q)
-      (#\\ (incf q))
-      ((#\[ #\]) (return (1+ q))))))
+(defun org-bracket-target-end (p)
+  "Where the target of the bracket link beginning at P ends: at the ] after it,
+no [ or ] in it but those a backslash escapes; NIL when no link begins there."
+  (when (eql (org-char (1+ p)) #\[)
+    (loop with q = (+ p 2)
+          while (< q *org-object-limit*)
+          do (case (org-char q)
+               (#\\ (when (member (org-char (1+ q)) '(nil #\Newline)) (return nil))
+                    (incf q 2))
+               (#\[ (return nil))
+               (#\] (return (and (> q (+ p 2)) q)))
+               (t (incf q))))))
+
+(defun org-plain-link-end (from)
+  "Where the path of a plain link beginning at FROM ends, on its line: characters
+that are no blank, bracket or parenthesis, and parentheses that hold such
+characters and parentheses of their own once more; it ends at the last of them
+that is no punctuation, a / or a parenthesis. NIL when that leaves no path of two
+or more."
+  (let ((limit (org-line-end from)))
+    (labels ((path-char-p (c) (not (find c '(#\Space #\Tab #\Newline #\( #\) #\[ #\] #\< #\>))))
+             (parenthesis-end (p depth)
+               ;; just past the ) of the ( at P, NIL when it is not closed as said
+               (loop with q = (1+ p)
+                     while (< q limit)
+                     do (let ((c (org-char q)))
+                          (cond ((eql c #\)) (return (1+ q)))
+                                ((path-char-p c) (incf q))
+                                ((and (eql c #\() (plusp depth))
+                                 (setf q (or (parenthesis-end q (1- depth)) (return nil))))
+                                (t (return nil)))))))
+      (loop with p = from and end = nil
+            while (< p limit)
+            for c = (org-char p)
+            for next = (cond ((path-char-p c) (1+ p)) ((eql c #\() (parenthesis-end p 1)))
+            while next
+            do (when (and (> p from)
+                          (or (find c "/(")
+                              (not (or (org-space-p c) (find c "!\"#$%&')*+,-.:;=?@\\^_`{|}~")))))
+                 (setf end next))
+               (setf p next)
+            finally (return end)))))
 
 (defun org-link-parser (p)
   "The link at P: [[TARGET][DESCRIPTION]], [[TARGET]], <TYPE:PATH> or a plain TYPE:PATH."
   (case (org-char p)
     (#\[
-     ;; looked for no further than the first bracket not escaped, where the target ends if anywhere
-     (org-scan (target) ("\\[\\[((?:[^][\\\\]|\\\\.)+)\\]" :end (org-bracket-link-reach p)) p
-       (let* ((after match-end)
+     (alexandria:when-let* ((target-end (org-bracket-target-end p)))
+       (let* ((target (subseq *org-text* (+ p 2) target-end))
+              (after (1+ target-end))
               (description-end (and (eql (org-char after) #\[)
                                     (org-search-close "]]" after)))
               (end (cond (description-end (+ description-end 2))
@@ -2160,16 +2412,15 @@ link beginning there can go."
                             match-end))))
     (t
      (when (or (<= p *org-object-begin*) (not (alphanumericp (org-char (1- p)))))
-       (org-scan (type path) #.(concatenate 'string
-                                          "([a-z]+):((?:[^][ \\t\\n()<>]"
-                                          "|\\((?:[^][ \\t\\n()<>]|\\([^][ \\t\\n()<>]*\\))*\\))+"
-                                          "(?:[^\\s!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~]|/"
-                                          "|\\((?:[^][ \\t\\n()<>]|\\([^][ \\t\\n()<>]*\\))*\\)))")
-                p
+       (org-scan (type) "([a-z]+):" p
          (when (member type *org-link-types* :test #'string=)
-           (org-object-finish (make-org-node 'link :begin p :properties (list :type type :path path :format 'plain
-                                                                              :raw-link (format nil "~a:~a" type path)))
-                              match-end)))))))
+           (let ((end (org-plain-link-end match-end)))
+             (when end
+               (let ((path (subseq *org-text* match-end end)))
+                 (org-object-finish (make-org-node 'link :begin p
+                                                        :properties (list :type type :path path :format 'plain
+                                                                          :raw-link (subseq *org-text* p end)))
+                                    end))))))))))
 
 ;;; Table cells
 

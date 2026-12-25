@@ -44,15 +44,20 @@ named keys, which play others): past that, the innermost fails.")
 (defvar *keys-plays-within* 0
   "How many plays of recorded keys run now, one inside another.")
 
+(defun quit-play ()
+  "Stop the play of recorded keys, when one goes on, as \\`C-g' does: the next
+key it gives quits what reads it. True when one went on."
+  (let ((playing (and *editor* (editor-keys-playing *editor*))))
+    (when playing
+      (setf (playing-failed playing) :quit)
+      t)))
+
 (defun quit-while-playing-p ()
   "While recorded keys play, read what is waiting to be read: true when
 \\`C-g' is among it, which stops the play, the next key it gives then
 quitting what reads it; the other keys are kept for after the play. NIL
 when no keys play."
-  (let ((playing (and *editor* (editor-keys-playing *editor*))))
-    (when (and playing (pending-quit-p *editor*))
-      (setf (playing-failed playing) :quit)
-      t)))
+  (and *editor* (editor-keys-playing *editor*) (pending-quit-p *editor*) (quit-play)))
 
 (defvar *plays-edits* '()
   "While recorded keys play, one cell for each play under way, the innermost

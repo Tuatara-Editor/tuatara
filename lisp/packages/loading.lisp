@@ -47,10 +47,14 @@ session, once it has looked after the caches beside it; NIL before.")
 Common Lisp (SBCL). The first time it is asked for in a session, it is marked
 as used now, and those of other Tuataras not marked so for
 *PACKAGE-CACHE-UNUSED-SECONDS* are deleted in the background: another Tuatara
-that loads its packages at least that often keeps its own."
+that loads its packages at least that often keeps its own. Asked for by the init
+file, this is done once that is read (TUATARA.IO:WHEN-OWN-DIRECTORIES-FREE)."
   (let* ((sbcl (format nil "~a~a/" (packages-compiled-directory)
                        (tuatara.io:percent-encoded (lisp-implementation-version) :safe "._-")))
          (here (format nil "~a~a/" sbcl (tuatara-identity))))
+    (when tuatara.io:*own-directories-held-back*
+      (tuatara.io:when-own-directories-free 'package-cache #'package-cache)
+      (return-from package-cache here))
     (unless (equal *package-cache-looked-at* here)
       (setf *package-cache-looked-at* here)
       (if (tuatara.io:path-kind (string-right-trim "/" here) :follow nil)
@@ -75,7 +79,7 @@ Bank Common Lisp (SBCL) compile it (PACKAGE-CACHE), in directories as its own
 are, fetched/ for a package fetched and local/ for one of a directory of
 yours."
   (let* ((native (tuatara.io:native path))
-         (fetched (tuatara.io:native (packages-directory))))
+         (fetched (packages-directory :name-only t)))
     (concatenate 'string (package-cache)
                  (if (uiop:string-prefix-p fetched native)
                      (concatenate 'string "fetched/" (subseq native (length fetched)))
@@ -84,6 +88,39 @@ yours."
 (defun package-fasl (file)
   "Where the compiled FILE of a package is kept (PACKAGE-CACHE-PLACE)."
   (concatenate 'string (package-cache-place file) ".fasl"))
+
+(defvar *compiled-at-start* '()
+  "The files of packages compiled as the init file is read, before anything may be
+written in the cache, each (PLACE HELD FILE): HELD the compiled file, in memory,
+PLACE where it is kept once it may be (KEEP-COMPILED-LATER), FILE its source.")
+
+(defvar *start-directories* '()
+  "The directories in memory the files of *COMPILED-AT-START* are in, each
+\(BASE . DIRECTORY), BASE one of TUATARA.DEFAULTS:MEMORY-BASES.")
+
+(defun keep-compiled-later ()
+  "Put the files compiled as the init file was read (*COMPILED-AT-START*) in the
+cache, in the background, for the next start: each with the names kept beside it
+\(BESIDE-FASL) first, and none whose source has changed since. Where the cache may
+not be written, as in evidence, they are compiled again each time."
+  (let ((compiled (shiftf *compiled-at-start* '()))
+        (directories (mapcar #'cdr (shiftf *start-directories* '()))))
+    (tuatara.runtime:make-guarded-thread
+     (lambda ()
+       (unwind-protect
+            (loop for (place held file) in compiled
+                  do (ignoring-errors-reported ("keeping ~a" place)
+                       (when (and (tuatara.io:path-kind held)
+                                  (> (file-write-date (native-pathname held)) (file-write-date (native-pathname file))))
+                         (tuatara.io:ensure-private-directory (tuatara.io:parent-path place))
+                         (flet ((keep (from to)
+                                  (tuatara.io:replace-file to (tuatara.io:file-octets from) :mode #o600)))
+                           (dolist (kind '("needs" "defines"))
+                             (keep (beside-fasl held kind) (beside-fasl place kind)))
+                           (keep held place)))))
+         (dolist (directory directories)
+           (ignoring-errors-reported ("deleting ~a" directory) (delete-private-directory directory)))))
+     :name "tuatara keeping compiled packages")))
 
 (defun compiled-directory-of (directory)
   "The directory the files of what is kept in DIRECTORY, of the packages directory, are compiled into."
@@ -136,10 +173,11 @@ other warning."
         (values (first tail) (second tail))))))
 
 (defun needed-name (kind name)
-  "The name NAME of the KIND (:FUNCTION or :VARIABLE) a package's code uses
-without its definition, as kept beside its compiled file: (KIND PACKAGE
-SYMBOL), the names of its symbol's home package and of the symbol, KIND
-:SETF-FUNCTION for (setf NAME); NIL for a symbol in no package."
+  "The name NAME of the KIND (:FUNCTION, :SETF-FUNCTION, :VARIABLE, :CLASS or
+:TYPE) a package's code uses without its definition, or defines, as kept
+beside its compiled file: (KIND PACKAGE SYMBOL), the names of its symbol's
+home package and of the symbol, KIND :SETF-FUNCTION for (setf NAME); NIL for
+a symbol in no package."
   (let* ((setf-p (consp name))
          (symbol (if setf-p (second name) name))
          (home (and (symbolp symbol) (symbol-package symbol))))
@@ -147,7 +185,7 @@ SYMBOL), the names of its symbol's home package and of the symbol, KIND
 
 (defun needed-name-p (thing)
   "True when THING is a name as NEEDED-NAME makes it."
-  (and (consp thing) (member (first thing) '(:function :setf-function :variable))
+  (and (consp thing) (member (first thing) '(:function :setf-function :variable :class :type))
        (consp (rest thing)) (stringp (second thing))
        (consp (cddr thing)) (stringp (third thing)) (null (cdddr thing))))
 
@@ -158,45 +196,62 @@ package or the symbol is not there."
     (and home (find-symbol (third needed) home))))
 
 (defun needed-name-present-p (needed)
-  "True when the function or variable NEEDED (NEEDED-NAME) is defined now."
+  "True when the function, variable, class or type NEEDED (NEEDED-NAME) is
+defined now."
   (let ((symbol (needed-name-symbol needed)))
     (and symbol
          (ecase (first needed)
            (:function (fboundp symbol))
            (:setf-function (fboundp (list 'setf symbol)))
+           (:class (find-class symbol nil))
+           (:type (member (sb-int:info :type :kind symbol) '(:primitive :defined :instance)))
            (:variable (or (boundp symbol)
                           (member (sb-int:info :variable :kind symbol) '(:special :global :constant :macro))))))))
 
 (defparameter *defining-operators*
   '((:function defun defmacro defgeneric define-compiler-macro)
-    (:variable defvar defparameter defconstant define-symbol-macro sb-ext:defglobal))
-  "The operators of the forms that define a function or a variable, each list
-of them after its KIND as NEEDED-NAME takes it; a method of a generic function
-is not one.")
+    (:setf-function defsetf define-setf-expander)
+    (:variable defvar defparameter defconstant define-symbol-macro sb-ext:defglobal)
+    (:class defclass define-condition defstruct)
+    (:type deftype))
+  "The operators of the forms that define a function, a place for SETF, a
+variable, a class (a structure or a condition too) or a type, each list of
+them after its KIND as NEEDED-NAME takes it; a method of a generic function is
+not one.")
 
-(defun core-name-defined (form)
-  "The name of Tuatara's own (EDITOR-PACKAGE-P) that FORM defines as a
-function, macro, generic function or variable (*DEFINING-OPERATORS*), as
-NEEDED-NAME makes it; NIL for any other form, for a name of any other Lisp
-package, for a name of TUATARA-USER it does not export (a file with no Lisp
-package of its own defines its names there) and for a package's setting
-\(DEFINE-PACKAGE-SETTING). Takes a time independent of FORM's size."
+(defun core-names-defined (form)
+  "The names of Tuatara's own (EDITOR-PACKAGE-P) that FORM defines as a
+function, macro, generic function, variable, class or type
+\(*DEFINING-OPERATORS*), and the functions a structure makes of its name and
+slots, each as NEEDED-NAME makes it; NIL for any other form. Left out are a
+name of any other Lisp package, a name of TUATARA-USER it does not export (a
+file with no Lisp package of its own defines its names there) and a package's
+setting (DEFINE-PACKAGE-SETTING). This finds a name taken by accident: a
+package runs with all the editor's rights, and what makes it safe to load is
+who signed it. Takes a time independent of FORM's size, but for a structure's
+slots."
   (let ((kind (and (consp form) (symbolp (first form))
                    (loop for (kind . operators) in *defining-operators*
                          when (member (first form) operators) return kind))))
-    (when (and kind (consp (rest form)))
-      (let* ((name (second form))
-             (symbol (if (and (consp name) (eq (first name) 'setf) (consp (rest name))) (second name) name))
-             (home (and (symbolp symbol) (symbol-package symbol))))
-        (and home (editor-package-p home) (not (get symbol 'package-setting))
-             (or (not (eq home (find-package :tuatara-user)))
-                 (eq :external (nth-value 1 (find-symbol (symbol-name symbol) home))))
-             (needed-name kind name))))))
+    (flet ((core-name (kind name)
+             (let* ((symbol (if (and (consp name) (eq (first name) 'setf) (consp (rest name))) (second name) name))
+                    (home (and (symbolp symbol) (symbol-package symbol))))
+               (and home (editor-package-p home) (not (get symbol 'package-setting))
+                    (or (not (eq home (find-package :tuatara-user)))
+                        (eq :external (nth-value 1 (find-symbol (symbol-name symbol) home))))
+                    (needed-name kind name)))))
+      (when (and kind (consp (rest form)))
+        (let ((name (second form)))
+          (remove nil (cons (core-name kind (if (and (eq (first form) 'defstruct) (consp name)) (first name) name))
+                            (and (eq (first form) 'defstruct)
+                                 ;; a form that is no structure fails as it is expanded, said by the compiler
+                                 (mapcar (lambda (made) (core-name :function made))
+                                         (ignore-errors (tuatara.runtime:structure-function-names form)))))))))))
 
 (defun beside-fasl (fasl type)
   "The file of TYPE kept beside the compiled file FASL: \"needs\", the names
 its code uses without defining them (NEEDED-NAME); \"defines\", the names of
-Tuatara's own its code defines (CORE-NAME-DEFINED); \"refused\", for the first
+Tuatara's own its code defines (CORE-NAMES-DEFINED); \"refused\", for the first
 file of a package refused for names this Tuatara lacks, its files as they
 were then and those names, so that it is refused again before any of it
 loads (REFUSE-AS-BEFORE)."
@@ -271,9 +326,9 @@ words, that this Tuatara does not have: it is not loaded."))
              (format stream "The package ~a is refused: ~a defines ~{~a~^, ~}, Tuatara's own; update the package (~a)"
                      (package-refused-name condition) (package-defines-core-names-file condition)
                      (package-refused-names condition) (substitute-command-keys "\\[package-update]"))))
-  (:documentation "Signalled when the file FILE of the package NAME defines functions, macros
-or variables of Tuatara's own, NAMES in words, which would replace Tuatara's: it
-is not loaded."))
+  (:documentation "Signalled when the file FILE of the package NAME defines functions, macros,
+variables, classes or types of Tuatara's own, NAMES in words, which would
+replace Tuatara's: it is not loaded."))
 
 (setf (documentation 'package-refused-name 'function) "The name of the package refused."
       (documentation 'package-refused-names 'function) "The names it is refused for, in words."
@@ -417,9 +472,13 @@ names the editor has may be missing: the editor refuses it as it loads."
          (words (sort (remove-duplicates (mapcar (lambda (n) (needed-name-words n own)) needed) :test #'string=)
                       #'string<)))
     (when (and (package-check-refusal check) (package-check-sources check))
-      (ignoring-errors-reported ("writing ~a" (package-check-refusal check))
-                                (write-kept-list (package-check-refusal check)
-                                                 (list :sources (package-check-sources check) :needs needed))))
+      (let ((file (package-check-refusal check))
+            (kept (list :sources (package-check-sources check) :needs needed)))
+        (tuatara.io:when-own-directories-free
+         file (lambda ()
+                (ignoring-errors-reported ("writing ~a" file)
+                  (tuatara.io:ensure-private-directory (tuatara.io:parent-path file))
+                  (write-kept-list file kept))))))
     (tuatara.runtime:debug-report :package "~a refused, its code using names this Tuatara lacks: ~{~a~^, ~}"
                                   (package-check-name check) words)
     (take-out-refused check)
@@ -427,9 +486,9 @@ names the editor has may be missing: the editor refuses it as it loads."
 
 (defun refuse-core-definitions (check file defined)
   "Refuse the package CHECK is about before its FILE loads, for DEFINED, the
-names of Tuatara's own its code defines (CORE-NAME-DEFINED): what of it
+names of Tuatara's own its code defines (CORE-NAMES-DEFINED): what of it
 loaded is taken out (TAKE-OUT-REFUSED) and a PACKAGE-DEFINES-CORE-NAMES error
-signalled, so that none of Tuatara's functions or variables is replaced.
+signalled, so that no function, variable, class or type of Tuatara's is replaced.
 Nothing is refused while a package is compiled apart (REFUSE-PACKAGE)."
   (unless (member *package-compiling* '(:apart :apart-said))
     (let ((words (sort (remove-duplicates (mapcar (lambda (n) (needed-name-words n '())) defined) :test #'string=)
@@ -464,13 +523,25 @@ compiled apart (REFUSE-PACKAGE)."
                                  (< (cdr source) kept-at)))
                           sources))
               (refuse-package check missing)
-              (handler-case (delete-file (native-pathname file)) (file-error () nil))))))))
+              (tuatara.io:when-own-directories-free
+               file (lambda () (handler-case (delete-file (native-pathname file)) (file-error () nil))))))))))
+
+(defun leaving-out-core-definitions (note)
+  "A function for *MACROEXPAND-HOOK* that puts nothing in the place of a form
+defining names of Tuatara's own (CORE-NAMES-DEFINED), NOTE called with them, and
+expands any other as the one in force does."
+  (let ((expand *macroexpand-hook*))
+    (lambda (expander form environment)
+      (let ((names (core-names-defined form)))
+        (cond (names (funcall note names)
+                     '(progn))
+              (t (funcall expand expander form environment)))))))
 
 (defun compile-package-file (file fasl)
   "Compile FILE, of a package, into FASL, and keep beside it the names its
 code uses without defining them and the names of Tuatara's own it defines
 \(BESIDE-FASL), which it returns as two values. Each form defining a name is
-looked at as its macros are expanded (CORE-NAME-DEFINED), a constant time
+looked at as its macros are expanded (CORE-NAMES-DEFINED), a constant time
 for each; one defining a name of Tuatara's own is left out of FASL. Its
 other warnings are said in *Messages*, the first of them; a file that cannot
 be compiled at all is an error saying why (an unclosed parenthesis, where).
@@ -483,7 +554,6 @@ finds the old one or the new, and the new one's names with it."
         (said '())
         (needed '())
         (defined '())
-        (expand *macroexpand-hook*)
         (report (make-string-output-stream))
         (temporary (format nil "~a.~d.~a.new" fasl (sb-posix:getpid) (tuatara.io:random-name))))
     (unwind-protect
@@ -497,11 +567,9 @@ finds the old one or the new, and the new one's names with it."
                          (let ((*error-output* report)
                                ;; a definition of a name of Tuatara's is kept out of the compiled
                                ;; file, so that it replaces nothing as it compiles nor as it loads
-                               (*macroexpand-hook* (lambda (expander form environment)
-                                                     (let ((name (core-name-defined form)))
-                                                       (cond (name (pushnew name defined :test #'equal)
-                                                                   '(progn))
-                                                             (t (funcall expand expander form environment)))))))
+                               (*macroexpand-hook* (leaving-out-core-definitions
+                                                    (lambda (names)
+                                                      (setf defined (union names defined :test #'equal))))))
                            (note-package-compiling file)
                            ;; a compilation unit of its own: what it finds undefined is said at its end
                            (with-compilation-unit (:override t)
@@ -520,6 +588,44 @@ finds the old one or the new, and the new one's names with it."
            (values needed defined))
       (when (tuatara.io:path-kind temporary)
         (handler-case (delete-file (native-pathname temporary)) (file-error () nil))))))
+
+(defun compile-in-memory (place file)
+  "Compile FILE, of a package, in memory, as nothing may be written in the cache
+yet, to be put in PLACE there once something may be (KEEP-COMPILED-LATER): in the
+first of TUATARA.DEFAULTS:MEMORY-BASES it can be written in. Three values: the two
+of COMPILE-PACKAGE-FILE, and the compiled file, or NIL when it can be written in
+none of them."
+  (dolist (base (memory-bases) (values '() '() nil))
+    (handling-errors-reported ("compiling ~a in ~a" file base)
+        (let* ((directory (cdr (or (assoc base *start-directories* :test #'string=)
+                                   (first (push (cons base (new-memory-directory base)) *start-directories*)))))
+               (held (format nil "~a~d-~a" directory (length *compiled-at-start*) (tuatara.io:native-file-name place))))
+          (tuatara.io:when-own-directories-free 'compiled-at-start #'keep-compiled-later)
+          (multiple-value-bind (needed defined) (compile-package-file file held)
+            (push (list place held (tuatara.io:native file)) *compiled-at-start*)
+            (return (values needed defined held))))
+      ;; no room there, or nothing to be written: the next is tried
+      ((or stream-error file-error sb-posix:syscall-error tuatara.io:file-system-error) () nil))))
+
+(defun compile-for-loading (place file)
+  "Compile FILE, of a package, into PLACE in the cache, or in memory while nothing
+may be written there (COMPILE-IN-MEMORY, whose three values these are)."
+  (cond ((and tuatara.io:*own-directories-held-back* (tuatara.io:own-directories-still-held-p))
+         (compile-in-memory place file))
+        (t (tuatara.io:ensure-private-directory (tuatara.io:parent-path place))
+           (multiple-value-bind (needed defined) (compile-package-file file place)
+             (values needed defined place)))))
+
+(defun load-package-source (file check)
+  "Load FILE, of a package, as it is, there being nowhere to compile it, and say so:
+each of its forms is compiled as it is come to. One defining a name of Tuatara's
+own is left out, or refused with CHECK (REFUSE-CORE-DEFINITIONS)."
+  (message "~a is loaded without being kept compiled: there is no room for it in memory"
+           (abbreviated-path (tuatara.io:native file)))
+  (let ((*macroexpand-hook* (leaving-out-core-definitions
+                             (lambda (names) (when check (refuse-core-definitions check file names))))))
+    (handler-bind ((warning #'muffle-warning))
+      (load (native-pathname file)))))
 
 (defvar *package-load-stop* nil
   "While a package loads in the background (START-PACKAGE-LOAD), a cons whose
@@ -563,8 +669,9 @@ there (OUTSIDE-NAME-P), or when it defines a name of Tuatara's own
 the loading was asked to stop (*PACKAGE-LOAD-STOP*)."
   (when (and *package-load-stop* (car *package-load-stop*) *loading-package-name*)
     (error 'package-load-stopped :name *loading-package-name*))
-  (let ((fasl (package-fasl file)))
-    (tuatara.io:ensure-private-directory (directory-namestring fasl))
+  (let* ((place (package-fasl file))
+         ;; one compiled a moment ago, the init file loading it again
+         (fasl (or (second (assoc place *compiled-at-start* :test #'string=)) place)))
     (multiple-value-bind (needed defined)
         (multiple-value-bind (needs needs-kept) (read-kept-names fasl "needs")
           (multiple-value-bind (defines defines-kept) (read-kept-names fasl "defines")
@@ -577,7 +684,9 @@ the loading was asked to stop (*PACKAGE-LOAD-STOP*)."
                               (file-write-date (native-pathname fasl))
                               (file-write-date (native-pathname file))))
                 (values needs defines)
-                (compile-package-file file fasl))))
+                (multiple-value-bind (needed defined made) (compile-for-loading place file)
+                  (setf fasl made)
+                  (values needed defined)))))
       (when check
         (push (cons file (file-write-date (native-pathname file))) (package-check-sources check))
         (when defined (refuse-core-definitions check file defined))
@@ -590,7 +699,7 @@ the loading was asked to stop (*PACKAGE-LOAD-STOP*)."
       (let ((*package* (find-package :tuatara-user))
             (*package-directory* (make-pathname :name nil :type nil :version nil :defaults (native-pathname file))))
         (when check (setf (package-check-begun check) t))
-        (load (native-pathname fasl))))))
+        (if fasl (load (native-pathname fasl)) (load-package-source file check))))))
 
 (defun tuatara-user:load-package-file (name)
   "Compile, when it has changed since, and load the file NAME (\"example.lisp\")
@@ -806,20 +915,23 @@ loaded, and what it returns returned (LOADING-PACKAGE)."
                    then
                    (lambda (job) (compile-package-apart job directory name file))))
 
-(defun package-question (name where directory then &optional signer)
+(defun package-question (name where directory then &optional signer before decline)
   "Ask whether to compile and load the package NAME from WHERE, kept in
 DIRECTORY, SIGNER saying who signed it when given, answered by one key pressed
 once the question is shown (READ-KEY-CHOICE), where it is from and what each
 key does are its details: y calls THEN, v lists its
 directory, opened safely, n leaves it, as \\`C-g' does (\"not now\"), asked again
-at the next start. Any other key says which keys answer and asks again.
-THEN at once with *PACKAGE-ASK-BEFORE-LOADING* NIL."
+at the next start. With BEFORE, words for the version let load before this one,
+n keeps that one instead, by calling DECLINE. Any other key says which keys
+answer and asks again. THEN at once with *PACKAGE-ASK-BEFORE-LOADING* NIL."
   (if (not *package-ask-before-loading*)
       (funcall then)
       (case (handler-case
                 (char (read-key-choice (format nil "Compile and load the package ~a?" name)
-                                       '(("y" . "compiles and loads it now")
-                                         ("n" . "leaves it, asked about again at the next start")
+                                       `(("y" . "compiles and loads it now")
+                                         ("n" . ,(if before
+                                                     (format nil "keeps ~a, the version you have" before)
+                                                     "leaves it, asked about again at the next start"))
                                          ("v" . "shows its source, opened safely"))
                                        :fresh t :fold-case t
                                        :details (format nil "The package ~a, from ~a~@[, ~a~]."
@@ -832,5 +944,9 @@ THEN at once with *PACKAGE-ASK-BEFORE-LOADING* NIL."
                                   :root (tuatara.io:native directory)
                                   :back (current-buffer))
              (message "~a is shown; load-package asks again at the next start, \\[package-update] now" name))
-        (#\n (message "The package ~a is not loaded" name))
-        (t (message "The package ~a is not loaded now; load-package asks again at the next start" name)))))
+        (#\n (if before
+                 (funcall decline)
+                 (message "The package ~a is not loaded" name)))
+        (t (message "The package ~a is ~:[not loaded now~;left as it is now~]; load-package asks again at the next ~
+                     start~@[, where n keeps ~a~]"
+                    name (package-loaded-p name) before)))))

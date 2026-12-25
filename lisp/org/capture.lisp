@@ -399,10 +399,18 @@ as an Org buffer has them, or NIL."
 
 (defun org-capture-on-day-text (text point day)
   "TEXT, a template filled in with no %t or %T, with the active timestamp of
-the day number DAY on the line after its first, so that the agenda lists it
+the day number DAY on the line after its first, or after the planning line and
+the property drawer that follow it, so that the agenda lists it
 that day; and POINT, an index in TEXT or NIL, moved with what follows it."
   (let* ((stamp (org-day-timestamp-text day :active t))
-         (newline (or (position #\Newline text) (length text))))
+         (length (length text))
+         (*org-text* text)
+         (newline (string-line-end text 0)))
+    (when (and (< newline length)
+               (org-planning-line-p text :start (1+ newline) :end (string-line-end text (1+ newline))))
+      (setf newline (string-line-end text (1+ newline))))
+    (when (and (< newline length) (org-property-drawer-p (1+ newline) length))
+      (setf newline (string-line-end text (org-search-line *org-drawer-end-re* (1+ newline) length))))
     (values (concatenate 'string (subseq text 0 newline) (string #\Newline) stamp
                          (if (< newline (length text)) (subseq text newline) ""))
             (and point (if (> point newline) (+ point 1 (length stamp)) point)))))
@@ -431,6 +439,8 @@ the capture is for that day (ORG-CAPTURE-ON-DAY)."
         (set-major-mode buffer 'org-capture-mode)
         (setf (tuatara.buffer:buffer-local buffer 'org-capture)
               (list :description description :target target :started started :day day
+                    ;; the text selected and the link's heading come from there
+                    :decrypted (decrypted-source-name origin)
                     :clock-in (capture-template-clock-in template)
                     :clock-resume (capture-template-clock-resume template))
               (tuatara.display:buffer-header-line buffer)
@@ -439,6 +449,7 @@ the capture is for that day (ORG-CAPTURE-ON-DAY)."
 elsewhere, \\[org-capture-kill] throws it away: ~a, ~a"
                                    description (org-capture-target-text target)))))
                 (lambda (window) (declare (ignore window)) line)))
+        (setf (tuatara.io:buffer-plaintext-p buffer) (tuatara.io:buffer-plaintext-p origin))
         (tuatara.buffer:buffer-mark-saved buffer)
         (pop-to-buffer buffer)
         (setf (tuatara.buffer:buffer-point buffer)
@@ -521,17 +532,19 @@ buffer is no capture buffer."
   "File the text of the current *Capture* buffer where its template says, or
 under ELSEWHERE, a target (:olp FILE TITLE ...), the heading beginning at the
 character ELSEWHERE-AT of several with those titles; go back to where the
-capture began."
+capture began. One begun in a buffer of decrypted text goes into a file not
+encrypted only when you say so (CHECK-DECRYPTED-TEXT); else it stays here."
   (let* ((buffer (current-buffer))
          (capture (org-capture-here))
          (text (string-right-trim '(#\Space #\Tab #\Newline) (tuatara.buffer:buffer-string buffer))))
-    (destructuring-bind (&key description target clock-in clock-resume started day) capture
+    (destructuring-bind (&key description target clock-in clock-resume started day decrypted) capture
       (when elsewhere (setf target elsewhere))
       (if (zerop (length text))
           (progn (org-capture-done buffer) (message "Nothing captured: it was empty"))
           (let* ((day (or day (org-today started)))
                  (target-buffer (org-capture-target-buffer target day))
                  (was-modified (tuatara.io:changes-unsaved-p target-buffer)))
+            (check-decrypted-text decrypted target-buffer)
             (multiple-value-bind (into at) (org-capture-file text target target-buffer elsewhere-at)
               ;; filed: whatever happens after, the capture is closed, never filed twice
               (unwind-protect

@@ -2,7 +2,7 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Run by that test with sbcl --script on a display of its own (broadway):
-;;;; FILE OUT [picture | pictures-beside | floated]. Opens a Tuatara window from
+;;;; FILE OUT [picture | pictures-beside | floated | grown]. Opens a Tuatara window from
 ;;;; these sources on FILE, and once it shows the file (with picture, once the
 ;;;; file's picture shows; with pictures-beside, once it shows in two windows side
 ;;;; by side; with floated, an Org note, once its two pictures show),
@@ -13,7 +13,10 @@
 ;;;; it all took longer than ninety seconds, why, as :ERROR or :TIMED-OUT. With
 ;;;; floated, also where the window painted whole shows pure red and pure blue
 ;;;; (COLOUR-BOX), the cell's size, and whether the row beside the red picture's
-;;;; top shows text.
+;;;; top shows text. With grown, then drawn on the card again, how many cells
+;;;; wide the cursor's drawing area is, and the window made larger by less than
+;;;; a cell: the colours it shows at its new edges, beside the ground's, and how
+;;;; often it was painted when told that its screen's scale changed.
 
 (load (merge-pathnames "steps.lisp" *load-truename*))
 
@@ -120,6 +123,58 @@ drawn nothing yet."
 (define-step picture-painted-whole
   (take-picture))
 
+(defun window-grid ()
+  "The columns and rows of the window's grid."
+  (list (tuatara.frontend.gtk::gtk-columns *window*) (tuatara.frontend.gtk::gtk-rows *window*)))
+
+(defun pixel (pixels width x y)
+  "The four octets of PIXELS, WIDTH pixels to a row, at X Y: blue, green, red
+and alpha."
+  (coerce (subseq pixels (* 4 (+ x (* y width))) (* 4 (+ x 1 (* y width)))) 'list))
+
+(define-step grow-less-than-a-cell
+  ;; the most room there is before another column or row fits, five pixels at most
+  (let* ((window (tuatara.frontend.gtk::gtk-window *window*)) (area (tuatara.frontend.gtk::gtk-area *window*)))
+    (destructuring-bind (top right bottom left) (tuatara.frontend.gtk::gtk-padding *window*)
+      (flet ((space (size used cell) (- cell 1 (mod (- size used) cell))))
+        (let ((more (min 5
+                         (space (tuatara.gtk:gtk-widget-get-width area) (+ left right)
+                                (tuatara.frontend.gtk::cell-width *window*))
+                         (space (tuatara.gtk:gtk-widget-get-height area) (+ top bottom)
+                                (tuatara.frontend.gtk::cell-height *window*)))))
+          (see :cursor-cells (/ (tuatara.gtk:gtk-widget-get-width (tuatara.frontend.gtk::gtk-cursor-area *window*))
+                                (tuatara.frontend.gtk::cell-width *window*)))
+          (see :grown more)
+          (see :grid (window-grid))
+          (tuatara.gtk:gtk-window-set-default-size window
+                                                   (+ more (tuatara.gtk:gtk-widget-get-width window))
+                                                   (+ more (tuatara.gtk:gtk-widget-get-height window))))))))
+
+(define-step edges-of-the-grown-window
+  ;; the picture is of what holds the text, the window's own frame left out
+  (multiple-value-bind (pixels textures width)
+      (window-picture (c "gtk_widget_get_parent" :pointer :pointer (tuatara.frontend.gtk::gtk-area *window*)))
+    (declare (ignore textures))
+    (when pixels
+      (let ((height (/ (length pixels) 4 width)))
+        (see :grid-after (window-grid))
+        ;; past the text of the first rows, inside the grid
+        (see :ground (pixel pixels width (floor width 2) (floor height 2)))
+        (see :right-edge (pixel pixels width (1- width) (floor height 2)))
+        (see :bottom-edge (pixel pixels width (floor width 2) (1- height)))))))
+
+(define-step scale-changed
+  (let ((painted 0))
+    (sb-int:encapsulate 'tuatara.frontend.gtk::place-pieces 'counting
+                        (lambda (function &rest arguments) (incf painted) (apply function arguments)))
+    (unwind-protect (sb-alien:with-alien ((name sb-alien:c-string "scale-factor"))
+                      (sb-alien:alien-funcall
+                       (sb-alien:extern-alien "g_object_notify"
+                                              (function sb-alien:void sb-sys:system-area-pointer sb-alien:c-string))
+                       (tuatara.frontend.gtk::gtk-area *window*) name))
+      (sb-int:unencapsulate 'tuatara.frontend.gtk::place-pieces 'counting))
+    (see :painted-for-scale painted)))
+
 (defun run-in-gtk (step)
   "Run STEP, a callback defined by DEFINE-STEP, in GTK's own thread, and wait
 up to 30 seconds for it to finish; what it signalled is an error here."
@@ -182,7 +237,14 @@ note what they hold and how they differ."
         (see :differing (if same-size (count nil (map 'list #'= on-card whole)) (length whole)))
         (see :differing-much (if same-size
                                  (count-if (lambda (d) (> (abs d) 16)) (map 'list #'- on-card whole))
-                                 (length whole)))))))
+                                 (length whole)))))
+    (when (equal how "grown")
+      (run-in-gtk (tuatara.gtk:callback show-on-card))
+      (sleep 1)
+      (run-in-gtk (tuatara.gtk:callback grow-less-than-a-cell))
+      (sleep 2)
+      (run-in-gtk (tuatara.gtk:callback edges-of-the-grown-window))
+      (run-in-gtk (tuatara.gtk:callback scale-changed)))))
 
 ;; the note's own #+STARTUP: words show its pictures only when the setting allows them
 (when (equal (third (uiop:command-line-arguments)) "floated")

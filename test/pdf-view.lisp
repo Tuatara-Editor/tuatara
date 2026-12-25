@@ -224,10 +224,10 @@ and zooms kept for the next time."
               (tuatara.defaults::pdf-view-images view)
               (loop for p in '(1 9 5 6 4)
                     collect (tuatara.defaults::make-pdf-page-picture p 100 (funcall image) nil nil)))
-        (tuatara.defaults::pdf-view-let-go view 100)
+        (tuatara.defaults::pdf-view-let-go view '((5 . 100)))
         (is equal '(5 6 4) (mapcar #'tuatara.defaults::pdf-page-picture-page (tuatara.defaults::pdf-view-images view)))
         (setf tuatara.defaults::*pdf-view-memory* 0)
-        (tuatara.defaults::pdf-view-let-go view 100)
+        (tuatara.defaults::pdf-view-let-go view '((5 . 100)))
         (is equal '(5) (mapcar #'tuatara.defaults::pdf-page-picture-page (tuatara.defaults::pdf-view-images view))))
       (pdf-forget))))
 
@@ -941,4 +941,70 @@ and zooms kept for the next time."
         (let ((buffer (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
               (tuatara.command:*editor* editor))
           (is = 3 (tuatara.defaults::pdf-view-page-now buffer))))
+      (pdf-forget))))
+
+(defun pdf-with-second-page (box)
+  "The octets of a PDF of three pages 300 by 200 points, the second of BOX instead, \"[0 0 900 200]\" say."
+  (let* ((octets (pdf-octets '("One" "Two" "Three")))
+         (box-of-all (tuatara.text:string-octets "[0 0 300 200]"))
+         (first (search box-of-all octets)))
+    (replace octets (tuatara.text:string-octets box) :start1 (search box-of-all octets :start2 (1+ first)))))
+
+(define-test (pdf-view each-page-fitted-by-its-own-shape)
+  ;; a page wider, or taller, than the first is drawn as large as fits the window, and neither past it
+  (with-test-directory (dir)
+    (loop for box in '("[0 0 900 200]" "[0 0 100 200]")
+          for name in '("wide.pdf" "tall.pdf")
+          do (let ((file (merge-pathnames name dir)))
+               (alexandria:write-byte-vector-into-file (pdf-with-second-page box) file)
+               (pdf-forget)
+               (multiple-value-bind (f editor) (pdf-session file nil "l" :cell-pixels '(10 20))
+                 (declare (ignore f))
+                 (let* ((window (tuatara.command:editor-window editor))
+                        (view (tuatara.defaults::pdf-view-of (tuatara.display:window-buffer window))))
+                   (loop repeat 300
+                         while (tuatara.defaults::pdf-view-job view)
+                         do (sleep 0.02) (tuatara.defaults::pdf-view-tick nil))
+                   (let* ((drawn (find 2 (tuatara.defaults::pdf-view-images view)
+                                       :key #'tuatara.defaults::pdf-page-picture-page))
+                          (image (tuatara.defaults::pdf-page-picture-image drawn))
+                          (width (tuatara.frontend:image-width image)) (height (tuatara.frontend:image-height image))
+                          (most-wide (* 10 (tuatara.display:window-width window)))
+                          (most-high (* 20 (tuatara.display:window-height window))))
+                     (is = 2 (tuatara.defaults::pdf-view-page view))
+                     (true (<= width most-wide))
+                     (true (<= height (+ 2 most-high)))
+                     (true (or (> width (* 0.95 most-wide)) (> height (* 0.95 most-high)))
+                           "~d by ~d in ~d by ~d" width height most-wide most-high))))))
+    (pdf-forget)))
+
+(define-test (pdf-view picture-not-made-asked-for-again)
+  ;; a page's dark picture whose making was stopped is not taken to be under way for ever: what asked is told
+  (let* ((told :nothing)
+         (buffer (tuatara.buffer:make-buffer "stopped.pdf" :text ""))
+         (job (tuatara.defaults::make-pdf-picture-job buffer (constantly nil) (lambda (made) (setf told made)))))
+    (unwind-protect
+         (progn (setf (tuatara.runtime:job-status job) :stopped)
+                (tuatara.runtime:job-take-in job)
+                (is eq nil told))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (pdf-view facts-say-why-there-are-none)
+  ;; the program reading what a PDF says of itself, or its files, ran out of time: said so, not left blank
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "slow.pdf" dir)))
+      (alexandria:write-byte-vector-into-file (pdf-octets '("One")) file)
+      (dolist (key '("i" "a"))
+        (pdf-forget)
+        (let ((f (pdf-session file nil
+                              (list (lambda ()
+                                      (sb-int:encapsulate 'tuatara.io:sandbox-run 'slow
+                                                          (lambda (old &rest arguments)
+                                                            (declare (ignore old arguments))
+                                                            (values (tuatara.text:make-octets 0) :timeout ""))))
+                                    key
+                                    (after-pdf-views (constantly nil)))
+                              :cell-pixels '(10 20))))
+          (sb-int:unencapsulate 'tuatara.io:sandbox-run 'slow)
+          (true (tuatara.frontend.fake:fake-frame-showing f "was stopped after") "~a" key)))
       (pdf-forget))))

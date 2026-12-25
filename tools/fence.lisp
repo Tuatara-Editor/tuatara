@@ -58,10 +58,17 @@ directory, as tuatara-fence-PID-RANDOM, RANDOM sixteen hexadecimal digits; NIL f
          (every (lambda (c) (digit-char-p c 16)) (subseq name (1+ dash)))
          (parse-integer name :start (length prefix) :end dash))))
 
+(defun new-fence-path ()
+  "A name for a fence of this program in the temporary directory that no one can guess beforehand (FENCE-PID)."
+  (with-open-file (random "/dev/urandom" :element-type '(unsigned-byte 64))
+    (format nil "~atuatara-fence-~d-~16,'0x" (sb-ext:native-namestring (uiop:temporary-directory))
+            (sb-posix:getpid) (read-byte random))))
+
 (defun remove-stale-fences ()
   "Remove the fences in the temporary directory whose program has ended without removing its own (killed, or
 ended at once), so that none is left whatever way a run ended. Only a directory of this account's own is
-removed, never a link or what one leads to."
+removed, never a link or what one leads to. Each is first given a name of this program's, so that of several
+programs starting at once one alone removes it."
   (dolist (entry (uiop:directory* (merge-pathnames "tuatara-fence-*" (uiop:temporary-directory))))
     (let* ((path (string-right-trim "/" (sb-ext:native-namestring entry)))
            (pid (fence-pid (subseq path (1+ (position #\/ path :from-end t)))))
@@ -70,19 +77,21 @@ removed, never a link or what one leads to."
                  (= (sb-posix:stat-uid stat) (sb-posix:getuid))
                  (handler-case (progn (sb-posix:kill pid 0) nil)
                    (sb-posix:syscall-error (e) (= (sb-posix:syscall-errno e) sb-posix:esrch))))
-        (uiop:delete-directory-tree (uiop:ensure-directory-pathname path) :validate t :if-does-not-exist :ignore)))))
+        (let ((own (new-fence-path)))
+          (when (handler-case (progn (sb-posix:rename path own) t)
+                  (sb-posix:syscall-error (e)
+                    (unless (= (sb-posix:syscall-errno e) sb-posix:enoent) (error e))))
+            (uiop:delete-directory-tree (uiop:ensure-directory-pathname own) :validate t)))))))
 
 (defun make-fence-directory ()
   "Make a new directory for a fence in the temporary directory, for this account alone, under a name no one can
 guess beforehand (FENCE-PID), and return it as a pathname. Made only when nothing is there by that name, so that
 nothing planted in its place is used."
-  (with-open-file (random "/dev/urandom" :element-type '(unsigned-byte 64))
-    (loop (let ((path (format nil "~atuatara-fence-~d-~16,'0x" (sb-ext:native-namestring (uiop:temporary-directory))
-                              (sb-posix:getpid) (read-byte random))))
-            (handler-case (progn (sb-posix:mkdir path #o700)
-                                 (return (uiop:ensure-directory-pathname path)))
-              (sb-posix:syscall-error (e)
-                (unless (= (sb-posix:syscall-errno e) sb-posix:eexist) (error e))))))))
+  (loop (let ((path (new-fence-path)))
+          (handler-case (progn (sb-posix:mkdir path #o700)
+                               (return (uiop:ensure-directory-pathname path)))
+            (sb-posix:syscall-error (e)
+              (unless (= (sb-posix:syscall-errno e) sb-posix:eexist) (error e)))))))
 
 (defun fenced-directory (place root)
   "The directory PLACE names, taken from ROOT when it is relative, with each . and .. in it worked out, so

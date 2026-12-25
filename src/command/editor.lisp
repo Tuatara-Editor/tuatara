@@ -101,7 +101,7 @@ order.")
 :DIGITS once a digit has come since the last \\[universal-argument].")
   (prefix-digits nil
                  :documentation "True when the prefix argument for the current command in FRAME was typed as a number,
-not given by \\[universal-argument] alone.")
+:MINUS when as a lone minus; NIL when it was given by \\[universal-argument] alone.")
   (this-key nil :documentation "The key that completed the current command's key sequence in FRAME.")
   (transient-map nil
                  :documentation "A keymap consulted before all others in FRAME while its commands keep it
@@ -116,6 +116,9 @@ asked whether it keeps it.")
   (menu nil
         :documentation "The menu open now in FRAME, as a MENU-STATE holding the arguments it has on and those it
 was opened with, or NIL (OPEN-MENU).")
+  (on-screen nil
+             :documentation "True while FRAME is what its display painted last. The display names it for the keys
+typed there too, or names another that is yet to be painted (PAINT-FRAMES-NAMED).")
   (title-shown nil :documentation "The buffer name and *GUI-TITLE* the title of FRAME was last made from, as a list.")
   (deferred '()
             :documentation "Events that ended a command's question in FRAME, the window closed or files dropped, to be
@@ -307,26 +310,32 @@ runs.")
 lone minus; NIL for none, or with no editor."
   (and *editor* (editor-prefix-argument *editor*)))
 
-(defun prefix-count ()
+(defun prefix-count (&optional (minus -1))
   "The prefix argument given the command running now when it was typed as a
-number, as \\[universal-argument] 3 gives 3; NIL for none, or for
-\\[universal-argument] alone or twice, or a lone minus."
-  (and *editor* (editor-prefix-digits *editor*) (editor-prefix-argument *editor*)))
+number, as \\[universal-argument] 3 gives 3; MINUS for a lone minus, -1 when
+not said; NIL for none, or for \\[universal-argument] alone or twice. For a
+command to which \\[universal-argument] alone is no count of 4; the others
+read PREFIX-ARGUMENT."
+  (and *editor*
+       (case (editor-prefix-digits *editor*)
+         ((nil) nil)
+         (:minus minus)
+         (t (editor-prefix-argument *editor*)))))
 
 (defun set-prefix (editor argument &optional counted)
   "Make ARGUMENT the prefix argument of the command EDITOR runs
-\(PREFIX-ARGUMENT), NIL for none; COUNTED is true when it was typed as a number
-\(PREFIX-COUNT). Every prefix argument is set here, so that the argument and
+\(PREFIX-ARGUMENT), NIL for none; COUNTED is true when it was typed as a number,
+:MINUS when as a lone minus (PREFIX-COUNT). Every prefix argument is set here, so that the argument and
 whether it is a count are always set together."
   (setf (editor-prefix-argument editor) argument
-        (editor-prefix-digits editor) (and counted argument t)))
+        (editor-prefix-digits editor) (and argument counted)))
 
 (defun prefix-given ()
   "The prefix argument given the command running now, to keep and give back
-with SET-PREFIX: (ARGUMENT . COUNTED), COUNTED true when it was typed as a
-number, or NIL for none."
+with SET-PREFIX: (ARGUMENT . COUNTED), COUNTED as SET-PREFIX takes it, or NIL
+for none."
   (let ((argument (prefix-argument)))
-    (and argument (cons argument (and (prefix-count) t)))))
+    (and argument (cons argument (editor-prefix-digits *editor*)))))
 
 (defun call-without-prefix (function)
   "Call FUNCTION as a command given no prefix argument, and give the command
@@ -435,7 +444,8 @@ was last called with, or :NONE.")
 (setf (documentation 'make-completion 'function) "Return the state of a completing read over TABLE.")
 
 (define-record (popup (:constructor %make-popup
-                                   (target start end table annotate document constituent &optional keep-order auto again))
+                                   (target start end table annotate document constituent
+                                    &optional keep-order auto again))
                      (:copier nil))
   "Completion in the text (COMPLETE-IN-TEXT). TARGET is the buffer the word is
 in, or :MINIBUFFER. In a buffer, START and END are anchors at the word's ends,
@@ -450,13 +460,13 @@ KEEP-ORDER true lists the matches in TABLE's order, not the best first. AUTO
 is true for a list that opened by itself as the word was typed, with none
 chosen at first. AGAIN, for a TABLE that is only a part of what there is, is
 the function that asks for more as the word changes (COMPLETE-IN-TEXT), ASKING
-true while it was asked and has not yet answered. CANDIDATES holds the matches of the word, INDEX the chosen
-one (-1 for none) and SCROLL the first shown. SEPARATOR is true once
-\\<popup>\\[popup-insert-separator] put a space in the word, which then goes on
-past spaces. INPUT-SEEN is the word the candidates were matched against. SHOWN
-is the documentation last shown, as (CANDIDATE ROOM LINES WIDTH ROWS), ROWS
-the box made of it once drawn, and LIST-KEPT the list last drawn, with what it
-was drawn from."
+true while it was asked and has not yet answered. CANDIDATES holds the matches
+of the word, INDEX the chosen one (-1 for none) and SCROLL the first shown.
+SEPARATOR is true once \\<popup>\\[popup-insert-separator] put a space in the
+word, which then goes on past spaces. INPUT-SEEN is the word the candidates
+were matched against. SHOWN is the documentation last shown, as (CANDIDATE
+ROOM LINES WIDTH ROWS), ROWS the box made of it once drawn, and LIST-KEPT the
+list last drawn, with what it was drawn from."
   (target nil :read-only t :documentation "The buffer the completed word is in, or :MINIBUFFER.")
   (start nil :read-only t :documentation "Where the completed word starts: an anchor in a
 buffer, an index in the minibuffer.")
@@ -631,9 +641,13 @@ shown but never kept in *Messages* (LOG-MESSAGE).")
 
 (defvar *messages-gathered* nil
   "While work runs on a thread away from the editor's: a list cell whose first
-element gathers the messages it says, the newest first, for the editor to
-show once the work is taken in; NIL, as on the editor's own thread, for
-messages to be shown at once.")
+element gathers the messages it says, the newest first and each as (AT . TEXT),
+for the editor to show once the work is taken in; NIL, as on the editor's own
+thread, for messages to be shown at once.")
+
+(defvar *said-at* nil
+  "The time the message being kept was said (CLOCK-MILLISECONDS), when it was
+said on another thread and is only now taken in; NIL for a message said now.")
 
 (defvar *running-editor* nil
   "The editor whose session runs, and the thread it runs on, as a cons; NIL
@@ -641,8 +655,9 @@ when none does. Work on other threads finds it here.")
 
 (defvar *messages-from-threads* '()
   "The messages said on other threads while an editor runs, the newest first,
-each with the frame it is for (THREAD-FRAME), as (FRAME . TEXT), for the
-editor's thread to show and keep (TAKE-IN-THREAD-MESSAGES).")
+each with the frame it is for (THREAD-FRAME) and the time it was said, as
+(FRAME AT . TEXT), for the editor's thread to show and keep
+\(TAKE-IN-THREAD-MESSAGES).")
 
 (defvar *actions-from-threads* '()
   "The functions given to DEFER-ACTION on other threads while an editor runs,
@@ -651,9 +666,9 @@ FUNCTION), for the editor's thread to run (TAKE-IN-THREAD-MESSAGES).")
 
 (defvar *logs-from-threads* '()
   "The texts given to LOG-MESSAGE on other threads while an editor runs, the
-newest first, each with the frame it was said in, as (FRAME . TEXT), for the
-editor's thread to keep in *Messages* without showing them
-\(TAKE-IN-THREAD-MESSAGES).")
+newest first, each with the frame it was said in and the time it was said, as
+(FRAME AT . TEXT), for the editor's thread to keep in *Messages* without showing
+them (TAKE-IN-THREAD-MESSAGES).")
 
 (defvar *messages-from-threads-lock* (sb-thread:make-mutex :name "messages from threads")
   "Held while *MESSAGES-FROM-THREADS*, *ACTIONS-FROM-THREADS* or *LOGS-FROM-THREADS* is changed.")
@@ -699,8 +714,9 @@ and wake the running editor to take it in."
 
 (defun log-message (text)
   "Add TEXT, a message just shown, to the *Messages* buffer (made when there is
-none): a line of its own, or the last line counted up when it says the same
-\(\"Saved [2 times]\"). The buffer keeps *MESSAGES-KEPT* lines (ADD-TO-LOG).
+none): a line of its own after the time it was said (STAMPED), or the last line
+counted up, with this time, when it says the same (\"Saved [2 times]\"). The
+buffer keeps *MESSAGES-KEPT* lines (ADD-TO-LOG).
 A message said while a secret is, or was, at hand is not kept: its words may
 hold the secret. Called on a thread other than the running editor's, TEXT is
 handed to the editor's thread, which keeps it when it is next woken
@@ -708,19 +724,26 @@ handed to the editor's thread, which keeps it when it is next woken
   (when (and *messages-kept* (plusp (length text))
              (not tuatara.runtime:*secret-at-hand*) (not (gethash text *secret-messages*)))
     (when (away-from-editor-p)
-      (hand-to-editor-thread text *logs-from-threads*)
+      (hand-to-editor-thread (cons (tuatara.runtime:clock-milliseconds) text) *logs-from-threads*)
       (return-from log-message nil))
     (add-to-log (messages-buffer) *messages-kept*
                 (lambda (buffer)
                   (let* ((size (tuatara.buffer:buffer-size buffer))
                          (last-start (if (zerop size) 0 (tuatara.buffer:buffer-line-start buffer (1- size))))
                          (last (and (plusp size)
-                                    (tuatara.buffer:buffer-string buffer :start last-start :end (1- size)))))
-                    (multiple-value-bind (said count) (if last (message-repeats last) (values nil 0))
-                      (if (and last (string= said text))
-                          (tuatara.buffer:buffer-replace buffer last-start (1- size)
-                                                         (format nil "~a [~d times]" text (1+ count)))
-                          (tuatara.buffer:buffer-insert buffer size (format nil "~a~%" text)))))))))
+                                    (tuatara.buffer:buffer-string buffer :start last-start :end (1- size))))
+                         (at (or *said-at* (tuatara.runtime:clock-milliseconds)))
+                         ;; where the last line's words begin, past its time
+                         (words (and last
+                                     (tuatara.runtime:stamp-length
+                                      (lambda (i) (and (< i (length last)) (char last i)))))))
+                    (multiple-value-bind (said count) (if words (message-repeats last) (values nil 0))
+                      (if (and words (string= said text :start1 words))
+                          (tuatara.buffer:buffer-replace
+                           buffer last-start (1- size)
+                           (tuatara.runtime:stamped (format nil "~a [~d times]" text (1+ count)) at))
+                          (tuatara.buffer:buffer-insert
+                           buffer size (format nil "~a~%" (tuatara.runtime:stamped text at))))))))))
 
 (defun frame-or-current (editor frame)
   "FRAME while it is one of EDITOR's frames, else the frame EDITOR works in:
@@ -743,14 +766,16 @@ first. True when there was anything to take in."
         (setf texts (shiftf *messages-from-threads* '())
               actions (shiftf *actions-from-threads* '())
               logs (shiftf *logs-from-threads* '())))
-      (loop for (nil . text) in (reverse logs)
-            do (tuatara.runtime:ignoring-errors-reported ("keeping a message in *Messages*") (log-message text)))
-      (loop for (frame . text) in (reverse texts)
+      (loop for (nil at . text) in (reverse logs)
+            do (let ((*said-at* at))
+                 (tuatara.runtime:ignoring-errors-reported ("keeping a message in *Messages*") (log-message text))))
+      (loop for (frame at . text) in (reverse texts)
             do (let ((shown (frame-or-current editor frame)))
                  (unless (frame-key-question-p shown)
                    (setf (frame-message shown) text
                          (frame-painted shown) nil)))
-               (tuatara.runtime:ignoring-errors-reported ("keeping a message in *Messages*") (log-message text)))
+               (let ((*said-at* at))
+                 (tuatara.runtime:ignoring-errors-reported ("keeping a message in *Messages*") (log-message text))))
       (loop for (frame . action) in (reverse actions)
             do (let ((done-in (frame-or-current editor frame)))
                  (setf (frame-deferred done-in) (append (frame-deferred done-in) (list action)))))
@@ -892,18 +917,24 @@ nothing."
     (when tuatara.runtime:*secret-at-hand*
       (setf (gethash text *secret-messages*) t))
     (cond (*messages-gathered*
-           (push text (car *messages-gathered*)))
+           (push (cons (tuatara.runtime:clock-milliseconds) text) (car *messages-gathered*)))
           ((away-from-editor-p)
-           (hand-to-editor-thread text *messages-from-threads*))
+           (hand-to-editor-thread (cons (tuatara.runtime:clock-milliseconds) text) *messages-from-threads*))
           (t
            (when *editor*
              (setf (editor-message *editor*) (with-command-notes-said text)))
            (tuatara.runtime:ignoring-errors-reported ("keeping a message in *Messages*") (log-message text))))
     text))
 
+(defvar *problem-noted* nil
+  "A function called too with the text of each problem said (HOST-SAY-PROBLEM), as
+while the init file is read; or NIL.")
+
 (defmethod tuatara.runtime:host-say-problem ((host editor-host) text)
-  "Say TEXT in the echo area and *Messages*, its controls written out."
-  (message "~a" text))
+  "Say TEXT in the echo area and *Messages*, its controls written out, and have
+*PROBLEM-NOTED* note it."
+  (message "~a" text)
+  (when *problem-noted* (funcall *problem-noted* text)))
 
 (defun echo (control &rest arguments)
   "Show a formatted text in the echo area, as MESSAGE does, without keeping it

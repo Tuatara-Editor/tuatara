@@ -758,66 +758,133 @@ ended, or NIL when no connection to it could be had."
           (when (member (namestring directory) (tuatara.syntax::helper-directories helper) :test #'equal)
             (tuatara.syntax::stop-helper helper)))))))
 
+(defun compiled-with-tree-sitter (program sources &rest flags)
+  "Compile the C files SOURCES, names in the checkout or absolute, with
+tree-sitter into the file PROGRAM, with the compiler FLAGS given, from the
+sources a build fetches; true when it is made. A fresh checkout has none of
+them: NIL then, the test skipped."
+  (let ((ts (namestring (asdf:system-relative-pathname :tuatara "build/grammar-sources/tree-sitter/"))))
+    (if (not (probe-file (concatenate 'string ts "lib/src/lib.c")))
+        (skip "build/grammar-sources is not there" (true nil))
+        (multiple-value-bind (output error code)
+            (uiop:run-program (append (list "cc" "-O1" "-std=c11" "-DNDEBUG" "-D_POSIX_C_SOURCE=200112L"
+                                            "-D_DEFAULT_SOURCE")
+                                      flags
+                                      (list (format nil "-I~alib/include" ts) (format nil "-I~alib/src" ts)
+                                            (format nil "~alib/src/lib.c" ts))
+                                      (loop for source in sources
+                                            collect (if (uiop:absolute-pathname-p source)
+                                                        source
+                                                        (namestring (asdf:system-relative-pathname :tuatara source))))
+                                      (list "-rdynamic" "-lpthread" "-ldl" "-o" program))
+                              :output :string :error-output :output :ignore-error-status t)
+          (declare (ignore error))
+          (is = 0 code "~a" output)
+          (eql 0 code)))))
+
+(define-test (syntax memory-short-on-two-threads-at-once)
+  ;; two allocations of tree-sitter's fail at once: both are made again once the memory kept aside is given back,
+  ;; though only one of them gave it
+  (with-test-directory (directory)
+    (let ((program (namestring (merge-pathnames "short" directory)))
+          (source (namestring (merge-pathnames "short.c" directory))))
+      (with-open-file (out source :direction :output)
+        (write-string "#include <pthread.h>
+#include <stdbool.h>
+#include <stddef.h>
+extern void *(*ts_current_malloc)(size_t);
+void *__real_malloc(size_t size);
+static pthread_barrier_t both;
+static _Thread_local bool failing;
+/* the first of each thread's fails, once the other's has too */
+void *__wrap_malloc(size_t size) {
+  if (!failing) return __real_malloc(size);
+  failing = false;
+  pthread_barrier_wait(&both);
+  return NULL;
+}
+static void *run(void *unused) {
+  failing = true;
+  return ts_current_malloc(100);
+}
+int main(void) {
+  pthread_t threads[2];
+  void *made[2];
+  pthread_barrier_init(&both, NULL, 2);
+  for (int i = 0; i < 2; i++) pthread_create(&threads[i], NULL, run, NULL);
+  for (int i = 0; i < 2; i++) pthread_join(threads[i], &made[i]);
+  return made[0] && made[1] ? 0 : 1;
+}
+" out))
+      (when (compiled-with-tree-sitter program (list "syntax/syntax.c" source) "-Wl,--wrap=malloc")
+        (is = 0 (nth-value 2 (uiop:run-program (list program) :ignore-error-status t)))))))
+
+(define-test (syntax parser-of-a-refused-language-let-go)
+  ;; a language tree-sitter refuses leaves no parser behind in the program asked for one; built here to refuse all
+  (with-test-directory (directory)
+    (let ((program (namestring (merge-pathnames "tuatara-syntax-helper" directory)))
+          (source (namestring (merge-pathnames "refuse.c" directory))))
+      (with-open-file (out source :direction :output)
+        (format out "int __wrap_ts_parser_set_language(void *parser, const void *language) { return 0; }~%"))
+      (when (compiled-with-tree-sitter program (list "syntax/syntax.c" "syntax/helper.c" source)
+                                       "-Wl,--wrap=ts_parser_set_language")
+        (let* ((tuatara.syntax:*grammar-directories* (cons (namestring directory) (tuatara.syntax:grammar-directories)))
+               (grammar (tuatara.syntax:find-grammar "json"))
+               (helper (tuatara.syntax::start-helper (tuatara.syntax:grammar-directories) :own)))
+          (unwind-protect
+               (progn
+                 (fail (tuatara.syntax:make-parser grammar helper))
+                 (let ((held (held-in-helper helper)))
+                   (dotimes (i 200) (fail (tuatara.syntax:make-parser grammar helper)))
+                   (is = held (held-in-helper helper))))
+            (when helper (tuatara.syntax::stop-helper helper))))))))
+
 (define-test (syntax reply-too-large-refused-cleanly)
   ;; a helper whose reply would be past its most refuses it whole, writes
-  ;; nothing past it, and goes on; built here with a small most, from the
-  ;; grammar sources a build fetches (a fresh checkout has none: skipped then)
-  (if (not (probe-file (asdf:system-relative-pathname :tuatara "build/grammar-sources/tree-sitter/lib/src/lib.c")))
-      (skip "build/grammar-sources is not there" (true nil))
-      (with-test-directory (directory)
-        (let* ((ts (namestring (asdf:system-relative-pathname :tuatara "build/grammar-sources/tree-sitter/")))
-               (root (namestring (asdf:system-relative-pathname :tuatara "")))
-               (program (namestring (merge-pathnames "tuatara-syntax-helper" directory))))
-          (multiple-value-bind (output error code)
-              (uiop:run-program (list "cc" "-O1" "-std=c11" "-DNDEBUG" "-D_POSIX_C_SOURCE=200112L" "-D_DEFAULT_SOURCE"
-                                      "-DREPLY_MOST=16384u"
-                                      (format nil "-I~alib/include" ts) (format nil "-I~alib/src" ts)
-                                      (format nil "~alib/src/lib.c" ts) (format nil "~asyntax/syntax.c" root)
-                                      (format nil "~asyntax/helper.c" root)
-                                      "-rdynamic" "-lpthread" "-ldl" "-o" program)
-                                :output :string :error-output :output :ignore-error-status t)
-            (declare (ignore error))
-            (is = 0 code "~a" output))
-          (let* ((tuatara.syntax:*grammar-directories*
-                   (cons (namestring directory) (tuatara.syntax:grammar-directories)))
-                 (helper (tuatara.syntax::start-helper (tuatara.syntax:grammar-directories) :own))
-                 (grammar (tuatara.syntax:find-grammar "rust"))
-                 (query (tuatara.syntax:compile-query grammar "(identifier) @name"))
-                 (rope (tuatara.text:string->rope (format nil
-                                                          "~{fn f~d(a: i32, b: i32) -> i32 { a + b }~%~}"
-                                                          (loop for i below 400 collect i)))))
-            (unwind-protect
-                 (let* ((parser (tuatara.syntax:make-parser grammar helper))
-                        (tree (tuatara.syntax:parse-rope parser rope))
-                        (seen 0) (began (get-internal-real-time)))
-                   (true tree)
-                   (tuatara.syntax:map-query-matches (lambda (pattern captures count)
-                                                       (declare (ignore pattern captures count))
-                                                       (incf seen))
-                                                     query tree rope 0 (tuatara.text:rope-octet-length rope) :partial t)
-                   (is = 0 seen)
-                   (true (< (tuatara.runtime:seconds-since began) 1))
-                   (true (tuatara.syntax:helper-alive helper))
-                   ;; and a small one is answered as before
-                   (tuatara.syntax:map-query-matches (lambda (pattern captures count)
-                                                       (declare (ignore pattern captures count))
-                                                       (incf seen))
-                                                     query tree rope 0 40 :partial t)
-                   (true (plusp seen))
-                   (true (tuatara.syntax:helper-alive helper))
-                   ;; text in another language whose matches are too many: its trees let go
-                   (let ((held (tuatara.syntax:helper-memory helper)))
-                     (dotimes (i 5)
-                       (let ((size (tuatara.text:rope-octet-length rope)))
-                         (tuatara.syntax::parse-texts rope (list (tuatara.syntax::make-text-parse
-                                                                  grammar (list (cons 0 size)) nil
-                                                                  (list (list query 0 size)) 2 nil))
-                                                      (lambda (trees) (declare (ignore trees)))
-                                                      :helper helper)))
-                     ;; trees are deleted by a thread of the helper's own, just after they are let go
-                     (true (held-falls-to helper (+ held (* 64 1024))) "~d held, ~d before"
-                           (tuatara.syntax:helper-memory helper) held)))
-              (when helper (tuatara.syntax::stop-helper helper))))))))
+  ;; nothing past it, and goes on; built here with a small most
+  (with-test-directory (directory)
+    (let ((program (namestring (merge-pathnames "tuatara-syntax-helper" directory))))
+      (when (compiled-with-tree-sitter program '("syntax/syntax.c" "syntax/helper.c") "-DREPLY_MOST=16384u")
+        (let* ((tuatara.syntax:*grammar-directories*
+                 (cons (namestring directory) (tuatara.syntax:grammar-directories)))
+               (helper (tuatara.syntax::start-helper (tuatara.syntax:grammar-directories) :own))
+               (grammar (tuatara.syntax:find-grammar "rust"))
+               (query (tuatara.syntax:compile-query grammar "(identifier) @name"))
+               (rope (tuatara.text:string->rope (format nil
+                                                        "~{fn f~d(a: i32, b: i32) -> i32 { a + b }~%~}"
+                                                        (loop for i below 400 collect i)))))
+          (unwind-protect
+               (let* ((parser (tuatara.syntax:make-parser grammar helper))
+                      (tree (tuatara.syntax:parse-rope parser rope))
+                      (seen 0) (began (get-internal-real-time)))
+                 (true tree)
+                 (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                     (declare (ignore pattern captures count))
+                                                     (incf seen))
+                                                   query tree rope 0 (tuatara.text:rope-octet-length rope) :partial t)
+                 (is = 0 seen)
+                 (true (< (tuatara.runtime:seconds-since began) 1))
+                 (true (tuatara.syntax:helper-alive helper))
+                 ;; and a small one is answered as before
+                 (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                     (declare (ignore pattern captures count))
+                                                     (incf seen))
+                                                   query tree rope 0 40 :partial t)
+                 (true (plusp seen))
+                 (true (tuatara.syntax:helper-alive helper))
+                 ;; text in another language whose matches are too many: its trees let go
+                 (let ((held (tuatara.syntax:helper-memory helper)))
+                   (dotimes (i 5)
+                     (let ((size (tuatara.text:rope-octet-length rope)))
+                       (tuatara.syntax::parse-texts rope (list (tuatara.syntax::make-text-parse
+                                                                grammar (list (cons 0 size)) nil
+                                                                (list (list query 0 size)) 2 nil))
+                                                    (lambda (trees) (declare (ignore trees)))
+                                                    :helper helper)))
+                   ;; trees are deleted by a thread of the helper's own, just after they are let go
+                   (true (held-falls-to helper (+ held (* 64 1024))) "~d held, ~d before"
+                         (tuatara.syntax:helper-memory helper) held)))
+            (when helper (tuatara.syntax::stop-helper helper))))))))
 
 (define-test (syntax showing-text-never-waits-for-its-helper)
   ;; on the editor's own thread, a buffer's helper is set going at once when

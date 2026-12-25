@@ -43,11 +43,9 @@ each replacement (c), when they do not say to count only (n)."
   "Where the set ([...]) or the quoted text (\\Q...\\E) that starts at I of
 PATTERN, a regular expression, ends; NIL when neither starts there. Nothing in
 either is special: a slash or a back reference there is itself."
-  (let ((n (length pattern)))
-    (cond ((char= (char pattern i) #\[) (tuatara.syntax:bracket-end pattern i))
-          ((and (char= (char pattern i) #\\) (< (1+ i) n) (char= (char pattern (1+ i)) #\Q))
-           (let ((close (search "\\E" pattern :start2 (+ i 2))))
-             (if close (+ close 2) n))))))
+  (cond ((char= (char pattern i) #\[) (values (tuatara.syntax:bracket-end pattern i)))
+        ((and (char= (char pattern i) #\\) (< (1+ i) (length pattern)) (char= (char pattern (1+ i)) #\Q))
+         (tuatara.syntax:quoted-end pattern i))))
 
 (defun split-search-line (string regex)
   "Split STRING at the slashes that separate a pattern, a replacement and flags,
@@ -250,7 +248,7 @@ great many matches, read where they are."
                     (setf upper t)
                     (when after-word (setf multiletter t)))
                    ((and (word-char-p c) (not after-word)) (setf small-initial t)))
-             (setf after-word (word-char-p c)))
+             (setf after-word (word-goes-on-p c after-word)))
     (cond ((and (not lower) multiletter) :upper)
           ((and (not small-initial) upper) :words))))
 
@@ -262,7 +260,7 @@ great many matches, read where they are."
     (:words (let ((start t))
               (map 'string (lambda (c)
                              (prog1 (if (and start (word-char-p c)) (char-upcase c) c)
-                               (setf start (not (word-char-p c)))))
+                               (setf start (not (word-goes-on-p c (not start))))))
                    text)))
     (t text)))
 
@@ -387,44 +385,44 @@ alone."
 
 (defun asked-where-it-stands (buffer next rest)
   "Two functions for QUERY-REPLACE-LOOP made of NEXT and REST, which walk
-BUFFER's text as it is now, before any match is replaced: NEXT, from an
-offset there, gives the next match (START END ...), NIL or :STOPPED; REST,
-from an offset there, gives the matches left as its first value, and other
-values. The functions made take an offset in the text as the replacements
-made since leave it, all of them before the offset, and tell each match where
-it stands there; after REST's other values comes how far the text from the
-offset on has moved. So the matches asked at are the ones a replacement made
-at once replaces, and what a replacement wrote, or uncovered, is never
-matched again."
+BUFFER's text as it is now, before any match is replaced: NEXT, from an offset
+there, gives the next match (START END ...), NIL or :STOPPED; REST, from an
+offset there, gives the matches left as its first value, and other values; both
+take a HALT after the offset, asked whether to give way. The functions made
+take an offset in the text as the replacements made since leave it, all of them
+before the offset, and tell each match where it stands there; after REST's
+other values comes how far the text from the offset on has moved. So the
+matches asked at are the ones a replacement made at once replaces, and what a
+replacement wrote, or uncovered, is never matched again."
   (let ((size (tuatara.buffer:buffer-size buffer)))
     (values
-     (lambda (pos)
+     (lambda (pos halt)
        (let* ((shift (- (tuatara.buffer:buffer-size buffer) size))
-              (m (funcall next (- pos shift))))
+              (m (funcall next (- pos shift) halt)))
          (if (consp m) (match-moved m shift) m)))
-     (lambda (pos)
+     (lambda (pos halt)
        (let ((shift (- (tuatara.buffer:buffer-size buffer) size)))
-         (destructuring-bind (found &rest others) (multiple-value-list (funcall rest (- pos shift)))
+         (destructuring-bind (found &rest others) (multiple-value-list (funcall rest (- pos shift) halt))
            (apply #'values (if (zerop shift) found (mapcar (lambda (m) (match-moved m shift)) found))
                   (append others (list shift)))))))))
 
-(defun pieces-next-match (buffer matcher regex pieces &key stop)
+(defun pieces-next-match (buffer matcher regex pieces)
   "A NEXT-MATCH for QUERY-REPLACE-LOOP over PIECES of BUFFER, (START . END) in
-order: from an offset, the next match within a piece, each told where it stands
-after the replacements made since (ASKED-WHERE-IT-STANDS). The matches are those
-one scan of the piece finds, as a replacement made at once finds them: the scan
-goes on from the offset, where the last match asked at ended, and the matches it
-passes over may hide others. As a second value, a REST for its \\`!': from an
-offset, the matches left, as PIECES-LINE-MATCHES gives them, told where they
-stand now. STOP is asked now and then while matches are looked for, and :STOPPED
-is the answer once it answers true."
+order: from an offset and a HALT, asked now and then whether to give way, the
+next match within a piece, or :STOPPED once HALT answered true, each told where
+it stands after the replacements made since (ASKED-WHERE-IT-STANDS). The
+matches are those one scan of the piece finds, as a replacement made at once
+finds them: the scan goes on from the offset, where the last match asked at
+ended, and the matches it passes over may hide others. As a second value, a
+REST for its \\`!': from an offset and a HALT, the matches left, as
+PIECES-LINE-MATCHES gives them, told where they stand now."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (pieces (coerce pieces 'simple-vector))
          (texts (or regex (matcher-fold matcher)))
          (i 0))
     (asked-where-it-stands
      buffer
-     (lambda (pos)
+     (lambda (pos halt)
        (loop while (< i (length pieces))
              do (let ((piece (aref pieces i)) (found nil) (stopped nil))
                   (when (<= (max pos (car piece)) (cdr piece))
@@ -433,18 +431,18 @@ is the answer once it answers true."
                                                                                rope :start s :end e)))
                                                          g)))
                                      rope matcher (max pos (car piece)) (cdr piece) t texts
-                                     (and stop (lambda () (or stopped (setf stopped (and (funcall stop) t)))))
+                                     (lambda () (or stopped (setf stopped (and (funcall halt) t))))
                                      (cdr piece)))
                   (cond (found (return found))
                         (stopped (return :stopped))
                         (t (incf i))))))
-     (lambda (pos)
+     (lambda (pos halt)
        (pieces-line-matches rope matcher regex
                             (loop for j from i below (length pieces)
                                   collect (if (= j i)
                                               (cons (max pos (car (aref pieces j))) (cdr (aref pieces j)))
                                               (aref pieces j)))
-                            :stop stop)))))
+                            :stop halt)))))
 
 (defun in-sight-lines (buffer low high)
   "The whole lines of BUFFER within LOW and HIGH that are in sight or near it
@@ -503,19 +501,19 @@ as it was, not as the answers left it."
          (lines (and (not (counting-flags-p flags)) (or block (matcher-within-line-p matcher))
                      (not (job-busy-p buffer)) (not (queued-in buffer)) (not (lines-uncounted-p buffer))
                      (in-sight-lines buffer low high)))
-         (rest-out-of-sight (and lines (or (> (car (first lines)) low)
-                                           (< (cdr (car (last lines))) high)
-                                           (rest lines)))))
+         (rest-out-of-sight (and lines (or (rest lines) (> (car (first lines)) low)
+                                           (< (cdr (car (last lines))) high)))))
     (flet ((report (shown shown-lines)
              (lambda (job how count seconds kept)
                (let ((lines (and (zerop before) (+ shown-lines (nth-value 1 (rewrite-totals job)))))
                      (shown (+ before shown)))
                  (case how
-                   (:none (format nil "~a ~a" (replaced-words shown (and (zerop before) shown-lines)) words))
-                   (:done (format nil "~a ~a ~a" (replaced-words (+ shown count) lines)
-                                  words (job-done-words seconds kept)))
-                   (:stopped (format nil "Stopped: ~:d replaced~:[ in sight~;~], the rest left as it was"
-                                     shown (plusp before)))))))
+                   (:none (format nil "~a ~a~a" (replaced-words shown (and (zerop before) shown-lines)) words
+                                  (cut-short-words (rewrite-cut-short job))))
+                   (:done (format nil "~a ~a ~a~a" (replaced-words (+ shown count) lines)
+                                  words (job-done-words seconds kept) (cut-short-words (rewrite-cut-short job))))))))
+           (standing (shown)
+             (and (plusp (+ before shown)) (format nil "~:d replaced~:[ in sight~;~]" (+ before shown) (plusp before))))
            (joined ()
              ;; what was replaced before the job is one change, which the job's change joins
              (when asked (tuatara.buffer:merge-undo-groups buffer since))
@@ -527,11 +525,16 @@ as it was, not as the answers left it."
                                  (rewrite-mapper-for scan matcher texts (- high shift)))
                              shift)))
       (multiple-value-bind (found status)
-          (and rest-out-of-sight (sight-matches scan matcher regex block lines high shift))
+          (and rest-out-of-sight
+               ;; slow on them, or too deep: all of it in the background, which says why
+               (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
+                 (sight-matches scan matcher regex block lines high shift)))
         (if (or (null found) status)
-            (start-rewrite buffer line regex low high words flags :block block :joins (and asked (joined))
-                                                                      :mapper (and begun #'found-in-scan)
-                                                                      :report (and (plusp before) (report 0 0)))
+            (telling-what-stands ((standing 0))
+              (start-rewrite buffer line regex low high words flags :block block :joins (and asked (joined))
+                                                                        :mapper (and begun #'found-in-scan)
+                                                                        :report (and (plusp before) (report 0 0))
+                                                                        :standing (standing 0)))
             (let* ((replaced (map 'vector
                                   (lambda (m)
                                     (list (first m) (second m)
@@ -541,14 +544,15 @@ as it was, not as the answers left it."
                    (sight (coerce lines 'vector))
                    ;; nothing ran or waited as the matches in sight were replaced: the job's turn is now
                    (*starting-queued-job* t))
-              (start-rewrite buffer line regex low
-                             (+ high (- (tuatara.buffer:buffer-size buffer) (tuatara.text:rope-octet-length rope)))
-                             words flags
-                             :mapper (lambda (texts) (mapper-after-sight (found-in-scan texts) sight replaced))
-                             :joins (joined)
-                             :report (report shown (matched-lines rope found)))))))))
+              (telling-what-stands ((standing shown))
+                (start-rewrite buffer line regex low
+                               (+ high (- (tuatara.buffer:buffer-size buffer) (tuatara.text:rope-octet-length rope)))
+                               words flags
+                               :mapper (lambda (texts) (mapper-after-sight (found-in-scan texts) sight replaced))
+                               :joins (joined)
+                               :report (report shown (matched-lines rope found)) :standing (standing shown)))))))))
 
-(defun ask-in-block (buffer line regex low high words flags matcher replacement-for block stop)
+(defun ask-in-block (buffer line regex low high words flags matcher replacement-for block)
   "Ask at each match of LINE within the columns of BLOCK, a large rectangle's
 scope (BLOCK-SCOPE) whose rows are the lines of BUFFER from LOW below HIGH,
 whether to replace it (QUERY-REPLACE-LOOP), the rows read as the asking comes
@@ -560,12 +564,12 @@ other arguments are RUN-SUBSTITUTION's. Returns the number replaced by
 answering."
   (goto low)
   (let ((since (tuatara.buffer:buffer-undo-stack buffer)))
-    (multiple-value-bind (next rest) (block-next-match buffer matcher block low high :stop stop)
+    (multiple-value-bind (next rest) (block-next-match buffer matcher block low high)
       (query-replace-loop
        buffer next replacement-for (search-line-pattern line) (search-line-replacement line)
        (lambda (pos answered)
          ;; ROW and HIGH as they stood when the asking began, MOVED on by the answers
-         (multiple-value-bind (found row high moved) (funcall rest pos)
+         (multiple-value-bind (found row high moved) (funcall rest pos (constantly nil))
            (if (null row)
                (values found nil (length found))
                (let* ((size (tuatara.buffer:buffer-size buffer))
@@ -579,26 +583,28 @@ answering."
                          &key (flags (search-line-flags line)) stop pieces block)
   "Carry out LINE, a search line with a replacement, in BUFFER on the matches
 that start at or after LOW and end by HIGH, the scope WORDS names (\"on this
-line\"). REGEX tells whether the pattern is a regular expression, and so whether
-the replacement reads & and \\1 (EXPAND-REPLACEMENT) or is literal text
-\(LITERAL-REPLACEMENT). Every match is replaced. FLAGS, those typed and those of
-the command that opened the prompt: c asks at each match; n only counts. When
-the pattern ignored case, each replacement takes the case of what it replaces
-\(MATCH-CASE-KIND, CASE-LIKE). The replacements are one edit batch and point
-stays at ORIGIN. A scope of more than *REWRITE-THRESHOLD* octets, matches too
-many to hold in memory, or a pattern so slow on this text that one line holds it
-up (TUATARA.RUNTIME:*SLOW-CALL-SECONDS*), go to a replacement in the background
-instead (START-REWRITE), and the editor stays usable. PIECES, when given, are
-the stretches (START . END) in order within LOW and HIGH the replacement is
-limited to, the cursors' lines say; their matches are gathered here, never in
-the background. BLOCK, when given, is a large rectangle's scope (BLOCK-SCOPE),
-its rows the lines from LOW below HIGH: the matches are those in its columns,
-replaced in sight at once and the rest in the background (REWRITE-AFTER-SIGHT),
-or with c asked at as the rows are come to (ASK-IN-BLOCK). A match a fold hides
-is replaced too, whatever the scope, the fold kept folded; asked at with c, its
-fold is opened first (QUERY-REPLACE-LOOP). When STOP answers true while matches
-are gathered, nothing changes and a message says so. Returns the number of
-matches replaced or counted here."
+line\"). REGEX tells whether the pattern is a regular expression, and so
+whether the replacement reads & and \\1 (EXPAND-REPLACEMENT) or is literal text
+\(LITERAL-REPLACEMENT). Every match is replaced. FLAGS, those typed and those
+of the command that opened the prompt: c asks at each match; n only counts.
+When the pattern ignored case, each replacement takes the case of what it
+replaces (MATCH-CASE-KIND, CASE-LIKE). The replacements are one edit batch and
+point stays at ORIGIN. A scope of more than *REWRITE-THRESHOLD* octets, matches
+too many to hold in memory, or a pattern so slow on this text that one line
+holds it up (TUATARA.RUNTIME:*SLOW-CALL-SECONDS*), go to a replacement in the
+background instead (START-REWRITE), and the editor stays usable. PIECES, when
+given, are the stretches (START . END) in order within LOW and HIGH the
+replacement is limited to, the cursors' lines say; their matches are gathered
+here, never in the background, and waited for when that takes long
+\(LOOKED-FOR-WAITING). BLOCK, when given, is a large rectangle's scope
+\(BLOCK-SCOPE), its rows the lines from LOW below HIGH: the matches are those
+in its columns, replaced in sight at once and the rest in the background
+\(REWRITE-AFTER-SIGHT), or with c asked at as the rows are come to
+\(ASK-IN-BLOCK). A match a fold hides is replaced too, whatever the scope, the
+fold kept folded; asked at with c, its fold is opened first
+\(QUERY-REPLACE-LOOP). When STOP answers true while matches are gathered,
+nothing changes and a message says so. Returns the number of matches replaced
+or counted here."
   (let ((matcher (search-line-matcher line regex (and block t))))
     (let* ((replacement (search-line-replacement line))
            (replacement-for (replacement-function replacement regex matcher (tuatara.buffer:buffer-newline buffer))))
@@ -606,7 +612,7 @@ matches replaced or counted here."
             (tuatara.buffer:buffer-mark-active-p buffer) nil)
       (cond
         ((and block (asking-flags-p flags))
-         (ask-in-block buffer line regex low high words flags matcher replacement-for block stop))
+         (ask-in-block buffer line regex low high words flags matcher replacement-for block))
         (block
          (goto origin)
          (rewrite-after-sight buffer line regex low high words flags matcher replacement-for :block block)
@@ -614,7 +620,7 @@ matches replaced or counted here."
         ((asking-flags-p flags)
          (goto (if pieces (car (first pieces)) low))
          (multiple-value-bind (next rest)
-             (pieces-next-match buffer matcher regex (or pieces (list (cons low high))) :stop stop)
+             (pieces-next-match buffer matcher regex (or pieces (list (cons low high))))
            (query-replace-loop
             buffer next replacement-for (search-line-pattern line) replacement
             ;; ! : the rest at once from the match asked at, gathered within the budget
@@ -622,7 +628,8 @@ matches replaced or counted here."
                   (since (tuatara.buffer:buffer-undo-stack buffer))
                   (begun (tuatara.buffer:buffer-text buffer)))
               (lambda (pos answered)
-                (multiple-value-bind (found status count) (funcall rest pos)
+                (multiple-value-bind (found status count)
+                    (looked-for-waiting (lambda (halt) (funcall rest pos halt)) "Replacing the matches left")
                   (if (and (eq status :over) (null pieces))
                       ;; too many to hold: those in sight at once, the rest in the background, the
                       ;; scope's end moved as the replacements made changed its length
@@ -632,16 +639,20 @@ matches replaced or counted here."
                              (values nil :background count))
                       (values found status count))))))))
         (t
-         (let ((rope (tuatara.buffer:buffer-text buffer)) (counting (counting-flags-p flags)))
+         (let ((rope (tuatara.buffer:buffer-text buffer)) (counting (counting-flags-p flags))
+               (tuatara.syntax:*scan-cut-short* (list nil)))
            (when (and (null pieces) (large-for-here-p low high))
              ;; a large scope: what is in sight at once, the rest in the background, so nothing waits on it
              (goto origin)
              (rewrite-after-sight buffer line regex low high words flags matcher replacement-for)
              (return-from run-substitution 0))
            (multiple-value-bind (found status count)
-               (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
-                 (if pieces
-                     (pieces-line-matches rope matcher regex pieces :stop stop :count-only counting)
+               (if pieces
+                   (looked-for-waiting (lambda (halt)
+                                         (pieces-line-matches rope matcher regex pieces
+                                                              :stop halt :count-only counting))
+                                       (if counting "Counting" "Replacing"))
+                   (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
                      (line-matches rope matcher regex low high :stop stop :count-only counting)))
              (goto origin)
              (when (and (null pieces) (member status '(:over :slow)))
@@ -652,15 +663,18 @@ matches replaced or counted here."
                    (start-rewrite buffer line regex low high words flags :slow t))
                (return-from run-substitution 0))
              (let ((matches found))
-               (cond ((eq status :slow) (message "The pattern is too slow here to replace with: nothing changed") 0)
-                     (status (report-unreplaced status count words counting) 0)
-                     ((null matches) (message "No match ~a" words) 0)
+               (cond (status (report-unreplaced status (or count 0) words counting) 0)
+                     ((null matches)
+                      (message "No match ~a~a" words (cut-short-words tuatara.syntax:*scan-cut-short*))
+                      0)
                      (counting
-                      (message "~a" (matches-on-lines-words (length matches) (matched-lines rope matches)))
+                      (message "~a~a" (matches-on-lines-words (length matches) (matched-lines rope matches))
+                               (cut-short-words tuatara.syntax:*scan-cut-short*))
                       (length matches))
                      (t (let ((lines (matched-lines rope matches))
                               (replaced (replace-matches buffer matches replacement-for)))
-                          (message "~a" (replaced-words replaced lines))
+                          (message "~a~a" (replaced-words replaced lines)
+                                   (cut-short-words tuatara.syntax:*scan-cut-short*))
                           replaced)))))))))))
 
 (defun report-unreplaced (status count words counting)

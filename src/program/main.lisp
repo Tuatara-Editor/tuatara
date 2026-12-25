@@ -188,7 +188,8 @@ License, version 3 or later.
      :text ("stop the daemon NAME without asking anything: the changes not"
             "saved in it are kept as auto-saved copies that M-x recover-file"
             "offers; when a change can have no copy (a new buffer, an"
-            "encrypted file), the daemon goes on and the buffers are named")
+            "encrypted file, a file opened safely), the daemon goes on and"
+            "the buffers are named")
      :why ("Use it to free the memory of a daemon you no longer need, or to start it"
            "again after you change the init file or a package. Nothing is asked, so a"
            "script can stop it without waiting; to be asked about each change, stop it"
@@ -294,7 +295,9 @@ manual page is made from this table too.")
            "told (a changed line, an error, the current match) is then shown by the"
            "plain theme in their place."))
     (:names ("TERM")
-     :text ("The terminal's type, whose description says how many colours it shows.")
+     :text ("The terminal's type, whose description says what it can do and how many"
+            "colours it shows. Tuatara does not start in a terminal without it, with none"
+            "installed for it, or that cannot move its cursor (dumb): exit code 2.")
      :why ("Your terminal sets it. Change it for one run when a host does not know your"
            "terminal's name (over ssh, say): xterm-256color is understood nearly"
            "everywhere, at the price of the colours and keys that terminal alone has."))
@@ -350,8 +353,9 @@ manual page is made from this table too.")
            "When the heap runs out in a command, the command stops with a message"
            "and the editor goes on. Running out in the middle of a collection"
            "cannot be recovered and ends the editor, which is why work planned in"
-           "memory keeps to a quarter of what is free. Changes not saved are then"
-           "in the auto-saved copies that M-x recover-file offers."))
+           "memory keeps to a quarter of what is free. Changes not saved are"
+           "written to their auto-saved copies, which M-x recover-file offers, some"
+           "time before half the heap is in use, and again then, and you are told."))
     (:names ("LC_ALL" "LC_MESSAGES" "LANG")
      :text ("The language spelling is checked in, when no setting says.")
      :why ("Set one to check spelling in a language other than the system's for one"
@@ -510,7 +514,8 @@ its output are a terminal, DESKTOP whether there is a desktop to show a window o
 (defun open-terminal-device (&optional (tty "/dev/tty"))
   "A file descriptor open on the terminal Tuatara was started in (TTY, the file
 that is it), or NIL when there is none to open."
-  (handler-case (sb-posix:open tty sb-posix:o-rdwr) (sb-posix:syscall-error () nil)))
+  (handler-case (sb-posix:open tty (logior sb-posix:o-rdwr tuatara.runtime:+o-cloexec+))
+    (sb-posix:syscall-error () nil)))
 
 (defun keyboard-available-p (&key (input-terminal (terminal-p 0)) (tty "/dev/tty"))
   "True when Tuatara can read keys in a terminal: its input is one
@@ -519,6 +524,18 @@ file that is it)."
   (or input-terminal
       (let ((fd (open-terminal-device tty)))
         (when fd (tuatara.runtime:close-fd-quietly fd "the terminal") t))))
+
+(defun terminal-refused-p (options)
+  "True, why said on the error output, when what OPTIONS start (READ-OPTIONS)
+would be shown in this terminal and the terminal cannot show it
+\(TUATARA.FRONTEND.TUI:TERMINAL-UNFIT-WORDS)."
+  (let ((why (and (not (getf options :gui)) (not (getf options :stop)) (not (window-wanted-p)) (keyboard-available-p)
+                  (tuatara.frontend.tui:terminal-unfit-words))))
+    (when why
+      (say-why (format nil "~a: set TERM to what the terminal is, as in TERM=xterm-256color tuatara, ~
+                            or start with --gui"
+                       why))
+      t)))
 
 (defun read-keys-from-terminal ()
   "When Tuatara's input is not a terminal, as in
@@ -624,6 +641,63 @@ T (--daemons with no host) as \"this machine\"."
         ((listp value) (format nil "~{~a~^ ~}" value))
         (t (format nil "~a" value))))
 
+(defun options-refusal (options named)
+  "Why OPTIONS, the plist read from a command line (READ-OPTIONS), and NAMED,
+the files named with them, do not go together, in words; NIL when they do."
+  (flet ((words (&rest words) (apply #'format nil words))
+         (with-others-p (key &rest allowed)
+           ;; KEY given with a file or an option other than ALLOWED
+           (and (getf options key)
+                (or named (loop for (other) on options by #'cddr
+                                thereis (not (or (eq other key) (member other allowed))))))))
+    (cond ((and (getf options :diff) named)
+           (words "--diff takes the two files to compare, not ~a too" (first-name named)))
+          ((and (getf options :merge) named)
+           (words "--merge takes the four files to merge, not ~a too" (first-name named)))
+          ((and (getf options :diff) (getf options :merge))
+           (words "--diff and --merge are not given together"))
+          ((and (getf options :tutor) named)
+           (words "--tutor takes no files, not ~a" (first-name named)))
+          ((and (or (getf options :safe) (getf options :hex))
+                (or (getf options :diff) (getf options :merge) (getf options :tutor)))
+           (words "~:[--hex~;--safe~] holds for the files opened, not for --diff, --merge or --tutor"
+                  (getf options :safe)))
+          ((> (count-if (lambda (key) (getf options key)) '(:daemon :client :stop :daemon-socket)) 1)
+           (words "--daemon, --client, --stop and --daemon-socket are given one at a time"))
+          ((and (getf options :bare) (or (getf options :daemon) (getf options :client) (getf options :stop)))
+           (words "-Q is never a daemon's: it starts a fresh, bare editor of its own, which ends with it"))
+          ((and (getf options :gui) (or (getf options :daemon) (getf options :stop)))
+           (words "~:[--stop~;--daemon~] opens no window: tuatara --client --gui shows a daemon in one"
+                  (getf options :daemon)))
+          ((and (getf options :start) (not (or (getf options :client) (getf options :daemon-socket))))
+           (words "--start goes with --client"))
+          ((and (getf options :host) (member "-" named :test #'equal))
+           (words "- is not read by a client on another machine: standard input cannot go over ssh"))
+          ((and (getf options :host) (getf options :fallback))
+           (words "--fallback goes with a daemon on this machine: with a host, the files named are ~
+                   that machine's"))
+          ((with-others-p :daemon-socket :start)
+           (words "--daemon-socket takes nothing but --start"))
+          ((with-others-p :receive-file)
+           (words "--receive-file takes nothing else"))
+          ((with-others-p :daemons)
+           (words "--daemons takes nothing else"))
+          ((and (getf options :fallback) (not (getf options :client)))
+           (words "--fallback goes with --client"))
+          ((and (getf options :fallback) (getf options :start))
+           (words "--start and --fallback are given one at a time: with no daemon running, --start starts one, ~
+                   --fallback an editor of its own"))
+          ((with-others-p :generate-autostart :daemon)
+           (words "--generate-autostart takes nothing but --daemon=NAME, for a daemon of that name"))
+          ((and (or (getf options :stop) (getf options :daemon))
+                (or named (getf options :diff) (getf options :merge) (getf options :tutor) (getf options :frames)
+                    (getf options :safe) (getf options :hex)))
+           (words "~:[--stop~;--daemon~] takes no files: give them to tuatara --client" (getf options :daemon)))
+          ((and (or (getf options :client) (getf options :stop)) (getf options :config))
+           (words "-c names the init file of the daemon: give it to tuatara --daemon"))
+          ((and (getf options :client) (getf options :tutor))
+           (words "--tutor is not given to a client: M-x tuatara-tutor in it starts the tutor")))))
+
 (defun read-options (arguments &key (directory (uiop:getcwd)))
   "The options of ARGUMENTS, the program's (strings), as a plist: :GUI,
 :FRAMES (how many --frames opens), :CONFIG (the init file -c names),
@@ -652,12 +726,7 @@ one value given twice with two values is refused."
                  (when (and before (not (equal before value)))
                    (fail "~a is given twice, as ~a and as ~a: give it once" option (value-words before)
                          (value-words value)))
-                 (setf (getf options key) value)))
-             (with-others-p (key &rest allowed)
-               ;; KEY given with a file or an option other than ALLOWED
-               (and (getf options key)
-                    (or named (loop for (other) on options by #'cddr
-                                    thereis (not (or (eq other key) (member other allowed))))))))
+                 (setf (getf options key) value))))
       (loop
         (let ((argument (pop arguments)))
           (cond ((null argument) (return))
@@ -730,53 +799,8 @@ one value given twice with two values is refused."
                        argument argument))
                 (t (push argument named)))))
       (setf named (nreverse named))
-      (cond ((and (getf options :diff) named)
-             (fail "--diff takes the two files to compare, not ~a too" (first-name named)))
-            ((and (getf options :merge) named)
-             (fail "--merge takes the four files to merge, not ~a too" (first-name named)))
-            ((and (getf options :diff) (getf options :merge))
-             (fail "--diff and --merge are not given together"))
-            ((and (getf options :tutor) named)
-             (fail "--tutor takes no files, not ~a" (first-name named)))
-            ((and (or (getf options :safe) (getf options :hex))
-                  (or (getf options :diff) (getf options :merge) (getf options :tutor)))
-             (fail "~:[--hex~;--safe~] holds for the files opened, not for --diff, --merge or --tutor"
-                   (getf options :safe)))
-            ((> (count-if (lambda (key) (getf options key)) '(:daemon :client :stop :daemon-socket)) 1)
-             (fail "--daemon, --client, --stop and --daemon-socket are given one at a time"))
-            ((and (getf options :bare) (or (getf options :daemon) (getf options :client) (getf options :stop)))
-             (fail "-Q is never a daemon's: it starts a fresh, bare editor of its own, which ends with it"))
-            ((and (getf options :gui) (or (getf options :daemon) (getf options :stop)))
-             (fail "~:[--stop~;--daemon~] opens no window: tuatara --client --gui shows a daemon in one"
-                   (getf options :daemon)))
-            ((and (getf options :start) (not (or (getf options :client) (getf options :daemon-socket))))
-             (fail "--start goes with --client"))
-            ((and (getf options :host) (member "-" named :test #'equal))
-             (fail "- is not read by a client on another machine: standard input cannot go over ssh"))
-            ((and (getf options :host) (getf options :fallback))
-             (fail "--fallback goes with a daemon on this machine: with a host, the files named are ~
-                    that machine's"))
-            ((with-others-p :daemon-socket :start)
-             (fail "--daemon-socket takes nothing but --start"))
-            ((with-others-p :receive-file)
-             (fail "--receive-file takes nothing else"))
-            ((with-others-p :daemons)
-             (fail "--daemons takes nothing else"))
-            ((and (getf options :fallback) (not (getf options :client)))
-             (fail "--fallback goes with --client"))
-            ((and (getf options :fallback) (getf options :start))
-             (fail "--start and --fallback are given one at a time: with no daemon running, --start starts one, ~
-                    --fallback an editor of its own"))
-            ((with-others-p :generate-autostart :daemon)
-             (fail "--generate-autostart takes nothing but --daemon=NAME, for a daemon of that name"))
-            ((and (or (getf options :stop) (getf options :daemon))
-                  (or named (getf options :diff) (getf options :merge) (getf options :tutor) (getf options :frames)
-                      (getf options :safe) (getf options :hex)))
-             (fail "~:[--stop~;--daemon~] takes no files: give them to tuatara --client" (getf options :daemon)))
-            ((and (or (getf options :client) (getf options :stop)) (getf options :config))
-             (fail "-c names the init file of the daemon: give it to tuatara --daemon"))
-            ((and (getf options :client) (getf options :tutor))
-             (fail "--tutor is not given to a client: M-x tuatara-tutor in it starts the tutor")))
+      (let ((why (options-refusal options named)))
+        (when why (fail "~a" why)))
       (let ((files (read-places named directory)))
         (if (stringp files)
             (list :error files)
@@ -943,7 +967,8 @@ window (RECEIVE-DROPPED-FILE). --client --fallback starts an editor of its own
 when none runs. --generate-autostart writes the entry that starts the daemon
 with the desktop (GENERATE-AUTOSTART). Returns the exit code: 0, or what the
 session left (*EXIT-CODE*); 2 for options it cannot take, said on standard
-error with a line pointing at --help."
+error with a line pointing at --help, and for a terminal it cannot be shown in
+\(TERMINAL-REFUSED-P)."
   (let* ((options (read-options arguments))
          (config (getf options :config))
          ;; named from where Tuatara was started, as the files are
@@ -971,6 +996,7 @@ error with a line pointing at --help."
                (list-daemons)))
           ((getf options :receive-file)
            (receive-dropped-file (getf options :receive-file)))
+          ((terminal-refused-p options) 2)
           ;; the files a client on another machine names are that machine's
           ((getf options :host)
            (run-client options))
@@ -980,6 +1006,9 @@ error with a line pointing at --help."
            2)
           ((let ((merge (getf options :merge)))
              (and merge (missing-file-exit (list (first merge) (third merge)) "merge"))))
+          ((and config (not (tuatara.defaults:drive-answers-p (tuatara.io:native config-path))))
+           (format *error-output* "tuatara: the drive of the init file ~a does not answer~%" (shown config))
+           2)
           ((and config (not (eq (tuatara.runtime:ignoring-errors-reported ("examining ~a" config-path)
                                   (tuatara.io:path-kind config-path))
                                 :regular)))
@@ -1001,7 +1030,8 @@ error with a line pointing at --help."
 init file -c names, or NIL: in this terminal, or in a window of its own with
 --gui or when started with no terminal on a desktop. Returns the exit code:
 what the session left (*EXIT-CODE*), or 2 when there is no terminal to read
-keys from and no window wanted."
+keys from and no window wanted. What went wrong with the init file -c names is
+written on the error output as well, once the editor has ended."
   (let ((gui (or (getf options :gui) (window-wanted-p))))
     (if (and (not gui) (not (keyboard-available-p)))
         (progn (format *error-output* "tuatara: its input is not a terminal and there is none to read keys from ~
@@ -1018,15 +1048,26 @@ keys from and no window wanted."
               (when measure
                 (setf tuatara.defaults:*config-file* (tuatara.io:path-join measure "no-init-file.lisp")
                       tuatara-user:*gui-font* (tuatara.runtime:own-variable "TUATARA_MEASURE_FONT"))))
-            (if gui
-                (tuatara.frontend.gtk:run-in-window files #'tuatara.defaults:install-defaults :start start)
-                (let ((frontend (tuatara.frontend.tui:make-tui-frontend)))
-                  (read-keys-from-terminal)
-                  (tuatara.frontend.tui:end-on-hang-up frontend)
-                  (tuatara.command:run-editor frontend
-                                              :files files
-                                              :setup #'tuatara.defaults:install-defaults
-                                              :start start)))
+            ;; logout, kill, its terminal closed: its changes kept as auto-saved copies, then it ends
+            (let ((signals (list sb-unix:sigterm sb-unix:sighup sb-unix:sigint)))
+              (if gui
+                  (tuatara.defaults:call-ending-on-signals
+                   (lambda ()
+                     (tuatara.frontend.gtk:run-in-window files #'tuatara.defaults:install-defaults :start start))
+                   signals)
+                  (let ((frontend (tuatara.frontend.tui:make-tui-frontend)))
+                    (read-keys-from-terminal)
+                    (tuatara.defaults:call-ending-on-signals
+                     (lambda ()
+                       (tuatara.command:run-editor frontend
+                                                   :files files
+                                                   :setup #'tuatara.defaults:install-defaults
+                                                   :start start))
+                     signals :screen (lambda () (tuatara.frontend:frontend-stop frontend))))))
+            ;; the terminal is as it was again; said for a script that named the file
+            (when config-path
+              (tuatara.runtime:ignoring-errors-reported ("writing on the terminal")
+                (tuatara.defaults:write-init-file-report *error-output*)))
             tuatara.command:*exit-code*)))))
 
 (defun leave-appimage-environment ()
@@ -1074,6 +1115,24 @@ client that finds no daemon and starts an editor of its own instead
       (fit-editor-heap)
       (tuatara.defaults:set-collection-policy tuatara.defaults:*client-nursery-octets*)))
 
+(defun terminal-gone-p (fd)
+  "True when the file descriptor (FD) is of a terminal that was closed: the system
+answers every question about it with an input/output error."
+  (handler-case (progn (sb-posix:tcgetattr fd) nil)
+    (sb-posix:syscall-error (condition) (= (sb-posix:syscall-errno condition) sb-posix:eio))))
+
+(defun code-once-said (code &key (stream *standard-output*) (fd 1))
+  "CODE, the exit code Tuatara is about to end with, once all it said on STREAM,
+its standard output, is written to its file descriptor FD. When the terminal was
+closed meanwhile there is no one to read it, and CODE holds. When it cannot be
+written for another reason, as on a full disk, that is said on the error output,
+and the exit code is 1 where CODE was 0."
+  (handler-case (progn (finish-output stream) code)
+    (stream-error (condition)
+      (cond ((terminal-gone-p fd) code)
+            (t (tuatara.runtime:ignoring-errors-reported ("saying what was not written") (say-why condition))
+               (if (eql code 0) 1 code))))))
+
 (defun image-toplevel ()
   "What the saved executable runs: MAIN on its command-line arguments, then exit
 with its code at once, the terminal already given back.
@@ -1100,7 +1159,7 @@ thread (WITH-SCRATCH-STORE)."
     (setf sb-ext:*posix-argv* (command-line-arguments))
     (fresh-random-state)
     (setf tuatara.io:*saved-program* (tuatara.runtime:ignoring-errors-reported ("finding this program")
-                                       (namestring (truename "/proc/self/exe"))))
+                                       (tuatara.io:native (truename "/proc/self/exe"))))
     (fit-heap (rest sb-ext:*posix-argv*))
     (sb-posix:unsetenv "TUATARA_HEAP_DECIDED")
     ;; from now on the AppImage, which brings its libraries along, is what starts Tuatara again
@@ -1126,12 +1185,13 @@ thread (WITH-SCRATCH-STORE)."
         (when code
           (finish-output)
           (sb-ext:exit :code code :abort t))))
+    ;; from here on nothing is written in the state and cache directories before the init file has named
+    ;; the evidence directories
+    (setf tuatara.io:*own-directories-held-back* t)
     ;; run again by tuatara --daemon to be the daemon, told so likewise
     (let ((daemon (tuatara.runtime:own-variable "TUATARA_DAEMON")))
       (when daemon
         (let ((code (run-daemon daemon (rest sb-ext:*posix-argv*))))
           (finish-output)
           (sb-ext:exit :code code :abort t))))
-    (let ((code (main (rest sb-ext:*posix-argv*))))
-      (finish-output)
-      (sb-ext:exit :code code :abort t))))
+    (sb-ext:exit :code (code-once-said (main (rest sb-ext:*posix-argv*))) :abort t)))

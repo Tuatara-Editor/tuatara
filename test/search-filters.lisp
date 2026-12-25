@@ -728,6 +728,409 @@ ITEMS and OPTIONS, the buffer killed and its file deleted after."
           (tuatara.defaults::stop-filtering-job filtering)
           (tuatara.buffer:kill-buffer buffer))))))
 
+;; What is left is not said to be all where a match may be longer than the longest looked for: where a try of the
+;; pattern came to the end of what is looked over, and nowhere else.
+(defun cut-short-said-p (pattern text)
+  "True when filtering the lines of TEXT, a string, by PATTERN says that a longer match may have been missed."
+  (let ((rope (tuatara.text:string->rope text)) (tuatara.syntax:*scan-cut-short* (list nil)))
+    (tuatara.defaults::lines-matching-everywhere (tuatara.defaults::make-search-filter pattern) rope
+                                                 (runs-of (list (list 0 (tuatara.text:rope-octet-length rope))))
+                                                 nil nil nil nil)
+    (car tuatara.syntax:*scan-cut-short*)))
+
+(define-test (search-filters longest-match-said)
+  (flet ((rows (n control) (with-output-to-string (o) (dotimes (i n) (format o control (mod (* i 7919) 1000003)))))
+         (run (n char) (make-string n :initial-element char)))
+    (let* ((figures (rows 280000 "~7,'0d~%")) (words (rows 200000 "bcd e~*fg hij~%"))
+           (log (rows 70000 "ERROR ~7,'0d wrong, x = 1;~%"))
+           (spaces (run 2200000 #\Space)) (letters (run 2200000 #\x)))
+      ;; a match over two megabytes long, of each kind a pattern can have: missed, or cut short, and said to be so
+      (loop for (pattern start middle end) in `(("START\\n(?:\\d{7}\\n)+END" "START~%" ,figures "END")
+                                                ("START[\\d\\n]+END" "START~%" ,figures "END")
+                                                ("START[^1a]*?END" "START~%" ,words "END")
+                                                ("START[\\s\\S]*END" "START~%" ,figures "END")
+                                                ("HE[\\s\\S]*LONGEREND" "HEAD~%" ,figures "LONGEREND")
+                                                ("\\AHEAD[\\s\\S]*END" "HEAD~%" ,figures "END")
+                                                ("a\\s+b" "a" ,spaces "b") ("\\s+b" "a" ,spaces "b")
+                                                ("ax+b" "a" ,letters "b") ("x+" "a" ,letters "b")
+                                                ("START.*END" "START" ,letters "END")
+                                                ("START[^,]*END" "START" ,letters "END")
+                                                ("START(?=.*END)" "START" ,letters "END")
+                                                ("START(?=[\\s\\S]*END)" "START" ,figures "END"))
+            do (true (cut-short-said-p pattern (format nil "~@?~a~a~%c~%" start middle end)) "~a" pattern))
+      ;; no such match possible in a text as long
+      (loop for pattern in '("wrong.*\\nERROR" "ERROR.*x" "wrong.*\\n.*0009.*\\n" "\\w+\\s*=\\s*\\d+" "wrong[^;]*;"
+                             "0007919[\\s\\S]*?x" "(?:ERROR.*\\n){1,3}x" "\\s+x" "\\n+" "^.*$" "[\\s\\S]{0,40}x")
+            do (false (cut-short-said-p pattern log) "~a" pattern))))
+  ;; and said where the count is shown
+  (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "long") :text "a")))
+    (unwind-protect
+         (let ((filtering (tuatara.defaults::list-filtering-made buffer))
+               (filter (tuatara.defaults::make-search-filter "b[\\s\\S]*c")))
+           (setf (tuatara.defaults::list-filtering-lines filtering) t
+                 (tuatara.defaults::list-filtering-shown filtering) t
+                 (tuatara.defaults::list-filtering-shown-count filtering) 0
+                 (tuatara.defaults::list-filtering-nouns filtering) "records"
+                 (tuatara.defaults::list-filtering-filters filtering) (list filter))
+           (is string= "Filtered by b[\\s\\S]*c: 0 of 1 records" (tuatara.defaults::filter-count-words filtering 1))
+           (setf (tuatara.defaults::search-filter-short filter) t)
+           (is string= "Filtered by b[\\s\\S]*c: 0 of 1 records; a match may be longer than the 1.0 MiB looked through"
+               (tuatara.defaults::filter-count-words filtering 1)))
+      (tuatara.buffer:kill-buffer buffer)))
+  (is string= "8 left out; a match may be longer than the 1.0 MiB looked through"
+      (tuatara.defaults::found-lines-note 3 2000 0 nil '(4 1 1 2) t))
+  (is string= "A match may be longer than the 1.0 MiB looked through"
+      (tuatara.defaults::found-lines-cut 3 2000 t 0 '(0 0 0 0) t)))
+
+;; Nothing is deleted when a match may have been missed, and that is said: at once, in the background, and in the
+;; commands for records.
+(define-test (search-filters nothing-deleted-when-cut-short)
+  (looking-less-far (20000)
+    (let ((text (long-match-text)) (pattern (key-string *long-match-pattern*))
+          (said "Nothing deleted: a match may be longer than the 19.5 KiB looked through"))
+      (dolist (threshold '(33554432 0))
+        (let ((tuatara.defaults::*rewrite-threshold* threshold))
+          (dolist (command '("keep-lines" "flush-lines"))
+            (multiple-value-bind (f editor)
+                (run-keys-in-turns (list (format nil "C-x h M-x ~a RET ~a RET" (key-string command) pattern) "")
+                                   :text text :width 120)
+              (is string= text (session-text editor) "~a, threshold ~d" command threshold)
+              (true (screen-showing f said) "~a, threshold ~d" command threshold)
+              ;; no time beside it, which would read as how long was looked
+              (false (screen-showing f (format nil "~a in " said)) "~a, threshold ~d" command threshold)))
+          (dolist (key '("k" "d"))
+            (with-records (f buffer path) ((list (format nil "C-x / ~a RET ~a RET" key pattern)
+                                                 #'wait-for-running-jobs :tick)
+                                           :text text :type "log")
+              (is string= text (tuatara.buffer:buffer-string buffer) "C-x / ~a, threshold ~d" key threshold)
+              (true (screen-showing f said) "C-x / ~a, threshold ~d" key threshold))))))
+    ;; a pattern whose matches are all looked for deletes as ever
+    (is string= (format nil "head~%START~%line 77 END~%tail~%")
+        (session-text (nth-value 1 (run-keys-in-turns (list "C-x h M-x f l u s h - l i n e s RET w o r d s RET" "")
+                                                      :text (long-match-text)))))))
+
+;; What was deleted is counted without what stays as it was edited meanwhile; of records over several lines the lines
+;; are counted then, as a record may have gone in part.
+(define-test (search-filters deleted-counted-without-what-was-edited)
+  (let ((tuatara.defaults::*rewrite-threshold* 0) (tuatara.defaults::*sort-wait* 0)
+        (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
+    (flet ((edit () (let ((b (tuatara.command:current-buffer)))
+                      (tuatara.buffer:buffer-insert b (search "two" (tuatara.buffer:buffer-string b)) "x"))))
+      (multiple-value-bind (f editor)
+          (run-keys (list "C-x h M-x f l u s h - l i n e s RET f o o RET" #'edit #'wait-for-running-jobs :tick :tick)
+                    :text (format nil "foo one~%foo two~%bar~%foo three~%") :width 120)
+        (is string= (format nil "foo xtwo~%bar~%") (session-text editor))
+        (true (screen-showing f "Deleted 2 matching lines in "))
+        (true (screen-showing f "; 1 kept as you edited them")))
+      (with-records (f buffer path) ((list "C-x / d 1 RET f o o RET" #'edit #'wait-for-running-jobs :tick :tick)
+                                     :text (format nil "name,n~%foo,\"a~%b\"~%foo,two~%bar,1~%") :type "csv")
+        (is string= (format nil "name,n~%foo,xtwo~%bar,1~%") (tuatara.buffer:buffer-string buffer))
+        (true (screen-showing f "Deleted 2 matching lines in "))))))
+
+;; A record of several lines edited while a job deletes records stays whole, with those the edit joined to it, and the
+;; others go; where an edit leaves a quoted field open to the end, all from there on stays, which is said.
+(defun deleted-while-edited (text edit &optional (keys "C-x / d 1 RET f o o RET"))
+  "TEXT, a CSV, after KEYS begin a job over it and EDIT, a function of the buffer,
+runs before the job has done its work; then the last row of the screen, and the
+text once the edit, then the deletion too, are undone."
+  (let ((edited nil))
+    (let ((tuatara.defaults::*rewrite-threshold* 0) (tuatara.defaults::*sort-wait* 0)
+          (tuatara.defaults::*rewrite-piece-hook* (lambda () (loop until edited do (sleep 0.001)))))
+      (with-records (f buffer path) ((list keys (lambda ()
+                                                  (funcall edit (tuatara.command:current-buffer))
+                                                  (setf edited t))
+                                           #'wait-for-running-jobs :tick :tick)
+                                     :text text :type "csv")
+        (let ((left (tuatara.buffer:buffer-string buffer)) (height (length (tuatara.frontend.fake:fake-screen f))))
+          (tuatara.buffer:buffer-undo buffer)
+          (tuatara.buffer:buffer-undo buffer)
+          (values left (string-right-trim " " (tuatara.frontend.fake:fake-screen-line f (1- height)))
+                  (tuatara.buffer:buffer-string buffer)))))))
+
+(define-test (search-filters edited-records-kept-whole)
+  (let ((text (format nil "n,v~%foo,\"a~%b\"~%foo,\"c~%d\"~%bar,1~%foo,e~%foo,\"f~%g\"~%bar,2~%")))
+    (flet ((put (before string) (lambda (b) (tuatara.buffer:buffer-insert b (search before text) string)))
+           (take (from length)
+             (lambda (b) (tuatara.buffer:buffer-delete b (search from text) (+ (search from text) length)))))
+      (loop for (name edit left said) in
+            (list (list "its last line" (put "d\"" "xx") "foo,\"c~%xxd\"~%bar,1~%bar,2~%"
+                        "Deleted 5 matching lines in ")
+                  (list "its first line" (put "foo,\"c" "x") "xfoo,\"c~%d\"~%bar,1~%bar,2~%"
+                        "Deleted 5 matching lines in ")
+                  (list "shorter" (take "c" 1) "foo,\"~%d\"~%bar,1~%bar,2~%" "Deleted 5 matching lines in ")
+                  (list "a line more" (put "d\"" (format nil "x~%")) "foo,\"c~%x~%d\"~%bar,1~%bar,2~%"
+                        "Deleted 5 matching lines in ")
+                  (list "joined with the next" (take (format nil "~%bar,1") 1) "foo,\"c~%d\"bar,1~%bar,2~%"
+                        "Deleted 5 matching lines in ")
+                  (list "its two lines joined" (take (format nil "~%d") 1) "foo,\"cd\"~%bar,1~%bar,2~%"
+                        "Deleted 5 matching lines in ")
+                  ;; the field goes on to the next quotation mark, which begins the last record's
+                  (list "its closing mark gone" (take (format nil "\"~%bar,1") 1)
+                        "foo,\"c~%d~%bar,1~%foo,e~%foo,\"f~%g\"~%bar,2~%" "Deleted 2 matching lines in ")
+                  (list "open to the end" (take (format nil "\"~%bar,2") 1) "bar,1~%foo,\"f~%g~%bar,2~%"
+                        "From line 3 on nothing changed, a quoted field is open there. Deleted 5 matching lines in ")
+                  (list "a record before it" (put (format nil "foo,\"c") (format nil "new,1~%")) "new,1~%bar,1~%bar,2~%"
+                        "Deleted 4 matching records in ")
+                  (list "another" (put "bar,1" "x") "xbar,1~%bar,2~%" "Deleted 4 matching records in "))
+            do (multiple-value-bind (now words undone) (deleted-while-edited text edit)
+                   (is string= (format nil "n,v~%~?" left '()) now "~a" name)
+                   (true (search said words) "~a: ~a" name words)
+                   (is string= text undone "~a undone" name))))))
+
+(define-test (search-filters edited-last-record-and-text-typed-after-it)
+  ;; the last record, with no line break after it, made shorter than all before it, then a quotation mark typed at the
+  ;; very end and taken back: the job's result is still taken in
+  (multiple-value-bind (left words)
+      (deleted-while-edited (format nil "n~%,\"foo\"~%a,\"zzzzzzzzzzzzzzzz\"")
+                            (lambda (b)
+                              (tuatara.buffer:buffer-delete b 4 (- (tuatara.buffer:buffer-size b) 2))
+                              (let ((end (tuatara.buffer:buffer-size b)))
+                                (tuatara.buffer:buffer-insert b end "\"")
+                                (tuatara.buffer:buffer-delete b end (1+ end))))
+                            "C-x / d 2 RET f o o RET")
+    (is string= (format nil "n~%,\"z\"") left)
+    (true (search "Deleted " words) "~a" words)))
+
+(define-test (search-filters records-after-an-open-quote-counted)
+  ;; a quote never closed within what is read for a record: that record is its first line, and each line after it is one
+  (let* ((lines 60000)
+         (rope (tuatara.text:string->rope
+                (format nil "b,\"open~%~{~a~%~}" (loop for i from 1 to lines
+                                                      collect (format nil "~:[plain~;kiwi~],0123456789012"
+                                                                      (zerop (mod i 60)))))))
+         (ends (tuatara.defaults::csv-record-ends 44)) (memo (tuatara.defaults::make-record-memo)) (records 0)
+         (kiwis 0))
+    (loop with at = 0
+          for after = (min (tuatara.text:rope-octet-length rope) (1+ (tuatara.text:rope-line-end rope at)))
+          while (< at (tuatara.text:rope-octet-length rope))
+          do (when (= 107 (tuatara.text:rope-octet rope at))
+               (incf kiwis)
+               (when (= at (tuatara.defaults::line-record memo rope at after ends)) (incf records)))
+             (setf at after))
+    (is = 1000 kiwis)
+    (is = kiwis records)))
+
+(define-test (search-filters edited-records-never-broken)
+  ;; whatever is typed or deleted meanwhile, what is left is whole records of the text as edited, in order, and each of
+  ;; those gone is one the pattern matches, as many as is said
+  (let ((state 7))
+    (flet ((pick (n) (setf state (mod (+ (* state 1103515245) 12345) 2147483648)) (mod (ash state -8) n)))
+      (flet ((records (text)
+               (let ((rope (tuatara.text:string->rope text)) (ends (tuatara.defaults::csv-record-ends 44)))
+                 (loop with at = 0 while (< at (length text))
+                       collect (let ((after (nth-value 1 (funcall ends rope at))))
+                                 (prog1 (subseq text at after) (setf at after)))))))
+        (dotimes (round 60)
+          (let* ((text (format nil "n,v~%~{~a~%~}"
+                               (loop repeat 12 collect (format nil "~:[bar~;foo~],~[~d~;\"~d~%y\"~;\"~d~%,~%z\"~]"
+                                                               (plusp (pick 3)) (pick 3) (pick 100)))))
+                 (now nil))
+            (multiple-value-bind (left words)
+                (deleted-while-edited
+                 text
+                 (lambda (b)
+                   (dotimes (i (1+ (pick 3)))
+                     (let* ((size (tuatara.buffer:buffer-size b)) (at (+ 4 (pick (- size 4)))))
+                       (if (zerop (pick 2))
+                           (tuatara.buffer:buffer-delete b at (min size (+ at 1 (pick 4))))
+                           (tuatara.buffer:buffer-insert b at (aref #("x" "\"" "," "
+" "\",\"") (pick 5))))))
+                   (setf now (tuatara.buffer:buffer-string b))))
+              (let ((rest (records left)) (gone 0) (whole 0) (wrong '()))
+                (dolist (record (records now))
+                  (cond ((equal record (first rest)) (pop rest))
+                        ((eql 0 (search "foo," record)) (incf whole) (incf gone (count #\Newline record)))
+                        (t (push record wrong))))
+                (true (and (null rest) (null wrong)) "round ~d: ~s left of ~s" round left now)
+                (true (or (search (format nil "Deleted ~d matching line" gone) words)
+                          (search (format nil "Deleted ~d matching record" whole) words))
+                      "round ~d: ~d gone, ~a" round gone words)))))))))
+
+(define-test (search-filters record-taken-whole-by-one-line-selected)
+  ;; keep-lines and flush-lines with one line of a record selected keep or delete the record, not that line of it
+  (let ((text (format nil "n,v~%bar,1~%foo,\"a~%b~%c\"~%foo,e~%")))
+    (dolist (threshold '(33554432 0))
+      (dolist (part '("foo,\"a" "b~%" "c\""))
+        (let ((tuatara.defaults::*rewrite-threshold* threshold) (at (search (format nil part) text)))
+          (with-records (f buffer path) ((list (lambda ()
+                                                 (let ((b (tuatara.command:current-buffer)))
+                                                   (setf (tuatara.buffer:buffer-mark b) at
+                                                         (tuatara.buffer:buffer-point b) (1+ at)
+                                                         (tuatara.buffer:buffer-mark-active-p b) t)))
+                                               "M-x f l u s h - l i n e s RET 1 RET f o o RET"
+                                               #'wait-for-running-jobs :tick)
+                                         :text text :type "csv")
+            (is string= (format nil "n,v~%bar,1~%foo,e~%") (tuatara.buffer:buffer-string buffer)
+                "~a, threshold ~d" part threshold)
+            (true (screen-showing f "Deleted 1 matching line"))))))))
+
+;; A pattern whose lookahead may read the whole text at each place is never tried on all of it on the editor's thread:
+;; its job begins at once, and what it matches in sight is looked for as long as a frame may take.
+(define-test (search-filters far-lookahead-in-the-background)
+  (loop for (pattern far) in '(("kiwi(?=[\\s\\S]*tui)" t) ("kiwi" nil))
+        do (let ((here 0) (looks '()))
+             (sb-int:encapsulate 'tuatara.defaults::work-out-now 'counted
+                                 (lambda (function buffer filtering filter &rest arguments)
+                                   ;; not those typed on the way to PATTERN
+                                   (when (eq far (tuatara.defaults::matcher-looks-far-p
+                                                  (tuatara.defaults::search-filter-matcher filter)))
+                                     (incf here))
+                                   (apply function buffer filtering filter arguments)))
+             (sb-int:encapsulate 'tuatara.defaults::lines-on-screen 'noted
+                                 (lambda (function &rest arguments)
+                                   (push tuatara.syntax:*look-at-once* looks)
+                                   (apply function arguments)))
+             (unwind-protect
+                  (with-records (f buffer path) ((list (format nil "C-x / s ~a RET" (key-string pattern))
+                                                       #'wait-for-filter-jobs :tick #'wait-for-filter-jobs :tick)
+                                                 :text (format nil "kiwi 1~%kiwi 2~%tui~%kiwi 3~%") :type "log")
+                    (is equal (if far '("kiwi 1" "kiwi 2") '("kiwi 1" "kiwi 2" "kiwi 3")) (records-shown buffer))
+                    (is eq far (zerop here) "~a tried ~d times at once" pattern here)
+                    (true (every (lambda (look) (< look tuatara.syntax:*look-at-once*)) looks)))
+               (sb-int:unencapsulate 'tuatara.defaults::work-out-now 'counted)
+               (sb-int:unencapsulate 'tuatara.defaults::lines-on-screen 'noted)))))
+
+;; In brackets a carriage return is a character of its own, as in a search: a value of two lines ending in one and a
+;; newline has eight.
+(define-test (search-filters carriage-return-counted-in-brackets)
+  (let ((text (format nil "n,v~c~%1,\"abc~c~%def\"~c~%2,zz~c~%" #\Return #\Return #\Return #\Return)))
+    (loop for (pattern left) in '(("[^q]{8}" 1) ("[^q]{9}" 0) ("abc\\ndef" 1) ("c[^q]{2}d" 1))
+          do (with-records (f buffer path) ((list (format nil "C-x / k 2 RET ~a RET" (key-string pattern))
+                                                  #'wait-for-running-jobs :tick)
+                                            :text text :type "csv")
+               (is = left (if (search "abc" (subseq (tuatara.buffer:buffer-string buffer) 5)) 1 0)
+                   "~a" pattern)))))
+
+;; A pattern too deep for the text is said with the same words whether the lines are done at once or in the background.
+(define-test (search-filters too-deep-lines-same-words)
+  (let ((text (format nil "~{~a~%~}~ac~%" (loop repeat 300 collect "aaac")
+                      (make-string 600000 :initial-element #\a))))
+    (dolist (threshold '(33554432 0))
+      (let ((tuatara.defaults::*rewrite-threshold* threshold))
+        (loop for (keys words) in '(("C-x h M-x k e e p - l i n e s RET ~a RET" "Could not change the lines: ")
+                                    ("C-x h M-x f l u s h - l i n e s RET ~a RET" "Could not change the lines: ")
+                                    ("C-x h M-x r e p l a c e - r e g e x p RET ~a / X RET" "Could not replace: "))
+              do (multiple-value-bind (f editor)
+                     (run-keys-in-turns (list (format nil keys (key-string "(?:aa?)+c")) "") :text text)
+                   (is string= text (session-text editor) "~a, threshold ~d" keys threshold)
+                   (true (screen-showing f (format nil "~athe pattern is too deep for this text" words))
+                         "~a, threshold ~d" keys threshold)))))))
+
+;; A filter whose pattern is too deep for the text is said to be so and taken away, and nothing an older one left is
+;; shown as what it leaves; the one before it stays.
+(define-test (search-filters too-deep-taken-away)
+  (let ((text (with-output-to-string (o)
+                (format o "a~%START~%")
+                (dotimes (i 20000) (format o "ERROR ~7,'0d something wrong~%" i))
+                (format o "END~%b~%START~%ERROR 1~%END~%")))
+        (typed (key-string "START\\n(?:ERROR.*\\n)+END")) (asked '()))
+    (flet ((asking (f)
+             (declare (ignore f))
+             (push (tuatara.command:editor-minibuffer-prompt tuatara.command:*editor*) asked)))
+      ;; kept
+      (with-records (f buffer path) ((list (format nil "C-x / s ~a RET" typed) #'wait-for-filter-jobs :tick)
+                                     :text text :type "log")
+        (true (tuatara.frontend.fake:fake-frame-showing f "the pattern is too deep for this text"))
+        (false (screen-showing f "of 20,007"))
+        (false (filter-strings buffer))
+        (is = 20007 (length (records-shown buffer))))
+      ;; after one that leaves less
+      (with-records (f buffer path) ((list "C-x / s E R R O R | S T A R T | E N D RET" #'wait-for-filter-jobs :tick
+                                           (format nil "C-x / s ~a RET" typed) #'wait-for-filter-jobs :tick)
+                                     :text text :type "log")
+        (true (tuatara.frontend.fake:fake-frame-showing f "the pattern is too deep for this text"))
+        (is equal '("ERROR|START|END") (filter-strings buffer))
+        (is = 20005 (length (records-shown buffer))))
+      ;; while it is typed, the question says so
+      (with-records (f buffer path) ((list (format nil "C-x / s ~a" typed) #'wait-for-filter-jobs :tick
+                                           #'wait-for-filter-jobs :tick (lambda () (asking nil)) "C-g")
+                                     :text text :type "log")
+        (true (search "[the pattern is too deep for this text]" (first asked)) "~s" (first asked))
+        (is = 20007 (length (records-shown buffer)))))))
+
+;; A filter on a column looks at the whole cell, which the list shows cut: a change past the cut counts too.
+(define-test (search-filters column-changed-past-its-cut)
+  (flet ((name (end) (format nil "~a-~a" (make-string 90 :initial-element #\n) end)))
+    (let ((one (tuatara.buffer:make-buffer (name "alpha") :text "1")) (counts '()))
+      (flet ((count-shown ()
+               (push (tuatara.defaults::list-filtering-shown-count
+                      (tuatara.defaults::list-filtering (tuatara.buffer:find-buffer "*Buffers*")))
+                     counts)))
+        (unwind-protect
+             (run-keys (list (format nil "M-x ~a RET" (key-string "buffer-manager"))
+                             (lambda ()
+                               (let ((list (tuatara.buffer:find-buffer "*Buffers*")))
+                                 (tuatara.command:with-buffer-current (list)
+                                   (tuatara.defaults::keep-new-filter
+                                    list (tuatara.defaults::make-search-filter "alpha" :where (list :column 2 list))))))
+                             :tick #'count-shown
+                             (lambda () (setf (tuatara.buffer:buffer-name one) (name "gamma")))
+                             "r" :tick #'count-shown)
+                       :text "x" :width 200)
+          (tuatara.buffer:kill-buffer one)))
+      (is equal '(1 0) (reverse counts)))))
+
+;; A list drawn again whose entries are those it had but whose lines say something else: what the filters left is
+;; worked out again, on the editor's thread and in the background, where a mark alone changes nothing.
+(define-test (search-filters list-drawn-again-with-other-lines)
+  (flet ((source (lines entries)
+           (tuatara.defaults::make-list-source (format nil "~{~a~%~}" lines) nil nil (coerce entries 'simple-vector)
+                                               0)))
+    (dolist (at-once '(20000 0))
+      (loop for (lines . wanted) in '((("  alpha 1" "  beta 2" "  gamma 3" "  more g") . #*1000)
+                                      (("> alpha 1" " Dbeta 2" "  gamma 3" "  more g") . #*1000)
+                                      (("  gamma 1" "  alphabet 2" "  gamma 3" "  more g") . #*0100)
+                                      (("  alpha 1" "  beta 2" "  gamma 3" "  alpha g") . #*1011))
+            do (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "other lines")))
+                      (filtering (tuatara.defaults::list-filtering-made buffer))
+                      (entries '(:one :two :three :three))
+                      (old (source '("  alpha 1" "  beta 2" "  gamma 3" "  more g") entries))
+                      (new (source lines entries))
+                      (filter (tuatara.defaults::make-search-filter "alpha")))
+                 (setf (tuatara.defaults::list-filtering-filters filtering) (list filter)
+                       (tuatara.defaults::list-filtering-source filtering) old)
+                 (multiple-value-call #'tuatara.defaults::keep-worked-out filter old
+                   (tuatara.defaults::work-out-filter filtering filter old nil))
+                 (let ((from (tuatara.defaults::filters-held-for filtering old)))
+                   (setf (tuatara.defaults::list-filtering-source filtering) new)
+                   (unwind-protect
+                        (let ((carried (tuatara.defaults::carried-filters filtering old new (cdr from)))
+                              (tuatara.defaults::*filters-carried-at-once* at-once))
+                          (is eq (equal wanted #*1000) (and carried t) "~s carried over" lines)
+                          (tuatara.defaults::work-out-filters buffer filtering from)
+                          (loop repeat 200 while (tuatara.defaults::list-filtering-job filtering) do (sleep 0.01))
+                          (is equal wanted (tuatara.defaults::search-filter-kept filter) "~s" lines))
+                     (tuatara.defaults::stop-filtering-job filtering)
+                     (tuatara.buffer:kill-buffer buffer))))))))
+
+;; A list drawn again, a mark on a line making the pattern go too deep there: it is drawn, the filter saying why.
+(define-test (search-filters list-drawn-again-too-deep)
+  (flet ((source (mark)
+           (let ((lines (list (format nil "~a ~ac" mark (make-string 600000 :initial-element #\a)) "  beta")))
+             (tuatara.defaults::make-list-source (format nil "~{~a~%~}" lines) nil nil (vector :one :two) 0))))
+    (dolist (at-once '(20000 0))
+      (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "too deep again")))
+             (filtering (tuatara.defaults::list-filtering-made buffer))
+             (old (source " ")) (new (source ">"))
+             (filter (tuatara.defaults::make-search-filter ">.(?:aa?)+c|beta"))
+             (tuatara.defaults::*filters-carried-at-once* at-once))
+        (setf (tuatara.defaults::list-filtering-filters filtering) (list filter)
+              (tuatara.defaults::list-filtering-source filtering) old)
+        (multiple-value-call #'tuatara.defaults::keep-worked-out filter old
+          (tuatara.defaults::work-out-filter filtering filter old nil))
+        (let ((from (tuatara.defaults::filters-held-for filtering old)))
+          (setf (tuatara.defaults::list-filtering-source filtering) new)
+          (unwind-protect
+               (progn
+                 (is eq :drawn (handler-case (progn (tuatara.defaults::work-out-filters buffer filtering from) :drawn)
+                                 ((or error storage-condition) (why) why)))
+                 (loop repeat 1000
+                       while (tuatara.defaults::take-in-filter-jobs buffer)
+                       do (sleep 0.01))
+                 (is equal "the pattern is too deep for this text" (tuatara.defaults::filtering-problem buffer)))
+            (tuatara.defaults::stop-filtering-job filtering)
+            (tuatara.buffer:kill-buffer buffer)))))))
+
 (define-test (search-filters csv-tsv-and-header-lock)
   ;; a TSV alike; the header kept at the top while filters hide the rest
   (with-records (f buffer path)
@@ -1040,6 +1443,26 @@ many searches it made."
                (true (every (lambda (line) (or (search "kiwi" line) (search "name" line))) partial))))))
     (true (< farthest (* 2 1024 1024)) "the editor read to octet ~:d of the file at a key" farthest)))
 
+;; Finding where the records of a CSV start reads no field up to the first quote, and for the first lines filters leave
+;; little beside what is looked at, wherever in the file.
+(define-test (search-filters first-records-read-little)
+  (let* ((quoted (with-output-to-string (o)
+                   (dotimes (i 200000) (format o "~d,\"a~:[ ~;~%~]b\",kiwi~%" i (zerop (mod i 5))))))
+         (ends (tuatara.defaults::csv-record-ends 44))
+         (filters (mapcar #'tuatara.defaults::make-search-filter '("kiwi" "a"))))
+    (loop for (text most) in (list (list (many-records 200000) 0) (list quoted 400000))
+          do (let* ((rope (tuatara.text:string->rope text)) (size (tuatara.text:rope-octet-length rope)) (read 0)
+                    (from (tuatara.defaults::record-cut rope (tuatara.text:rope-line-start rope (floor size 2)) ends)))
+               (sb-int:encapsulate 'tuatara.defaults::record-starts-between 'read
+                                   (lambda (function rope anchor line-start &rest arguments)
+                                     (incf read (- line-start anchor))
+                                     (apply function rope anchor line-start arguments)))
+               (unwind-protect
+                    (tuatara.defaults::lines-matching filters rope (runs-of (list (list from size))) nil
+                                                      :ends (tuatara.defaults::record-ends-from ends from) :most 12)
+                 (sb-int:unencapsulate 'tuatara.defaults::record-starts-between 'read))
+               (true (<= read most) "~:d octets read for the starts of records" read)))))
+
 (define-test (search-filters text-key-reads-only-the-window)
   ;; the same in a file of plain lines, not of records
   (let ((tuatara.defaults::*search-filter-quick-characters* 100)
@@ -1258,6 +1681,26 @@ tiny pieces, a few lines each, so that a small text exercises it."
     (true (tuatara.frontend.fake:fake-frame-showing f "Not a file of records (a CSV, a log): list-delete-records was not run")))
   ;; one step to undo
   (is string= *list-records-sample* (list-records-after "C-x / d 2 RET a u c k RET u" *list-records-sample*)))
+
+(define-modal-test (search-filters long-records-over-many-lines-tried-whole)
+  ;; a record of more characters than fit where a line is first read, over many lines, is tried whole by a filter of a
+  ;; column and by every way of deleting by one, at once and on disk
+  (let* ((long (format nil "2,\"START~%~{ERROR ~d~%~}END\",z~%" (loop for i below 60 collect i)))
+         (text (format nil "id,text,end~%1,x,z~%~a3,\"START~%ERROR 1~%END\",z~%4,y,z~%" long))
+         (without (format nil "id,text,end~%1,x,z~%4,y,z~%"))
+         (kept (format nil "id,text,end~%~a3,\"START~%ERROR 1~%END\",z~%" long))
+         (typed (typed-keys "START")))
+    (loop for (keys left) in '(("C-x / f" "2 of 4 records") ("C-x / h" "2 of 4 records"))
+          do (with-records (f buffer path) ((list (format nil "~a 2 RET ~a RET" keys typed)) :text text)
+               (true (search left (or (tuatara.defaults::filters-mode-line nil buffer) ""))
+                     "~a: ~s" keys (tuatara.defaults::filters-mode-line nil buffer))))
+    (dolist (on-disk '(nil t))
+      (loop for (keys wanted) in `(("C-x / k 2 RET ~a RET" ,kept)
+                                   ("C-x / d 2 RET ~a RET" ,without)
+                                   ("C-x h M-x k e e p - l i n e s RET $ 2 RET ~a RET" ,kept)
+                                   ("C-x h M-x f l u s h - l i n e s RET $ 2 RET ~a RET" ,without))
+            do (is string= wanted (list-records-after (format nil keys typed) text :on-disk on-disk)
+                   "~a, on disk ~a" keys on-disk)))))
 
 (define-test (search-filters column-past-the-line-limit-said)
   ;; a record longer than the limit has its column tried on its start alone: a filter
@@ -1569,6 +2012,23 @@ tiny pieces, a few lines each, so that a small text exercises it."
   (is string= "(a)?(?(3)b|c)" (tuatara.defaults::shift-group-references "(a)?(?(1)b|c)" 2))
   ;; a set and \Q...\E hold no references, and a number past the groups is a character
   (is string= "[\\1](a)\\2\\Q\\1\\E\\x{A}" (tuatara.defaults::shift-group-references "[\\1](a)\\1\\Q\\1\\E\\12" 1))
+  ;; a comment at a pattern's end does not take in the end of its group, nor the filters after it
+  (multiple-value-bind (f editor list) (filtered-session "C-x / s ( ? x ) r SPC r SPC # SPC w RET C-x / s e RET")
+    (declare (ignore f editor))
+    (let ((other (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "lit") :text "cherry # w beet")))
+      (tuatara:light-search-filters list other)
+      (is equal '("e" "rr" "e" "e")
+          (mapcar #'third (regex-oracle "cherry # w beet" (tuatara.defaults::search-state-string
+                                                           (car tuatara.defaults::*search-lit*)))))
+      (setf tuatara.defaults::*search-lit* nil tuatara.defaults::*search-lit-shown* nil)
+      (tuatara.buffer:kill-buffer other)))
+  ;; quoted text left open ends with its pattern too; what is closed, or cannot be used, stays as it is
+  (loop for (pattern closed) in `(("\\Qa.b" "\\Qa.b\\E") ("(?x)a # (" ,(format nil "(?x)a # (~%")) ("(?x)[#]" "(?x)[#]")
+                                  ("\\Qa\\E#" "\\Qa\\E#") ("a(" "a("))
+        do (is string= closed (tuatara.defaults::pattern-closed pattern) "~s" pattern))
+  (is equal '("a.b" "z")
+      (mapcar #'third (regex-oracle "a.b axb z" (format nil "(?i:~a)|(?i:z)"
+                                                        (tuatara.defaults::pattern-closed "\\Qa.b")))))
   ;; literal text lit as itself, letters beyond ASCII too
   (let ((pattern (tuatara.defaults::search-quote "café (x)" t :parsed nil)))
     (true (tuatara.syntax:compile-regex pattern))
@@ -1821,6 +2281,78 @@ turn; and how many records they say they leave."
         (multiple-value-bind (numbers count) (records-chain-kept lines patterns apart :everywhere t)
           (is equal kept numbers "records ~s in pieces~:[~; apart~]" patterns apart)
           (is = (length kept) count "records ~s in pieces counted~:[~; apart~]" patterns apart))))))
+
+;; The first lines several filters leave, asked for as a screen is filled: the lines the whole text taken at once
+;; leaves, in order, wherever the pieces are cut, matches of a later filter running over every cut included.
+(define-test (search-filters first-lines-of-a-chain)
+  (flet ((lines (filters rope crlf most ends)
+           (multiple-value-bind (runs count)
+               (tuatara.defaults::lines-matching filters rope
+                                                 (runs-of (list (list 0 (tuatara.text:rope-octet-length rope))))
+                                                 crlf :most most :ends ends)
+             (let ((starts (runs-starts rope runs crlf ends)))
+               (is = count (length starts))
+               starts)))
+         (filters (specs)
+           (loop for (pattern hide) in specs collect (tuatara.defaults::make-search-filter pattern :hide hide))))
+    ;; a match of the second filter over a cut at any of its octets
+    (let* ((before (format nil "~{~a~%~}" (loop repeat 60 collect "keep kkkkkkkkkkkk")))
+           (rope (tuatara.text:string->rope (format nil "~akeep START~%keep k~%keep END~%~a" before before)))
+           (chain (filters '(("keep") ("START[\\s\\S]*?END")))))
+      (loop for piece from 1000 to 1060
+            do (let ((tuatara.defaults::*filter-screen-piece* piece))
+                 (is = 3 (length (lines chain rope nil 50 nil)) "in pieces of ~d" piece))))
+    (with-evidence-seed
+      (dolist (crlf '(nil t))
+        (let ((rope (tuatara.text:string->rope (evidence-text 400 :crlf crlf))))
+          (dolist (specs '((("e") ("[^,]*login")) (("e") ("\\s+2026" t)) (("login" t) ("\\W2026") ("a\\s"))
+                           (("[^,]*login") ("\\s+via" t) ("o")) (("e") ("x*")) (("e") ("\\d$")) (("e") ("login"))
+                           (("o") ("(?:[A-Za-z0-9+/]{4}\\s*){10,}=*" t))))
+            (let* ((chain (filters specs)) (whole (lines chain rope crlf nil nil)))
+              (dolist (piece '(500 3000 9000))
+                (let ((tuatara.defaults::*filter-screen-piece* piece))
+                  (is equal whole (lines chain rope crlf 1000000 nil) "~s in pieces of ~d" specs piece)
+                  (let ((some (lines chain rope crlf 5 nil)))
+                    (is <= (length some) (min 5 (length whole)))
+                    (is equal (subseq whole 0 (length some)) some "the first of ~s in pieces of ~d" specs piece)))))))))
+    ;; records over several lines, cut within them
+    (let ((rope (tuatara.text:string->rope
+                 (format nil "~{~a~}" (loop for i below 300
+                                            collect (format nil "~d,\"e one~%~:[two~;three~]\"~%~d,x~%" i (evenp i)
+                                                            i)))))
+          (ends (tuatara.defaults::csv-record-ends 44)))
+      (dolist (specs '((("e") ("one\\s+two")) (("e") ("two\\W+\\d" t)) (("x" t) ("three\"\\s"))))
+        (let* ((chain (filters specs)) (whole (lines chain rope nil nil ends)))
+          (true whole)
+          (dolist (piece '(100 1000 5000))
+            (let ((tuatara.defaults::*filter-screen-piece* piece))
+              (is equal whole (lines chain rope nil 1000000 ends) "records, ~s in pieces of ~d" specs piece))))))))
+
+;; A filter that hides, stopped at any moment: the lines it had not come to are not among those left.
+(define-test (search-filters hiding-stopped-midway)
+  (let* ((text (with-output-to-string (o)
+                 (dotimes (i 12000)
+                   (format o "row ~6,'0d ~:[hide~;keep~] ~a~%" i (zerop (mod i 5))
+                           (make-string 60 :initial-element #\a)))))
+         (rope (tuatara.text:string->rope text)) (size (tuatara.text:rope-octet-length rope)))
+    (dolist (pattern '("hide" "(?:a|b|ab)*hide|h.*d.*e.*(?:a+a+)+$" "hi.e"))
+      (dolist (most '(nil 100000))
+        (loop with filter = (tuatara.defaults::make-search-filter pattern :hide t)
+              for asked from 1 to 40
+              do (let ((calls 0))
+                   (multiple-value-bind (runs count looked)
+                       (tuatara.defaults::lines-matching (list filter) rope (runs-of (list (list 0 size))) nil
+                                                         :most most :halt (lambda () (>= (incf calls) asked)))
+                     (let ((left (loop for i from 0 below (length runs) by 2
+                                       append (loop for start = (aref runs i)
+                                                      then (1+ (tuatara.text:rope-line-end rope start))
+                                                    while (< start (aref runs (1+ i))) collect start))))
+                       (is = count (length left))
+                       (is >= count looked)
+                       (true (every (lambda (start) (string= "keep" (tuatara.text:rope-string rope :start (+ start 11)
+                                                                                              :end (+ start 15))))
+                                    left)
+                             "~a stopped at the ~:r question, ~d left" pattern asked count)))))))))
 
 (define-test (search-filters list-total-counted-once)
   ;; how many entries a list has is counted once for the list made, not at every key

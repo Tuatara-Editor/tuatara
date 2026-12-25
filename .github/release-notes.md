@@ -6,10 +6,19 @@ Tuatara, an editor in Common Lisp after the ideas of Emacs, for the terminal and
 
 ## Getting it
 
-For x86-64 (x86_64) and ARM (aarch64) Linux; `uname -m` says which you have. Download what you need and `SHA256SUMS`, and check them first:
+For x86-64 (x86_64) and ARM (aarch64) Linux; `uname -m` says which you have. Download what you need and `SHA256SUMS`, and check that nothing was broken on the way:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
+```
+
+To check that GitHub built a file from this repository at this version, download `tuatara-@VERSION@.attestation.json` too and use [GitHub's program](https://cli.github.com) `gh`, 2.68 or later; it needs no account:
+
+```sh
+gh attestation verify FILE --repo Tuatara-Editor/tuatara \
+  --bundle tuatara-@VERSION@.attestation.json \
+  --signer-workflow Tuatara-Editor/tuatara/.github/workflows/release.yml \
+  --source-ref refs/tags/@VERSION@
 ```
 
 **AppImage** is one file, nothing installed. `Tuatara-x86_64.AppImage` and `Tuatara-aarch64.AppImage` are for systems with glibc 2.43 or later (Ubuntu 26.04, Fedora 44 and newer); its window follows the desktop's light or dark style. `ldd --version` says which glibc you have. It needs GTK 4.20 or later too. Run it like this:
@@ -43,6 +52,6 @@ Open an issue with the **bug** label: what you did, what you expected and what h
 
 ## Sources and licences
 
-Tuatara is GPL-3.0-or-later. `tuatara-sources.tar.zst` holds the sources this release is built from: Tuatara, the Lisp libraries compiled into it, Ghostty's terminal library, and tree-sitter with every grammar at its pinned commit. The licences of SBCL, of those libraries and of every grammar go with every file of the release (`licenses/` and `grammars/licenses/`), and are in `/usr/share/licenses/tuatara/` once a package is installed. The AppImage bundles libraries of Ubuntu 26.04 (GTK 4, GLib, Cairo, Pango and what they need, many under the LGPL): `Tuatara-x86_64.AppImage.libraries.txt` (and the aarch64 one) lists each with its exact version, and `Tuatara-x86_64.AppImage.library-sources.tar.zst` (and the aarch64 one) holds the source of each at that version. Their licences are inside the AppImage, in `licenses/libraries/`. The AppImage begins with the AppImage runtime, which has libfuse (LGPL), squashfuse, zstd, zlib, musl and mimalloc linked in: their licences are in `licenses/appimage-runtime/`, and their sources in `appimage-runtime/` of the same `library-sources` file.
+Tuatara is GPL-3.0-or-later. `tuatara-sources.tar.zst` holds the sources this release is built from: Tuatara, the Lisp libraries compiled into it, Ghostty's terminal library with two of Ghostty's later fixes, and tree-sitter with every grammar at its pinned commit. The licences of SBCL, of those libraries and of every grammar go with every file of the release (`licenses/` and `grammars/licenses/`), and are in `/usr/share/licenses/tuatara/` once a package is installed. The AppImage bundles libraries of Ubuntu 26.04 (GTK 4, GLib, Cairo, Pango and what they need, many under the LGPL): `Tuatara-x86_64.AppImage.libraries.txt` (and the aarch64 one) lists each with its exact version, and `Tuatara-x86_64.AppImage.library-sources.tar.zst` (and the aarch64 one) holds the source of each at that version. Their licences are inside the AppImage, in `licenses/libraries/`. The AppImage begins with the AppImage runtime, which has libfuse (LGPL), squashfuse, zstd, zlib, musl and mimalloc linked in: their licences are in `licenses/appimage-runtime/`, and their sources in `appimage-runtime/` of the same `library-sources` file.
 
 Built on GitHub from the tag `@VERSION@` (commit `@COMMIT@`).

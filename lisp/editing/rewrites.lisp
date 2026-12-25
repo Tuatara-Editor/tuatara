@@ -72,11 +72,14 @@ before ends.")
   (done 0 :type fixnum :documentation "How far the worker of PIECE has got.")
   (reach -1 :type fixnum :documentation "Where the last match the worker of PIECE passed over ends, -1 before one.")
   (tallies '() :documentation "What PIECE counted, as TALLY records.")
+  (counted '() :documentation "What TALLY-WITH-PIECE counted in PIECE while it is being done, as TALLIES.")
   (matches 0 :type fixnum :documentation "How many matches PIECE replaced.")
   (lines 0 :type fixnum :documentation "On how many lines PIECE replaced matches.")
   (length 0 :type fixnum :documentation "How many octets PIECE wrote.")
   (writer nil :documentation "The writer of the worker of PIECE for its unnamed file, NIL when it has none.")
   (from 0 :type fixnum :documentation "Where in that file the output of PIECE begins.")
+  (untold nil :documentation "Where a record that could not be told begins in the scope of the job of PIECE, one
+for a job given whole records: the output of PIECE ends there. NIL when all were.")
   (rope nil :documentation "The rope of the output of PIECE once the job maps it, NIL before.")
   (checkpoints (make-array 48 :element-type 'fixnum :adjustable t :fill-pointer 0)
                :documentation "Pairs of the input offset and the output offset within PIECE, noted along the
@@ -110,11 +113,19 @@ replacement's. REPORT, a function of the job, how it ended (:DONE, :NONE,
 as edited meanwhile, says so. For a count, done, it says what to say in place of
 the count, or NIL.
 
+STANDING, for a job that does the rest of a change begun in sight or by
+answering, says what of it stands whatever becomes of the job: 3 replaced in
+sight. Stopped, failed or not taken in, the job says it, and why the rest was
+left (STOPPED-HALFWAY-WORDS).
+
 JOINS, when not NIL, is the buffer's undo stack as a change made before the job
 left it (the typing at a split's places in sight): the job's change joins that
 one for undo. SINCE is the buffer's undo stack as the job began (JOINS when
 given): its change stands there in the undo history, before the changes made
-meanwhile (TUATARA.BUFFER:BUFFER-TAKE-IN-JOB-RESULT). Unless SESSION, for a job
+meanwhile (TUATARA.BUFFER:BUFFER-TAKE-IN-JOB-RESULT). With ENDS, for a job
+over records that may hold line breaks, a record edited meanwhile stays whole
+\(EDITED-RECORDS). With GOES-ON too, the job is given each record whole
+\(MAP-PIECE-RECORDS). Unless SESSION, for a job
 that writes out of sight what typing at places in sight still goes on writing (a
 split's, a block's rows), its change joins that typing on top, one change for
 undo with it. GOAL, when not NIL, a function of the buffer with the job's text
@@ -135,9 +146,14 @@ otherwise.")
   (report nil
           :documentation "A function of JOB saying how it ended (:DONE, :NONE, :STOPPED or :FAILED), the changes made,
 the seconds taken and the changes kept as edited meanwhile; NIL when none.")
+  (standing nil
+            :documentation "What of the change JOB does the rest of stands already, in words, NIL when nothing does.")
   (mapper nil :documentation "The function of JOB that finds the changes in a piece, NIL for work that writes nothing.")
   (expand #'given-octets :documentation "The function of JOB that gives the octets of a change.")
   (count-only nil :documentation "True when JOB writes nothing: it only counts matches (the n flag), or finds them.")
+  (cut-short (list nil)
+             :documentation "A cons whose car turns true when a match longer than JOB looks for may be missed
+\(TUATARA.SYNTAX:*SCAN-CUT-SHORT*).")
   (joins nil
          :documentation "The undo stack of the buffer as a change made before JOB left it, which the change of JOB
 joins for undo; NIL when none.")
@@ -155,6 +171,21 @@ none.")
 lines of the text written.")
   (tracker '() :documentation "The edits made to the buffer since JOB read it, as DIRTY records, or :ALL.")
   (tracker-function nil :documentation "The function that notes the edits made to the buffer for JOB.")
+  (ends nil
+        :documentation "For a job over records that may hold line breaks, how they end (RECORD-ENDS): a record edited
+meanwhile stays whole; NIL otherwise.")
+  (goes-on nil
+           :documentation "With ENDS, for a job given whole records and not their lines, how it tells a record that
+goes on past a line (RECORD-GOES-ON); NIL otherwise.")
+  (edited nil
+          :documentation "With ENDS, the edits in TRACKER and the text of the buffer after them, a cons put there as
+one, for the job's thread to read.")
+  (told-to nil
+           :documentation "With ENDS, where the first record begins that is not told, the scope of JOB ending before
+it (RECORDS-TOLD); NIL when it holds none.")
+  (record-starts (make-hash-table)
+                 :documentation "With ENDS, where the record holding an edit begins in the text the job read, by where
+the edit's line does.")
   (result nil :documentation "The text rewritten by JOB once it is done, NIL before.")
   (directory nil :documentation "The directory JOB puts its unnamed files in.")
   (files nil :documentation "The PIECE-FILES of the unnamed files JOB writes its pieces to, NIL when it has none.")
@@ -236,11 +267,48 @@ again (MEND-SEAMS) takes its count back first."
   (sb-ext:atomic-incf (car counter) 1)
   (car counter))
 
+(defun begin-at-record (job piece)
+  "Have PIECE of JOB, a job given whole records (GOES-ON), begin where a record
+most likely does: after the one its first line is of, unless that begins there
+\(RECORD-AROUND). MEND-SEAMS does the piece again where the records before it end
+elsewhere."
+  (let ((start (rewrite-piece-start piece)))
+    (when (> start (rewrite-low job))
+      (multiple-value-bind (record after) (record-around (rewrite-rope job) start (rewrite-goes-on job))
+        (when (< record start)
+          (setf (rewrite-piece-start piece) (min (rewrite-high job) after)
+                (rewrite-piece-done piece) (rewrite-piece-start piece)))))))
+
+(defun tally-with-piece (counter)
+  "Add one to the car of COUNTER as TALLY does, but only once the piece this
+thread is doing is done (RUN-PIECE), in one go: for a count made at every line,
+which threads adding to one place at each would hold up. At once outside a
+piece."
+  (if *piece*
+      (let ((cell (assoc counter (rewrite-piece-counted *piece*) :test #'eq)))
+        (if cell
+            (setf (cdr cell) (the fixnum (1+ (the fixnum (cdr cell)))))
+            (push (cons counter 1) (rewrite-piece-counted *piece*))))
+      (sb-ext:atomic-incf (car counter))))
+
+(defun counting-once-done (work)
+  "Call WORK, a function of none doing at once what a job would do in pieces, and
+return what it gives: what it counts (TALLY-WITH-PIECE) is counted once it is
+done, and not at all when it gives NIL, as stopped or to be begun anew."
+  (let* ((*piece* (make-rewrite-piece 0 0)) (result (funcall work)))
+    (when result
+      (loop for (counter . n) in (rewrite-piece-counted *piece*) do (sb-ext:atomic-incf (car counter) n)))
+    result))
+
 (defun run-piece (job piece)
   "Do PIECE of JOB on this thread (WRITE-PIECE), what it counted noted in it
-\(TALLY)."
+\(TALLY, TALLY-WITH-PIECE)."
   (let ((*piece* piece))
-    (write-piece job piece)))
+    (setf (rewrite-piece-counted piece) '())
+    (write-piece job piece)
+    (loop for cell in (shiftf (rewrite-piece-counted piece) '())
+          do (sb-ext:atomic-incf (car (car cell)) (cdr cell))
+             (push cell (rewrite-piece-tallies piece)))))
 
 (defun pass-over (function s e)
   "Tell FUNCTION, called by a job's mapper (REWRITE), that a match from S below
@@ -423,16 +491,20 @@ what one scan of its scope would make (TUATARA.SYNTAX:JOIN-PIECES). A piece
 that a match of the pieces before runs into is done again, on this thread,
 from where that match ends, what it counted taken back first (TALLY), and
 each piece then ends where the next begins. A pattern whose matches keep
-within a line never needs it, the pieces beginning at line starts."
-  (let ((pieces (rewrite-pieces job)))
+within a line never needs it, the pieces beginning at line starts. For a job
+given whole records (GOES-ON) a piece is done again when it did not begin where
+the last record before it ends; after a record that is not told, none is done."
+  (let ((pieces (rewrite-pieces job)) (records (rewrite-goes-on job)))
     (tuatara.syntax:join-pieces
-     (length pieces) (lambda (k) (rewrite-piece-start (aref pieces k)))
+     ;; where the records before a piece end is told for every piece after the first
+     (length pieces) (if records (constantly -1) (lambda (k) (rewrite-piece-start (aref pieces k))))
      (lambda (k from)
        (let ((piece (aref pieces k)))
-         (when (and from (not (car (rewrite-cancel job))))
+         (when (and from (not (and records (= from (rewrite-piece-start piece)))) (not (car (rewrite-cancel job))))
            (setf (rewrite-piece-start piece) from (rewrite-piece-end piece) (max from (rewrite-piece-end piece))
                  (rewrite-piece-done piece) from
                  (rewrite-piece-reach piece) -1 (rewrite-piece-writer piece) nil
+                 (rewrite-piece-untold piece) nil
                  (fill-pointer (rewrite-piece-checkpoints piece)) 0)
            (loop for (counter . n) in (shiftf (rewrite-piece-tallies piece) '())
                  do (sb-ext:atomic-decf (car counter) n))
@@ -445,17 +517,22 @@ within a line never needs it, the pieces beginning at line starts."
   "What JOB's thread does (TUATARA.RUNTIME:START-JOB-THREAD): rewrite the
 pieces on the pool, then build the text rewritten over their files and count
 its lines, on all but two cores at once, the count's progress in COUNTING, and
-where the stretches edited so far stand in it (REWRITE-REGIONS); or note that
-it stopped. The editor is woken as the count begins. However it ends, the
-files not mapped by then are closed."
+where the stretches edited so far, and all from a record that is not told on,
+stand in it (REWRITE-REGIONS); or note that it stopped. The editor is woken as
+the count begins. However it ends, the files not mapped by then are closed."
   (unwind-protect
-       (let ((pieces (rewrite-pieces job)))
-         (setf (rewrite-files job) (make-piece-files (rewrite-directory job)
-                                                     (octets-at-a-time (- (rewrite-high job) (rewrite-low job)))))
+       (let ((tuatara.syntax:*scan-cut-short* (rewrite-cut-short job)) (pieces #()))
          (prepare-pieces job)
+         (setf pieces (rewrite-pieces job)
+               (rewrite-files job) (make-piece-files (rewrite-directory job)
+                                                     (octets-at-a-time (- (rewrite-high job) (rewrite-low job)))))
          (when (and (plusp (length pieces)) (not (car (rewrite-cancel job))))
            (tuatara.runtime:run-tasks
-            (map 'simple-vector (lambda (piece) (lambda () (run-piece job piece)))
+            (map 'simple-vector
+                 (lambda (piece)
+                   (lambda ()
+                     (when (rewrite-goes-on job) (begin-at-record job piece))
+                     (run-piece job piece)))
                  pieces)
             :parallelism (max 1 (- (tuatara.runtime:cpu-count) 2)))
            (mend-seams job))
@@ -478,11 +555,47 @@ files not mapped by then are closed."
                       (cond (counted
                              ;; where the stretches edited so far stand, worked out here: the editor works out only
                              ;; those edited from now on
-                             (when (consp dirties) (rewrite-regions job dirties))
+                             (cond ((rewrite-ends job)
+                                    (let ((edited (rewrite-edited job)))
+                                      (when (or (consp (car edited))
+                                                (and (null (car edited)) (rewrite-untold job)))
+                                        (rewrite-regions job (edited-records job (car edited)
+                                                                             (or (cdr edited) (rewrite-rope job)))))))
+                                   ((consp dirties) (rewrite-regions job dirties)))
                              (setf (rewrite-result job) counted)
                              (tuatara.runtime:publish (rewrite-status job) :done))
                             (t (tuatara.runtime:publish (rewrite-status job) :stopped))))))))
     (when (rewrite-files job) (discard-piece-files (rewrite-files job)))))
+
+(defun rewrite-untold (job)
+  "Where a record that JOB could not tell begins in the text it read, nothing
+from there on changed (RECORDS-TOLD, MAP-PIECE-RECORDS), or NIL: known once its
+pieces are done (MEND-SEAMS)."
+  (or (some #'rewrite-piece-untold (rewrite-pieces job)) (rewrite-told-to job)))
+
+(defun tell-records (job from to goes-on known)
+  "Have the scope of JOB, given the lines from FROM below TO of the text it
+reads, be the whole records those lines are of (RECORDS-TOLD), its pieces cut
+anew, on its own thread before they are done. GOES-ON is as MAP-PIECE-RECORDS
+takes it. The car of KNOWN becomes what tells its ENDS a record's start before a
+line; for a job given whole records, where a piece noted one too, once its
+pieces are done."
+  (let ((whole (rewrite-goes-on job)))
+    (multiple-value-bind (low high untold starts)
+        (records-told (rewrite-rope job) from to (line-rewrite-crlf job) goes-on
+                      :marked (null whole) :halt (lambda () (car (rewrite-cancel job))))
+      (when low
+        (setf (rewrite-pieces job) (rewrite-pieces-for (rewrite-rope job) low high)
+              (rewrite-low job) low
+              (rewrite-high job) high
+              (rewrite-told-to job) untold
+              (car known) (if whole
+                              (lambda (line)
+                                (if (and (> line low) (plusp (length (rewrite-pieces job))))
+                                    (max low (values (checkpoint-before
+                                                      (aref (rewrite-pieces job) (piece-index-at job line)) line)))
+                                    (funcall starts line)))
+                              starts))))))
 
 ;;; Mapping offsets between the text read and the text written
 
@@ -719,7 +832,8 @@ list of (START . END) in order, none overlapping; the result is a list of
                          (let ((w (aref widened (aref inside k))))
                            (cond ((null s) t)
                                  ((if (= start end) (>= s start) (>= s end)) t)
-                                 ((if (= start end) (< s start e) (and (< s end) (> e start)))
+                                 ;; an empty match at the stretch's start is taken in with it
+                                 ((if (= start end) (< s start e) (and (< s end) (or (> e start) (= s start))))
                                   (setf (first w) (min (first w) s) (second w) (max (second w) e))
                                   (incf (third w))
                                   ;; a match reaching the stretch's end leaves no other one to meet it
@@ -782,7 +896,92 @@ knows its extent in the text the job read and in the text now."
       (setf (rewrite-tracker job)
             (if (tuatara.text:batch-swap batch)
                 :all
-                (track-edits tracker batch))))))
+                (track-edits tracker batch)))
+      (when (rewrite-ends job)
+        (setf (rewrite-edited job)
+              (cons (rewrite-tracker job) (tuatara.buffer:buffer-text (rewrite-buffer job))))))))
+
+;;; Records edited while the job runs
+
+(defparameter *records-told-within* (* 1024 1024)
+  "How many octets past an edit made to a file of records while a job runs are
+read to find where its records end again as they did. When they do not within
+that, the job leaves all from there on as it was.")
+
+(defun with-untold (job stretches text)
+  "STRETCHES, DIRTY records in order that JOB leaves as they are in TEXT, the
+buffer's now, with all from the record that JOB could not tell on
+\(REWRITE-UNTOLD) made one stretch, the last, with one that reaches into it."
+  (let ((untold (rewrite-untold job)))
+    (if (null untold)
+        stretches
+        (let* ((k (or (position-if (lambda (d) (> (dirty-base-end d) untold)) stretches) (length stretches)))
+               (before (subseq stretches 0 k)) (reaching (nth k stretches))
+               (joined (and reaching (< (dirty-base-start reaching) untold))))
+          (append before
+                  (list (make-dirty (if joined (dirty-base-start reaching) untold)
+                                    (tuatara.text:rope-octet-length (rewrite-rope job))
+                                    (if joined
+                                        (dirty-start reaching)
+                                        (+ untold (reduce #'+ before :key #'dirty-growth)))
+                                    (tuatara.text:rope-octet-length text))))))))
+
+(defun edited-records (job dirties text)
+  "DIRTIES, the stretches of JOB's text edited meanwhile (DIRTY records), each
+widened to whole records (ENDS in JOB) in the text JOB read and in TEXT, the
+buffer's after those edits: from the start of the record edited to the first
+place after the edit where a record ends in both. So a record edited is left as
+it is with all its lines, and so are those the edit joined to it. As a second
+value, true when there is no such place within *RECORDS-TOLD-WITHIN*, or a
+quoted field is left open, there or in a record JOB could not tell
+\(REWRITE-UNTOLD): the last stretch then goes on to the end of the
+text. An edit past JOB's scope meets none of its records, and is given as it is.
+Complexity: O(the records edited), and what is read before each to find where it
+starts, kept in JOB."
+  (let* ((ends (rewrite-ends job)) (rope (rewrite-rope job))
+         (size (tuatara.text:rope-octet-length rope)) (total (tuatara.text:rope-octet-length text))
+         (past (if (< (rewrite-high job) size) (rewrite-high job) most-positive-fixnum))
+         (out '()) (last nil))
+    (flet ((record-start (at)
+             ;; looked for from the record of the stretch before, DIRTIES being in order
+             (let ((line (tuatara.text:rope-line-start rope at)) (starts (rewrite-record-starts job)))
+               (setf last (or (gethash line starts)
+                              (setf (gethash line starts) (funcall ends rope line (or last t))))))))
+      (loop while (and dirties (< (dirty-base-start (first dirties)) past))
+            do (let* ((dirty (pop dirties))
+                      (base-start (record-start (dirty-base-start dirty)))
+                      (start (- (dirty-start dirty) (- (dirty-base-start dirty) base-start)))
+                      (base-end (dirty-base-end dirty)) (end (dirty-end dirty))
+                      ;; where a record ends in the text read and in the text now
+                      (base-at base-start) (at start))
+                 (loop
+                   ;; the next stretch edited, once a record reaches into it, is part of this one; and so is each
+                   ;; left once the text read is at its end: all it had is in this one
+                   (loop while (and dirties (or (> base-at (dirty-base-start (first dirties)))
+                                                (> at (dirty-start (first dirties)))
+                                                (= base-at size)))
+                         do (let ((next (pop dirties)))
+                              (setf base-end (dirty-base-end next) end (dirty-end next))))
+                   (let ((base-past (- base-at base-end)) (past (- at end)))
+                     (when (and (= base-past past) (>= past 0))
+                       (push (make-dirty base-start base-at start at) out)
+                       (return))
+                     (if (<= base-past past)
+                         (setf base-at (nth-value 1 (funcall ends rope base-at)))
+                         (multiple-value-bind (text-end after open) (funcall ends text at)
+                           (declare (ignore text-end))
+                           (when (or open (> past *records-told-within*))
+                             (push (make-dirty base-start size start total) out)
+                             (return-from edited-records (values (with-untold job (nreverse out) text) t)))
+                           (setf at after))))))))
+    (values (with-untold job (nreconc out dirties) text) (and (rewrite-untold job) t))))
+
+(defun untold-records-words (rope at)
+  "What is said first once a job over records is done that left ROPE, the text
+now, as it was from AT on, where it could not tell the records
+\(EDITED-RECORDS)."
+  (format nil "From line ~:d on nothing changed, a quoted field is open there. "
+          (user-count-number (tuatara.text:byte->line rope at) :line)))
 
 ;;; Taking the result in
 
@@ -796,20 +995,19 @@ giving a list of values in their order, gives for those of KEYS not in it yet."
 (defun rewrite-regions (job &optional (dirties (rewrite-tracker job)))
   "The stretches edited while JOB ran, DIRTIES, widened over the replaced
 matches they meet and merged, as a simple-vector of plists (:base-start
-:base-end :start :end :out-start :out-end); and, second, how many replaced
-matches they took back. What is worked out is kept in JOB (REGIONS-MEMO): JOB's
+:base-end :start :end :taken :out-start :out-end), TAKEN how many replaced
+matches it took back; and, second, how many they all did. What is worked out is kept in JOB (REGIONS-MEMO): JOB's
 thread works out the stretches edited before it ends, and the editor then
 only those edited since, each kind in one walk over the matches."
   (let* ((memo (or (rewrite-regions-memo job)
                    (setf (rewrite-regions-memo job)
                          (cons (make-hash-table :test 'equal) (make-hash-table :test 'equal)))))
          (stretches (mapcar (lambda (d) (cons (dirty-base-start d) (dirty-base-end d))) dirties))
-         (merged '()) (taken 0))
+         (merged '()))
     (memo-misses (car memo) stretches (lambda (misses) (rewrite-widen-all job misses)))
     (loop for d in dirties
           for stretch in stretches
           do (destructuring-bind (b1 b2 count) (gethash stretch (car memo))
-               (incf taken count)
                ;; the widened parts are text nobody edited, so they move with the stretch
                (let ((c1 (- (dirty-start d) (- (dirty-base-start d) b1)))
                      (c2 (+ (dirty-end d) (- b2 (dirty-base-end d))))
@@ -818,9 +1016,16 @@ only those edited since, each kind in one walk over the matches."
                      ;; the end now is where the later of the two ends is now
                      (let ((pb2 (getf previous :base-end)))
                        (setf (getf previous :end) (if (>= b2 pb2) c2 (+ c2 (- pb2 b2)))
-                             (getf previous :base-end) (max b2 pb2)))
-                     (push (list :base-start b1 :base-end b2 :start c1 :end c2) merged)))))
+                             (getf previous :base-end) (max b2 pb2)
+                             (getf previous :taken) nil))
+                     (push (list :base-start b1 :base-end b2 :start c1 :end c2 :taken count) merged)))))
     (setf merged (nreverse merged))
+    ;; a stretch several edits made: its matches counted once, however many of the edits met each
+    (flet ((ends (r) (cons (getf r :base-start) (getf r :base-end))))
+      (memo-misses (car memo) (loop for r in merged unless (getf r :taken) collect (ends r))
+                   (lambda (misses) (rewrite-widen-all job misses)))
+      (dolist (r merged)
+        (unless (getf r :taken) (setf (getf r :taken) (third (gethash (ends r) (car memo)))))))
     (memo-misses (cdr memo)
                  (loop for r in merged
                        collect (cons (getf r :base-start) :before)
@@ -832,7 +1037,7 @@ only those edited since, each kind in one walk over the matches."
                           :out-end (gethash (cons (getf r :base-end) :after) (cdr memo))
                           r))
                  merged)
-            taken)))
+            (loop for r in merged sum (getf r :taken)))))
 
 (defun last-region-at-or-before (regions key value)
   "The index of the last of REGIONS whose KEY is at or before VALUE, or -1."
@@ -850,24 +1055,27 @@ began on to its result with those stretches left as they were."
   "JOB's result with the stretches of REGIONS (REWRITE-REGIONS), those edited
 while it ran, left as they were when it began, for the edits made meanwhile
 to be made again on (TUATARA.BUFFER:BUFFER-TAKE-IN-JOB-RESULT)."
-  (let ((edits (region-edits regions (rewrite-rope job) :base-start :base-end)))
-    (if (zerop (length edits))
-        (rewrite-result job)
-        (tuatara.text:apply-edits (rewrite-result job) edits))))
+  (with-regions-of job regions (rewrite-rope job) :base-start :base-end))
 
-(defun region-edits (regions rope start-key end-key)
-  "The edits putting in place of each of REGIONS' stretches of a job's result
-\(its :OUT-START to :OUT-END) the slice of ROPE from the region's START-KEY to
-its END-KEY (:BASE-START and :BASE-END, or :START and :END), as a vector;
-those that would change nothing left out."
-  (coerce (remove nil (map 'list (lambda (r)
-                                   (let ((text (and (< (getf r start-key) (getf r end-key))
-                                                    (tuatara.text:rope-octets rope :start (getf r start-key)
-                                                                                   :end (getf r end-key)))))
-                                     (unless (and (= (getf r :out-start) (getf r :out-end)) (null text))
-                                       (tuatara.text:make-edit (getf r :out-start) (getf r :out-end) text))))
-                           regions))
-          'simple-vector))
+(defun with-regions-of (job regions rope start-key end-key)
+  "JOB's result with the slice of ROPE from START-KEY to END-KEY (:BASE-START
+and :BASE-END, or :START and :END) of each of REGIONS in place of what the job
+wrote there (its :OUT-START to :OUT-END). A last region reaching the end of
+JOB's scope is taken with all of ROPE after it, which is the same text, nothing
+copied however long it is."
+  (let* ((result (rewrite-result job)) (n (length regions))
+         (last (and (plusp n) (aref regions (1- n))))
+         (tail (and last (>= (getf last :base-end) (rewrite-high job)))))
+    (when tail
+      (setf result (tuatara.text:splice-rope
+                    rope 0 (getf last start-key)
+                    (tuatara.text:splice-rope result (getf last :out-start) (tuatara.text:rope-octet-length result)))))
+    (let ((edits (loop for r across (subseq regions 0 (if tail (1- n) n))
+                       for text = (and (< (getf r start-key) (getf r end-key))
+                                       (tuatara.text:rope-octets rope :start (getf r start-key) :end (getf r end-key)))
+                       unless (and (= (getf r :out-start) (getf r :out-end)) (null text))
+                         collect (tuatara.text:make-edit (getf r :out-start) (getf r :out-end) text))))
+      (if edits (tuatara.text:apply-edits result edits) result))))
 
 (defun rewrite-maps (job regions)
   "Two functions of (POSITION BIAS): from the buffer's text now to the text
@@ -895,6 +1103,12 @@ taken in (JOB's result with REGIONS' stretches as edited), and back."
              (+ (getf (aref regions k) :start) (- position (aref final-starts k)))
              (+ (rewrite-unmap job (- position (aref shifted (1+ k))) bias) (aref grown (1+ k)))))))))
 
+(defun stopped-halfway-words (standing &optional why)
+  "What is said of a change that did not come to its end, STANDING what of it
+stands (3 replaced in sight): that the rest was left, and WHY unless it was
+stopped by hand."
+  (format nil "Stopped: ~a, the rest left as it was~@[: ~a~]" standing why))
+
 (defun rewrite-take-in (job)
   "Swap JOB's result into its buffer as one undoable step, with the stretches
 edited meanwhile as they are now, unless the buffer may no longer take it
@@ -904,55 +1118,71 @@ edited meanwhile as they are now, unless the buffer may no longer take it
           (seconds (tuatara.runtime:seconds-since (rewrite-started job))))
       (cond
         ((eq (rewrite-tracker job) :all)
-         (message "The text was replaced meanwhile; ~:[the replacement ~a was~;~:*~(~a~) ~a was~] not applied"
-                  (rewrite-doing job) (rewrite-words job))
+         (message "~a" (if (rewrite-standing job)
+                           (stopped-halfway-words (rewrite-standing job) "the text was replaced meanwhile")
+                           (format nil "The text was replaced meanwhile; ~
+~:[the replacement ~a was~;~:*~(~a~) ~a was~] not applied"
+                                   (rewrite-doing job) (rewrite-words job))))
          0)
         ((zerop matches)
          (if (rewrite-report job)
-             (message "~a" (funcall (rewrite-report job) job :none 0 seconds 0))
-             (message "No match ~a" (rewrite-words job)))
+             (message "~@[~a~]~a"
+                      (and (rewrite-untold job)
+                           (untold-records-words (tuatara.buffer:buffer-text buffer)
+                                                 (job-position-now job (rewrite-untold job) :before)))
+                      (funcall (rewrite-report job) job :none 0 seconds 0))
+             (message "No match ~a~a" (rewrite-words job) (cut-short-words (rewrite-cut-short job))))
          0)
         (t
-         (multiple-value-bind (regions taken) (rewrite-regions job)
-           (let* ((edits (region-edits regions (tuatara.buffer:buffer-text buffer) :start :end))
-                  (final (if (plusp (length edits))
-                             (tuatara.text:apply-edits (rewrite-result job) edits)
-                             (rewrite-result job))))
-             ;; made read-only, or turned to the hex view, while it ran: the change is not forced on it
-             (when (result-refused-p buffer
-                                     (format nil
-                                             "~:[the replacement ~a~;~:*~(~a~) ~a~]"
-                                             (rewrite-doing job)
-                                             (rewrite-words job))
-                                     (- (tuatara.text:rope-octet-length final) (tuatara.buffer:buffer-size buffer)))
-               (return-from rewrite-take-in 0))
-             (multiple-value-bind (forward backward) (rewrite-maps job regions)
-               (let ((unmoved (and (rewrite-goal job)
-                                   (zerop (length edits))
-                                   (eql (rewrite-point job) (tuatara.buffer:buffer-point buffer)))))
-                 (tuatara.display:call-keeping-window-starts
-                  (buffer-windows buffer)
-                  (lambda ()
-                    ;; the change stands where the job began, before the edits made meanwhile, which
-                    ;; are made again on the result with the stretches they touched as they are now;
-                    ;; a session's change goes on top, joining its typing
-                    (tuatara.buffer:buffer-take-in-job-result
-                     buffer final forward backward
-                     :since (rewrite-since job) :join (rewrite-joins job)
-                     :begun (unless (rewrite-session job)
-                              (multiple-value-bind (begun-forward begun-backward)
-                                  (rewrite-maps job (regions-as-begun regions))
-                                (tuatara.text:make-swap (rewrite-rope job) (result-as-begun job regions)
-                                                        begun-forward begun-backward))))
-                    forward))
-                 (when unmoved
-                   (setf (tuatara.buffer:buffer-point buffer)
-                         (min (funcall (rewrite-goal job) buffer) (tuatara.text:rope-octet-length final))))))
-             (if (rewrite-report job)
-                 (message "~a" (funcall (rewrite-report job) job :done (- matches taken) seconds taken))
-                 (message "~a ~a ~a"
-                          (replaced-words (- matches taken) lines) (rewrite-words job) (job-done-words seconds taken)))
-             (- matches taken))))))))
+         (multiple-value-bind (dirties untold)
+             (if (rewrite-ends job)
+                 (edited-records job (rewrite-tracker job) (tuatara.buffer:buffer-text buffer))
+                 (rewrite-tracker job))
+           (multiple-value-bind (regions taken) (rewrite-regions job dirties)
+             (let ((final (with-regions-of job regions (tuatara.buffer:buffer-text buffer) :start :end)))
+               ;; made read-only, or turned to the hex view, while it ran: the change is not forced on it
+               (when (result-refused-p buffer
+                                       (format nil
+                                               "~:[the replacement ~a~;~:*~(~a~) ~a~]~@[ after the ~a~]"
+                                               (rewrite-doing job)
+                                               (rewrite-words job)
+                                               (rewrite-standing job))
+                                       (- (tuatara.text:rope-octet-length final) (tuatara.buffer:buffer-size buffer)))
+                 (return-from rewrite-take-in 0))
+               (multiple-value-bind (forward backward) (rewrite-maps job regions)
+                 (let ((unmoved (and (rewrite-goal job)
+                                     (zerop (length regions))
+                                     (eql (rewrite-point job) (tuatara.buffer:buffer-point buffer)))))
+                   (tuatara.display:call-keeping-window-starts
+                    (buffer-windows buffer)
+                    (lambda ()
+                      ;; the change stands where the job began, before the edits made meanwhile, which
+                      ;; are made again on the result with the stretches they touched as they are now;
+                      ;; a session's change goes on top, joining its typing
+                      (tuatara.buffer:buffer-take-in-job-result
+                       buffer final forward backward
+                       :since (rewrite-since job) :join (rewrite-joins job)
+                       :begun (unless (rewrite-session job)
+                                (multiple-value-bind (begun-forward begun-backward)
+                                    (rewrite-maps job (regions-as-begun regions))
+                                  (tuatara.text:make-swap (rewrite-rope job) (result-as-begun job regions)
+                                                          begun-forward begun-backward))))
+                      forward))
+                   (when unmoved
+                     (setf (tuatara.buffer:buffer-point buffer)
+                           (min (funcall (rewrite-goal job) buffer) (tuatara.text:rope-octet-length final))))))
+               (message "~@[~a~]~a"
+                        ;; the last stretch goes on to the end of the text
+                        (and untold
+                             (let ((left (aref regions (1- (length regions)))))
+                               (untold-records-words final (- (tuatara.text:rope-octet-length final)
+                                                              (- (getf left :end) (getf left :start))))))
+                        (if (rewrite-report job)
+                            (funcall (rewrite-report job) job :done (- matches taken) seconds taken)
+                            (format nil "~a ~a ~a~a"
+                                    (replaced-words (- matches taken) lines) (rewrite-words job)
+                                    (job-done-words seconds taken) (cut-short-words (rewrite-cut-short job)))))
+               (- matches taken)))))))))
 
 (defmethod tuatara.runtime:job-kind ((job rewrite))
   "Every rewrite, whatever it changes: a replacement, the lines, a rectangle's rows."
@@ -976,12 +1206,17 @@ out."
                         (when said (message "~a" said))))
                      ((rewrite-count-only job)
                       (multiple-value-bind (matches lines) (rewrite-totals job)
-                        (message "~a ~a" (matches-on-lines-words matches lines) (rewrite-words job))))
+                        (message "~a ~a~a" (matches-on-lines-words matches lines) (rewrite-words job)
+                                 (cut-short-words (rewrite-cut-short job)))))
                      (t (rewrite-take-in job))))
         ;; a job of its own kind may say more of how it stopped (a split's search past its limit)
-        (:stopped (message "~a" (or (and (rewrite-report job) (funcall (rewrite-report job) job :stopped 0 0 0))
-                                    (tuatara.runtime:job-ending-words job))))
-        (:failed (message "~a" (tuatara.runtime:job-ending-words job)))))))
+        (:stopped (message "~a" (cond ((rewrite-standing job) (stopped-halfway-words (rewrite-standing job)))
+                                      ((and (rewrite-report job) (funcall (rewrite-report job) job :stopped 0 0 0)))
+                                      (t (tuatara.runtime:job-ending-words job)))))
+        (:failed (message "~a" (if (rewrite-standing job)
+                                   (stopped-halfway-words (rewrite-standing job)
+                                                          (or (tuatara.runtime:job-error job) "it ended unexpectedly"))
+                                   (tuatara.runtime:job-ending-words job))))))))
 
 (defun job-edited-p (job)
   "True when JOB's buffer's text is no longer the text JOB reads: edited since
@@ -1121,12 +1356,15 @@ edits made meanwhile (JOB-BEGINS-WHERE-GIVEN). Returns JOB."
 
 (defmethod write-piece ((job line-rewrite) piece)
   "Rewrite PIECE of JOB into an unnamed file: the text the job's PER-LINE makes
-of each line, read a block at a time and written a megabyte at a time, so that
-no line looks anything up in the text."
+of each line, or with GOES-ON each record, read a block at a time and written a
+megabyte at a time, so that no line looks anything up in the text. A record is
+done to its end, past the piece's too; the text written stops at one that is not
+told, which the job leaves with all after it (EDITED-RECORDS)."
   (let* ((rope (rewrite-rope job))
          (start (rewrite-piece-start piece))
          (end (rewrite-piece-end piece))
          (per-line (line-rewrite-per-line job))
+         (goes-on (rewrite-goes-on job))
          (cancel (rewrite-cancel job))
          (writer (start-piece job piece))
          (interval (rewrite-checkpoint job))
@@ -1144,24 +1382,34 @@ no line looks anything up in the text."
                (copy-to a)
                (tuatara.io:writer-octets writer octets)
                (setf pos z)
-               (incf changes)))
-      (when (< start end)
-        (map-piece-lines
-         (lambda (line)
-           (let ((next (line-slice-next line)))
-             (setf slice line pos (line-slice-start line))
-             (funcall per-line #'edit line)
-             (copy-to next)
-             (incf lines)
-             (setf (rewrite-piece-done piece) next)
-             (when (>= next next-checkpoint)
-               (piece-checkpoint piece next (piece-written piece writer))
-               (setf next-checkpoint (+ next interval)))))
-         rope start end (line-rewrite-crlf job) (lambda () (car cancel))))
+               (incf changes))
+             (rewrite-line (line)
+               (let ((next (line-slice-next line)))
+                 (setf slice line pos (line-slice-start line))
+                 (funcall per-line #'edit line)
+                 (copy-to next)
+                 (incf lines)
+                 (setf (rewrite-piece-done piece) next)
+                 (when (>= next next-checkpoint)
+                   (piece-checkpoint piece next (piece-written piece writer))
+                   (setf next-checkpoint (+ next interval)))))
+             (stopped-p () (car cancel)))
+      (cond (goes-on
+             (multiple-value-bind (reach untold)
+                 (if (< start end)
+                     (map-piece-records #'rewrite-line rope start end (rewrite-high job) (line-rewrite-crlf job)
+                                        goes-on #'stopped-p)
+                     (values start nil))
+               (setf (rewrite-piece-untold piece) untold
+                     ;; nothing after a record that is not told is for the pieces after this one to do
+                     (rewrite-piece-reach piece) (if untold (rewrite-high job) reach))))
+            ((< start end)
+             (map-piece-lines #'rewrite-line rope start end (line-rewrite-crlf job) #'stopped-p)))
       (unless (car cancel)
         (finish-piece piece writer changes lines)))))
 
-(defun start-line-job (buffer from to make-per-line &key doing what verb leaves report announce prepare goal)
+(defun start-line-job (buffer from to make-per-line &key doing what verb leaves report announce prepare goal
+                                                ends goes-on)
   "Rewrite the lines of BUFFER from the one holding FROM to the one holding
 TO, in the background on all but two cores, a line at a time, as the function
 MAKE-PER-LINE gives says. MAKE-PER-LINE is called as the job begins with the
@@ -1177,45 +1425,63 @@ the list of jobs. VERB names it as a verb, for when it fails, and LEAVES says
 what stopping it leaves (REWRITE). REPORT says how it ended. ANNOUNCE, the
 work in words, is said to go on in the background as it starts
 \(SAY-IN-BACKGROUND). PREPARE, when given, runs first on the job's thread
-\(LINE-REWRITE). GOAL, when given, a function of FROM as the job starts, gives
-the job's GOAL (REWRITE). One change for undo, edits made meanwhile kept,
-\\[stop-job] stops it. Returns the job, or :QUEUED when another job runs or
-waits in BUFFER, or its lines are still being counted: it then waits its turn,
-FROM and TO followed meanwhile."
+\(LINE-REWRITE), once the records are told. GOAL, when given, a function of FROM
+as the job starts, gives the job's GOAL (REWRITE). ENDS, true for lines of
+records that may hold line breaks (RECORD-ENDS), has the records of those lines
+taken whole, told on the job's thread (TELL-RECORDS), and a record edited
+meanwhile stay whole. With GOES-ON (RECORD-GOES-ON) as well, PER-LINE is called
+for each record and not each line, SLICE then giving the record's start and
+where its last line ends. From one whose end is not told on, nothing is changed,
+and its line is said. One change for undo, edits made meanwhile kept,
+\\[stop-job] stops it. Returns the job, or :QUEUED when another job runs or waits
+in BUFFER, or its lines are still being counted: it then waits its turn, FROM
+and TO followed meanwhile."
   (when (queue-if-busy buffer what (list (cons from :before) (cons to :after))
                        (lambda (from to)
                          (start-line-job buffer from to make-per-line :doing doing :what what :verb verb :leaves leaves
                                                                  :report report :announce announce
-                                                                 :prepare prepare :goal goal))
+                                                                 :prepare prepare :goal goal
+                                                                 :ends ends :goes-on goes-on))
                        :counted t)
     (return-from start-line-job :queued))
   (tuatara.buffer:ensure-indexed buffer)
   (multiple-value-bind (rope given to since made) (job-begins-where-given buffer from to)
-    (let* ((per-line (funcall make-per-line rope given to))
-           (from (tuatara.text:rope-line-start rope given))
-           (total (tuatara.text:rope-octet-length rope))
-           (crlf (buffer-crlf-p buffer))
-           (high (min total (1+ (tuatara.text:rope-line-end rope to))))
-           (job (%make-line-rewrite
-                 :buffer buffer :base (tuatara.buffer:buffer-version buffer) :rope rope
-                 :low from :high high :words "the lines" :what what :doing doing
-                 :verb verb :leaves leaves :report report
-                 :goal (and goal (funcall goal from)) :point (tuatara.buffer:buffer-point buffer)
-                 :per-line per-line :crlf crlf :prepare prepare
-                 ;; each change told as a match whose groups are its octets (GIVEN-OCTETS)
-                 :mapper (lambda (function start end halt)
-                           (let ((edit (lambda (a z octets) (funcall function a z nil octets))))
-                             (map-piece-lines (lambda (line)
-                                                (when (>= (line-slice-start line) start)
-                                                  (funcall per-line edit line)))
-                                              rope (tuatara.text:rope-line-start rope start) (min end high) crlf
-                                              halt)))
-                 :pieces (rewrite-pieces-for rope from high)
-                 :checkpoint *rewrite-checkpoint* :hook *rewrite-piece-hook*
-                 :directory (tuatara.io:buffer-scratch-directory buffer))))
-      (launch-rewrite job "tuatara lines" (format nil "octets ~:d to ~:d" from high) :since since :made made)
-      (when announce (say-in-background announce))
-      job)))
+    (multiple-value-bind (from high) (lines-touched rope given to)
+      (let* ((per-line (funcall make-per-line rope given to))
+             (crlf (buffer-crlf-p buffer))
+             (known (list nil))
+             (ends (and ends (record-ends buffer known)))
+             (tells (and ends (record-goes-on buffer)))
+             (job (%make-line-rewrite
+                   :buffer buffer :base (tuatara.buffer:buffer-version buffer) :rope rope
+                   :low from :high high :words "the lines" :what what :doing doing
+                   :verb verb :leaves leaves :report report
+                   :goal (and goal (funcall goal from)) :point (tuatara.buffer:buffer-point buffer)
+                   :per-line per-line :crlf crlf :ends ends :goes-on goes-on
+                   :prepare (if tells
+                                (lambda (job)
+                                  (tell-records job from high tells known)
+                                  (setf high (rewrite-high job))
+                                  (when (and prepare (not (car (rewrite-cancel job)))) (funcall prepare job)))
+                                prepare)
+                   ;; each change told as a match whose groups are its octets (GIVEN-OCTETS)
+                   :mapper (lambda (function start end halt)
+                             (let ((edit (lambda (a z octets) (funcall function a z nil octets))))
+                               (if goes-on
+                                   ;; START is a piece's or a checkpoint's, where a record begins
+                                   (map-piece-records (lambda (record) (funcall per-line edit record))
+                                                      rope start (min end high) high crlf goes-on halt)
+                                   (map-piece-lines (lambda (line)
+                                                      (when (>= (line-slice-start line) start)
+                                                        (funcall per-line edit line)))
+                                                    rope (tuatara.text:rope-line-start rope start) (min end high) crlf
+                                                    halt))))
+                   :pieces (rewrite-pieces-for rope from high)
+                   :checkpoint *rewrite-checkpoint* :hook *rewrite-piece-hook*
+                   :directory (tuatara.io:buffer-scratch-directory buffer))))
+        (launch-rewrite job "tuatara lines" (format nil "octets ~:d to ~:d" from high) :since since :made made)
+        (when announce (say-in-background announce))
+        job))))
 
 (defun rewrite-doing-word (job)
   "What JOB is doing, in a word: Replacing, Counting, or its own DOING."

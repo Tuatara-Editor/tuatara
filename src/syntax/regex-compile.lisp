@@ -42,10 +42,13 @@ carriage return alone; \\n matches any one of those line ends, [\\n] the newline
 alone; and . matches neither a carriage return nor a newline (LINE-TREE).
 THOROUGH, by default *REGEX-THOROUGH*, has a scan find every match of up to
 *REGEX-LONGEST-MATCH* octets whole, looking as far as the pattern can reach
-\(TREE-MAX-OCTETS). What the pattern allows a scan to skip (REGEX-TRAITS) is
+\(TREE-OCTETS). What the pattern allows a scan to skip (REGEX-TRAITS) is
 registered with the scanner. The same REGEX compiled the same way gives the same
 scanner while one is kept, or soon after. Signals PATTERN-REFUSED, or cl-ppcre's
-syntax error, for a pattern that cannot be used (REGEX-PROBLEM words why)."
+syntax error, for a pattern that cannot be used (REGEX-PROBLEM words why). A
+scan that runs out of stack, as a group repeated over a great many lines does,
+signals an error saying that the pattern is too deep for the text, never the
+storage condition itself."
   (let ((key (list regex (and case-fold t) (and thorough t))))
     (or (gethash key **compiled-regexes**)
         (let ((scanner (with-pattern-syntax
@@ -85,6 +88,27 @@ for $, \\b, \\B and lookaheads too, or NIL when they would be the same
         (values (car scanners) (cdr scanners) (car trees)
                 (and exact (not (equal exact trees)) (scanners-of exact)))))))
 
+(defun touching-scanner (tree filtered case-fold)
+  "A function of no arguments giving the scanner that notes where TREE, a
+cl-ppcre parse tree with its case folded, meets a window's cut (TOUCHING-TREE),
+FILTERED and CASE-FOLD as ENGINE-SCANNERS takes them: compiled the first time,
+as few patterns come to a cut."
+  (let ((scanner nil))
+    (lambda ()
+      (or scanner
+          (setf scanner (let ((tree (line-tree (touching-tree tree case-fold))) (cl-ppcre:*use-bmh-matchers* t))
+                          (cl-ppcre:create-scanner (if filtered (filter-tree tree) tree)
+                                                   :case-insensitive-mode case-fold :multi-line-mode t)))))))
+
+(defun telling-too-deep (scanner)
+  "SCANNER, a cl-ppcre scanner, made to signal TUATARA.RUNTIME:TOO-DEEP where it
+runs out of stack or memory, which cl-ppcre does not: it says that the pattern
+is too deep for the text, whoever scans with it. It gives what SCANNER gives."
+  (declare (type function scanner))
+  (lambda (string start end)
+    (handler-case (funcall scanner string start end)
+      (storage-condition () (error 'tuatara.runtime:too-deep)))))
+
 (defun compile-engine-pattern (regex case-fold thorough)
   "COMPILE-REGEX's work on REGEX, as ENGINE-PATTERN gives it."
   (let* ((tree (handler-case (cl-ppcre:parse-string regex) (cl-ppcre:ppcre-syntax-error () nil)))
@@ -92,8 +116,9 @@ for $, \\b, \\B and lookaheads too, or NIL when they would be the same
          ;; case ignored as Unicode folds it: s the long s too, sigma the final sigma
          (folded (and tree (multiple-value-list (fold-tree tree case-fold))))
          (scanners (and tree (multiple-value-list (engine-scanners (first folded) filtered case-fold))))
-         (scanner (or (first scanners)
-                      (cl-ppcre:create-scanner regex :case-insensitive-mode case-fold :multi-line-mode t)))
+         (scanner (telling-too-deep
+                   (or (first scanners)
+                       (cl-ppcre:create-scanner regex :case-insensitive-mode case-fold :multi-line-mode t))))
          (plain (second scanners))
          ;; the pattern as it was before its letters took in what they fold with past ASCII: it finds
          ;; the same in text that is all ASCII, and quicker; not when a character of it past ASCII
@@ -122,10 +147,25 @@ for $, \\b, \\B and lookaheads too, or NIL when they would be the same
                 (setf literal nil prefix-p shape-prefix-p)
                 (setf shape nil))
             (setf (gethash scanner **regex-traits**)
-                  (let ((line-bound (and (not flags) (not (crosses-lines-p tree)))))
+                  (let* ((line-bound (and (not flags) (not (crosses-lines-p tree))))
+                         (most (tree-octets tree :most))
+                         ;; how far a scan looks: as far as the shortest match may take, or for a
+                         ;; thorough one the longest
+                         (needed (if (and thorough (not line-bound)) most (tree-octets tree :least)))
+                         (reach (if needed
+                                    (min *regex-longest-match* (max +regex-overlap+ needed))
+                                    *regex-longest-match*))
+                         (room (let ((least (tree-least-characters (first folded))))
+                                 (and (not flags) (>= least +regex-overlap+) least)))
+                         ;; whether a match may be longer than a scan looks for it
+                         (runs-past (or (null most) (> most (if line-bound *regex-longest-match* reach)))))
                     (make-regex-traits :needle (and literal (needle-octets literal case-fold)) :fold case-fold
-                                       :shape shape :plain plain :guarded (fourth scanners)
-                                       :taken (and (fourth scanners) (ascii-taken (first folded) case-fold))
+                                       :shape shape :plain plain :guarded (fourth scanners) :far (looks-far-p tree)
+                                       :taken (and (or (fourth scanners) runs-past room)
+                                                   (ascii-taken (first folded) case-fold))
+                                       :thorough (and thorough t) :room room
+                                       :line-ends (and runs-past (tree-most-line-ends (first folded)))
+                                       :touching (and runs-past (touching-scanner (first folded) filtered case-fold))
                                        :variants (and (or literal shape) (fold-variants (second folded)))
                                        :narrow narrow
                                        :prefix (and (or literal shape) prefix-p)
@@ -136,10 +176,7 @@ for $, \\b, \\B and lookaheads too, or NIL when they would be the same
                                        ;; a character more than the lookbehinds reach: the first of a window, taken
                                        ;; for the text's (\A), is never one they land on but at the text's start
                                        :context (max +regex-context+ (+ 4 (lookbehind-octets (third scanners))))
-                                       :reach (let ((most (and thorough (not line-bound) (tree-max-octets tree))))
-                                                (cond ((or (not thorough) line-bound) +regex-overlap+)
-                                                      (most (min *regex-longest-match* (max +regex-overlap+ most)))
-                                                      (t *regex-longest-match*))))))))))
+                                       :reach reach)))))))
     scanner))
 
 (defun pattern-group-count (pattern)
@@ -154,6 +191,26 @@ groups among them; 0 for a pattern that cannot be used."
               (handler-case (with-pattern-syntax (cl-ppcre:parse-string (engine-pattern pattern)))
                 ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil)))))
     count))
+
+(defun pattern-goes-on-p (old new)
+  "True when NEW, a regular expression, is OLD with characters standing for
+themselves after it, so that every match of NEW starts where one of OLD does.
+It is read off the two as they are parsed, so that anything else typed at the
+end of OLD, such as a repeat, a choice or the rest of an escape, is not taken
+for that. Whether each ignores case is not looked at. NIL when one of them
+cannot be used."
+  (labels ((parsed (pattern)
+             (parts (with-pattern-syntax (cl-ppcre:parse-string (engine-pattern pattern)))))
+           (parts (tree)
+             (cond ((stringp tree) (coerce tree 'list))
+                   ((and (consp tree) (eq (first tree) :sequence)) (mapcan #'parts (rest tree)))
+                   ((eq tree :void) '())
+                   (t (list tree)))))
+    (tuatara.runtime:ignoring-errors-reported ("reading what was added to ~s" old)
+      (handler-case (let* ((old (parsed old)) (new (parsed new)) (end (mismatch old new :test #'equal)))
+                      (or (null end)
+                          (and (= end (length old)) (every #'characterp (nthcdr end new)))))
+        ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil)))))
 
 (defparameter *repeat-bound-most* 10
   "The largest bound of a repeat taken as bounded by NESTED-REPEAT-TREE-P: a

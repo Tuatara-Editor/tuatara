@@ -144,7 +144,7 @@ True when it did."
       (when (and before after (member before (pair-typing-openers)) (eql after (pair-closer before)))
         (let ((start (tuatara.buffer:buffer-forward-char buffer p -1))
               (end (tuatara.buffer:buffer-forward-char buffer p)))
-          (tuatara.buffer:buffer-delete buffer start end)
+          (tuatara.buffer:buffer-delete buffer start end :group (typing-goes-on-p))
           (goto start)
           t)))))
 
@@ -215,7 +215,7 @@ pair holds, and whether the pair was taken off."
   "True when a pair inserted next to CHAR is set apart from it by a space,
 CHAR standing on SIDE of it, :BEFORE or :AFTER: a letter, a digit or a double
 quote on either side, a closing bracket before it or an opening one after it."
-  (and char (or (word-char-p char) (char= char #\")
+  (and char (or (word-goes-on-p char t) (char= char #\")
                 (find char (if (eq side :before) ")]}" "([{")))))
 
 (define-command insert-pair ()

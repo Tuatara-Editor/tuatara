@@ -132,6 +132,100 @@ searched as one text and each is found in as it would be alone."
   (or (eq (matcher-kind matcher) :literal)
       (tuatara.syntax:regex-line-alone-p (matcher-scanner matcher))))
 
+(defun longest-match-words (short)
+  "Words saying what a search may have missed, SHORT what its scan noted
+\(TUATARA.SYNTAX:*SCAN-CUT-SHORT*): that a match may be longer than the 1.0 MiB
+looked through, or that part of the text was given up; NIL when SHORT is."
+  (case short
+    ((nil) nil)
+    (:given-up "part of the text not searched: the pattern looks too far ahead")
+    (t (format nil "a match may be longer than the ~a looked through"
+               (tuatara.text:octets-words tuatara.syntax:*regex-longest-match* :binary t)))))
+
+(defun cut-short-words (cell)
+  "What the words saying how many matches were found, or replaced, end with when
+the scan that noted so in CELL (TUATARA.SYNTAX:*SCAN-CUT-SHORT*) may have missed
+a longer one (LONGEST-MATCH-WORDS); else the empty string."
+  (format nil "~@[; ~a~]" (longest-match-words (car cell))))
+
+(defun say-long-look ()
+  "Say that a pattern may take long, as it reads the rest of the text at each
+place it may start (TUATARA.SYNTAX:*LONG-LOOK-HOOK*), and what stops it."
+  (message "~a: \\`C-g' or \\[stop-job] stops it" (string-capitalize (long-look-words) :end 1)))
+
+(defun long-look-words ()
+  "Why a search with a lookahead over many lines takes long."
+  "the pattern reads the rest of the text at each place, which may take long")
+
+(setf tuatara.syntax:*long-look-hook* 'say-long-look)
+
+(defun looked-for-waiting (look doing)
+  "What LOOK gives, a function of a HALT that answers true once it is to give
+way, looking through a text for a command that needs the answer before it goes
+on. It runs on this thread while it is quick
+\(TUATARA.RUNTIME:*SLOW-CALL-SECONDS*), else begins anew on a thread of its
+own, however long it takes, the editor reading keys and showing DOING, a few
+words, meanwhile: \\`C-g' ends it at once, inside a slow pattern too, and the
+values are NIL and :STOPPED, which also stops recorded keys. LOOK changes
+nothing that beginning anew would do twice. An error it signals is signalled
+here."
+  (multiple-value-bind (answer slow)
+      (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
+        (let* ((until (tuatara.runtime:deadline-in tuatara.runtime:*slow-call-seconds*))
+               (over nil)
+               (answer (multiple-value-list
+                        (funcall look (lambda ()
+                                        (or over (setf over (tuatara.runtime:deadline-passed-p until))))))))
+          (if over (values nil :slow) (values answer nil))))
+    (if (not slow)
+        (values-list answer)
+        (looked-for-away look doing))))
+
+(defun looked-for-away (look doing)
+  "LOOKED-FOR-WAITING's part on a thread of its own."
+  (let* ((cancel (list nil))
+         ;; what a scan reading on for long says is said here instead
+         (short (let ((cell (or tuatara.syntax:*scan-cut-short* (list nil))))
+                  (unless (cdr cell) (setf (cdr cell) :quiet))
+                  cell))
+         (thread (tuatara.runtime:make-guarded-thread
+                  (lambda ()
+                    (let ((tuatara.syntax:*scan-cut-short* short))
+                      (handler-case
+                          (cons :done (multiple-value-list
+                                       (tuatara.runtime:stoppable-work (cancel)
+                                         (funcall look (lambda () (car cancel))))))
+                        (error (why) (cons :failed why)))))
+                  :name "tuatara looking through a text")))
+    (if (and (wait-interruptibly thread :message (lambda ()
+                                                   ;; said once it reads on for long
+                                                   (format nil "~a~:[~;; ~a~]"
+                                                           doing (eq t (cdr short)) (long-look-words)))
+                                        :stop (lambda (thread)
+                                                (declare (ignore thread))
+                                                (tuatara.runtime:stop-work cancel)))
+             (not (car cancel)))
+        (destructuring-bind (&optional how . answer) (tuatara.runtime:thread-result thread 0)
+          (case how
+            (:done (values-list answer))
+            (:failed (error answer))
+            (t (refuse "~a: it went wrong" doing))))
+        (progn (tuatara.runtime:stop-work cancel)
+               (note-command-failed)
+               (values nil :stopped)))))
+
+(defun matcher-looks-far-p (matcher)
+  "True when a lookahead of MATCHER may look over any number of lines
+\(TUATARA.SYNTAX:REGEX-LOOKS-FAR-P)."
+  (and (eq (matcher-kind matcher) :regex) (tuatara.syntax:regex-looks-far-p (matcher-scanner matcher))))
+
+(defmacro looking-for-a-frame (() &body body)
+  "Run BODY, work done for what is shown at each key or frame, with a pattern's
+lookaheads reading for a fortieth of a second at most before it is taken for
+slow (TUATARA.SYNTAX:*LOOK-AT-ONCE*), not a fifth."
+  `(let ((tuatara.syntax:*look-at-once* (floor tuatara.syntax:*look-at-once* 8)))
+     ,@body))
+
 (defun map-matcher-matches (function rope matcher from to &key (bound to) texts halt empty (floor 0))
   "Call FUNCTION with (MATCH-START MATCH-END MATCHED GROUPS) for each match of
 MATCHER in ROPE starting in [FROM, TO) and ending by BOUND, in order, as one
@@ -174,6 +268,20 @@ NIL when HALT, when given, answers true, or the stretch is done."
           (and ends (not (and halt (funcall halt))) (<= start end)
                (empty-match-at-end-p rope matcher end floor)
                (funcall function end end (and texts "") nil)))))
+
+(defun matcher-chain-start (rope matcher position floor bound most)
+  "Where a scan should begin so that the matches of MATCHER it finds from
+POSITION of ROPE on, ending by BOUND, are those one scan from FLOOR finds: at
+most some MOST octets before POSITION are read to tell. A second value is NIL
+when they do not (TUATARA.SYNTAX:MATCH-CHAIN-START)."
+  (if (eq (matcher-kind matcher) :literal)
+      (tuatara.syntax:match-chain-start
+       (lambda (function from to)
+         (map-matcher-matches (lambda (s e m g) (declare (ignore m g)) (funcall function s e))
+                              rope matcher from to :bound bound))
+       rope position floor (* 4 (length (matcher-pattern matcher))) most)
+      (tuatara.syntax:regex-resync-start rope (matcher-scanner matcher) position floor :bound bound :empty t
+                                                                                       :most most)))
 
 (defun empty-match-at-end-p (rope matcher end &optional (floor 0))
   "True when MATCHER, a regular expression, matches nothing just at END of
@@ -255,11 +363,12 @@ asked now and then whether to give way, and :STOPPED is the end then."
                                                                                      :stop stop :empty t))))))
 
 (defun symbol-char-p (char &optional (buffer (current-buffer)))
-  "True for the characters of a symbol in BUFFER: letters, digits, _ and -, and
+  "True for the characters of a symbol in BUFFER: letters, digits, the marks
+joined to them, _ and -, and
 in Lisp every character a Lisp name may hold (LISP-NAME-PART-P: *foo*, 1+,
 pkg:name)."
   (and char
-       (or (word-char-p char)
+       (or (word-goes-on-p char t)
            (find char "_-")
            (and (typep (buffer-major-mode buffer) 'lisp-mode) (lisp-name-part-p char)))))
 

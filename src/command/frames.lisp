@@ -138,16 +138,42 @@ and the others wait unpainted until they are worked in again."
     (loop for other in (editor-frames editor)
           thereis (and (not (eq other frame)) (eq (frame-frontend other) frontend)))))
 
-(defun select-frame (editor frame)
+(defun frame-shown-p (frame)
+  "True when FRAME is the one its display shows: the frame the display names in
+its events (TUATARA.FRONTEND:FRONTEND-FRAME), or any of its frames when it
+names none. The others taking turns on it (FRAME-TAKING-TURNS-P) wait."
+  (let ((named (tuatara.frontend:frontend-frame (frame-frontend frame))))
+    (or (null named) (eq named frame))))
+
+(defun show-frame (editor frame)
+  "Have the display of FRAME, one of EDITOR's frames, show FRAME, whichever
+frame is worked in: the display names it in the events it delivers from now
+\(TUATARA.FRONTEND:FRONTEND-FRAME), it is laid out at the display's size now,
+which may have changed while it waited, and it is painted whole, its title
+given again, when it is painted next, before anything more is read
+\(PAINT-FRAMES-NAMED). Nothing else changes the frame a display names."
+  (let* ((frontend (frame-frontend frame)) (before (tuatara.frontend:frontend-frame frontend))
+         (worked-in (editor-frame editor)))
+    (when before (setf (frame-on-screen before) nil))
+    (setf (tuatara.frontend:frontend-frame frontend) frame
+          (frame-title-shown frame) nil
+          (frame-painted frame) nil)
+    (multiple-value-bind (width height) (tuatara.frontend:frontend-size frontend)
+      (unless (and (= (max 1 width) (frame-width frame)) (= (max 3 height) (frame-height frame)))
+        (let ((tuatara.display:*row-scaling* (tuatara.frontend:frontend-scales-rows-p frontend)))
+          (setf (editor-frame editor) frame)
+          (unwind-protect (resize editor width height)
+            (setf (editor-frame editor) worked-in)))))))
+
+(defun select-frame (editor frame &key (show t))
   "Make FRAME, one of EDITOR's frames, the one worked in. The selected window
 of the frame left keeps its point, and that of FRAME moves its buffer's point
 to its own, as selecting a window does (SELECT-WINDOW); what follows the
-buffer shown is brought in line with FRAME's (*AFTER-TICK-FUNCTIONS*). On a
-display the two take turns on (FRAME-TAKING-TURNS-P), FRAME is shown in place
-of the other, at the display's size now, and painted whole, and the display
-names it in the events it delivers (TUATARA.FRONTEND:FRONTEND-FRAME). Rows are
-laid out as FRAME's display draws them, of more than one row's height or not
-\(TUATARA.FRONTEND:FRONTEND-SCALES-ROWS-P). Returns FRAME."
+buffer shown is brought in line with FRAME's (*AFTER-TICK-FUNCTIONS*). A
+display showing another of the frames taking turns on it shows FRAME in its
+place (SHOW-FRAME), but without SHOW only once FRAME is painted (REDISPLAY).
+Rows are laid out as FRAME's display draws them, of more than one row's height
+or not (TUATARA.FRONTEND:FRONTEND-SCALES-ROWS-P). Returns FRAME."
   (let ((old (editor-frame editor)))
     (unless (eq old frame)
       (let ((leaving (frame-window old)))
@@ -156,31 +182,35 @@ laid out as FRAME's display draws them, of more than one row's height or not
       (setf (frame-painted old) nil)
       (let ((entering (frame-window frame)))
         (when entering (give-window-buffer-point entering)))
-      (setf (editor-frame editor) frame)
-      (if (eq (frame-frontend frame) (frame-frontend old))
-          ;; what is typed now is typed in FRAME; the display may have been resized while
-          ;; FRAME waited; its title is the other's
-          (progn
-            (setf (tuatara.frontend:frontend-frame (frame-frontend frame)) frame
-                  (frame-title-shown frame) nil)
-            (multiple-value-bind (width height) (tuatara.frontend:frontend-size (frame-frontend frame))
-              (unless (and (= (max 1 width) (frame-width frame)) (= (max 3 height) (frame-height frame)))
-                (resize editor width height))))
-          (setf tuatara.display:*row-scaling* (tuatara.frontend:frontend-scales-rows-p (frame-frontend frame))))
+      (setf (editor-frame editor) frame
+            tuatara.display:*row-scaling* (tuatara.frontend:frontend-scales-rows-p (frame-frontend frame)))
+      (when (and show (not (eq (tuatara.frontend:frontend-frame (frame-frontend frame)) frame)))
+        (show-frame editor frame))
       (tuatara.runtime:run-hook *after-tick-functions* editor))
     frame))
 
 (defun call-in-frame (editor frame function)
   "Call FUNCTION with FRAME the frame EDITOR works in (SELECT-FRAME), and the
 frame worked in before made so again after, or the first of the frames left
-when FUNCTION took it away; returns what FUNCTION returns."
+when FUNCTION took it away; returns what FUNCTION returns. A display FRAME
+waits its turn on goes on showing the frame it shows, and naming it for the
+keys typed there, unless FUNCTION paints FRAME, as a question it asks does.
+What the displays of both frames showed before, they show again after."
   (let ((was (editor-frame editor)))
     (if (eq was frame)
         (funcall function)
-        (progn
-          (select-frame editor frame)
+        (let ((shown (tuatara.frontend:frontend-frame (frame-frontend frame)))
+              (shown-here (tuatara.frontend:frontend-frame (frame-frontend was))))
+          (select-frame editor frame :show nil)
           (unwind-protect (funcall function)
-            (select-frame editor (if (frame-deleted was) (first (editor-frames editor)) was)))))))
+            (flet ((show-again (frame)
+                     (when (and (member frame (editor-frames editor)) (not (frame-shown-p frame)))
+                       (show-frame editor frame))))
+              (show-again shown)
+              (show-again shown-here))
+            (if (frame-deleted was)
+                (select-frame editor (first (editor-frames editor)))
+                (select-frame editor was :show nil)))))))
 
 (defun other-frames-deferred (editor)
   "The next of what waits to be done after a command in another frame of
@@ -320,8 +350,8 @@ as an editor has a frame for as long as it runs. Its events still to come
 are dropped (TAKE-TO-ITS-FRAME); what was still to be said in it is said in
 the frame worked in, and work handed on to be done in it (DEFER-ACTION) is
 done there, or in the first of those left while it stays the one worked in.
-Its frontend is stopped unless another frame takes turns on it, which the
-frontend then names in its events in its place."
+Its frontend is stopped unless another frame takes turns on it, which is then
+shown in its place (SHOW-FRAME)."
   (let ((left (remove frame (editor-frames editor))))
     (unless left
       (refuse "The editor's only frame stays while the editor runs"))
@@ -338,8 +368,7 @@ frontend then names in its events in its place."
       (cond ((null sharing)
              (tuatara.runtime:ignoring-errors-reported ("closing a frame's display")
                (tuatara.frontend:frontend-stop frontend)))
-            ((eq (tuatara.frontend:frontend-frame frontend) frame)
-             (setf (tuatara.frontend:frontend-frame frontend) sharing))))
+            ((eq (tuatara.frontend:frontend-frame frontend) frame) (show-frame editor sharing))))
     frame))
 
 (defun close-screen-gone (editor frame)
@@ -400,18 +429,19 @@ made while none moved."
       (tuatara.frontend:frontend-settings-changed (frame-frontend frame)))))
 
 (defun paint-other-frames (editor &key now)
-  "Paint each frame of EDITOR shown on a display of its own beside the one
-worked in whose text may have changed since it was painted
+  "Paint each frame of EDITOR shown on another display than that of the one
+worked in (FRAME-SHOWN-P) whose text may have changed since it was painted
 \(FRAME-SHOWN-CHANGED-P). It paints at most every *FRAME-AT-LEAST-EVERY*
 milliseconds, or with NOW at once, and never while keys wait. Returns NIL, or
 the seconds after which it wants to be asked again, a frame having waited for
-its turn. With one frame, or only frames waiting their turn on the
-display of the one worked in (FRAME-TAKING-TURNS-P), nothing is done."
+its turn. With one frame, or only frames waiting their turn on a display
+\(FRAME-TAKING-TURNS-P), nothing is done."
   (let ((frames (editor-frames editor)))
     (when (rest frames)
       (let* ((current (editor-frame editor))
              (frontend (frame-frontend current)))
-        (flet ((elsewhere-p (frame) (not (eq (frame-frontend frame) frontend))))
+        (flet ((elsewhere-p (frame)
+                 (and (not (eq (frame-frontend frame) frontend)) (frame-shown-p frame))))
           (when (and (some #'elsewhere-p frames) (not (tuatara.frontend:frontend-input-pending-p frontend))
                      (some (lambda (frame) (and (elsewhere-p frame) (frame-shown-changed-p frame))) frames))
             (let ((since (tuatara.runtime:milliseconds-since (editor-others-painted editor))))
@@ -508,6 +538,18 @@ what it shows (NOTE-FRAME-PAINTED)."
   (call-in-frame editor frame (lambda () (call-with-question-of frame (lambda () (redisplay-or-say editor)))))
   (note-frame-painted frame))
 
+(defun paint-frames-named (editor)
+  "Paint each display of EDITOR's frames that names another frame for its keys
+than the one it painted last (FRAME-ON-SCREEN), so that what is typed goes to
+the frame that is seen. Called before more is read, whatever ran since. Never
+while keys wait there. Goes through the frames alone."
+  (dolist (frame (editor-frames editor))
+    (when (and (not (frame-on-screen frame)) (frame-shown-p frame)
+               (not (tuatara.frontend:frontend-input-pending-p (frame-frontend frame))))
+      (if (eq frame (editor-frame editor))
+          (redisplay-or-say editor)
+          (paint-other-frame editor frame)))))
+
 (defvar *taking-in-inside-question* nil
   "True while work in the background is taken in inside an open question
 \(RUN-INSIDE-QUESTION): a job begun in a frame whose question waits, or of
@@ -572,7 +614,6 @@ on (READ-EVENT)."
                     (outside-question-values))
            (when event
              (select-frame editor frame)
-             (setf *last-input-time* (get-internal-real-time))
              (handle-event-guarded editor event)
              ;; the frame the command ended in, drawn as the command loop draws it, but never one whose question waits
              (let ((ended (editor-frame editor)))

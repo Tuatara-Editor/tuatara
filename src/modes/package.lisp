@@ -10,7 +10,8 @@ inherits its parent's, a modal class for modal editing, hooks, and the rules tha
 mode for a file by name, extension or #! line. Behaviour that differs by mode is a
 generic function specialised on the mode class.")
   (:export #:fundamental-mode #:define-major-mode #:register-major-mode #:forget-major-mode
-           #:mode-info #:find-mode #:mode-keymap #:mode-lighter #:mode-names #:mode-names-near #:mode-named
+           #:mode-info #:find-mode #:mode-keymap #:mode-lighter #:mode-names #:mode-short-name
+           #:mode-names-near #:mode-named
            #:mode-file-rules
            #:set-major-mode #:find-or-make-buffer #:buffer-major-mode #:set-auto-mode #:mode-for-file
            #:mode-for-octets #:mode-for-size #:mode-largest-file #:add-mode-hook

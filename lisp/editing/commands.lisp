@@ -287,27 +287,38 @@ on; in the hex view, of the row of octets."
         (goto (tuatara.display:row-position-at row most-positive-fixnum))
         (move-to-line-end))))
 
-(defun push-mark-before-jump ()
-  "Leave the mark where point is before a jump, so you can come back to it,
-unless the region is active or a count was given."
-  (unless (or (region-active-p) (prefix-argument))
-    (push-mark)))
+(defun buffer-tenths (buffer count)
+  "The start of the line after the place COUNT tenths of the way through BUFFER, or through the part of it shown."
+  (let* ((start (tuatara.buffer:buffer-start buffer)) (end (tuatara.buffer:buffer-end buffer))
+         (place (max start (min end (+ start (floor (* count (- end start)) 10))))))
+    (min end (next-line-start buffer (tuatara.text:rope-char-start (tuatara.buffer:buffer-text buffer) place)))))
+
+(defun jump-to-edge (edge tenths)
+  "Go to EDGE of the current buffer or, with a count, TENTHS tenths of the way
+through it (BUFFER-TENTHS), the mark left where point was unless the region is
+active or \\[universal-argument] alone was given."
+  (let ((b (current-buffer)) (count (prefix-count)))
+    (unless (or (region-active-p b) (and (prefix-argument) (not count)))
+      (push-mark))
+    (goto (if count (buffer-tenths b tenths) edge))))
 
 (define-command beginning-of-buffer ()
   "Move point to the start of the buffer. In a narrowed buffer, to the start of
-the part shown (\\[narrow-to-region]). The mark is left where point was
-\(the mark before on the mark ring), unless the region is active."
+the part shown (\\[narrow-to-region]). With a count N, to the start of a line N
+tenths of the way through it. The mark is left where point was (the mark
+before on the mark ring), unless the region is active or
+\\[universal-argument] was given."
   (unless (hex-motion :start)
-    (push-mark-before-jump)
-    (goto 0)))
+    (jump-to-edge 0 (prefix))))
 
 (define-command end-of-buffer ()
   "Move point to the end of the buffer. In a narrowed buffer, to the end of
-the part shown (\\[narrow-to-region]). The mark is left where point was
-\(the mark before on the mark ring), unless the region is active."
+the part shown (\\[narrow-to-region]). With a count N, to the start of a line N
+tenths of the way back from it. The mark is left where point was (the mark
+before on the mark ring), unless the region is active or
+\\[universal-argument] was given."
   (unless (hex-motion :end)
-    (push-mark-before-jump)
-    (goto (tuatara.buffer:buffer-size (current-buffer)))))
+    (jump-to-edge (tuatara.buffer:buffer-size (current-buffer)) (- 10 (prefix)))))
 
 (defvar *vertical-motion-commands* '(next-line previous-line)
   "The commands that move point up and down: run one after another, they keep
@@ -472,24 +483,27 @@ widens it, and that is said."
 (defun scroll-by-count (window direction)
   "Scroll WINDOW as a scroll command does, DIRECTION 1 forward or -1 back: with
 a prefix argument, that many rows, the other way when it is negative; else by
-nearly a screenful, the rows it shows, where long lines wrap. Where lines are
-cut off at the edge and the window can go no further that way, a screenful
-goes along point's line instead, sideways (WINDOW-PAGE-SIDEWAYS)."
-  (if (prefix-argument)
+nearly a screenful, the rows it shows, where long lines wrap, the other way
+with a minus alone. Where lines are cut off at the edge and the window can go
+no further that way, a screenful goes along point's line instead, sideways
+\(WINDOW-PAGE-SIDEWAYS)."
+  (if (and (prefix-argument) (not (eq (prefix-count :other-way) :other-way)))
       (tuatara.display:window-scroll window (* direction (prefix)))
-      (let ((start (tuatara.display:window-start window)))
+      (let ((start (tuatara.display:window-start window)) (direction (if (prefix-argument) (- direction) direction)))
         (when (= start (tuatara.display:window-scroll
                         window (* direction (max 1 (- (tuatara.display:window-height window) 2)))))
           (tuatara.display:window-page-sideways window direction)))))
 
 (define-command scroll-up-command (:cursors :once)
   "Scroll the window forward by nearly a screenful: by the rows it shows, where
-long lines wrap. With a count, that many rows; back when it is negative."
+long lines wrap. With a count, that many rows; back when it is negative, and
+with a minus alone back by nearly a screenful."
   (scroll-by-count (current-window) 1))
 
 (define-command scroll-down-command (:cursors :once)
   "Scroll the window backward by nearly a screenful: by the rows it shows, where
-long lines wrap. With a count, that many rows; forward when it is negative."
+long lines wrap. With a count, that many rows; forward when it is negative, and
+with a minus alone forward by nearly a screenful."
   (scroll-by-count (current-window) -1))
 
 (define-setting *wheel-scroll-lines* 3
@@ -564,7 +578,8 @@ digit, or any octet past ASCII, which only its character can tell.")
 (defun word-run-end (buffer position word limit)
   "The first position from POSITION in BUFFER, below LIMIT, whose character is
 not a word character (WORD-CHAR-P) when WORD is true, or is one when WORD is
-NIL; LIMIT when there is none. Octets that settle nothing, ASCII ones, are
+NIL, a mark joined to a character (COMBINING-MARK-P) going with it; LIMIT when
+there is none. Octets that settle nothing, ASCII ones, are
 passed over a window at a time."
   (let ((rope (tuatara.buffer:buffer-text buffer)) (p position))
     (loop
@@ -573,15 +588,16 @@ passed over a window at a time."
                                                  :start p :end limit)))
         (cond ((null q) (return limit))
               ((< (tuatara.text:rope-octet rope q) 128) (return q))
-              ((eq (not (word-char-p (tuatara.buffer:buffer-char-at buffer q))) (not word))
-               (setf p (tuatara.buffer:buffer-forward-char buffer q)))
-              (t (return q)))))))
+              (t (let ((char (tuatara.buffer:buffer-char-at buffer q)))
+                   (if (or (combining-mark-p char) (eq (not (word-char-p char)) (not word)))
+                       (setf p (tuatara.buffer:buffer-forward-char buffer q))
+                       (return q)))))))))
 
 (defun word-run-start (buffer position word limit)
   "The last position back from POSITION in BUFFER, above LIMIT, where the
 character before is not a word character (WORD-CHAR-P) when WORD is true, or
-is one when WORD is NIL; LIMIT when there is none. Octets that settle nothing,
-ASCII ones, are passed over a window at a time."
+is one when WORD is NIL, a mark joined to a character (COMBINING-MARK-P) going
+with it; LIMIT when there is none. Octets that settle nothing, ASCII ones, are passed over a window at a time."
   (let ((rope (tuatara.buffer:buffer-text buffer)) (p position))
     (loop
       (when (<= p limit) (return limit))
@@ -590,9 +606,13 @@ ASCII ones, are passed over a window at a time."
         (cond ((null q) (return limit))
               ((< (tuatara.text:rope-octet rope q) 128) (return (1+ q)))
               (t
-               ;; the octet past ASCII ends a character: that character decides
-               (let ((start (tuatara.buffer:buffer-forward-char buffer (1+ q) -1)))
-                 (if (eq (not (word-char-p (tuatara.buffer:buffer-char-at buffer start))) (not word))
+               ;; the octet past ASCII ends a character: that character decides, or the one its marks are on
+               (let* ((start (tuatara.buffer:buffer-forward-char buffer (1+ q) -1))
+                      (char (tuatara.buffer:buffer-char-at buffer start)))
+                 (loop while (and (combining-mark-p char) (> start limit))
+                       do (setf start (tuatara.buffer:buffer-forward-char buffer start -1)
+                                char (tuatara.buffer:buffer-char-at buffer start)))
+                 (if (or (combining-mark-p char) (eq (not (word-char-p char)) (not word)))
                      (setf p start)
                      (return (1+ q))))))))))
 
@@ -1135,8 +1155,10 @@ are taken up after it, or dropped with it when the text changed."
                            (when (and applied (live-buffer-p buffer))
                              (loop for (first final blanks) in (cdr cell)
                                    for text = (tuatara.buffer:buffer-text buffer)
+                                   for last = (tuatara.text:line->byte text final)
+                                   ;; to the last line's end: a range ending at a line's start leaves it out
                                    do (indent-lines buffer (tuatara.text:line->byte text first)
-                                                    (tuatara.text:line->byte text final)
+                                                    (tuatara.buffer:buffer-line-end buffer last)
                                                     :blank-lines blanks :later t))))
                 :between-commands t)
     (echo "Indenting the lines in the background")))
@@ -1269,7 +1291,7 @@ count, that many; \\[tab-to-tab-stop] (tab-to-tab-stop) goes on to the next tab
 stop as they say."
   (goto (tuatara.buffer:buffer-insert (current-buffer) (point) (repeated-text (string #\Tab) (insert-count)))))
 
-(defparameter *typing-commands* '(self-insert-command delete-backward-char delete-char)
+(defparameter *typing-commands* '(self-insert-command delete-backward-char delete-forward-char delete-char)
   "The commands of typing: characters typed and deleted one after another undo
 together, as one step, a whole stretch of typing in INSERT state with its
 corrections taken back by one \\[undo].")
@@ -1472,24 +1494,59 @@ the fold is shown instead."
         (refuse-hidden-deletion buffer start end)
         (tuatara.buffer:buffer-delete buffer start end :group (typing-goes-on-p))))))
 
+(defun deletes-selection-p (command buffer)
+  "True when COMMAND, run now in BUFFER, deletes the selection rather than a
+character: \\[delete-backward-char] or \\[delete-forward-char] with some text
+selected and no count, or one of 1."
+  (and (member command '(delete-backward-char delete-forward-char))
+       (= 1 (prefix))
+       (selected-region buffer)
+       t))
+
+(defun delete-selection (buffer)
+  "Delete BUFFER's selection, a rectangle as a block, keeping it nowhere: the
+kill ring and the rectangle store stay as they were. A step to undo of its
+own. A selection that takes part of the text a fold hides, but not all of it,
+is not deleted: the fold is shown instead."
+  (if (rectangle-live-p buffer)
+      (funcall 'delete-selected-rectangle :store nil)
+      (destructuring-bind (start end) (selected-region buffer)
+        (multiple-value-bind (start end) (tuatara.buffer:whole-line-ends buffer start end)
+          (delete-spans buffer (list (cons start end)))
+          (goto start)
+          (setf (tuatara.buffer:buffer-mark-active-p buffer) nil))))
+  ;; so that what is typed next is a step to undo apart
+  (setf (editor-this-command *editor*) 'delete-selection))
+
 (define-command delete-char ()
   "Delete the character after point (with a count, that many; a negative one,
 before point), a letter with its accents or an emoji with its skin tone whole
 \(CLUSTER-FORWARD), a carriage return and a newline both
-\(TUATARA.BUFFER:WHOLE-LINE-ENDS). Typing and deleting one after another undo
+\(TUATARA.BUFFER:WHOLE-LINE-ENDS). A selection stays as it is;
+\\[delete-forward-char] deletes it. Typing and deleting one after another undo
 together. Text a fold hides is not deleted unseen: the fold is shown instead,
 and the key pressed again deletes."
   (delete-characters (current-buffer) (prefix)))
 
+(define-command delete-forward-char ()
+  "Delete the selection when some text is selected, keeping it nowhere; else,
+or with a count, the character after point, as \\[delete-char] does."
+  (let ((b (current-buffer)))
+    (if (deletes-selection-p 'delete-forward-char b)
+        (delete-selection b)
+        (delete-char))))
+
 (define-command delete-backward-char ()
-  "Delete the character before point (with a count, that many; a negative one,
-after point, as \\[delete-char] does): of a letter with accents, the last
-accent alone, of an emoji with a skin tone, the tone; of a carriage return and
-a newline, both, which end one line. Typing and deleting one after another
+  "Delete the selection when some text is selected, keeping it nowhere; else,
+or with a count, the character before point (with a count, that many; a
+negative one, after point, as \\[delete-char] does): of a letter with accents,
+the last accent alone, of an emoji with a skin tone, the tone; of a carriage
+return and a newline, both, which end one line. Typing and deleting one after another
 undo together. Text a fold hides is not deleted unseen: the fold is shown
 instead, and the key pressed again deletes."
   (let ((b (current-buffer)) (n (prefix)))
-    (cond ((minusp n) (delete-characters b (- n)))
+    (cond ((deletes-selection-p 'delete-backward-char b) (delete-selection b))
+          ((minusp n) (delete-characters b (- n)))
           ((and (null (prefix-argument)) (run-hook-until-done *delete-backward-functions* b)))
           (t (let* ((p (point))
                     (start (tuatara.buffer:whole-line-ends b (tuatara.buffer:buffer-forward-char b p (- n)) p)))
@@ -1782,11 +1839,10 @@ size when it is kept as a rope, and with how many lines the search filters
 hide were left out of it (LEFT-OUT-NOTE)."
   (multiple-value-bind (text left-out) (region-text buffer start end)
     (kill-text text :append nil)
-    (let ((kill (first (editor-kill-ring *editor*))))
-      (if (stringp kill)
-          (message "Copied~a" (left-out-note left-out))
-          (message "Copied ~a, kept where it is (too large for the system clipboard)~a"
-                   (octets-words (kill-size kill)) (left-out-note left-out))))))
+    (if (stringp text)
+        (message "Copied~a" (left-out-note left-out))
+        (message "Copied ~a, kept where it is (too large for the system clipboard)~a"
+                 (octets-words (kill-size text)) (left-out-note left-out)))))
 
 (defun insert-with-mark-before (text)
   "Put TEXT, ready for the buffer (TEXT-FOR-BUFFER), in at point, point after
@@ -1797,17 +1853,29 @@ left as they were when the buffer refuses it."
     (push-mark :position p)
     (goto end)))
 
+(defun kill-asked-for (count)
+  "The place in the kill ring, 0 the newest, of the kill \\[yank] inserts with
+COUNT, a number typed or NIL: the COUNTth newest, counted round the ring."
+  (mod (1- (or count 1)) (max 1 (length (editor-kill-ring *editor*)))))
+
 (define-command yank ()
   "Insert the most recently killed text at point, or what another program
 copied to the system clipboard since, its lines ending as the buffer's do. A
 rectangle killed or copied with \\[kill-region] or \\[kill-ring-save] goes in
-as a block. The mark is left at its start, the mark before on the mark ring."
+as a block. The mark is left at its start, the mark before on the mark ring;
+with \\[universal-argument] alone, point is left there and the mark after the
+text. With a count N, the Nth newest kill is inserted, counted round the kill
+ring, which stays as it is."
   (take-in-clipboard)
-  (let ((kill (first (editor-kill-ring *editor*))))
+  (let ((kill (nth (kill-asked-for (prefix-count)) (editor-kill-ring *editor*))))
     (multiple-value-bind (parts shape) (kill-parts kill)
       (cond ((eq shape :block) (funcall 'paste-rows-at-point parts))
             (kill (insert-with-mark-before (text-for-buffer kill (current-buffer) (point))))
-            (t (message "The kill ring is empty"))))))
+            (t (message "The kill ring is empty")))
+      (when (and kill (prefix-argument) (not (prefix-count)))
+        (let ((mark (tuatara.buffer:buffer-mark (current-buffer))))
+          (setf (tuatara.buffer:buffer-mark (current-buffer)) (point))
+          (goto mark))))))
 
 ;;; Mark
 
@@ -1823,7 +1891,12 @@ was goes on the mark ring, with the mark before."
 again, as (ENTRY . FUNCTION): ENTRY the command as EDITOR-REPEATABLE kept it,
 FUNCTION one of no arguments making the same selection from point.")
 
-(define-command repeat ()
+(defvar *repeated* nil
+  "While \\[repeat] runs a command again, a function of no arguments that makes
+the selection it acted on again and runs it: what several cursors each call in
+place of the command (REPLAY-AT). NIL otherwise.")
+
+(define-command repeat (:cursors :once)
   "Run the last command again, other than repeat itself, with the prefix
 argument it had, a count typed still a count (one given to repeat is used
 instead), and as the key that ran it (C-x C-- shrinks again, it does not
@@ -1831,19 +1904,30 @@ grow); repeat again, and it runs that command once more, as often as you like.
 A command that acted on a selection has that selection made again first, as
 large, from point: the same number of whole lines, of characters, the same
 text object, or a rectangle as many rows by as many columns. Only that
-selection and that command: a longer run of keys is a keyboard macro's work."
+selection and that command: a longer run of keys is a keyboard macro's work.
+At several cursors it runs at each, going on from what it did there."
   (let ((entry (editor-repeatable *editor*)))
     (if (or (null entry) (eq (car entry) 'repeat))
         (message "There is no command to repeat")
         (destructuring-bind (command given . key) entry
-          (when (eq (car *repeat-selection*) entry)
-            (call-without-prefix (cdr *repeat-selection*)))
           (unless (prefix-argument)
             (set-prefix *editor* (car given) (cdr given)))
-          (let ((typed (editor-this-key *editor*)))
-            (setf (editor-this-key *editor*) (or key typed))
-            (unwind-protect (funcall (find-command command))
-              (setf (editor-this-key *editor*) typed)))))))
+          (let* ((typed (editor-this-key *editor*)) (this (editor-this-command *editor*))
+                 (selecting (and (eq (car *repeat-selection*) entry) (cdr *repeat-selection*)))
+                 (*repeated* (lambda ()
+                               ;; not for the commands this one runs, as recorded keys do
+                               (let ((*repeated* nil))
+                                 (when selecting
+                                   ;; a selection of its own, not the last one grown by the same command
+                                   (setf (editor-this-command *editor*) this)
+                                   (call-without-prefix selecting)
+                                   (setf (editor-this-command *editor*) command))
+                                 (funcall (find-command command))))))
+            (setf (editor-this-key *editor*) (or key typed)
+                  (editor-this-command *editor*) command)
+            (unwind-protect (host-run-command tuatara.runtime:*host* command *repeated*)
+              (setf (editor-this-key *editor*) typed
+                    (editor-this-command *editor*) this)))))))
 
 (pushnew 'repeat *not-repeatable*)
 
@@ -1961,7 +2045,7 @@ buffers where marks were set."
   (let ((arg (prefix-argument))
         (last (editor-last-command *editor*))
         (b (current-buffer)))
-    (cond ((and arg (>= arg 16))
+    (cond ((and arg (>= arg 16) (not (prefix-count)))
            (push-mark-at-point nil nil))
           ((and *set-mark-command-repeat-pop* (eq last 'pop-global-mark) (null arg))
            (setf (editor-this-command *editor*) 'pop-global-mark)
@@ -1992,11 +2076,13 @@ back through the buffers where marks were set, and round."
             (goto-shown buffer position))))))
 
 (define-command exchange-point-and-mark ()
-  "Swap point and mark."
-  (let ((mark (tuatara.buffer:buffer-mark (current-buffer))))
-    (if mark
-        (let ((p (point))) (goto mark) (setf (tuatara.buffer:buffer-mark (current-buffer)) p))
-        (message "No mark set"))))
+  "Swap point and mark, the text between them selected; with
+\\[universal-argument], not selected."
+  (let* ((b (current-buffer)) (mark (tuatara.buffer:buffer-mark b)))
+    (cond (mark (setf (tuatara.buffer:buffer-mark b) (point)
+                      (tuatara.buffer:buffer-mark-active-p b) (null (prefix-argument)))
+                (goto mark))
+          (t (message "No mark set")))))
 
 (defvar *keyboard-quit-functions* '()
   "Functions of no arguments \\[keyboard-quit] calls before it quits: what is
@@ -2028,23 +2114,37 @@ text while text is hidden above (TUATARA.DISPLAY:WINDOW-FILL-TO-END)."
   (dolist (window (buffer-windows buffer))
     (tuatara.display:window-fill-to-end window)))
 
+(defun step-through-history (step what)
+  "Call STEP, which undoes or redoes one change and returns true, as many times
+as the number typed first, once for \\[universal-argument] or a minus alone, or
+until nothing is left to WHAT (undo or redo), which is said. True when every
+one was done."
+  (let* ((wanted (max 0 (or (prefix-count 1) 1)))
+         (done (loop repeat wanted while (funcall step) count t)))
+    (when (plusp done) (fill-windows-to-end (current-buffer)))
+    (cond ((= done wanted) t)
+          (t (message "Nothing ~:[more ~;~]to ~a" (zerop done) what) nil))))
+
 (define-command undo ()
-  "Undo the last change. In a narrowed buffer a change outside the part shown
-is undone too, and that is said. A window left showing the end of a shorter
-text with rows empty below it shows as much of the text as fits."
-  (multiple-value-bind (group outside) (tuatara.buffer:buffer-undo (current-buffer))
-    (when group (fill-windows-to-end (current-buffer)))
-    (cond ((null group) (message "Nothing to undo"))
-          (outside (message "Undid a change outside the part shown")))))
+  "Undo the last change; with a number typed first, that many. In a narrowed buffer a
+change outside the part shown is undone too, and that is said. A window left
+showing the end of a shorter text with rows empty below it shows as much of
+the text as fits."
+  (let* ((b (current-buffer)) (outside nil)
+         (done (step-through-history (lambda ()
+                                       (multiple-value-bind (group out) (tuatara.buffer:buffer-undo b)
+                                         (when out (setf outside t))
+                                         group))
+                                     "undo")))
+    (when (and done outside) (message "Undid a change outside the part shown"))))
 
 (define-command redo ()
-  "Redo the last undone change: the cursor goes after what it makes again, but
-for a change made in the background (a large replacement, a sort), after which
-it stays where it is. A window left showing the end of a shorter text with rows
-empty below it shows as much of the text as fits."
-  (if (tuatara.buffer:buffer-redo (current-buffer))
-      (fill-windows-to-end (current-buffer))
-      (message "Nothing to redo")))
+  "Redo the last undone change, or as many as a number typed first: the cursor goes after
+what it makes again, but for a change made in the background (a large
+replacement, a sort), after which it stays where it is. A window left showing
+the end of a shorter text with rows empty below it shows as much of the text
+as fits."
+  (step-through-history (lambda () (tuatara.buffer:buffer-redo (current-buffer))) "redo"))
 
 (defun say-undo-let-go (buffer)
   "Say that the oldest changes of BUFFER can no longer be undone, its undo

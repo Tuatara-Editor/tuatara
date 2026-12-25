@@ -131,30 +131,60 @@ LINE, or nothing; MEMORY is what the selecting keys left there."
   "PLACE's cursor in BUFFER as SET-CURSOR takes it back: (PLACE CURSOR ANCHOR LINE MEMORY)."
   (list place (cursor-position buffer place) (cursor-anchor buffer place) (place-line place) (place-memory place)))
 
-(defparameter *cursor-memory* '(select-sexp-state select-pair-state line-selection-anchor)
-  "The buffer-local state the selecting keys leave to grow on the next
-press, which each cursor keeps for itself: a line selection's anchor too.")
+(define-record (cursor-memory (:constructor make-cursor-memory (run line-anchor mark mark-ring goal named))
+                              (:copier nil))
+  "What each cursor keeps for itself from one command to the next, the
+buffer's and the window's own while a command runs at it (TAKE-CURSOR-MEMORY)."
+  (run nil :documentation "What the last command kept to go on from when it is run again (WITH-LAST-RUN).")
+  (line-anchor nil :documentation "The anchor of a selection of whole lines, or NIL.")
+  (mark nil :documentation "The anchor of the mark, active or not, or NIL.")
+  (mark-ring nil :documentation "The mark ring.")
+  (goal nil :documentation "The column vertical motions aim for (the window's goal column).")
+  (named nil :documentation "What the last command named itself after what it
+did there (EDITOR-THIS-COMMAND), as (COMMAND . NAME), when it did."))
 
 (defun cursor-line-selection-p (place)
   "True when PLACE's cursor selects whole lines, as a line selection
 \(SELECT-LINES) made or grown at it leaves them."
   (and (place-anchored place)
-       (nth (position 'line-selection-anchor *cursor-memory*) (place-memory place))
+       (place-memory place)
+       (cursor-memory-line-anchor (place-memory place))
        t))
 
-(defun cursor-memory (buffer)
-  "What the selecting keys left in BUFFER, for a cursor to keep, and last the
-column the current window's vertical motions aim for (its goal column)."
-  (append (mapcar (lambda (name) (tuatara.buffer:buffer-local buffer name)) *cursor-memory*)
-          (list (tuatara.display:window-goal-column (current-window)))))
+(defun cursor-memory-now (buffer &optional command)
+  "The CURSOR-MEMORY a cursor keeps once COMMAND has run at it, from BUFFER and
+the current window."
+  (let ((mark (tuatara.buffer:buffer-mark buffer)) (named (editor-this-command *editor*)))
+    (make-cursor-memory (tuatara.buffer:buffer-local buffer 'command-run)
+                        (line-selection-anchor buffer)
+                        (and mark (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer) mark :bias :before))
+                        (mark-ring buffer)
+                        (tuatara.display:window-goal-column (current-window))
+                        (and command (not (eq command named)) (cons command named)))))
 
-(defun set-cursor-memory (buffer memory)
-  "Give BUFFER the selecting keys' state a cursor kept, MEMORY, and the current
-window the column its vertical motions aimed for there (CURSOR-MEMORY)."
-  (loop for name in *cursor-memory*
-        for i from 0
-        do (setf (tuatara.buffer:buffer-local buffer name) (nth i memory)))
-  (setf (tuatara.display:window-goal-column (current-window)) (nth (length *cursor-memory*) memory)))
+(defun take-cursor-memory (buffer memory)
+  "Give BUFFER and the current window what a cursor kept, MEMORY, a
+CURSOR-MEMORY, or NIL for a cursor that has kept nothing."
+  (let ((mark (and memory (cursor-memory-mark memory))))
+    (setf (tuatara.buffer:buffer-local buffer 'command-run) (and memory (cursor-memory-run memory))
+          (tuatara.buffer:buffer-local buffer 'line-selection-anchor) (and memory (cursor-memory-line-anchor memory))
+          (tuatara.buffer:buffer-local buffer 'mark-ring) (and memory (cursor-memory-mark-ring memory))
+          (tuatara.display:window-goal-column (current-window)) (and memory (cursor-memory-goal memory))
+          (tuatara.buffer:buffer-mark buffer)
+          (and mark (tuatara.text:anchor-position mark (tuatara.buffer:buffer-version buffer))))))
+
+(defun command-last-at (split place)
+  "The command SPLIT's cursors ran last, as it named itself at PLACE's cursor."
+  (let ((named (and (place-memory place) (cursor-memory-named (place-memory place)))) (last (split-last split)))
+    (if (and named (eq (car named) last)) (cdr named) last)))
+
+(defun memory-without-selection (memory)
+  "A cursor's MEMORY, or NIL, once it selects nothing: a line selection's anchor let go."
+  (if (and memory (cursor-memory-line-anchor memory))
+      (let ((memory (copy-structure memory)))
+        (setf (cursor-memory-line-anchor memory) nil)
+        memory)
+      memory))
 
 (defun cursors-meet-p (buffer place other)
   "True when the cursors of PLACE and OTHER in BUFFER meet: they are at the same
@@ -224,6 +254,13 @@ the first on its line, for what is done once a line. O(cursors)."
           for this = (tuatara.buffer:buffer-line-start b (cursor-position b place))
           collect (prog1 (not (eql this line)) (setf line this)))))
 
+(defun line-leading-places (split)
+  "The places of SPLIT's cursors that are the first on their line, a vector in order."
+  (coerce (loop for place across (split-places split)
+                for lead in (cursor-line-leads split)
+                when lead collect place)
+          'simple-vector))
+
 (defun cursor-reach (buffer places i)
   "Two values: how far the cursor at I in PLACES, a split's cursors in BUFFER
 in order, may reach on its line without coming into another cursor's part.
@@ -263,7 +300,8 @@ kept while typed at let go."
     (drop-cursor-marks split)
     (loop for place across (split-places split)
           do (multiple-value-bind (s e) (place-bounds b place)
-               (set-cursor b place (max s (min e (+ s offset))) nil nil nil)))
+               (set-cursor b place (max s (min e (+ s offset))) nil nil
+                           (memory-without-selection (place-memory place)))))
     (setf (split-running split) nil (split-last split) nil)
     (arm-split split (if (split-virtual split) *virtual-cursor-keymap* *cursor-keymap*))
     ;; armed after the command's keys were weighed: the next key is weighed as ever
@@ -852,7 +890,7 @@ only when they meet. See add-cursor-below."
   (let ((count (prefix-argument)))
     (cond ((cursors-over-selected-lines))
           ((and count (minusp count))
-           (set-prefix *editor* (- count) (prefix-count))
+           (set-prefix *editor* (- count) (and (prefix-count) t))
            (add-cursor-below))
           (t (add-cursors-beside (max 1 (or count 1)) t)))))
 
@@ -928,7 +966,7 @@ what is done there on a line shorter than that column is done at its end."
               (tuatara.frontend:key-sequence-description *this-command-keys*)))
     (if (eq command 'end-of-line)
         (cursors-line-end)
-        (run-at-cursors split command (prefix-argument)))
+        (run-at-cursors split command (prefix-given)))
     (when virtual
       (let* ((column (virtual-column virtual))
              (new (ecase command
@@ -1105,7 +1143,7 @@ true, the mark at START and point at END, the lines its selection reaches
 into; else its selection as it is, or none."
   (let ((cursor (cursor-position buffer place)) (anchor (cursor-anchor buffer place)))
     (goto cursor)
-    (set-cursor-memory buffer (place-memory place))
+    (take-cursor-memory buffer (place-memory place))
     (cond ((and (eq edit :any) (place-line place))
            (fresh-selection buffer)
            (setf (tuatara.buffer:buffer-local buffer 'line-selection-anchor) cursor)
@@ -1116,8 +1154,8 @@ into; else its selection as it is, or none."
           (anchor (setf (tuatara.buffer:buffer-mark buffer) anchor (tuatara.buffer:buffer-mark-active-p buffer) t))
           (t (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)))))
 
-(defun replay-at (split place command arg edit)
-  "Run COMMAND with prefix ARG at PLACE's cursor, as the real cursor would:
+(defun replay-at (split place command given edit)
+  "Run COMMAND with prefix GIVEN at PLACE's cursor, as the real cursor would:
 point, the selection and the selecting keys' state are the cursor's while it
 runs, and what it leaves is kept on the cursor's line, or for a cursor that
 selects, within the lines its selection reaches into. EDIT says COMMAND
@@ -1141,10 +1179,10 @@ nothing noted, when it took the editor to another buffer."
                                                    (tuatara.buffer:buffer-line-end b e)))
                                          (cursor-line-bounds b place))
       (take-cursor-selection b place edit start end)
-      (setf (editor-last-command *editor*) (split-last split)
+      (setf (editor-last-command *editor*) (command-last-at split place)
             (editor-this-command *editor*) command)
-      (set-prefix *editor* arg (integerp arg))
-      (funcall (find-command command))
+      (set-prefix *editor* (car given) (cdr given))
+      (funcall (or *repeated* (find-command command)))
       (when (and any (not (eq (selected-window-buffer) b)))
         (return-from replay-at :left))
       (let* ((edit (if any (not (eq version (tuatara.buffer:buffer-version b))) edit))
@@ -1154,7 +1192,7 @@ nothing noted, when it took the editor to another buffer."
         ;; a line selection still on the cursor's own line stays its line
         (if (and any mark (place-line place) (line-selection-anchor b)
                  (= (min mark p) start) (= (max mark p) end))
-            (set-cursor b place cursor nil t (cursor-memory b))
+            (set-cursor b place cursor nil t (cursor-memory-now b command))
             (set-cursor b place
                         (cond ((and followed edit)
                                (tuatara.text:anchor-position followed (tuatara.buffer:buffer-version b)))
@@ -1163,7 +1201,7 @@ nothing noted, when it took the editor to another buffer."
                               (t (max start (min end p))))
                         (cond (beyond cursor) ((and mark any) mark) (mark (max start (min end mark))))
                         (and (not mark) (not edit) (place-line place))
-                        (cursor-memory b)))
+                        (cursor-memory-now b command)))
         (and edit t)))))
 
 (defun call-at-every-cursor-or-none (split edit function)
@@ -1198,14 +1236,14 @@ many parts."
               do (setf (gethash place table) part))
         table))))
 
-(defun call-with-kill-first (kill function)
-  "Call FUNCTION with KILL first on the kill ring in place of the kill there,
-which is put back after, or with KILL NIL as the ring is; return what
+(defun call-with-kill-at (index kill function)
+  "Call FUNCTION with KILL in place of kill INDEX of the kill ring, 0 the
+newest, the ring put back after, or with KILL NIL as the ring is; return what
 FUNCTION returns."
   (if (null kill)
       (funcall function)
       (let ((ring (editor-kill-ring *editor*)))
-        (setf (editor-kill-ring *editor*) (cons kill (rest ring)))
+        (setf (editor-kill-ring *editor*) (append (subseq ring 0 index) (list kill) (nthcdr (1+ index) ring)))
         (unwind-protect (funcall function)
           (setf (editor-kill-ring *editor*) ring)))))
 
@@ -1260,8 +1298,8 @@ cursors, or COMMAND's name when they were none."
       (tuatara.frontend:key-sequence-description *this-command-keys*)
       (string-downcase (symbol-name command))))
 
-(defun replay-at-each (split order command arg edit &key finding continued yanked kills)
-  "Run COMMAND with prefix ARG at the cursors of SPLIT in ORDER, a list of
+(defun replay-at-each (split order command given edit &key finding continued yanked kills)
+  "Run COMMAND with prefix GIVEN at the cursors of SPLIT in ORDER, a list of
 places, one after another (REPLAY-AT, EDIT as it takes it), what it asks
 answered once (*ANSWER-REPLAY*) and only the last cursor's messages kept. With
 FINDING, a cursor where the command finds nothing is noted
@@ -1272,6 +1310,7 @@ place, and KILLS gathers what each kills. Four values: true when it changed text
 true when it took the editor to another buffer (the cursors after the real one
 then left alone); the places it found nothing at; and the first refusal there."
   (let* ((replay (cons nil nil)) (last (car (last order))) (any (eq edit :any)) (b (split-buffer split))
+         (yank-index (if yanked (kill-asked-for (and (cdr given) (car given))) 0))
          (version (tuatara.buffer:buffer-version b)) (changed nil) (left nil) (dropped '()) (refusal nil))
     (let ((*answer-replay* replay))
       (loop for place in order
@@ -1280,8 +1319,8 @@ then left alone); the places it found nothing at; and the first refusal there."
                  (multiple-value-bind (done found-nothing)
                      (let ((*messages-kept* (and (eq place last) *messages-kept*)))
                        (flet ((run ()
-                                (call-with-kill-first (and yanked (gethash place yanked))
-                                                      (lambda () (replay-at split place command arg edit)))))
+                                (call-with-kill-at yank-index (and yanked (gethash place yanked))
+                                                   (lambda () (replay-at split place command given edit)))))
                          (if finding (call-at-cursor-finding #'run (eq finding :refusals)) (run))))
                    (when (and any (car *kills-gathered*))
                      (setf (gethash place kills) (car *kills-gathered*)))
@@ -1306,8 +1345,65 @@ refused. Returns NIL."
            (and refusal (tuatara.runtime:failure-words refusal :said t)))
   nil)
 
-(defun run-at-cursors (split command arg &optional edit once-a-line)
-  "Run COMMAND with prefix ARG at every cursor of SPLIT, or with ONCE-A-LINE at
+(defun note-cursors-ran (split command)
+  "Note that SPLIT's cursors ran COMMAND together, in the command under way, or
+as \\[repeat] ran it again, after which the last command is still the one before."
+  (let ((this (editor-this-command *editor*)))
+    (setf (split-last split) command
+          (split-last-in split) (if (member this *not-repeatable*) (editor-last-command *editor*) this))))
+
+(defun cursors-last-command (split)
+  "The command SPLIT's cursors last ran together, or NIL when another command
+has run since, but for those that change nothing (*SPLIT-INERT-COMMANDS*, a
+key refused in a mark run)."
+  (let ((last (editor-last-command *editor*)))
+    (and (or (eq last (split-last-in split))
+             (eq last 'cursors-run-refuse)
+             (member last *split-inert-commands*))
+         (split-last split))))
+
+(defun runs-at-cursors (split &optional version)
+  "The COMMAND-RUN each cursor of SPLIT kept of the command they last ran, or
+NIL, as a list; with VERSION, the number of the buffer's version, only one
+made there. A cursor lets go of any other, whose run is over. O(cursors)."
+  (loop for place across (split-places split)
+        for memory = (place-memory place)
+        for run = (and memory (cursor-memory-run memory))
+        collect (and run
+                     (setf (cursor-memory-run memory)
+                           (run-in-force run (command-last-at split place)
+                                         (or version (command-run-version run)))))))
+
+(defun end-cursors-command (split command primary)
+  "Once COMMAND has run at every cursor of SPLIT, PRIMARY the real one: what
+each keeps made good for the next run, the real cursor's mark and state the
+buffer's again, as they are with one cursor, and the command noted."
+  (let ((b (split-buffer split)))
+    (note-cursors-ran split command)
+    (end-runs-at-cursors b (runs-at-cursors split))
+    (take-cursor-memory b (place-memory primary))
+    (setf (tuatara.buffer:buffer-mark-active-p b) nil)))
+
+(defun real-cursor-memory (split)
+  "Have the real cursor of SPLIT keep the mark and the mark ring its buffer
+has now, and return what it keeps."
+  (let* ((primary (split-primary split)) (kept (place-memory primary)) (now (cursor-memory-now (split-buffer split))))
+    (setf (cursor-memory-run now) (and kept (cursor-memory-run kept))
+          (cursor-memory-line-anchor now) (and kept (cursor-memory-line-anchor kept))
+          (cursor-memory-goal now) (and kept (cursor-memory-goal kept))
+          (cursor-memory-named now) (and kept (cursor-memory-named kept))
+          (place-memory primary) now)))
+
+(defun call-keeping-command-names (function)
+  "Call FUNCTION, which may give the command under way and the one before it
+other names, and put both back however it ends. Returns what FUNCTION returns."
+  (let ((this (editor-this-command *editor*)) (last (editor-last-command *editor*)))
+    (unwind-protect (funcall function)
+      (setf (editor-this-command *editor*) this
+            (editor-last-command *editor*) last))))
+
+(defun run-at-cursors (split command given &optional edit once-a-line)
+  "Run COMMAND with prefix GIVEN at every cursor of SPLIT, or with ONCE-A-LINE at
 the first cursor of each line, an EDIT then letting go of every cursor's
 selection. EDIT is true for a command that changes text, :ANY for one that may
 \(REPLAY-AT): that one runs at the real cursor first, and what it kills at the
@@ -1328,39 +1424,40 @@ shown, as when cursors were made before it was narrowed."
   ;; what another program copied comes first, so that the parts are those of the kill pasted
   (when (eq command 'yank) (take-in-clipboard))
   (let* ((b (split-buffer split))
-         (places (if once-a-line
-                     (coerce (loop for place across (split-places split)
-                                   for lead in (cursor-line-leads split)
-                                   when lead collect place)
-                             'simple-vector)
-                     (split-places split)))
+         (places (if once-a-line (line-leading-places split) (split-places split)))
          (any (eq edit :any))
          (primary (split-primary split))
          (order (if (and any (find primary places))
                     (cons primary (remove primary (coerce places 'list)))
                     (coerce places 'list)))
-         (this (editor-this-command *editor*))
+         (last (setf (split-last split) (cursors-last-command split)))
+         (*cursors-run-began* (cons (tuatara.text:version-number (tuatara.buffer:buffer-version b))
+                                    (tuatara.buffer:buffer-undo-stack b)))
          (ring (editor-kill-ring *editor*))
          ;; the parts of a kill at the cursors before, each by its cursor: joined to by a kill
          ;; again, each given back by a paste
-         (continued (and any (kill-command-p (split-last split)) (parts-by-place (first ring) places)))
-         (yanked (and (eq command 'yank) (parts-by-place (first ring) places)))
+         (continued (and any (kill-command-p last) (parts-by-place (first ring) places)))
+         (yanked (and (eq command 'yank) ring
+                      (parts-by-place (nth (kill-asked-for (and (cdr given) (car given))) ring) places)))
          (kills (and any (make-hash-table :test 'eq)))
          (count (length (split-places split)))
-         (outcome :keep) (before nil)
-         (changed nil) (left nil) (dropped '()) (refusal nil))
+         (outcome :keep) (before nil) (own nil) (changed nil) (left nil) (dropped '()) (refusal nil))
     (when (eq edit t) (check-writable (split-buffer split)))
     (check-places-shown split)
+    (runs-at-cursors split (car *cursors-run-began*))
+    (setf own (real-cursor-memory split))
     ;; what any command changed is taken back with the cursors, a motion's too
     (call-at-every-cursor-or-none
      split t
      (lambda (states since)
        (unwind-protect
             (multiple-value-setq (changed left dropped refusal)
-              (replay-at-each split order command arg edit
-                              :finding (cond ((or (eq edit t) once-a-line) nil) (edit t) (t :refusals))
-                              :continued continued :yanked yanked :kills kills))
-         (setf (editor-this-command *editor*) this))
+              (call-keeping-command-names
+               (lambda ()
+                 (replay-at-each split order command given edit
+                                 :finding (cond ((or (eq edit t) once-a-line) nil) (edit t) (t :refusals))
+                                 :continued continued :yanked yanked :kills kills))))
+         (take-cursor-memory b own))
        (setf outcome (cursor-drop-outcome (if left 0 (length dropped)) (length order) refusal changed))
        (if (eq outcome :none)
            (dolist (state states) (apply #'set-cursor b state))
@@ -1376,11 +1473,10 @@ shown, as when cursors were made before it was narrowed."
       (return-from run-at-cursors (say-no-match-at-cursors split refusal)))
     ;; in another buffer now: the cursors end after the command (SPLIT-KEEP-P)
     (when left (return-from run-at-cursors nil))
-    (setf (split-repeat split) (list :run command arg edit once-a-line))
+    (setf (split-repeat split) (list :run command given edit once-a-line))
     (when (and kills (plusp (hash-table-count kills)))
       (kill-at-cursors places kills continued))
-    (setf (tuatara.buffer:buffer-mark-active-p b) nil
-          (split-last split) command)
+    (end-cursors-command split command primary)
     (cond ((eq outcome :drop) (drop-cursors split dropped before (command-keys-words command)))
           ;; the cursors a line's first stood in for let go of their selections as it did
           ((and edit once-a-line) (deselect-cursors split))
@@ -1411,7 +1507,7 @@ motion or selection they are on, or in a mark run, the run's."
                                              *cursor-run-replayed-commands*
                                              *cursor-replayed-commands*)))
       (refuse "~a is not run at every cursor" (tuatara.frontend:key-sequence-description keys)))
-    (run-at-cursors split command (prefix-argument))))
+    (run-at-cursors split command (prefix-given))))
 
 ;;; What the cursors do
 
@@ -1482,7 +1578,7 @@ cursor at its line's end types there."
           do (set-cursor b place (nth-value 1 (cursor-line-bounds b place))
                          (and (not (place-line place)) (cursor-anchor b place))
                          (place-line place) (place-memory place)))
-    (setf (split-last split) 'end-of-line)
+    (note-cursors-ran split 'end-of-line)
     (settle-cursors split)))
 
 (defun cursor-span (buffer place count whole-lines &optional low high)
@@ -1560,7 +1656,7 @@ would be is left as it is."
                          collect (tuatara.buffer:buffer-string b :start s :end e))))
         (refuse-negative-past-limit split)
         (ready-for-verb split)
-        (setf (split-repeat split) (list :verb 'cursors-delete (prefix-argument)))
+        (setf (split-repeat split) (list :verb 'cursors-delete (prefix-given)))
         (if (and (every (lambda (span) (= (first span) (second span))) spans) (not (split-virtual split)))
             (message "Nothing to delete")
             (progn (delete-spans b spans)
@@ -1600,7 +1696,7 @@ is pasted: the fold is shown instead, and the key pressed again pastes."
          (text (first (editor-kill-ring *editor*)))
          (places (split-places split)))
     (ready-for-verb split)
-    (setf (split-repeat split) (list :verb 'cursors-yank (prefix-argument)))
+    (setf (split-repeat split) (list :verb 'cursors-yank (prefix-given)))
     (cond
       ((or (null text) (zerop (kill-size text)))
        (message "Nothing to paste"))
@@ -1777,7 +1873,7 @@ moves over the words."
     (when (cursor-spans-too-large-p spans "Changing the case at every cursor")
       (return-from case-at-cursors))
     (ready-for-verb split)
-    (setf (split-repeat split) (list :verb verb (prefix-argument)))
+    (setf (split-repeat split) (list :verb verb (prefix-given)))
     ;; where each span ends once every change before it is made: a cursor that stops at the next
     ;; cursor stands before it, whatever is written there
     (let* ((grown 0)
@@ -1811,13 +1907,14 @@ moves over the words."
   (case-at-cursors :capital 'cursors-capitalise))
 
 (define-command cursors-undo ()
-  "Undo, keeping the cursors: a change made at them all is taken back at all."
+  "Undo, keeping the cursors: a change made at them all is taken back at all;
+with a count, that many changes."
   (let ((split (live-cursors)))
     (undo)
     (settle-cursors split)))
 
 (define-command cursors-redo ()
-  "Redo, keeping the cursors."
+  "Redo, keeping the cursors; with a count, that many changes."
   (let ((split (live-cursors)))
     (redo)
     (settle-cursors split)))
@@ -1827,10 +1924,10 @@ moves over the words."
 a motion, a selection, or deleting, pasting, killing and banking."
   (let* ((split (live-cursors)) (repeat (split-repeat split)))
     (case (first repeat)
-      (:run (destructuring-bind (command arg edit once-a-line) (rest repeat)
-              (run-at-cursors split command arg edit once-a-line)))
-      (:verb (destructuring-bind (command arg) (rest repeat)
-               (set-prefix *editor* arg (integerp arg))
+      (:run (destructuring-bind (command given edit once-a-line) (rest repeat)
+              (run-at-cursors split command given edit once-a-line)))
+      (:verb (destructuring-bind (command given) (rest repeat)
+               (set-prefix *editor* (car given) (cdr given))
                (funcall (find-command command))))
       (t (message "Nothing to repeat at the cursors")))))
 
@@ -1857,7 +1954,7 @@ back and forward. The run's keys that would leave the line refuse."
                            when (place-line place)
                            do (multiple-value-bind (start end) (cursor-line-bounds b place)
                                 (set-cursor b place start end nil nil)))
-                     (setf (split-last split) 'mark-run-adopt))
+                     (note-cursors-ran split 'mark-run-adopt))
               (unless (ignoring-errors-reported ("selecting the words at the cursors")
                                                 (run-at-cursors split 'select-word nil)
                                                 t)
@@ -1878,7 +1975,7 @@ dropped, or that met and became one, come back. O(cursors)."
     (setf (split-places split) (map 'simple-vector #'first snapshot))
     (dolist (state snapshot)
       (apply #'set-cursor b state))
-    (setf (split-last split) 'mark-run-step-back)
+    (note-cursors-ran split 'mark-run-step-back)
     (settle-cursors split)))
 
 (defun step-cursors-run (split back)
@@ -2091,10 +2188,11 @@ keys up, :EDIT for cursors typed at in INSERT state."
          split)))
 
 (defparameter *cursors-typing-commands*
-  '(self-insert-command newline delete-backward-char delete-char tuatara-normal)
+  '(self-insert-command newline delete-backward-char delete-forward-char delete-char tuatara-normal)
   "The commands that type at the cursors as at one place, what they do at the
 real cursor copied to the others (typing, a new line, deleting beside the
-cursor), and the one that ends the typing. Others run at every cursor.")
+cursor), and the one that ends the typing. Others run at every cursor, and so
+does a deletion that takes a selection (DELETES-SELECTION-P).")
 
 (defun keep-cursor-marks (split)
   "Before the typing at SPLIT's cursors opens again: each cursor's selection,
@@ -2106,7 +2204,9 @@ the real cursor keeps one. O(cursors)."
           do (let ((mark (cursor-anchor b place)))
                (setf (place-mark place)
                      (and mark (tuatara.text:make-anchor (tuatara.buffer:buffer-version b) mark :bias :before)))
-               (when mark (set-cursor b place (cursor-position b place) nil nil nil))))
+               (when mark
+                 (set-cursor b place (cursor-position b place) nil nil
+                             (memory-without-selection (place-memory place))))))
     (settle-cursors split)
     (and (place-mark (split-primary split)) t)))
 
@@ -2137,10 +2237,10 @@ another buffer ends the cursors."
           do (multiple-value-bind (s e) (place-bounds b place)
                (set-cursor b place (max s (min e (+ s offset)))
                            (and marks (if (eq place primary) (tuatara.buffer:buffer-mark b) (cursor-mark b place)))
-                           nil nil)))
+                           nil (memory-without-selection (place-memory place)))))
     (drop-cursor-marks split)
     (settle-cursors split)
-    (unwind-protect (run-at-cursors split command (prefix-argument) :any)
+    (unwind-protect (run-at-cursors split command (prefix-given) :any)
       (cond ((not (eq *split* split)))
             ((eq (selected-window-buffer) b)
              (let ((marked (keep-cursor-marks split)))
@@ -2170,7 +2270,9 @@ limit, a command named at the minibuffer is answered as its keys are
            ;; named at the minibuffer, as its keys answer it past the limit
            (funcall (find-command (past-limit-answer command))))
           ((and typing
-                (not (or (member command *cursors-typing-commands*) (eq command (editor-self-insert-command *editor*))
+                (not (or (and (member command *cursors-typing-commands*)
+                              (not (deletes-selection-p command (split-buffer typing))))
+                         (eq command (editor-self-insert-command *editor*))
                          (member command *split-undo-commands*) (member command *split-redo-commands*)
                          (split-own-command-p command) (once-at-cursors-p command))))
            (let ((*running-at-cursors* t)) (run-at-cursors-typing typing command)))
@@ -2183,7 +2285,7 @@ limit, a command named at the minibuffer is answered as its keys are
                (multiple-value-call #'take-cursor-selection b primary :any (cursor-line-bounds b primary))))
            (funcall function))
           (t (let ((*running-at-cursors* t))
-               (run-at-cursors split command (prefix-argument)
+               (run-at-cursors split command (prefix-given)
                                (if (member command *cursor-replayed-commands*) nil :any)))))))
 
 (defun install-cursors (editor)

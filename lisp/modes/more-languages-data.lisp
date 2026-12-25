@@ -421,7 +421,7 @@
   :extensions ("dsc" "changes")
   :patterns ("/debian/control$" "/debian/copyright$" "/debian/watch$" "/debian/changelog$" "/debian/source/format$"
              "/debian/source/options$" "/debian/source/local-options$" "/debian/tests/control$"
-             "/debian/upstream/metadata$" "/debian/rules$" "/etc/apt/sources\\.list\\.d/[^/]*\\.sources$"))
+             "/debian/upstream/metadata$" "/etc/apt/sources\\.list\\.d/[^/]*\\.sources$"))
 
 (define-language debian
   "The control files of Debian's packages, parsed with tree-sitter-debian."

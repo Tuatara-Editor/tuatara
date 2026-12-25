@@ -100,6 +100,18 @@
     (is string= (format nil "~c<E0061><E0062><E0063><E0064><E0065><E0066><E0067><E007F>" (code-char #x1F3F4))
         (tuatara.display:escape-controls (flag #xE0061 #xE0062 #xE0063 #xE0064 #xE0065 #xE0066 #xE0067)))))
 
+(define-test (display joiners-stay-where-they-belong)
+  (flet ((shown (&rest codes) (tuatara.display:escape-controls (map 'string #'code-char codes))))
+    ;; between Latin letters, or after nothing they belong to, a joiner or a selector hides
+    (loop for code in '(#x200C #x200D #x34F #x180B #xFE0F #xE0100 #xE01EF)
+          do (is string= (format nil "pd<~4,'0x>f" code) (shown 112 100 code 102))
+             (is string= (format nil "<~4,'0x>" code) (shown code)))
+    (is string= (format nil "~c~c<FE0F>" (code-char #x2764) (code-char #xFE0F)) (shown #x2764 #xFE0F #xFE0F))
+    ;; Persian, Hindi, a heart on fire, a woman's profession, a keycap, Mongolian, a Japanese name's variant
+    (dolist (codes '((#x645 #x6CC #x200C #x62E) (#x915 #x94D #x200D #x937) (#x2764 #xFE0F #x200D #x1F525)
+                     (#x1F469 #x1F3FD #x200D #x1F52C) (49 #xFE0F #x20E3) (#x1820 #x180B) (#x845B #xE0100)))
+      (is string= (map 'string #'code-char codes) (apply #'shown codes)))))
+
 (define-test (display displayable-stand-ins)
   ;; controls, C1 controls among them, and the characters that turn text's direction
   ;; are drawn as ?, a picture's cell character as U+FFFD; the length kept
@@ -1070,7 +1082,7 @@ HEADER lines, as search filters hide them."
 (define-test (display floats-kept-per-window)
   ;; two windows of different widths on one buffer each keep what their text goes round
   (with-test-buffer (b "*floats*" :text (format nil "~{line ~a~%~}" (loop for i below 20 collect i)))
-    (let ((asked 0)
+    (let ((laid-out 0)
           (one (tuatara.display:make-window b :width 30 :height 8))
           (two (tuatara.display:make-window b :width 50 :height 8))
           (start (tuatara.buffer:buffer-goto-line b 2)))
@@ -1080,18 +1092,81 @@ HEADER lines, as search filters hide them."
             (tuatara.buffer:buffer-local b :tall-lines-function) (constantly t)
             (tuatara.buffer:buffer-local b :line-float-function) (lambda (buffer line window)
                                                                     (declare (ignore buffer window))
-                                                                    (incf asked)
                                                                     (and (zerop line) (values :left 5 4)))
             (tuatara.buffer:buffer-local b :float-before-function) (lambda (buffer at window)
                                                                       (declare (ignore buffer at window))
                                                                       0))
       (true (tuatara.display:window-float-in-force one start))
       (true (tuatara.display:window-float-in-force two start))
-      (let ((then asked))
-        (loop repeat 3
-              do (tuatara.display:window-float-in-force one start)
-                 (tuatara.display:window-float-in-force two start))
-        (is = then asked)))))
+      (sb-int:encapsulate 'tuatara.display::window-layout-rows 'counting
+                          (lambda (original &rest arguments)
+                            (incf laid-out)
+                            (apply original arguments)))
+      (unwind-protect
+           (loop repeat 3
+                 do (tuatara.display:window-float-in-force one start)
+                    (tuatara.display:window-float-in-force two start))
+        (sb-int:unencapsulate 'tuatara.display::window-layout-rows 'counting))
+      (is = 0 laid-out "laid out no more"))))
+
+(define-test (display float-taller-than-it-was)
+  ;; a picture whose size changes, nothing else changed: the text goes round it as it is now
+  (with-test-buffer (b "*floats*" :text (format nil "~{line ~a~%~}" (loop for i below 20 collect i)))
+    (let ((tall 5)
+          (window (tuatara.display:make-window b :width 30 :height 8))
+          (start (tuatara.buffer:buffer-goto-line b 2)))
+      (setf (tuatara.buffer:buffer-local b :line-scale-function) (constantly 1)
+            (tuatara.buffer:buffer-local b :tall-lines-function) (constantly t)
+            (tuatara.buffer:buffer-local b :line-float-function) (lambda (buffer line window)
+                                                                    (declare (ignore buffer window))
+                                                                    (and (zerop line) (values :left 5 tall)))
+            (tuatara.buffer:buffer-local b :float-before-function) (constantly 0))
+      (is equal '(:left 5 3) (tuatara.display:window-float-in-force window start))
+      (setf tall 7)
+      (is equal '(:left 5 5) (tuatara.display:window-float-in-force window start)))))
+
+(define-test (display float-asked-again-while-unknown)
+  ;; a picture whose size is not known yet: asked again until it is, then as the window's height has it
+  (with-test-buffer (b "*floats*" :text (format nil "~{line ~a~%~}" (loop for i below 20 collect i)))
+    (let ((known nil)
+          (window (tuatara.display:make-window b :width 30 :height 8))
+          (start (tuatara.buffer:buffer-goto-line b 2)))
+      (setf (tuatara.buffer:buffer-local b :line-scale-function) (constantly 1)
+            (tuatara.buffer:buffer-local b :tall-lines-function) (constantly t)
+            (tuatara.buffer:buffer-local b :line-float-function)
+            (lambda (buffer line window)
+              (declare (ignore buffer))
+              (and known (zerop line) (values :left 5 (tuatara.display:window-height window))))
+            (tuatara.buffer:buffer-local b :float-before-function) (constantly 0))
+      (false (tuatara.display:window-float-in-force window start))
+      (setf known t)
+      (is equal '(:left 5 6) (tuatara.display:window-float-in-force window start))
+      (setf (tuatara.display:window-height window) 5)
+      (is equal '(:left 5 3) (tuatara.display:window-float-in-force window start)))))
+
+(define-test (display only-the-first-row-clears-a-float)
+  ;; a wrapped line that begins below what is floated: its first row is as much taller, those after it are not
+  (let ((rows (tuatara.display:layout (tuatara.text:string->rope (make-string 50 :initial-element #\a)) 0 20 20
+                                      :wrap t :scale (lambda (start) (declare (ignore start)) (values 1 t))
+                                      :floating '(:left 5 5))))
+    (is equal '(6 1 1) (map 'list #'tuatara.display:row-scale rows))))
+
+(define-test (display shown-instead-held-to-the-row)
+  ;; the text shown in place of hidden text is cut to the row's columns, a wide character never in half
+  (flet ((row (text label)
+           (let ((row (aref (tuatara.display:layout (tuatara.text:string->rope text) 0 10 5
+                                                    :hidden (list (list 1 2 label :inlay-hint))) 0)))
+             (list (tuatara.display:row-string row) (tuatara.display:row-columns row)))))
+    (is equal '("axxxxxxxxx" 10) (row "ab" (make-string 50 :initial-element #\x)))
+    (is equal '("a漢漢漢漢" 9) (row "ab" (make-string 50 :initial-element #\漢)))
+    (is equal '("axyc" 4) (row "abc" "xy"))))
+
+(define-test (display wide-as-the-newest-unicode-has-it)
+  ;; two columns for the emoji of Unicode 17.0 and 18.0 too (EastAsianWidth.txt of version 18.0)
+  (dolist (code '(#x1F600 #x1F6D8 #x1F6D9 #x1FA8E #x1FACD #x1FAEA #x18D80))
+    (is = 2 (tuatara.display:char-columns (code-char code)) "U+~4,'0x" code))
+  (dolist (code '(#x1F6DA #x1FACB #x1FAEC))
+    (is = 1 (tuatara.display:char-columns (code-char code)) "U+~4,'0x" code)))
 
 (define-test (display range-face-asked-once-for-line-ends)
   ;; a range over many lines asks its face once whether it reaches past a line's end

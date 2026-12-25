@@ -60,8 +60,9 @@ ones are kept as the document writes them.")
 (defvar *latex-org-footnotes* '()
   "The footnotes met, newest first, as their Org text.")
 
-(defvar *latex-org-pictures* '()
-  "The pictures met, each (SOURCE . FILE): SOURCE the picture's full name, FILE as the note links it.")
+(defvar *latex-org-pictures* nil
+  "The pictures met, as IMPORT-PICTURES, or NIL while none are saved: each by its
+full name, with the file the note links it as.")
 
 (defvar *latex-org-directory* nil
   "The directory of the LaTeX document being read, its pictures' only source.")
@@ -267,6 +268,12 @@ how many {..} ones; an optional [..] before them goes with them.")
     ("texttt" "~" "~") ("sout" "+" "+") ("st" "+" "+"))
   "Commands an Org note writes as its emphasis: the name, what goes before, what goes after.")
 
+(defparameter *latex-before-marks* (format nil " ~~&{([~%~c" #\Tab)
+  "The characters of LaTeX after which Org reads a mark of emphasis.")
+
+(defparameter *latex-after-marks* (format nil " ~~&}).,;:!?~%~c" #\Tab)
+  "The characters of LaTeX before which Org reads a mark of emphasis that ends.")
+
 (defparameter *latex-org-accents*
   '(("'" . #x301) ("`" . #x300) ("^" . #x302)
     ("\"" . #x308) ("~" . #x303) ("c" . #x327)
@@ -340,7 +347,6 @@ ending tried when it has none); else words saying what it was."
                                          *latex-org-media*
                                          (substitute #\- #\/ (subseq found (length *latex-org-directory*)))
                                          *latex-org-pictures*)))
-          (pushnew (cons found file) *latex-org-pictures* :test #'equal)
           (format nil "[[file:~a]]" file))
         (format nil "[picture ~a]" (org-safe-line name)))))
 
@@ -386,7 +392,8 @@ when a rule follows it."
                            (loop for row in places
                                  collect (loop for (from . to) in row collect (latex-org-string from to))))))
       (format out "~%")
-      (org-write-table-rows rows out :indent *latex-org-indent* :rule rule-after-first))))
+      (org-write-table-rows rows out :indent *latex-org-indent* :rule rule-after-first)
+      (write-string *latex-org-indent* out))))
 
 (defun latex-org-list (kind start end out)
   "Write the list KIND (itemize, enumerate, description) whose inside is from
@@ -457,6 +464,12 @@ case as a source block has it; NIL when it names none."
                       name))))
       (and name (cl-ppcre:scan "^[A-Za-z][\\w+#-]*$" name) (string-downcase name)))))
 
+(defun latex-org-block (out text)
+  "Write TEXT, a block's lines from its first to its last, to OUT on lines of
+their own, as far in as the item of a list they are in (*LATEX-ORG-INDENT*), so
+that they do not end the list; and begin the line after it there."
+  (format out "~%~a~%~a" (cl-ppcre:regex-replace-all "(?m)^(?=.)" text (list *latex-org-indent*)) *latex-org-indent*))
+
 (defun latex-org-environment (env start stop close close-end out)
   "Write the environment ENV of the LaTeX document being read to OUT as Org:
 its \\begin at START, its content (its own groups first,
@@ -469,20 +482,22 @@ CLOSE-END. Returns CLOSE-END."
       (multiple-value-setq (arguments stop) (latex-arguments text stop (first groups) close)))
     (cond
       ((member env *latex-org-raw-environments* :test #'string=)
-       (format out "~%~a~%" (org-guarded-lines (subseq *latex-org-source* start close-end))))
+       (latex-org-block out (org-guarded-lines (subseq *latex-org-source* start close-end))))
       ((member env *latex-verbatim-environments* :test #'string=)
        (let ((language (latex-code-language env arguments)))
-         (format out "~%#+begin_~a~%~a~&#+end_~a~%"
-                 (if language (format nil "src ~a" language) "example")
-                 (org-escape-block (string-trim '(#\Newline) (subseq *latex-org-source* stop close)))
-                 (if language "src" "example"))))
+         (latex-org-block out (format nil "#+begin_~a~%~a~&#+end_~a"
+                                      (if language (format nil "src ~a" language) "example")
+                                      (org-escape-block (string-trim '(#\Newline)
+                                                                     (subseq *latex-org-source* stop close)))
+                                      (if language "src" "example")))))
       ((member env *latex-org-tables* :test #'string=) (latex-org-table stop close out))
       ((member env '("itemize" "enumerate" "description") :test #'string=)
        (latex-org-list env stop close out))
       ((member env '("quote" "quotation") :test #'string=)
-       (format out "~%#+begin_quote~%~a~%#+end_quote~%"
-               (string-trim '(#\Space #\Newline)
-                            (let ((*latex-org-indent* "")) (with-output-to-string (s) (latex-org stop close s))))))
+       (latex-org-block out (format nil "#+begin_quote~%~a~%#+end_quote"
+                                    (string-trim '(#\Space #\Newline)
+                                                 (let ((*latex-org-indent* ""))
+                                                   (with-output-to-string (s) (latex-org stop close s)))))))
       ((string= env "abstract")
        (format out "~%~%* Abstract~%") (latex-org stop close out))
       (t (latex-org stop close out)))
@@ -543,6 +558,20 @@ another kind."
            (cond (close (format out "=~a=" (raw (1+ after) close)) (1+ close))
                  (t end))))))))
 
+(defun latex-org-mark-spaces (start stop end)
+  "What goes before and after a word marked as emphasis, made of the text of the
+LaTeX document being read from START to STOP, below END, as two values: a
+zero-width space where the character beside it would keep Org from reading the
+marks (foo\\textbf{bar}), else the empty string."
+  (let ((text *latex-org-text*))
+    (flet ((apart (fine-p) (if fine-p "" *org-zero-width-space*)))
+      (values (apart (or (zerop start) (find (char text (1- start)) *latex-before-marks*)))
+              (apart (or (>= stop end)
+                         (find (char text stop) *latex-after-marks*)
+                         ;; another word marked, which has the space before it
+                         (and (char= (char text stop) #\\)
+                              (assoc (latex-command-at text stop) *latex-org-markup* :test #'string=))))))))
+
 (defun latex-org-command (name start after end out plain)
   "Write the command NAME of the LaTeX document being read, its backslash at
 START and its name ending at AFTER, with its groups below END, to OUT as Org,
@@ -570,7 +599,8 @@ its plain words to PLAIN for LATEX-ORG-FLUSH. Returns the position after it."
             (group 1 0 (lambda (m)
                          (let ((inner (latex-org-string (car m) (cdr m))))
                            (when (plusp (length inner))
-                             (format out "~a~a~a" (second marks) inner (third marks))))))))
+                             (multiple-value-bind (before after) (latex-org-mark-spaces start (1+ (cdr m)) end)
+                               (format out "~a~a~a~a~a" before (second marks) inner (third marks) after))))))))
          ((string= name "url")
           (group 1 0 (lambda (m)
                        (let ((target (raw (car m) (cdr m)))) (write-string (org-safe-link target target) out)))))
@@ -671,7 +701,7 @@ note's: its blank lines at most one, its footnotes at the end."
 (defun latex-import-plain (start end)
   "The words of the document being read from START below END, as a field's
 example: on one line, nothing escaped."
-  (let ((*latex-org-pictures* '()) (*latex-org-media* nil) (*latex-org-footnotes* '()))
+  (let ((*latex-org-pictures* nil) (*latex-org-media* nil) (*latex-org-footnotes* '()))
     (string-trim " " (cl-ppcre:regex-replace-all (format nil "\\s+|~a" *org-zero-width-space*)
                                                  (cl-ppcre:regex-replace-all
                                                   "\\[fn:\\d+\\]"
@@ -684,20 +714,33 @@ example: on one line, nothing escaped."
   "NAME, a command's name, in words: refNumber is ref Number."
   (cl-ppcre:regex-replace-all "([a-z])([A-Z])" name "\\1 \\2"))
 
-(defun latex-import-overlaps-p (edits start end)
-  "True when the text from START below END overlaps one of EDITS, each (START END REPLACEMENT)."
-  (some (lambda (e) (and (< start (second e)) (< (first e) end))) edits))
+(defvar *latex-import-taken* nil
+  "While the places of a template's fields are found, for each character of the
+document 0, or 1 when an edit replaces it, or 2 when an edit puts text in before
+it; so that a place taken is known at once, however many there are.")
+
+(defun latex-import-overlaps-p (start end)
+  "True when the text from START below END overlaps an edit made already
+\(LATEX-IMPORT-EDIT)."
+  (let ((taken *latex-import-taken*))
+    (if (< start end)
+        (or (find 1 taken :start start :end end) (find 2 taken :start (1+ start) :end end))
+        (and (< 0 start (length taken)) (= 1 (aref taken (1- start)) (aref taken start))))))
 
 (defun latex-import-edit (edits start end replacement)
-  "EDITS with REPLACEMENT for START below END added, unless it overlaps one there."
-  (if (latex-import-overlaps-p edits start end)
-      edits
-      (cons (list start end replacement) edits)))
+  "EDITS with REPLACEMENT for START below END added, unless it overlaps one made
+already."
+  (cond ((latex-import-overlaps-p start end) edits)
+        (t (if (< start end)
+               (fill *latex-import-taken* 1 :start start :end end)
+               (when (and (< start (length *latex-import-taken*)) (zerop (aref *latex-import-taken* start)))
+                 (setf (aref *latex-import-taken* start) 2)))
+           (cons (list start end replacement) edits))))
 
 (defun latex-import-value-edit (edits start end label)
   "EDITS with the value from START below END, labelled LABEL, made the place
 of a field named for LABEL (a date when LABEL says so)."
-  (if (latex-import-overlaps-p edits start end)
+  (if (latex-import-overlaps-p start end)
       edits
       (let ((key (template-field-key label)))
         (template-field key (if (template-date-label-p label) :date :text) :example (latex-import-plain start end)
@@ -733,7 +776,7 @@ places. What \\renewcommand gives another value is LaTeX's own or a package's
                    (let ((value (subseq text (1+ v) (1- e))))
                      (when (and (plusp (length (string-trim " " value)))
                                 (not (find #\# value))
-                                (cl-ppcre:scan "^(?:\\\\[&%$_{} ]|[^\\\\{}])*$" value))
+                                (not (cl-ppcre:scan "[\\\\{}]" (cl-ppcre:regex-replace-all "\\\\[&%$_{} ]" value ""))))
                        (let ((key (template-field-key (latex-import-camel-words (car macro)))))
                          (template-field key (if (template-date-label-p (car macro)) :date :text)
                                          :example (latex-import-plain (1+ v) (1- e))
@@ -799,7 +842,7 @@ then placeholder text ([Enter name], «Name», <Version>)."
                      (member (char text (1- ms)) '(#\Space #\Tab #\Newline))
                      (find #\Space (subseq text ms me))))
         (let ((key (template-field-key (subseq text (1+ ms) (1- me)))))
-          (unless (latex-import-overlaps-p edits ms me)
+          (unless (latex-import-overlaps-p ms me)
             (template-field key :text :label (subseq text ms me))
             (setf edits (latex-import-edit edits ms me (format nil "{{{~a}}}" key)))))))
     edits))
@@ -822,7 +865,7 @@ then placeholder text ([Enter name], «Name», <Version>)."
   #.(concatenate 'string "\\\\(?:includegraphics|includepdf|includesvg|input|include|InputIfFileExists|IfFileExists|"
                  "lstinputlisting|verbatiminput|inputminted|import|subimport|openin|usepackage|documentclass|"
                  "bibliography|addbibresource|pgfplotstableread)(?![A-Za-z@])\\*?[ \\t]*(?:\\[[^\\]\\n]*\\][ "
-                 "\\t]*)*(?:(?:\\\\[A-Za-z@]+|[0-9]+)[ \\t]*=?[ \\t]*)?(?:(?<=import)\\{[^}\\n]*\\}[ "
+                 "\\t]*){0,1000}(?:(?:\\\\[A-Za-z@]+|[0-9]+)[ \\t]*=?[ \\t]*)?(?:(?<=import)\\{[^}\\n]*\\}[ "
                  "\\t]*)?(?:\\{[ \\t\"]*(?:[~/]|[^}\\n]*?\\.\\.[/\\\\])[^}\\n]*\\}|\"?(?:[~/]|"
                  "[^\\s{}%\"]*?\\.\\.[/\\\\])[^\\s%]*)")
   "A LaTeX command taking in a file named from the root, from a home directory
@@ -866,7 +909,7 @@ cannot be read; writes over nothing that exists."
          (*latex-org-text* text)
          (*latex-org-directory* (tuatara.io:native (tuatara.io:parent-path path)))
          (*latex-org-media* (abbreviated-path media))
-         (*latex-org-pictures* '())
+         (*latex-org-pictures* (make-import-pictures))
          (*latex-org-appendix* nil)
          (*latex-org-drawers* nil)
          (*latex-group-ends* nil)
@@ -887,7 +930,9 @@ cannot be read; writes over nothing that exists."
           (template-places-in source)
           (let* ((body-start (or (latex-find-command text '("part" "part*" "chapter" "chapter*" "section" "section*")
                                                      begin finish) finish))
-                 (edits '()))
+                 (edits '())
+                 (*latex-import-taken* (make-array (length source) :element-type '(unsigned-byte 8)
+                                                                   :initial-element 0)))
             ;; the fields tagged already, {{{case}}}, first, in the order written
             (template-places-in (subseq source 0 body-start))
             (multiple-value-setq (edits title) (latex-import-title-fields text body-start edits))
@@ -906,7 +951,7 @@ cannot be read; writes over nothing that exists."
       (when (search "\\input" text) (template-import-note "its \\input files not read (the template still names them)"))
       (template-import-commit
        (list tex note media)
-       (append (loop for (source . file) in *latex-org-pictures*
+       (append (loop for (source . file) in (import-pictures-saved *latex-org-pictures*)
                      collect (cons (tuatara.io:native (tuatara.io:expand-path file))
                                    (tuatara.io:file-octets source :limit *note-picture-limit*)))
                (list (cons tex template)

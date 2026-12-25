@@ -555,7 +555,10 @@ when OK, printed too much when TOO-LARGE and said SAID on its error output
 with ENVIRONMENT, for RUN-GIT-PROGRAM, whose keys these are. Not done with
 past SECONDS, while it prints or after, it is ended with every program it
 started, which could hold its output open though git itself has ended; what one
-that left git's process group holds open is read no longer."
+that left git's process group holds open is read no longer. INPUT is written
+while what git prints is read, so that neither waits on the other, and no more
+of it once CANCEL's car is true or git is done with: git is ended then, never
+left to act on a part of it (TUATARA.IO:GIVE-PROGRAM-INPUT)."
   (let ((limit (or limit *program-output-limit*))
         ;; past the time the rest is ended at, for what that did not reach
         (longest (and seconds (+ seconds 1))))
@@ -578,15 +581,17 @@ that left git's process group holds open is read no longer."
                                                  (setf late t)
                                                  (ignoring-errors-reported ("ending git")
                                                    (sb-ext:process-kill process 9 :process-group))))
-                                             :thread t))))
+                                             :thread t)))
+              (writer (and input
+                           (tuatara.runtime:make-guarded-thread
+                            (lambda ()
+                              (ignoring-errors-reported ("giving git its input")
+                                (tuatara.io:give-program-input process input
+                                                               (lambda () (or over (and cancel (car cancel)))))))
+                            :name "tuatara git input"))))
          (when timer (sb-ext:schedule-timer timer seconds))
          (unwind-protect
               (progn
-                (when input
-                  (let ((in (sb-ext:process-input process)))
-                    (ignoring-errors-reported ("giving git its input")
-                      (write-sequence (tuatara.text:string-octets input) in))
-                    (ignoring-errors-reported ("closing git's input") (close in))))
                 (if line
                     ;; read as Latin-1, a character for each octet, made text as OCTETS-STRING makes it
                     (loop (multiple-value-bind (text cut) (tuatara.io:read-line-bounded stream limit)
@@ -607,6 +612,8 @@ that left git's process group holds open is read no longer."
                     (setf cancelled t))))
            (setf over t)
            (when timer (sb-ext:unschedule-timer timer))
+           ;; its pipe is closed only once nothing writes to it
+           (when writer (sb-thread:join-thread writer :default nil))
            (when (and late timed-out) (setf (car timed-out) t)))
          (when (and listener (or stopped cancelled too-large) (sb-ext:process-alive-p process))
            (ignoring-errors-reported ("ending git") (sb-ext:process-kill process 15 :process-group)))
@@ -619,6 +626,20 @@ that left git's process group holds open is read no longer."
            (git-run-result octets ok too-large said :line line :cancelled cancelled))))
      :job tuatara.runtime:*job* :input (and input :stream) :output :stream :error (and errors :stream)
      :environment environment :external-format (if line :latin-1 '(:utf-8 :replacement #\?)))))
+
+(defun git-no-room-said (command errors)
+  "What git, run as COMMAND shut in and ended as the drive it writes on, the
+cache's, has too little room left, is taken to have said, with what to do.
+Without ERRORS, true when what it says was asked for, a GIT-REFUSED saying it."
+  (let ((cache (tuatara.io:cache-directory :name-only t)))
+    (flet ((words (start)
+             (format nil "~athe drive of ~a has too little room left for what git writes while it is shut in: make ~
+                          room there, or set *cache-directory* to a directory on another drive"
+                     start (abbreviated-path cache))))
+      (if errors
+          (words "stopped: ")
+          (error 'git-refused :operation (or (first (git-command-words (rest command))) "")
+                              :path (tuatara.io:native cache) :reason (words ""))))))
 
 (defun run-git-shut-in (command environment places &key cancel line errors input seconds limit timed-out held)
   "Run git, COMMAND as GIT-PROGRAM-WORDS makes it (the git the sandbox has
@@ -684,6 +705,8 @@ comes, and git is ended once it returns true."
                               :path (or (first (getf places :directories)) "")
                               :reason (format nil "neither bwrap (~a) nor Landlock (~a) can shut git in here"
                                               (or held "it is not ready") said)))
+        (when (eq outcome :full)
+          (setf said (git-no-room-said command errors)))
         ;; a last line with no newline after it
         (when (and line (eq outcome :done) (plusp piece-length) (not stopped))
           (when (funcall line (piece-text)) (setf stopped t)))

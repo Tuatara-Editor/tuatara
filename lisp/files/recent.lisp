@@ -229,10 +229,10 @@ the editor when it has its answer (*TICK-FUNCTIONS*)."
 
 (defun say-recent-files-cleaned (removed)
   "Say that the list of recent files lost REMOVED files no longer there: in
-the echo area when there were any, else only in *Messages*, leaving the echo
-area to what the file the editor started with says."
+the echo area when there were any and it says nothing else, else only in
+*Messages*, leaving the echo area to what is said there as the editor starts."
   (let ((words (format nil "Cleaning up the list of recent files...done (~d removed)" removed)))
-    (if (plusp removed)
+    (if (and (plusp removed) (not (and *editor* (editor-message *editor*))))
         (message "~a" words)
         (log-message words))))
 

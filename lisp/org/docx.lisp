@@ -515,7 +515,7 @@ xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>~a</dc:title><dc:creator
 
 (defun built-in-docx-template ()
   "Tuatara's own look for Word documents as a Word template's parts, each
-(NAME . OCTETS) as DOCX-READ-DIRECTORY gives a template's: an A4 page, its
+(NAME . OCTETS) as TEMPLATE-READ-DIRECTORY gives a template's: an A4 page, its
 number at the foot, the built-in styles (DOCX-STYLES), the note's title,
 subtitle, author and date where it gives them, its contents unless #+OPTIONS:
 toc:nil, then {{{body}}}. Filled by DOCX-TEMPLATE-PACKAGE as a template of
@@ -599,8 +599,7 @@ or NIL; as a third what else to say of it, a list of sentences."
    (make-docx) text file
    (lambda (tree directory)
      (let* ((named (org-template-name))
-            (dir (and named (docx-template-directory named directory)))
-            (own (and dir (template-read-directory dir)))
+            (own (own-office-template named directory 'docx-template-directory))
             ;; a template of your own, else Tuatara's own look,
             ;; both filled by DOCX-TEMPLATE-PACKAGE
             (parts (or own (built-in-docx-template))))

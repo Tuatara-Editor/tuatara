@@ -195,9 +195,9 @@ The init file sets them for one language at a time:
 =set-indentation= takes 1 to 16 columns for a language whose rules indent by
 levels. A tab width is 1 to 64, and =prog-mode= in place of a language means
 every programming language. The starter init file lists the languages whose
-own tools require tabs in =*indent-with-tabs-modes*=. A file can also say its own settings in its
-first line or in a block of =Local Variables:= at its end, and Tuatara reads
-them while =*file-local-variables*= is =t=.
+own tools require tabs in =*indent-with-tabs-modes*=. A file can also say its
+own settings in its first line or in a block of =Local Variables:= at its end,
+and Tuatara reads them while =*file-local-variables*= is =t=.
 
 Whole files are laid out by a /formatter/, a program that sets the code out as
 the language's community expects, such as rustfmt for Rust, ruff for Python and
@@ -233,14 +233,14 @@ names. The section on language servers covers formatters.
    =12=, and the last line says the command finished with exit code 0.
 5. Press ~g g~ and ~j~ (non-modal: ~M-<~, ~C-n~) to reach the =for= line. Press
    ~I~, type four blanks and press ~C-g~. The line sits too far in. Press ~>~.
-   It moves back to where the language wants it. Press ~u~ (non-modal: ~C-x u~) to
-   undo that.
-6. Try the tab setting. Press ~M-x~, type =indent-with-tabs-mode= and press ~RET~.
-   Press ~g g~, ~j j~ to reach the =total= line, ~I~, type four blanks and
-   press ~C-g~. Press ~>~, then ~M-m~. The mode line says =C2=: the
+   It moves back to where the language wants it. Press ~u~ (non-modal: ~C-x u~)
+   to undo that.
+6. Try the tab setting. Press ~M-x~, type =indent-with-tabs-mode= and press
+   ~RET~. Press ~g g~, ~j j~ to reach the =total= line, ~I~, type four blanks
+   and press ~C-g~. Press ~>~, then ~M-m~. The mode line says =C2=: the
    indentation is one tab character. With spaces it says =C5=. Run the command
-   again to switch back. Lines already in the right column are left as they
-   are, which is why you spoil one first.
+   again to switch back. Lines already in the right column are left as they are,
+   which is why you spoil one first.
 #+end_try
 
 *** Commands and settings
@@ -303,11 +303,11 @@ not run. Tuatara helps in three ways.
 /Showing the partner./ When the cursor is on a bracket, or just after a closing
 one, the bracket that pairs with it is lit in the =:paren-match= colour. A
 bracket with no partner, or the wrong kind, is lit in =:paren-mismatch=. It is
-on as standard, and ~M-x show-matching-bracket-mode~ turns it off and on in every buffer.
-To start every session with it off, put =(setf *show-matching-bracket* nil)= in your
-init file.
-When you type a closing bracket whose partner is out of sight, the echo area
-tells you what it matches (=*say-matching-bracket*= controls that).
+on as standard, and ~M-x show-matching-bracket-mode~ turns it off and on in
+every buffer. To start every session with it off, put
+=(setf *show-matching-bracket* nil)= in your init file. When you type a closing
+bracket whose partner is out of sight, the echo area tells you what it matches
+(=*say-matching-bracket*= controls that).
 
 /Closing them as you type./ ~M-x auto-close-mode~ makes an opening bracket
 write its closing half too, with the cursor between. Typing the closing half
@@ -323,8 +323,8 @@ example. =*auto-close-delimiters*= says which are paired. Its default,
 (=insert-pair=) to put brackets round it. With nothing selected it writes an
 empty pair with the cursor inside, a space before it after a word or a closing
 bracket and a space after it before a word or an opening bracket. On text that
-has the pair already, it takes it off. ~M-x delete-pair~ takes away the pair round the expression after the
-cursor and keeps what was inside.
+has the pair already, it takes it off. ~M-x delete-pair~ takes away the pair
+round the expression after the cursor and keeps what was inside.
 
 Selecting is just as direct. In NORMAL state ~m a~ selects a pair with what is
 in it, and ~m i~ selects only what is inside. For bracketed expressions of code,
@@ -339,9 +339,9 @@ same selection keys as in chapter 5, with the pair as the thing selected.
    print(add_up([3, 4, 5]))
    #+end_example
 
-Press ~g g~ (non-modal: ~M-<~) then ~O~ to open a line above it. Type
-=def add_up(numbers):=, press ~RET~ and type =return sum(numbers)=. Press ~C-g~.
-The second line is indented one level.
+   Press ~g g~ (non-modal: ~M-<~) then ~O~ to open a line above it. Type
+   =def add_up(numbers):=, press ~RET~ and type =return sum(numbers)=. Press
+   ~C-g~. The second line is indented one level.
 3. Put the cursor on the first =(= after =print=, with ~g g~, ~j j~ and ~l~
    if you need to move. The matching =)= at the end of the line is lit.
 4. Press ~m i~. The text inside the brackets is selected, and ~M-o~ makes the
@@ -578,7 +578,9 @@ server gave only a part of its names it is asked for more. ~C-n~ and ~C-p~
 choose, ~TAB~ or ~RET~ puts the chosen name in, and ~C-g~ closes the list. In
 Lisp it offers the names of Lisp, and elsewhere what the server offers. A name
 not yet imported comes with its import line when the server gives one, and one
-~u~ (non-modal: ~C-x u~) takes both back. Because
+~u~ (non-modal: ~C-x u~) takes both back. A name that stands for more than the
+word at the cursor, such as a whole =if= in place of =x.if=, replaces what the
+server says it does. Because
 =*tab-key-action*= is =:complete=, ~TAB~ also completes when the line is
 already indented right.
 
@@ -657,11 +659,13 @@ back. ~C-c F~ (=format-region=) does the same for the selected lines.
 To choose another formatter for a language, set =*language-formatters*= in the
 init file. =*format-on-save*= names the languages formatted before each save, or
 =t= for every language with a formatter installed. A formatter that takes longer
-than =*format-seconds*= is stopped and nothing changes. =*format-in-sandbox*=
-turns off the sandbox for a formatter that cannot work shut in; a formatter
-run so is given the files of a trusted project only. A file larger
-than =*lsp-largest-document*= (8 MB), the most a language server is given, is
-not given to a formatter either, and the echo area says so.
+than =*format-seconds*= is stopped and nothing changes. Save while ~C-c f~ is
+still at work and the file is saved once it is over, laid out or not; save it
+under another name meanwhile with ~C-x C-w~ and both files are written.
+=*format-in-sandbox*= turns off the sandbox for a formatter that cannot work
+shut in; a formatter run so is given the files of a trusted project only. A file
+larger than =*lsp-largest-document*= (8 MB), the most a language server is
+given, is not given to a formatter either, and the echo area says so.
 
 *** Settings of your own
 
@@ -688,8 +692,8 @@ the steps still show what Tuatara says.
 1. Open =~/code-practice/sum.py=. Put the cursor on =add_up= in the =print=
    line.
 2. Press ~M-x~, type =lsp= and press ~RET~. If Tuatara asks whether you trust
-   the directory, it is your own, so type ~y~ and press ~RET~. The echo area says
-   the server is starting and then that it is ready.
+   the directory, it is your own, so type ~y~ and press ~RET~. The echo area
+   says the server is starting and then that it is ready.
 3. Press ~C-c d~. The cursor jumps to the =def= line. Press ~C-c D~ to go back.
 4. Press ~C-c h~. The window shows what the server knows of the function. Press
    ~C-x 1~ (modal: ~F~) when you have read it.
@@ -746,8 +750,10 @@ place. ~TAB~ moves on to the next place and ~S-TAB~ back to the one before.
 After the last place the cursor goes to =$0=. ~C-c y~ (=snippet-insert=), in
 buffers of text and of code, chooses a snippet from a list by name, each with
 its key, and with text selected the selection goes where the snippet has
-=$TM_SELECTED_TEXT=. ~M-x snippet-copy~ copies one of Tuatara's own into your
-directory so that you can change it, and yours takes the place of Tuatara's.
+=$TM_SELECTED_TEXT=. At several cursors each gets the snippet with its own
+suggestions filled in, and there are no places to go through. ~M-x
+snippet-copy~ copies one of Tuatara's own into your directory so that you can
+change it, and yours takes the place of Tuatara's.
 
 #+begin_try Try it, with a Python script header
 1. In a terminal, make the snippet. Type this as one command.
@@ -821,8 +827,8 @@ asking, ~r~ there runs it again, and ~q~ closes the window. The output kept is
 capped at =*compile-output-limit*= octets.
 
 Lines in the output that name a file and a line are /places/. Tuatara knows the
-form of the errors of GCC and Clang, of rustc and cargo, of Python, of Node
-and Python's own =Error:= and =TypeError:= lines, and the =file:line:= of
+form of the errors of GCC and Clang, of rustc and cargo, of Python and Node,
+their =Error:= and =TypeError:= lines included, and the =file:line:= of
 =grep -n= and =make=. Errors are in the =:compile-error= colour,
 warnings in =:compile-warning= and notes in =:compile-note=. ~M-g n~
 (=next-place=) goes to the next place and ~M-g p~ (=previous-place=) to the one
@@ -833,16 +839,16 @@ more. A compiler's line and column are read as the compiler counts them, from
 
 The same two keys go through any list of places made last: the lines found by a
 search of files (~M-s g~), the problems a language server found in a buffer, or
-the errors in =*LaTeX errors*= when a PDF could not be made cleanly (chapter 14).
-In =*compile*=, ~RET~ on a line opens that place.
+the errors in =*LaTeX errors*= when a PDF could not be made cleanly (chapter
+14). In =*compile*=, ~RET~ on a line opens that place.
 
 #+begin_try Try it, with a mistake in the Python script
 1. Open =~/code-practice/sum.py=. Press ~g g~, then ~j j~ to reach the =print=
    line, then ~A~, type =x= and press ~C-g~. The line now reads
    =print(add_up([3, 4, 5]))x=, which is not valid Python.
 2. Press ~C-x C-s~. Press ~M-x~, type =compile= and press ~RET~. Press ~C-a~ and
-   ~C-k~, type =python3 sum.py= and press ~RET~. If asked to trust the directory,
-   type ~y~, then ~y~ and ~RET~.
+   ~C-k~, type =python3 sum.py= and press ~RET~. If asked to trust the
+   directory, type ~y~, then ~y~ and ~RET~.
 3. =*compile*= opens under the file. It shows Python's own words, a line
    beginning =File= with the file's name and =line 3=, then the line itself and
    =SyntaxError=. The last line says the command failed with a non-zero exit
@@ -921,8 +927,8 @@ in chapter 15. This chapter only covers the file.
 4. Press ~C-c ^ =~. A buffer shows the lines only one side has. Press ~q~ to
    close it.
 5. Press ~C-c ^ l~. The marker lines and the first side are gone, and
-   =name = "Hemi"= stays. Press ~u~ (non-modal: ~C-x u~) and the conflict is back.
-   Press ~C-c ^ a~ to keep both lines instead, and ~u~ again.
+   =name = "Hemi"= stays. Press ~u~ (non-modal: ~C-x u~) and the conflict is
+   back. Press ~C-c ^ a~ to keep both lines instead, and ~u~ again.
 #+end_try
 
 *** Commands and faces
@@ -1021,8 +1027,8 @@ a place:
 | =set-buffer=, =with-current-buffer= | =(with-buffer-current (b) ...)=                           |
 | =save-excursion=                    | =(with-point-kept (b) ...)=                               |
 
-When something fails, ~M-x toggle-backtrace-on-error~ makes the next error show the
-calls that were running when it happened, innermost first, in =*Backtrace*=.
+When something fails, ~M-x toggle-backtrace-on-error~ makes the next error show
+the calls that were running when it happened, innermost first, in =*Backtrace*=.
 The setting =*backtrace-on-error*= makes that the standard.
 
 #+begin_try Try it, with a Lisp function that adds numbers

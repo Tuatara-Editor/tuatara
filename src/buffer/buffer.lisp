@@ -42,9 +42,10 @@ before and after it, as a cons.")
    (redo :initform '() :accessor buffer-redo-stack
          :documentation "Groups undone and available for redo, newest first.")
    (undo-held :initform 0 :accessor buffer-undo-held
-              :documentation "The octets of memory the undo stack holds (BATCH-HELD-OCTETS of each batch on it).")
+              :documentation "The octets of memory the undo stack holds (BATCH-HELD-OCTETS of each batch on it),
+or NIL while they are not counted (BUFFER-UNDO-OCTETS counts them).")
    (redo-held :initform 0 :accessor buffer-redo-held
-              :documentation "The octets of memory the redo stack holds, counted as for the undo stack.")
+              :documentation "The octets of memory the redo stack holds, counted as for the undo stack, or NIL.")
    (swap-held :initform (make-hash-table :test 'eq :weakness :key) :accessor buffer-swap-held
               :documentation "For each batch on the undo and redo stacks that swapped the whole
 text, the octets it holds, worked out once.")
@@ -69,8 +70,10 @@ shown starts and ends at, (START . END); else NIL."
       (documentation 'buffer-undo-stack 'function) "Undo groups of BUFFER, newest first; each a list
 of batches undone together."
       (documentation 'buffer-redo-stack 'function) "Groups of BUFFER undone and available for redo, newest first."
-      (documentation 'buffer-undo-held 'function) "The octets of memory BUFFER's undo stack holds."
-      (documentation 'buffer-redo-held 'function) "The octets of memory BUFFER's redo stack holds."
+      (documentation 'buffer-undo-held 'function) "The octets of memory BUFFER's undo stack holds, or NIL while
+they are not counted."
+      (documentation 'buffer-redo-held 'function) "The octets of memory BUFFER's redo stack holds, or NIL while
+they are not counted."
       (documentation 'buffer-swap-held 'function) "BUFFER's table of the octets each swap of its
 whole text on its undo and redo stacks holds."
       (documentation 'buffer-change-functions 'function) "Functions called with (BUFFER BATCH) after
@@ -244,14 +247,6 @@ content number is not the saved one."
 text saved: BUFFER is unmodified when it holds that text. For buffers whose text
 the editor makes (help, lists, logs), and for saving."
   (setf (buffer-saved-number buffer) content))
-
-(defun note-new-content (buffer batch)
-  "BUFFER's text changed by BATCH into something new: give it a new content
-number, and remember the numbers before and after BATCH for undo and redo."
-  (let ((before (buffer-content-number buffer))
-        (after (tuatara.text:version-number (buffer-version buffer))))
-    (setf (buffer-content-number buffer) after
-          (gethash batch (buffer-batch-contents buffer)) (cons before after))))
 
 ;;; Point and mark
 
@@ -514,7 +509,8 @@ When a change takes a buffer past the limit, its oldest changes are let go
 until about three quarters of the limit is held, so that this does not
 happen at every key. Those oldest changes can no longer be undone; every
 newer one still can, and redo works as before. The change just made is
-always kept, however large. While work in the background (a large
+always kept, however large, and a command's changes are let go only once it
+has ended. While work in the background (a large
 replacement, a sort) runs on a buffer, nothing of its history is let go
 until the work is done. The first time a buffer lets changes go, the editor
 says so once, naming the buffer."
@@ -575,26 +571,58 @@ SWAP-HELD-OCTETS, worked out once."
 
 (defun buffer-undo-octets (buffer)
   "The octets of memory BUFFER's undo and redo history holds, as *UNDO-LIMIT*
-counts them."
-  (+ (buffer-undo-held buffer) (buffer-redo-held buffer)))
+counts them. O(1) once counted; what a swap of a whole text made while no
+limit was set holds is counted here, the first time it is asked for."
+  (flet ((counted (stack) (loop for group in stack sum (group-held-octets buffer group))))
+    (+ (or (buffer-undo-held buffer) (setf (buffer-undo-held buffer) (counted (buffer-undo-stack buffer))))
+       (or (buffer-redo-held buffer) (setf (buffer-redo-held buffer) (counted (buffer-redo-stack buffer)))))))
 
-(defun add-held (buffer undo redo)
-  "Add UNDO and REDO octets to what BUFFER's undo and redo stacks hold; an
-empty stack holds nothing."
-  (setf (buffer-undo-held buffer) (if (buffer-undo-stack buffer) (+ (buffer-undo-held buffer) undo) 0)
-        (buffer-redo-held buffer) (if (buffer-redo-stack buffer) (+ (buffer-redo-held buffer) redo) 0)))
+(defun held-if-counted (buffer batch)
+  "BATCH-HELD-OCTETS of BATCH, or NIL when that would have to go through all
+the pieces of a text and no limit is set that would need it."
+  (when (or *undo-limit* (null (tuatara.text:batch-swap batch)) (gethash batch (buffer-swap-held buffer)))
+    (batch-held-octets buffer batch)))
+
+(defun held-with (stack held change)
+  "What STACK, an undo or redo stack, holds after a change of CHANGE octets to
+the HELD octets it held: none when it is empty, NIL when either is not known."
+  (cond ((null stack) 0)
+        ((and held change) (+ held change))))
+
+(defvar *histories-kept* :none
+  "While a command runs (WITH-HISTORIES-KEPT), the buffers whose undo history
+went past *UNDO-LIMIT* meanwhile, a list; :NONE outside one.")
+
+(defmacro with-histories-kept (() &body body)
+  "Run BODY, a command, letting nothing of any buffer's undo history go
+meanwhile, so that the changes it makes can be made one step to undo however
+much they hold; the histories past *UNDO-LIMIT* are cut to it afterwards,
+however BODY ends, or once the command this one runs inside has ended. Returns
+the value of BODY's last form."
+  (let ((kept (gensym "KEPT")) (buffer (gensym "BUFFER")))
+    `(let ((,kept '()))
+       (unwind-protect
+            (let ((*histories-kept* '()))
+              (unwind-protect (progn ,@body)
+                (setf ,kept *histories-kept*)))
+         (dolist (,buffer ,kept) (let-go-of-oldest-changes ,buffer))))))
 
 (defun let-go-of-oldest-changes (buffer)
   "When BUFFER's undo history holds more than *UNDO-LIMIT*, let go of its
 oldest undo groups, whole, until about three quarters of the limit is held:
 never its newest group, never one a place in its history (MAKE-UNDO-PLACE)
-stands on or above, and nothing while a job of BUFFER is running or waiting
-to be taken in. The first time, *UNDO-LET-GO-FUNCTIONS* are told."
+stands on or above, unless it is one to be let go of, and nothing while a job
+of BUFFER is running or waiting to be taken in, or a command runs, at whose end
+it is done (WITH-HISTORIES-KEPT). The first time, *UNDO-LET-GO-FUNCTIONS* are
+told."
   (let ((limit *undo-limit*))
+    (when (and limit (listp *histories-kept*))
+      (pushnew buffer *histories-kept*)
+      (return-from let-go-of-oldest-changes nil))
     (when (and limit (> (buffer-undo-octets buffer) limit) (null (tuatara.runtime:jobs-of buffer)))
       (let* ((stack (buffer-undo-stack buffer))
-             (places (loop for place in (buffer-local buffer 'undo-places)
-                           when (tailp (car place) stack) collect (car place))))
+             (standing (remove-if-not (lambda (place) (tailp (car place) stack)) (buffer-local buffer 'undo-places)))
+             (places (mapcar #'car (remove-if #'cdr standing))))
         ;; a place at the very start of the history stands on every group
         (unless (member nil places)
           (let ((aim (- (floor (* 3 limit) 4) (buffer-redo-held buffer)))
@@ -607,22 +635,63 @@ to be taken in. The first time, *UNDO-LET-GO-FUNCTIONS* are told."
                        (when (and (null places) (> (+ kept held) aim))
                          (setf (cdr cell) nil
                                (buffer-undo-held buffer) kept)
+                         (dolist (place standing)
+                           (unless (and (car place) (tailp (car place) stack)) (setf (car place) :let-go)))
                          (unless (buffer-local buffer 'undo-let-go)
                            (setf (buffer-local buffer 'undo-let-go) t)
                            (tuatara.runtime:run-hook *undo-let-go-functions* buffer))
                          (return))
                        (incf kept held)))))))))
 
-(defun record-batch (buffer batch &optional join)
-  "Put BATCH, a change just made on BUFFER, on its undo stack as a group of its
-own, or with JOIN in the newest group; forget what there was to redo, and let
-go of the oldest changes past *UNDO-LIMIT*."
-  (if (and join (buffer-undo-stack buffer))
-      (push batch (first (buffer-undo-stack buffer)))
-      (push (list batch) (buffer-undo-stack buffer)))
-  (add-held buffer (batch-held-octets buffer batch) 0)
-  (setf (buffer-redo-stack buffer) '())
-  (let-go-of-oldest-changes buffer))
+(defun commit-change (buffer from rope batch undo redo content undo-change redo-change &optional joined)
+  "Make ROPE, which BATCH made of the text of FROM, BUFFER's text, and at the
+same moment UNDO and REDO its undo and redo stacks and CONTENT its content
+number: the one place a buffer's text changes, so that its text and its
+history always say the same, wherever a command, an evaluation or a change
+function is stopped. UNDO-CHANGE and REDO-CHANGE are how many octets more the
+stacks hold, or NIL when that is not counted (HELD-WITH). JOINED, when given,
+takes the place of UNDO's newest group. An error, nothing done, when FROM is
+no longer BUFFER's version. The change functions are called afterwards, by the
+caller (TELL-OF-CHANGE)."
+  (unless (eq from (buffer-version buffer))
+    (error "The text of ~a changed while a change of it was being made" (buffer-name buffer)))
+  (let ((undo-held (held-with undo (buffer-undo-held buffer) undo-change))
+        (redo-held (held-with redo (buffer-redo-held buffer) redo-change)))
+    (sb-sys:without-interrupts
+      ;; what makes anything new comes first: when memory runs out there, nothing has changed
+      (setf (buffer-version buffer) (values (tuatara.text:advance-version from rope batch "a change")))
+      (when joined (setf (first undo) joined))
+      (setf (buffer-undo-stack buffer) undo
+            (buffer-redo-stack buffer) redo
+            (buffer-undo-held buffer) undo-held
+            (buffer-redo-held buffer) redo-held
+            (buffer-content-number buffer) content)))
+  nil)
+
+(defun tell-of-change (buffer batch)
+  "Call BUFFER's change functions with BATCH, a change just made of its text,
+every one of them even when \\`C-g' stops one (TUATARA.RUNTIME:RUN-HOOK-TO-THE-END):
+they follow the text, and each must be told of each change."
+  (tuatara.runtime:run-hook-to-the-end (buffer-change-functions buffer) buffer batch))
+
+(defun next-content-number (buffer)
+  "The content number of a new text about to take the place of BUFFER's: the
+number its version will have."
+  (1+ (tuatara.text:version-number (buffer-version buffer))))
+
+(defun record-change (buffer from rope batch &optional join)
+  "Make ROPE, which BATCH made of the text of FROM, BUFFER's version, its text,
+with BATCH on the undo stack as a group of its own, or with JOIN in the newest
+group; forget what there was to redo, let go of the oldest changes past
+*UNDO-LIMIT*, and tell the change functions."
+  (let* ((stack (buffer-undo-stack buffer))
+         (join (and join stack))
+         (content (next-content-number buffer)))
+    (setf (gethash batch (buffer-batch-contents buffer)) (cons (buffer-content-number buffer) content))
+    (commit-change buffer from rope batch (if join stack (cons (list batch) stack)) '() content
+                   (held-if-counted buffer batch) 0 (and join (cons batch (first stack))))
+    (unwind-protect (let-go-of-oldest-changes buffer)
+      (tell-of-change buffer batch))))
 
 ;;; Editing
 
@@ -654,7 +723,9 @@ byte offsets on character boundaries) to BUFFER as one undoable batch, and
 return the positions vector (where each insertion ends). With GROUP true, the
 batch joins the newest undo group instead of starting one, so that characters
 typed one after another undo together. *BEFORE-EDIT-FUNCTIONS* see EDITS
-first, and may refuse them; the change functions run after. An error when the
+first, and may refuse them; the change functions run after, once the text and
+its history are as they will be: \\`C-g' in one leaves the change made, with
+its undo step. An error when the
 buffer is read-only (BUFFER-READ-ONLY-P), in the hex view (HEX-VIEW-P) for
 edits that would change the buffer's size (CHECK-HEX-VIEW-SIZE), and outside
 a narrowing as CHECK-WITHIN-NARROWING says. A text whose lines are still being
@@ -672,12 +743,10 @@ undo step, the buffer not marked modified, and no positions returned."
                             (tuatara.text:edit-start (elt edits 0))
                             (tuatara.text:edit-end (elt edits (1- (length edits))))))
   (run-before-edit buffer edits)
-  (multiple-value-bind (version batch positions) (tuatara.text:version-commit (buffer-version buffer) edits)
-    (setf (buffer-version buffer) version)
-    (note-new-content buffer batch)
-    (record-batch buffer batch group)
-    (tuatara.runtime:run-hook (buffer-change-functions buffer) buffer batch)
-    positions))
+  (let ((from (buffer-version buffer)))
+    (multiple-value-bind (rope batch positions) (tuatara.text:edits-batch (tuatara.text:version-rope from) edits)
+      (record-change buffer from rope batch group)
+      positions)))
 
 (defvar *large-edit-octets* (* 64 1024 1024)
   "Octets from which a deletion, or an insertion of a rope, is made as one
@@ -737,38 +806,17 @@ no SPANS."
                                                                             (spliced-stand-in rope))))
                                  spans)))
   (let* ((spans (coerce spans 'simple-vector))
-         (n (length spans))
          (length (if rope (tuatara.text:rope-octet-length rope) 0))
-         (shift (make-array (1+ n) :initial-element 0))   ; how far the text after span I-1 moves
-         (new (buffer-text buffer)))
-    (loop for i from 0 below n
-          for (start . end) = (svref spans i)
-          do (setf (svref shift (1+ i)) (+ (svref shift i) (if (zerop i) length 0) (- start end))))
+         (from (buffer-version buffer))
+         (old (tuatara.text:version-rope from))
+         (new old))
     ;; from the last back, so that the offsets of those before stay good
-    (loop for i from (1- n) downto 0
+    (loop for i from (1- (length spans)) downto 0
           for (start . end) = (svref spans i)
           do (setf new (if (and (zerop i) rope)
                            (tuatara.text:splice-rope new start end rope)
                            (tuatara.text:splice-rope new start end))))
-    ;; the span a position is in or after, found by halves: the spans' starts, and where
-    ;; they stand in the new text, both rise
-    (flet ((forward (p bias)
-             (let ((i (1- (tuatara.runtime:bisect (k 0 n) (<= (car (svref spans k)) p)))))
-               ;; a position at a span's end is in it: at the first, before ROPE or after it by its bias
-               (cond ((minusp i) p)
-                     ((> p (cdr (svref spans i))) (+ p (svref shift (1+ i))))
-                     (t (+ (car (svref spans i)) (svref shift i)
-                           (if (and (zerop i) (eq bias :after)) length 0))))))
-           (backward (q bias)
-             (declare (ignore bias))
-             (let ((i (1- (tuatara.runtime:bisect (k 0 n) (<= (+ (car (svref spans k)) (svref shift k)) q)))))
-               (if (minusp i)
-                   q
-                   (let ((here (+ (car (svref spans i)) (svref shift i))))
-                     (if (< q (+ here (if (zerop i) length 0)))
-                         (car (svref spans i))
-                         (- q (svref shift (1+ i)))))))))
-      (buffer-swap-text buffer new #'forward #'backward :asked t))
+    (record-change buffer from new (tuatara.text:splice-batch old new spans length))
     (+ (car (svref spans 0)) length)))
 
 (defun buffer-delete (buffer start end &key group)
@@ -801,74 +849,29 @@ nothing: no new version, no undo step, the buffer not marked modified."
                                   :group group)
                      0))))))
 
-(defun take-version (buffer version batch)
-  "Make VERSION, made by BATCH from BUFFER's version, BUFFER's text without
-touching the undo stacks, and tell BUFFER-CHANGE-FUNCTIONS; return BATCH."
-  (setf (buffer-version buffer) version)
-  (tuatara.runtime:run-hook (buffer-change-functions buffer) buffer batch)
-  batch)
-
-(defun commit-swap-without-record (buffer rope forward backward)
-  "Swap BUFFER's whole text for ROPE without touching the undo stacks; return the batch."
-  (multiple-value-bind (version batch) (tuatara.text:version-swap (buffer-version buffer) rope forward backward)
-    (take-version buffer version batch)))
-
-(defun buffer-swap-text (buffer rope forward backward &key asked)
+(defun buffer-swap-text (buffer rope forward backward &key asked join)
   "Make ROPE the whole text of BUFFER as one undoable step, for a change too
 large to make edit by edit (a replacement across a file of many gigabytes).
 FORWARD maps a byte position and a bias from the old text to ROPE, BACKWARD
 from ROPE back; point, the mark and every other anchor follow through them,
-and undo swaps the old text back. Signals an error when the buffer is
-read-only, and in the hex view when ROPE is not the size of the text it
-takes the place of (CHECK-HEX-VIEW-SIZE). *BEFORE-EDIT-FUNCTIONS* see the
-whole text changed first, and may refuse it, unless ASKED says the caller
-asked them already (RUN-BEFORE-EDIT, with :ALL or the edits the change
-makes), before the new text was made. Returns the batch."
-  (let ((batch (swap-whole-text buffer rope forward backward :asked asked)))
-    (record-batch buffer batch)
+and undo swaps the old text back. With JOIN, the step joins the newest undo
+group. Signals an error when the buffer is read-only, and in the hex view when
+ROPE is not the size of the text it takes the place of (CHECK-HEX-VIEW-SIZE).
+*BEFORE-EDIT-FUNCTIONS* see the whole text changed first, and may refuse it,
+unless ASKED says the caller asked them already (RUN-BEFORE-EDIT, with :ALL or
+the edits the change makes), before the new text was made. Returns the batch."
+  (let* ((from (buffer-version buffer))
+         (batch (tuatara.text:swap-batch (tuatara.text:version-rope from) rope forward backward)))
+    (check-swap buffer rope asked)
+    (record-change buffer from rope batch join)
     batch))
 
-(defun swap-whole-text (buffer rope forward backward &key asked)
-  "Make ROPE the whole text of BUFFER, as BUFFER-SWAP-TEXT does, without
-putting the change on the undo stack; return its batch."
+(defun check-swap (buffer rope asked)
+  "Refuse ROPE as the whole text of BUFFER as BUFFER-SWAP-TEXT says, asking
+*BEFORE-EDIT-FUNCTIONS* unless ASKED."
   (check-not-read-only buffer)
   (check-hex-view-size buffer (- (tuatara.text:rope-octet-length rope) (buffer-size buffer)))
-  (unless asked
-    (run-before-edit buffer :all))
-  (let ((batch (commit-swap-without-record buffer rope forward backward)))
-    (note-new-content buffer batch)
-    batch))
-
-(defun take-back-batch (buffer batch &optional check)
-  "Take back BATCH, the newest change made to BUFFER, without touching the
-undo stacks: the whole text it swapped swapped back, or its edits inverted;
-with CHECK, *BEFORE-EDIT-FUNCTIONS* see that change first, and may refuse it.
-Returns where the first edit taken back starts, or NIL."
-  (let ((swap (tuatara.text:batch-swap batch)))
-    (if swap
-        (progn (when check (run-before-edit buffer :all))
-               (commit-swap-without-record buffer (tuatara.text:swap-before swap)
-                                           (tuatara.text:swap-backward swap) (tuatara.text:swap-forward swap))
-               nil)
-        (multiple-value-bind (version made)
-            (tuatara.text:text-before-batch (buffer-version buffer) batch
-                                            (and check (lambda (edits) (run-before-edit buffer edits))))
-          (take-version buffer version made)
-          (and (plusp (tuatara.text:batch-edit-count made)) (tuatara.text:batch-edit-start made 0))))))
-
-(defun make-batch-again (buffer batch &optional check)
-  "Make BATCH, a change taken back from BUFFER, again, without touching the
-undo stacks; with CHECK, *BEFORE-EDIT-FUNCTIONS* see it first, and may refuse
-it. Returns the new batch."
-  (let ((swap (tuatara.text:batch-swap batch)))
-    (if swap
-        (progn (when check (run-before-edit buffer :all))
-               (commit-swap-without-record buffer (tuatara.text:swap-after swap)
-                                           (tuatara.text:swap-forward swap) (tuatara.text:swap-backward swap)))
-        (multiple-value-bind (version made)
-            (tuatara.text:text-after-batch (buffer-version buffer) batch
-                                          :before (and check (lambda (edits) (run-before-edit buffer edits))))
-          (take-version buffer version made)))))
+  (unless asked (run-before-edit buffer :all)))
 
 (defun changed-outside-p (buffer before start end)
   "True when the changes BUFFER's text went through since its version BEFORE
@@ -884,6 +887,138 @@ reaching outside, for what it changed is not known. O(edits since)."
 so that a check on edits (*BEFORE-EDIT-FUNCTIONS*) can let undo and redo
 through whatever command asks for them.")
 
+(defun batch-moved (buffer from batch back check)
+  "The text BATCH, a change in BUFFER's history, leads to from the text of the
+version FROM, taken back with BACK and made again without, and the batch that
+leads there, as two values. With CHECK, *BEFORE-EDIT-FUNCTIONS* see that change
+first, and may refuse it. BUFFER is left as it is."
+  (let ((rope (tuatara.text:version-rope from)) (swap (tuatara.text:batch-swap batch)))
+    (if swap
+        (progn (when check (run-before-edit buffer :all))
+               (if back
+                   (values (tuatara.text:swap-before swap) (tuatara.text:batch-taken-back batch rope))
+                   (values (tuatara.text:swap-after swap) batch)))
+        (let ((asked (and check (lambda (edits) (run-before-edit buffer edits)))))
+          (if back
+              (tuatara.text:text-before-batch rope batch asked)
+              (tuatara.text:text-after-batch rope batch :before asked))))))
+
+(defun place-known-p (batch)
+  "True unless BATCH swapped a whole text and what it changed is not known, as
+a job's change is."
+  (let ((swap (tuatara.text:batch-swap batch)))
+    (or (null swap) (tuatara.text:swap-shape swap))))
+
+(defun go-to-change (buffer batch back group)
+  "Point in BUFFER to the change BATCH, the last made of the undo GROUP taken
+back with BACK or made again without, where its place is known, and in either
+case within the part shown."
+  (let ((place (cond (back (tuatara.text:batch-first-place batch))
+                     ;; a job's change leaves point where it is, as the text moved it
+                     ((every #'place-known-p group) (tuatara.text:batch-last-place batch)))))
+    (when place (setf (buffer-point buffer) place))
+    (keep-within-narrowing buffer)))
+
+(defun content-with-taken-back (buffer tails k)
+  "The content number of BUFFER's text with the newest K changes of an undo
+group taken back, TAILS a vector of the group from each of its changes on."
+  (let ((contents (gethash (first (svref tails (max 0 (1- k)))) (buffer-batch-contents buffer))))
+    (cond ((null contents) (next-content-number buffer))
+          ((zerop k) (cdr contents))
+          (t (car contents)))))
+
+(defun move-undo-places (buffer from stack)
+  "Have the places in BUFFER's undo history (MAKE-UNDO-PLACE) that stood on a group
+stand on STACK, the part of it that is done now. FROM is the undo stack they stood
+on, or, for a group wholly undone, a vector of its tails, one of which each stood
+on. O(the places), times the group's batches for a vector."
+  (dolist (place (buffer-local buffer 'undo-places))
+    (when (if (vectorp from)
+              (and (consp (car place)) (find (caar place) from :test #'eq))
+              (eq (car place) from))
+      (setf (car place) stack))))
+
+(defun move-through-history (buffer back)
+  "Take back, with BACK, the newest undo group of BUFFER, else make again the
+group undone last, one batch after another. After each the text, both stacks
+and the content number say the same (COMMIT-CHANGE), the group parted between
+the stacks where the text stands, and only then are the change functions told:
+what they do, and \\`C-g' in one, finds a history that is right.
+*BEFORE-EDIT-FUNCTIONS* see each batch first. When one refuses, or the work is
+stopped with batches left, those done are done the other way again, and
+point, the mark, the part shown and the positions kept in the text are where
+they were; stopped after the last, all of it stands. A change function that
+edits BUFFER with batches left ends the work there, the rest of the group left
+on its stack. Point goes to the change, where its place is known. Returns the
+batches moved, newest first. O(edits log n)."
+  (let* ((undo (buffer-undo-stack buffer)) (redo (buffer-redo-stack buffer))
+         (whole (if back undo redo))
+         (group (first whole))
+         (count (length group))
+         (older (if back (rest undo) undo))
+         (newer (if back redo (rest redo)))
+         ;; the group from its batch K on, and a copy of it, parted before batch K for the redo stack
+         (tails (coerce (loop for tail on group collect tail) 'simple-vector))
+         (cells (coerce (loop for cell on (copy-list group) collect cell) 'simple-vector))
+         ;; AT, how many batches are taken back now, the newest first
+         (begin (if back 0 count)) (goal (- count begin)) (at begin)
+         (start (buffer-version buffer))
+         ;; the newest group itself: one joined to it takes its place in the same cons (COMMIT-CHANGE)
+         (newest (first undo)))
+    (labels ((undo-at (k)
+               (cond ((= k count) older)
+                     ((plusp k) (cons (svref tails k) older))
+                     (back whole)
+                     (t (cons group older))))
+             (redo-at (k)
+               (cond ((zerop k) newer)
+                     ((< k count) (cons (svref cells 0) newer))
+                     (back (cons group newer))
+                     (t whole)))
+             (settled-p ()
+               ;; false once a change function changed the history itself
+               (and (eq (buffer-undo-stack buffer) undo) (eq (first undo) newest)
+                    (eq (buffer-redo-stack buffer) redo)))
+             (move (to check)
+               (let* ((backward (> to at))
+                      (from (buffer-version buffer))
+                      (batch (first (svref tails (min at to))))
+                      (held (held-if-counted buffer batch))
+                      (less (and held (- held)))
+                      (new-undo (undo-at to)) (new-redo (redo-at to)))
+                 (multiple-value-bind (rope made) (batch-moved buffer from batch backward check)
+                   (let ((content (content-with-taken-back buffer tails to)))
+                     (sb-sys:without-interrupts
+                       (commit-change buffer from rope made new-undo new-redo content
+                                      (if backward less held) (if backward held less))
+                       (when (< 0 to count)
+                         (when (> to 1) (setf (cdr (svref cells (- to 2))) (svref cells (1- to))))
+                         (setf (cdr (svref cells (1- to))) '()))
+                       (when (< to count) (move-undo-places buffer (if (< at count) undo tails) new-undo))
+                       (setf at to undo new-undo redo new-redo newest (first new-undo))))
+                   (unwind-protect (when (= at goal) (go-to-change buffer made back group))
+                     (tell-of-change buffer made)))))
+             (move-towards (end check)
+               (loop until (or (= at end) (not (settled-p)))
+                     do (move (if (< at end) (1+ at) (1- at)) check)))
+             (go-back ()
+               (let ((before at))
+                 (unwind-protect (move-towards begin nil)
+                   ;; a change function left once more: the rest all the same
+                   (when (and (/= at begin) (/= at before) (settled-p)) (go-back))))))
+      (flet ((move-all ()
+               (unwind-protect (move-towards goal t)
+                 (when (and (/= at goal) (/= at begin) (settled-p))
+                   (unwind-protect (go-back)
+                     ;; the text of START again, and every position in it where it was
+                     (when (and (= at begin) (settled-p))
+                       (buffer-adopt-text buffer (buffer-text buffer) start)))))))
+        ;; nothing is ever done the other way again in a group of one
+        (if (> count 1) (tuatara.text:call-with-anchors-noted #'move-all) (move-all)))
+      (cond ((= at goal) group)
+            (back (ldiff group (svref tails at)))
+            (t (svref tails at))))))
+
 (defun buffer-undo (buffer)
   "Undo the newest undo group of BUFFER. Returns the group undone (a list of
 batches), or NIL when there is nothing to undo, and as a second value true
@@ -893,37 +1028,16 @@ undone change, or, when the change taken back last swapped the whole text (a
 job's change), stays where that moves it. Signals an error when the buffer is
 read-only.
 *BEFORE-EDIT-FUNCTIONS* see each change taken back first; when one refuses,
-the text is left as it was and the group stays to undo. *UNDOING* is true
-meanwhile."
+the text is left as it was and the group stays to undo. \\`C-g' in a change
+function leaves the group undone whole, or, with changes of it still to take
+back, not undone at all. *UNDOING* is true meanwhile."
   (check-not-read-only buffer)
-  (let ((*undoing* t)
-        (part (and (buffer-narrowing buffer) (multiple-value-list (buffer-bounds buffer))))
-        (before (buffer-version buffer))
-        (group (pop (buffer-undo-stack buffer))))
-    (when group
-      (let ((first-start nil) (undone '()) (done nil))
-        ;; undo the group's batches newest first
-        (unwind-protect
-             (progn
-               (dolist (batch group)
-                 (setf first-start (take-back-batch buffer batch t))
-                 (push batch undone))
-               (setf done t))
-          (unless done
-            (dolist (batch undone) (make-batch-again buffer batch))
-            (push group (buffer-undo-stack buffer))
-            ;; taking the only group emptied the stack, and so what it holds
-            (unless (rest (buffer-undo-stack buffer))
-              (add-held buffer (group-held-octets buffer group) 0))))
-        (push group (buffer-redo-stack buffer))
-        (let ((held (group-held-octets buffer group))) (add-held buffer (- held) held))
-        ;; the text is what it was before the group's first batch
-        (let ((contents (gethash (car (last group)) (buffer-batch-contents buffer))))
-          (setf (buffer-content-number buffer)
-                (if contents (car contents) (tuatara.text:version-number (buffer-version buffer)))))
-        (when first-start (setf (buffer-point buffer) first-start))
-        (keep-within-narrowing buffer)
-        (values group (and part (changed-outside-p buffer before (first part) (second part))))))))
+  (when (buffer-undo-stack buffer)
+    (let* ((*undoing* t)
+           (part (and (buffer-narrowing buffer) (multiple-value-list (buffer-bounds buffer))))
+           (before (buffer-version buffer))
+           (group (move-through-history buffer t)))
+      (values group (and part (changed-outside-p buffer before (first part) (second part)))))))
 
 (defun merge-undo-groups (buffer since)
   "Make the undo groups BUFFER gained since its undo stack was SINCE one group,
@@ -940,13 +1054,15 @@ them (MAKE-UNDO-PLACE) goes on top of the one group."
                 (setf (car place) merged)))
             (setf (buffer-undo-stack buffer) merged)))))))
 
-(defun make-undo-place (buffer)
+(defun make-undo-place (buffer &key let-go)
   "A place in BUFFER's undo history: where it stands now, for work given now
 that begins later to stand there (BUFFER-TEXT-AT). A list of one, whose car is
 the undo stack there, kept where it is as the history is laid out anew under
-it (BUFFER-TAKE-IN-JOB-RESULT, MERGE-UNDO-GROUPS). Let go of it with
-FORGET-UNDO-PLACE."
-  (let ((place (list (buffer-undo-stack buffer))))
+it (BUFFER-TAKE-IN-JOB-RESULT, MERGE-UNDO-GROUPS) and as what was undone past it
+is made again (BUFFER-REDO). With LET-GO it does not keep the history from being
+let go of past *UNDO-LIMIT*: its car is then :LET-GO, and what is under it cannot
+be undone. Let go of it with FORGET-UNDO-PLACE."
+  (let ((place (cons (buffer-undo-stack buffer) let-go)))
     (push place (buffer-local buffer 'undo-places))
     place))
 
@@ -995,7 +1111,9 @@ forget them: undone, with nothing left to redo."
   (when (tailp since (buffer-undo-stack buffer))
     (loop until (eq (buffer-undo-stack buffer) since)
           do (buffer-undo buffer)
-             (add-held buffer 0 (- (group-held-octets buffer (pop (buffer-redo-stack buffer))))))))
+             (pop (buffer-redo-stack buffer))
+             ;; counted again when it is asked for; an empty stack holds nothing
+             (when (buffer-redo-stack buffer) (setf (buffer-redo-held buffer) nil)))))
 
 (defun undo-back-to-group (buffer stack group)
   "Take back and forget what BUFFER gained since its undo stack was STACK, whose
@@ -1012,45 +1130,16 @@ no longer has the shape one edit makes of STACK."
 (defun buffer-redo (buffer)
   "Redo the most recently undone group of BUFFER, point after the last change it
 makes again, or, when it swaps the whole text (a job's change), where it is,
-moved as the text is. Returns the new group, or NIL when there is nothing to
+moved as the text is. Returns the group, or NIL when there is nothing to
 redo. Signals an error when the buffer is read-only.
 *BEFORE-EDIT-FUNCTIONS* see each change made again first; when one refuses,
-the text is left as it was and the group stays to redo. *UNDOING* is true
-meanwhile."
+the text is left as it was and the group stays to redo. \\`C-g' in a change
+function leaves the group redone whole, or, with changes of it still to make,
+not redone at all. *UNDOING* is true meanwhile."
   (check-not-read-only buffer)
-  (let ((*undoing* t)
-        (group (pop (buffer-redo-stack buffer))))
-    (when group
-      (let ((new-group '()) (last-position nil) (table (buffer-batch-contents buffer)) (done nil))
-        ;; redo the group's batches oldest first; each new batch takes its original's content numbers
-        (unwind-protect
-             (progn
-               (dolist (batch (reverse group))
-                 (let ((new (make-batch-again buffer batch t)))
-                   (setf (gethash new table) (gethash batch table))
-                   (multiple-value-bind (held found) (gethash batch (buffer-swap-held buffer))
-                     (when found (setf (gethash new (buffer-swap-held buffer)) held)))
-                   (push new new-group)
-                   (let ((n (tuatara.text:batch-edit-count new)))
-                     (when (plusp n)
-                       (setf last-position (tuatara.text:batch-edit-position new (1- n)))))))
-               (setf done t))
-          (unless done
-            (dolist (batch new-group) (take-back-batch buffer batch))
-            (push group (buffer-redo-stack buffer))
-            (unless (rest (buffer-redo-stack buffer))
-              (add-held buffer 0 (group-held-octets buffer group)))))
-        (push new-group (buffer-undo-stack buffer))
-        (let ((held (group-held-octets buffer new-group))) (add-held buffer held (- held)))
-        ;; the text is what it was after the group's last batch
-        (let ((contents (gethash (first group) table)))
-          (setf (buffer-content-number buffer)
-                (if contents (cdr contents) (tuatara.text:version-number (buffer-version buffer)))))
-        ;; a job's change, a swap of the whole text, leaves point where it is, as the text moved it
-        (when (and last-position (notany #'tuatara.text:batch-swap group))
-          (setf (buffer-point buffer) last-position))
-        (keep-within-narrowing buffer)
-        new-group))))
+  (when (buffer-redo-stack buffer)
+    (let ((*undoing* t))
+      (move-through-history buffer nil))))
 
 ;;; Navigation helpers (byte offsets, character aware)
 
@@ -1218,14 +1307,19 @@ a million characters whole."
 file's are made in the background after it opens."
   (tuatara.text:rope-indexed-p (buffer-text buffer)))
 
-(defun buffer-adopt-text (buffer rope)
+(defun buffer-adopt-text (buffer rope &optional again)
   "Make ROPE, BUFFER's own text with its counts known, the text BUFFER holds: a
 version of its own that changes nothing, so point, the mark and undo stay as
-they are and the buffer is no more modified than it was. Returns the batch."
-  (multiple-value-bind (version batch) (tuatara.text:version-adopt (buffer-version buffer) rope)
-    (setf (buffer-version buffer) version)
-    (tuatara.runtime:run-hook (buffer-change-functions buffer) buffer batch)
-    batch))
+they are and the buffer is no more modified than it was. AGAIN, an earlier
+version whose text it is once more, has the positions kept in it stand where
+they stood there (TUATARA.TEXT:REJOIN-VERSION). Returns the batch."
+  (let ((made nil))
+    (sb-sys:without-interrupts
+      (multiple-value-bind (version batch) (tuatara.text:version-adopt (buffer-version buffer) rope)
+        (setf (buffer-version buffer) version made batch)
+        (when again (tuatara.text:rejoin-version again version))))
+    (tell-of-change buffer made)
+    made))
 
 (defgeneric host-wait-for-index (host buffer)
   (:documentation "Have the line counts of BUFFER's text, needed while they are still being made
@@ -1517,8 +1611,7 @@ one vector and a few conses made a change."
                                     (when (eq now version) (return))
                                     (let ((batches (tuatara.text:version-batches version now)))
                                       (setf version now before after)
-                                      (if (or owed (eq batches :whole)
-                                              (and (rest batches) (some #'tuatara.text:batch-swap batches)))
+                                      (if (or owed (eq batches :whole))
                                           (progn (setf owed nil) (funcall function buffer :all))
                                           ;; the text before each batch, from the last back, the first's kept
                                           (let ((ropes (list after)))

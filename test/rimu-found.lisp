@@ -370,10 +370,28 @@ it lists, each (NAME MASTER), and the line under the list."
                       directory
                       (vector (tuatara.defaults::rimu-found-entry directory "a.txt")
                               (tuatara.defaults::rimu-found-entry directory "b.txt"))
-                      nil nil (tuatara.defaults::rimu-found-words 2 spec t))))
+                      nil nil (tuatara.defaults::rimu-found-words 2 spec t) nil t)))
         (delete-file (merge-pathnames "b.txt" dir))
-        (is string= (tuatara.defaults::rimu-found-words 1 spec t)
-            (tuatara.defaults::rimu-listing-found (tuatara.defaults::rimu-found-again listing spec)))))))
+        (let ((again (tuatara.defaults::rimu-found-again listing spec)))
+          (is string= (tuatara.defaults::rimu-found-words 1 spec t) (tuatara.defaults::rimu-listing-found again))
+          ;; and once more, still said to be stopped
+          (is string= (tuatara.defaults::rimu-found-words 1 spec t)
+              (tuatara.defaults::rimu-listing-found (tuatara.defaults::rimu-found-again again spec))))))))
+
+(define-test (rimu-found directory-named-stopped)
+  ;; a search that ran to its end in a directory whose name ends as the words for a stopped one do is not said to be
+  ;; stopped once its files are looked at again
+  (with-test-directory (dir)
+    (let* ((directory (ensure-directories-exist (concatenate 'string (tuatara.io:native dir) "work (stopped)/")))
+           (spec (list :kind :name :pattern "*.txt" :directory (string-right-trim "/" directory))))
+      (put-file (concatenate 'string directory "a.txt") "a")
+      (let ((words (tuatara.defaults::rimu-found-words 1 spec nil)))
+        (is string= words
+            (tuatara.defaults::rimu-listing-found
+             (tuatara.defaults::rimu-found-again
+              (tuatara.defaults::make-rimu-listing
+               directory (vector (tuatara.defaults::rimu-found-entry directory "a.txt")) nil nil words)
+              spec)))))))
 
 (define-test (rimu-found nothing-found-on-another-machine)
   ;; a directory on another machine typed for a search is refused, not searched here and said empty

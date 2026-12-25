@@ -112,6 +112,31 @@
                      (dotimes (i 4) (tuatara.runtime:stoppable (sleep 0.01)))
                      :finished)))
 
+;; A stoppable call that runs out of control stack ends as an error told in words, as often as it happens on one
+;; thread, and on the pool's workers; work given seconds for its calls ends as slow.
+(define-test (pool too-deep-told-each-time)
+  (labels ((deep (n) (1+ (the fixnum (deep (1+ n)))))
+           (outcome (function)
+             (handler-case (progn (funcall function) :nothing)
+               (error (condition) (princ-to-string condition))
+               (storage-condition () :not-an-error))))
+    (let ((told "the pattern is too deep for this text"))
+      (is equal (list told told told :nothing told)
+          (append (loop repeat 3 collect (outcome (lambda () (tuatara.runtime:stoppable (deep 0)))))
+                  (list (outcome (lambda () (tuatara.runtime:stoppable 1)))
+                        (outcome (lambda () (tuatara.runtime:stoppable (deep 0)))))))
+      (dotimes (i 3)
+        (is equal told (outcome (lambda ()
+                                  (tuatara.runtime:run-tasks
+                                   (coerce (loop repeat 6 collect (lambda () (tuatara.runtime:stoppable (deep 0))))
+                                           'vector)
+                                   :parallelism 3)))))
+      (is equal '(nil :slow) (handler-case (multiple-value-list
+                                            (tuatara.runtime:stoppable-work ((list nil) :slow 10)
+                                              (tuatara.runtime:stoppable (deep 0))
+                                              :finished))
+                               (storage-condition () :not-an-error))))))
+
 (define-test (pool stopped-work-lets-go-of-results)
   ;; what the tasks finished before the work was stopped is let go of, as when one errs
   (let ((cancel (list nil)) (discarded '()))

@@ -1,7 +1,8 @@
 #+title: Tuatara
 #+subtitle: An editor in Common Lisp, after the ideas of Emacs
 
-Read the manual: [[https://tuatara-editor.github.io/tuatara/][tuatara-editor.github.io/tuatara]].
+Read the manual:
+[[https://tuatara-editor.github.io/tuatara/][tuatara-editor.github.io/tuatara]].
 
 * What Tuatara is
 
@@ -79,6 +80,18 @@ from the rope up to the init file.
 
    It must say =OK= after your file. If it says =FAILED=, download it again.
 
+   That finds a broken download. From 0.90.75 GitHub's program =gh=, 2.68 or
+   later, also checks that GitHub built the file from Tuatara's own sources at
+   that version, with =tuatara-VERSION.attestation.json= downloaded beside it.
+   No account is needed; write the version for VERSION and your file for FILE:
+
+   #+begin_example
+   gh attestation verify FILE --repo Tuatara-Editor/tuatara \
+     --bundle tuatara-VERSION.attestation.json \
+     --signer-workflow Tuatara-Editor/tuatara/.github/workflows/release.yml \
+     --source-ref refs/tags/VERSION
+   #+end_example
+
 3. *Install it* with your system's own package manager, which also brings
    the libraries Tuatara needs:
 
@@ -143,8 +156,9 @@ your init file names a theme.
 
 Tuatara 0.90.40 was the last release with a legacy AppImage, for older
 systems (glibc 2.39 to 2.42); it is in
-[[https://github.com/Tuatara-Editor/tuatara/releases/tag/0.90.40][release 0.90.40]]. Later releases need glibc 2.43 and GTK 4.20 or later; on an
-older system, use a package.
+[[https://github.com/Tuatara-Editor/tuatara/releases/tag/0.90.40][release 0.90.40]].
+Later releases need glibc 2.43 and GTK 4.20 or later; on an older system, use a
+package.
 
 On Arch and Omarchy, install FUSE 2 first (=sudo pacman -S fuse2=).
 
@@ -320,7 +334,8 @@ sudo pacman -S --needed python-weasyprint
 Two packages drive a program of the project's own, which no system's
 repositories have. Each is a package for these systems in a release of its
 own, and its README has the commands that fetch, check and install it:
-[[https://github.com/Tuatara-Editor/tuatara-csvdt#what-it-needs][csvdt]] and [[https://github.com/Tuatara-Editor/tuatara-facematch#installing-it-step-by-step][facematch]].
+[[https://github.com/Tuatara-Editor/tuatara-csvdt#what-it-needs][csvdt]] and
+[[https://github.com/Tuatara-Editor/tuatara-facematch#installing-it-step-by-step][facematch]].
 
 The palimpsest package uses the first line's programs; csv-columns, garamond,
 rowpaint and themes need nothing.
@@ -338,7 +353,7 @@ keys, faces and themes.
 
 * Status
 
-Version 0.90.74, a pre-release: in daily use by its author, its parts tested
+Version 0.90.75, a pre-release: in daily use by its author, its parts tested
 (=tools/test.sh=, about 225,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 
@@ -360,7 +375,7 @@ gives no rights in the name; =TRADEMARKS.md= says what may be done with it.
 
 Tuatara says where its ideas come from:
 
-- GNU Emacs :: the five ideas above, the standard key bindings and the behaviour
+- GNU Emacs :: the ideas above, the standard key bindings and the behaviour
   of most base commands. Many test cases are Emacs's own (GPL-3.0-or-later),
   written again for Common Lisp. The input methods' rules are Emacs's Quail
   tables, written out as data (=lisp/selecting/input-method-table.lisp=). The
@@ -470,7 +485,8 @@ Tuatara says where its ideas come from:
   (=frontends/tui/tui.lisp=).
 - Ghostty, by Mitchell Hashimoto and its contributors :: the terminal library
   (libghostty-vt, MIT) that =M-x terminal= keeps its screen with, built from the
-  commit =lisp/terminal/library.pin= names; its licence goes with it.
+  commit =lisp/terminal/library.pin= names, with the later fixes of
+  Ghostty's own in =lisp/terminal/patches/=; its licence goes with it.
 - simdutf, Highway, Wuffs and uucode :: the libraries the terminal library is
   built with: Unicode text checked and converted (simdutf, by Daniel Lemire and
   its contributors), many characters worked on at once (Highway, by Google),
@@ -479,6 +495,17 @@ Tuatara says where its ideas come from:
 - Zig and LLVM's libc++ :: the compiler the terminal library is built with,
   whose standard library and C++ library are compiled into it; their licences
   go with every release.
+- GTK, with GLib, Pango, Cairo, HarfBuzz and GStreamer :: the window of
+  =tuatara --gui= and what is drawn in it.
+- ncurses and OpenSSL :: the screen in a terminal, and the sums of files
+  (=lisp/files/hash.lisp=).
+- Ubuntu and the authors of its packages :: the libraries the AppImage brings,
+  those above and the ones they need, each named with its licence in the
+  AppImage's =licenses/bundled-libraries.txt=; their sources go with every
+  release.
+- The AppImage runtime, with libfuse, squashfuse, zstd, zlib, musl and
+  mimalloc :: the small program an AppImage begins with, which opens the rest of
+  it; the licences go in the AppImage, the sources with every release.
 - The Unicode Character Database :: the characters' properties the terminal
   library knows them by, through uucode; its licence goes with every release.
 - kitty, by Kovid Goyal :: the graphics and keyboard protocols, and the table of

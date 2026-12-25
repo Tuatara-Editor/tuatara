@@ -24,6 +24,8 @@
     ("#+SETUPFILE: file" nil
      "the lines of another file are read in this one's place; for an untrusted note
       (*UNTRUSTED-DIRECTORIES*), from the note's directory only")
+    ("#+INCLUDE: file" nil "not read: an export leaves the line out, and refuses a note that also marks text to
+     hide or calls a macro it does not define")
     ("#+MACRO: name text" nil "defines {{{name}}}; $1 to $9 in the text stand for the arguments")
     ("#+OPTIONS: word:value ..." nil "see the options below")
     ("#+STARTUP: word ..." nil "see the words below; the last word of each kind wins")

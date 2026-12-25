@@ -165,7 +165,7 @@ again (GRAMMARS-ON-TABLE)."
 writes, or NIL for a line that is none. Fields after those are passed over
 \(STATE-LINE-FIELDS)."
   (let ((fields (state-line-fields line)))
-    (and (rest fields) (plusp (length (first fields))) (= 64 (length (second fields)))
+    (and (rest fields) (plusp (length (first fields))) (sha256-hex-p (second fields))
          (cons (first fields) (second fields)))))
 
 (define-state-list *user-grammar-sums* "user-grammars" 'parse-user-grammar-sum 'print-user-grammar-sum
@@ -316,7 +316,8 @@ thread loading it."
   (user-grammar-allowed-p name))
 
 (defun language-words (language)
-  "LANGUAGE named for a person: the mode-line name of its first mode, else its own name."
+  "LANGUAGE named for a person: the mode-line name of its first mode, else its
+own name."
   (let ((mode (first (language-modes language))))
     (or (and mode (ignoring-errors-reported ("naming ~(~a~)" mode) (tuatara.modes:mode-lighter mode)))
         (language-key language))))

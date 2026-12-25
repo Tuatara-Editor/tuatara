@@ -80,7 +80,9 @@ passed over."
     (unless (cl-ppcre:scan "(?i)\\[(h+|m+|s+)\\]" plain)
       (let ((plain (cl-ppcre:regex-replace-all "\\[[^\\]]*\\]" plain "")))
         (cond ((cl-ppcre:scan "(?i)[dy]" plain) :date)
-              ((cl-ppcre:scan "(?i)[hs]" plain) :time))))))
+              ;; an m beside hours or seconds is minutes, alone a month
+              ((cl-ppcre:scan "(?i)[hs]" plain) :time)
+              ((cl-ppcre:scan "(?i)m" plain) :date))))))
 
 (defun sheet-built-in-format-kind (id)
   "What the number format ID built into Excel shows a number as: :DATE, :TIME
@@ -111,15 +113,17 @@ its RELATIONS name (xl/styles.xml as standard)."
 stands for when KIND is :DATE (2024-03-01, and 13:45:00 after it when it has
 a time) or :TIME (13:45:00); days counted as the workbook counts them, from
 1900 (its 29 February 1900 kept, its day 0 1900-01-00, as Excel shows them)
-or, with DATE1904, from 1904. A number below 0, past the year 9999 or written
-otherwise than in plain digits is given as written."
-  (multiple-value-bind (match parts) (cl-ppcre:scan-to-strings "^(\\d{1,7})(?:\\.(\\d{1,20}))?$" value)
+or, with DATE1904, from 1904. A small number may be written with a power of ten,
+5.2E-2. One below 0, past the year 9999 or written in any other way is given as
+written."
+  (multiple-value-bind (match parts)
+      (cl-ppcre:scan-to-strings "^(\\d{1,7})(?:\\.(\\d{1,20}))?(?:[Ee]-(\\d{1,3}))?$" value)
     (if (not match)
         value
-        (let* ((whole (parse-integer (aref parts 0)))
-               (seconds (if (aref parts 1)
-                            (round (* 86400 (parse-integer (aref parts 1))) (expt 10 (length (aref parts 1))))
-                            0)))
+        (let* ((digits (parse-integer (concatenate 'string (aref parts 0) (or (aref parts 1) ""))))
+               (scale (expt 10 (+ (length (aref parts 1)) (if (aref parts 2) (parse-integer (aref parts 2)) 0))))
+               (whole (floor digits scale))
+               (seconds (round (* 86400 (mod digits scale)) scale)))
           (when (= seconds 86400) (incf whole) (setf seconds 0))
           (multiple-value-bind (hours rest) (floor seconds 3600)
             (let ((time (format nil "~2,'0d:~2,'0d:~2,'0d" hours (floor rest 60) (mod rest 60))))
@@ -230,9 +234,7 @@ refused kept as where they stop."
 
 (defun sheet-add-comment (cells place text)
   "Add to CELLS the comment TEXT on the cell at PLACE (B12), both already as
-the note shows them, its length taken from the room left for the note
-\(OFFICE-SPEND)."
-  (office-spend (+ (length place) (length text)))
+the note shows them (OFFICE-LINE, which took their length from the room left)."
   (push (cons place text) (sheet-cells-comments cells)))
 
 (defun sheet-cells-write (cells out)
@@ -495,7 +497,7 @@ those last saved."
     (format s "- Sheets :: ~d~@[, ~d hidden~]~@[, ~d very hidden~]~%"
             sheets (and (plusp hidden) hidden) (and (plusp very-hidden) very-hidden))
     (when names
-      (format s "- Defined names :: ~{~a~^, ~}~%" (mapcar #'org-safe-line (office-listed names))))
+      (format s "- Defined names :: ~{~a~^, ~}~%" (mapcar #'metadata-line (office-listed names))))
     (write-string (office-connections-line connections) s)
     (format s "- Values :: as last saved with the file; no formula is worked out here~%")))
 

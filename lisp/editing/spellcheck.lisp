@@ -506,11 +506,12 @@ looking for a word spelt wrong before they say there is none.")
 
 (defun spelling-search (forward)
   "Point to the start of the next word spelt wrong after it (FORWARD), or the
-one before; the count's worth. Says so when there is none within
-*SPELLING-SEARCH-LIMIT* octets."
-  (let* ((window (current-window)) (buffer (current-buffer)))
+one before; the count's worth, the other way when it is negative. Says so when
+there is none within *SPELLING-SEARCH-LIMIT* octets."
+  (let* ((window (current-window)) (buffer (current-buffer)) (count (prefix))
+         (forward (if (minusp count) (not forward) forward)))
     (spelling-ready buffer)
-    (dotimes (i (prefix))
+    (dotimes (i (abs count))
       (let ((point (point)) (at (point)) (found nil))
         (loop
           (let* ((rows (spelling-rows-from window at forward))
@@ -536,14 +537,26 @@ one before; the count's worth. Says so when there is none within
                            (note-nothing-found))))))))
 
 (define-command spellcheck-next ()
-  "Go to the next word spelt wrong after point (the count's worth), as
-\\[spellcheck-mode] marks them, though they are not shown yet."
+  "Go to the next word spelt wrong after point (the count's worth; before
+point with a negative one), as \\[spellcheck-mode] marks them, though they are
+not shown yet."
   (spelling-search t))
 
 (define-command spellcheck-previous ()
-  "Go to the word spelt wrong before point (the count's worth), as
-\\[spellcheck-mode] marks them."
+  "Go to the word spelt wrong before point (the count's worth; after point
+with a negative one), as \\[spellcheck-mode] marks them."
   (spelling-search nil))
+
+(defun correct-spelling-at (buffer place word correct)
+  "Put CORRECT in for WORD, spelt wrong at PLACE, an anchor in BUFFER, point
+after it: where the word is now, the text having changed meanwhile or not. An
+error when it is not there any more."
+  (let* ((at (anchor-in buffer place))
+         (now (and at (spelling-word-at buffer at))))
+    (unless (and now (string= word (third now)))
+      (refuse "“~a” is not there any more: the text changed" word))
+    (tuatara.buffer:buffer-replace buffer (first now) (second now) correct)
+    (goto (+ (first now) (tuatara.text:string-octet-length correct)))))
 
 (define-command spellcheck-correct ()
   "Correct the word spelt wrong at point, or else the one nearest point in the
@@ -560,7 +573,9 @@ or keep the word, while the editor runs, in the file's own word list (as
         (if (null target)
             (message "No word spelt wrong in sight")
             (destructuring-bind (start end word) target
-              (let ((suggested (spelling-suggest languages word)))
+              (declare (ignore end))
+              (let ((suggested (spelling-suggest languages word))
+                    (place (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer) start)))
                 (when (wait-until-interruptibly (lambda () (published (cdr suggested)))
                                                 :message "Looking for suggestions...")
                   (let ((chosen (completing-read
@@ -586,8 +601,7 @@ or keep the word, while the editor runs, in the file's own word list (as
                            (message "Added “~a” to the ~a word list" word (second chosen)))
                           ((and (stringp chosen) (plusp (length chosen)) (string/= chosen word))
                            (check-writable buffer)
-                           (tuatara.buffer:buffer-replace buffer start end chosen)
-                           (goto (+ start (tuatara.text:string-octet-length chosen))))))))))))))
+                           (correct-spelling-at buffer place word chosen))))))))))))
 
 (define-command spellcheck-add-word ()
   "Add the word at point to a language's personal word list, kept by enchant

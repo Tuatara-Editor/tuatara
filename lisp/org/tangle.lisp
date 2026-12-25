@@ -85,13 +85,13 @@ left as they are."
              (setf past match-end)
              (if (or (null block) (member key within :test #'string=) (minusp (car budget)))
                  match
-                 (let ((text (cl-ppcre:regex-replace-all
-                              "\\n"
-                              (org-expand-noweb (org-trim-code (org-block-code block)) names
-                                                (1+ depth) (cons key within) budget)
-                              (list (format nil "~%~a" before)))))
-                   (decf (car budget) (length text))
-                   (if (minusp (car budget)) match text)))))))))
+                 (let ((text (org-expand-noweb (org-trim-code (org-block-code block)) names
+                                               (1+ depth) (cons key within) budget)))
+                   ;; counted before it is made: a long line before a reference goes on every line of the block
+                   (decf (car budget) (+ (length text) (* (count #\Newline text) (length before))))
+                   (if (minusp (car budget))
+                       match
+                       (cl-ppcre:regex-replace-all "\\n" text (list (format nil "~%~a" before))))))))))))
 
 (defun org-strip-noweb (code)
   "CODE with its <<name>> references taken out, those that would run a block, <<name()>>, too."
@@ -373,10 +373,11 @@ true when FILES is the one file of the block at point (tangle-this-code-block)."
       ((null files) (message (if single
                                  "Point is in no source block with :tangle: nothing to write"
                                  "No source block here has :tangle: nothing to write")))
-      ((and (tuatara.io:buffer-plaintext-p buffer)
-            (not (yes-or-no-p* "Write the code files unencrypted?"
-                               :details (format nil "~a is encrypted, but the code files it writes are not."
-                                                (tuatara.buffer:buffer-name buffer)))))
+      ((not (decrypted-text-allowed-p
+             (decrypted-source-name buffer) nil
+             :prompt "Write the code files unencrypted?"
+             :details (format nil "~a is encrypted, but the code files it writes are not."
+                              (tuatara.buffer:buffer-name buffer))))
        (message "No code files written"))
       (t
         (let ((listing (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*Code files*"))))

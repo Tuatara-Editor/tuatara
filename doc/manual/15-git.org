@@ -228,7 +228,9 @@ it, under a line that begins with =@@=.
 
 With the cursor on a hunk, ~s~ stages that hunk alone. For something finer
 still, select lines inside a hunk with ~V~ and then press ~s~: only the
-selected lines are staged. ~u~ works the same way under Staged changes.
+selected lines are staged. ~u~ works the same way under Staged changes. A new
+name or a new mode the file was given is no part of a hunk: only staging,
+unstaging or reversing the whole file takes that along.
 
 A file with a great many changes shows the first =*git-diff-lines*= lines of
 them, then a line saying how many more there are. ~TAB~ on that line shows
@@ -315,7 +317,8 @@ ways to change the last commit, as long as you have not pushed it yet.
 | none  | ~c e~     | Extend. What is staged goes into the last commit, with the message as it is. |
 
 Use extend when you forgot a file, reword when the message is wrong, and amend
-when both need fixing.
+when both need fixing. If another commit is made while you write, in a
+terminal say, the message is refused and nothing is changed.
 
 The full menu has two more, for a mistake further back. ~c f~ (fix up) and
 ~c s~ (squash) make a small commit that is marked as belonging to an earlier
@@ -395,7 +398,8 @@ check it out or make a branch at it.
 
 The log takes the keys of every list: ~RET~, ~l~ or ~C-f~ shows the commit on
 the line, ~o~ shows it beside the log, which stays selected, and ~n~ and ~p~
-go to the next commit and the one before. ~h~ and ~q~ close the log, going back to where it was opened.
+go to the next commit and the one before. ~h~ and ~q~ close the log, going back
+to where it was opened.
 
 #+table: commands git-log-menu git-log git-log-other git-log-file git-log-branches git-log-all git-reflog
 
@@ -674,8 +678,9 @@ upstream.
 
 If one of your commits clashes with the new base, the rebase stops with a
 conflict. Settle it as described above and press ~R c~ to go on. The full
-menu's ~R s~ leaves that commit out, and ~R a~ stops the whole rebase and
-puts everything back.
+menu's ~R s~ leaves that commit out, and asks first when files hold changes
+that would be lost with it. ~R a~ stops the whole rebase and puts everything
+back.
 
 ~R i~ rebases as a list says, and is the tool for tidying your own commits
 before you share them. It asks which commit to start after, then shows the
@@ -693,7 +698,10 @@ the word =pick= to =reword= to give the commit a new subject, to =squash= or
 out. In the example, changing the second line to =fixup= makes the typo fix
 part of the commit that added the pavlova. ~C-c C-c~ rebases as the list says,
 asking for each new subject first. ~C-c C-k~ gives the list up and nothing
-changes.
+changes. A list is for the branch as it was when you asked for it: if a commit
+has been made since, or another branch checked out, the list is refused, and
+~R i~ gives a new one. The same goes for the branches below yours that the list
+moves along, when git's =rebase.updateRefs= is set.
 
 One rule keeps you out of trouble: rebase only commits you have not pushed. A
 rebase makes new commits in place of the old ones, and anyone who already has
@@ -796,9 +804,10 @@ A key that has changed since ssh last saw it is never offered. The echo area
 says the server's key differs from the one ssh knows, that this may be an
 attack, and that nothing was changed. Ask the person who runs the server.
 With no frame to ask in, as a daemon with no client, ssh asks nothing. A
-server whose key it does not know is refused, and the echo area names it:
-=git fetch: ssh does not know github.com's key yet=. For any other refusal
-Tuatara shows git's own words.
+server whose key it does not know is refused, and the echo area says so. For
+any other refusal Tuatara shows git's own words. What else came while ssh
+connected stands after them in brackets, said to be perhaps the server's: a
+server can write what looks like a warning of ssh's.
 
 The remote menu looks after the remotes themselves: ~M a~ adds one and ~M u~
 gives one a new address. The full menu also renames, removes, and forgets
@@ -838,8 +847,8 @@ lists the current file a line at a time, and before each line the commit that
 last changed it, its author and its date. ~RET~ or ~l~ on a line shows that
 commit in full, so you can read the message and see what else changed with it;
 ~o~ shows it beside the blame, which stays selected, and ~n~ and ~p~ go line
-to line. ~q~ closes. The name is git's and sounds harsher than the tool is. Most often
-the answer is yourself, two years ago, with a good reason in the message.
+to line. ~q~ closes. The name is git's and sounds harsher than the tool is. Most
+often the answer is yourself, two years ago, with a good reason in the message.
 
 Blame reads the file as saved, so save first.
 
@@ -896,8 +905,9 @@ The text is read-only, but you can select and copy from it as from any
 buffer (chapter 4) and paste into the real file. The history follows the file
 back through a rename. Changes you have not committed are not part of it,
 since they are in no commit. A file that would open safely, such as one among
-evidence (chapter 9), is rewound as plain text, in no mode its name or first
-line asks for.
+evidence (chapter 12), is rewound as plain text, in no mode its name or first
+line asks for. From a file you opened safely, its history opens safely
+too, and so does the file when you go back to it.
 
 Rewind works on directories too. Press ~C-x G~ in a directory listing (chapter
 10) and the listing shows the directory as its latest commit left it, with files
@@ -1021,7 +1031,8 @@ commit, such as a theme that your website uses and someone else maintains.
 have cloned a repository that has some. Checking them out reads the addresses
 that the repository gives, over https or ssh only. A repository may not have a
 directory of your own computer copied that way, but you can name one yourself
-to ~o a~.
+to ~o a~. The full menu's removal of a submodule waits until your changes to
+=.gitmodules= are staged. Until then git refuses, and its files stay.
 
 A subtree also brings another repository into a directory, but copies its files
 into your own history, so that people who clone yours need nothing extra. ~O~

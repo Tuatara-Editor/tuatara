@@ -223,7 +223,8 @@ candidate for each."
 the sandbox printing them. A GATHERING (TAKE-GATHERED) that gives the candidates
 at its end, and keeps them in *MAN-PAGES*, or, when man could not list them (it
 has no index: mandb makes it), the words saying so, which are kept as well, an
-empty list for the hour, so that it is not tried at every question. NIL, nothing
+empty list for the hour, so that it is not tried at every question; nothing is
+kept when it was stopped, the question answered before the list was in. NIL, nothing
 started, when they were found less than *MAN-PAGE-LIST-AGE* seconds ago, or
 there is no man."
   (when (and (man-program)
@@ -236,7 +237,7 @@ there is no man."
                              (setf *man-pages* (cons (get-universal-time) candidates))
                              (funcall give candidates))
                          (error (problem)
-                           (setf *man-pages* (cons (get-universal-time) '()))
+                           (unless (car cancel) (setf *man-pages* (cons (get-universal-time) '())))
                            (funcall give (format nil "The pages' names are not listed (~a); mandb makes the index ~
 (an administrator runs it). ~
 A page can still be asked for by name."

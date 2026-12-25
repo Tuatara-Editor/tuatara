@@ -334,6 +334,19 @@
     (true (plusp (car (tuatara.defaults::hash-job-done job))))
     (tuatara.runtime:forget-job job)
     (tuatara.buffer:kill-buffer b))
+  ;; opened on another thread, waited for; a file not there is the command's error, a directory is refused
+  (let ((threads '()))
+    (sb-int:encapsulate 'tuatara.io:open-for-reading 'on-thread
+                        (lambda (function &rest arguments)
+                          (push sb-thread:*current-thread* threads)
+                          (apply function arguments)))
+    (unwind-protect
+         (progn
+           (fail (tuatara.defaults::hash-file nil "/nowhere/at-all" "at-all"))
+           (false (tuatara.defaults::hash-file nil "/proc/self/" "a directory"))
+           (is = 2 (length threads))
+           (false (member sb-thread:*current-thread* threads)))
+      (sb-int:unencapsulate 'tuatara.io:open-for-reading 'on-thread)))
   ;; one that runs until stopped: M-x stop-job
   (let ((tuatara.defaults::*hash-library* nil)
         (tuatara.defaults::*hash-program* "yes")

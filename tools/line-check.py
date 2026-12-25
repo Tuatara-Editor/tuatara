@@ -45,7 +45,7 @@ CODE = {".lisp", ".asd", ".c", ".h", ".sh", ".py", ".el", ".js", ".rs", ".yml", 
 DOCUMENTS = {".org", ".md"}
 # the grammars' queries and what comes with them, taken from elsewhere as they are; patches; built files
 SKIPPED = tuple(f"syntax/{d}/" for d in ("rules", "indents", "textobjects", "injections", "locals", "tags", "patches",
-                                        "licenses")) + ("test/syntax/", "build/")
+                                        "licenses")) + ("lisp/terminal/patches/", "test/syntax/", "build/")
 # documents whose line ends GitHub shows as breaks
 UNBROKEN = {".github/release-notes.md", ".github/pull_request_template.md"}
 BLOCK_START = re.compile(r"^\s*#\+begin_(src|example|export|quote|verse)\b|^\s*```|^\s*~~~", re.I)

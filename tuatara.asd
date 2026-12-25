@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.74"
+  :version "0.90.75"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -20,8 +20,9 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:file "version")
                (:module "runtime"  :serial t :components
                         ((:file "package") (:file "text") (:file "records") (:file "host") (:file "resources")
-                         (:file "stopping") (:file "debug") (:file "descriptors") (:file "refusals") (:file "pool")
-                         (:file "threads") (:file "locks") (:file "jobs") (:file "hooks") (:file "settings")
+                         (:file "stamp") (:file "debug") (:file "descriptors") (:file "refusals") (:file "stopping")
+                         (:file "pool") (:file "threads") (:file "locks") (:file "jobs") (:file "hooks")
+                         (:file "settings")
                          (:file "counts")))
                (:module "text"     :serial t :components
                         ((:file "package") (:file "utf8") (:file "mapping") (:file "rope") (:file "edits")
@@ -61,7 +62,7 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
   :components ((:file "fake")))
 
 (defsystem "tuatara/defaults"
-  :description "The defaults compiled into the image: base editing commands, DONKEY modal editing, files, windows."
+  :description "The defaults compiled into the image: base editing commands, modal editing, files, windows."
   :license "GPL-3.0-or-later"
   :depends-on ("tuatara/core" (:require "sb-introspect") (:require "sb-cltl2"))
   :pathname "lisp/"
@@ -85,7 +86,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "git-commit")))
                (:module "editing" :serial t :components
                         ((:file "state") (:file "your-name") (:file "diff") (:file "tabs") (:file "choosing")
-                         (:file "questions") (:file "commands") (:file "extended-command") (:file "sentences")
+                         (:file "questions") (:file "command-runs") (:file "commands") (:file "extended-command")
+                         (:file "sentences")
                          (:file "line-jobs") (:file "rewrites") (:file "simple") (:file "pairs") (:file "comments")
                          (:file "paren") (:file "case") (:file "mouse") (:file "font") (:file "font-list")
                          (:file "selection") (:file "asked-scope") (:file "lists") (:file "narrowing") (:file "sort")
@@ -103,13 +105,19 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "outside-programs") (:file "external") (:file "own-programs") (:file "glob")
                          (:file "gitignore") (:file "listing") (:file "walk") (:file "mounts") (:file "evidence")
                          (:file "formatted") (:file "paths-in-text")
-                         (:file "rename-formatted") (:file "recent") (:file "auto-save") (:file "session")
+                         (:file "rename-formatted") (:file "recent") (:file "auto-save")
+                         (:file "memory-short") (:file "session")
                          (:file "wipe") (:file "archives") (:file "differences") (:file "merging") (:file "places")
-                         (:file "file-places") (:file "bookmarks") (:file "forget") (:file "file-local") (:file "next-place")))
+                         (:file "file-places") (:file "bookmarks") (:file "forget") (:file "file-local")
+                         (:file "next-place")))
                (:module "viewers" :serial t :components
-                        ((:file "hex") (:file "decode") (:file "inner-pictures") (:file "pdf-view") (:file "image-view")
-                         (:file "inline-pictures") (:file "office-view") (:file "pdf-reader") (:file "synctex")
-                         (:file "metadata")))
+                        ((:file "hex") (:file "part-endings") (:file "file-account") (:file "code-pages")
+                         (:file "kept-text") (:file "xml-pieces") (:file "decode") (:file "inner-pictures")
+                         (:file "pdf-view") (:file "image-view") (:file "inline-pictures") (:file "office-view")
+                         (:file "pdf-reader")
+                         (:file "synctex")
+                         (:file "metadata") (:file "picture-metadata") (:file "sound-metadata")
+                         (:file "video-metadata") (:file "xmp") (:file "svg-metadata")))
                (:module "calendar" :serial t :components ((:file "calendar")))
                (:module "lisp-and-org" :pathname "modes" :serial t :components
                         ((:file "lisp") (:file "lisp-indent") (:file "tree-indent") (:file "latex") (:file "org")))
@@ -124,10 +132,11 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "latex") (:file "latex-languages") (:file "export-settings") (:file "keywords")
                          (:file "pictures") (:file "foreign-text")
                          (:file "template-places") (:file "office-write")
-                         (:file "docx") (:file "docx-templates") (:file "office-package") (:file "docx-read")
-                         (:file "office-read")
+                         (:file "docx") (:file "docx-templates") (:file "office-package")
+                         (:file "docx-numbers") (:file "docx-changes") (:file "docx-read") (:file "office-read")
                          (:file "odf-read") (:file "odt") (:file "odt-templates") (:file "template-import")
-                         (:file "docx-import") (:file "odt-import") (:file "latex-import")
+                         (:file "office-words") (:file "docx-known") (:file "docx-import")
+                         (:file "odt-known") (:file "odt-import") (:file "latex-import")
                          (:file "refile") (:file "capture") (:file "prose")
                          (:static-file "template-org" :pathname "../../data/latex-templates/org.tex")
                          (:static-file "template-article" :pathname "../../data/latex-templates/article.tex")
@@ -142,14 +151,16 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:file "jobs")
                (:module "search"  :serial t :components
                         ((:file "replace") (:file "matcher") (:file "substitute") (:file "rewrite")
-                         (:file "incremental") (:file "filters") (:file "filter-jobs") (:file "record-filters")
+                         (:file "incremental") (:file "search-edits")
+                         (:file "filters") (:file "filter-jobs") (:file "record-filters")
                          (:file "list-filters") (:file "filter-commands") (:file "line-commands")
                          (:file "light-filters") (:file "saved-patterns") (:file "files") (:file "results")
                          (:file "indexed")))
                (:file "outline")
                (:module "compile" :serial t :components ((:file "compile")))
-               (:module "export"  :serial t :components ((:file "export") (:file "redactions") (:file "templates")
-                                                         (:file "pdf-sync") (:file "formulas")))
+               (:module "export"  :serial t :components ((:file "export") (:file "needles") (:file "redactions")
+                                                         (:file "written")
+                                                         (:file "templates") (:file "pdf-sync") (:file "formulas")))
                (:module "git-run" :pathname "git" :serial t :components ((:file "run") (:file "look-only")))
                (:module "gutter"  :serial t :components ((:file "line-numbers") (:file "vc")))
                (:module "lisp-tools" :pathname "modes" :serial t :components
@@ -173,7 +184,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "found")))
                ;; rimu's git column and its lists of a directory as a commit left it, in git's package
                (:module "git-rimu" :pathname "git" :components ((:file "rimu")))
-               (:module "gpg"     :serial t :components ((:file "encrypted") (:file "gpg-commands") (:file "rimu")))
+               (:module "gpg"     :serial t :components ((:file "extent") (:file "encrypted")
+                                                         (:file "gpg-commands") (:file "rimu")))
                (:module "modal-states" :pathname "modal" :components ((:file "states")))
                (:module "selecting" :serial t
                 :components ((:file "selecting") (:file "selection-objects") (:file "paragraphs") (:file "mark-run")
@@ -186,11 +198,13 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                                      (:file "tutor")))
                (:static-file "starter-init" :pathname "../data/init.lisp")
                (:file "config")
+               (:file "init-file-report")
                (:module "packages" :serial t
                 :components ((:file "signing") (:file "declare") (:file "loading") (:file "sandbox-call")
                              (:file "compile-apart") (:file "programs") (:file "fetch") (:file "manager")
                              (:file "sweep") (:file "unload")))
                (:file "scratch")
+               (:file "ending")
                (:file "daemon")
                (:file "servers")
                ;; files on another machine, through SFTP
@@ -287,6 +301,7 @@ libraries are loaded when a window opens."
                (:file "man")
                (:file "man-pages")
                (:file "debug")
+               (:file "stamps")
                (:file "hooks")
                (:file "buffers")
                (:file "rimu")
@@ -302,6 +317,7 @@ libraries are loaded when a window opens."
                (:file "odt-templates")
                (:file "office-view")
                (:file "org-export-checks")
+               (:file "org-redactions")
                (:file "metadata")
                (:file "auto-save")
                (:file "session")
@@ -309,6 +325,9 @@ libraries are loaded when a window opens."
                (:file "wipe")
                (:file "lsp")
                (:file "image-view")
+               (:file "part-endings")
+               (:file "file-account")
+               (:file "hidden-words")
                (:file "org")
                (:file "org-view")
                (:file "inline-pictures")
@@ -318,7 +337,10 @@ libraries are loaded when a window opens."
                (:file "org-agenda-reading")
                (:file "office-reading-limits")
                (:file "office-holdings")
+               (:file "office-changes")
+               (:file "template-names")
                (:file "office-words")
+               (:file "office-templates")
                (:file "org-blocks")
                (:file "org-internals")
                (:file "org-dates-clocks")
@@ -367,6 +389,7 @@ libraries are loaded when a window opens."
                (:file "gtk")
                (:file "tui")
                (:file "remote")
+               (:file "ending")
                (:file "daemon")
                (:file "daemon-over-ssh")
                (:file "ssh-servers")

@@ -1318,3 +1318,20 @@ it touched, as /proc counts them."
             (is = fds (open-fds))
             (is = mappings (length (tuatara.text:live-mappings)))))
         (few-pages-held path)))))
+
+(define-test (counting-lines text-waiting-to-be-counted-again-holds-no-old-one)
+  ;; what is kept of the version last seen while a text waits to be counted again names it and does not hold
+  ;; it, nor every text since with it
+  (let ((buffer (tuatara.buffer:make-buffer "*seen*" :text (tuatara.text:make-rope "one")))
+        (tuatara.io::*index-again-octets* 0))
+    (unwind-protect
+         (progn
+           (setf (tuatara.buffer:buffer-local buffer :index-donor) (tuatara.buffer:buffer-text buffer))
+           (true (tuatara.io::index-again-waits-p buffer))
+           (true (integerp (car (tuatara.buffer:buffer-local buffer :index-again-seen))))
+           ;; and an edit is seen
+           (let ((tuatara.io::*index-again-pause* 0))
+             (false (tuatara.io::index-again-waits-p buffer))
+             (tuatara.buffer:buffer-insert buffer 0 "x")
+             (true (tuatara.io::index-again-waits-p buffer))))
+      (tuatara.buffer:kill-buffer buffer))))

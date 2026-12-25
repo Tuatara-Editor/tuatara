@@ -92,10 +92,14 @@ for the environment a program is started with. Packages have uiop's getenv from 
    ("frontends/gtk/window.lisp" "the files of the window's drawing measurement"))
   "A file is written by the file layer (src/io), and in the few other files that make a file of their own kind.")
 
+(define-chokepoint descriptors-copied
+  ((("*:dup" "*:pipe")))
+  (("src/io/sandbox.lisp" "copies of a descriptor made to be handed to the program shut in"))
+  "A descriptor is copied with DUPLICATE-FD and a pipe made with NEW-PIPE, which programs started do not get.")
+
 (define-chokepoint files-removed
   ((("delete-file" "rename-file" "*:rename" "*:unlink" "*:rmdir" "delete-file-if-exists" "delete-directory-tree")))
   (("src/io/posix.lisp" "the descriptor-level calls every other remover is built on")
-   ("src/io/directories.lisp" "the standard directory's logs, once the session's log moved")
    ("src/io/save.lisp" "removing a temporary copy a save did not finish")
    ("src/runtime/locks.lisp" "rotating the logs sessions share")
    ("frontends/tui/tui.lisp" "removing a picture's shared memory object")
@@ -108,6 +112,12 @@ for the environment a program is started with. Packages have uiop's getenv from 
    ("lisp/search/indexed.lisp" "the files of a search index")
    ("src/package.lisp" "names the removing calls only, to have them called and not copied in"))
   "A file is renamed or removed by the file layer (src/io), and in the few other files that clean up what they made.")
+
+(define-chokepoint pdf-values-paid-for
+  (("pdf-indirect-held"))
+  (("lisp/viewers/pdf-reader.lisp"
+    "PDF-INDIRECT-VALUE, which counts each value given; the scan of a file lets go of them"))
+  "The value of an object of a PDF is had from PDF-INDIRECT-VALUE alone, which counts it against the reading.")
 
 (define-chokepoint dates-asked-one-way
   ((("read-org-date" "read-date")))

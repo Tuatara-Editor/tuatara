@@ -576,10 +576,48 @@ those that read in the sandbox too when SANDBOXED."
   (is string= "https://example.org" (tuatara.defaults::address-shown "https://example.org/a/b?c=d"))
   (is string= "mailto:a@b" (tuatara.defaults::address-shown "mailto:a@b?subject=Hi"))
   (let ((long (concatenate 'string "mailto:" (make-string 100 :initial-element #\a) "@b")))
-    (is = 60 (length (tuatara.defaults::address-shown long))))
+    (is = 60 (length (tuatara.defaults::address-shown long)))
+    (true (uiop:string-suffix-p (tuatara.defaults::address-shown long) "a@b") "the end kept, which says whose it is"))
+  ;; the host a browser goes to, whatever is written before it to look like another
+  (loop for (host address)
+          in `(("https://evil.example" "https://www.bank.example@evil.example/x")
+               ("https://evil.example"
+                ,(format nil "https://www.bank.example-~a@evil.example/x" (make-string 60 :initial-element #\a)))
+               ("https://evil.example" "https://a@www.bank.example@evil.example?q")
+               ("https://evil.example" "https://evil.example\\@www.bank.example/")
+               ("https://evil.example" "https:www.bank.example@evil.example")
+               ("https://evil.example" ,(format nil "https:/~c/evil.example/https://www.bank.example" #\Tab))
+               ("ftp://evil.example" "ftp:\\\\evil.example\\www.bank.example")
+               ("https://bank.example:8080" "https://bank.example:8080/a@evil.example"))
+        do (is string= host (tuatara.defaults::address-shown address)))
+  (true (uiop:string-suffix-p
+         (tuatara.defaults::address-shown (format nil "https://www.bank.example.~a.evil.example/"
+                                                  (make-string 60 :initial-element #\a)))
+         ".evil.example"))
   ;; cut by columns: a host of wide characters takes no more than 60 either
   (let ((wide (concatenate 'string "https://" (make-string 50 :initial-element (code-char #x6f22)) ".example")))
     (true (<= (tuatara.display:string-columns (tuatara.defaults::address-shown wide)) 60))))
+
+(define-test (external looked-at-away-from-the-editor)
+  ;; the file is looked at on another thread, waited for: one on a drive that does not answer leaves the keys read;
+  ;; an error there is the command's
+  (with-test-directory (dir)
+    (let ((file (namestring (merge-pathnames "photo.png" dir)))
+          (tuatara-user:*untrusted-directories* '()) (threads '()))
+      (alexandria:write-byte-vector-into-file *tiny-png* file)
+      (sb-int:encapsulate 'tuatara.defaults::file-kind 'on-thread
+                          (lambda (function path)
+                            (push sb-thread:*current-thread* threads)
+                            (funcall function path)))
+      (unwind-protect
+           (with-functions-replaced ((tuatara.defaults::external-opener (constantly nil)))
+             (false (tuatara.defaults::open-externally-file file))
+             (true threads)
+             (false (member sb-thread:*current-thread* threads)))
+        (sb-int:unencapsulate 'tuatara.defaults::file-kind 'on-thread))
+      (with-functions-replaced ((tuatara.defaults::file-kind (lambda (path) (error "~a went away" path))))
+        (true (search "went away" (handler-case (progn (tuatara.defaults::open-externally-file file) "")
+                                    (error (e) (princ-to-string e)))))))))
 
 (define-test (external from-a-pdf-view)
   (with-test-directory (dir)
@@ -864,6 +902,61 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
         (is eq nil (tuatara.defaults::user-program-path "no-such-program-anywhere"
                                                         :setting 'tuatara-user:*sandbox-seconds*))
         (is equal (tuatara.io:find-program "sh") (tuatara.defaults::user-program-path "sh"))))))
+
+(define-test (external private-directory-locked-within-deleted)
+  ;; a program shut in may leave a directory nobody may enter: deleted with the rest, and held no longer
+  (let* ((directory (tuatara:new-private-directory (tuatara:private-cache-directory "locked-test/")))
+         (locked (concatenate 'string directory "locked/")))
+    (sb-posix:mkdir locked #o700)
+    (alexandria:write-string-into-file "kept in" (concatenate 'string locked "file"))
+    (sb-posix:chmod locked 0)
+    (tuatara:delete-private-directory directory)
+    (false (tuatara.io:path-kind directory))
+    (false (nth-value 1 (gethash directory tuatara.defaults::*private-directories-held*)))))
+
+(define-test (external only-private-directories-deleted)
+  ;; a directory this session made no private one of is refused, nothing in it touched, not even its permissions;
+  ;; one deleted already is no error
+  (with-test-directory (dir)
+    (let ((locked (concatenate 'string (namestring dir) "mine/locked/")))
+      (ensure-directories-exist locked)
+      (put-file (concatenate 'string locked "file") "kept")
+      (sb-posix:chmod (string-right-trim "/" locked) #o500)
+      (unwind-protect
+           (dolist (given (list (concatenate 'string (namestring dir) "mine/")
+                                (concatenate 'string (namestring dir) "mine")
+                                (tuatara:private-cache-directory "locked-test/")))
+             (true (search "no private directory this session holds"
+                           (handler-case (progn (tuatara:delete-private-directory given) "")
+                             (tuatara.runtime:refusal (condition) (princ-to-string condition))))
+                   "~a" given)
+             (is eq :directory (tuatara.io:path-kind given :follow nil)))
+        (is = #o500 (logand #o777 (tuatara.io:stamp-mode (tuatara.io:path-stamp locked))))
+        (is string= "kept" (tuatara.io:file-text (concatenate 'string locked "file")))
+        (sb-posix:chmod (string-right-trim "/" locked) #o700))))
+  (let ((directory (tuatara:new-private-directory (tuatara:private-cache-directory "locked-test/"))))
+    (tuatara:delete-private-directory (string-right-trim "/" directory))
+    (false (tuatara.io:path-kind directory))
+    (finish (tuatara:delete-private-directory directory)))
+  ;; one that could not be deleted is still held; another put in its place is not it
+  (let ((directory (tuatara:new-private-directory (tuatara:private-cache-directory "locked-test/"))))
+    (sb-int:encapsulate 'tuatara.io:delete-tree 'failing
+                        (lambda (original &rest arguments)
+                          (declare (ignore original arguments))
+                          (error 'tuatara.io:file-system-error :operation "delete" :path directory :reason "busy")))
+    (unwind-protect (tuatara:delete-private-directory directory)
+      (sb-int:unencapsulate 'tuatara.io:delete-tree 'failing))
+    (is eq :directory (tuatara.io:path-kind directory))
+    (tuatara.io:rename-path (string-right-trim "/" directory)
+                            (concatenate 'string (string-right-trim "/" directory) "-was"))
+    (tuatara.io:make-directory directory #o700)
+    (fail (tuatara:delete-private-directory directory))
+    (is eq :directory (tuatara.io:path-kind directory))
+    (tuatara.io:delete-tree directory)
+    (tuatara.io:rename-path (concatenate 'string (string-right-trim "/" directory) "-was")
+                            (string-right-trim "/" directory))
+    (tuatara:delete-private-directory directory)
+    (false (tuatara.io:path-kind directory))))
 
 (define-test (external private-directory-deleted-after-its-job)
   ;; a buffer READING-BUFFER gives a directory of its own: made for you alone, named while the buffer lives,

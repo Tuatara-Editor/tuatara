@@ -68,6 +68,78 @@ entries and their directory gone after."
       (tuatara.defaults::clear-old-cache :now later)
       (false (tuatara.io:path-kind directory :follow nil) "unpinned: cleared"))))
 
+(define-test (cache entries-of-another-cache-directory-kept)
+  ;; looked through with *cache-directory* naming another directory, the cache keeps the entries of the first,
+  ;; pins too; each directory has its own entry of the same place
+  (with-cache-kind ("test" "cache-test/")
+    (let* ((tuatara-user:*cache-keep* 100)
+           (directory (tuatara.defaults::make-cache-entry "test" "here" "Here"))
+           (later (+ (get-universal-time) 100000)))
+      (tuatara.defaults::pin-cache-directory directory t)
+      (with-test-directory (other)
+        (let ((tuatara-user:*cache-directory* (namestring other)))
+          (false (tuatara.defaults::find-cache-entry "test" "here") "none of the other's")
+          (tuatara.defaults::clear-old-cache :now later)
+          (let ((there (tuatara.defaults::make-cache-entry "test" "there" "There")))
+            (true (tuatara.defaults::find-cache-entry "test" "there"))
+            (tuatara.io:delete-tree there)
+            (tuatara.defaults::clear-old-cache)
+            (false (tuatara.defaults::cache-entry-at there) "gone from this one: forgotten"))))
+      (true (tuatara.defaults::find-cache-entry "test" "here"))
+      (true (tuatara.defaults::cache-entry-pinned (tuatara.defaults::cache-entry-at directory)))
+      (tuatara.defaults::clear-old-cache :now later)
+      (is eq :directory (tuatara.io:path-kind directory :follow nil) "still pinned: kept"))))
+
+(define-test (cache entries-written-before-they-named-their-directory)
+  ;; an entry of a list written before entries named their cache directory is this one's once its directory is
+  ;; found here; not found, it stays, as it may be another's
+  (with-cache-kind ("test" "cache-test/")
+    (flet ((old-line (place)
+             (tuatara.defaults::parse-cache-entry-line
+              (format nil "~{~a~^~c~}" (loop for (field . more) on (list place "test" place "Old" "0" "0" "pinned" "")
+                                             collect field when more collect #\Tab)))))
+      (let* ((directory (tuatara.defaults::make-cache-entry "test" "found" "Found"))
+             (place (tuatara.defaults::cache-place directory)))
+        (tuatara.defaults::drop-cache-entry place)
+        (tuatara.defaults::state-list-put tuatara.defaults::*cache-entries*
+                                          (list (old-line place) (old-line "cache-test/away/")))
+        (is string= place (tuatara.defaults::cache-entry-key (tuatara.defaults::cache-entry-at directory)))
+        ;; the tests' cache directory stands for the standard one
+        (with-functions-replaced ((tuatara.defaults::standard-cache-p (constantly t)))
+          (tuatara.defaults::clear-old-cache))
+        (is string= (tuatara.defaults::cache-real-root)
+            (tuatara.defaults::cache-entry-root (tuatara.defaults::cache-entry-at directory)))
+        (true (tuatara.defaults::cache-entry-pinned (tuatara.defaults::cache-entry-at directory)))
+        (is = 2 (length (tuatara.defaults::state-list-entries tuatara.defaults::*cache-entries*)))
+        (false (tuatara.defaults::cache-entry-root
+                (tuatara.defaults::cache-entry-of "cache-test/away/")))))))
+
+(define-test (cache entry-of-no-known-directory-not-claimed-elsewhere)
+  ;; a pin written before entries named their cache directory, met first with another cache directory holding the same
+  ;; name: found there, and still the standard one's pin after
+  (with-cache-kind ("test" "cache-test/")
+    (let ((place "cache-test/")
+          (standard (tuatara.defaults::private-cache-directory "cache-test/")))
+      (tuatara.defaults::state-list-put tuatara.defaults::*cache-entries*
+                                        (list (tuatara.defaults::parse-cache-entry-line
+                                               (substitute #\Tab #\| (format nil "~a||||0|0|pinned|" place)))))
+      (with-test-directory (other)
+        (let ((tuatara-user:*cache-directory* (namestring other)))
+          (let ((here (tuatara.defaults::private-cache-directory place)))
+            (tuatara.defaults::clear-old-cache)
+            (true (tuatara.defaults::cache-entry-pinned (tuatara.defaults::cache-entry-at here)))
+            (is = 1 (length (tuatara.defaults::cache-entries-here)))
+            (tuatara.defaults::pin-cache-directory here nil)
+            (false (tuatara.defaults::cache-entry-pinned (tuatara.defaults::cache-entry-at here)))
+            (is = 1 (length (tuatara.defaults::cache-entries-here))))))
+      (true (tuatara.defaults::cache-entry-pinned (tuatara.defaults::cache-entry-at standard)))
+      ;; the tests' cache directory stands for the standard one
+      (with-functions-replaced ((tuatara.defaults::standard-cache-p (constantly t)))
+        (tuatara.defaults::clear-old-cache))
+      (true (tuatara.defaults::cache-entry-pinned (tuatara.defaults::cache-entry-at standard)))
+      (is string= (tuatara.defaults::cache-real-root)
+          (tuatara.defaults::cache-entry-root (tuatara.defaults::cache-entry-at standard))))))
+
 (define-test (cache in-use-elsewhere-kept)
   ;; another session using an entry holds its in-use.lock shared: neither clearing nor deleting takes it
   (with-cache-kind ("test" "cache-test/")
@@ -218,8 +290,29 @@ entries and their directory gone after."
               (tuatara.defaults::changed-cache-entry (tuatara.defaults::cache-entry-at directory) :used 1000))
              (let ((tuatara.defaults::*private-directories-touched* 0))
                (tuatara.defaults::keep-private-directories-fresh nil))
-             (true (> (cache-entry-used-time directory) (- (get-universal-time) 60)) "touched"))
+             (true (wait-until (lambda () (> (cache-entry-used-time directory) (- (get-universal-time) 60))) 10)
+                   "touched"))
         (tuatara.defaults::stop-using-cache-directory directory :someone)))))
+
+(define-test (cache private-directories-marked-away-from-the-editor)
+  ;; a drive that does not answer holds up the thread marking the private directories, never the tick
+  (let ((gate (sb-thread:make-semaphore)) (touched (sb-thread:make-semaphore)) (directory "/nowhere/held/"))
+    (setf (gethash directory tuatara.defaults::*private-directories-held*) t)
+    (sb-int:encapsulate 'tuatara.io:touch-path 'held-up
+                        (lambda (function path)
+                          (cond ((equal path directory)
+                                 (sb-thread:wait-on-semaphore gate :timeout 5)
+                                 (sb-thread:signal-semaphore touched))
+                                (t (funcall function path)))))
+    (unwind-protect
+         (let ((start (monotonic-seconds)))
+           (setf tuatara.defaults::*private-directories-touched* 0)
+           (true (tuatara.defaults::keep-private-directories-fresh nil))
+           (true (< (- (monotonic-seconds) start) 2))
+           (sb-thread:signal-semaphore gate)
+           (true (sb-thread:wait-on-semaphore touched :timeout 10)))
+      (sb-int:unencapsulate 'tuatara.io:touch-path 'held-up)
+      (remhash directory tuatara.defaults::*private-directories-held*))))
 
 (defmacro with-kept-index ((index kept root) &body body)
   "Run BODY with a state directory of its own and INDEX, a directory index of

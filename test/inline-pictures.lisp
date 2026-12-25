@@ -877,11 +877,33 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
     (unwind-protect
          (let ((job (tuatara.export::make-formula-job nil '())))
            (false (tuatara.export::formula-preamble-works-p job '("xelatex" . "/nowhere/xelatex") "\\usepackage{a}" 20))
-           (false (nth-value 1 (gethash "\\usepackage{a}" tuatara.export::*formula-preambles-tried*)))
+           (is = 0 (hash-table-count tuatara.export::*formula-preambles-tried*))
            (setf outcome :failed)
            (false (tuatara.export::formula-preamble-works-p job '("xelatex" . "/nowhere/xelatex") "\\usepackage{a}" 20))
-           (true (nth-value 1 (gethash "\\usepackage{a}" tuatara.export::*formula-preambles-tried*))))
+           (is = 1 (hash-table-count tuatara.export::*formula-preambles-tried*)))
       (sb-int:unencapsulate 'tuatara.export::run-shut-in 'ended))))
+
+(define-test (inline-pictures preamble-that-failed-tried-again)
+  ;; a preamble that failed is tried again after a while, a package it names perhaps installed by then, and at
+  ;; once by another LaTeX program; one that works is tried once
+  (let ((tuatara.export::*formula-preambles-tried* (make-hash-table :test 'equal))
+        (runs 0) (drawn nil))
+    (with-functions-replaced ((tuatara.export::formula-pages (lambda (&rest arguments)
+                                                               (declare (ignore arguments))
+                                                               (incf runs)
+                                                               (list drawn))))
+      (flet ((works (program)
+               (tuatara.export::formula-preamble-works-p nil (cons "latex" program) "\\usepackage{a}" 20)))
+        (false (works "/nowhere/xelatex"))
+        (false (works "/nowhere/xelatex"))
+        (is = 1 runs)
+        (false (works "/nowhere/lualatex"))
+        (is = 2 runs)
+        (setf drawn :image)
+        (let ((tuatara.export::*formulas-undrawable-seconds* 0))
+          (true (works "/nowhere/xelatex"))
+          (true (works "/nowhere/xelatex"))
+          (is = 3 runs))))))
 
 (define-test (inline-pictures formulas-not-begun-where-none-can-be-drawn)
   ;; nothing here to draw formulas: once found, no job is begun for each formula that comes into sight
@@ -1520,3 +1542,24 @@ begins."
                (true (tuatara.defaults::stopped-for-p buffer :drawings-stopped key))
                (true (search "took too long twice" (or (tuatara.command:editor-message editor) ""))))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (inline-pictures one-picture-at-two-sizes)
+  "One file shown at two widths in a buffer, and in two windows of different
+width: each size is drawn, once."
+  (with-plain-org
+    (with-test-directory (dir)
+      (picture-file dir "pic.png" 3000 2000)
+      (flet ((shown (text keys)
+               (let ((begun 0))
+                 (sb-int:encapsulate 'tuatara.defaults::start-drawing-job 'count
+                                     (lambda (function &rest arguments)
+                                       ;; one begun again and again is let go, for the session to end
+                                       (when (<= (incf begun) 20) (apply function arguments))))
+                 (unwind-protect
+                      (let ((f (picture-session dir text keys :cell-pixels '(10 20) :width 80 :height 40)))
+                        (list (length (tuatara.frontend.fake:fake-images f)) begun))
+                   (sb-int:unencapsulate 'tuatara.defaults::start-drawing-job 'count)))))
+        (is equal '(2 2) (shown (format nil "#+ATTR_ORG: :width 200~%[[file:pic.png]]~%~%~
+                                             #+ATTR_ORG: :width 400~%[[file:pic.png]]~%")
+                                "C-x T p"))
+        (is equal '(2 2) (shown (format nil "Above~%[[file:pic.png]]~%") "C-x 3 C-x { C-x { C-x { C-x T p"))))))

@@ -2046,3 +2046,224 @@ colours of texts in other languages: FUNCTION's value and the count."
     (gathered 1000)
     (let ((few (nth-value 2 (gathered 1000))) (many (nth-value 2 (gathered 8000))))
       (true (< many (* 12 few)) "~:d octets of garbage for 8000 matches, ~:d for 1000" many few))))
+
+(defun words-and-html (count)
+  "Markdown of COUNT paragraphs, each followed by a block of HTML."
+  (format nil "~{Words <b>~d</b> here.~%~%<div class=\"a~:*~d\">~%<i>x</i>~%</div>~%~%~}"
+          (loop for i below count collect i)))
+
+(defun typing-paused (buffer syntax)
+  "Have the colours of BUFFER, SYNTAX its syntax, worked out as when typing has paused."
+  (setf (tuatara.syntax::syntax-edited syntax) nil)
+  (tuatara.syntax:settle-injections buffer))
+
+(define-test (syntax typing-beside-combined-text-reads-none-of-it)
+  ;; words typed in a Markdown text full of HTML: the HTML in sight keeps its colours, moved, and is parsed no more
+  ;; at each key; a key in a block of it has what is in sight read, not the 16 KB around; and once typing pauses the
+  ;; colours are those of a buffer made with the text as it is
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (words-and-html 1000) 'markdown)
+    (let* ((tuatara.syntax:*syntax-wait* 30) (tuatara.syntax::*syntax-slice-pause* 3600)
+           (tuatara.syntax::*quick-matches-time* 30)
+           (html (tuatara.syntax:find-grammar "html"))
+           (from (search "Words <b>500<" (tuatara.buffer:buffer-string buffer))) (read '()))
+      (labels ((shown ()
+                 (colours-until-final (lambda ()
+                                        (colours-as-the-editor buffer syntax 'markdown
+                                                               (list (cons from (+ from 2000)))))))
+               (coloured (needle face)
+                 ;; the first NEEDLE from the part's start on has FACE
+                 (let ((at (search needle (tuatara.buffer:buffer-string buffer) :start2 from)))
+                   (loop for ranges in (shown)
+                         thereis (find-if (lambda (range)
+                                            (and (= at (first range)) (= (+ at (length needle)) (second range))
+                                                 (eq face (third range))))
+                                          ranges))))
+               (typed (at text)
+                 (setf read '())
+                 (loop for char across text for i from at
+                       do (tuatara.buffer:buffer-insert buffer i (string char) :group t)
+                          (parse-done syntax)
+                          (shown))))
+        (sb-int:encapsulate 'tuatara.syntax::parse-texts 'counted
+                            (lambda (function rope parses &rest more)
+                              (dolist (parse parses)
+                                (when (and (eq html (tuatara.syntax::text-parse-grammar parse))
+                                           (null (tuatara.syntax::text-parse-tree parse)))
+                                  (push (tuatara.text:ranges-octets (tuatara.syntax::text-parse-ranges parse)) read)))
+                              (apply function rope parses more)))
+        (unwind-protect
+             (progn
+               (typing-paused buffer syntax)
+               (shown)
+               (true (< 5000 (reduce #'max read :initial-value 0)) "the stretch around read at first: ~a" read)
+               (typed (+ from 5) "abcde")
+               (false (find-if (lambda (octets) (< 40 octets)) read) "HTML read as words are typed: ~a" read)
+               (true (coloured "div" :tag))
+               (typed (+ 4 (search "<div" (tuatara.buffer:buffer-string buffer) :start2 from)) "xyz")
+               (true (coloured "divxyz" :tag))
+               (true (< 40 (reduce #'max read :initial-value 0) 3000) "HTML read as a tag is typed: ~a" read)
+               (setf tuatara.syntax::*syntax-slice-pause* 0)
+               (typing-paused buffer syntax)
+               (multiple-value-bind (fresh fresh-syntax)
+                   (buffer-parsed-as (tuatara.buffer:buffer-string buffer) 'markdown)
+                 (rotatef buffer fresh) (rotatef syntax fresh-syntax)
+                 (let ((wanted (shown)))
+                   (rotatef buffer fresh) (rotatef syntax fresh-syntax)
+                   (is equal wanted (shown)))
+                 (tuatara.buffer:kill-buffer fresh)))
+          (sb-int:unencapsulate 'tuatara.syntax::parse-texts 'counted)
+          (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (syntax combined-colours-settled-as-typing-pauses)
+  ;; the colours moved with a key are asked to be worked out anew a moment after the last one, and not before
+  (multiple-value-bind (buffer syntax) (buffer-parsed-as (words-and-html 20) 'markdown)
+    (unwind-protect
+         (let ((tuatara.syntax::*syntax-slice-pause* 3600))
+           (flet ((shown () (colours-until-final (lambda () (colours-as-the-editor buffer syntax 'markdown)))))
+             (shown)
+             (false (tuatara.syntax:settle-injections buffer) "nothing typed, nothing to wait for")
+             (tuatara.buffer:buffer-insert buffer 0 "x")
+             (parse-done syntax)
+             (shown)
+             (let ((kept (tuatara.buffer:buffer-local buffer :injections-kept)))
+               (true (< 0 (tuatara.syntax:settle-injections buffer) 3601))
+                 (setf tuatara.syntax::*syntax-slice-pause* 0)
+               (is equal '(nil t) (multiple-value-list (tuatara.syntax:settle-injections buffer)))
+               (false (tuatara.syntax::injections-kept-combined kept)))
+             (shown)
+             (false (tuatara.syntax:settle-injections buffer))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax combined-colours-drawn-once-typing-pauses)
+  ;; in the editor: a moment after the last key the colours moved with it are worked out anew and drawn, no key pressed
+  (let ((moved '()) (tuatara.syntax:*syntax-wait* 30) (tuatara.syntax::*quick-matches-time* 30)
+        (tuatara.syntax::*syntax-slice-pause* 0))
+    (flet ((note ()
+             (push (mapcar #'tuatara.syntax::combined-part-moved
+                           (tuatara.syntax::injections-kept-combined
+                            (tuatara.buffer:buffer-local (tuatara.command:current-buffer) :injections-kept)))
+                   moved)))
+      (with-file-session ((f editor)
+                          (list (lambda ()
+                                  (let ((buffer (tuatara.command:current-buffer)))
+                                    (loop repeat 600
+                                          for language = (tuatara.buffer:buffer-local buffer :syntax-pending)
+                                          until (or (null language) (tuatara.syntax:buffer-syntax buffer))
+                                          do (tuatara.defaults::start-parsing buffer language) (sleep 0.05))
+                                    (parse-done (tuatara.syntax:buffer-syntax buffer))))
+                                :tick
+                                (lambda () (setf tuatara.syntax::*syntax-slice-pause* 3600))
+                                "i x" :tick #'note
+                                (lambda () (setf tuatara.syntax::*syntax-slice-pause* 0))
+                                :tick :tick #'note)
+                          (words-and-html 20) "md")
+        (is equal '((nil) (t)) moved)))))
+
+(define-test (syntax part-coloured-as-in-the-whole-text)
+  ;; random edits of a Markdown text whose HTML, in blocks and within lines, is one text put together of its pieces:
+  ;; parts of it are coloured as they are among the colours of the whole, those of a buffer made with the text as it
+  ;; is now, whether its tree is one brought up to date or its lines are coloured from slices
+  (let ((*random-state* (sb-ext:seed-random-state 24))
+        (pieces (vector (format nil "Words é.~%~%") (format nil "Some <b>bold</b> and <i>more</i> words.~%~%")
+                        (format nil "```rust~%fn main() { let x = \"te€xt\"; }~%```~%")
+                        (format nil "<b>html</b>~%~%<script>var a = 'x';</script>~%~%")
+                        (format nil "```html~%<style>a { color: red }</style>~%```~%")
+                        (format nil "# Head *em* `code`~%")
+                        (format nil "```~%") (format nil "~%") "`" "\"" "<b>" "x")))
+    (labels ((piece (most) (aref pieces (random most)))
+             (attached (text)
+               (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*parts*") :text text))
+                      (syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "markdown"))))
+                 (values buffer syntax)))
+             (colours (buffer syntax parts within)
+               ;; those of PARTS, cut to WITHIN
+               (when (tuatara.syntax::syntax-job syntax) (parse-done syntax))
+               (typing-paused buffer syntax)
+               (remove-duplicates
+                      (loop for colours in (colours-until-final
+                                            (lambda () (colours-as-the-editor buffer syntax 'markdown parts)))
+                            append (loop for (start end face) in colours
+                                         append (loop for (from . to) in within
+                                                      when (< (max start from) (min end to))
+                                                        collect (list (max start from) (min end to) face))))
+                      :test #'equal)))
+      (dolist (tuatara.syntax:*syntax-size-limit* '(1000000 100))
+        (dotimes (round 4)
+          (multiple-value-bind (buffer syntax) (attached (format nil "~{~a~}" (loop repeat 40 collect (piece 6))))
+            (unwind-protect
+                 (dotimes (step 6)
+                   (let ((at (random-boundary (tuatara.buffer:buffer-text buffer) *random-state*))
+                         (to (random-boundary (tuatara.buffer:buffer-text buffer) *random-state*)))
+                     (if (and (zerop (random 3)) (< at to (+ at 40)))
+                         (tuatara.buffer:buffer-delete buffer at to)
+                         (tuatara.buffer:buffer-insert buffer at (piece (length pieces)))))
+                   (let* ((text (tuatara.buffer:buffer-text buffer)) (size (tuatara.buffer:buffer-size buffer))
+                          (parts (flet ((place (share) (tuatara.text:rope-char-start text (floor (* share size)))))
+                                   (list (cons (place 1/5) (place 1/3)) (cons (place 1/2) (place 3/4))))))
+                     (multiple-value-bind (fresh fresh-syntax) (attached (tuatara.text:rope-octets text))
+                       (unwind-protect
+                            (let ((whole (colours fresh fresh-syntax (list (cons 0 size)) parts))
+                                  (part (colours buffer syntax parts parts)))
+                              (true whole)
+                              (is equal '(() ()) (list (set-difference whole part :test #'equal)
+                                                       (set-difference part whole :test #'equal))
+                                  "colours of the whole alone, and of the parts alone"))
+                         (tuatara.buffer:kill-buffer fresh)))))
+              (tuatara.buffer:kill-buffer buffer))))))))
+
+(define-test (syntax slice-coloured-before-its-lines-are-counted)
+  ;; a file too large to parse whole is coloured from a slice while its lines
+  ;; are still being counted, as it is once they are, the texts in other
+  ;; languages in it too
+  (with-test-directory (dir)
+    (let* ((path (namestring (merge-pathnames "big.md" dir)))
+           (piece (format nil "Words.~%~%```rust~%fn main() { let x = \"text\"; }~%```~%~%"))
+           (part (list (cons (* 200 (length piece)) (* 202 (length piece)))))
+           (tuatara.syntax:*syntax-size-limit* 1000))
+      (with-open-file (out path :direction :output)
+        (dotimes (i 1000) (write-string piece out)))
+      (flet ((colours (rope)
+               (let* ((buffer (tuatara.buffer:make-buffer "*uncounted*" :text rope))
+                      (syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "markdown"))))
+                 (unwind-protect
+                      (colours-until-final (lambda () (colours-as-the-editor buffer syntax 'markdown part)))
+                   (tuatara.buffer:kill-buffer buffer)))))
+        (let ((rope (tuatara.text:open-file-rope path)))
+          (false (tuatara.text:rope-indexed-p rope))
+          (let ((uncounted (first (colours rope)))
+                (counted (first (colours (tuatara.text:index-rope rope)))))
+            (true (> (length counted) 10))
+            (is equal counted uncounted)))))))
+
+(define-test (syntax code-blocks-coloured-gigabytes-into-a-text)
+  ;; the code blocks of a Markdown text coloured from a slice look the same
+  ;; past two and four gigabytes as at its start: a file of a hole, taken many
+  ;; times over, so that neither the disk nor the memory holds it
+  (with-test-directory (dir)
+    (let* ((path (namestring (merge-pathnames "hole" dir)))
+           (hole (* 64 1024 1024))
+           (piece (format nil "Words.~%~%```rust~%fn main() { let x = \"text\"; }~%```~%~%"))
+           (blocks (tuatara.text:string->rope (format nil "~v@{~a~:*~}" 600 piece)))
+           (at (* 300 (length piece)))
+           (tuatara.syntax:*syntax-size-limit* 1000))
+      (with-open-file (out path :direction :output :element-type '(unsigned-byte 8))
+        (file-position out (1- hole))
+        (write-byte 10 out))
+      (let ((filler (tuatara.text:index-rope (tuatara.text:open-file-rope path))))
+        (flet ((colours (holes)
+                 (let* ((from (+ (* holes hole) at))
+                        (rope (apply #'tuatara.text:splice-rope blocks 0 0 (make-list holes :initial-element filler)))
+                        (buffer (tuatara.buffer:make-buffer "*gigabytes*" :text rope))
+                        (syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "markdown"))))
+                   (unwind-protect
+                        (loop for (s e face)
+                                in (first (colours-until-final
+                                           (lambda ()
+                                             (colours-as-the-editor buffer syntax 'markdown
+                                                                    (list (cons from (+ from (* 2 (length piece)))))))))
+                              collect (list (- s from) (- e from) face))
+                     (tuatara.buffer:kill-buffer buffer)))))
+          (let ((near (colours 0)))
+            (true (> (length near) 10))
+            (is equal near (colours 33) "past two gigabytes")
+            (is equal near (colours 65) "past four gigabytes")))))))

@@ -129,12 +129,14 @@ list, has the frontend show pictures. Returns the frontend and the editor."
     (true (tuatara.terminal-emulator::terminal-library-version))))
 
 (define-test (terminal library-version-said)
-  ;; what the loaded library says of itself is what the pin builds
+  ;; what the loaded library says of itself is what the pin builds, and that it is patched
   (when (tuatara.terminal-emulator::terminal-library-p)
-    (let ((pinned (loop for line in (uiop:read-file-lines
-                                     (asdf:system-relative-pathname :tuatara "lisp/terminal/library.pin"))
-                        when (uiop:string-prefix-p "version" line)
-                          return (string-trim '(#\Space #\Tab) (subseq line 7)))))
+    (let ((pinned (format nil "~a~:[~;+patched~]"
+                          (loop for line in (uiop:read-file-lines
+                                             (asdf:system-relative-pathname :tuatara "lisp/terminal/library.pin"))
+                                when (uiop:string-prefix-p "version" line)
+                                  return (string-trim '(#\Space #\Tab) (subseq line 7)))
+                          (terminal-library-patches))))
       (is string= pinned (tuatara.terminal-emulator::terminal-library-version))
       (true (tuatara.frontend.fake:fake-frame-showing
              (run-keys "M-x t e r m i n a l - v e r s i o n RET" :width 80)

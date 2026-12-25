@@ -131,7 +131,10 @@ PDF's own text.")
 as long as that asks.")
   (ratio-of nil
             :documentation "The (INFO . RATIO) of the width of its pages over their height, with the INFO it was read
-from (PDF-VIEW-RATIO)."))
+from (PDF-VIEW-RATIO).")
+  (own-ratios (make-hash-table)
+              :documentation "The width over the height of each page of PDF-VIEW drawn that is of another shape than
+the first, by its number (PDF-VIEW-NOTE-SHAPE)."))
 
 (define-record (pdf-page-picture (:constructor make-pdf-page-picture (page width image dark-generation dark))
                                  (:copier nil))
@@ -383,29 +386,40 @@ when it shows pictures (a PDF's pages, a terminal's pictures); else NIL."
     (and (tuatara.frontend:frontend-images-p frontend)
          (tuatara.frontend:frontend-cell-pixels frontend))))
 
-(defun pdf-view-ratio (view)
-  "The width of VIEW's pages over their height, as its first page's size
-says; that of A4 upright until it is known. Read again only when its INFO
-changes."
+(defun pdf-view-ratio (view &optional (page (pdf-view-page view)))
+  "The width of PAGE of VIEW, the page shown unless given, over its height: its
+own once it was drawn and found to be of another shape than the first
+\(PDF-VIEW-NOTE-SHAPE), else the first page's, as its size says; that of A4
+upright until it is known. The size is read again only when VIEW's INFO
+changes, the pages' own shapes forgotten then."
   (let ((kept (pdf-view-ratio-of view)) (info (pdf-view-info view)))
-    (if (and kept (eq (car kept) info))
-        (cdr kept)
-        (cdr (setf (pdf-view-ratio-of view)
-                   (cons info (let ((size (page-size info)))
-                                (if size (/ (first size) (second size)) (/ 210 297)))))))))
+    (unless (and kept (eq (car kept) info))
+      (clrhash (pdf-view-own-ratios view))
+      (setf kept (cons info (let ((size (page-size info)))
+                              (if size (/ (first size) (second size)) (/ 210 297))))
+            (pdf-view-ratio-of view) kept))
+    (or (gethash page (pdf-view-own-ratios view)) (cdr kept))))
 
-(defun pdf-view-width (buffer)
-  "The width in pixels the page of BUFFER, a PDF's view, is drawn for its
-window and its zoom, a page fitted whole never taller than the window; NIL
-when no window shows it or pictures are not shown. No wider than the
-frontend can place, 297 cells either way."
+(defun pdf-view-note-shape (view page image)
+  "Keep the shape of PAGE of VIEW as its picture IMAGE has it, when the page is
+taken to be of another (PDF-VIEW-RATIO) by more than a pixel or two of its
+height: it is then drawn again to fit the window by its own."
+  (let ((width (tuatara.frontend:image-width image)) (height (tuatara.frontend:image-height image)))
+    (when (> (abs (- height (/ width (pdf-view-ratio view page)))) 2)
+      (setf (gethash page (pdf-view-own-ratios view)) (/ width height)))))
+
+(defun pdf-view-width (buffer &optional (page (pdf-view-page (pdf-view-of buffer))))
+  "The width in pixels PAGE of BUFFER, a PDF's view, the page shown unless
+given, is drawn for its window and its zoom, a page fitted whole never taller
+than the window; NIL when no window shows it or pictures are not shown. No
+wider than the frontend can place, 297 cells either way."
   (let ((window (buffer-window buffer))
         (view (pdf-view-of buffer)))
     (multiple-value-bind (cell-width cell-height) (picture-cell-pixels)
       (when (and window cell-width)
         (let* ((box-width (* cell-width (max 1 (tuatara.display:window-width window))))
                (box-height (* cell-height (max 1 (tuatara.display:window-height window))))
-               (ratio (pdf-view-ratio view))
+               (ratio (pdf-view-ratio view page))
                (fitted (if (eq (pdf-view-zoom view) :width) box-width (min box-width (* box-height ratio))))
                (most (min (* 297 cell-width) (* 297 cell-height ratio) 8000)))
           (max 16 (floor (min most (* fitted (pdf-view-factor view))))))))))
@@ -473,7 +487,7 @@ page takes little time."
                                 (:copier nil))
   "A page's picture made again for BUFFER, a PDF's view, in the background
 \(PDF-PICTURE-LATER): MAKE, a function of none, makes it; PUT, a function of
-it, keeps it on the editor's thread once it is made."
+it, or of NIL when it was not made, keeps it on the editor's thread."
   (make nil :documentation "The function of none a PDF-PICTURE-JOB makes its picture with.")
   (put nil :documentation "The function a PDF-PICTURE-JOB's picture is kept with, on the editor's thread.")
   (result nil :documentation "The picture a PDF-PICTURE-JOB made, once done."))
@@ -487,18 +501,20 @@ it, keeps it on the editor's thread once it is made."
 (defun pdf-picture-later (buffer make put)
   "Make a picture of a page of BUFFER, a PDF's view, with MAKE, a function of
 none, in a job of BUFFER's, and keep it with PUT, a function of it, on the
-editor's thread once made, the page then shown again."
+editor's thread once made, the page then shown again. Stopped or failed, PUT
+is called with NIL, and the page left as it is shown."
   (tuatara.runtime:start-job-thread (make-pdf-picture-job buffer make put)
                                     (lambda (job) (setf (pdf-picture-job-result job) (funcall make)))
                                     :name "tuatara pdf page"))
 
 (defmethod tuatara.runtime:job-take-in ((job pdf-picture-job))
-  "Keep the picture made, and show the page again with it."
-  (let ((buffer (tuatara.runtime:job-buffer job)))
-    (when (and (eq (tuatara.runtime:job-status job) :done) (pdf-picture-job-result job))
-      (funcall (pdf-picture-job-put job) (pdf-picture-job-result job))
-      (when (pdf-view-of buffer)
-        (pdf-view-show buffer)))))
+  "Keep the picture made, and show the page again with it; tell what keeps it
+when none was made."
+  (let ((buffer (tuatara.runtime:job-buffer job))
+        (made (and (eq (tuatara.runtime:job-status job) :done) (pdf-picture-job-result job))))
+    (funcall (pdf-picture-job-put job) made)
+    (when (and made (pdf-view-of buffer))
+      (pdf-view-show buffer))))
 
 (defun pdf-view-shown-image (buffer entry)
   "The picture of ENTRY, one of the IMAGES of BUFFER's view, as it is shown:
@@ -518,8 +534,9 @@ shown as it was meanwhile."
               (pdf-picture-later buffer (lambda () (dark-image image colours))
                                  (lambda (dark)
                                    (when (equal (pdf-page-picture-dark-generation entry) (cons :making generation))
-                                     (setf (pdf-page-picture-dark-generation entry) generation
-                                           (pdf-page-picture-dark entry) dark))))))
+                                     ;; not made: begun again the next time the page is shown
+                                     (setf (pdf-page-picture-dark-generation entry) (and dark generation))
+                                     (when dark (setf (pdf-page-picture-dark entry) dark)))))))
           (or (pdf-page-picture-dark entry) (pdf-page-picture-image entry)))
         (pdf-page-picture-image entry))))
 
@@ -648,23 +665,25 @@ Nothing is made to ask it."
 \(PDF-VIEW-WANTED-PAGES), as wide as its window and zoom ask, some at once;
 stop those no longer wanted, let go of those past *PDF-VIEW-MEMORY*, and show
 its page."
-  (let ((width (pdf-view-width buffer))
-        (wanted (pdf-view-wanted-pages view)))
+  (let* ((wanted (pdf-view-wanted-pages view))
+         ;; the width of each: a page of another shape than the first is fitted by its own
+         (widths (mapcar (lambda (page) (cons page (pdf-view-width buffer page))) wanted))
+         (width (cdr (first widths))))
     ;; pages no longer wanted, or drawn for a width no longer asked, are not worth finishing
     (dolist (job (pdf-view-job view))
       (unless (and (member (pdf-view-job-page job) wanted)
-                   (or (null width) (eql width (pdf-view-job-width job))))
+                   (or (null width) (eql (cdr (assoc (pdf-view-job-page job) widths)) (pdf-view-job-width job))))
         (setf (car (pdf-view-job-cancel job)) t
               (pdf-view-job view) (remove job (pdf-view-job view)))))
     ;; the page shown first, then those ahead, as wide as the window and zoom ask now, some at once
     (when (and width (or (null (pdf-view-text-job view)) (plusp (length (pdf-view-info view))))
                (not (equal (pdf-view-stopped view) (list (pdf-view-page view) width))))
-      (dolist (page wanted)
-        (when (and (< (length (pdf-view-job view)) *pdf-view-drawing-at-once*)
-                   (not (pdf-view-drawn-as view page width))
-                   (not (find page (pdf-view-job view) :key #'pdf-view-job-page)))
-          (pdf-view-start-page view page width))))
-    (pdf-view-let-go view width)
+      (loop for (page . width) in widths
+            do (when (and (< (length (pdf-view-job view)) *pdf-view-drawing-at-once*)
+                          (not (pdf-view-drawn-as view page width))
+                          (not (find page (pdf-view-job view) :key #'pdf-view-job-page)))
+                 (pdf-view-start-page view page width))))
+    (pdf-view-let-go view widths)
     (pdf-view-show buffer)))
 
 (defun pdf-view-tick (editor)
@@ -721,7 +740,7 @@ question is about is left as it is until the question is answered
   "Take in the page JOB drew for VIEW: kept among VIEW's IMAGES, in place of
 one drawn as wide before; one that could not be drawn kept too, its picture
 NIL, so that it is not tried again and again, and said when it is the page
-shown."
+shown. Its shape is kept when it is not the first page's (PDF-VIEW-NOTE-SHAPE)."
   (tuatara.runtime:debug-report :job "pdf view: page ~d drawn ~d pixels wide~:[, nothing drawn~;, picture ~:*~d~]"
                                 (pdf-view-job-page job) (pdf-view-job-width job)
                                 (and (pdf-view-job-image job) (tuatara.frontend:image-id (pdf-view-job-image job))))
@@ -731,6 +750,8 @@ shown."
             (cons (let ((dark (and (pdf-view-job-image job) (pdf-view-job-result job))))
                     (make-pdf-page-picture page width (pdf-view-job-image job) (car dark) (cdr dark)))
                   (remove (pdf-view-drawn-as view page width) (pdf-view-images view))))
+      (when (pdf-view-job-image job)
+        (pdf-view-note-shape view page (pdf-view-job-image job)))
       (when (and (null (pdf-view-job-image job)) (eql page (pdf-view-page view)))
         (message "Page ~d could not be drawn (T shows its text)" page)))))
 
@@ -755,14 +776,20 @@ could be drawn or not; NIL when there is none."
   (flet ((size (image) (if image (length (tuatara.frontend:image-pixels image)) 0)))
     (+ (size (pdf-page-picture-image entry)) (size (pdf-page-picture-dark entry)))))
 
-(defun pdf-view-let-go (view width)
+(defun pdf-view-let-go (view widths)
   "Let go of the pages VIEW keeps drawn past *PDF-VIEW-MEMORY*: those drawn
-for another width first, then those farthest from the page shown; never the
-page shown as it is drawn now, nor more than 64 kept."
+for another width than the page's of WIDTHS, (PAGE . WIDTH) each, or the shown
+page's for one not among them, first, then those farthest from the page shown;
+never the page shown as it is drawn now, nor more than 64 kept."
   (let* ((page (pdf-view-page view))
+         (width (cdr (assoc page widths)))
          (ranked (sort (copy-list (pdf-view-images view)) #'<
-                       :key (lambda (d) (+ (abs (- (pdf-page-picture-page d) page))
-                                           (if (eql (pdf-page-picture-width d) width) 0 100000)))))
+                       :key (lambda (d)
+                              (+ (abs (- (pdf-page-picture-page d) page))
+                                 (if (eql (pdf-page-picture-width d)
+                                          (cdr (or (assoc (pdf-page-picture-page d) widths) (assoc page widths))))
+                                     0
+                                     100000)))))
          (total 0) (kept '()))
     (loop for entry in ranked
           for count from 0
@@ -1065,12 +1092,16 @@ page before begins, but \\`h' and \\`C-b' move as they do in any text."
 
 (defun pdf-view-last-top (buffer view)
   "The row of the page shown in BUFFER, VIEW's, from which its last rows fill
-the window: 0 for a page fitted whole, or while it is not drawn yet."
+the window: 0 for a page no taller than the window, or while it is not drawn
+yet. A page fitted whole may be a pixel or two taller, which is nothing to
+scroll."
   (let ((window (buffer-window buffer))
         (image (tuatara.buffer:buffer-local buffer :image)))
-    (if (or (null image) (null window) (and (not (eq (pdf-view-zoom view) :width)) (= 1 (pdf-view-factor view))))
-        0
-        (max 0 (- (nth-value 1 (pdf-view-image-cells image)) (tuatara.display:window-height window))))))
+    (if (and image window)
+        (let ((over (- (nth-value 1 (pdf-view-image-cells image)) (tuatara.display:window-height window)))
+              (whole (and (not (eq (pdf-view-zoom view) :width)) (= 1 (pdf-view-factor view)))))
+          (if (<= over (if whole 1 0)) 0 over))
+        0)))
 
 (define-pdf-view-command pdf-view-scroll-down "j"
   "Scroll the page down, and at its end on to the top of the next. In its
@@ -1282,7 +1313,7 @@ when that picture never comes."
              (let ((box (pdf-mark-box mark)) (colours (marked-colours)))
                (pdf-picture-later buffer (lambda () (marked-image image box colours))
                                   (lambda (marked)
-                                    (when (eq (pdf-mark-source mark) image)
+                                    (when (and marked (eq (pdf-mark-source mark) image))
                                       (setf (pdf-mark-image mark) marked)))))
              image))))
 
@@ -1409,7 +1440,7 @@ made of it says."
                                                         (remove-if (lambda (field)
                                                                    (uiop:string-prefix-p "File size:" field))
                                                                    (info-fields (tuatara.text:lenient-string output)))))
-                                        (format nil "~a could not read it: ~a" (first spec) said))))))
+                                        (sandbox-outcome-words outcome said :label (first spec)))))))
                          (lambda (facts)
                            (show-help (format-with-keys
                                        nil (concatenate 'string
@@ -1486,7 +1517,7 @@ PDF made of it holds none of its files."
                        (if (eq outcome :done)
                            (multiple-value-bind (names doubtful) (embedded-names (tuatara.text:lenient-string output))
                              (if doubtful (list* :doubtful names) names))
-                           (list :failed said))))
+                           (list :failed (sandbox-outcome-words outcome said :label detach)))))
                    (lambda (names &aux (doubtful (and (eq (first names) :doubtful) (pop names))))
                      (cond ((eq (first names) :failed)
                             (message "The embedded files could not be read: ~a" (second names)))

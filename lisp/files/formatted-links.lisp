@@ -39,7 +39,7 @@ capital letter; NIL when REGEX is no regular expression."
 to match, for what WORDS says is done with it. The prompt names its kind first
 as a search's does (Regex match file names: ). The files MATCHING (a function of
 a regular expression and the files) gives are listed as it is typed, the files
-found in the background meanwhile \(CALL-WITH-FORMATTED-FILES);
+found in the background meanwhile (CALL-WITH-FORMATTED-FILES);
 \\<pattern>\\[search-toggle-regex] switches to literal text and back.
 \\<pattern-answer>\\[pattern-finish] takes what is typed, whichever file is
 selected, be it a regular expression or literal text with its special characters
@@ -66,33 +66,35 @@ waiting for it to be mended."
     (keep-typed-pattern (make-pattern-entry typed regex))
     (pattern-regex typed regex)))
 
-(defun show-formatted-files (title keep)
+(defun show-formatted-files (title keep safe)
   "List your files with formatted names whose path from
 *FORMATTED-FILE-DIRECTORY* KEEP is true of, found in the background, under
-TITLE, to choose one to visit (READ-FORMATTED-FILE)."
+TITLE, to choose one to visit (READ-FORMATTED-FILE), with SAFE safely."
   (let ((chosen (read-formatted-file title :keep keep :preview t)))
     (when chosen
-      (visit-path (concatenate 'string (directory-name *formatted-file-directory*) chosen)))))
+      (visit-path (concatenate 'string (directory-name *formatted-file-directory*) chosen) :safe safe))))
 
-(defun show-files-matching (scanner pattern)
+(defun show-files-matching (scanner pattern safe)
   "List your files with formatted names whose names SCANNER matches, made of
-PATTERN, to choose one to visit."
+PATTERN, to choose one to visit, with SAFE safely."
   (show-formatted-files (format nil "Files matching ~a: " pattern)
-                        (lambda (relative) (cl-ppcre:scan scanner relative))))
+                        (lambda (relative) (cl-ppcre:scan scanner relative))
+                        safe))
 
-(defun follow-formatted-files-link (regex)
+(defun follow-formatted-files-link (regex &optional safe)
   "List your files with formatted names whose names REGEX matches, to choose
-one to visit, as a link match-formatted-files-link makes is followed."
+one to visit, with SAFE safely, as a link match-formatted-files-link makes is
+followed."
   (multiple-value-bind (scanner why) (tuatara.syntax:compile-pattern-or-why regex :untrusted t)
-    (cond (scanner (show-files-matching scanner regex))
+    (cond (scanner (show-files-matching scanner regex safe))
           ((typep why 'tuatara.syntax:pattern-refused) (message "~a: ~a" regex why))
           (t (message "~a is no regular expression" regex)))))
 
-(defun follow-denote-files-link (query)
+(defun follow-denote-files-link (query &optional safe)
   "List your files with formatted names whose names QUERY matches, to choose
-one to visit, where a denote:query-filenames: link leads. The scheme is the
-one the notes' own links carry, so this name keeps it."
-  (show-files-matching (denote-files-scanner query :untrusted t) query))
+one to visit, with SAFE safely, where a denote:query-filenames: link leads.
+The scheme is the one the notes' own links carry, so this name keeps it."
+  (show-files-matching (denote-files-scanner query :untrusted t) query safe))
 
 (define-command match-formatted-files-link (:cursors :once)
   "Insert a link to your files with formatted names whose names match a

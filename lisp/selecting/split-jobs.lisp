@@ -62,11 +62,26 @@ stretch starts to what the last ends."
   "How a split finds REGEXP, the MATCHER the search prompt's replacements use
 too (MAKE-PATTERN-MATCHER). Case is ignored when it has no capital letter. It
 is found as literal text when nothing in it is special. ^ and $ match at every
-kind of line end. It is always compiled for a block's rows (BLOCK), whose
-parts of lines are matched as text. Signals why when it does not compile."
+kind of line end. It is always compiled for a block's rows (BLOCK), whose parts
+of lines are matched as text. One that looks ahead over any number of lines is
+always found thoroughly, all it needs read (TUATARA.SYNTAX:*LOOK-MOST*).
+Signals why when it does not compile."
   (multiple-value-bind (matcher problem)
       (make-pattern-matcher regexp :regex t :compiled block)
-    (or matcher (refuse "Regexp ~a: ~a" regexp problem))))
+    (cond ((null matcher) (refuse "Regexp ~a: ~a" regexp problem))
+          ((and (matcher-looks-far-p matcher) (not (tuatara.syntax:regex-thorough-p (matcher-scanner matcher))))
+           (let ((tuatara.syntax:*regex-thorough* t)) (split-matcher regexp block)))
+          (t matcher))))
+
+(defun split-missed-words (cell matcher)
+  "What the words saying what a split or a jump found with MATCHER end with when
+the scan that noted so in CELL (TUATARA.SYNTAX:*SCAN-CUT-SHORT*) may have missed
+a match, naming the command that finds it when there is one; else the empty
+string."
+  (if (and (eq t (car cell)) (eq (matcher-kind matcher) :regex)
+           (not (tuatara.syntax:regex-thorough-p (matcher-scanner matcher))))
+      (format nil "; a long match may be missed: ~(~a~) finds it" 'split-selection-thorough)
+      (cut-short-words cell)))
 
 (defun stretch-holding (groups from to)
   "The stretch of GROUPS (SCOPE-GROUPS) that holds the text from FROM to TO, as
@@ -83,7 +98,7 @@ going on from FROM. Matches are found within the stretch of GROUPS each is
 part of (none in the text between stretches). A match may run on past TO to
 the stretch's end, and the empty match at the stretch's end is included when
 the piece ends it. For a block, the matches are found within each of the rows
-the piece holds, with its line before it as the pattern's context
+the piece holds, with the text before it as the pattern's context
 \(TUATARA.SYNTAX:MAP-SLICE-MATCHES). The empty match at its end is included, and
 the search starts from the whole row FROM is in (a caller that starts after a
 match passes over those before it). A stretch with no text, and a row the
@@ -103,7 +118,7 @@ empty one neither. True when FUNCTION stopped it."
                  (when (and halt (zerop (logand (incf rows) 1023)) (funcall halt)) (return-from each-row nil))
                  (let ((s (if wide line s)) (e (if wide line-end e)))
                    (unless (= s e)
-                     (when (tuatara.syntax:map-slice-matches function rope (matcher-scanner matcher) line s e
+                     (when (tuatara.syntax:map-slice-matches function rope (matcher-scanner matcher) s e
                                                              :decoder decoder :texts texts)
                        (return-from each-row t)))))
                ;; from the start of the line FROM is in: the rows are read whole, and a
@@ -145,42 +160,44 @@ it. HALT is asked now and then whether to give way."
   "About how many octets of a large rectangle's rows are read at once while a
 replacement asks at each match in it (BLOCK-NEXT-MATCH).")
 
-(defun block-next-match (buffer matcher block low high &key stop)
+(defun block-next-match (buffer matcher block low high)
   "A NEXT-MATCH for QUERY-REPLACE-LOOP over the rows of BLOCK, a BLOCK-SCOPE,
-the lines of BUFFER from LOW below HIGH: from an offset, the next match within
-the block's columns, each told where it stands after the replacements made since
-\(ASKED-WHERE-IT-STANDS). The rows are read as the asking comes to them, about
-*BLOCK-ASKING-OCTETS* at a time, never the block ahead: a row's part is matched
-as text of its own, so the rows are not walked as one stretch is
-\(PIECES-NEXT-MATCH). STOP is asked now and then while rows are read, and
-:STOPPED is the answer then. As a second value, a function of an offset giving
-four values for \\`!': the matches left on the rows read, told where they stand
-now; where the rows not yet read begin (NIL when all are read) and where the
-block ends, both as they stood when the asking began; and how far the answers
-have moved them since."
+the lines of BUFFER from LOW below HIGH: from an offset and a HALT, asked now
+and then whether to give way, the next match within, or :STOPPED once HALT
+answered true, the block's columns, each told where it stands after the
+replacements made since (ASKED-WHERE-IT-STANDS). The rows are read as the
+asking comes to them, about *BLOCK-ASKING-OCTETS* at a time, never the block
+ahead: a row's part is matched as text of its own, so the rows are not walked
+as one stretch is (PIECES-NEXT-MATCH). As a second value, a function of an
+offset, a HALT after it as after a REST's (ASKED-WHERE-IT-STANDS), giving four
+values for \\`!': the matches left on the rows read, told where they stand now;
+where the rows not yet read begin (NIL when all are read) and where the block
+ends, both as they stood when the asking began; and how far the answers have
+moved them since."
   (let ((rope (tuatara.buffer:buffer-text buffer))
         (row low)
         (queue '()))
     (flet ((from (pos) (member-if (lambda (m) (>= (first m) pos)) queue))
-           (read-rows ()
+           (read-rows (halt)
              ;; through the end of the line a batch's octets on; true when a key cut it short
              (let* ((to (min high (1+ (tuatara.text:rope-line-end rope (min (1- high) (+ row *block-asking-octets*))))))
                     (stopped nil)
                     (found (block-matches rope matcher block (list (cons row to))
-                                          :halt (and stop (lambda () (and (funcall stop) (setf stopped t)))))))
+                                          :halt (lambda () (and (funcall halt) (setf stopped t))))))
                (unless stopped
                  (setf queue found
                        row to))
                stopped)))
       (asked-where-it-stands
        buffer
-       (lambda (pos)
+       (lambda (pos halt)
          (loop
            (setf queue (from pos))
            (cond (queue (return (first queue)))
                  ((>= row high) (return nil))
-                 ((read-rows) (return :stopped)))))
-       (lambda (pos)
+                 ((read-rows halt) (return :stopped)))))
+       (lambda (pos halt)
+         (declare (ignore halt))
          (values (from pos) (and (< row high) row) high))))))
 
 (defun piece-search (offsets rope matcher scope groups from to &key limit counter folds hidden halt seen count-on)
@@ -332,8 +349,10 @@ the selection the search let go as it began, is given back
                                              collect (cons (aref offsets k) (aref offsets (1+ k))))))
                     (before *split*)
                     ;; point stays where moving about meanwhile left it: the verbs go to the places
-                    (said (hold-split buffer regexp spans words
-                                      :move nil :hidden (car (search-rewrite-hidden job)))))
+                    (said (format nil "~a~a"
+                                  (hold-split buffer regexp spans words
+                                              :move nil :hidden (car (search-rewrite-hidden job)))
+                                  (split-missed-words (rewrite-cut-short job) (search-rewrite-matcher job)))))
                (if (eq *split* before)
                    (progn (selection-given-back buffer job selection) said)
                    (armed-between-commands said)))))))

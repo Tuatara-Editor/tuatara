@@ -52,6 +52,88 @@ whose state changed, and those whose file changed again."
           (is equal (list b) (wait-for-looks))
           (is eq :deleted (tuatara.io:file-disk-state b)))))))
 
+(defmacro with-directory-changes ((changes directory) &body body)
+  "Run BODY with CHANGES, a new DIRECTORY-CHANGES, and DIRECTORY, a new directory's native name ending in /."
+  (let ((dir (gensym "DIR")))
+    `(with-test-directory (,dir)
+       (let ((,directory (namestring ,dir)) (,changes (tuatara.io:make-directory-changes)))
+         (unwind-protect (progn ,@body) (tuatara.io:directory-changes-close ,changes))))))
+
+(define-test (files-changed-on-disk link-of-a-name-not-utf-8-told)
+  ;; a link whose name is not UTF-8, beside a regular file its name would be taken for: the directory has changed
+  (with-directory-changes (changes dir)
+    (put-file (sb-ext:parse-native-namestring (concatenate 'string dir "a?")) "")
+    (tuatara.io:directory-changes-note changes dir :owner)
+    (let ((link (concatenate 'string dir "a" (string (code-char #xDCFF)))))
+      (sb-posix:symlink "/etc" link)
+      (is equal (list (string-right-trim "/" dir)) (tuatara.io:directory-changes-take changes :owner))
+      ;; the clearing up after a test cannot read its name
+      (sb-posix:unlink link))))
+
+(define-test (files-changed-on-disk moved-directory-s-watch-ended)
+  ;; a directory watched, then moved: told, and the system's watch of it ended with the table's
+  (with-directory-changes (changes dir)
+    (let ((in (concatenate 'string dir "in")))
+      (sb-posix:mkdir in #o700)
+      (tuatara.io:directory-changes-note changes in :owner)
+      (flet ((watches ()
+               (count-if (lambda (line) (search "inotify wd" line))
+                         (uiop:read-file-lines (format nil "/proc/self/fdinfo/~d"
+                                                       (tuatara.io::directory-changes-fd changes))))))
+        (is = 1 (watches))
+        (sb-posix:rename in (concatenate 'string dir "moved"))
+        (is equal (list in) (tuatara.io:directory-changes-take changes :owner))
+        (is = 0 (watches))))))
+
+(define-test (files-changed-on-disk watched-directory-noted-again-at-the-limit)
+  ;; a directory watched stays so when noted again with no room for more, and dropped leaves no watch
+  (with-directory-changes (changes dir)
+    (let ((most tuatara.io::*directory-changes-most*))
+      (unwind-protect
+           (progn
+             (setf tuatara.io::*directory-changes-most* 1)
+             (dotimes (n 2)
+               (tuatara.io:directory-changes-note changes dir :owner)
+               (false (tuatara.io:directory-changes-polled-p changes :owner)))
+             ;; no watch to be had for it any more: told by its stamp, the watch before not kept
+             (with-functions-replaced ((tuatara.io::inotify-watch (constantly nil)))
+               (tuatara.io:directory-changes-note changes dir :owner))
+             (true (tuatara.io:directory-changes-polled-p changes :owner))
+             (is = 0 (hash-table-count (tuatara.io::directory-changes-wds changes)))
+             (tuatara.io:directory-changes-note changes dir :owner)
+             (tuatara.io:directory-changes-drop changes :owner)
+             (is = 0 (hash-table-count (tuatara.io::directory-changes-wds changes))))
+        (setf tuatara.io::*directory-changes-most* most)))))
+
+(define-test (files-changed-on-disk every-entry-asked-for-after-places)
+  ;; a directory noted for its directories and links, then for every entry: a regular file made there is told, and
+  ;; still once noted for the places again
+  (with-directory-changes (changes dir)
+    (dolist (what '(:places :any :places))
+      (tuatara.io:directory-changes-note changes dir :owner :what what))
+    (put-file (concatenate 'string dir "plain.txt") "")
+    (is equal (list (string-right-trim "/" dir)) (tuatara.io:directory-changes-take changes :owner))))
+
+(define-test (files-changed-on-disk looked-at-twice-is-one-change)
+  ;; buffers whose files changed, looked at twice before that is taken in, are changed, not grown as well
+  (with-test-directory (dir)
+    (let ((buffers (loop for name in '("a" "b" "c")
+                         collect (tuatara.io:visit-file (put-file (merge-pathnames name dir) "x")))))
+      (unwind-protect
+           (progn
+             (dolist (buffer buffers) (replace-by-rename (tuatara.buffer:buffer-file buffer) "changed"))
+             (dotimes (k 2)
+               (sb-concurrency:send-message
+                tuatara.io::*look-results*
+                (cons :news (loop for buffer in buffers
+                                  for path = (tuatara.buffer:buffer-file buffer)
+                                  collect (list buffer path (tuatara.io:buffer-file-stamp buffer)
+                                                (tuatara.io:path-stamp path))))))
+             (multiple-value-bind (changed again) (tuatara.io:take-file-looks)
+               (is equal buffers changed)
+               (is equal '() again)))
+        (mapc #'tuatara.buffer:kill-buffer buffers)))))
+
 (define-test (files-changed-on-disk own-saves-are-quiet)
   (with-slow-polling
     (with-test-directory (dir)
@@ -67,6 +149,19 @@ whose state changed, and those whose file changed again."
           ;; a change after the save is still heard of
           (replace-by-rename path "theirs")
           (is equal (list b) (wait-for-looks)))))))
+
+(define-test (files-changed-on-disk growth-of-a-file-with-two-names-leaves-its-access-time)
+  ;; a file with another name may be evidence under it: following it as it grows changes its access time no more
+  ;; than visiting it does
+  (with-test-directory (dir)
+    (let ((path (put-file (merge-pathnames "linked.log" dir) (format nil "one~%"))))
+      (sb-posix:link (namestring path) (namestring (merge-pathnames "other.log" dir)))
+      (sb-posix:utime (namestring path) 1000 (- (get-universal-time) 100000))
+      (with-visited (b path)
+        (is = 1000 (atime-of path) "visited")
+        (append-on-disk path (format nil "two~%"))
+        (is = 4 (tuatara.io:append-from-disk b))
+        (is = 1000 (atime-of path) "followed")))))
 
 (define-test (files-changed-on-disk large-growth-copied-once)
   ;; a file grown by much more than the tail kept is followed, its new tail
@@ -616,9 +711,18 @@ whose state changed, and those whose file changed again."
     (tuatara.io::send-watcher (list :no-such-request))
     (sleep 0.2)
     (true (sb-thread:thread-alive-p watcher) "alive after a request it does not know")
+    ;; work handed to it is done there, one piece that fails costing no other
+    (let ((there nil) (done (sb-thread:make-semaphore)))
+      (true (tuatara.io:call-on-watcher (lambda () (error "no"))))
+      (true (tuatara.io:call-on-watcher (lambda ()
+                                          (setf there sb-thread:*current-thread*)
+                                          (sb-thread:signal-semaphore done))))
+      (true (sb-thread:wait-on-semaphore done :timeout 30))
+      (is eq watcher there))
     (sb-thread:terminate-thread watcher)
     (sb-thread:join-thread watcher :default nil)
     (is = (1- open) (inotify-descriptors))
+    (false (tuatara.io:call-on-watcher (constantly nil)) "none runs")
     ;; the next request starts another
     (tuatara.io::send-watcher (list :watch tuatara.io::*watched*))
     (sleep 0.1)
@@ -631,6 +735,40 @@ whose state changed, and those whose file changed again."
           do (setf news (union news (tuatara.io:take-directory-news) :test #'string=))
              (sleep 0.05))
     news))
+
+(define-test (files-changed-on-disk change-just-before-a-directory-is-watched)
+  ;; a file made after a directory's list was read and before its watch begins is told of, whenever that was and
+  ;; whatever the clock of its file system; a directory as it was read is not, and one whose reading is not known is
+  (with-test-directory (dir)
+    (let* ((names (loop for name in '("changed" "settled" "unknown")
+                        collect (format nil "~a~a/" (namestring dir) name)))
+           (stamps (make-hash-table :test 'equal)))
+      (mapc #'ensure-directories-exist names)
+      (flet ((read-at (directory)
+               (setf (gethash directory stamps) (nth-value 2 (tuatara.io:list-directory directory)))))
+        (mapc #'read-at names)
+        (is equal '(nil nil nil) (mapcar (lambda (name) (gethash name stamps)) names)
+            "no stamp to go by for a directory changed just before")
+        (sleep 0.2)
+        (mapc #'read-at names)
+        (true (every (lambda (name) (gethash name stamps)) names)))
+      (destructuring-bind (changed settled unknown) names
+        (put-file (concatenate 'string changed "new.txt") "x")
+        ;; as on a server whose clock is far behind
+        (sb-posix:utime (string-right-trim "/" changed) 1000000000 1000000000)
+        (unwind-protect
+             (progn
+               (tuatara.io:watch-directories
+                (list (cons (list changed settled) (lambda (directory) (gethash directory stamps)))
+                      (list (list unknown))))
+               (is equal (list changed unknown) (sort (directory-news-within 1) #'string<))
+               ;; followed by two parts, one having read it at another time: told of
+               (tuatara.io:watch-directories '())
+               (tuatara.io:watch-directories
+                (list (cons (list settled) (lambda (directory) (gethash directory stamps)))
+                      (cons (list settled) (lambda (directory) (declare (ignore directory)) (gethash changed stamps)))))
+               (is equal (list settled) (directory-news-within 1)))
+          (tuatara.io:watch-directories '()))))))
 
 (define-test (files-changed-on-disk directories-watched)
   (with-test-directory (dir)
@@ -646,14 +784,14 @@ whose state changed, and those whose file changed again."
            (progn
              (setf tuatara.io::*poll-interval* 1/4)
              ;; one directory listed by two names: a change told for both
-             (tuatara.io:watch-directories (list real link gone missing))
+             (tuatara.io:watch-directories (list (list (list real link gone missing))))
              (directory-news-within 0.5)
              (alexandria:write-string-into-file "x" (format nil "~anew.txt" real))
              (let ((news (directory-news-within 1.5)))
                (true (member real news :test #'string=))
                (true (member link news :test #'string=)))
              ;; one name no longer watched: the other still is
-             (tuatara.io:watch-directories (list link gone missing))
+             (tuatara.io:watch-directories (list (list (list link gone missing))))
              (directory-news-within 0.5)
              (alexandria:write-string-into-file "y" (format nil "~aother.txt" real))
              (true (member link (directory-news-within 1.5) :test #'string=))
@@ -677,7 +815,7 @@ whose state changed, and those whose file changed again."
       (unwind-protect
            (progn
              (setf tuatara.io::*poll-interval* 1/4)
-             (tuatara.io:watch-directories (list build))
+             (tuatara.io:watch-directories (list (list (list build))))
              (directory-news-within 0.5)
              (uiop:delete-directory-tree (pathname build) :validate t)
              (true (member build (directory-news-within 1) :test #'string=))
@@ -701,7 +839,7 @@ whose state changed, and those whose file changed again."
       (let ((buffer (tuatara.io:visit-file path)))
         (unwind-protect
              (progn
-               (tuatara.io:watch-directories (list watched))
+               (tuatara.io:watch-directories (list (list (list watched))))
                (directory-news-within 0.5)
                (let ((old tuatara.io::*watcher*))
                  (sb-thread:terminate-thread old)

@@ -101,8 +101,9 @@ step for undo. After typing "weekend" and deleting the "d" with ~DEL~, one ~u~
 3. Press ~DEL~ three times. The last letters of the name go.
 4. Press ~C-g~. The mode line shows =TUATARA[N]= again. Press ~DEL~ once more.
    Nothing happens, because ~DEL~ changes no text in NORMAL state.
-5. Press ~u~ (non-modal: ~C-x u~). All the typing goes in one step and the buffer
-   is empty again. Press ~U~ (non-modal: ~C-x U~) and all of it comes back.
+5. Press ~u~ (non-modal: ~C-x u~). All the typing goes in one step and the
+   buffer is empty again. Press ~U~ (non-modal: ~C-x U~) and all of it comes
+   back.
 6. Press ~A~ to type at the end of the line. Type =oha.=, which finishes
    the name again. Press ~C-g~.
 7. Press ~C-x C-s~ to save.
@@ -139,6 +140,10 @@ tone, goes as one character. A number first deletes that many, and a negative
 number deletes the other way. A Windows line end, a carriage return and a
 newline, counts as one.
 
+With text selected, ~DEL~ and ~<delete>~ delete the selection. It is not put in
+the kill ring, so ~C-y~ still pastes what you cut before. ~C-w~ is the key that
+cuts it.
+
 In NORMAL state ~d~ does the same job and also works on a selection. Without a
 selection it deletes the character under the cursor. It keeps no copy, because
 a character under the cursor is a slip being corrected and not a cut. With a
@@ -154,8 +159,9 @@ explains, and then ~d~. Press ~m w~ again before ~d~ to take one more word.
 
 | Modal | Non-modal            | Command                    | What it does           |
 |-------+----------------------+----------------------------+------------------------|
-| none  | ~DEL~                | =delete-backward-char=     | Deletes the character before the cursor. A number deletes that many. |
-| none  | ~C-d~, ~<delete>~    | =delete-char=              | Deletes the character after the cursor. A negative number deletes backwards. |
+| none  | ~DEL~                | =delete-backward-char=     | Deletes the selection, or with none the character before the cursor. A number deletes that many characters. |
+| none  | ~<delete>~           | =delete-forward-char=      | Deletes the selection, or with none the character after the cursor. A number deletes that many characters. |
+| none  | ~C-d~                | =delete-char=              | Deletes the character after the cursor, and leaves a selection alone. A negative number deletes backwards. |
 | ~d~   | ~C-z d~              | =delete-selection-or-char= | In NORMAL state. Cuts the selection, or deletes the characters under the cursor. A line selection takes the whole lines. |
 | ~D~   | ~C-k~                | =kill-line=                | Cuts the rest of the line. At the end of a line, or with only spaces and tabs after the cursor, it cuts the line break too, which joins the next line on. A number cuts to the start of the line that many lines on, 0 cuts back to the start of the line, and a negative number cuts back that many lines. ~D~ is for NORMAL state. |
 | none  | ~C-S-<backspace>~    | =kill-whole-line=          | Cuts the whole line and its line break. A number cuts that many lines. |
@@ -189,7 +195,8 @@ ring over it, and chapter 4 describes it.
 2. The flour should come before the milk. The cursor is on the last line. Press
    ~C-x C-t~. The flour line and the milk line trade places.
 3. Press ~g g~ (non-modal: ~M-<~) to go to the top, then ~M-u~. The title
-   becomes =PANCAKES=. Press ~u~ (non-modal: ~C-x u~) and it is =Pancakes= again.
+   becomes =PANCAKES=. Press ~u~ (non-modal: ~C-x u~) and it is =Pancakes=
+   again.
 4. Press ~j~ (non-modal: ~C-n~) to go to the eggs line. Press ~d~. The first
    letter goes. Press ~.~. The next letter goes. Press ~u~ twice.
 5. Press ~g h~ (non-modal: ~C-a~) to go to the start of the line, then
@@ -230,8 +237,8 @@ the thing at the mark.
 Every change can be undone, back to the file as you opened it. Nothing is let
 go unless you set =*undo-limit*=. Undo also covers work Tuatara does in the
 background. A replacement or a sort of a large file is one step, and it stands
-where you gave it: while it runs you can keep typing, and ~u~ (non-modal: ~C-x u~)
-takes back your edits first and then the background job.
+where you gave it: while it runs you can keep typing, and ~u~ (non-modal:
+~C-x u~) takes back your edits first and then the background job.
 
 When an undo or a redo leaves the text shorter, the window moves back so that
 no rows stay empty below its end while lines are hidden above: undoing a long
@@ -241,13 +248,13 @@ paste in a short file shows the whole file again from its first line.
 
 | Modal | Non-modal             | Command              | What it does                       |
 |-------+-----------------------+----------------------+------------------------------------|
-| ~u~   | ~C-x u~               | =undo=               | Undoes the last change. In a narrowed buffer a change outside the part shown is undone too, and the echo area says so. |
-| ~U~   | ~C-x U~               | =redo=               | Redoes the last change you undid. The cursor goes after the text that comes back. |
+| ~u~   | ~C-x u~               | =undo=               | Undoes the last change. A number undoes that many, and ~C-u~ alone just one. In a narrowed buffer a change outside the part shown is undone too, and the echo area says so. |
+| ~U~   | ~C-x U~               | =redo=               | Redoes the last change you undid. A number redoes that many, and ~C-u~ alone just one. The cursor goes after the text that comes back. |
 | ~.~   | ~C-x z~               | =repeat=             | Runs the last command again, with the number it had. |
 | none  | ~C-u~                 | =universal-argument= | Starts a number for the next command. See "Repeat counts". |
 
-~u~ and ~U~ (non-modal: ~C-x u~, ~C-x U~) work in NORMAL state. The other keys work
-in both states.
+~u~ and ~U~ (non-modal: ~C-x u~, ~C-x U~) work in NORMAL state. The other keys
+work in both states.
 
 =repeat= is the key for "do that again". If the last command acted on a
 selection, the selection is made again first, as large as before, from the
@@ -265,15 +272,16 @@ A number given to ~.~ replaces the one the command had. After ~C-u 3 d~, a plain
 
 | Setting        | Default  | What it changes                              |
 |----------------+----------+----------------------------------------------|
-| =*undo-limit*= | =nil=    | The most memory, in bytes or words such as ="512M"=, that one buffer's undo history may hold. =nil= keeps every change. With a limit, the oldest changes go first, down to about three quarters of it, and never the newest. |
+| =*undo-limit*= | =nil=    | The most memory, in bytes or words such as ="512M"=, that one buffer's undo history may hold. =nil= keeps every change. With a limit, the oldest changes go first, down to about three quarters of it, and never the newest; what one command changed is let go whole or not at all, once the command has ended. |
 
 ** Repeat counts
 
 A number before a command makes it act that many times, or on that many
 things. Type ~C-u~, then the digits, then the command: ~C-u 3 d~ deletes three
-characters and ~C-u 12 M-u~ puts twelve words in capitals. ~C-u~ alone means 4,
-~C-u C-u~ means 16, and ~C-u -~ before a command gives it a negative number.
-While you type the number, the echo area shows it.
+characters and ~C-u 12 M-u~ puts twelve words in capitals. ~C-u~ alone means 4
+unless the entry says otherwise, ~C-u C-u~ means 16, and ~C-u -~ before a
+command gives it a negative number. While you type the number, the echo area
+shows it.
 
 Each command in this chapter says what its number does. A command whose entry
 says nothing about a number does not use one.
@@ -283,9 +291,9 @@ says nothing about a number does not use one.
 ~C-q~ reads the next key and puts in the character it stands for, whatever that
 key does otherwise. ~C-q TAB~ puts in a real tab character. ~C-q C-l~ puts in a
 form feed, the character that ends a page, and ~C-q RET~ puts in a carriage
-return. A number first puts the character in that many times. A number so large that
-it would fill the buffer is refused once you have given the character, and 0
-types nothing.
+return. A number first puts the character in that many times. A number so large
+that it would fill the buffer is refused once you have given the character, and
+0 types nothing.
 
 For letters your keyboard lacks there are three ways. You can type a character
 by its Unicode name with ~C-x 8 RET~, by a digraph (two keys that stand for one
@@ -409,7 +417,7 @@ turn it on, and it never runs in a file opened safely or shown as bytes.
 |-------+------------------------------+-------------------------------+---------------------------------|
 | none  | ~M-x spellcheck-mode~        | =spellcheck-mode=             | Marks the words spelt wrong in this buffer, or stops. |
 | none  | ~M-x global-spellcheck-mode~ | =global-spellcheck-mode=      | The same for every buffer.      |
-| ~z n~ | ~C-z z n~                    | =spellcheck-next=             | Goes to the next word spelt wrong. A number goes that many on. |
+| ~z n~ | ~C-z z n~                    | =spellcheck-next=             | Goes to the next word spelt wrong. A number goes that many on, a negative one back. |
 | ~z p~ | ~C-z z p~                    | =spellcheck-previous=         | Goes to the word spelt wrong before the cursor. |
 | ~z =~ | ~C-z z =~                    | =spellcheck-correct=          | Offers suggestions for the word, lets you type a replacement, or keeps the word as right. |
 | ~z g~ | ~C-z z g~                    | =spellcheck-add-word=         | Adds the word to your own word list for a language. Other programs that use enchant share that list. |
@@ -481,8 +489,14 @@ Tuatara never waits on it. With a number, a sort runs in descending order.
 None of these has a key. Run them with ~M-x~. =flush-lines= and =keep-lines= use
 the same pattern rules as search, which chapter 6 describes. In a CSV file or a
 log they first ask which column to try the pattern on, and a header line always
-stays. A line longer than 16 MiB would have its column tried on its first
-16 MiB alone, so then nothing is deleted, and the echo area says so.
+stays. A CSV record that runs over several lines is kept or deleted whole, even
+when only one of its lines is selected. A quoted field that is never closed, or
+is open for more than 16 MiB, leaves it unknown where its record ends: nothing
+from that record on is deleted or sorted, and the echo area names its line. A
+line longer than 16 MiB would have its column tried on its first 16 MiB alone,
+so then nothing is deleted, and the echo area says so. The same holds for a
+match longer than the megabyte that is looked for: as which lines it lies on is
+not known, both commands then delete nothing and say why.
 
 A selection of any size can be sorted by line, reversed or cleared of duplicate
 lines: past 32 MB or about four million lines the work goes to disk in pieces.
@@ -513,11 +527,11 @@ A number before ~C-x e~ plays that many times, and 0 plays until a play fails. A
 play fails when a command in it fails, a search finds nothing or a move cannot
 go on. A selection that finds nothing to select, such as ~m I~ away from any
 bracket, fails it too, and so does a motion at many cursors that drops some
-(chapter 5). ~e~ pressed straight after a play plays once more, and again, until you
-press another key. Each play is one step for undo. A long run shows its progress
-in the mode line as =Played 120/300=, and ~C-g~ stops it between two plays.
-~C-g~ while recording gives the recording up, and the keys recorded before it
-are kept. In INSERT state the first ~C-g~ only leaves INSERT state.
+(chapter 5). ~e~ pressed straight after a play plays once more, and again, until
+you press another key. Each play is one step for undo. A long run shows its
+progress in the mode line as =Played 120/300=, and ~C-g~ stops it between two
+plays. ~C-g~ while recording gives the recording up, and the keys recorded
+before it are kept. In INSERT state the first ~C-g~ only leaves INSERT state.
 
 Tuatara keeps one recording at a time, and a new one takes its place. To keep
 more than one, give each a name with ~M-x name-recorded-keys~ before you record
@@ -535,8 +549,8 @@ block of columns, a place or a number.
    lines are numbered. The last play meets the end of the buffer when it
    moves down, so the echo area says =Stopped after 3 of 4 plays: End of
    buffer=, but the number is already in.
-4. Press ~u~ (non-modal: ~C-x u~) four times. The four plays are taken back one at
-   a time.
+4. Press ~u~ (non-modal: ~C-x u~) four times. The four plays are taken back one
+   at a time.
 #+end_try
 
 *** Commands
@@ -546,7 +560,7 @@ block of columns, a place or a number.
 | none  | ~C-x (~                               | =start-recording-keys=            | Starts recording keys.            |
 | none  | ~C-x )~                               | =stop-recording-keys=             | Ends the recording. The keys are kept for ~C-x e~. |
 | none  | ~C-x e~                               | =play-recorded-keys=              | Plays the recorded keys. A number plays them that many times. |
-| none  | ~M-x insert-keys-counter~             | =insert-keys-counter=             | Types a number and adds 1 to it, so recorded keys number the lines as they go. A number first adds that number. |
+| none  | ~M-x insert-keys-counter~             | =insert-keys-counter=             | Types a number and adds 1 to it, so recorded keys number the lines as they go. A number first adds that number. ~C-u~ alone types the last number again and adds nothing. |
 | none  | ~M-x set-keys-counter~                | =set-keys-counter=                | Sets the number typed next, which may be below 0 (=-5=). |
 | none  | ~M-x set-keys-counter-format~         | =set-keys-counter-format=         | Sets how the counter is written: =%d= for the number, =%03d= for three digits with zeros, =%3d= with spaces before, =%-3d= with spaces after, and =Item %d.= for =Item 7.= |
 | none  | ~M-x name-recorded-keys~              | =name-recorded-keys=              | Gives the recorded keys a name, which then plays them as =M-x NAME=. The name lasts while Tuatara runs. |

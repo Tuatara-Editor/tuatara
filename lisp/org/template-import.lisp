@@ -39,7 +39,17 @@ met.")
   (keys (make-hash-table :test 'equal)
         :documentation "The key TEMPLATE-IMPORT gave each label, by the list of the label's words, and for
 each key given the last number put after it.")
-  (notes '() :documentation "What TEMPLATE-IMPORT says of its import."))
+  (notes '() :documentation "What TEMPLATE-IMPORT says of its import.")
+  (details '() :documentation "What TEMPLATE-IMPORT says in *Messages* alone, lines, the last first.")
+  (names (make-hash-table :test 'equal)
+         :documentation "The names TEMPLATE-IMPORT gave what a person had named, each by its kind and that name; and
+by each kind how many.")
+  (kept-names (make-hash-table)
+              :documentation "What stays in the template of TEMPLATE-IMPORT though it may name somebody: by kind a table
+of names.")
+  (taken '()
+         :documentation "What TEMPLATE-IMPORT took out of the document, an alist of a kind and the names of that
+kind."))
 
 (defvar *template-import* nil
   "The TEMPLATE-IMPORT under way.")
@@ -87,7 +97,8 @@ those that ask (enter, insert, type, your) left out at its beginning."
   (loop for rest on (cl-ppcre:all-matches-as-strings "[^\\W_]+" (string-downcase text))
         while (and (rest rest)
                    (member (first rest)
-                           '("enter" "insert" "type" "add" "select" "choose" "your" "the" "click" "or" "tap" "here" "to")
+                           '("enter" "insert" "type" "add" "select" "choose" "your" "the" "click" "or" "tap" "here"
+                             "to")
                            :test #'string=))
         finally (return rest)))
 
@@ -135,7 +146,11 @@ next _3."
 document had in it, EXAMPLE; LABEL, how the document named it; FORMAT, a
 date's; CHOICES, a list's. A key met before keeps its first description."
   (let ((import *template-import*) (added (list (list key kind example label format choices))))
+    ;; a new note has its own author
+    (when (string= key "author") (setf (third (first added)) nil))
+    (dolist (choice choices) (template-import-kept :choices choice))
     (unless (gethash key (template-import-known import))
+      (when (and (third (first added)) (find-if #'alphanumericp example)) (template-import-kept :examples example))
       (setf (gethash key (template-import-known import)) (first added))
       (if (template-import-last-field import)
           (setf (cdr (template-import-last-field import)) added)
@@ -145,6 +160,182 @@ date's; CHOICES, a list's. A key met before keeps its first description."
 (defun template-import-note (words)
   "Note WORDS, a sentence, to say of the import when it is done; said once."
   (pushnew words (template-import-notes *template-import*) :test #'string=))
+
+(defun template-import-detail (words)
+  "Note WORDS, a line, to say in *Messages* alone when the import is done."
+  (push words (template-import-details *template-import*)))
+
+(defparameter *template-changes-left-out* "its tracked changes left out, as if accepted"
+  "What an import says of a document with tracked changes.")
+
+(defun template-import-note-changes (changes)
+  "Note the tracked CHANGES of the document being imported, as
+OFFICE-CHANGES-SECTION takes them: how many by whom, and each in *Messages*."
+  (when changes
+    (template-import-note (format nil "~a: ~{~a~^, ~} (each in *Messages*)" *template-changes-left-out*
+                                  (office-changes-by changes)))
+    (loop for change in changes
+          repeat *office-most-listed*
+          do (template-import-detail (format nil "Accepted: ~a" (office-change-words change))))
+    (when (> (length changes) *office-most-listed*)
+      (template-import-detail (format nil "Accepted: ~:d more (*office-most-listed*)"
+                                      (- (length changes) *office-most-listed*))))))
+
+(defparameter *template-import-taken*
+  '((:fields . "its fields ~{~a~^, ~} taken out, with what they showed")
+    (:facts . "what it said of itself in ~{~a~^, ~} taken out: each is a field to fill in")
+    (:words . "taken out, as it may say who wrote the document, where or when: ~{~a~^, ~}"))
+  "What an import says of each kind of thing it took out of a document, a format of their names.")
+
+(defun template-import-took (kind name)
+  "Note that something called NAME, of KIND (*TEMPLATE-IMPORT-TAKEN*), was taken
+out of the document being imported, as it says who wrote it, where or when, or is
+not known to say nothing of that; what an import takes out is said once it is
+done."
+  (pushnew name (alexandria:assoc-value (template-import-taken *template-import*) kind) :test #'string=))
+
+(defun template-import-own-name (kind name format)
+  "The name a template has in place of NAME, which a person gave something of KIND
+\(:BOOKMARK) in the document it is made from: FORMAT of a number, the same each
+time it is asked for."
+  (let ((names (template-import-names *template-import*)))
+    (alexandria:ensure-gethash (cons kind name) names
+                               (format nil format (incf (gethash (list kind) names 0))))))
+
+(defparameter *template-import-kept-kinds*
+  '((:links "link" "links") (:mail "mail address" "mail addresses") (:styles "style name" "style names")
+    (:fonts "font name" "font names") (:descriptions "description of a picture" "descriptions of pictures")
+    (:words "text beside numbers or in a watermark" "texts beside numbers or in a watermark")
+    (:choices "choice of a list" "choices of lists") (:examples "text a field had" "texts fields had")
+    (:pictures "picture with data of its own" "pictures with data of their own")
+    (:unread-pictures "picture whose own data could not be read" "pictures whose own data could not be read"))
+  "The kinds of thing that stay in a template though they may name somebody,
+each with what one of them is called and what more are.")
+
+(defun kept-name-words (kind name)
+  "The line of *Messages* telling that NAME, of KIND (*TEMPLATE-IMPORT-KEPT-KINDS*),
+stays in what is made though it may name somebody."
+  (format nil "Kept, ~a: ~a" (second (assoc kind *template-import-kept-kinds*)) (org-safe-line name)))
+
+(defun template-import-kept (kind name)
+  "Note that NAME, of KIND (*TEMPLATE-IMPORT-KEPT-KINDS*), stays in the template
+being made though it may name somebody. Those that differ in case, blanks and
+signs alone are one: My Style and MyStyle."
+  (let* ((kept (template-import-kept-names *template-import*))
+         (table (or (gethash kind kept) (setf (gethash kind kept) (make-hash-table :test 'equal))))
+         (key (string-downcase (if (member kind '(:styles :fonts)) (remove-if-not #'alphanumericp name) name)))
+         (before (gethash key table)))
+    ;; as a person wrote it, where a program takes the blanks out
+    (when (or (null before) (> (length name) (length before))) (setf (gethash key table) name))))
+
+(defun template-import-kept-pictures (parts media)
+  "Note each picture that stays in the template being made and carries data that can
+tell of a person, a place or a time (PICTURE-TELLING-DATA): by its name in the
+template, with the kinds of data and none of the data itself (PICTURE-KEPT). PARTS are the parts of
+the template and MEDIA the pictures beside its note, each (NAME . CONTENTS); one of
+MEDIA that is also among PARTS is named once. The pictures are left as they are.
+They share the allowance of one report (WITH-REPORT-ROOM). Complexity: O(the octets of
+the pictures), looked through in the import's job."
+  (let ((told '()))
+    (with-report-room
+      (loop for (name . octets) in (append parts media)
+            for kind = (and (not (stringp octets))
+                            (nth-value 1 (tuatara.io:octets-kind (subseq octets 0 (min 65536 (length octets))))))
+            when (and (member kind *office-picture-kinds*) (not (member octets told :test #'equalp)))
+              do (office-check-stop)
+                 (multiple-value-bind (kept words) (picture-kept name octets kind)
+                   (when kept
+                     (push octets told)
+                     (template-import-kept kept words)))))))
+
+(defun template-import-media-files (parts &optional (kept-p (constantly t)))
+  "The pictures the note template being made shows, for its media directory, each
+\(PATH . OCTETS): those of the document's parts that KEPT-P, a function of a part's
+name, is true of. What they and PARTS, the parts of the template, say of themselves
+is noted (TEMPLATE-IMPORT-KEPT-PICTURES)."
+  (let ((files (loop for (part . file) in (import-pictures-saved *office-read-pictures*)
+                     for octets = (and (funcall kept-p part) (office-reading-octets-of part))
+                     when octets collect (cons (tuatara.io:native (tuatara.io:expand-path file)) octets))))
+    (template-import-kept-pictures parts (loop for (path . octets) in files
+                                               collect (cons (file-namestring path) octets)))
+    files))
+
+(defun template-import-kept-link (address)
+  "Note that a link to ADDRESS stays in the template being made (TEMPLATE-IMPORT-KEPT)."
+  (cond ((uiop:string-prefix-p "#" address))
+        ((cl-ppcre:scan "(?i)\\Amailto:" address) (template-import-kept :mail (subseq address 7)))
+        (t (template-import-kept :links address))))
+
+(defun template-import-say-kept ()
+  "Note what stays in the template being made though it may name somebody: a count
+of each kind in one sentence, and each in *Messages*."
+  (let ((counts '()) (kept (template-import-kept-names *template-import*)))
+    (loop for (kind one more) in *template-import-kept-kinds*
+          for names = (let ((table (gethash kind kept)))
+                        (and table (sort (alexandria:hash-table-values table) #'string<)))
+          when names
+            do (push (format nil "~d ~:[~a~;~*~a~]" (length names) (null (rest names)) more one) counts)
+               (dolist (name (office-listed names))
+                 (template-import-detail (kept-name-words kind name))))
+    (when counts
+      (template-import-note (format nil "it keeps, and they may name somebody: ~{~a~^, ~} (each in *Messages*)"
+                                    (nreverse counts))))))
+
+(defparameter *office-long-number*
+  (cl-ppcre:create-scanner "(?:\\d[-./ ]?){4}")
+  "Matches a number long enough to be a person's, a telephone's or a case's: four digits or more.")
+
+(defun template-design-name (name &optional kind)
+  "NAME, what a style, a font or a mark of a document's design is called. With
+KIND, :STYLES or :FONTS, one that is none of Word's or LibreOffice's own is noted
+\(TEMPLATE-IMPORT-KEPT). Where it says where a file is or is a mail address, with
+KIND another name, the same each time, as the format requires one; else NIL."
+  (cond ((cl-ppcre:scan "[\\\\@]|/.*/|\\A\\w:/" name)
+         (and kind (template-import-own-name kind name (if (eq kind :fonts) "Own font ~d" "Own_style_~d"))))
+        (t (when kind
+             (let ((words (string-trim " '\"" (cl-ppcre:regex-replace-all
+                                               "_([0-9a-f]{2,4})_" name
+                                               (lambda (match code)
+                                                 (declare (ignore match))
+                                                 (string (code-char (parse-integer code :radix 16))))
+                                               :simple-calls t))))
+               (unless (or (string= words "") (and (eq kind :styles) (office-own-style-p words)))
+                 (template-import-kept kind words))))
+           name)))
+
+(defun template-shown-words (words)
+  "WORDS that a document shows beside its numbers or behind its text, noted when
+there is a word among them that is none of a program's own (OFFICE-OWN-STYLE-P)
+or a long number (*OFFICE-LONG-NUMBER*);
+NIL when they say where a file is."
+  (when (template-design-name words)
+    (when (and (or (cl-ppcre:scan "[^\\W\\d_]{3}" words) (cl-ppcre:scan *office-long-number* words))
+               (not (office-own-style-p words)))
+      (template-import-kept :words words))
+    words))
+
+(defun template-field-name (&rest names)
+  "The first of NAMES, what a document calls a field, that says nothing of a file
+or a mail address (TEMPLATE-DESIGN-NAME); one with a number when all do; NIL
+when it has none."
+  (let ((names (remove-if (lambda (name) (or (null name) (string= name ""))) names)))
+    (and names
+         (or (some #'template-design-name names)
+             (template-import-own-name :field (first names) "Field ~d")))))
+
+(defun template-described (words)
+  "WORDS, what a picture or a table is said to show, or nothing when they are the
+name of a file or say where one is: a program wrote those."
+  (if (or (string/= words (template-file-name-alone words))
+          (cl-ppcre:scan "\\A\\S.{0,250}\\.[A-Za-z][A-Za-z0-9]{1,4}\\s*\\z" words))
+      ""
+      (progn (when (find-if #'alphanumericp words) (template-import-kept :descriptions words))
+             words)))
+
+(defun template-import-link-p (address)
+  "True when ADDRESS, what words of a document are linked to, is a page, mail or
+a place in the document itself, never a script or a file."
+  (and (cl-ppcre:scan "(?i)\\A(?:https?://|mailto:|#)" address) t))
 
 (defun template-import-check-free (places)
   "Signal an error unless each of PLACES, the files and directories an import
@@ -159,7 +350,7 @@ names that differ only in case: an office program may take them for one part,
 and which of them it reads is not known."
   (let ((seen (make-hash-table :test 'equal)))
     (dolist (entry (office-reading-entries *office-reading*))
-      (let* ((name (getf entry :name))
+      (let* ((name (or (getf entry :named) (getf entry :name)))
              (other (gethash (string-downcase name) seen)))
         (when other
           (refuse "~a holds two parts named ~s and ~s, one part to Word or LibreOffice: nothing made"
@@ -197,8 +388,11 @@ saved in: NAME-media beside NOTE."
 (defun template-import-commit (places files)
   "Write FILES, each (PATH . CONTENTS) as TEMPLATE-IMPORT-WRITE takes them, all
 made before; when one cannot be written, take away again each of PLACES, the
-files and directories the import makes (TEMPLATE-IMPORT-CHECK-FREE found them
-free), so that a failed import leaves nothing behind and can be tried again."
+files and directories the import makes, so that a failed import leaves nothing
+behind and can be tried again. PLACES are looked at once more first
+\(TEMPLATE-IMPORT-CHECK-FREE): one made since the import began is left as it is,
+and nothing is written."
+  (template-import-check-free places)
   (handler-bind ((error (lambda (condition)
                           (declare (ignore condition))
                           (dolist (place places)
@@ -208,14 +402,159 @@ free), so that a failed import leaves nothing behind and can be tried again."
     (loop for (path . contents) in files
           do (template-import-write path contents))))
 
+(defun template-import-title (part)
+  "The title of the document being imported: its title field's, else the one its
+PART of facts about itself (docProps/core.xml, meta.xml) gives, or NIL."
+  (or (third (gethash "title" (template-import-known *template-import*)))
+      (let* ((facts (office-reading-part part))
+             (title (and facts (first (xml-find-all facts "dc:title"))))
+             (words (and title (xml-all-text title))))
+        (and (plusp (length words)) words))))
+
 (defun template-import-result (note)
   "What an import returns once it has written the note template NOTE: NOTE,
-and as a second value what to say of it, a list of sentences: its fields
-first, then what was noted (TEMPLATE-IMPORT-NOTE)."
-  (let ((fields (template-import-fields *template-import*)))
+as a second value what to say of it, a list of sentences: its fields first,
+then what was noted (TEMPLATE-IMPORT-NOTE); and as a third the lines to say in
+*Messages* alone (TEMPLATE-IMPORT-DETAIL)."
+  (template-import-say-kept)
+  (let ((fields (template-import-fields *template-import*))
+        (notes (reverse (template-import-notes *template-import*))))
     (values note
             (cons (format nil "~d field~:p (~{~a~^, ~})" (length fields) (mapcar #'first fields))
-                  (reverse (template-import-notes *template-import*))))))
+                  (append (if (find-if (lambda (words)
+                                         (uiop:string-prefix-p (format nil "~a:" *template-changes-left-out*) words))
+                                       notes)
+                              ;; said with who made them
+                              (remove *template-changes-left-out* notes :test #'string=)
+                              notes)
+                          (loop for (kind . words) in *template-import-taken*
+                                for names = (alexandria:assoc-value (template-import-taken *template-import*) kind)
+                                when names
+                                  collect (format nil words (mapcar #'org-safe-line (office-listed names))))))
+            (reverse (template-import-details *template-import*)))))
+
+;;; What a template keeps of a document's XML
+
+(defvar *template-import-part* nil
+  "The name of the part of the document being imported that is being read, or NIL.")
+
+(defun template-import-refuse-broken ()
+  "Refuse the document being imported, whose XML has an element with no end or an end too many."
+  (refuse "The document's XML~@[ in ~a~] is not whole: nothing made" *template-import-part*))
+
+(define-record (office-element (:constructor make-office-element (what name start inside facts)) (:copier nil))
+  "An element OFFICE-CHANGE-ELEMENTS is within."
+  (what nil :documentation "What was decided of ELEMENT.")
+  (name "" :documentation "The name of ELEMENT.")
+  (start 0 :documentation "Where ELEMENT begins in what is written.")
+  (inside 0 :documentation "Where the inside of ELEMENT begins in what is written.")
+  (facts nil :documentation "What was found in ELEMENT, the cons (NAMES . MARKS): the names of the elements kept
+right in it, the last first, and the marks met within; one that is unwrapped shares those of the element around it."))
+
+(defun office-tag-filled (tag name inside)
+  "TAG, the tag of an empty element NAME, <a/>, as the element with INSIDE in it."
+  (format nil "~a>~a</~a>" (string-right-trim "/ " (subseq tag 0 (1- (length tag)))) inside name))
+
+(defun office-change-elements (xml decide &key (words-p (constantly t)))
+  "XML with its elements changed as DECIDE says, called with the name and tag of
+each in order. NIL keeps it, a string keeps it with that as its tag, :DROP takes
+it away with all in it, and :UNWRAP keeps what is in it alone. (:MARK KEY) drops
+it and leaves the mark KEY to the elements around it. A function is called with
+the XML in it, changed already, and returns what stands in the element's place:
+for one that holds little, as its text is copied. (:ASK TAG FUNCTION) keeps it
+with TAG as FUNCTION says at its end, called with the names of the elements kept
+right in it, the last first, and the marks left within it; it returns NIL to take
+the element away, T to keep it, a string to keep it with that at its end, and as
+a second value the marks to leave to the elements around it. Words stay only in
+an element whose name WORDS-P, a function, is true of. Comments and
+declarations are left out, but for the one XML begins with and CDATA sections.
+Complexity: O(XML), however deep its elements stand."
+  (let ((open '()) (dropped 0) (count 0) (top (list '())) (beside nil)
+        (out (make-office-output (make-string (length xml)))))
+    (declare (type fixnum dropped count))
+    (labels ((put (string &optional (start 0) (end (length string))) (office-put out string start end))
+             (around () (if open (office-element-facts (first open)) top))
+             (kept (name &aux (facts (around)))
+               (unless (equal name (first (car facts))) (push name (car facts))))
+             (mark (keys) (dolist (key keys) (pushnew key (cdr (around)))))
+             (ask (function element &aux (facts (office-element-facts element)) (name (office-element-name element)))
+               (multiple-value-bind (answer marks) (funcall function (car facts) (cdr facts))
+                 (cond (answer (put (format nil "~@[~a~]</~a>" (and (stringp answer) answer) name)) (kept name))
+                       (t (setf (office-output-fill out) (office-element-start element))))
+                 (mark marks))))
+      (office-map-tokens
+       xml
+       (lambda (start end kind)
+         (when (zerop (mod (incf count) 4096)) (tuatara.runtime:job-check-stop))
+         (ecase kind
+           (:other (when (or (and (zerop start) (uiop:string-prefix-p "<?xml " xml))
+                             (and (zerop dropped) (not beside) (string-at-p "<![CDATA[" xml start)))
+                     (put xml start end)))
+           (:text (when (and (zerop dropped)
+                             (or (not beside) (not (find-if-not #'blank-char-p xml :start start :end end))))
+                    (put xml start end)))
+           ((:open :empty)
+            (let* ((empty (eq kind :empty)) (name (office-tag-name xml start))
+                   (what (if (plusp dropped) :drop (funcall decide name (subseq xml start end)))))
+              (when (and (consp what) (eq (first what) :mark))
+                (setf what (progn (mark (rest what)) :drop)))
+              (unless empty (setf beside (not (funcall words-p name))))
+              (cond (empty (cond ((null what) (put xml start end) (kept name))
+                                 ((stringp what) (put what) (kept name))
+                                 ((functionp what) (put (funcall what "")))
+                                 ((consp what)
+                                  (destructuring-bind (tag function) (rest what)
+                                    (multiple-value-bind (answer marks) (funcall function '() '())
+                                      (when answer
+                                        (put (if (stringp answer) (office-tag-filled tag name answer) tag))
+                                        (kept name))
+                                      (mark marks))))))
+                    (t (let ((begins (office-output-fill out)))
+                         (cond ((null what) (put xml start end))
+                               ((stringp what) (put what))
+                               ((eq what :drop) (incf dropped))
+                               ((consp what) (put (second what))))
+                         (push (make-office-element what name begins (office-output-fill out)
+                                                    (if (eq what :unwrap) (around) (list '())))
+                               open))
+                       (when (> (length open) *xml-deepest*)
+                         (refuse "The document nests its XML more than ~d deep: nothing made" *xml-deepest*))))))
+           (:close
+            (let* ((element (or (pop open) (template-import-refuse-broken)))
+                   (what (office-element-what element)))
+              ;; the words after it are those of the element around it
+              (setf beside (and open (not (funcall words-p (office-element-name (first open))))))
+              (cond ((eq what :drop) (decf dropped))
+                    ((eq what :unwrap))
+                    ((consp what) (ask (third what) element))
+                    (t (if (functionp what)
+                           (let ((inside (office-output-from out (office-element-inside element))))
+                             (setf (office-output-fill out) (office-element-start element))
+                             (put (funcall what inside)))
+                           (progn (put xml start end) (kept (office-element-name element))))
+                       (mark (cdr (office-element-facts element))))))))))
+      (when open (template-import-refuse-broken))
+      (office-output-from out 0))))
+
+(defun template-file-name-alone (words)
+  "WORDS, what a document imported says of a picture, or the name of the file
+alone when they are where the file is on someone's computer, which names them:
+logo.png for C:\\Users\\kim\\logo.png."
+  (if (cl-ppcre:scan "(?i)\\A\\s*(?:file:|[a-z]:[\\\\/]|\\\\\\\\|~/|/[^/\\s][^/]*/)" words)
+      (subseq words (1+ (position-if (lambda (c) (find c "/\\:")) words :from-end t)))
+      words))
+
+(defun template-tag-without-paths (tag)
+  "TAG, an opening tag of a document's XML, with what it calls a picture or
+describes it as made a file's name alone (TEMPLATE-FILE-NAME-ALONE)."
+  (if (cl-ppcre:scan "\\s(?:descr|(?:\\w+:)?(?:title|name)|alt)\\s*=" tag)
+      (cl-ppcre:regex-replace-all "(\\s(?:descr|(?:\\w+:)?(?:title|name)|alt)\\s*=\\s*)(?:\"([^\"]*)\"|'([^']*)')" tag
+                                  (lambda (match before double single)
+                                    (declare (ignore match))
+                                    (format nil "~a~:[\"~a\"~;'~a'~]" before single
+                                            (template-file-name-alone (or double single))))
+                                  :simple-calls t)
+      tag))
 
 (defparameter *template-placeholder*
   "\\[([^\\[\\]{}]{2,60})\\]|«([^«»{}]{2,60})»|<([^<>{}]{2,40})>"
@@ -235,8 +574,17 @@ goes: [Enter name], «Name», <Version>, XXXX or 20XX in it, X X, ..., ___."
     (or (zerop (length text))
         (cl-ppcre:scan *template-placeholder-whole-scanner* text)
         (cl-ppcre:scan "(?:^|[^A-Za-z])(?:X{2,}|x{3,})(?:[^A-Za-z]|$)" text)
-        (cl-ppcre:scan "^[Xx](?:[\\s./:-]+[Xx])*$" text)
+        ;; Xs apart from each other, as X X or x/x/x: no group is repeated, for the text is of any length
+        (and (cl-ppcre:scan "^[Xx](?:[Xx\\s./:-]*[Xx])?$" text) (not (cl-ppcre:scan "[Xx]{2}" text)))
         (cl-ppcre:scan "^(?:\\.{3,}|…+|_{3,})$" text))))
+
+(defun template-without-typed-numbers (text)
+  "TEXT, an Org note's, without the numbers typed before the words of its headings
+\(1.2 Method), and as a second value true when there was one: the export numbers
+the headings of the note itself. A number of more than nine parts is none."
+  (multiple-value-bind (text found)
+      (cl-ppcre:regex-replace-all "(?m)^(\\*+ )\\d+(?:\\.\\d+){0,8}\\.?\\s+" text "\\1")
+    (values text (and found t))))
 
 (defun template-date-label-p (label)
   "True when LABEL, how a document names a field, names a date."
@@ -247,7 +595,7 @@ goes: [Enter name], «Name», <Version>, XXXX or 20XX in it, X X, ..., ___."
 date's {{{issue_date:date=d MMMM yyyy}}}, but those Tuatara fills itself
 \(body, title, contents, the LaTeX places, a keyword that changes what a note
 does: TEMPLATE-IMPORT-RESERVED-KEY-P) and a condition's marks."
-  (cl-ppcre:do-matches (start end *template-place-re* text)
+  (cl-ppcre:do-matches (start end *template-place-scanner* text)
     (let ((place (template-place (subseq text start end))))
       (when (and place (null (getf place :condition))
                  (not (member (getf place :name) (list* "body" "title" "contents" *latex-only-places*)
@@ -258,22 +606,21 @@ does: TEMPLATE-IMPORT-RESERVED-KEY-P) and a condition's marks."
                           (if (or (getf place :date) (template-date-label-p (substitute #\Space #\_ name))) :date :text)
                           :format (getf place :date) :label (template-field-words name nil)))))))
 
-(defun template-paragraph-places (text &key front style beside)
+(defun template-paragraph-places (text &key front style)
   "The fields the words TEXT of a paragraph of a document imported show, each
-noted (TEMPLATE-FIELD), as a list of (START END KEY): the words from START
-below END stand for the place KEY; and as a second value how they were found,
-:WHOLE for all its words, :PLACEHOLDERS, or :LABEL for the value after a label.
-With FRONT, a paragraph before the document's text: all of one whose STYLE is
-Title or Subtitle, and the value of one written Label: value. A place written
-in it already is noted as TEMPLATE-PLACES-IN does, and nothing replaced; with
-BESIDE, placeholder text beside it is still a field."
+noted (TEMPLATE-FIELD), as a list of (START END KEY), in order: the words from
+START below END stand for the place KEY. They are its placeholder texts; or with
+FRONT, a paragraph before the document's text, all of one whose STYLE is Title or
+Subtitle, and the value of one written Label: value. A place written in it already
+is noted as TEMPLATE-PLACES-IN does and stays, placeholder text beside it still a
+field."
   (flet ((whole (key label)
            (template-field key :text :example (string-trim " " text) :label label)
-           (values (list (list 0 (length text) key)) :whole)))
+           (list (list 0 (length text) key))))
     (cond ((zerop (length (string-trim " " text))) nil)
           ((and (search "{{{" text)
                 (progn (template-places-in text)
-                       (not (and beside (cl-ppcre:scan *template-placeholder-scanner* text)))))
+                       (not (cl-ppcre:scan *template-placeholder-scanner* text))))
            nil)
           ((and front (equal style "Title") (not (search "{{{" text))) (whole "title" "Title"))
           ((and front (equal style "Subtitle") (not (search "{{{" text))) (whole "subtitle" "Subtitle"))
@@ -284,13 +631,15 @@ BESIDE, placeholder text beside it is still a field."
                       (key (template-field-key (subseq text (aref starts group) (aref ends group)))))
                  (template-field key :text :label (subseq text start end))
                  (push (list start end key) found)))
-             (values (nreverse found) :placeholders)))
+             (nreverse found)))
           ((and front (cl-ppcre:scan "^\\s*[A-Za-z][A-Za-z /'-]{0,30}:\\s+\\S.{0,80}$" text))
            (let* ((colon (position #\: text))
                   (label (string-trim " " (subseq text 0 colon)))
                   (key (template-field-key label)))
-             (template-field key :text :example (string-trim " " (subseq text (1+ colon))) :label label)
-             (values (list (list (1+ colon) (length text) key)) :label))))))
+             (template-field key (if (template-date-label-p label) :date :text)
+                             :example (string-trim " " (subseq text (1+ colon))) :label label)
+             ;; the blanks after the colon stay
+             (list (list (position-if-not #'blank-char-p text :start (1+ colon)) (length text) key)))))))
 
 (defun template-label-p (words)
   "True when WORDS, what a table's cell holds, may name the field in the cell
@@ -298,12 +647,14 @@ after it: a few words that begin with a letter."
   (let ((label (string-trim " :" words)))
     (and (<= 1 (length label) 40) (alpha-char-p (char label 0)))))
 
-(defun template-row-places (rows)
+(defun template-row-places (rows picture-p)
   "The cells of a document's table that are fields, each noted (TEMPLATE-FIELD),
 as a list of (ROW CELL KEY), counted from 0: ROWS is each row's cells' words.
 In a table of labels and values, at least half of its rows a label and
 something after it, the cell after each row's label, and along the row the one
-after each further label ending in a colon; none that holds a place already."
+after each further label ending in a colon; none that holds a place already, and
+none that shows a picture: PICTURE-P, a function of a row and a cell, says so of
+one."
   (when (and (rest rows)
              (>= (* 2 (count-if (lambda (row) (and (rest row) (template-label-p (first row)))) rows)) (length rows)))
     (loop for row in rows
@@ -312,7 +663,7 @@ after each further label ending in a colon; none that holds a place already."
                       for c from 1 by 2
                       for first = t then nil
                       while value
-                      when (and (template-label-p written) (not (search "{{{" value))
+                      when (and (template-label-p written) (not (search "{{{" value)) (not (funcall picture-p r c))
                                 (or first (uiop:string-suffix-p (string-trim " " written) ":")))
                         collect (let* ((label (string-trim " :" written)) (value (string-trim " " value))
                                        (key (template-field-key label)))

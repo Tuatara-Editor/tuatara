@@ -177,10 +177,11 @@ said it."
   (tuatara.io:path-join (ssh-link-directory link) "a"))
 
 (defun ssh-arguments (link &key master session agent (operation nil operation-p) forward remote command
-                               ask-host)
+                               ask-host log)
   "The arguments of ssh for LINK. The control socket's are given, with MASTER
-the connection's own, held until it is told to exit or the client ends, with
-no command (*SSH-OPTIONS*, the agent forwarded LINK's own when it has one, a
+the connection's own, held until it is told to exit or the client ends, LOG the
+arguments for its log (TUATARA.DEFAULTS:SSH-LOG-ARGUMENTS), with no command
+\(*SSH-OPTIONS*, the agent forwarded LINK's own when it has one, a
 machine whose key ssh has not seen asked about with ASK-HOST).
 With SESSION, COMMAND, a list of words, is run over the connection. Nothing is
 read when SESSION is :QUIET. No ssh configuration is read and no question is
@@ -197,6 +198,7 @@ The host comes last but for COMMAND, after --."
             (list* "-N" "-o" "ControlMaster=yes" "-o" "ControlPersist=no"
                    ;; ssh takes the first of an option given twice
                    (append (and ask-host (list "-o" "StrictHostKeyChecking=ask"))
+                           log
                            (tuatara.defaults:ssh-option-arguments
                             (and (ssh-link-agent link)
                                  (format nil "ForwardAgent=~a" (ssh-link-agent-socket link)))))))
@@ -224,13 +226,18 @@ output, what CONTROL and ARGUMENTS say of LINK's connection."
     (say-why words)))
 
 (defun say-what-ssh-said (host said)
-  "Say on the error output SAID, what ssh and the machine HOST wrote on its
-error output, each line with its control characters written out; a line
-ended by a carriage return and a newline, as ssh ends its own, ends there."
+  "Say on the error output SAID, what ssh and the machine HOST wrote, each line
+with its control characters written out and said to be from either, as a
+machine may write what looks like ssh's; a line ended by a carriage return and
+a newline, as ssh ends its own, ends there."
   (dolist (line (tuatara.text:text-lines said))
     (setf line (string-right-trim '(#\Return) line))
     (unless (zerop (length line))
-      (format *error-output* "tuatara: ~a: ~a~%" host (shown line)))))
+      (format *error-output* "tuatara: ssh or ~a wrote: ~a~%" host (shown line)))))
+
+(defun below-words (host)
+  "What points to what ssh and HOST wrote, shown below (SAY-WHAT-SSH-SAID)."
+  (format nil "what ssh and ~a wrote is below" host))
 
 (defun ssh-failure-words (host code doing complained)
   "Why asking the Tuatara on HOST through ssh to DOING (\"list its daemons\",
@@ -242,7 +249,8 @@ something. NIL for any other code."
   (case code
     ((nil) (format nil "~a did not ~a within ~d seconds: the connection is given up"
                    host doing *ssh-answer-seconds*))
-    (255 (format nil "ssh lost its connection to ~a~:[~; (it says why below)~]" host (plusp (length complained))))
+    (255 (format nil "ssh lost its connection to ~a~@[ (~a)~]"
+                 host (and (plusp (length complained)) (below-words host))))
     (127 (format nil "~a has no tuatara on the PATH ssh's commands are run with there" host))))
 
 (defun link-refusal (host code report name &optional complained)
@@ -259,8 +267,8 @@ is this build."
                       shown from another machine" host))
         ((null report)
          (format nil "the Tuatara on ~a is too old to be shown from another machine~:[~;, or could not say ~
-                      where its daemon listens~:[~; (it says why below)~]~]: update it there"
-                 host (eql code 1) (plusp (length complained))))
+                      where its daemon listens~@[ (~a)~]~]: update it there"
+                 host (eql code 1) (and (plusp (length complained)) (below-words host))))
         ((or (/= (getf report :protocol) tuatara.frontend:+protocol+)
              (string/= (getf report :version) (tuatara:version-line)))
          (format nil "the daemon ~a on ~a runs ~a; this is ~a: update one of them" name host
@@ -293,14 +301,11 @@ unless SSH_ASKPASS_REQUIRE is force."
 
 (defun known-host-name (program host)
   "The name ssh, PROGRAM, knows the machine HOST ([user@]machine, or an
-alias of its configuration) by in its known hosts, for ssh-add -h: its
-HostKeyAlias, else its HostName, the account written before it kept."
-  (let* ((at (position #\@ host))
-         (settings (tuatara.defaults:ssh-settings program (subseq host (if at (1+ at) 0))))
-         (name (or (cdr (assoc "hostkeyalias" settings :test #'string=))
-                   (cdr (assoc "hostname" settings :test #'string=))
-                   (subseq host (if at (1+ at) 0)))))
-    (if at (concatenate 'string (subseq host 0 (1+ at)) name) name)))
+alias of its configuration) by in its known hosts, for ssh-add -h
+\(TUATARA.DEFAULTS:SSH-KNOWN-NAME), the account written before it kept."
+  (let ((account (subseq host 0 (1+ (or (position #\@ host) -1)))))
+    (concatenate 'string account
+                 (tuatara.defaults:ssh-known-name host (tuatara.defaults:ssh-settings program host)))))
 
 (defun written-out (path home tokens)
   "PATH as ssh writes a file's name in its configuration, with ~/ first made
@@ -667,7 +672,7 @@ output."
                           code)))))
       (close-ssh-link link))))
 
-(defun master-asker (&key (terminal (terminal-p 0)) (window (tuatara.defaults:ssh-askpass-window-p)))
+(defun master-asker (&key (terminal (terminal-p 0)) (window (tuatara.defaults:ssh-window-askpass)))
   "How the ssh holding a connection can ask you what it needs: :TERMINAL with
 one to ask on (TERMINAL true), else the askpass program WINDOW names, a
 string, on the desktop; NIL when nobody can answer it."
@@ -683,17 +688,18 @@ NIL once its control socket is there; else why not, in words, and what ssh
 said, as two values."
   (let* ((host (ssh-link-host link))
          (control (tuatara.io:path-join (ssh-link-directory link) "c"))
-         (said (tuatara.io:path-join (ssh-link-directory link) "e"))
          (asker (master-asker)))
-    (flet ((said () (or (tuatara.runtime:ignoring-errors-reported ("reading what ssh said")
-                          (tuatara.text:lenient-string
-                           (tuatara.io:file-octets said :limit tuatara.io:*program-said-limit*)))
-                        "")))
+    (flet ((said () (let ((written (tuatara.defaults:ssh-written (ssh-link-directory link))))
+                      (values (format nil "~{~a~}" (loop for (nil log said) in written collect said collect log))
+                              written))))
       (setf (ssh-link-master link)
             (handler-case
                 (tuatara.io:start-program (cons (ssh-link-program link)
-                                                (ssh-arguments link :master t :ask-host (and asker t)))
-                                          :input t :error said :if-error-exists :supersede :with-editor t
+                                                (ssh-arguments link :master t :ask-host (and asker t)
+                                                                    :log (tuatara.defaults:ssh-log-arguments
+                                                                          (ssh-link-directory link))))
+                                          :input t :error (tuatara.defaults:ssh-error-path (ssh-link-directory link))
+                                          :if-error-exists :supersede :with-editor t
                                           :environment
                                           (apply #'tuatara.defaults:ssh-environment
                                                  (and (stringp asker)
@@ -709,16 +715,20 @@ said, as two values."
               ((sb-ext:process-alive-p master)
                (values (format nil "~a did not let ssh in within ~d seconds: the connection is given up"
                                host *ssh-answer-seconds*)
-                       (said)))
-              (t (let ((said (said))) (values (unreached-words host said) said))))))))
+                       (values (said))))
+              (t (multiple-value-bind (said written) (said) (values (unreached-words host written) said))))))))
 
-(defun unreached-words (host said)
-  "What a client says when ssh could not reach HOST, having said SAID: that
-it says why below, and, when SAID is about the machine's host key, that ssh
-did not accept the key and how to check it."
-  (format nil "ssh could not reach ~a (it says why below~:[~;; ssh did not accept its host key: connect once ~
-               with ssh ~a, and answer yes only to a fingerprint you have checked~])"
-          host (search "host key" said :test #'char-equal) host))
+(defun unreached-words (host written)
+  "What a client says when ssh could not reach HOST, having written WRITTEN
+\(TUATARA.DEFAULTS:SSH-WRITTEN): that what was written is below, and, when ssh
+did not accept a host key, that and how to check one not known yet
+\(TUATARA.DEFAULTS:SSH-REFUSAL-WORDS), or that a machine on the way was not
+reached (TUATARA.DEFAULTS:SSH-WAY-WORDS)."
+  (multiple-value-bind (words kind) (tuatara.defaults:ssh-refusal-words written :host host)
+    (format nil "ssh could not reach ~a~@[: ~a~] (~a~@[; connect once with ssh ~a, and answer yes only to a ~
+                 fingerprint you have checked~])"
+            host (or words (tuatara.defaults:ssh-way-words written host)) (below-words host)
+            (and (eq kind :unknown) host))))
 
 (defun link-tuatara (link)
   "The tuatara to run on LINK's machine: the one its trust names, else the one

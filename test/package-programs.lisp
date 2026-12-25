@@ -226,7 +226,7 @@ first of which needs a newer demo-tool than is here."
   ;; package-update, the packages themselves up to date: a program older than one was released with is said
   (unless (eq :ready (tuatara.io:sandbox-status)) (skip "no sandbox here"))
   (true (said-after-update '("pkgone")
-                           "(?m)^The package pkgone was released with demo-tool 1.4.0, and .* is 1.3.0: get"))
+                           "(?m)^\\S+  The package pkgone was released with demo-tool 1.4.0, and .* is 1.3.0: get"))
   ;; with several, in one message with the end of the update, neither taking the other's place
   (true (said-after-update '("pkgone" "pkgtwo")
                            "packages are loaded\\. The package pkgone was released with demo-tool 1.4.0, and ")))

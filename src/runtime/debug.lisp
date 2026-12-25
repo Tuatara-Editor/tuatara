@@ -20,8 +20,8 @@ editor.")
 
 (defvar *debug-reports* (sb-concurrency:make-queue :name "debug reports")
   "The reports made and not yet shown in *Debug*, oldest first: each (TIME
-THREAD TOPIC TEXT), TIME in internal time units, THREAD the name of the thread
-that made it.")
+THREAD TOPIC TEXT AT), TIME in internal time units, THREAD the name of the
+thread that made it, AT the time of day (CLOCK-MILLISECONDS).")
 
 (defconstant +debug-reports-most+ 5000
   "The most reports kept for *Debug* while nothing shows them; the oldest go
@@ -48,7 +48,8 @@ costs O(1) on the whole."
               (setf (car counted) (- held dropped -1))
               (sb-concurrency:enqueue (list (get-internal-real-time) (sb-thread:thread-name sb-thread:*current-thread*)
                                             :debug (format nil "~:d earlier reports left out here, nothing showing ~
-                                                                them; the debug log holds them" dropped))
+                                                                them; the debug log holds them" dropped)
+                                            (clock-milliseconds))
                                       *debug-reports*)))))))
 
 (defvar *debug-log-path* nil
@@ -73,25 +74,27 @@ evaluated but the look at *DEBUG-ON*."
      (queue-debug-report ,topic (format nil ,control ,@arguments))))
 
 (defun debug-report-line (report)
-  "REPORT, as DEBUG-REPORT queues it (TIME THREAD TOPIC TEXT), as a line of
-*Debug* and the debug log: the seconds since the start, the thread (without a
-leading \"tuatara \", cut to the 12 columns it has), the topic and the text,
-its control characters shown and its lines after the first begun with a tab
-\(LOG-TEXT)."
-  (destructuring-bind (time thread topic text) report
-    (format nil "~10,3f  ~12a ~10a ~a"
+  "REPORT, as DEBUG-REPORT queues it (TIME THREAD TOPIC TEXT AT), as a line of
+*Debug* and the debug log: the time of day to the millisecond (TIME-STAMP), the
+seconds since the start, the thread (without a leading \"tuatara \", cut to the
+12 columns it has), the topic and the text, its control characters shown and
+its lines after the first begun with a tab (ESCAPE-CONTROLS)."
+  (destructuring-bind (time thread topic text at) report
+    (format nil "~a ~10,3f  ~12a ~10a ~a"
+            (time-stamp at t)
             (float (/ (- time *debug-start*) internal-time-units-per-second) 1d0)
             (let* ((name (or thread ""))
                    (name (if (and (> (length name) 8) (string= "tuatara " name :end2 8)) (subseq name 8) name)))
               (subseq name 0 (min 12 (length name))))
-            (string-downcase (symbol-name topic)) (log-text text))))
+            (string-downcase (symbol-name topic)) (escape-controls text nil :lines))))
 
 (defun queue-debug-report (topic text)
   "Queue TEXT about TOPIC to be shown in *Debug*, stamped with the time and the
 thread (DEBUG-REPORT), write it to the debug log at once, and wake the editor
 to show it. While nothing shows them, at most about +DEBUG-REPORTS-MOST+ are
 kept for *Debug*."
-  (let ((report (list (get-internal-real-time) (sb-thread:thread-name sb-thread:*current-thread*) topic text)))
+  (let ((report (list (get-internal-real-time) (sb-thread:thread-name sb-thread:*current-thread*) topic text
+                      (clock-milliseconds))))
     (when (sb-concurrency:queue-empty-p *debug-reports*)
       (setf (car **debug-reports-counted**) 0))
     (sb-concurrency:enqueue report *debug-reports*)
@@ -194,6 +197,12 @@ watch starts and ends.")
       (when (zerop (sb-thread:semaphore-count wake))
         (sb-thread:signal-semaphore wake)))))
 
+(defun editor-busy-seconds ()
+  "The seconds the editor's thread has been busy with the work it is doing, or
+NIL while it waits for what comes next (NOTE-EDITOR-BUSY)."
+  (let ((since *editor-busy-since*))
+    (and since (seconds-since since))))
+
 (defun start-hang-watch (thread &key (while (constantly t)))
   "Watch THREAD, the editor's, from a thread of its own, as long as it lives and
 WHILE, a function of no arguments, is true. Once it has been busy with one
@@ -226,10 +235,10 @@ that ends the watch at once, as a session ending does."
                                thread
                                (lambda ()
                                  (let ((lines (backtrace-lines)))
-                                   (format *error-output*
-                                           (concatenate 'string "~&Tuatara: the editor has been busy for ~d s; "
-                                                        "the calls under way:~%~{  ~a~%~}")
-                                           (round (seconds-since since)) lines)
+                                   (format *error-output* "~&~a~%"
+                                           (stamped (format nil "Tuatara: the editor has been busy for ~d s; ~
+                                                                 the calls under way:~{~%  ~a~}"
+                                                            (round (seconds-since since)) lines)))
                                    (finish-output *error-output*)
                                    (queue-debug-report :error (format nil "busy for ~d s:~{~%    ~a~}"
                                                                       (round (seconds-since since)) lines)))))
@@ -336,7 +345,8 @@ report never takes the place of the error itself."
                          doing (failure-words condition)
                          (and (plusp own-left-out) own-left-out)
                          others
-                         (and calls (backtrace-lines)))))))))
+                         ;; with the stack or the memory run out there is no room to take down the calls
+                         (and calls (not (typep condition 'storage-condition)) (backtrace-lines)))))))))
 
 (defmacro reporting-errors ((control &rest arguments) &body body)
   "Run BODY; when an error is signalled in it while debug mode is on, report it

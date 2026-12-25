@@ -64,8 +64,8 @@ out.")
     :left-words "the text is as it was")
 
 (defun formatting-p (buffer)
-  "True while a formatter lays out BUFFER's text."
-  (and (tuatara.runtime:running-job buffer 'format-job) t))
+  "True while a formatter lays out BUFFER's text, or has and the text is not yet put in."
+  (and (find-if #'format-job-p (tuatara.runtime:jobs-of buffer)) t))
 
 (defun format-project-directory (buffer language)
   "The directory BUFFER's formatter works from: the top of its project, the
@@ -228,43 +228,52 @@ formatter of the whole file is not run then, and that is said."
                           (format-job-said job) (or refused said)))))))
           :name "tuatara format"))))))
 
-(defun finish-formatting (buffer name version failure put-in)
+(defun note-formatted (buffer)
+  "Note that BUFFER's text is as a formatter leaves it, or that none is to be
+tried again on it: no save of this text formats it first (FORMAT-WANTED-P)."
+  (setf (tuatara.buffer:buffer-local buffer 'formatted-at) (tuatara.buffer:buffer-content-number buffer)))
+
+(defun finish-formatting (buffer name version failure put-in &key whole then)
   "Put in what NAME, a formatter or a language server, laid out of BUFFER's
 text at VERSION, by PUT-IN, a function of no arguments that returns how many
 places it changed, when it did not fail (FAILURE, words, NIL when it did not)
-and the buffer is as it was given; say what was done, or why not. True when
-the text was put in."
-  (cond (failure
-         (message "~a could not format ~a: ~a" name (tuatara.buffer:buffer-name buffer) failure)
-         nil)
-        ((not (eq (tuatara.buffer:buffer-version buffer) version))
-         (message "~a changed while ~a laid it out: nothing put in; format it again"
-                  (tuatara.buffer:buffer-name buffer) name)
-         nil)
-        (t (message "~a formatted by ~a~[: it was laid out already~:;, ~:*~d place~:p changed~]"
-                    (tuatara.buffer:buffer-name buffer) name (funcall put-in))
-           t)))
+and the buffer is as it was given and may still be changed; say what was
+done, or why not. WHOLE says it was all of the text, not a part. However it
+ends, THEN, a function of the buffer and whether the text was put in, is
+called, and the saves that waited for it are made (MAKE-WAITING-SAVES)."
+  (let ((shown (tuatara.buffer:buffer-name buffer)) (formatted nil))
+    (unwind-protect
+         (handling-errors-reported ("putting in what ~a laid out" name)
+             (cond (failure (message "~a could not format ~a: ~a" name shown failure))
+                   ((not (eq (tuatara.buffer:buffer-version buffer) version))
+                    (message "~a changed while ~a laid it out: nothing put in; format it again" shown name))
+                   ((result-refused-p buffer (format nil "what ~a laid out" name)))
+                   (t (message "~a formatted by ~a~[: it was laid out already~:;, ~:*~d place~:p changed~]"
+                               shown name (funcall put-in))
+                      (when whole (note-formatted buffer))
+                      (setf formatted t)))
+           (error (e) (message "What ~a laid out was not put in ~a: ~a" name shown (failure-words e :said t))))
+      (unwind-protect (when then (funcall then buffer formatted))
+        (make-waiting-saves buffer)))))
 
 (defmethod tuatara.runtime:job-take-in ((job format-job))
   "Put the laid-out text in when the buffer is as it was given, say why not
 otherwise, and go on with what was waiting for it."
   (let ((buffer (tuatara.runtime:job-buffer job))
         (edits (format-job-edits job)))
-    (unless (live-buffer-p buffer)
-      (return-from tuatara.runtime:job-take-in))
-    (let ((formatted
-            (finish-formatting buffer
-                               (tuatara.io:native-file-name (format-job-program job))
-                               (format-job-version job)
-                               (case (tuatara.runtime:job-status job)
-                                 (:stopped (format nil "it was stopped; ~a" (tuatara.runtime:job-left-words job)))
-                                 (:failed (short-failure-words (or (tuatara.runtime:job-error job)
-                                                                   "it ended unexpectedly")))
-                                 (t (and (null edits) (short-failure-words (format-job-said job)))))
-                               (lambda ()
-                                 (put-text-by-lines buffer (tuatara.text:version-rope (format-job-version job)) nil
-                                                    :edits edits)))))
-      (when (format-job-then job) (funcall (format-job-then job) buffer formatted)))))
+    (when (live-buffer-p buffer)
+      (finish-formatting buffer
+                         (tuatara.io:native-file-name (format-job-program job))
+                         (format-job-version job)
+                         (case (tuatara.runtime:job-status job)
+                           (:stopped (format nil "it was stopped; ~a" (tuatara.runtime:job-left-words job)))
+                           (:failed (short-failure-words (or (tuatara.runtime:job-error job)
+                                                             "it ended unexpectedly")))
+                           (t (and (null edits) (short-failure-words (format-job-said job)))))
+                         (lambda ()
+                           (put-text-by-lines buffer (tuatara.text:version-rope (format-job-version job)) nil
+                                              :edits edits))
+                         :whole t :then (format-job-then job)))))
 
 (define-command format-buffer (:cursors :once)
   "Lay out the code of the current buffer as its language's formatter does
@@ -300,30 +309,71 @@ and has changed since it last was."
          (null (formatter-refusal buffer language))
          (not (eql (tuatara.buffer:buffer-local buffer 'formatted-at) (tuatara.buffer:buffer-content-number buffer))))))
 
+(defun format-awaited-p (buffer)
+  "True while a formatter or a language server lays out BUFFER's text or a part of it."
+  (or (formatting-p buffer) (plusp (tuatara.buffer:buffer-local buffer 'formats-asked 0))))
+
+(defun put-off-save (buffer)
+  "Have the save of BUFFER being made wait until its text is laid out
+\(MAKE-WAITING-SAVES), after those that wait already: the file it writes and
+what is to follow it are kept. One that asks for no more than the last that
+waits is that one."
+  (let* ((waiting (tuatara.buffer:buffer-local buffer 'waiting-saves))
+         (last (first (last waiting))))
+    (unless (and last (null *save-then*) (equal *save-path* (car last)))
+      (setf (tuatara.buffer:buffer-local buffer 'waiting-saves)
+            (append waiting (list (cons *save-path* *save-then*)))))))
+
+(defun make-waiting-saves (buffer)
+  "Make the saves of BUFFER that waited for its text to be laid out
+\(PUT-OFF-SAVE), one after another in the order they were asked for, each once
+the one before has ended, however it did. One that cannot be made says why, and
+the others are made still. What was to follow a save done follows once all are
+made, as it may kill the buffer."
+  (let ((saves (shiftf (tuatara.buffer:buffer-local buffer 'waiting-saves) nil))
+        (made nil) (followed '()))
+    (labels ((follow (then)
+               ;; as the next command, as after any save in the background
+               (defer-action (lambda () (funcall then buffer))))
+             (after (then)
+               (and then (lambda (b)
+                           (if made (funcall then b) (push then followed)))))
+             (next ()
+               (let ((running (find-if #'tuatara.io:save-job-p (tuatara.runtime:jobs-of buffer))))
+                 (cond (running (tuatara.runtime:when-job-taken-in running #'next))
+                       ((and saves (live-buffer-p buffer))
+                        (destructuring-bind (path . then) (pop saves)
+                          (handling-errors-reported ("saving ~a once formatted" (tuatara.buffer:buffer-name buffer))
+                              (save-buffer-with-care buffer :path path :then (after then))
+                            (error (e) (message "~a is not saved: ~a" (tuatara.buffer:buffer-name buffer)
+                                                (failure-words e :said t)))))
+                        (next))
+                       (t (setf made t)
+                          (mapc #'follow (reverse followed)))))))
+      (when saves (next)))))
+
 (defun format-before-save (buffer)
   "Before BUFFER is saved, when it is to be formatted first (FORMAT-WANTED-P):
-start formatting it and return :LATER, the save made once that is over,
-laid out or, when the formatter failed, as it is. A save asked for while a
-save's formatting goes on returns :LATER too, saying so, whether a formatter
-or a language server lays it out: the save under way writes the text laid out."
-  (cond ((tuatara.buffer:buffer-local buffer 'formatting-to-save)
+start formatting it and return :LATER, the save made once that is over, laid
+out or, when the formatter failed, as it is (PUT-OFF-SAVE). NIL, for the save
+to go on at once, when nothing is laid out in the background. A save asked for
+while a formatter or a language server is at work, for a save or for
+\\[format-buffer], returns :LATER too, saying so, and is made after that."
+  (cond ((and (format-awaited-p buffer)
+              (or (tuatara.buffer:buffer-local buffer 'waiting-saves) (format-wanted-p buffer)))
+         (put-off-save buffer)
          (message "~a is being formatted: it is saved once that is over" (tuatara.buffer:buffer-name buffer))
          :later)
-        ((and (format-wanted-p buffer) (not (formatting-p buffer)))
-         (let ((path *save-path*) (then *save-then*))
-           (setf (tuatara.buffer:buffer-local buffer 'formatting-to-save) t)
-           ;; set until THEN is called, or until starting fails
-           (handler-bind ((error (lambda (e)
-                                   (declare (ignore e))
-                                   (setf (tuatara.buffer:buffer-local buffer 'formatting-to-save) nil))))
-             (start-formatting buffer :then (lambda (b formatted)
-                                              (declare (ignore formatted))
-                                              ;; formatted or not, not tried again for this save
-                                              (setf (tuatara.buffer:buffer-local b 'formatted-at)
-                                                    (tuatara.buffer:buffer-content-number b)
-                                                    (tuatara.buffer:buffer-local b 'formatting-to-save) nil)
-                                              (save-buffer-with-care b :path path :then then))))
-           :later))))
+        ((format-wanted-p buffer)
+         (let ((over nil))
+           (start-formatting buffer :then (lambda (b formatted)
+                                            (declare (ignore formatted))
+                                            ;; formatted or not, not tried again for this save
+                                            (note-formatted b)
+                                            (setf over t)))
+           (unless over
+             (put-off-save buffer)
+             :later)))))
 
 (defun install-format ()
   "Have buffers of the languages in *FORMAT-ON-SAVE* formatted before they are saved."

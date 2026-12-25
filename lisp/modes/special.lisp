@@ -215,12 +215,31 @@ out for a window, what a fold or a search filter hides between them left out
   (loop for (from . to) in (tuatara.display:shown-ranges rows :buffer buffer)
         nconc (made-spans-between buffer from to)))
 
+(defun log-times-shown (buffer rows)
+  "The times before the lines of the log BUFFER (*Messages*) that ROWS show,
+each (START END :LIST-DIM) in octets. Complexity: O(lines shown)."
+  (let ((size (tuatara.buffer:buffer-size buffer))
+        (spans '()))
+    (loop for (from . to) in (tuatara.display:shown-ranges rows :buffer buffer)
+          do (loop for start = (tuatara.buffer:buffer-line-start buffer from)
+                     then (1+ (tuatara.buffer:buffer-line-end buffer start))
+                   while (< start to)
+                   do (let* ((line start)
+                             (words (tuatara.runtime:stamp-length
+                                     (lambda (i)
+                                       (and (< (+ line i) size) (tuatara.buffer:buffer-char-at buffer (+ line i)))))))
+                        (when words
+                          (push (list line (+ line words -2) :list-dim) spans)))))
+    (nreverse spans)))
+
 (defmethod mode-syntax-highlights ((mode special-mode) buffer rows)
-  "Colour the text a command made in BUFFER as it was made, else as its mode
-colours text."
-  (if (tuatara.buffer:buffer-local buffer 'made-spans)
-      (list (made-spans-shown buffer rows))
-      (call-next-method)))
+  "Colour the text a command made in BUFFER as it was made, the times of a log
+\(*Messages*) set back, else BUFFER as its mode colours text."
+  (cond ((tuatara.buffer:buffer-local buffer 'made-spans)
+         (list (made-spans-shown buffer rows)))
+        ((eq (buffer-kind buffer) :messages)
+         (list (log-times-shown buffer rows)))
+        (t (call-next-method))))
 
 (defun piece-parts (piece)
   "PIECE, as PIECES-TEXT takes it, as three values: its text, its face and its action."

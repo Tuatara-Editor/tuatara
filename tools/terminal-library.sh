@@ -2,11 +2,15 @@
 # tools/terminal-library.sh --- Build the terminal library M-x terminal draws with.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # The library is libghostty-vt, built from Ghostty at the commit
-# lisp/terminal/library.pin names, with the Zig it names, into build/terminal/
-# (libghostty-vt.so and its C headers). Optimised, and for glibc 2.28 and later,
-# so that the same file runs on older systems too, and layout.sexp, what its
-# headers say of the enumerations and structures the emulator reads
-# (lisp/terminal/layout.c, run with the C compiler), and libtuatara-terminal.so
+# lisp/terminal/library.pin names, with the patches of lisp/terminal/patches/
+# applied in the order of their names, with the Zig the pin names, into
+# build/terminal/ (libghostty-vt.so and its C headers). A patched library adds
+# +patched to the version it says; a patch that does not apply stops the build,
+# and the sources are put back to their commit after it. It is optimised, and
+# for glibc 2.28 and later, so that the same file runs on older systems too.
+# Beside it go layout.sexp, what its headers say of the enumerations and
+# structures the emulator reads (lisp/terminal/layout.c, run with the C
+# compiler), and libtuatara-terminal.so
 # (lisp/terminal/shim.c, built by Zig for TARGET too); a release carries it in
 # terminal/ beside the program, built for each processor (TARGET, this
 # machine's processor with glibc 2.28, as x86_64-linux-gnu.2.28 or
@@ -34,9 +38,13 @@ out="$root/build/terminal"
 [ "$target" = "$native" ] || out="$root/build/terminal-$target"
 sources="$root/build/terminal-sources"
 stamp="$out/.built-from"
+shopt -s nullglob
+patches=("$root"/lisp/terminal/patches/*.patch)
+shopt -u nullglob
 # Raise it when the steps below change what is built; rewording this file does not call for a build.
 recipe=1
-wanted="$( (cat "$pin" "$root/lisp/terminal/layout.c" "$root/lisp/terminal/shim.c"; echo "recipe $recipe") |
+wanted="$( (cat "$pin" "$root/lisp/terminal/layout.c" "$root/lisp/terminal/shim.c" ${patches[@]+"${patches[@]}"}
+           echo "recipe $recipe") |
   sha256sum | cut -c1-16)-$target"
 if [ -n "$say_stamp" ]; then echo "$wanted"; exit 0; fi
 # the layout program below is built and run here, so a target of another processor cannot be built
@@ -60,8 +68,19 @@ fi
 # a build stopped part way is never taken for a whole one
 rm -f "$stamp"
 fetch_commit "$sources" "$repository" "$commit"
+# the sources as the commit holds them, but for what Zig keeps between builds
+pristine() { pristine_checkout "$sources" .zig-cache zig-pkg; }
+pristine
+trap pristine EXIT
+for patch in ${patches[@]+"${patches[@]}"}; do
+  if ! https_git -C "$sources" apply "$patch"; then
+    echo "tools/terminal-library.sh: lisp/terminal/patches/${patch##*/} does not apply to Ghostty at $commit:" \
+         "not built. It says when it may go." >&2
+    exit 1
+  fi
+done
 rm -rf "$out.new"
-(cd "$sources" && zig build -Demit-lib-vt -Dlib-version-string="$version" -Doptimize=ReleaseSafe \
+(cd "$sources" && zig build -Demit-lib-vt -Dlib-version-string="$version${patches:++patched}" -Doptimize=ReleaseSafe \
   -Dtarget="$target" --prefix "$out.new" >/dev/null)
 # the licences of what the library compiles in, each in licenses/NAME/
 licences="$out.new/licenses"

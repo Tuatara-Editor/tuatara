@@ -387,6 +387,26 @@ most the seconds given for it to end."
     (false (tuatara.defaults::org-await-parse state (list 7)))
     ;; no wait was begun for that version
     (false (tuatara.defaults::org-state-waited state))))
+(define-test (waits ending-typed-as-a-command-alone)
+  ;; the keys that end the editor, typed while it waits, count when they will run: not as the keys another command
+  ;; works on, told by those that read one, nor as the end of a longer sequence
+  (let* ((editor (tuatara.command:make-editor (tuatara.frontend.fake:make-fake-frontend)))
+         (keymap (tuatara.command:make-keymap)))
+    (tuatara.command:define-keys keymap '(("C-x C-c" tuatara.defaults::save-buffers-kill-editor)
+                                          ("C-h k" tuatara.defaults::describe-key)
+                                          ("C-q" tuatara.defaults::quoted-insert) ("a" tuatara.defaults::forward-char)))
+    (with-functions-replaced ((tuatara.command::active-keymaps (lambda (&rest more) (declare (ignore more))
+                                                                 (list keymap))))
+      (flet ((ending-p (keys)
+               (setf (tuatara.command::editor-unread editor)
+                     (mapcar (lambda (spec)
+                               (tuatara.frontend:make-event :key :key (tuatara.frontend:spec-key spec)))
+                             (tuatara.frontend:parse-key-sequence keys)))
+               (and (tuatara.command::ending-typed-p editor) t)))
+        (loop for (keys ends) in '(("C-x C-c" t) ("a a C-x C-c" t) ("b C-x C-c" t) ("C-x" nil) ("C-h k C-x C-c" nil)
+                                   ("C-q C-x C-c" nil) ("C-h k C-x C-c C-x C-c" t))
+              do (is eq ends (ending-p keys) "~a" keys))))))
+
 (define-test (waits thread-result-within-a-time)
   ;; a guarded thread's answer, taken within a time: what it returned, or that it is still running
   (is equal '(42 t) (multiple-value-list

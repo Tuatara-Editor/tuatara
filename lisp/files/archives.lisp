@@ -282,24 +282,26 @@ refused with a FILE-SYSTEM-ERROR."
 words of the editor's own (ARCHIVE-FAILURE-WORDS)."))
 
 (defun run-archive-program (program kind arguments &key cancel copy directories links writable files output-limit
-                                                         (output-kept t) file-limit password (seconds *archive-seconds*)
-                                                         (start "/tmp"))
+                                                         (output-kept t) file-limit least-free password
+                                                         (seconds *archive-seconds*) (start "/tmp"))
   "Run PROGRAM (:TAR, :7ZZ, :BSDTAR, as ARCHIVE-PROGRAM chooses it for KIND,
 an entry of *ARCHIVE-KINDS*) with ARGUMENTS shut in (TUATARA.IO:SANDBOX-RUN),
 starting in the directory START, shown COPY, the sealed copy of the archive
 it reads (CALL-WITH-ARCHIVE-COPY), at *ARCHIVE-SEEN-PATH*, DIRECTORIES read
 only, LINKS as it has them (TUATARA.IO:SANDBOX-RUN) and WRITABLE to write in,
 FILES as it has them, writing no file larger than FILE-LIMIT octets (NIL: no
-limit), its environment ARCHIVE-ENVIRONMENT's, for SECONDS at most; stopped
-when CANCEL's car turns true. 7-Zip and bsdtar are given PASSWORD, or nothing,
-when they ask for one, on their standard input. What it printed, as text, up
-to OUTPUT-LIMIT octets (NIL: let go; with OUTPUT-KEPT NIL, counted, never
-kept, and NIL returned); an ARCHIVE-PROGRAM-FAILED saying why when it does not
-end well (ARCHIVE-FAILURE-WORDS)."
+limit), its drive keeping LEAST-FREE octets free as it has them, its
+environment ARCHIVE-ENVIRONMENT's, for SECONDS at most; stopped when CANCEL's
+car turns true. 7-Zip and bsdtar are given PASSWORD, or nothing, when they ask
+for one, on their standard input. What it printed, as text, up to OUTPUT-LIMIT
+octets (NIL: let go; with OUTPUT-KEPT NIL, counted, never kept, and NIL
+returned); an ARCHIVE-PROGRAM-FAILED saying why when it does not end well
+\(ARCHIVE-FAILURE-WORDS)."
   (multiple-value-bind (output outcome said)
       (tuatara.io:sandbox-run (program-path program) arguments
                               :seconds seconds :output-limit output-limit :output-kept output-kept
-                              :file-limit file-limit :cancel cancel :directories directories
+                              :file-limit file-limit :least-free least-free
+                              :cancel cancel :directories directories
                               :links links :writable writable
                               :files (if copy (acons *archive-seen-path* copy files) files)
                               :environment (archive-environment) :directory start
@@ -456,7 +458,8 @@ the background."
     (if copy (locked copy) (call-with-archive-copy path #'locked))))
 
 (defun archive-self-check-words ()
-  "What lists and unpacks archives other than tar ones here, as \\[self-check] says it: 7-Zip for the best of it."
+  "What lists and unpacks archives other than tar ones here, as \\[self-check]
+says it: 7-Zip for the best of it."
   (let ((found (seven-zip)))
     (format nil "~a; ~a"
             (outside-program-self-check-words :archives "Zip, 7z, rar, ISO 9660 and cpio archives"
@@ -535,8 +538,8 @@ whose name or text is no UTF-8 is refused there."
          (shown (multiple-value-list (archive-shown paths)))
          (passing (tuatara.io:slash-ended
                    (tuatara.io:path-join (tuatara.io:parent-path archive)
-                                         (format nil ".~a.~a.part" (tuatara.io:native-file-name archive)
-                                                 (tuatara.io:random-name)))))
+                                         (tuatara.io:part-name (tuatara.io:native-file-name archive)
+                                                               (tuatara.io:random-name)))))
          (made (tuatara.io:path-join passing (tuatara.io:native-file-name archive)))
          ;; a name no file packed from /tmp has
          (names-file (format nil "/tmp/.names-~a" (tuatara.io:random-name)))
@@ -868,15 +871,16 @@ of those left alone as their name is taken there, and of those not made.
 Complexity: each link judged once in its place and once after, a link
 through others followed each time."
   (let* ((places (make-hash-table :test 'equal))
+         (links (coerce links 'vector))
          (count (length links))
          (made '()) (left '()) (refused '())
          (waiting (make-array count :initial-element 0))
          (after (make-array count :initial-element '())))
-    (loop for (relative) in links
+    (loop for (relative) across links
           for i from 0
           do (setf (gethash (tuatara.io:path-join directory relative) places) i))
     ;; which other links each one's way passes through, as written
-    (loop for (relative . text) in links
+    (loop for (relative . text) across links
           for i from 0
           for to = (archive-link-leads-where text (tuatara.io:path-join directory relative))
           when to
@@ -892,8 +896,8 @@ through others followed each time."
                    (when (zerop (decf (aref waiting k))) (push k ready)))))
         (loop while ready
               do (let* ((i (pop ready))
-                        (relative (first (nth i links)))
-                        (text (rest (nth i links)))
+                        (relative (car (aref links i)))
+                        (text (cdr (aref links i)))
                         (place (tuatara.io:path-join directory relative)))
                    (cond ((or (unpacking-name-p (tuatara.io:native-file-name place))
                               (tuatara.io:path-kind place :follow nil))
@@ -907,16 +911,18 @@ through others followed each time."
                    (done i)))))
     ;; links through each other, never ready
     (loop for i below count
-          unless (zerop (aref waiting i)) do (push (first (nth i links)) refused))
-    (loop for gone = (remove-if (lambda (entry)
-                                  (archive-link-allowed-p (tuatara.io:symlink-target (car entry)) (cdr entry)
-                                                          directory passing))
-                                made)
-          while gone
-          do (dolist (entry gone)
-               (tuatara.io:remove-file (car entry))
-               (push (cdr entry) refused))
-             (setf made (set-difference made gone)))
+          unless (zerop (aref waiting i)) do (push (car (aref links i)) refused))
+    (loop
+      (let ((kept '()) (gone '()))
+        (dolist (entry made)
+          (if (archive-link-allowed-p (tuatara.io:symlink-target (car entry)) (cdr entry) directory passing)
+              (push entry kept)
+              (push entry gone)))
+        (when (null gone) (return))
+        (dolist (entry gone)
+          (tuatara.io:remove-file (car entry))
+          (push (cdr entry) refused))
+        (setf made kept)))
     (values (nreverse left) (nreverse refused))))
 
 (defun move-into-place (from to &optional origin)
@@ -986,10 +992,14 @@ it has less than *ARCHIVE-FREE-RESERVE* free."
   (- (or (tuatara.io:free-octets directory) most-positive-fixnum) *archive-free-reserve*))
 
 (defun refuse-archive-full (directory)
-  "Say no to unpacking more into DIRECTORY, whose drive has less than
-*ARCHIVE-FREE-RESERVE* free."
-  (refuse "unpacking stopped: ~a has less than ~a free (*archive-free-reserve*)"
-          (abbreviated-path directory) (tuatara.text:octets-words *archive-free-reserve*)))
+  "Say no to unpacking more into DIRECTORY, whose drive has too little room for
+what is left: how much is free, and how much is kept when a reserve is
+\(*ARCHIVE-FREE-RESERVE*)."
+  (let ((free (tuatara.io:free-octets directory)))
+    (refuse "unpacking stopped: the drive of ~a has too little room~@[, ~a free~]~@[; ~a is kept ~
+             (*archive-free-reserve*)~]"
+            (abbreviated-path directory) (and free (tuatara.text:octets-words free))
+            (and (plusp *archive-free-reserve*) (tuatara.text:octets-words *archive-free-reserve*)))))
 
 (defun unpack-archive (program kind archive copy directory cancel password)
   "Unpack ARCHIVE, of KIND (*ARCHIVE-KINDS*), read from COPY, its sealed copy,
@@ -1024,10 +1034,11 @@ few more files (ARCHIVE-FILES-LEFT), said so."
                                                                  :directory (tuatara.io:real-place directory))
                                               :cancel stop :copy copy
                                               :writable (list directory)
-                                              :file-limit (room-left)
+                                              :file-limit (room-left) :least-free *archive-free-reserve*
                                               :password password)
              (error (e)
                (cond ((or filled
+                          (and (typep e 'archive-program-failed) (eq (archive-program-outcome e) :full))
                           ;; stopped by the limit on a file's size (the room there was) with little room now
                           (and (typep e 'archive-program-failed)
                                (member (archive-program-outcome e) '(:too-much :file-limit))
@@ -1073,7 +1084,8 @@ longer than *ARCHIVE-LISTING-LIMIT*."
 
 (define-record (archive-listing-job (:include tuatara.runtime:job) (:constructor make-archive-listing-job (buffer path))
                                    (:copier nil))
-  "What the archive at PATH holds being listed for BUFFER, a job; TEXT, the list made."
+  "What the archive at PATH holds being listed for BUFFER, a job; TEXT, the list
+made."
   (path nil :documentation "The path of the archive that ARCHIVE-LISTING-JOB lists.")
   (text nil :documentation "The list made for ARCHIVE-LISTING-JOB, NIL until it is done."))
 

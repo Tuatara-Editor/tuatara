@@ -132,11 +132,160 @@ text of its lines, and a vector of the octets left out at the start of each."
                   for n from 0
                   for cut = (min (or indent 0) (length line))
                   ;; Org's comma before a line that would read as a headline or a keyword
-                  for comma = (let ((rest (subseq line cut)))
-                                (if (or (uiop:string-prefix-p ",*" rest) (uiop:string-prefix-p ",#+" rest)) 1 0))
+                  for comma = (if (cl-ppcre:scan "^,+(?:\\*|#\\+)" line :start cut) 1 0)
                   do (setf (svref skipped n) (tuatara.text:string-octet-length line :end (+ cut comma)))
                   collect (subseq line (+ cut comma)))
             skipped)))
+
+(defun org-code-line (text indentation)
+  "TEXT, a line of code as its document shows it, as a note's source block
+indented by INDENTATION holds it: with that before it, and Org's comma where
+it would read as a headline or a keyword (ORG-BLOCK-SHOWN takes both off). An
+empty line stays empty."
+  (if (zerop (length text))
+      ""
+      (format nil "~a~:[~;,~]~a" indentation (cl-ppcre:scan "^,*(?:\\*|#\\+)" text) text)))
+
+(defun code-block-indentation (rope block)
+  "The indentation of BLOCK, a CODE-BLOCK of a document's, in ROPE, the note's
+text: what is left out at the start of its first line that is not blank."
+  (loop for octets across (code-block-octets block)
+        for line from (code-block-first block)
+        for start = (tuatara.text:line->byte rope line)
+        unless (tuatara.text:blank-text-p (rope-line-text rope line))
+          return (string-right-trim "," (tuatara.text:rope-string rope :start start :end (+ start octets)))
+        finally (return "")))
+
+(defun edits-by-block (shadow blocks edits)
+  "EDITS, of SHADOW, what a document shows of a note's BLOCKS, in order of
+place, as a list of (BLOCK FIRST LAST . EDITS): those that touch the same
+lines together, FIRST to LAST the lines of BLOCK they touch, LAST the line
+ending it when they reach its end. Text put in where no code is goes to the
+start of the first block after it, or the end of the last there is, on lines
+of its own: the same place among the code. NIL, and words saying why, when
+one would change more than code. Complexity: O(blocks + edits x log of the text)."
+  (let ((blocks (coerce (remove nil blocks :key #'code-block-octets) 'list))
+        (last-block nil) (groups '()))
+    (flet ((starts-at (block) (tuatara.text:line->byte shadow (code-block-first block)))
+           (ends-at (block) (tuatara.text:line->byte shadow (code-block-last block))))
+      (loop for edit across edits
+            for start = (tuatara.text:edit-start edit)
+            for end = (tuatara.text:edit-end edit)
+            for text = (tuatara.text:edit-insert edit)
+            unless (and (= start end) (null text))
+              do (loop while (and blocks (< (ends-at (first blocks)) start)) do (setf last-block (pop blocks)))
+                 (let ((block (first blocks)))
+                   (cond ((and block (<= (starts-at block) start) (<= end (ends-at block))))
+                         ((or (/= start end) (not (or block last-block)))
+                          (return-from edits-by-block (values nil "it would change the note outside its code")))
+                         (t (setf start (if block (starts-at block) (ends-at last-block))
+                                  end start
+                                  block (or block last-block)
+                                  ;; on lines of its own, as it was on an empty one
+                                  text (if (= 10 (aref text (1- (length text))))
+                                           text
+                                           (concatenate 'tuatara.text:octets text #(10))))))
+                   (let ((first (tuatara.text:byte->line shadow start))
+                         (last (tuatara.text:byte->line shadow end))
+                         (edit (tuatara.text:make-edit start end text))
+                         (group (first groups)))
+                     (if (and group (eq (first group) block) (<= first (third group)))
+                         (setf (third group) (max last (third group))
+                               (cdddr group) (append (cdddr group) (list edit)))
+                         (push (list* block first last (list edit)) groups))))))
+    (nreverse groups)))
+
+(defun text-with-edits (rope start end edits place)
+  "The text of ROPE from START to END with EDITS made, each where PLACE, a function, gives its start and end as."
+  (with-output-to-string (out)
+    (let ((at start))
+      (dolist (edit edits)
+        (write-string (tuatara.text:rope-string rope :start at :end (funcall place (tuatara.text:edit-start edit))) out)
+        (when (tuatara.text:edit-insert edit)
+          (write-string (tuatara.text:octets-string (tuatara.text:edit-insert edit)) out))
+        (setf at (funcall place (tuatara.text:edit-end edit))))
+      (write-string (tuatara.text:rope-string rope :start at :end end) out))))
+
+(defun code-lines-edits (rope shadow blocks group)
+  "The edits of ROPE, a note's text, that make GROUP (EDITS-BY-BLOCK), edits
+of SHADOW, what a document shows of its BLOCKS: those same edits, when the
+lines they leave are as the block has its lines; else one, replacing what
+differs once each line has the block's indentation and Org's comma. NIL, and
+words saying why, when a line of them would end the block."
+  (destructuring-bind (block first last . edits) group
+    (let* ((whole (= last (code-block-last block)))
+           (place (lambda (byte) (shown-byte-in-note rope shadow blocks byte)))
+           (start (tuatara.text:line->byte rope first))
+           (end (if whole (tuatara.text:line->byte rope last) (line-end-byte rope last)))
+           (plain (text-with-edits rope start end edits place))
+           (shown (text-with-edits shadow (tuatara.text:line->byte shadow first)
+                                   (if whole (tuatara.text:line->byte shadow last) (line-end-byte shadow last))
+                                   edits #'identity))
+           (lines (uiop:split-string shown :separator '(#\Newline)))
+           ;; at the block's end what is left ends in a newline, or is nothing
+           (lines (if (and whole (string= "" (first (last lines)))) (butlast lines) lines))
+           (indentation (code-block-indentation rope block))
+           (wanted (loop for line in lines
+                         for written = (org-code-line line indentation)
+                         when (org-source-block-edge written t)
+                           do (return-from code-lines-edits (values nil "a line of it would end the source block"))
+                         collect written))
+           (wanted (format nil "~{~a~^~%~}~:[~;~%~]" wanted (and whole wanted))))
+      (if (string= plain wanted)
+          (mapcar (lambda (edit)
+                    (tuatara.text:make-edit (funcall place (tuatara.text:edit-start edit))
+                                            (funcall place (tuatara.text:edit-end edit))
+                                            (tuatara.text:edit-insert edit)))
+                  edits)
+          (list (narrowed-edit start (tuatara.text:rope-string rope :start start :end end) wanted))))))
+
+(defun narrowed-edit (start old new)
+  "The edit putting NEW in the place of OLD, the text from the byte START, what
+both begin with and what both end with left out of it."
+  (let* ((head (or (mismatch old new) (length old)))
+         (tail (min (- (length old) head) (- (length new) head)
+                    (let ((at (mismatch old new :from-end t))) (if at (- (length old) at) (length old)))))
+         (from (+ start (tuatara.text:string-octet-length old :end head)))
+         (text (subseq new head (- (length new) tail))))
+    (tuatara.text:make-edit from
+                            (+ from (tuatara.text:string-octet-length old :start head :end (- (length old) tail)))
+                            (and (plusp (length text)) (tuatara.text:string-octets text)))))
+
+(defun code-text-edits (doc server edits)
+  "EDITS, SERVER's TextEdits for DOC, a document of a note's source blocks, as
+edits of the note's text, a vector in order of place: the lines they leave
+indented as their block is, with Org's commas, text put in where no code is put
+among the code (EDITS-BY-BLOCK). NIL, and words saying why, when they say
+not where they go, would change the note outside its code, or change text
+typed over since DOC was sent."
+  (let* ((rope (lsp-doc-sent-rope doc))
+         (shadow (lsp-doc-rope doc))
+         (blocks (lsp-doc-skipped doc))
+         (sent (lsp-doc-sent doc))
+         (now (tuatara.buffer:buffer-version (lsp-doc-buffer doc)))
+         (placed (text-edits edits (lambda (range) (lsp-range-bytes server shadow range))))
+         (made '()))
+    (unless placed (return-from code-text-edits (values nil *edits-of-no-place*)))
+    (multiple-value-bind (groups why) (edits-by-block shadow blocks placed)
+      (when why (return-from code-text-edits (values nil why)))
+      (dolist (group groups)
+        (multiple-value-bind (edits why) (code-lines-edits rope shadow blocks group)
+          (when why (return-from code-text-edits (values nil why)))
+          (dolist (edit edits) (push edit made)))))
+    (if (or (null sent) (eq sent now))
+        (coerce (nreverse made) 'vector)
+        ;; moved with the text typed since, which none of them may replace
+        (loop for edit in (nreverse made)
+              for start = (tuatara.text:edit-start edit)
+              for end = (tuatara.text:edit-end edit)
+              for to = (tuatara.text:map-forward end sent now :before)
+              for from = (min to (tuatara.text:map-forward start sent now :after))
+              unless (and (= (- end start) (- to from))
+                          (string= (tuatara.text:rope-string rope :start start :end end)
+                                   (tuatara.text:rope-string (tuatara.text:version-rope now) :start from :end to)))
+                do (return (values nil "the text it changes was typed over since"))
+              collect (tuatara.text:make-edit from to (tuatara.text:edit-insert edit)) into moved
+              finally (return (coerce moved 'vector))))))
 
 (defun write-code-lines (lines first at out)
   "Write LINES, the text of lines FIRST on, to OUT, where line AT was the last

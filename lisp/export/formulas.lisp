@@ -99,13 +99,15 @@ draw them lately (*FORMULAS-UNDRAWABLE*)."
   "What is kept of SOURCE, a FORMULA, drawn: (IMAGE . USED), marked used now,
 or NIL while it is drawn (begun now in a job of BUFFER's, with the formulas
 asked for meanwhile, when it is not yet, nor stopped for BUFFER:
-STOPPED-FOR-P) or could not be."
+STOPPED-FOR-P) or could not be. A formula of a buffer whose text was
+decrypted (TUATARA.IO:BUFFER-PLAINTEXT-P) is not drawn, as LaTeX reads it from
+a file."
   (let* ((key (formula-lookup-key source))
          (entry (and key (gethash key *formula-images*))))
     (cond ((null key) nil)
           ((consp entry) (setf (cdr entry) (incf *inline-picture-uses*)) entry)
           ((or entry (formulas-undrawable-p) (stopped-for-p buffer :drawings-stopped key)
-               (stopped-for-p buffer :formulas-unsettled key))
+               (stopped-for-p buffer :formulas-unsettled key) (tuatara.io:buffer-plaintext-p buffer))
            nil)
           (t (setf (gethash key *formula-images*) :pending)
              (push key *formula-waiting*)
@@ -118,10 +120,10 @@ STOPPED-FOR-P) or could not be."
     (when entry
       (values :formula (tuatara.frontend:image-width (car entry)) (tuatara.frontend:image-height (car entry))))))
 
-(defmethod picture-source-image (buffer (source formula) width height)
+(defmethod picture-source-image (buffer (source formula) width height &optional place)
   "A formula drawn, at its own size whatever WIDTH and HEIGHT ask: the
 frontend fits it into the cells it is given."
-  (declare (ignore width height))
+  (declare (ignore width height place))
   (car (formula-entry buffer source)))
 
 (defmethod picture-source-words (buffer (source formula))
@@ -272,22 +274,26 @@ to it, after PREAMBLE."
 
 (defvar *formula-preambles-tried* (make-hash-table :test 'equal)
   "Whether each preamble tried for formulas lets a formula be drawn after it,
-by the preamble: true or NIL. Read and written by the job drawing formulas
-alone, one at a time.")
+by (PATH PREAMBLE), the LaTeX program's path and the preamble: T, or when it
+was last found not to (universal time). Read and written by the job drawing
+formulas alone, one at a time.")
 
 (defun formula-preamble-works-p (job engine preamble height)
   "True when a formula can be drawn for JOB after PREAMBLE by ENGINE, (NAME
 . PATH), in rows HEIGHT pixels tall: found once by drawing one, and kept
-\(*FORMULA-PREAMBLES-TRIED*), unless that run was stopped or ran out of
-time: then a second value, true, says that nothing is known yet."
-  (multiple-value-bind (works known) (gethash preamble *formula-preambles-tried*)
-    (if known
-        works
+\(*FORMULA-PREAMBLES-TRIED*), that it cannot for *FORMULAS-UNDRAWABLE-SECONDS*
+alone, as a package it names may be installed. When that run was stopped or
+ran out of time a second value, true, says that nothing is known yet."
+  (let* ((key (list (cdr engine) preamble))
+         (kept (gethash key *formula-preambles-tried*)))
+    (if (or (eq kept t) (and kept (< (- (get-universal-time) kept) *formulas-undrawable-seconds*)))
+        (eq kept t)
         (multiple-value-bind (pictures unsettled) (formula-pages job (cdr engine) (car engine) preamble '("$x$") height)
           ;; a run stopped or out of time says nothing of the preamble: tried again next time
           (if unsettled
               (values (and (first pictures) t) t)
-              (setf (gethash preamble *formula-preambles-tried*) (and (first pictures) t)))))))
+              (eq t (setf (gethash key *formula-preambles-tried*)
+                          (if (first pictures) t (get-universal-time)))))))))
 
 (defun draw-formulas (job preamble texts height)
   "TEXTS, formulas, drawn for JOB after PREAMBLE by the first LaTeX program

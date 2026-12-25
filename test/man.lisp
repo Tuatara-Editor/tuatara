@@ -261,10 +261,21 @@ faces, its references links; reading what man prints; asking for pages.")
       (is = 8 (end (format nil "~a]0;ab~a\\x" e e)))
       (is = 8 (end (format nil "~aPdata~a\\x" e e)))
       (is = 2 (end (format nil "~a7x" e)))
+      ;; the intermediate characters of a sequence, and its final one: ESC ( B, as tput sgr0 writes
+      (is = 3 (end (format nil "~a(Bx" e)))
+      (is = 4 (end (format nil "~a$(Cx" e)))
+      (is = 2 (end (format nil "~a(~%x" e)))
+      (is = 2 (end (format nil "~a(" e)))
+      (is = 1 (end (format nil "~a~%x" e)))
+      (is = 1 (end e))
       (is = 5 (end (format nil "~a]0;a" e)))
       (is = 3 (end (format nil "~c1mx" (code-char #x9b)) :c1 t))
       (is = 1 (end (format nil "~cx" (code-char #x85)) :c1 t))
       (is = 6 (end (format nil "~cdata~cx" (code-char #x90) (code-char #x9c)) :c1 t)))
+    (is equal "bold plain"
+        (format nil "~{~a~}" (mapcar (lambda (piece) (if (consp piece) (first piece) piece))
+                                     (tuatara.terminal-emulator:ansi-pieces
+                                      (format nil "~a[1mbold~a(B~a[m plain" e e e)))))
     ;; the terminal's text reads them as before: colours and bold kept, the rest left out
     (is equal (list (format nil "ab~%c"))
         (tuatara.terminal-emulator:ansi-pieces (format nil "a~a]0;t~cb~a[2K~%~a7c" e (code-char 7) e e)))))
@@ -411,3 +422,24 @@ faces, its references links; reading what man prints; asking for pages.")
     (is equal '((:foreground-rgb #x0A141E)) (changes "38:2:1:10:20:30:0"))
     (is equal '((:background-rgb #x0A141E) (:bold t)) (changes "48:2:1:10:20:30:0:1;1"))
     (is equal '((:foreground-rgb #x0A141E)) (changes "38:2:10:20:30"))))
+
+(define-test (man page-list-stopped-is-not-kept)
+  ;; the question answered before the list of pages is in stops it, which says nothing of the index: the next
+  ;; question asks for the list again
+  (let ((saved tuatara.defaults::*man-pages*)
+        (begun (sb-thread:make-semaphore)))
+    (setf tuatara.defaults::*man-pages* nil)
+    (unwind-protect
+         (with-functions-replaced ((tuatara.defaults::man-program (lambda () "/usr/bin/man"))
+                                   (tuatara.defaults::man-run
+                                    (lambda (arguments &key cancel &allow-other-keys)
+                                      (declare (ignore arguments))
+                                      (sb-thread:signal-semaphore begun)
+                                      (loop repeat 250 until (car cancel) do (sleep 0.02))
+                                      (error "man was stopped"))))
+           (let ((listing (tuatara.defaults::start-man-page-list)))
+             (true (sb-thread:wait-on-semaphore begun :timeout 5))
+             (setf (car (tuatara.defaults::gathering-cancel listing)) t)
+             (tuatara.defaults::wait-for-gathering listing 5)
+             (false tuatara.defaults::*man-pages*)))
+      (setf tuatara.defaults::*man-pages* saved))))

@@ -85,6 +85,12 @@ are none."
     (when (< at high) (push (cons at high) ranges))
     (nreverse ranges)))
 
+(defparameter *later-colours-stretch* (* 16 1024)
+  "The octets of the stretches of a text in another language whose colours
+are worked out in the background together, from a multiple of it to a
+multiple of it: what is shown is coloured with the stretches around it, so
+that scrolling within them finds the colours worked out.")
+
 (define-record (injection-texts (:constructor make-injection-texts (tree properties found texts count asked))
                                 (:copier nil))
   "The texts in another language a language's injection rules found in TREE,
@@ -216,10 +222,12 @@ frame ask once."
 (defun injection-texts-layers (found pairs starts first)
   "The texts of FOUND, INJECTION-TEXTS, as INJECTION-LAYERS gives them, the
 children of its nodes that need them in PAIRS from the FIRST of STARTS on
-\(INJECTION-TEXTS-CHILDREN); the whole of each node's text when PAIRS is NIL."
+\(INJECTION-TEXTS-CHILDREN); the whole of each node's text when PAIRS is NIL.
+Those put together of what the matches of one pattern find come first; a second
+value lists what each of them is told by, (PATTERN . NAME), in the same order."
   (let ((texts (injection-texts-texts found))
         (properties (injection-texts-properties found))
-        (combined '()) (layers '()) (i 0) (j first))
+        (combined '()) (keys '()) (layers '()) (i 0) (j first))
     (declare (type fixnum i j))
     (loop for (name . texts-of-match) in (injection-texts-found found)
           for pattern = (aref texts (* 7 i))
@@ -240,19 +248,14 @@ children of its nodes that need them in PAIRS from the FIRST of STARTS on
                        (setf (cdr entry) (revappend ranges (cdr entry)))
                        (push (cons (cons pattern name) ranges) combined)))
                  (push (list name (tuatara.text:merge-ranges ranges)) layers)))
-    (dolist (entry (reverse combined) layers)
+    (dolist (entry (reverse combined) (values layers keys))
+      (push (car entry) keys)
       (push (list (cdar entry) (tuatara.text:merge-ranges (cdr entry))) layers))))
 
-(defun injection-layers (query tree rope start end &optional (from 0) (to most-positive-fixnum))
-  "The texts in another language that QUERY, a language's injection rules,
-finds in TREE (the tree of ROPE) touching octets START below END: a list of
-\(NAME RANGES), NAME the language as the rules name it, or as (:SHEBANG LINE)
-or (:FILENAME NAME) where a #! line or a file name says which, and RANGES its
-text, each (START . END), in order, of it only what lies from FROM below TO:
-all of a node's text when the rules include its children, the parts between
-its named children when they include its unnamed ones, else the parts
-between all its children. What the matches of one pattern that combines its
-texts find is one text."
+(defun found-layers (query tree rope start end from to)
+  "The layers INJECTION-LAYERS gives, those put together of several texts of the
+texts touching octets START below END alone, and what those are told by, as two
+values (INJECTION-TEXTS-LAYERS). Complexity: that of running QUERY there."
   (let ((found (find-injection-texts query tree rope start end from to)))
     (when found
       (multiple-value-bind (pairs starts) (injection-texts-children (list found) (tree-helper tree))
@@ -330,12 +333,6 @@ BYTE's line when it is within 4,096 octets, else a character boundary."
           ((<= byte 4096) 0)
           (t (tuatara.text:rope-char-start rope byte)))))
 
-(defparameter *later-colours-stretch* (* 16 1024)
-  "The octets of the stretches of a text in another language whose colours
-are worked out in the background together, from a multiple of it to a
-multiple of it: what is shown is coloured with the stretches around it, so
-that scrolling within them finds the colours worked out.")
-
 (defun injection-window (rope start end &optional (low 0) (high (tuatara.text:rope-octet-length rope)))
   "The part of ROPE read of a text in another language from octet LOW below
 HIGH for its colours from octet START below END, as two values: from
@@ -380,7 +377,8 @@ the debug log.")
 the background (CALL-WITH-INJECTIONS-KEPT): those of its texts in other
 languages and those of its own text that take longer than the editor's
 thread gives them. TABLE holds the trees of the texts in other languages,
-CHILDREN the children of the nodes holding them (*INJECTED-CHILDREN*), and
+CHILDREN the children of the nodes holding them (*INJECTED-CHILDREN*), GATHERED
+those put together of several (GATHERED-LAYERS), and
 PLACED their colours worked out in the background; OWN the colours of the
 buffer's own text worked out there for the rules OWN-KEY (OWN-ENTRIES),
 OWN-SIZE how many; all for the text as it was at GENERATION, of KIND,
@@ -390,7 +388,8 @@ under way in the background (START-INJECTED-PARSE), NEXT that gathered for it
 on the editor's thread and not started yet, and ROUND a number changed
 whenever work done in the background is taken in. The job's results are
 handed over under LOCK, DONE signalled then; the rest is only touched by the
-thread colouring the buffer, the editor's."
+thread colouring the buffer, the editor's. COMBINED is kept from one text to the
+next, moved with its edits (COMBINED-PART)."
   (buffer nil :read-only t :documentation "The buffer whose texts these are.")
   (owner nil :documentation "The buffer's syntax tree GENERATION counts, or NIL for its version.")
   (kind :version :documentation "What GENERATION counts: :VERSION, the text's versions, or :TREE, its tree's.")
@@ -399,6 +398,8 @@ thread colouring the buffer, the editor's."
   (placed nil :documentation "The colours worked out in the background, as *INJECTED-PLACED* holds them, or NIL.")
   (children nil :documentation "The children of the nodes holding the texts, as *INJECTED-CHILDREN* holds them.")
   (colours nil :documentation "The colours of short texts kept by their octets (KEPT-LAYER), or NIL.")
+  (gathered '() :documentation "The texts put together of several found lately, as GATHERED-LAYERS keeps them.")
+  (combined '() :documentation "The colours of texts put together of several shown lately (COMBINED-PART).")
   (own-key nil :documentation "The rules the colours of the own text are kept for, (:OWN QUERY FACES ...).")
   (own '() :documentation "The colours of the own text worked out in the background, as OWN-ENTRIES gives them.")
   (own-size 0 :type fixnum :documentation "How many colours OWN holds.")
@@ -427,6 +428,7 @@ meanwhile stays the one used; with OWN, of the colours of its own text
     (clrhash (injections-kept-placed kept)))
   (when (injections-kept-children kept)
     (clrhash (injections-kept-children kept)))
+  (setf (injections-kept-gathered kept) '())
   (when own
     (setf (injections-kept-own kept) '() (injections-kept-own-size kept) 0))
   ;; work gathered and not started holds those trees too
@@ -581,7 +583,7 @@ shown (ITEM-WANTED-P)."
   (locals nil :documentation "The rules for local names, or NIL.")
   (face-of nil :documentation "The face of each kind of definition, or NIL.")
   (local-from 0 :documentation "Where local names are looked for from.")
-  (key nil :documentation "What the text's tree is kept by, or NIL.")
+  (key nil :documentation "What the text's tree is kept by (its layer in LAYERS-HIGHLIGHTS), or NIL.")
   (tree nil :documentation "The text's tree when kept, or NIL.")
   (kept nil :documentation "The colours kept for the text (KEPT-LAYER), or NIL.")
   (base 0 :documentation "Where the text starts, for colours kept.")
@@ -598,6 +600,69 @@ matches are not found in the time given (*QUICK-MATCHES-END*) coloured
 there, as is a part of the buffer's own text whose matches take longer
 \(OWN-COLOURS-LATER), each shown without those colours until then; NIL
 elsewhere, each such text parsed and coloured when asked.")
+
+(defparameter *gathered-kept* 16
+  "The most answers of GATHERED-LAYERS kept for one buffer's text as it is.")
+
+(defun gathered-layers (query tree rope start end from to low high &optional (origin 0))
+  "The texts in another language put together of several, as an alist of their
+layers by what tells them (INJECTION-TEXTS-LAYERS), that QUERY finds in TREE from
+the multiple of *LATER-COLOURS-STRETCH* at or before octet START to the one at or
+past END, no further than LOW and HIGH, where TREE's text begins and ends, and of
+them what lies from FROM below TO: the same whichever lines within those are
+asked for. The multiples are counted from ORIGIN octets before ROPE. NIL when
+that is no more than START to END. Kept on the editor's thread while the text is
+the same (INJECTIONS-KEPT-GATHERED). Complexity: that of running QUERY on that
+part, once."
+  (let* ((unit *later-colours-stretch*)
+         (first (max low (- (* unit (floor (+ start origin) unit)) origin)))
+         (last (min high (- (* unit (ceiling (+ end origin) unit)) origin)))
+         (kept (and *injected-children* *later-injected*)))
+    (when (or (< first start) (< end last))
+      (let ((entry (and kept
+                        (find-if (lambda (entry)
+                                   (destructuring-bind (its-query its-tree its-first its-last its-from its-to . layers)
+                                       entry
+                                     (declare (ignore layers))
+                                     (and (eq query its-query) (eq tree its-tree) (= first its-first)
+                                          (= last its-last) (= from its-from) (= to its-to))))
+                                 (injections-kept-gathered kept)))))
+        (if entry
+            (nthcdr 6 entry)
+            (multiple-value-bind (layers keys) (found-layers query tree rope first last from to)
+              (let ((gathered (loop for key in keys for layer in layers collect (cons key layer))))
+                (when kept
+                  (let ((others (injections-kept-gathered kept)))
+                    (setf (injections-kept-gathered kept)
+                          (cons (list* query tree first last from to gathered)
+                                (if (< (length others) *gathered-kept*) others (butlast others))))))
+                gathered)))))))
+
+(defun widened-layers (layers keys gathered)
+  "LAYERS, those put together of several texts first and told by KEYS, each of
+those as GATHERED, an alist as GATHERED-LAYERS gives it, has it."
+  (loop for layer in layers
+        for key = (pop keys)
+        collect (or (and key (cdr (assoc key gathered :test #'equal))) layer)))
+
+(defun injection-layers (query tree rope start end &optional (from 0) (to most-positive-fixnum) (origin 0))
+  "The texts in another language that QUERY, a language's injection rules,
+finds in TREE (the tree of ROPE) touching octets START below END: a list of
+\(NAME RANGES), NAME the language as the rules name it, or as (:SHEBANG LINE)
+or (:FILENAME NAME) where a #! line or a file name says which, and RANGES its
+text, each (START . END), in order, of it only what lies from FROM below TO:
+all of a node's text when the rules include its children, the parts between
+its named children when they include its unnamed ones, else the parts
+between all its children. What the matches of one pattern that combines its
+texts find is one text, those in the whole stretches around START and END in it
+too (GATHERED-LAYERS), so that it is the same text, and coloured the same,
+whichever lines within those are asked for: ORIGIN is the octets before ROPE when
+it is a slice of a longer text."
+  (multiple-value-bind (layers keys) (found-layers query tree rope start end from to)
+    (if keys
+        (widened-layers layers keys (gathered-layers query tree rope start end from to
+                                                     0 (tuatara.text:rope-octet-length rope) origin))
+        layers)))
 
 (define-record (injected-parse (:constructor make-injected-parse (generation helper rope host)) (:copier nil))
   "Work on the texts in other languages of a buffer in the background for its
@@ -699,20 +764,22 @@ items), at most *LATER-ITEMS-MOST* waiting."
     (or (in (injections-kept-job kept)) (in (injections-kept-next kept)))))
 
 (defun resolve-layers (resolve layers helper where rope start end depth)
-  "For each of LAYERS, (NAME RANGES), its LAYER-WORK, or NIL for one not to
-be coloured now: what RESOLVE gives for its language, or the colours kept for
-its text, or the tree kept of it in HELPER, HELPER parsing, its grammar off
-for WHERE. As a second value, true unless a text is to be tried again later
-or is being worked on in the background (LATER-P)."
+  "For each of LAYERS, (NAME RANGES) as LAYERS-HIGHLIGHTS takes them, its
+LAYER-WORK, its tree kept by it, or NIL for one not to be coloured now: what
+RESOLVE gives for its language, or the colours kept for its text, or the tree
+kept of it in HELPER, HELPER parsing, its grammar off for WHERE. As a second
+value, true unless a text is to be tried again later or is being worked on in
+the background (LATER-P)."
   (let ((settled t))
     (values
-     (loop for (name ranges) in layers
+     (loop for asked in layers
+           for (name ranges) = asked
            collect (multiple-value-bind (grammar colours faces inner locals face-of) (funcall resolve name)
                      ;; no helper yet, or a parse that went wrong this time: tried again later
                      (unless helper (setf settled nil))
                      (and helper grammar colours ranges (not (grammar-off-p grammar where))
                           (let* ((kept (kept-layer name colours faces depth rope ranges start end))
-                                 (key (and (not kept) *injected-trees* (list name ranges)))
+                                 (key (and (not kept) *injected-trees* asked))
                                  ;; found by the stretch they are kept for, which may be within the part
                                  (placed (and key (= depth 1)
                                               (multiple-value-call #'placed-colours key
@@ -826,10 +893,10 @@ other languages are let go once done."
 INJECTED-PARSE takes it: a function of the text, START, END and its tree,
 kept by LAYER's key, giving its colours from octet START below END as
 LAYERS-HIGHLIGHTS works them out, RESOLVE as it takes it."
-  (let ((name (layer-work-name layer)) (ranges (layer-work-ranges layer)))
+  (let ((layers (list (layer-work-key layer))))
     (lambda (rope start end tree)
       (declare (ignore tree))
-      (first (layers-highlights resolve (list (list name ranges)) rope start end 1)))))
+      (first (layers-highlights resolve layers rope start end 1)))))
 
 (defun injected-results (job rope items helper)
   "The result of each of ITEMS, as INJECTED-PARSE has them, worked out in
@@ -1273,7 +1340,8 @@ text or stretch and change of the text."
     (unless (and (eq owner (injections-kept-owner kept)) (eq kind (injections-kept-kind kept)))
       (forget-injected-trees kept)
       (abandon-injected-parse kept)
-      (setf (injections-kept-owner kept) owner
+      (setf (injections-kept-combined kept) '()
+            (injections-kept-owner kept) owner
             (injections-kept-kind kept) kind
             (injections-kept-generation kept) nil))
     (take-in-injected-parse kept generation)
@@ -1298,7 +1366,9 @@ text or stretch and change of the text."
 (defun layers-highlights (resolve layers rope start end depth)
   "The colours of each of LAYERS, (NAME RANGES), the text of ROPE in RANGES
 read as the language NAME, as LANGUAGE-HIGHLIGHTS gives them: a list of them,
-in the order of LAYERS. Those of one depth are parsed and their rules' matches
+in the order of LAYERS. When ROPE is a slice of a buffer's text each is (NAME
+RANGES FROM), FROM the octet the slice starts at, so that what is kept for one
+slice is never taken for another's. Those of one depth are parsed and their rules' matches
 found in one request, and the children of the nodes holding text in yet other
 languages in them asked for in one more. The colours of a text worked out
 before for the same octets (KEPT-LAYER) are given again, the text not parsed;
@@ -1387,26 +1457,43 @@ of LAYERS-HIGHLIGHTS."
                                      start end)))
     (values (apply #'mapcar (lambda (&rest lists) (apply #'append lists)) pieces) settled)))
 
+(defun layer-origin (layer)
+  "The octets of the buffer's text before the one LAYER, a LAYER-WORK, lies in:
+0 but for a slice kept as one of its own (LAYERS-HIGHLIGHTS)."
+  (or (third (layer-work-key layer)) 0))
+
 (defun layers-within (wanted trees rope start end)
   "For each of WANTED, the layers being worked out, and its tree of TREES,
 the layers of the text in yet other languages in it from octet START below
 END of ROPE, as INJECTION-TEXTS-LAYERS gives them, NIL for none; the children
 of the nodes holding them asked for in one request. NIL when none has any."
-  (let* ((from (injection-cut rope (max 0 (- start *injection-reach*))))
-         (to (tuatara.text:rope-char-start rope (min (tuatara.text:rope-octet-length rope) (+ end *injection-reach*))))
-         (found (loop for layer in wanted
-                      for tree in trees
-                      collect (let ((inner (layer-work-inner layer)))
-                                (and tree inner (find-injection-texts inner tree rope start end from to)))))
-         (all (remove nil found)))
-    (when all
-      (multiple-value-bind (pairs starts)
-          (injection-texts-children all (tree-helper (injection-texts-tree (first all))))
-        (let ((first 0))
-          (loop for texts in found
-                collect (when texts
-                          (prog1 (injection-texts-layers texts pairs starts first)
-                            (incf first (injection-texts-asked texts))))))))))
+  (multiple-value-bind (from to) (injection-window rope start end)
+    (let* ((found (loop for layer in wanted
+                        for tree in trees
+                        collect (let ((inner (layer-work-inner layer)))
+                                  (and tree inner (find-injection-texts inner tree rope start end from to)))))
+           (all (remove nil found)))
+      (when all
+        (multiple-value-bind (pairs starts)
+            (injection-texts-children all (tree-helper (injection-texts-tree (first all))))
+          (let ((first 0))
+            (loop for texts in found
+                  for layer in wanted
+                  for tree in trees
+                  ;; kept by the same slice as the text around them
+                  for slice = (nthcdr 2 (layer-work-key layer))
+                  collect (when texts
+                            (multiple-value-bind (layers keys) (injection-texts-layers texts pairs starts first)
+                              (incf first (injection-texts-asked texts))
+                              (when keys
+                                (let ((ranges (layer-work-ranges layer)))
+                                  (setf layers (widened-layers layers keys
+                                                               (gathered-layers (layer-work-inner layer) tree rope
+                                                                                start end from to
+                                                                                (car (first ranges))
+                                                                                (cdr (car (last ranges)))
+                                                                                (layer-origin layer))))))
+                              (if slice (loop for inner in layers collect (append inner slice)) layers))))))))))
 
 (defun parsed-layers-highlights (resolve wanted trees helper where rope start end depth settled)
   "The colours of each of WANTED, the layers being worked out, from TREES, as
@@ -1484,6 +1571,257 @@ function of a language's name returning what SYNTAX-HIGHLIGHTS's INJECTIONS
 resolve to. NIL for a language not coloured, or text that cannot be parsed."
   (first (layers-highlights resolve (list (list name ranges)) rope start end depth)))
 
+(defvar *rules-generation* (list 0)
+  "How many times a language's rules for colouring have been compiled, in its
+car: colours kept for a text with other languages in it (a Markdown file's
+code, an Org note's) are made again when it grows, those made while one of
+those languages' rules was not yet at hand among them.")
+
+;;; Texts put together of several, while typing goes on
+
+(define-record (combined-text (:constructor make-combined-text (key pieces colours)) (:copier nil))
+  "What a COMBINED-PART keeps of one text put together of several: KEY, what
+tells it (INJECTION-TEXTS-LAYERS); PIECES, those of its ranges touching the part
+whose colours are known, each (START . END), in order; COLOURS, its colours
+there, three elements for each: start, end and face, start and end the same
+where there is none; HOLES, where edits since have made COLOURS wrong, each
+\(START . END). The pairs are its own, moved where they are with each edit, and
+SPARE is the vector COLOURS were in before: a key makes next to no garbage."
+  (key nil :read-only t :documentation "The pattern finding the text and its language, (PATTERN . NAME).")
+  (pieces '() :documentation "The text's ranges whose colours are known, each (START . END), in order.")
+  (colours #() :type simple-vector :documentation "The colours: a start, an end and a face for each.")
+  (holes '() :documentation "The ranges edits since have made COLOURS wrong in.")
+  (spare #() :type simple-vector :documentation "A vector the next COLOURS may be put in."))
+
+(setf (documentation 'make-combined-text 'function) "A COMBINED-TEXT of KEY, PIECES and COLOURS.")
+
+(define-record (combined-part (:constructor make-combined-part (version start end query rules texts &optional moved))
+                              (:copier nil))
+  "The colours of the texts put together of several (COMBINED-TEXT, TEXTS) in a
+part of a buffer's text shown lately, from octet START below END at VERSION,
+found by QUERY, RULES the generation of all rules then (*RULES-GENERATION*).
+MOVED is true once they were moved with edits: right but for what those changed
+of the text around them, so worked out anew when typing pauses
+\(SETTLE-INJECTIONS)."
+  (version nil :documentation "The version of the buffer's text the places are in.")
+  (start 0 :type fixnum :documentation "Where the part begins.")
+  (end 0 :type fixnum :documentation "Where the part ends.")
+  (query nil :read-only t :documentation "The rules that found the texts.")
+  (rules nil :read-only t :documentation "The generation of all rules when they were found.")
+  (texts '() :documentation "What is kept of each text (COMBINED-TEXT).")
+  (moved nil :documentation "True once the colours were moved with an edit."))
+
+(setf (documentation 'make-combined-part 'function)
+      "A COMBINED-PART from START below END at VERSION, of TEXTS found by QUERY under RULES, MOVED or not.")
+
+(defparameter *combined-parts-kept* 8
+  "The most parts whose colours of texts put together of several are kept for one
+buffer (COMBINED-PART).")
+
+(defparameter *combined-edits-most* 16
+  "The most edits the colours of texts put together of several are moved with:
+after more they are worked out anew.")
+
+(defun packed-colours (colours)
+  "COLOURS, each (START END FACE), as a vector of a start, an end and a face for
+each. Complexity: O(the colours)."
+  (let ((packed (make-array (* 3 (length colours)))) (i 0))
+    (loop for (start end face) in colours
+          do (setf (svref packed i) start (svref packed (+ i 1)) end (svref packed (+ i 2)) face)
+             (incf i 3))
+    packed))
+
+(defun move-combined-text (text batch)
+  "Move what TEXT, a COMBINED-TEXT, keeps with the edits of BATCH: a piece an
+edit touches is known no longer, its colours a hole. Complexity: O((pieces +
+colours) × edits)."
+  (flet ((move (range)
+           (setf (car range) (tuatara.text:map-position (car range) batch :before)
+                 (cdr range) (tuatara.text:map-position (cdr range) batch :after)))
+         (touched-p (range)
+           (loop for k from 0 below (tuatara.text:batch-edit-count batch)
+                 thereis (and (<= (tuatara.text:batch-edit-start batch k) (cdr range))
+                              (<= (car range) (tuatara.text:batch-edit-end batch k))))))
+    (mapc #'move (combined-text-holes text))
+    (setf (combined-text-pieces text)
+          (delete-if (lambda (piece)
+                       (let ((touched (touched-p piece)))
+                         (move piece)
+                         (when touched (push piece (combined-text-holes text)))
+                         touched))
+                     (combined-text-pieces text)))
+    (let ((colours (combined-text-colours text)))
+      (loop for i from 0 below (length colours) by 3
+            do (setf (svref colours i) (tuatara.text:map-position (svref colours i) batch :after)
+                     (svref colours (+ i 1)) (tuatara.text:map-position (svref colours (+ i 1)) batch :after))))))
+
+(defun move-combined-part (part version)
+  "Move PART, a COMBINED-PART, with the edits made since its version to VERSION of
+its buffer's text; true unless they are too many (*COMBINED-EDITS-MOST*) or not
+known, as when the whole text was swapped."
+  (let ((batches (tuatara.text:version-batches (combined-part-version part) version)))
+    (when (and (listp batches)
+               (<= (loop for batch in batches sum (tuatara.text:batch-edit-count batch)) *combined-edits-most*))
+      (dolist (batch batches)
+        (when (plusp (tuatara.text:batch-edit-count batch))
+          (dolist (text (combined-part-texts part)) (move-combined-text text batch))
+          (setf (combined-part-start part) (tuatara.text:map-position (combined-part-start part) batch :before)
+                (combined-part-end part) (tuatara.text:map-position (combined-part-end part) batch :after)
+                (combined-part-moved part) t)))
+      (setf (combined-part-version part) version)
+      t)))
+
+(defun settle-pause (syntax)
+  "The seconds until the text of SYNTAX has been left alone for
+*SYNTAX-SLICE-PAUSE*, 0 or less once it has or when it was never edited."
+  (let ((edited (syntax-edited syntax)))
+    (if edited (- *syntax-slice-pause* (tuatara.runtime:seconds-since edited)) 0)))
+
+(defun keep-combined-part (kept part)
+  "Keep PART, a COMBINED-PART, in KEPT, an INJECTIONS-KEPT, in place of those of
+the same rules sharing text with it, *COMBINED-PARTS-KEPT* at most."
+  (let ((others (delete-if (lambda (other)
+                             (and (eq (combined-part-query other) (combined-part-query part))
+                                  (< (combined-part-start other) (combined-part-end part))
+                                  (< (combined-part-start part) (combined-part-end other))))
+                           (injections-kept-combined kept))))
+    (setf (injections-kept-combined kept)
+          (cons part (if (< (length others) *combined-parts-kept*) others (butlast others))))))
+
+(defun moved-part (kept query version start end)
+  "The COMBINED-PART of KEPT, an INJECTIONS-KEPT, whose colours, moved with the
+edits made since, do for octets START below END of the text at VERSION, found by
+QUERY, until typing pauses (SETTLE-PAUSE); one with no colours when little of
+what is asked for was shown. NIL when they are to be worked out now, typing
+having paused."
+  (when (plusp (settle-pause (buffer-syntax (injections-kept-buffer kept))))
+    (setf (injections-kept-combined kept)
+          (delete-if-not (lambda (part)
+                           (or (eq version (combined-part-version part)) (move-combined-part part version)))
+                         (injections-kept-combined kept)))
+    (or (find-if (lambda (part)
+                   (and (combined-part-moved part) (eq query (combined-part-query part))
+                        (eql (car *rules-generation*) (combined-part-rules part))
+                        (>= (* 2 (- (min end (combined-part-end part)) (max start (combined-part-start part))))
+                            (- end start))))
+                 (injections-kept-combined kept))
+        (let ((part (make-combined-part version start end query (car *rules-generation*) '() t)))
+          (keep-combined-part kept part)
+          part))))
+
+(defun changed-pieces (text part ranges start end)
+  "Bring TEXT of PART, a COMBINED-TEXT kept there, or NIL, up to RANGES, those of
+its ranges touching octets START below END found now: those whose colours are not
+known, or not as far as they are asked for, in order. TEXT keeps the others as
+its pieces, and what it had elsewhere becomes a hole. Complexity: O(the ranges)."
+  (let ((old (and text (combined-text-pieces text))) (known '()) (changed '()))
+    (dolist (range ranges)
+      (loop while (and old (< (car (first old)) (car range)))
+            do (push (pop old) (combined-text-holes text)))
+      (if (and old (equal (first old) range)
+               ;; coloured only as far as it was shown
+               (<= (combined-part-start part) (max start (car range)))
+               (<= (min end (cdr range)) (combined-part-end part)))
+          (push (pop old) known)
+          (push range changed)))
+    (when text
+      (setf (combined-text-holes text) (nconc old (combined-text-holes text))
+            (combined-text-pieces text) (nreverse known)))
+    (nreverse changed)))
+
+(defun cut-colour (function low high face ranges outside)
+  "Call FUNCTION with (START END FACE) for each part of the colour FACE from octet
+LOW below HIGH within RANGES, each (START . END), in order and apart, or with
+OUTSIDE for each part of it outside them. Complexity: O(the ranges)."
+  (loop for (from . to) in ranges
+        while (and (< low high) (< from high))
+        when (< low to)
+          do (if outside
+                 (when (< low from) (funcall function low from face))
+                 (funcall function (max low from) (min high to) face))
+             (setf low (min high to)))
+  (when (and outside (< low high)) (funcall function low high face)))
+
+(defun fill-holes (text ranges fresh)
+  "Take the colours of TEXT, a COMBINED-TEXT, out of its holes and RANGES, and put
+those of FRESH, each (START END FACE), that lie in RANGES there: their colours
+until typing pauses. TEXT has no holes then. Complexity: O(the colours × (the
+holes + the ranges))."
+  (let ((holes (and (or ranges (combined-text-holes text))
+                    (tuatara.text:merge-ranges (append ranges (combined-text-holes text)))))
+        (old (combined-text-colours text)) (new (combined-text-spare text)) (i 0))
+    (declare (type simple-vector old new) (type fixnum i))
+    (flet ((all (function)
+             (loop for k from 0 below (length old) by 3
+                   do (cut-colour function (svref old k) (svref old (+ k 1)) (svref old (+ k 2)) holes t))
+             (loop for (low high face) in fresh
+                   do (cut-colour function low high face ranges nil)))
+           (counted (low high face) (declare (ignore low high face)) (incf i 3))
+           (put (low high face)
+             (setf (svref new i) low (svref new (+ i 1)) high (svref new (+ i 2)) face)
+             (incf i 3)))
+      (declare (dynamic-extent #'counted #'put))
+      (when holes
+        (all #'counted)
+        (when (< (length new) i)
+          ;; room for some more, a key adding a colour now and then
+          (setf new (make-array (+ i 96))))
+        (setf i 0)
+        (all #'put)
+        (loop for k from i below (length new) by 3
+              do (setf (svref new k) 0 (svref new (+ k 1)) 0 (svref new (+ k 2)) nil))
+        (setf (combined-text-colours text) new
+              (combined-text-spare text) old
+              (combined-text-holes text) '())))))
+
+(defun shown-combined-colours (text start end)
+  "The colours of TEXT, a COMBINED-TEXT, that touch octets START below END, as
+RICH-HIGHLIGHTS gives them, in the room of *SPARE-RANGES* where there is some."
+  (let ((colours (combined-text-colours text)) (ranges '()))
+    (loop for i from (- (length colours) 3) downto 0 by 3
+          for low = (svref colours i) for high = (svref colours (+ i 1))
+          do (when (and (< low high) (< low end) (< start high))
+               (setf ranges (range-cell low high (svref colours (+ i 2)) ranges))))
+    ranges))
+
+(defun moved-part-highlights (part resolve rope start end layers keys)
+  "The colours of LAYERS, those found from octet START below END of ROPE, the ones
+put together of several first and told by KEYS, those from PART, a COMBINED-PART
+moved there with the edits (MOVED-PART). Only the pieces the edits touched, or
+not shown lately, are read again, as one text of what is found from START below
+END: right in most texts, and put right when typing pauses. Complexity: O(the
+colours in the part), and the work on what is read again."
+  (let* ((texts (loop for key in keys
+                      for (nil ranges) in layers
+                      collect (let ((text (find key (combined-part-texts part) :key #'combined-text-key :test #'equal)))
+                                (cons (or text (make-combined-text key '() #()))
+                                      (changed-pieces text part ranges start end)))))
+         (asked (append (loop for layer in layers for (nil . changed) in texts when changed collect layer)
+                        (nthcdr (length texts) layers)))
+         (found (and asked (layers-highlights resolve asked rope start end 1))))
+    (setf (combined-part-start part) start (combined-part-end part) end
+          (combined-part-texts part) (mapcar #'car texts))
+    (nconc (loop for (text . changed) in texts
+                 do (fill-holes text changed (and changed (pop found)))
+                 nconc (shown-combined-colours text start end))
+           (loop for colours in found nconc colours))))
+
+(defun settle-injections (buffer)
+  "Have the colours of BUFFER's texts put together of several, only moved with
+its latest edits (MOVED-PART-HIGHLIGHTS), worked out anew when it is next shown,
+once it was left alone for *SYNTAX-SLICE-PAUSE* seconds; the seconds until then,
+or NIL when there is nothing to wait for. As a second value, true when they are
+now to be worked out. O(the parts kept)."
+  (let ((kept (tuatara.buffer:buffer-local buffer :injections-kept)) (syntax (buffer-syntax buffer)))
+    (when (and kept syntax (injections-kept-combined kept))
+      (let ((left (settle-pause syntax)))
+        (cond ((plusp left) (float left))
+              ((some #'combined-part-moved (injections-kept-combined kept))
+               (setf (injections-kept-combined kept)
+                     (delete-if #'combined-part-moved (injections-kept-combined kept)))
+               (incf (injections-kept-round kept))
+               (values nil t)))))))
+
 (defun injected-highlights (injections tree rope start end &optional (depth 1) (texts-end *quick-matches-end*))
   "The colours of the text in other languages that INJECTIONS finds in TREE (the
 tree of ROPE) from octet START below END, as RICH-HIGHLIGHTS gives them, a
@@ -1492,14 +1830,34 @@ language has rules for local names. See SYNTAX-HIGHLIGHTS for INJECTIONS.
 The texts' own matches get the budget TEXTS-END (*QUICK-MATCHES-END*), and
 when given up are not told to CALL-NOTING-GIVEN-UP around it, as they are
 worked out on their own (LAYERS-HIGHLIGHTS); those of INJECTIONS in TREE
-are, with the budget in force."
+are, with the budget in force. On the editor's thread, while the text is being
+edited, the colours of texts put together of several are those of before, moved
+with the edits (MOVED-PART-HIGHLIGHTS)."
   (destructuring-bind (query resolve) injections
-    (let ((layers (multiple-value-call #'injection-layers query tree rope start end
-                    (injection-window rope start end))))
-      (and layers
-           (loop for colours in (let ((*matches-given-up* nil) (*quick-matches-end* texts-end))
-                                  (layers-highlights resolve layers rope start end depth))
-                 nconc colours)))))
+    (multiple-value-bind (from to) (injection-window rope start end)
+      (multiple-value-bind (layers keys) (found-layers query tree rope start end from to)
+        (let* ((kept (and keys (= depth 1) *later-injected*))
+               (version (and kept (tuatara.buffer:buffer-version (injections-kept-buffer kept))))
+               (part (and kept (moved-part kept query version start end)))
+               (wide (if (and keys (not part))
+                         (widened-layers layers keys (gathered-layers query tree rope start end from to
+                                                                      0 (tuatara.text:rope-octet-length rope)))
+                         layers))
+               (*matches-given-up* nil)
+               (*quick-matches-end* texts-end))
+          (cond ((null layers) nil)
+                (part (moved-part-highlights part resolve rope start end layers keys))
+                (t (multiple-value-bind (found settled) (layers-highlights resolve wide rope start end depth)
+                     (when (and kept settled)
+                       (keep-combined-part kept
+                                           (make-combined-part version start end query (car *rules-generation*)
+                                                               (loop for key in keys
+                                                                     for (nil ranges) in layers
+                                                                     for colours in found
+                                                                     collect (make-combined-text
+                                                                              key (copy-alist ranges)
+                                                                              (packed-colours colours))))))
+                     (loop for colours in found nconc colours)))))))))
 
 ;;; Local names
 
@@ -1704,12 +2062,6 @@ nodes they are, and the definitions made in a scope are let go as it closes."
     (nreverse ranges)))
 
 ;;; Colours for display
-
-(defvar *rules-generation* (list 0)
-  "How many times a language's rules for colouring have been compiled, in its
-car: colours kept for a text with other languages in it (a Markdown file's
-code, an Org note's) are made again when it grows, those made while one of
-those languages' rules was not yet at hand among them.")
 
 (defparameter *syntax-slice-reach* (* 8 1024)
   "How much of a text before and after the lines being coloured is parsed with
@@ -1958,7 +2310,8 @@ work."
          (from (car arrived))
          (to (cdr arrived))
          ;; the slice is parsed as a text of its own, its places then moved to the buffer's
-         (slice (and (< from to) (tuatara.text:rope-slice rope from to)))
+         ;; and its lines counted when the buffer's are not yet: a few thousand octets
+         (slice (and (< from to) (tuatara.text:index-rope (tuatara.text:rope-slice rope from to) :threads 1)))
          (began (get-internal-real-time))
          (why nil)
          (took nil)
@@ -1991,30 +2344,43 @@ holding TREE may ask. Complexity: O(the colours) besides the helper's work."
            (and injections (not (and budget *matches-given-up* (car *matches-given-up*)))
                 (slice-injected-colours injections tree slice from rope start end frame)))))
 
+(defun whole-text-offsets-p (rope)
+  "True when texts in other languages in ROPE can be worked out by their
+places in it: its lines are counted, and its offsets fit a RANGE-KEY."
+  (and (tuatara.text:rope-indexed-p rope)
+       (< (tuatara.text:rope-octet-length rope) (1- (ash 1 +range-key-bits+)))))
+
 (defun slice-injected-colours (injections tree slice from rope start end &optional (texts-end *quick-matches-end*))
   "The colours of the texts in other languages INJECTIONS finds in TREE, the
 tree of SLICE, ROPE's text from octet FROM, for ROPE's octets START below END:
-found in the slice, then worked out in ROPE as LAYERS-HIGHLIGHTS works them
-out, with what is kept for them (CALL-WITH-INJECTIONS-KEPT): on the editor's
-thread, parsed and coloured in the background. The texts' matches get the
-budget TEXTS-END, the query finding them the one in force."
+found in the slice, then worked out as LAYERS-HIGHLIGHTS works them out, with
+what is kept for them (CALL-WITH-INJECTIONS-KEPT): on the editor's thread,
+parsed and coloured in the background. They are worked out in ROPE, so that
+those of a text whole in two slices are kept for both, or in SLICE where
+ROPE's own places cannot be used (WHOLE-TEXT-OFFSETS-P). The texts' matches
+get the budget TEXTS-END, the query finding them the one in force."
   (destructuring-bind (query resolve) injections
     (let ((low (- start from)) (high (- end from)))
       (multiple-value-bind (window-from window-to) (injection-window slice low high)
         (let ((layers (let ((*injected-children* nil))
                         ;; the slice's own tree, made for this one use: nothing of it kept
-                        (injection-layers query tree slice low high window-from window-to))))
-          (and layers
-               ;; worked out on their own: matches given up for them not told around
-               (loop for colours in (let ((*matches-given-up* nil) (*quick-matches-end* texts-end))
-                                      (layers-highlights resolve
-                                                         (loop for (name ranges) in layers
-                                                               collect (list name
-                                                                             (loop for (s . e) in ranges
-                                                                                   collect (cons (+ s from)
-                                                                                                 (+ e from)))))
-                                                         rope start end 1))
-                     nconc colours)))))))
+                        (injection-layers query tree slice low high window-from window-to from))))
+          (when layers
+            ;; worked out on their own: matches given up for them not told around
+            (let ((*matches-given-up* nil) (*quick-matches-end* texts-end))
+              (if (whole-text-offsets-p rope)
+                  (loop for colours in (layers-highlights resolve
+                                                          (loop for (name ranges) in layers
+                                                                collect (list name
+                                                                              (loop for (s . e) in ranges
+                                                                                    collect (cons (+ s from)
+                                                                                                  (+ e from)))))
+                                                          rope start end 1)
+                        nconc colours)
+                  (loop for colours in (layers-highlights resolve
+                                                          (loop for layer in layers collect (append layer (list from)))
+                                                          slice low high 1)
+                        nconc (loop for (s e face) in colours collect (list (+ s from) (+ e from) face)))))))))))
 
 (defun syntax-highlights (syntax query faces parts &optional injections locals)
   "The syntax colours of SYNTAX's buffer text in PARTS, each (START . END) in

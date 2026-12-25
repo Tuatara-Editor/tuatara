@@ -2333,6 +2333,26 @@ as messages from an editor; the client."
            (is = (1+ raised) (tuatara.frontend.fake:fake-raised local) "raised once it has it"))
       (sb-int:unencapsulate 'tuatara.frontend:frontend-focused-p 'test-focus))))
 
+(define-test (remote far-editor-keeps-little-waiting-for-the-keyboard)
+  ;; however often a far editor asks for the window before it has the keyboard, one of each request is kept; a state
+  ;; asked for twice is put back as it was
+  (let ((client (tuatara.frontend::%make-remote-client
+                 -1 (make-instance 'queued-fake-frontend :width 20 :height 3)
+                 (tuatara.frontend::make-inbox nil :client :octets (tuatara.text:make-octets 16) :end 0))))
+    (setf (tuatara.frontend::remote-client-far client) t)
+    (sb-int:encapsulate 'tuatara.frontend:frontend-focused-p 'test-focus (constantly nil))
+    (unwind-protect
+         (flet ((ask (&rest items)
+                  (setf (tuatara.frontend::remote-client-arrived client) items)
+                  (tuatara.frontend::paint-arrived client)
+                  (tuatara.frontend::remote-client-held client)))
+           (loop repeat 100 do (ask (list :raise) (list :toggle :fullscreen) (list :raise)))
+           (is equal '((:raise)) (ask))
+           (is = 3 (length (ask (list :toggle :fullscreen) (list :toggle :maximised))))
+           (is equal '((:raise) (:toggle :maximised))
+               (sort (copy-list (ask (list :toggle :fullscreen))) #'string< :key #'first)))
+      (sb-int:unencapsulate 'tuatara.frontend:frontend-focused-p 'test-focus))))
+
 (define-test (remote far-title-and-paste-hide-nothing)
   ;; a far editor's title reaches the window without the characters that turn text round or draw nothing, and
   ;; its paste without them either, its tabs and line ends kept

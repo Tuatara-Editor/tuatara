@@ -3,11 +3,11 @@
 
 (in-package #:tuatara.display)
 
-;; The two tables below are generated from the Unicode Character Database:
-;; EastAsianWidth.txt of version 16.0 (the W and F characters, with the
-;; regional indicators, which terminals draw two wide as Emoji_Presentation
-;; says) and emoji-variation-sequences.txt of version 18.0 (the bases of an
-;; emoji sequence that are otherwise one column wide).
+;; The two tables below are generated from the Unicode Character Database,
+;; version 18.0: EastAsianWidth.txt (the W and F characters, with the regional
+;; indicators, which terminals draw two wide as Emoji_Presentation says) and
+;; emoji-variation-sequences.txt (the bases of an emoji sequence that are
+;; otherwise one column wide).
 
 (defparameter *wide-ranges*
   '((#x1100 . #x115F) (#x231A . #x231B) (#x2329 . #x232A) (#x23E9 . #x23EC) (#x23F0 . #x23F0)
@@ -22,19 +22,20 @@
     (#x3190 . #x31E5) (#x31EF . #x321E) (#x3220 . #x3247) (#x3250 . #xA48C) (#xA490 . #xA4C6)
     (#xA960 . #xA97C) (#xAC00 . #xD7A3) (#xF900 . #xFAFF) (#xFE10 . #xFE19) (#xFE30 . #xFE52)
     (#xFE54 . #xFE66) (#xFE68 . #xFE6B) (#xFF01 . #xFF60) (#xFFE0 . #xFFE6) (#x16FE0 . #x16FE4)
-    (#x16FF0 . #x16FF1) (#x17000 . #x187F7) (#x18800 . #x18CD5) (#x18CFF . #x18D08) (#x1AFF0 . #x1AFF3)
-    (#x1AFF5 . #x1AFFB) (#x1AFFD . #x1AFFE) (#x1B000 . #x1B122) (#x1B132 . #x1B132) (#x1B150 . #x1B152)
-    (#x1B155 . #x1B155) (#x1B164 . #x1B167) (#x1B170 . #x1B2FB) (#x1D300 . #x1D356) (#x1D360 . #x1D376)
-    (#x1F004 . #x1F004) (#x1F0CF . #x1F0CF) (#x1F18E . #x1F18E) (#x1F191 . #x1F19A) (#x1F1E6 . #x1F202)
-    (#x1F210 . #x1F23B) (#x1F240 . #x1F248) (#x1F250 . #x1F251) (#x1F260 . #x1F265) (#x1F300 . #x1F320)
-    (#x1F32D . #x1F335) (#x1F337 . #x1F37C) (#x1F37E . #x1F393) (#x1F3A0 . #x1F3CA) (#x1F3CF . #x1F3D3)
-    (#x1F3E0 . #x1F3F0) (#x1F3F4 . #x1F3F4) (#x1F3F8 . #x1F43E) (#x1F440 . #x1F440) (#x1F442 . #x1F4FC)
-    (#x1F4FF . #x1F53D) (#x1F54B . #x1F54E) (#x1F550 . #x1F567) (#x1F57A . #x1F57A) (#x1F595 . #x1F596)
-    (#x1F5A4 . #x1F5A4) (#x1F5FB . #x1F64F) (#x1F680 . #x1F6C5) (#x1F6CC . #x1F6CC) (#x1F6D0 . #x1F6D2)
-    (#x1F6D5 . #x1F6D7) (#x1F6DC . #x1F6DF) (#x1F6EB . #x1F6EC) (#x1F6F4 . #x1F6FC) (#x1F7E0 . #x1F7EB)
-    (#x1F7F0 . #x1F7F0) (#x1F90C . #x1F93A) (#x1F93C . #x1F945) (#x1F947 . #x1F9FF) (#x1FA70 . #x1FA7C)
-    (#x1FA80 . #x1FA89) (#x1FA8F . #x1FAC6) (#x1FACE . #x1FADC) (#x1FADF . #x1FAE9) (#x1FAF0 . #x1FAF8)
-    (#x20000 . #x2FFFD) (#x30000 . #x3FFFD))
+    (#x16FF0 . #x16FF6) (#x17000 . #x18CDA) (#x18CFF . #x18D20) (#x18D80 . #x18DF2) (#x18E00 . #x19191)
+    (#x191A0 . #x191D2) (#x1AFF0 . #x1AFF3) (#x1AFF5 . #x1AFFB) (#x1AFFD . #x1AFFE) (#x1B000 . #x1B128)
+    (#x1B132 . #x1B132) (#x1B150 . #x1B152) (#x1B155 . #x1B155) (#x1B164 . #x1B168) (#x1B170 . #x1B2FB)
+    (#x1D300 . #x1D356) (#x1D360 . #x1D376) (#x1F004 . #x1F004) (#x1F0CF . #x1F0CF) (#x1F18E . #x1F18E)
+    (#x1F191 . #x1F19A) (#x1F1AE . #x1F1AE) (#x1F1E6 . #x1F202) (#x1F210 . #x1F23B) (#x1F240 . #x1F248)
+    (#x1F250 . #x1F251) (#x1F260 . #x1F265) (#x1F300 . #x1F320) (#x1F32D . #x1F335) (#x1F337 . #x1F37C)
+    (#x1F37E . #x1F393) (#x1F3A0 . #x1F3CA) (#x1F3CF . #x1F3D3) (#x1F3E0 . #x1F3F0) (#x1F3F4 . #x1F3F4)
+    (#x1F3F8 . #x1F43E) (#x1F440 . #x1F440) (#x1F442 . #x1F4FC) (#x1F4FF . #x1F53D) (#x1F54B . #x1F54E)
+    (#x1F550 . #x1F567) (#x1F57A . #x1F57A) (#x1F595 . #x1F596) (#x1F5A4 . #x1F5A4) (#x1F5FB . #x1F64F)
+    (#x1F680 . #x1F6C5) (#x1F6CC . #x1F6CC) (#x1F6D0 . #x1F6D2) (#x1F6D5 . #x1F6D9) (#x1F6DC . #x1F6DF)
+    (#x1F6EB . #x1F6EC) (#x1F6F4 . #x1F6FC) (#x1F7DA . #x1F7DA) (#x1F7E0 . #x1F7EB) (#x1F7F0 . #x1F7F0)
+    (#x1F90C . #x1F93A) (#x1F93C . #x1F945) (#x1F947 . #x1F9FF) (#x1FA70 . #x1FA7C) (#x1FA80 . #x1FAC6)
+    (#x1FAC8 . #x1FAC8) (#x1FACC . #x1FADD) (#x1FADF . #x1FAEB) (#x1FAEF . #x1FAFA) (#x20000 . #x2FFFD)
+    (#x30000 . #x3FFFD))
   "Code point ranges displayed two columns wide: East Asian wide and fullwidth
 characters, the emoji shown as pictures and the regional indicators.")
 
@@ -75,20 +76,6 @@ that combine with the character before them (ZERO-WIDTH-CODE-P): joiners,
 variation selectors, the word joiner, the byte-order mark, skin tones and the
 vowels and finals of a Hangul syllable written as jamo.")
 
-(defparameter *invisible-characters*
-  '((#x00AD . #x00AD) (#x061C . #x061C) (#x115F . #x1160) (#x17B4 . #x17B5) (#x180E . #x180E)
-    (#x200B . #x200F) (#x202A . #x202E) (#x2060 . #x2064) (#x2066 . #x206F) (#x2800 . #x2800) (#x3164 . #x3164)
-    (#xFEFF . #xFEFF) (#xFFA0 . #xFFA0) (#xFFF9 . #xFFFB) (#x1D173 . #x1D17A) (#xE0001 . #xE0001)
-    (#xE0020 . #xE007F))
-  "Code point ranges of the characters that draw nothing of their own and
-join no letter: the soft hyphen, the byte-order mark, the zero-width spaces
-and joiners, the word joiner, the marks and controls that set the direction
-text is drawn in, the fillers (the Hangul ones and the empty braille
-pattern), the annotation and musical format controls and the tags. While a
-buffer is set to show them, each is shown in its text as its code, <FEFF>
-for the byte-order mark, so that none can hide, or make two names that
-differ look alike.")
-
 (defun char-columns (char &optional invisible)
   "Number of columns CHAR occupies in the grid: 0 for combining marks, 2 for wide
 characters, 2 for control characters shown as ^X, 4 for a raw byte shown as
@@ -102,16 +89,6 @@ Tabs are handled by the layout engine, not here."
 letter (*INVISIBLE-CHARACTERS*)."
   (and (>= code #xAD) (in-ranges-p code *invisible-characters*)))
 
-(defun hiding-code-p (code)
-  "True when the character of CODE is one that could hide, reorder or move to
-another row what a name from elsewhere says: one that draws nothing
-\(*INVISIBLE-CHARACTERS*) but the joiners U+200C and U+200D, which join
-letters, or a line or paragraph separator. A name shows it as its code
-\(ESCAPE-CONTROLS, through HIDING-AT-P, which keeps the tags of a flag)."
-  (and (>= code #xAD)
-       (or (line-separator-code-p code)
-           (and (in-ranges-p code *invisible-characters*) (not (<= #x200C code #x200D))))))
-
 (defun misleading-code-p (code)
   "True when the character of CODE could turn round or hide what a text from
 elsewhere says and is part of no language's text: one that changes the
@@ -123,70 +100,6 @@ what is said (a soft hyphen, a filler, the empty braille pattern) is kept,
 and shown by its code where a name is (HIDING-CODE-P)."
   (and (>= code #x61C)
        (or (in-ranges-p code *direction-controls*) (= code #x200B) (<= #x2060 code #x2064) (= code #xFEFF))))
-
-(defun flag-tags-end (text start)
-  "Where the tags of a flag that begin at START in TEXT end: after one to six
-tag digits or small letters (U+E0030-E0039, U+E0061-E007A) and the cancel
-tag U+E007F, as the flags of England, Scotland and Wales are written after
-U+1F3F4; NIL when no such tags begin there."
-  (loop for i from start below (min (length text) (+ start 7))
-        for code = (char-code (char text i))
-        do (cond ((or (<= #xE0030 code #xE0039) (<= #xE0061 code #xE007A)))
-                 ((and (= code #xE007F) (> i start)) (return (1+ i)))
-                 (t (return nil)))))
-
-(defun hiding-at-p (text index)
-  "True when the character at INDEX of TEXT could hide, reorder or move what a
-name from elsewhere says (HIDING-CODE-P); a tag only when it is no part of a
-flag (FLAG-TAGS-END)."
-  (let ((code (char-code (char text index))))
-    (and (hiding-code-p code)
-         (not (and (<= #xE0020 code #xE007F)
-                   (let ((base (loop for i from (1- index) downto (max 0 (- index 7))
-                                     for before = (char-code (char text i))
-                                     when (= before #x1F3F4) return i
-                                     unless (<= #xE0020 before #xE007E) return nil)))
-                     (and base (let ((end (flag-tags-end text (1+ base)))) (and end (< index end))))))))))
-
-;;; Names from elsewhere, written out with no character hidden
-
-(defun escape-controls (text &optional spans (which :controls))
-  "TEXT with each control character in it written as the editor shows one in
-text (^J for a newline, ^I for a tab, \\x85 for code 133). Each invisible
-character that changes the direction text is drawn in, draws nothing at all
-or starts another line (HIDING-AT-P) is written as its code (<202E>, <200B>,
-<2028>). So the text takes one line, reads in the order it is written and
-hides no character. This is how a name from elsewhere is shown in a list,
-a heading, the panel under the prompt or the window's title.
-With WHICH :RAW-BYTES, only each raw byte's character (U+DC80..U+DCFF, an
-octet that is not UTF-8) is written, as \\xNN, in the four columns its width
-counts: a row of the screen, laid out already, as it is painted.
-Returns TEXT itself when it has none. The second value is SPANS, lists (START
-END FACE) over TEXT's characters, moved to match. TUATARA.FRONTEND:SHOWN-WORDS
-leaves those characters out instead."
-  (flet ((shown (i)
-           ;; the text the character at I is written as, or NIL to leave it as it is
-           (let* ((c (char text i)) (code (char-code c)))
-             (if (eq which :raw-bytes)
-                 (and (tuatara.text:raw-byte-code-p code) (raw-byte-display code))
-                 (cond ((tuatara.text:control-code-p code) (control-char-display c))
-                       ((hiding-at-p text i) (invisible-code-display code)))))))
-    (if (loop for i below (length text) thereis (shown i))
-        (let ((moved (make-array (1+ (length text)))) (at 0))
-          (values (with-output-to-string (out)
-                    (loop for c across text
-                          for i from 0
-                          do (setf (aref moved i) at)
-                             (let ((shown (shown i)))
-                               (if shown
-                                   (progn (write-string shown out) (incf at (length shown)))
-                                   (progn (write-char c out) (incf at)))))
-                    (setf (aref moved (length text)) at))
-                  (loop for (start end face) in spans
-                        collect (list (aref moved (min start (length text)))
-                                      (aref moved (min end (length text)))
-                                      face))))
-        (values text spans))))
 
 (defun shown-name (text)
   "TEXT, a name from elsewhere, as a list, a menu or the window's title shows
@@ -400,18 +313,6 @@ else cut after its last word that fits and ELLIPSIS (… unless given) added,
 or cut where it must when no word ends early enough (FIT-COLUMNS). With
 ONE-LINE, put on one line first (TUATARA.TEXT:ONE-LINE)."
   (values (fit-columns (if one-line (tuatara.text:one-line string) string) '() most :words t :ellipsis ellipsis)))
-
-(sb-ext:define-load-time-global **octet-escapes**
-    (let ((texts (make-array 256)))
-      (dotimes (octet 256 texts)
-        (setf (svref texts octet) (concatenate 'string "\\x" (string-upcase (svref tuatara.text:*hex-pairs* octet))))))
-  "The text \\xNN of each octet, by its value, made once.")
-
-(defun raw-byte-display (code)
-  "The text the character of CODE, a raw byte's (an octet that is not UTF-8,
-U+DC80..U+DCFF), is shown as: \\x80 for the octet #x80. The text is shared:
-it must not be changed."
-  (svref **octet-escapes** (logand code #xFF)))
 
 (sb-ext:define-load-time-global **spaces**
     (let ((texts (make-array 65)))

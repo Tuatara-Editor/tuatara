@@ -139,7 +139,7 @@ with care), whose links are not read."
 Tuatara's cache that hold copies of files from outside (*UNTRUSTED-CACHE*) or
 in those of a kind of entry defined untrusted (DEFINE-CACHE-KIND), told by
 its name as given before any link is read."
-  (let ((directories (let ((cache (tuatara.io:native (tuatara.io:cache-directory))))
+  (let ((directories (let ((cache (tuatara.io:native (tuatara.io:cache-directory :name-only t))))
                        (mapcar (lambda (name) (tuatara.io:path-join cache name))
                                (append *untrusted-cache* (untrusted-cache-kind-directories))))))
     ;; by the names as given first: the links on the way are read only when those do not tell
@@ -306,7 +306,8 @@ place it had stays remembered too."
 
 (defparameter *second-name-words*
   "it has more than one name, and one may be in an evidence directory (*evidence-directories*)"
-  "The reason a file with another name that may be in an evidence directory opens safely (EVIDENCE-REASON).")
+  "The reason a file with another name that may be in an evidence directory
+opens safely (EVIDENCE-REASON).")
 
 (defun evidence-reason (path &optional stamp look)
   "Why the file at PATH, a full native name, is evidence, a phrase, or NIL, and
@@ -480,19 +481,20 @@ only when asked, *UNTRUSTED-DIRECTORIES* or *EVIDENCE-DIRECTORIES* change, a
 file is marked as come from outside, or
 while the project is still being looked through for evidence directories."
   (let* ((file (tuatara.buffer:buffer-file buffer))
-         (seen (tuatara.buffer:buffer-local buffer :trusted-project-seen)))
-    (if (and seen (trusted-project-key-current-p (car seen) file))
-        (cdr seen)
-        ;; where the file really is, every link followed: a link in a trusted
-        ;; project to a file elsewhere lends it no trust
-        (let* ((real (and file (ignoring-errors-reported ("finding where ~a is" file)
-                                 (tuatara.io:real-path (tuatara.io:native (tuatara.io:expand-path file))))))
-               (root (and real (project-root (tuatara.io:parent-path real)))))
-          (multiple-value-bind (answer pending) (and root (project-trusted-p root))
-            (unless pending
-              (setf (tuatara.buffer:buffer-local buffer :trusted-project-seen)
-                    (cons (trusted-project-key file) (and answer t))))
-            (and answer t))))))
+         (seen (and file (tuatara.buffer:buffer-local buffer :trusted-project-seen))))
+    (cond ((null file) nil)
+          ((and seen (trusted-project-key-current-p (car seen) file)) (cdr seen))
+          (t
+           ;; where the file really is, every link followed: a link in a trusted
+           ;; project to a file elsewhere lends it no trust
+           (let* ((real (ignoring-errors-reported ("finding where ~a is" file)
+                          (tuatara.io:real-path (tuatara.io:native (tuatara.io:expand-path file)))))
+                  (root (and real (project-root (tuatara.io:parent-path real)))))
+             (multiple-value-bind (answer pending) (and root (project-trusted-p root))
+               (unless pending
+                 (setf (tuatara.buffer:buffer-local buffer :trusted-project-seen)
+                       (cons (trusted-project-key file) (and answer t))))
+               (and answer t)))))))
 
 (defmethod tuatara.syntax:host-trusted-text-p ((host defaults-host) buffer)
   "True when BUFFER visits a file of a project you trust (BUFFER-IN-TRUSTED-PROJECT-P),

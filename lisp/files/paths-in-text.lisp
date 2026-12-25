@@ -196,8 +196,8 @@ nothing is there."
 \\[find-file] opens it: a directory (/etc/, ~/notes/) in a list of it, a file
 \(~/notes/todo.org, ./README.org, or a file: link's) in its buffer. A path not
 starting with / or ~ is taken from the directory the buffer stands in. With a
-prefix argument (\\[universal-argument] \\[open-path-at-point]), open it safely, as
-\\[find-file-safely] does; a path written in a buffer opened safely is always
+prefix argument (\\[universal-argument] \\[open-path-at-point]), open it safely,
+as \\[find-file-safely] does; a path written in a buffer opened safely is always
 opened safely. A path that names nothing is said, not made. The path is
 remembered as chosen lately (NOTE-VISITED-PATH) unless it opened safely."
   (let* ((b (current-buffer))
@@ -220,7 +220,8 @@ typed in a buffer (*COMPLETE-PATHS*, *COMPLETE-PATHS-MODES*), and bind
   (define-key *global-keymap* "C-x C-p" 'open-path-at-point))
 
 (defun path-uri (path)
-  "The file: address of the native PATH, its characters other than letters, digits and -._~/ encoded (URL-PATH)."
+  "The file: address of the native PATH, its characters other than letters,
+digits and -._~/ encoded (URL-PATH)."
   (concatenate 'string "file://" (tuatara.io:url-path (tuatara.io:native path))))
 
 (defun uri-path (uri &key (hosts '("localhost")))

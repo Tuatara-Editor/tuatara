@@ -241,7 +241,8 @@ own. An error when the paragraph is larger than *FILL-PARAGRAPH-LIMIT*."
 
 (defun paragraph-bounds (buffer position)
   "Two values: the start of the first line and the end of the last line (its
-line end included) of the paragraph at POSITION in BUFFER, or NIL when
+line end included) of the paragraph at POSITION in BUFFER, or the part of it
+shown (\\[narrow-to-region]), or NIL when
 POSITION is on a line between paragraphs. A paragraph is a run of comment
 lines or of lines of text, not both, an item of a list one of its own
 \(LIST-ITEM-START-P); in a programming mode only comments are filled."
@@ -250,9 +251,9 @@ lines or of lines of text, not both, an item of a list one of its own
     (unless (or (and (typep (buffer-major-mode buffer) 'prog-mode) (not comments))
                 (fill-separator-p buffer (tuatara.buffer:buffer-line-text buffer line) comments)
                 (verbatim-line-p buffer line))
-      (let ((size (tuatara.buffer:buffer-size buffer)))
+      (let ((size (tuatara.buffer:buffer-end buffer)))
         (multiple-value-bind (start end)
-            (paragraph-lines buffer line 0 size
+            (paragraph-lines buffer line (tuatara.buffer:buffer-start buffer) size
                              (lambda (l) (fill-separator-p buffer (tuatara.buffer:buffer-line-text buffer l) comments))
                              (lambda (l) (list-item-start-p buffer (tuatara.buffer:buffer-line-text buffer l))))
           (values start (min size (next-line-start buffer end))))))))
@@ -282,18 +283,19 @@ opening quote mark it is at, by BUFFER's syntax tree; NIL when there is none."
 BUFFER: on the string's first line, that line after the opening quote mark
 alone, as a documentation string's summary; else the lines about POSITION
 between blank ones, from the string's second line up to its closing quote
-mark. NIL when POSITION is in no string, or the major mode fills none
+mark. No more than the part of BUFFER shown. NIL when POSITION is in no string, or the major mode fills none
 (MODE-FILLS-STRINGS-P)."
   (when (mode-fills-strings-p (buffer-major-mode buffer))
     (multiple-value-bind (start end) (string-at buffer position)
       (when start
-        (let ((text-start (tuatara.buffer:buffer-forward-char buffer start))
-              (text-end (max (tuatara.buffer:buffer-forward-char buffer start)
-                             (tuatara.buffer:buffer-forward-char buffer end -1)))
-              (first-end (tuatara.buffer:buffer-line-end buffer start)))
+        (let* ((shown-start (tuatara.buffer:buffer-start buffer))
+               (text-start (max shown-start (tuatara.buffer:buffer-forward-char buffer start)))
+               (text-end (min (tuatara.buffer:buffer-end buffer)
+                              (max text-start (tuatara.buffer:buffer-forward-char buffer end -1))))
+               (first-end (tuatara.buffer:buffer-line-end buffer start)))
           (if (<= position first-end)
               (values text-start (min text-end (tuatara.buffer:buffer-forward-char buffer first-end)))
-              (let ((second (tuatara.buffer:buffer-forward-char buffer first-end))
+              (let ((second (max shown-start (tuatara.buffer:buffer-forward-char buffer first-end)))
                     (line (tuatara.buffer:buffer-line-start buffer position)))
                 (flet ((blank (l)
                          (let ((end (min text-end (tuatara.buffer:buffer-line-end buffer l))))
@@ -366,6 +368,18 @@ too. Any other sign is a word's, or a word: > 5, -5, #42."
                          line :start start :end end)
         end)))
 
+(defun words-start-finder (first-line marker)
+  "Where the words of FIRST-LINE, a paragraph's first, start; a function giving
+where those of a later line of it do (LINE-WORDS-START); and where the mark of
+the list item FIRST-LINE begins does, or NIL. MARKER is the language's comment
+marker or NIL."
+  (multiple-value-bind (words-start item) (first-line-words-start first-line marker)
+    (let* ((first (subseq first-line 0 words-start))
+           ;; a paragraph of no comment has no comment's mark to take from its other lines
+           (marker (and (plusp (comment-mark-end first marker)) marker))
+           (signs (remove-if #'blank-char-p (subseq first (comment-mark-end first marker) item))))
+      (values words-start (lambda (line) (line-words-start line marker signs)) item))))
+
 (defun fill-lines (lines column marker &key double-space marks)
   "LINES of one paragraph filled to COLUMN: the words re-flowed, each line
 starting with the first line's prefix (FIRST-LINE-WORDS-START, with MARKER the
@@ -378,13 +392,9 @@ a line, where it would begin an item. With DOUBLE-SPACE, a word ending a
 sentence that had two blanks or a line end after it is followed by two spaces.
 With MARKS, the marks round keys written in (SUBSTITUTE-COMMAND-KEYS with
 :MARKS) take no room, and no line ends inside a key. A list of strings."
-  (multiple-value-bind (words-start item) (first-line-words-start (first lines) marker)
+  (multiple-value-bind (words-start later item) (words-start-finder (first lines) marker)
     (let* ((first (subseq (first lines) 0 words-start))
-           ;; a paragraph of no comment has no comment's mark to take from its other lines
-           (marker (and (plusp (comment-mark-end first marker)) marker))
-           (signs (remove-if #'blank-char-p (subseq first (comment-mark-end first marker) item)))
-           (starts (cons words-start
-                         (mapcar (lambda (line) (line-words-start line marker signs)) (rest lines))))
+           (starts (cons words-start (mapcar later (rest lines))))
            (rest (cond
                    ;; an item's lines go on under its words: its mark as spaces, a comment's marker kept
                    (item (concatenate 'string (subseq first 0 item)
@@ -450,19 +460,53 @@ leaves it as it is, or it has no words."
     ;; text with no words to fill is left as it is, never taken away
     (and filled-lines (string/= text filled) filled)))
 
+(defun map-paragraph-words (function buffer start)
+  "Call FUNCTION on the lines of the paragraph of BUFFER that starts at START,
+one after another until it returns true, with where the line's words start,
+after its indentation and comment's mark (WORDS-START-FINDER), and where the
+line ends. Returns what FUNCTION returned, or NIL at the end of the text."
+  (let ((later nil) (at start) (size (tuatara.buffer:buffer-end buffer)))
+    (loop
+      (let* ((end (tuatara.buffer:buffer-line-end buffer at))
+             (line (tuatara.buffer:buffer-string buffer :start at :end end))
+             (words (if later
+                        (funcall later line)
+                        (multiple-value-bind (words finder)
+                            (words-start-finder line (mode-comment-syntax (buffer-major-mode buffer)))
+                          (setf later finder)
+                          words)))
+             (done (funcall function (+ at (tuatara.text:string-octet-length line :end words)) end)))
+        (when (or done (>= end size)) (return done))
+        (setf at (next-line-start buffer at))))))
+
 (defun words-before (buffer start position)
-  "How many characters of BUFFER from START below POSITION are not blanks:
-where point stands among the words of a stretch about to be filled."
-  (count-if-not #'blank-char-p (tuatara.buffer:buffer-string buffer :start start :end position)))
+  "How many characters of the words of the paragraph of BUFFER from START stand
+before POSITION, blanks and what each line has before its words left out: where
+point stands among the words of a paragraph about to be filled."
+  (let ((count 0))
+    (map-paragraph-words (lambda (words end)
+                           (when (< words position)
+                             (incf count (count-if-not #'blank-char-p
+                                                       (tuatara.buffer:buffer-string buffer :start words
+                                                                                            :end (min end position)))))
+                           (<= position end))
+                         buffer start)
+    count))
 
 (defun goto-after-words (buffer start count)
-  "Move point to just after the first COUNT characters of BUFFER from START
-that are not blanks (WORDS-BEFORE): by the same word as before a fill."
-  (let ((p start) (seen 0))
-    (loop while (and (< seen count) (< p (tuatara.buffer:buffer-size buffer)))
-          do (unless (blank-char-p (tuatara.buffer:buffer-char-at buffer p))
-               (incf seen))
-             (setf p (tuatara.buffer:buffer-forward-char buffer p)))
+  "Move point to just after the first COUNT characters of the words of the
+paragraph of BUFFER from START (WORDS-BEFORE), or to START for none: by the
+same word as before a fill."
+  (let ((seen 0) (p start))
+    (when (plusp count)
+      (map-paragraph-words (lambda (words end)
+                             (setf p words)
+                             (loop while (and (< seen count) (< p end))
+                                   do (unless (blank-char-p (tuatara.buffer:buffer-char-at buffer p))
+                                        (incf seen))
+                                      (setf p (tuatara.buffer:buffer-forward-char buffer p)))
+                             (= seen count))
+                           buffer start))
     (goto p)))
 
 (defun fill-paragraph-at (buffer start end)
@@ -487,10 +531,10 @@ so, with the column it was."
         (message "Fill column ~d for this buffer (was ~d)" column was))))
 
 (defun take-fill-column-argument (buffer)
-  "When the prefix argument is a number, make it BUFFER's fill column from now
+  "When a number above 0 was typed first, make it BUFFER's fill column from now
 on, while the editor runs, and say so; true when it was."
-  (let ((n (prefix-argument)))
-    (when (and (integerp n) (plusp n))
+  (let ((n (prefix-count)))
+    (when (and n (plusp n))
       (keep-fill-column buffer n)
       t)))
 
@@ -554,52 +598,66 @@ the editor runs."
   "The most octets \\[fill-region] fills, at once on the editor's thread: about a
 third of a second's work.")
 
+(defun region-to-fill (buffer)
+  "The start and end of BUFFER's selection, for \\[fill-region] to fill; NIL
+when nothing is selected or it is too large, having said so."
+  (multiple-value-bind (start end) (selected-region-or-say buffer 'fill-region)
+    (when (and start (not (too-large-here-p start end "Filling" (min *fill-region-limit* *rewrite-threshold*))))
+      (values start end))))
+
 (define-command fill-region ()
   "Fill the lines the selection touches, each paragraph in them as
 fill-paragraph fills one, the lines before and after the selection left as
 they are: the column asked for first, or given by a count, and kept as the
 buffer's. A selection of more than *FILL-REGION-LIMIT* octets is refused."
   (let ((b (current-buffer)))
-    (multiple-value-bind (start end) (selected-region-or-say b 'fill-region)
-      (when (and start (not (too-large-here-p start end "Filling" (min *fill-region-limit* *rewrite-threshold*))))
-        (check-writable b)
-        (let* ((from (tuatara.buffer:buffer-line-start b start))
-               (p from)
-               ;; to the end of the selection's last line, its line break too
-               (last (if (= end (tuatara.buffer:buffer-line-start b end))
-                         end
-                         (tuatara.buffer:buffer-forward-char b (tuatara.buffer:buffer-line-end b end))))
-               (point (point))
-               (count 0) (edits '()) (done from) (inside nil)
-               (*verbatim-carried* (list nil)))
-          (ask-fill-column b)
-          ;; each paragraph found once in the text as it is, all of them changed in one edit
-          (loop while (< p last)
-                do (multiple-value-bind (s e) (paragraph-to-fill b p)
-                     (if s
-                         (let ((s (max s done)) (z (min e last)))
-                           (when (< s z)
-                             (when (<= s point z) (setf inside (cons s (words-before b s point))))
-                             (let ((filled (paragraph-filled b s z)))
-                               (when filled
-                                 (push (tuatara.text:make-edit s z (tuatara.text:string-octets filled)) edits)))
-                             (setf done z))
-                           (incf count)
-                           ;; on from the line after the paragraph, which may end before a closing quote mark,
-                           ;; and always past the line of P
-                           (setf p (max (if (= e (tuatara.buffer:buffer-line-start b e)) e (next-line-start b e))
-                                        (next-line-start b p))))
-                         (let ((next (tuatara.buffer:buffer-forward-char b (tuatara.buffer:buffer-line-end b p))))
-                           (when (= next p) (return))
-                           (setf p next)))))
-          (when edits
-            (let ((before (tuatara.buffer:buffer-version b)))
-              (tuatara.buffer:buffer-edit b (coerce (nreverse edits) 'simple-vector))
-              (when inside
-                (goto-after-words b (tuatara.text:map-forward (car inside) before (tuatara.buffer:buffer-version b)
-                                                              :before)
-                                  (cdr inside)))))
-          (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-          (if (and (zerop count) (typep (buffer-major-mode b) 'prog-mode))
-              (message "Nothing filled: ~a" (comments-only-words (buffer-major-mode b)))
-              (message "Filled ~d paragraph~:p to column ~d" count (buffer-fill-column b))))))))
+    (when (region-to-fill b)
+      (check-writable b)
+      (ask-fill-column b)
+      ;; the selection as it is now: the text may have changed while the column was asked for
+      (multiple-value-bind (start end) (region-to-fill b)
+        (when start (fill-lines-between b start end))))))
+
+(defun fill-lines-between (b start end)
+  "Fill the paragraphs of the lines of B that the text from START to END
+touches, all in one change, let go of the selection and say how many there
+were."
+  (let* ((from (tuatara.buffer:buffer-line-start b start))
+         (p from)
+         ;; to the end of the selection's last line, its line break too
+         (last (if (= end (tuatara.buffer:buffer-line-start b end))
+                   end
+                   (tuatara.buffer:buffer-forward-char b (tuatara.buffer:buffer-line-end b end))))
+         (point (point))
+         (count 0) (edits '()) (done from) (inside nil)
+         (*verbatim-carried* (list nil)))
+    ;; each paragraph found once in the text as it is, all of them changed in one edit
+    (loop while (< p last)
+          do (multiple-value-bind (s e) (paragraph-to-fill b p)
+               (if s
+                   (let ((s (max s done)) (z (min e last)))
+                     (when (< s z)
+                       (when (<= s point z) (setf inside (cons s (words-before b s point))))
+                       (let ((filled (paragraph-filled b s z)))
+                         (when filled
+                           (push (tuatara.text:make-edit s z (tuatara.text:string-octets filled)) edits)))
+                       (setf done z))
+                     (incf count)
+                     ;; on from the line after the paragraph, which may end before a closing quote mark,
+                     ;; and always past the line of P
+                     (setf p (max (if (= e (tuatara.buffer:buffer-line-start b e)) e (next-line-start b e))
+                                  (next-line-start b p))))
+                   (let ((next (tuatara.buffer:buffer-forward-char b (tuatara.buffer:buffer-line-end b p))))
+                     (when (= next p) (return))
+                     (setf p next)))))
+    (when edits
+      (let ((before (tuatara.buffer:buffer-version b)))
+        (tuatara.buffer:buffer-edit b (coerce (nreverse edits) 'simple-vector))
+        (when inside
+          (goto-after-words b (tuatara.text:map-forward (car inside) before (tuatara.buffer:buffer-version b)
+                                                        :before)
+                            (cdr inside)))))
+    (setf (tuatara.buffer:buffer-mark-active-p b) nil)
+    (if (and (zerop count) (typep (buffer-major-mode b) 'prog-mode))
+        (message "Nothing filled: ~a" (comments-only-words (buffer-major-mode b)))
+        (message "Filled ~d paragraph~:p to column ~d" count (buffer-fill-column b)))))

@@ -128,12 +128,13 @@ and that it finds no other; returns how many agreed and how many there were."
     (values passed total)))
 
 (defun run-bidi-conformance (directory)
-  "Run the conformance files in DIRECTORY and say how many cases of each passed; true when every case did."
+  "Run the conformance files in DIRECTORY and say how many cases of each passed; true when every case did, and
+each file held some."
   (let ((all t))
     (loop for (file run word) in '(("BidiBrackets.txt" run-bidi-brackets "agree")
                                    ("BidiTest.txt" run-bidi-test "passed")
                                    ("BidiCharacterTest.txt" run-bidi-character-test "passed"))
           do (multiple-value-bind (passed total) (funcall run (merge-pathnames file directory))
                (format t "~&~a: ~d of ~d ~a~%" file passed total word)
-               (unless (= passed total) (setf all nil))))
+               (unless (and (plusp total) (= passed total)) (setf all nil))))
     all))

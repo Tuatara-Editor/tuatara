@@ -26,6 +26,7 @@
   :comment "#"
   :extensions ("make" "mk" "mak")
   :file-names ("Makefile" "makefile" "GNUmakefile" "OCamlMakefile")
+  :patterns ("/debian/rules$")
   :interpreters ("make" "gmake"))
 
 (define-language make

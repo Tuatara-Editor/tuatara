@@ -36,11 +36,11 @@ between them; NAME alone after a /ssh:HOST: naming the home directory there."
 ;;; Listed with rimu
 
 (define-record (remote-rimu-source (:constructor make-remote-rimu-source (host)) (:copier nil))
-  "Where a rimu list of a directory on another machine reads it: HOST, as ssh
-takes it; EVIDENCE, true once a directory it listed was found to be evidence
-\(REMOTE-EVIDENCE-WORDS); KEPT-ONLY, true for files found that are listed opened
-safely: the preview then shows a file only from the copy kept here
-\(CALL-WITH-KEPT-REMOTE-COPY)."
+  "Where a rimu list of a directory on another machine reads it. HOST is the
+machine, as ssh takes it; EVIDENCE is true once a directory it listed was found
+to be evidence (REMOTE-EVIDENCE-WORDS); KEPT-ONLY is true for files found that
+are listed opened safely, the preview then showing a file only from the copy
+kept here (CALL-WITH-KEPT-REMOTE-COPY)."
   (host "" :type string :read-only t :documentation "The machine SOURCE lists directories of, as ssh takes it.")
   (evidence nil :documentation "True once a directory SOURCE listed was found to be evidence.")
   (kept-only nil :documentation "True when the preview shows the files of SOURCE only from copies kept here."))
@@ -55,14 +55,14 @@ one that shows only the copies kept here; NIL for a name here."
          (setf (remote-rimu-source-kept-only source) safe)
          source)))
 
-(defun remote-listed (name attributes &optional target target-attributes)
+(defun remote-listed (name attributes &optional target target-attributes target-failure)
   "An entry of a directory on another machine, NAME with ATTRIBUTES
 \(SFTP-TAKE-ATTRIBUTES), as rimu lists one (TUATARA.IO:LISTED); for a link,
 TARGET, what it holds, and TARGET-ATTRIBUTES, those of where it leads (NIL:
-nowhere)."
+nowhere, or, with TARGET-FAILURE, why, where the server let nothing be examined)."
   (tuatara.io:make-listed name (tuatara.text:string-octets name) (remote-stamp attributes)
                           (or (getf attributes :size) 0) nil target
-                          (and target-attributes (remote-stamp target-attributes))))
+                          (and target-attributes (remote-stamp target-attributes)) nil target-failure))
 
 (defun remote-ask-of-each (host directory paths kinds)
   "What the server of HOST answers to a request of each of KINDS (:STAT,
@@ -80,12 +80,17 @@ The requests go to the server a lot at a time."
 
 (defun remote-link-details (host directory names)
   "For each of NAMES, links in DIRECTORY on HOST, a path ending in /, what it
-holds and the attributes of where it leads (NIL: nowhere), as a list of
-\(TARGET . ATTRIBUTES). The requests go to the server a lot at a time."
+holds and the attributes of where it leads, as a list of (TARGET ATTRIBUTES
+FAILURE): ATTRIBUTES NIL when it leads nowhere, or to what the server will not
+examine, a file in a directory closed to you, FAILURE then the server's reason,
+so that one such link costs only its own. The requests go to the server a lot at a time."
   (loop for (readlink stat) in (remote-ask-of-each host directory
                                                    (loop for name in names collect (concatenate 'string directory name))
                                                    '(:readlink :stat))
-        collect (cons (remote-link-target readlink) (remote-link-attributes stat))))
+        for refused = (typep stat 'sftp-refusal)
+        collect (list (remote-link-target readlink)
+                      (and (not refused) (cdr stat))
+                      (and refused (not (remote-missing-p stat)) (tuatara.io:file-system-error-reason stat)))))
 
 (defun remote-attributes-each (names &key failures)
   "The attributes of each of NAMES, files on other machines
@@ -117,30 +122,14 @@ is given for that file, or each of that machine's. Complexity: O(NAMES)."
                                     (told (lambda () (remote-link-attributes answer)))))))))
     (coerce found 'list)))
 
-(defun remote-link-details-each (host paths)
-  "What each of PATHS, links on HOST, holds and where it leads, as
-REMOTE-LINK-DETAILS gives them, asked for one at a time, so that a link that
-cannot be examined costs only its own. At the first failure the rest are not
-asked for, as the connection may be down, and it is said; those links get
-\(NIL)."
-  (let ((down nil))
-    (loop for path in paths
-          collect (if down
-                      '(nil)
-                      (handler-case (first (remote-link-details host "" (list path)))
-                        (tuatara.io:file-system-error (condition)
-                          (setf down t)
-                          (message "Where the links on ~a lead could not be read: ~a" host condition)
-                          '(nil)))))))
-
 (defun remote-found-entries (directory relatives)
   "The entries of a list of files found under DIRECTORY for those at
 RELATIVES, their paths from there, all of them on other machines, in step, as
 RIMU-FOUND-ENTRY gives one of a file here: NIL for one no longer there, and
 one that could not be examined (no stamp) when its server tells nothing of it.
 What the links of one machine hold, and where they lead, is asked for
-together, and for each alone when that fails (REMOTE-LINK-DETAILS-EACH).
-Complexity: O(RELATIVES)."
+together; when that fails, the connection lost, nothing is told of them, and
+that is said. Complexity: O(RELATIVES)."
   (flet ((name (relative) (concatenate 'string directory relative)))
     (let ((attributes (remote-attributes-each (mapcar #'name relatives) :failures t))
           (links (make-hash-table :test 'equal))
@@ -153,12 +142,13 @@ Complexity: O(RELATIVES)."
                    (push (cons relative path) (gethash host links))))
       (maphash (lambda (host pairs)
                  ;; in the order given
-                 (let* ((pairs (reverse pairs))
-                        (paths (mapcar #'cdr pairs)))
+                 (let ((pairs (reverse pairs)))
                    (loop for (relative) in pairs
-                         for detail in (handler-case (remote-link-details host "" paths)
-                                         (tuatara.io:file-system-error ()
-                                           (remote-link-details-each host paths)))
+                         for detail in (handler-case (remote-link-details host "" (mapcar #'cdr pairs))
+                                         (tuatara.io:file-system-error (condition)
+                                           (message "Where the links on ~a lead could not be read: ~a" host condition)
+                                           (let ((why (tuatara.io:file-system-error-reason condition)))
+                                             (loop for nil in pairs collect (list nil nil why)))))
                          do (setf (gethash relative details) detail))))
                links)
       (loop for relative in relatives
@@ -167,8 +157,8 @@ Complexity: O(RELATIVES)."
                           ((eq :unknown each)
                            (tuatara.io:make-listed relative (tuatara.text:string-octets relative) nil 0 nil nil nil))
                           ((eq :link (remote-kind each))
-                           (destructuring-bind (target . leads-to) (gethash relative details '(nil))
-                             (remote-listed relative each (or target "") leads-to)))
+                           (destructuring-bind (target leads-to failure) (gethash relative details '(nil nil nil))
+                             (remote-listed relative each (or target "") leads-to failure)))
                           (t (remote-listed relative each)))))))
 
 (defun remote-link-target (answer)
@@ -213,9 +203,9 @@ REMOTE-RIMU-SOURCE, is told when the directory is evidence."
                               ;; the links are some of the entries, in order, their details in step
                               (mapcar (lambda (entry)
                                         (if (eq entry (first links))
-                                            (let ((detail (pop details)))
+                                            (destructuring-bind (target leads-to failure) (pop details)
                                               (pop links)
-                                              (remote-listed (car entry) (cdr entry) (or (car detail) "") (cdr detail)))
+                                              (remote-listed (car entry) (cdr entry) (or target "") leads-to failure))
                                             (remote-listed (car entry) (cdr entry))))
                                       entries))
                        'simple-vector)
@@ -291,14 +281,6 @@ kept here gives the one kept of the file (CALL-WITH-KEPT-REMOTE-COPY)."
                                                    function)))
           (delete-private-directory dir))))))
 
-(defmethod rimu-source-open ((source remote-rimu-source) buffer entry)
-  "A directory listed in its place; a file read from the server and visited as
-\\[find-file] visits one, safely when the list was opened safely."
-  (let ((path (rimu-path (rimu-list-directory buffer) entry)))
-    (if (rimu-directory-p entry)
-        (rimu-enter buffer (tuatara.io:slash-ended path))
-        (visit-path path :safe (tuatara.io:safe-visit-p buffer)))))
-
 (defmethod rimu-source-shown ((source remote-rimu-source) buffer)
   "The list opened safely from then on once a directory it listed was found to be evidence."
   (when (remote-rimu-source-evidence source)
@@ -331,17 +313,22 @@ there, the directory listed before, and the sizes column, read through SFTP."
   "COMMAND works on files here only."
   (format nil "~(~a~) works on files here, not on ~a" command (remote-rimu-source-host source)))
 
-(defun remote-rimu-list (directory)
+(defun remote-rimu-list (directory &optional safe)
   "The rimu list of DIRECTORY, a directory on another machine as
-REMOTE-DIRECTORY-NAME writes it, there is, else a new one, opened safely
-when the directory is evidence by its name (EVIDENCE-PATH-P), and once read
-when it is found to be by the server's word (REMOTE-RIMU-LISTING)."
+REMOTE-DIRECTORY-NAME writes it, there is, one opened safely with SAFE, else
+one opened as usual; else a new one, for the caller to open safely. A
+directory of evidence has one list, opened safely however it is asked for:
+when it is evidence by its name (EVIDENCE-PATH-P), and once read when it is
+found to be by the server's word (REMOTE-RIMU-LISTING)."
   (or (find-if (lambda (buffer)
-                 (and (rimu-list-p buffer)
-                      (remote-rimu-source-p (rimu-source buffer))
-                      (not (rimu-found-p buffer))
-                      (not (tuatara.buffer:buffer-local buffer 'rimu-preview-buffer))
-                      (equal (rimu-list-directory buffer) directory)))
+                 (let ((source (rimu-source buffer)))
+                   (and (remote-rimu-source-p source)
+                        (not (rimu-found-p buffer))
+                        (not (tuatara.buffer:buffer-local buffer 'rimu-preview-buffer))
+                        (equal (rimu-list-directory buffer) directory)
+                        (or (eq (and safe t) (and (tuatara.io:safe-visit-p buffer) t))
+                            (remote-rimu-source-evidence source)
+                            (evidence-path-p directory)))))
                tuatara.buffer:*buffers*)
       (let* ((source (make-remote-rimu-source (remote-name-parts directory)))
              (buffer (rimu-make-list directory :name (rimu-source-buffer-name source directory))))
@@ -551,7 +538,7 @@ is read, and no more is read than it said (REMOTE-DOWNLOAD)."
   (multiple-value-bind (host path) (remote-name-parts from)
     (multiple-value-bind (fd temporary)
         (tuatara.io:create-free-file (tuatara.io:parent-path to)
-                                     (lambda (n) (format nil ".~a.~d.part" (tuatara.io:native-file-name to) n)))
+                                     (lambda (n) (tuatara.io:part-name (tuatara.io:native-file-name to) n)))
       (let ((done nil))
         (unwind-protect
              (progn (unwind-protect (remote-download host path fd :room temporary :most most) (sb-posix:close fd))
@@ -560,9 +547,9 @@ is read, and no more is read than it said (REMOTE-DOWNLOAD)."
           (unless done
             (ignoring-errors-reported ("taking away ~a" temporary) (tuatara.io:remove-file temporary))))))))
 
-(defun remote-upload-from (from to expected &key keep-permissions)
+(defun remote-upload-from (from to expected &key permissions)
   "Send the file FROM, here, as TO on another machine (REMOTE-UPLOAD), with
-FROM's permissions when KEEP-PERMISSIONS is true. EXPECTED is given the
+PERMISSIONS, a mode, or :KEEP for FROM's own. EXPECTED is given the
 attributes of what is at TO, NIL for nothing, and gives the reason to refuse,
 or NIL to go on."
   (multiple-value-bind (host path) (remote-name-parts to)
@@ -570,14 +557,17 @@ or NIL to go on."
       (unwind-protect
            (let ((stamp (tuatara.io:fd-stamp fd from)))
              (apply #'remote-upload host path fd (tuatara.io:stamp-size stamp) :expected expected
-                    (and keep-permissions (list :permissions (logand (tuatara.io:stamp-mode stamp) #o777)))))
+                    (and permissions
+                         (list :permissions
+                               (logand (if (eq permissions :keep) (tuatara.io:stamp-mode stamp) permissions) #o777)))))
         (sb-posix:close fd)))))
 
-(defun remote-copy-up (from to)
+(defun remote-copy-up (from to &optional (permissions :keep))
   "Copy the file FROM, here, to TO, a new name on another machine, with
-FROM's permissions, never over a file there (REMOTE-UPLOAD)."
+FROM's permissions or PERMISSIONS, a mode, never over a file there
+\(REMOTE-UPLOAD)."
   (remote-upload-from from to (lambda (attributes) (and attributes "a file of that name is there"))
-                      :keep-permissions t))
+                      :permissions permissions))
 
 (defun remote-send-file (from to)
   "Write the file FROM, here, as TO on another machine, over a file of that
@@ -613,14 +603,18 @@ brought here. For work in the background. Complexity: O(the file's size)."
 
 (defun remote-copy-file (from to)
   "Copy the file FROM to TO, a new name, either or both on another machine;
-between two on other machines through a private copy here, deleted after."
+between two on other machines through a private copy here, deleted after, the
+permissions those of FROM."
   (cond ((not (and (remote-name-p from) (remote-name-p to)))
          (if (remote-name-p from) (remote-copy-down from to) (remote-copy-up from to)))
         (t (let ((directory (new-private-directory (private-cache-directory "remote/"))))
              (unwind-protect
                   (let ((copy (tuatara.io:path-join directory "copy")))
                     (remote-copy-down from copy)
-                    (remote-copy-up copy to))
+                    (remote-copy-up copy to
+                                    (or (getf (multiple-value-call #'remote-attributes (remote-name-parts from))
+                                              :permissions)
+                                        :keep)))
                (delete-private-directory directory))))))
 
 (defun remote-copy-tree (from to skip &optional (kind (remote-or-local-kind from)) (depth 0))

@@ -76,6 +76,25 @@ file sets them."
   (is equal '("garden" "index" "home")
       (tuatara.defaults::name-keyword-list "20260224T141326==12--bird-count-record__garden_index_home.org.gpg")))
 
+(define-test (formatted long-title-cut-to-fit-a-name)
+  ;; a title too long for a file's name is cut, the identifier, the keywords and the extension kept
+  (flet ((octets (name) (tuatara.text:string-octet-length name)))
+    (let ((name (tuatara.defaults::formatted-file-name "20260927T213446" (make-string 300 :initial-element #\a)
+                                                       '("garden" "project") ".org")))
+      (is = 255 (octets name))
+      (true (uiop:string-suffix-p name "a__garden_project.org") "~a" name)
+      (true (uiop:string-prefix-p "20260927T213446--a" name)))
+    ;; never within a character, nor ending in a hyphen
+    (let ((name (tuatara.defaults::formatted-file-name "20260927T213446"
+                                                       (make-string 200 :initial-element #\ā) '() "")))
+      (is = 255 (octets name)))
+    (true (cl-ppcre:scan "[^-]__k\\.org$" (tuatara.defaults::formatted-file-name
+                                          "20260927T213446" (format nil "~{~a~^ ~}" (loop repeat 200 collect "b"))
+                                          '("k") ".org")))
+    ;; a signature kept as a file is renamed leaves room for itself
+    (is = 200 (octets (tuatara.defaults::formatted-file-name
+                       "20260927T213446" (make-string 300 :initial-element #\a) '() ".org" :most 200)))))
+
 (define-test (formatted headers-as-denote-makes-them)
   (let ((time (local-time 2026 9 27 21 34 46))
         (keywords '("project" "garden")))
@@ -1655,6 +1674,34 @@ file sets them."
                (true (search "Larger" (alexandria:read-file-into-string path))))
           (tuatara.buffer:kill-buffer buffer))))))
 
+(define-test (formatted kept-read-directories-know-when-they-were-listed)
+  ;; what a directory kept read knows of each directory is as of the stamp it had when listed; not known when two
+  ;; kept read listed it at different ones
+  (with-test-directory (dir)
+    (let* ((root (namestring dir))
+           (inner (concatenate 'string root "inner/"))
+           (indexes (loop for path in (list root inner) collect (tuatara.defaults::make-directory-index path)))
+           (tuatara.defaults::*directory-indexes* indexes))
+      (ensure-directories-exist inner)
+      (put-file (merge-pathnames "inner/one.txt" dir) "x")
+      (sleep 0.2)
+      (flet ((read-in (index path)
+               (setf (tuatara.defaults::directory-index-tree index) (make-hash-table :test 'equal))
+               (tuatara.defaults::index-tree-walk (tuatara.defaults::directory-index-tree index) path))
+             (as-read-p (path)
+               (let ((read (tuatara.defaults::indexed-directory-read-at path)))
+                 (and read (tuatara.io:same-state-p read (tuatara.io:path-stamp path))))))
+        (read-in (first indexes) root)
+        (true (as-read-p root))
+        (true (as-read-p inner))
+        (put-file (merge-pathnames "inner/two.txt" dir) "x")
+        (false (as-read-p inner))
+        (sleep 0.2)
+        (read-in (second indexes) inner)
+        (false (tuatara.defaults::indexed-directory-read-at inner))
+        (read-in (first indexes) root)
+        (true (as-read-p inner))))))
+
 (define-test (formatted parts-that-tell-not-asked-each-tick)
   ;; a part that tells when its directories change is asked only then, not at every tick
   (let ((asked 0)
@@ -1882,3 +1929,106 @@ file sets them."
   ;; the head of a long note, whose header is not seen to end
   (is string= "Old" (tuatara.defaults::front-matter (format nil "---~%title: Old~%") :markdown :cut t))
   (false (tuatara.defaults::front-matter (format nil "---~%title: Old~%") :markdown)))
+
+;; A directory kept read in memory, and mapped from its copy on disk: a search of it lists the lines a plain scan of
+;; each file finds, as its files are written, made, taken away and grown past the limit, and while they change under
+;; it, those of the files as they were read.
+(define-test (formatted kept-index-as-files-read)
+  (let ((*random-state* (sb-ext:seed-random-state 24)) (tuatara.defaults::*search-disk-piece* 700)
+        (tuatara.defaults::*search-disk-before* 40) (root nil) (compared 0))
+    (labels ((pick (vector) (aref vector (random (length vector))))
+             (text ()
+               (let ((end (pick (vector (format nil "~%") (format nil "~c~%" #\Return) (string #\Return)))))
+                 (with-output-to-string (o)
+                   (dotimes (i (random 60))
+                     (dotimes (k (random 7)) (write-string (pick #("kea" "tui" "é" " " "KEA" "ab" "xx" "7")) o))
+                     (write-string end o))
+                   (when (zerop (random 2)) (write-string "tui kea" o)))))
+             (name () (format nil "~:[~;s/~]f~d.txt" (zerop (random 3)) (random 14)))
+             (lines-of (text)
+               ;; the lines of a file as a visit of it cuts them, an end a carriage return and a newline when its
+               ;; first is
+               (let* ((first (position-if (lambda (c) (find c '(#\Return #\Newline))) text))
+                      (crlf (and first (< (1+ first) (length text)) (char= #\Return (char text first))
+                                 (char= #\Newline (char text (1+ first))))))
+                 (loop with at = 0
+                       for end = (position-if (lambda (c) (find c '(#\Return #\Newline))) text :start at)
+                       while (< at (length text))
+                       collect (let* ((both (and end (< (1+ end) (length text)) (char= #\Return (char text end))
+                                                 (char= #\Newline (char text (1+ end)))))
+                                      (line (subseq text at (cond ((null end) (length text))
+                                                                  ((and both (not crlf)) (1+ end))
+                                                                  (t end)))))
+                                 (setf at (if end (+ end (if both 2 1)) (length text)))
+                                 line))))
+             (expected (files pattern regex inside)
+               (sort (loop with scanner = (cl-ppcre:create-scanner
+                                         (if regex pattern (cl-ppcre:quote-meta-chars pattern))
+                                         :case-insensitive-mode (string= pattern (string-downcase pattern)))
+                           for (path . text) in files
+                           when (uiop:string-prefix-p inside path)
+                             append (loop for line in (lines-of text) for number from 1
+                                          when (cl-ppcre:scan scanner line)
+                                            collect (list path number (string-left-trim " " line))))
+                     #'string< :key #'princ-to-string))
+             (found (index pattern regex inside)
+               (sort (mapcar (lambda (candidate)
+                               (destructuring-bind (path number offset text)
+                                   (tuatara.command::candidate-value candidate)
+                                 (declare (ignore offset))
+                                 (list (enough-namestring path root) number text)))
+                             (append (loop for corpus across (tuatara.defaults::directory-index-corpora index)
+                                           append (multiple-value-bind (from to)
+                                                      (tuatara.defaults::corpus-range corpus inside)
+                                                    (and from
+                                                         (tuatara.defaults::line-candidates
+                                                          corpus
+                                                          (tuatara.defaults::corpus-lines corpus pattern :regex regex
+                                                                                          :start from
+                                                                                          :end to)))))
+                                     (tuatara.defaults::lines-on-disk-many
+                                      (tuatara.defaults::directory-index-large index) root pattern :regex regex
+                                      :inside inside)))
+                     #'string< :key #'princ-to-string)))
+      (dotimes (round 6)
+        (with-test-directory (dir)
+          (with-test-directory (cache)
+            (setf root (tuatara.defaults::directory-name dir))
+            (ensure-directories-exist (merge-pathnames "s/" dir))
+            (let ((files '()) (index (tuatara.defaults::make-directory-index root))
+                  (cache (tuatara.io:native cache)) (limit (pick #(3000 100000))))
+              (flet ((change ()
+                       (let* ((name (name)) (kept (assoc name files :test #'string=)) (path (merge-pathnames name dir)))
+                         (cond ((and kept (zerop (random 4)))
+                                (delete-file path)
+                                (setf files (remove kept files)))
+                               (t (let ((text (if (and kept (zerop (random 2)))
+                                                  (concatenate 'string (cdr kept) (text)) (text))))
+                                    (put-file path text)
+                                    (setf files (acons name text (remove kept files))))))))
+                     (agree (files what)
+                       (dolist (inside '("" "s/"))
+                         (loop for (pattern regex) in '(("kea" t) ("KEA" t) ("tui.*kea" t) ("^7" t) ("a$" t) ("xx" nil)
+                                                        ("é" nil))
+                               do (incf compared)
+                                  (is equal (expected files pattern regex inside) (found index pattern regex inside)
+                                      "~s under ~s ~a" pattern inside what))))
+                     (refresh (changed)
+                       (tuatara.defaults::take-index-result
+                        index (tuatara.defaults::read-directory-index-into index changed limit 600 cache 1000))))
+                (dotimes (i 12) (change))
+                (refresh :all)
+                (agree files "read")
+                (dotimes (step 3)
+                  (let ((before files) (small (null (tuatara.defaults::directory-index-large index))))
+                    (dotimes (i (1+ (random 5))) (change))
+                    ;; not read again yet: the text kept is the one read, those too large read from disk as they are
+                    (when small (agree before "as it was read"))
+                    (refresh (list root (concatenate 'string root "s/")))
+                    (agree files "read again")))
+                ;; a session started after takes what is kept on disk
+                (setf index (tuatara.defaults::make-directory-index root))
+                (true (tuatara.defaults::load-index index cache))
+                (refresh :all)
+                (agree files "taken from the disk")))))))
+    (true (plusp compared))))

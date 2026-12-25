@@ -172,8 +172,8 @@ window's fonts were last made from.")
    (renderer-checked :initform nil :accessor gtk-renderer-checked :documentation "True once
 *GUI-RENDERER* has been looked at as the editor started
 (FOLLOW-RENDERER-SETTING).")
-   (renderer-said :initform nil :accessor gtk-renderer-said :documentation "The way of drawing last
-said to be taken from the next start.")
+   (renderer-said :initform :nothing :accessor gtk-renderer-said :documentation "The way of drawing
+last said to be taken from the next start, NIL for GTK's choice; :NOTHING while none was.")
    (measured :initform nil :accessor gtk-measured :documentation "While the drawing is measured
 (MEASURE-DRAWING): when each key went in, each frame was finished and each was
 painted, three vectors of microseconds (MEASURE-CLOCK).")
@@ -204,7 +204,7 @@ and what the input method composes are painted in, as large as they are.")
    (cursor-at :initform '(0 . 0) :accessor gtk-cursor-at :documentation "Where the cursor's drawing
 area stands on the grid, (X . Y) in pixels.")
    (ground :initform nil :accessor gtk-ground :documentation "The picture of the window's ground
-colour, stretched across it, under the rows.")
+colour, as large as the window, under the rows.")
    (ground-colour :initform nil :accessor gtk-ground-colour :documentation "The colour GTK-GROUND
 shows, three numbers from 0 to 1, or NIL before it shows one.")
    (pictures :initform (make-array 0 :adjustable t :fill-pointer 0) :reader gtk-pictures

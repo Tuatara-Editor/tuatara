@@ -413,6 +413,8 @@ which gives the directory, or :FAILED when it is refused."
   ;; the question put in the minibuffer ends once the program that asked it has
   (let ((update (tuatara.defaults::quit-when-given-up (list nil))))
     (is = 1/4 (funcall update)))
+  ;; with nothing to give it up, it waits for its answer alone, waking nothing
+  (false (tuatara.defaults::quit-when-given-up nil))
   (fail (funcall (tuatara.defaults::quit-when-given-up (list t))) tuatara.runtime:quit))
 
 (define-test (files-and-lists hidden-question-closed-with-its-program)

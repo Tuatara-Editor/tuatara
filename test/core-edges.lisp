@@ -89,7 +89,133 @@ once set, is there (many ARM processors have none)."
       (true ok)
       (is = (length input) (length output)))))
 
+;; a program that ends and leaves another holding its input unread: the input goes nowhere else, neither into a file
+;; opened after nor on a thread left writing
+(define-test (core-edges program-input-never-written-to-another-file)
+  (with-test-directory (dir)
+    (let ((mark (format nil "34.~d" (+ 100000 (random 900000))))
+          (seen (namestring (merge-pathnames "seen" dir)))
+          (opened '()))
+      (flet ((path (i) (namestring (merge-pathnames (format nil "file-~d" i) dir))))
+        (unwind-protect
+             (progn
+               (tuatara.io:program-output
+                (list (tuatara.io:find-program "sh") "-c"
+                      (format nil "(exec >/dev/null 2>&1; sleep 2; head -c 70000 >/dev/null; : > '~a'; sleep ~a) ~
+                                   <&0 & exit 0"
+                              seen mark))
+                :input (make-string 1000000 :initial-element #\Z) :seconds 10)
+               (false (find "program input" (sb-thread:list-all-threads)
+                            :key #'sb-thread:thread-name :test #'equal)
+                      "nothing is left writing it")
+               ;; files opened now take the lowest descriptors free
+               (dotimes (i 12)
+                 (push (open (path i) :direction :output :element-type '(unsigned-byte 8)) opened))
+               ;; the program left, which had not read all of it, is ended, never to take a part for the whole
+               (true (gone-within mark 6))
+               (sleep 5/2)
+               (false (probe-file seen))
+               (mapc #'close opened)
+               (is equal (make-list 12 :initial-element 0)
+                   (loop for i below 12 collect (length (tuatara.io:file-octets (path i))))))
+          (mapc #'close opened)
+          (kill-marked mark))))))
+
+;; a program that left its session holds the pipes of the one a job runs: the job stopped, or the time up, ends the
+;; reading of them and the writing to them, that program ended when it was reading what was still being written
+(define-test (core-edges stopped-job-lets-go-of-pipes-another-holds)
+  (let ((mark (format nil "35.~d" (+ 100000 (random 900000))))
+        (input (tuatara.text:make-octets 1000000)))
+    (labels ((command (rest)
+               ;; the program left behind says it is there before the one started ends
+               (list (tuatara.io:find-program "sh") "-c"
+                     (format nil "setsid sh -c 'echo there; ~a sleep ~a' <&0 & exit 0" rest mark)))
+             (stopped-within (rest write)
+               ;; the seconds a job running it is stopped in
+               (let* ((job (tuatara.defaults::work-later
+                            nil "filtering"
+                            (lambda ()
+                              (tuatara.io:filter-through-program (command rest) write :job tuatara.runtime:*job*))
+                            #'identity)))
+                 (true (tuatara.runtime:wait-until (lambda () (plusp (processes-running mark))) 10) "it is there")
+                 (sleep 1/2)
+                 (is eq :running (tuatara.runtime:job-status job))
+                 (let ((asked (get-internal-real-time)))
+                   (tuatara.runtime:job-stop job)
+                   (is eq :stopped (wait-for-status (lambda () (tuatara.runtime:job-status job)) 10))
+                   (tuatara.runtime:forget-job job)
+                   (tuatara.runtime:seconds-since asked)))))
+      (unwind-protect
+           (progn
+             (true (< (stopped-within "" nil) 5) "its output held")
+             (kill-marked mark)
+             (true (gone-within mark 6))
+             (true (< (stopped-within "exec >/dev/null 2>&1;" (lambda (fd) (tuatara.io:write-octets fd input))) 5)
+                   "its input held")
+             (kill-marked mark)
+             (true (gone-within mark 6))
+             ;; the time up, WRITE taking the end
+             (let ((asked (get-internal-real-time)))
+               (false (nth-value 2 (tuatara.io:filter-through-program
+                                    (command "")
+                                    (lambda (fd)
+                                      (handler-case (tuatara.io:write-octets fd input)
+                                        (tuatara.io:file-system-error () nil)))
+                                    :seconds 1)))
+               (true (< (tuatara.runtime:seconds-since asked) 6) "its time up")))
+        (kill-marked mark)
+        (true (gone-within mark 6))))))
+
+(define-test (core-edges filter-left-early-leaves-nothing-reading)
+  ;; an error of the function giving the input leaves no thread reading pipes that are closed
+  (fail (tuatara.io:filter-through-program (list (tuatara.io:find-program "cat"))
+                                           (lambda (fd) (declare (ignore fd)) (error "an input that fails"))))
+  (false (find "program output" (sb-thread:list-all-threads) :key #'sb-thread:thread-name :test #'equal)))
+
 ;; a program the time ran out on before it had started is ended as it starts, not left running
+(define-test (core-edges program-output-not-taken-leaves-input-unread)
+  ;; what a program prints not taken: one that ends well having read none of its input, which one it left behind
+  ;; holds, has ended well, and is not waited for as long as it may take
+  (let ((start (get-internal-real-time))
+        (input (make-string (* 1024 1024) :initial-element #\a)))
+    (is equal '(nil t)
+        (multiple-value-list
+         (tuatara.io:program-output (list (tuatara.io:find-program "sh") "-c" "exec 3<&0; sleep 6 <&3 & exit 0")
+                                    :input input :capture nil :seconds 5)))
+    (true (< (tuatara.runtime:seconds-since start) 4))))
+
+(define-test (core-edges git-given-input-while-it-prints)
+  ;; a git that prints more than a pipe holds before it reads what it is given is read meanwhile; stopped while it
+  ;; reads nothing, it is not waited for
+  (let ((input (make-string (* 1024 1024) :initial-element #\a)))
+    (multiple-value-bind (octets ok)
+        (tuatara.git::run-git-process (list "/bin/sh" "-c" "head -c 300000 /dev/zero; wc -c") nil :input input
+                                      :seconds 20)
+      (true ok)
+      (is string= "1048576" (string-trim '(#\Space #\Newline) (tuatara.text:octets-string (subseq octets 300000)))))
+    (let ((cancel (list nil)) (start (get-internal-real-time)))
+      (tuatara.runtime:make-guarded-thread (lambda () (sleep 0.3) (setf (car cancel) t)) :name "stops it")
+      (false (nth-value 1 (tuatara.git::run-git-process (list "/bin/sh" "-c" "exec sleep 15") nil
+                                                        :input input :cancel cancel :seconds 12)))
+      (true (< (tuatara.runtime:seconds-since start) 6)))))
+
+(define-test (core-edges writing-elsewhere-is-not-stopped)
+  ;; while what goes to a pipe is to stop, a file written on the same thread is written whole
+  (with-test-directory (dir)
+    (let ((path (namestring (merge-pathnames "beside.txt" dir))))
+      (multiple-value-bind (from to) (sb-posix:pipe)
+        (unwind-protect
+             (tuatara.io::call-with-stoppable-writing
+              to (constantly t)
+              (lambda ()
+                (let ((fd (sb-posix:open path (logior sb-posix:o-wronly sb-posix:o-creat) #o600)))
+                  (unwind-protect (tuatara.io:write-octets fd (tuatara.text:string-octets "kia ora"))
+                    (sb-posix:close fd)))
+                (fail (tuatara.io:write-octets to (tuatara.text:string-octets "x")))))
+          (sb-posix:close from)
+          (sb-posix:close to)))
+      (is string= "kia ora" (alexandria:read-file-into-string path)))))
+
 (define-test (core-edges program-output-ends-one-started-late)
   (let ((mark (format nil "33.~d" (+ 100000 (random 900000)))))
     (sb-int:encapsulate 'tuatara.io:start-program 'started-late
@@ -142,6 +268,9 @@ once set, is there (many ARM processors have none)."
   ;; a stored block whose length and its check differ is damaged
   (fail (tuatara.io:inflate (octets-given 1 3 0 0 0 97 98 99)) tuatara.io:zip-error)
   (is equalp (octets-given 97 98 99) (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99)))
+  ;; where the data ends is told too, whatever stands after it, though octets were read ahead
+  (is = 8 (nth-value 1 (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99 7 7))))
+  (is = 3 (nth-value 1 (tuatara.io:inflate (octets-given #x4B #x04 #x00 7 7 7 7))))
   ;; a size of 0 said beforehand still grows to what the data holds, within the limit
   (is equalp (octets-given 97 98 99) (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 100))
   (fail (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 2) tuatara.io:zip-error))
@@ -294,6 +423,16 @@ once set, is there (many ARM processors have none)."
       (is equal '(2 nil 2 2) (end (format nil "~a[" e)))
       (is equal '(4 #\m 2 3) (end (format nil "~a[1mx" e))))))
 
+(define-test (core-edges markup-after-a-byte-order-mark)
+  ;; XML, HTML and SVG are told after a byte order mark as before; plain text after one stays that
+  (flet ((kind (text) (nth-value 1 (tuatara.io:octets-kind
+                                    (concatenate '(vector (unsigned-byte 8)) '(#xEF #xBB #xBF) (to-octets text))))))
+    (is eq :xml (kind "<?xml version=\"1.0\"?><a/>"))
+    (is eq :html (kind "<!doctype html><p>"))
+    (is eq :svg (kind (format nil "~%<svg xmlns=\"x\">")))
+    (is eq :utf-8 (kind "text"))
+    (is eq :utf-8 (kind ""))))
+
 (define-test (core-edges strings-and-counts)
   ;; a string is not an array of JSON
   (false (tuatara.text:json-get "abc" 1))
@@ -303,6 +442,42 @@ once set, is there (many ARM processors have none)."
     (true ended)
     (is eql 0 count))
   (is = 2 (tuatara.text:search-count "ab" "abcab")))
+
+(define-test (core-edges html-fetches-counted)
+  ;; what a page would fetch, from the internet and from beside it; what is written in it is neither
+  (loop for (internet beside html)
+          in '((0 0 "<p>src and url are words</p><a href=\"https://example.org/\">a link</a>")
+               (2 0 "<img src=\"https://example.org/a.png\"><img src=//example.org/b>")
+               (1 0 "<p style=\"background:url('http://x/')\">")
+               (0 2 "<img src=\"files/a.png\"><link rel=stylesheet href='s.css'>")
+               (0 1 "<style>@import \"t.css\";</style>")
+               (0 0 "<img src=\"cid:one\"><img src=\"\"><use href=\"#a\">")
+               ;; the comma in data written in the page parts no addresses
+               (0 0 "<img src=\"data:image/png;base64,AAAA\"><img src='data:image/svg+xml,//x'>")
+               (0 0 "<p style=\"background:url(data:image/png;base64,AAAA)\">")
+               ;; a slash or a colon written as an entity is read as a browser reads it
+               (2 0 "<img src=\"https&colon;&sol;&sol;example.org/a\"><img src=\"&#47;&#x2f;example.org/b\">")
+               (2 0 "<img src=\"&#47&#47example.org/a\"><img src=\"https&#58//example.org/b\">")
+               ;; a backslash is a slash, http: needs none after it, a line break within it is passed over
+               (4 0 "<img src=\"\\\\e\\a\"><img src=\"https:/e/a\"><img src=\"https:\\\\e\\a\"><img src=\"ht
+tps://e/a\">")
+               (1 0 "<p style='background:image-set(\"https://example.org/a.png\" 1x)'>")
+               ;; a base on the internet puts there what names no machine
+               (2 0 "<base href=\"https://example.org/\"><img src=\"a.png\"><img src=\"b.png\">")
+               (0 1 "<base href=\"sub/\"><img src=\"a.png\">")
+               ;; several addresses in one attribute, each kind counted once
+               (1 1 "<img srcset=\"//example.org/a.png 1x, b.png 2x\">"))
+        do (is equal (list internet beside) (multiple-value-list (tuatara.text:html-fetches html)) "~a" html)))
+
+(define-test (core-edges html-fetches-in-linear-time)
+  ;; attributes never closed: ten times the text takes nowhere near a hundred times as long
+  (flet ((seconds (count)
+           (let ((html (with-output-to-string (out) (loop repeat count do (write-string "<link src=\"a, " out))))
+                 (start (get-internal-real-time)))
+             (tuatara.text:html-fetches html)
+             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+    (seconds 1000)
+    (true (< (seconds 100000) 5))))
 
 (define-test (core-edges xml-read-exactly)
   ;; a character's number is digits alone, never 0
@@ -600,33 +775,43 @@ three runs of CALLS calls."
             (sb-posix:close fd)))))))
 
 (define-test (core-edges journal-notes-without-journals-swept)
-  ;; a note of a save in place whose journal is gone is taken away once it is old; a fresh one, and one
-  ;; whose journal is still beside its file, stay
+  ;; a note of a save in place whose journal is gone from beside its file is taken away once it is old; a fresh
+  ;; one, one whose journal is still there, and one whose file cannot be found stay: its drive not mounted, another
+  ;; one in its place. A year later those go too, but not the one whose journal is there
   (with-test-directory (dir)
-    (let* ((gone (namestring (merge-pathnames "gone.txt" dir)))
-           (kept (namestring (put-file (merge-pathnames "kept.txt" dir) "x")))
-           (notes (list (list "SWEPTOLDGONE" gone t nil) (list "SWEPTOLDKEPT" kept t t)
-                        (list "SWEPTNEWGONE" gone nil t)))
-           (two-days-ago (- (sb-ext:get-time-of-day) (* 2 24 60 60))))
-      (put-file (tuatara.io::journal-path kept) "journal")
-      (unwind-protect
-           (progn
-             (dolist (note notes)
-               (destructuring-bind (token real old stays) note
-                 (declare (ignore stays))
-                 (let ((path (tuatara.io::journal-token-path token)))
-                   (ensure-directories-exist path)
-                   (alexandria:write-byte-vector-into-file (tuatara.io::journal-token-record real 1 2) path
-                                                           :if-exists :supersede)
-                   (when old (sb-posix:utimes path two-days-ago two-days-ago)))))
-             (let ((tuatara.io::*journal-notes-swept* nil))
-               (tuatara.io::sweep-journal-notes))
-             (dolist (note notes)
-               (destructuring-bind (token real old stays) note
-                 (declare (ignore real old))
-                 (is eq stays (and (probe-file (tuatara.io::journal-token-path token)) t) "note ~a" token))))
-        (dolist (note notes)
-          (uiop:delete-file-if-exists (tuatara.io::journal-token-path (first note))))))))
+    (flet ((file (name) (tuatara.io:native (merge-pathnames name dir)))
+           (record (path dev-more ino-more)
+             (let ((stamp (tuatara.io:path-stamp path :failure nil)))
+               (tuatara.io::journal-token-record path
+                                                 (+ dev-more (if stamp (tuatara.io:stamp-dev stamp) 1))
+                                                 (+ ino-more (if stamp (tuatara.io:stamp-ino stamp) 2))))))
+      (dolist (name '("gone.txt" "kept.txt")) (put-file (file name) "x"))
+      (put-file (tuatara.io::journal-path (file "kept.txt")) "journal")
+      (let ((notes (list (list "SWEPTOLDGONE" (record (file "gone.txt") 0 0) t nil)
+                         (list "SWEPTOLDKEPT" (record (file "kept.txt") 0 0) t t)
+                         (list "SWEPTNEWGONE" (record (file "gone.txt") 0 0) nil t)
+                         (list "SWEPTUNPLUG" (record (file "usb/big.txt") 0 0) t t)
+                         (list "SWEPTNOFILE" (record (file "none.txt") 0 0) t t)
+                         (list "SWEPTOTHERDEV" (record (file "gone.txt") 1 0) t t)
+                         (list "SWEPTOTHERINO" (record (file "gone.txt") 0 1) t t)))
+            (now (sb-ext:get-time-of-day)))
+        (unwind-protect
+             (progn
+               (dolist (days '(2 400))
+                 (loop for (token record old) in notes
+                       for path = (tuatara.io::journal-token-path token)
+                       for time = (- now (* days 24 60 60))
+                       do (ensure-directories-exist path)
+                          (alexandria:write-byte-vector-into-file record path :if-exists :supersede)
+                          (when old (sb-posix:utimes path time time)))
+                 (let ((tuatara.io::*journal-notes-swept* nil))
+                   (tuatara.io::sweep-journal-notes))
+                 (loop for (token nil old stays) in notes
+                       do (is eq (and stays (or (= days 2) (not old) (string= token "SWEPTOLDKEPT")))
+                              (and (probe-file (tuatara.io::journal-token-path token)) t)
+                              "note ~a, ~d days old" token days))))
+          (dolist (note notes)
+            (uiop:delete-file-if-exists (tuatara.io::journal-token-path (first note)))))))))
 
 (define-test (core-edges zip-entry-with-no-name)
   ;; an entry of a zip archive whose name is empty is named by the empty string, a string as every
@@ -1095,6 +1280,44 @@ the stack, whatever this machine does."
       (tuatara.io:replace-file new "made" :mode #o640)
       (is = (logandc2 #o640 (tuatara.io::umask-bits)) (logand (sb-posix:stat-mode (sb-posix:stat new)) #o777)))))
 
+(define-test (core-edges replaced-file-has-no-name-until-whole)
+  ;; what is written has no name in the directory before it is whole, so that a crash leaves nothing; where the
+  ;; file system has no such files, or will not name one, the file is written under a name, and whole all the same
+  (with-test-directory (dir)
+    (let* ((path (tuatara.io:path-join (namestring dir) "kept")) (seen '())
+           (unnamed (let ((fd (tuatara.io:open-unnamed-file (namestring dir) #o600))) (when fd (sb-posix:close fd) t))))
+      (flet ((written (text)
+               (tuatara.io:replace-file path (lambda (fd)
+                                               (tuatara.io::write-octets fd (tuatara.text:string-octets text)
+                                                                         :path path)
+                                               (setf seen (tuatara.io:directory-names (namestring dir))))
+                                        :mode #o600)
+               (is string= text (file-text path))
+               (is = #o600 (logand (sb-posix:stat-mode (sb-posix:stat path)) #o777))
+               (is equal '("kept") (tuatara.io:directory-names (namestring dir)))))
+        (written "first")
+        (when unnamed (is equal '() seen))
+        (written "second")
+        (when unnamed (is equal '("kept") seen))
+        (dolist (name '(tuatara.io::open-unnamed-at tuatara.io::link-unnamed-at))
+          (sb-int:encapsulate name 'refusing (constantly nil))
+          (unwind-protect (written (format nil "with no ~a" name))
+            (sb-int:unencapsulate name 'refusing)))
+        ;; an error leaves the file as it was, and nothing beside it
+        (fail (tuatara.io:replace-file path (lambda (fd) (declare (ignore fd)) (error "no more"))))
+        (is equal '("kept") (tuatara.io:directory-names (namestring dir)))))))
+
+(define-test (core-edges writes-cut-short-found)
+  ;; a new file a write cut short left is told of, once it is not being written any more
+  (with-test-directory (dir)
+    (let ((left (put-file (merge-pathnames ".tuatara-write-abc" dir) "half")) (dir (namestring dir)))
+      (put-file (concatenate 'string dir "tuatara-write-abc") "a file of yours")
+      (put-file (concatenate 'string dir ".tuatara-write-empty") "")
+      (is equal '() (tuatara.io:cut-short-writes dir))
+      (is equal '(".tuatara-write-abc") (tuatara.io:cut-short-writes dir :seconds -1))
+      (sb-posix:utimes left 0 0)
+      (is equal '(".tuatara-write-abc") (tuatara.io:cut-short-writes dir)))))
+
 (define-test (core-edges permissions-refused-said-in-words)
   ;; a file system that will not take the permissions asked for says so as any refusal does: the refusal
   ;; made here as the permissions are worked out, the system's own call being out of reach of a test
@@ -1119,8 +1342,8 @@ the stack, whatever this machine does."
            (opened 0)
            (holding nil)
            (tuatara.runtime:*host*
-             (make-answering-host 'tuatara.io:host-writing-refusal (lambda (path &key dirfd fd follow)
-                                                                      (declare (ignore dirfd fd follow))
+             (make-answering-host 'tuatara.io:host-writing-refusal (lambda (path &key dirfd fd follow wait)
+                                                                      (declare (ignore dirfd fd follow wait))
                                                                       (null path))
                                   'tuatara.io:host-tree-writing-refusal (lambda (directory)
                                                                            (declare (ignore directory))
@@ -1442,3 +1665,255 @@ true when the helper answered in time."
          (entry (copy-list (zip-entry-named octets "long.xml"))))
     (setf (getf entry :size) 100)
     (fail (tuatara.defaults::zip-entry-octets octets entry) 'tuatara.defaults::zip-error)))
+
+(define-test (core-edges kind-words-carry-no-controls)
+  ;; what a file is said to be may name words of its own (a script's program, a PDF's version): controls in them
+  ;; are written as codes, never sent on
+  (flet ((words (&rest parts) (tuatara.io:octets-kind (apply #'octets-of parts))))
+    (dolist (words (list (words "#!/bin/" 27 "[2Jsh" 10 "echo" 10)
+                         (words "%PDF-" 27 "[1m" 10)
+                         (words "%PDF-1" #x9B "2J" 10)))
+      (true (stringp words))
+      (false (find-if #'tuatara.text:control-code-p words :key #'char-code) "~s" words))
+    (true (search "^[[1" (words "%PDF-" 27 "[1m" 10)))
+    (true (search "1.7" (words "%PDF-1.7" 10)))))
+
+(define-test (core-edges goes-on-after-memory-runs-out)
+  ;; a window whose drawing, or a command that, takes all memory: each time room is made before anything else runs, so
+  ;; that a thread asking for a little next does not end the editor, and saving is said to come first; the text typed
+  ;; meanwhile is saved
+  (dolist (case '("drawing" "command"))
+    (surviving (shown case :script "test/core-edges/out-of-memory.lisp" :heap "1GB")
+      (true (<= 10 (getf shown :failed)) "~a: failed ~a" case (getf shown :failed))
+      (true (< (getf shown :held) 60) "~a: ~a% of the heap in use after" case (getf shown :held))
+      (true (some (lambda (row) (search "save your files now (C-x s)" row)) (getf shown :said)) "~a: ~s" case shown)
+      (is string= (format nil "~afirst~%" (make-string 10 :initial-element #\x)) (getf shown :saved)))))
+
+(define-test (core-edges changes-copied-before-memory-runs-out)
+  ;; memory taken in small pieces ends the editor inside a collection, nothing signalled: what was typed is in its
+  ;; auto-saved copy by then, long before the wait of *AUTO-SAVE-IDLE* is over
+  (loop repeat 3
+        do (with-test-directory (dir)
+             (let ((printed (nth-value 2 (survives-in-child "small" :script "test/core-edges/small-pieces.lisp"
+                                                                    :directory dir)))
+                   (copies (directory (merge-pathnames "copies/*.*" dir) :resolve-symlinks nil)))
+               (is = 1 (length copies) "~a" (subseq printed (max 0 (- (length printed) 600))))
+               (dolist (copy copies)
+                 (true (uiop:string-prefix-p "abc" (uiop:read-file-string copy)) "~a" copy))))))
+
+(define-test (core-edges room-made-again-where-a-collection-left-little)
+  ;; a collection that freed little is followed by one more in the command loop, where what held the memory is
+  ;; left, and no more than that; none where the heap is short no longer, or never was
+  (loop for (short at-once later) in '(((t t t t) 1 1) ((t t nil) 1 0) ((t nil) 1 0) ((nil) 0 0))
+        do (let ((collections 0) (tuatara.runtime::*room-still-short* nil))
+             (sb-int:encapsulate 'tuatara.runtime:heap-short-p 'test
+                                 (lambda (f &rest used) (declare (ignore f used)) (pop short)))
+             (sb-int:encapsulate 'sb-ext:gc 'test
+                                 (lambda (f &rest options) (declare (ignore f options)) (incf collections)))
+             (unwind-protect
+                  (progn (true (tuatara.runtime:make-room-after (make-condition 'sb-kernel::heap-exhausted-error)))
+                         (is = at-once collections)
+                         (dotimes (time 3) (tuatara.defaults::room-again-tick nil))
+                         (is = later (- collections at-once)))
+               (sb-int:unencapsulate 'tuatara.runtime:heap-short-p 'test)
+               (sb-int:unencapsulate 'sb-ext:gc 'test)))))
+
+(define-test (core-edges room-made-only-where-there-is-little)
+  ;; pieces of work each refused one thing larger than the heap leave nothing to collect: no collection is asked for
+  (is = 0 (nth-value 1 (counting-calls (sb-ext:gc :stub nil)
+                         (counting-calls (tuatara.runtime:heap-short-p :stub nil)
+                           (fail (tuatara.runtime:run-tasks
+                                  (coerce (loop repeat 40
+                                                collect (lambda ()
+                                                          (length (make-array (sb-ext:dynamic-space-size)
+                                                                              :element-type '(unsigned-byte 8)))))
+                                          'simple-vector))
+                               'storage-condition))))))
+
+(defun descriptors-given ()
+  "What a program started by a call of the C library, which closes nothing itself, is given beside its standard
+three: (N . WHAT) for each descriptor, WHAT what it is open on, those of the listing itself left out."
+  (uiop:with-temporary-file (:pathname listing)
+    (let ((name (sb-ext:native-namestring listing)))
+      (sb-alien:alien-funcall
+       (sb-alien:extern-alien "system" (function sb-alien:int sb-alien:c-string))
+       (format nil "ls -l /proc/self/fd > ~a" name))
+      (let ((found '()))
+        (dolist (line (uiop:read-file-lines listing) (nreverse found))
+          (cl-ppcre:register-groups-bind ((#'parse-integer fd) what) (" ([0-9]+) -> (.*)$" line)
+            (unless (or (<= fd 2) (string= what name) (uiop:string-prefix-p "/proc/" what))
+              (push (cons fd what) found))))))))
+
+(define-test (core-edges descriptors-kept-from-programs)
+  ;; what the editor opens and copies for itself does not reach a program a library starts
+  (let ((before (descriptors-given)))
+    (flet ((given () (set-difference (descriptors-given) before :test #'equal)))
+      (tuatara.io:call-with-program (list (tuatara.io:find-program "sleep") "5")
+                                    (lambda (process)
+                                      (declare (ignore process))
+                                      (is equal '() (given) "the ends of a program's pipes"))
+                                    :input :stream :output :stream :error :stream)
+      (let ((process (tuatara.io:start-program (list (tuatara.io:find-program "sleep") "5") :pty t)))
+        (unwind-protect (is equal '() (given) "the terminal of a program")
+          (tuatara.io:done-with-program process)))
+      (let ((fd (sb-posix:open "/" (logior sb-posix:o-rdonly tuatara.runtime:+o-cloexec+))))
+        (unwind-protect
+             (let ((seen :none))
+               (tuatara.io::map-directory-fd (lambda (name)
+                                               (declare (ignore name))
+                                               (when (eq seen :none) (setf seen (given))))
+                                             fd "/")
+               (is equal '() seen "a directory being read"))
+          (sb-posix:close fd)))
+      ;; of the pipes to gpg, the ends it is given and no others
+      (tuatara.defaults::call-with-gpg-pipes
+       "a passphrase" t
+       (lambda (pipe second status)
+         (is equal (sort (list (first pipe) (first second) (second status)) #'<) (sort (mapcar #'car (given)) #'<)
+             "the pipes to gpg"))))))
+
+(define-test (core-edges descriptors-handed-to-a-program-arrive)
+  ;; one opened so that programs do not get it, made ready by FD-FOR-PROGRAM, is open in the program given it
+  (multiple-value-bind (in out) (tuatara.io:new-pipe tuatara.runtime:+o-cloexec+)
+    (let ((in (tuatara.runtime:fd-for-program in)))
+      (unwind-protect
+           (progn
+             (tuatara.io:write-octets out (tuatara.text:string-octets "handed over") :path "a pipe")
+             (sb-posix:close (shiftf out nil))
+             (is equal "handed over"
+                 (tuatara.io:call-with-program
+                  (list (tuatara.io:find-program "cat") (format nil "/proc/self/fd/~d" in))
+                  (lambda (process)
+                    (tuatara.text:octets-string (tuatara.io::read-stream-octets (sb-ext:process-output process))))
+                  :output :stream :preserve-fds (list in))))
+        (sb-posix:close in)
+        (when out (sb-posix:close out))))))
+
+(defun interrupted-in-lisp (function)
+  "Whether FUNCTION, called here, was found running Lisp code alone when this
+thread was interrupted a fifth of a second later."
+  (let ((thread sb-thread:*current-thread*) (found :none))
+    (sb-thread:make-thread (lambda ()
+                             (sleep 1/5)
+                             (sb-thread:interrupt-thread
+                              thread (lambda ()
+                                       (setf found (and (tuatara.runtime:interrupted-in-lisp-p 'interrupted-in-lisp) t))
+                                       (when found (throw 'interrupted nil))))))
+    (catch 'interrupted (funcall function))
+    found))
+
+(define-test (core-edges interrupted-in-lisp-p)
+  ;; code interrupted is told to be Lisp's or C's, a call back into Lisp from C as C's
+  (is eq t (interrupted-in-lisp (lambda () (loop))))
+  (is eq nil (interrupted-in-lisp (lambda () (sleep 1/2))))
+  (is eq nil (interrupted-in-lisp (lambda () (sb-ext:run-program "/usr/bin/sleep" '("0.5"))))))
+
+(defstruct (giving-job (:include tuatara.runtime:job))
+  "A job that gives a program its input.")
+
+(define-test (core-edges input-cut-short-never-acted-on)
+  ;; a program stopped while its input is written is ended before that input is closed, so that one that reads to the
+  ;; end and then notes how much it had never notes a part: at any moment, deaf to being asked to end, and gone to a
+  ;; session of its own
+  (with-test-directory (dir)
+    (let* ((acted (namestring (merge-pathnames "acted" dir)))
+           (reader (namestring (merge-pathnames "reader.sh" dir)))
+           (input (make-string 8000000 :initial-element #\a))
+           (octets (tuatara.text:string-octets input))
+           (environment (list "PATH=/usr/bin:/bin"))
+           (state (sb-ext:seed-random-state 2)))
+      (alexandria:write-string-into-file (format nil "n=$(wc -c)~%echo $n >> '~a'~%" acted) reader)
+      (labels ((sh (script) (list "/bin/sh" "-c" (format nil script reader)))
+               (noted ()
+                 (and (probe-file acted)
+                      (mapcar #'parse-integer (remove "" (uiop:split-string (file-text acted) :separator '(#\Newline))
+                                                      :test #'string=))))
+               (cut () (remove (length octets) (noted)))
+               (git (script cancel)
+                 (tuatara.git::run-git-process (sh script) environment :input input :cancel cancel))
+               (filter (script job write)
+                 (tuatara.io:filter-through-program (sh script) write :job job :environment environment))
+               (all-of-it (fd)
+                 ;; a stop is taken for the end, as a writer may
+                 (handler-case (tuatara.io:write-octets fd octets) (tuatara.io:file-system-error () nil)))
+               (some-of-it (fd)
+                 (tuatara.io:write-octets fd octets :end 1000)
+                 (sleep 0.3)
+                 (error "No more of it.")))
+        ;; stopped at random moments
+        (dolist (function (list (lambda (job) (git "exec sh '~a'" (tuatara.runtime:job-cancel job)))
+                                (lambda (job) (filter "exec sh '~a'" job #'all-of-it))))
+          (loop repeat 300
+                do (let ((job (tuatara.runtime:start-job-thread (make-giving-job) function :name "giving")))
+                     (sleep (+ 0.002 (random 0.02 state)))
+                     (tuatara.runtime:job-stop job)
+                     (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil :timeout 20))))
+        (is equal '() (cut) "stopped at random")
+        ;; asked to stop with no job to end it, deaf to SIGTERM, reading slowly
+        (dolist (script '("trap '' TERM; sleep 0.5; sh '~a'" "exec 3<&0; setsid sh '~a' <&3 & exit 0"
+                          "sleep 0.5; sh '~a'"))
+          (let ((cancel (list nil)))
+            (sb-thread:make-thread (lambda () (sleep 0.2) (setf (car cancel) t)))
+            (git script cancel)
+            (fail (filter script nil #'some-of-it))
+            (tuatara.io:program-output (sh script) :input input :seconds 1/5)))
+        (sleep 3)
+        (is equal '() (cut) "stopped, left by an error, out of time")
+        ;; given all of it, it acts
+        (true (nth-value 1 (tuatara.io:program-output (sh "exec sh '~a'") :input input :seconds 10)))
+        (is eql (length octets) (first (last (noted))))))))
+
+(define-test (core-edges git-ended-for-a-full-drive-says-so)
+  ;; git shut in and ended as its drive has too little room says that and what to do, as what git said or, where
+  ;; that was not asked for, as git refused
+  (sb-int:encapsulate 'tuatara.io:sandbox-run 'full
+                      (lambda (original &rest arguments)
+                        (declare (ignore original arguments))
+                        (values (make-array 0 :element-type '(unsigned-byte 8)) :full "the drive is full" nil)))
+  (unwind-protect
+       (flet ((git (&rest keys) (apply #'tuatara.git::run-git-shut-in (list "git" "log") '() '() keys)))
+         (multiple-value-bind (octets ok too-large said) (git :errors t)
+           (declare (ignore octets))
+           (false ok)
+           (false too-large)
+           (true (uiop:string-prefix-p "stopped: the drive of " said) "~a" said)
+           (true (search "set *cache-directory*" said))
+           (true (search "too little room" (tuatara.git::git-failure-words "log" said))))
+         (true (search "too little room"
+                       (handler-case (progn (git) "") (tuatara.git::git-refused (e) (princ-to-string e))))))
+    (sb-int:unencapsulate 'tuatara.io:sandbox-run 'full)))
+
+(define-test (core-edges transpose-lines-leaves-a-byte-order-mark-first)
+  ;; the mark is no part of the line that changes places
+  (let* ((mark (string (code-char #xFEFF))) (text (format nil "~aone~%two~%three~%" mark)))
+    (flet ((after (keys) (session-text (nth-value 1 (run-keys keys :text text)))))
+      (dolist (keys '("C-x C-t" "C-n C-x C-t" "C-f C-x C-t"))
+        (is string= (format nil "~atwo~%one~%three~%" mark) (after keys) "~a" keys))
+      (is string= text (after "C-n C-x C-t C-x u")))))
+
+(define-test (core-edges word-motions-past-a-byte-order-mark)
+  ;; going back over the first word of a file with a byte-order mark ends, at the start of the text
+  (let ((b (tuatara.buffer:make-buffer "bom" :file "/nonexistent/bom.txt"
+                                             :text (tuatara.text:string-octets (format nil "~chello there~%"
+                                                                                       (code-char #xFEFF))))))
+    (unwind-protect
+         (is = 0 (handler-case (sb-ext:with-timeout 5
+                                  (tuatara.text:rope-line-start
+                                   (tuatara.buffer:buffer-text b)
+                                   (tuatara.defaults::words-backward b (tuatara.defaults::words-forward b 0 1) 1)))
+                    (sb-ext:timeout () -1)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (core-edges sorting-leaves-a-byte-order-mark-first)
+  ;; the mark is no part of the first line: it stays first, once, and that line sorts by its own text
+  (let* ((mark (string (code-char #xFEFF))) (text (format nil "~ac 3~%a 1~%~%b 2~%a 1~%" mark)))
+    (flet ((after (&rest keys)
+             (session-text (nth-value 1 (run-keys (append '("C-x h") keys (list :wait)) :text text)))))
+      (loop for (command . lines) in '(("sort-lines" "" "a 1" "a 1" "b 2" "c 3")
+                                       ("reverse-region" "a 1" "b 2" "" "a 1" "c 3")
+                                       ("sort-paragraphs" "b 2" "a 1" "" "c 3" "a 1")
+                                       ("delete-duplicate-lines" "c 3" "a 1" "" "b 2"))
+            for said = (after (typed command))
+            do (is string= (format nil "~a~{~a~%~}" mark lines) said "~a" command))
+      (is string= text (after (typed "sort-lines") :wait "C-x u"))
+      (is string= text (after (typed "reverse-region") :wait "C-x u")))))

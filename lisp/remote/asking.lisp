@@ -68,22 +68,24 @@ at a time.")
 
 (define-record (ssh-asking (:constructor make-ssh-asking (host jump directory question)) (:copier nil))
   "How ssh's questions for one connection reach you. HOST is the machine asked
-for. JUMP is the machines ssh goes through to it (ProxyJump), or NIL. DIRECTORY
-is the connection's private directory. QUESTION is this end of the named pipe
-the scripts pass their questions through, as a file descriptor, and PENDING
-what was read from it past the last question, octets, or NIL. SKIPPING is how
-many zero octets of a question cut off in time are still to come, what comes
-up to them dropped. ASKED is how many questions it has asked. SAID is how many
-octets of what ssh wrote on its error output have been shown."
+for. JUMP is the machines ssh goes through to it (ProxyJump), or NIL, and T
+until they are looked for (SSH-JUMP-SHOWN). DIRECTORY is the connection's
+private directory. QUESTION is this end of the named pipe the scripts pass their
+questions through, as a file descriptor, and PENDING what was read from it past
+the last question, octets, or NIL. SKIPPING is how many zero octets of a
+question cut off in time are still to come, what comes up to them dropped. ASKED
+is how many questions it has asked. SHOWN is how many octets have been shown of
+each file ssh wrote in, by its name."
   (host "" :type string :read-only t :documentation "The machine ASKING's connection is to, as ssh takes it.")
-  (jump nil :read-only t :documentation "The machines ASKING's ssh goes through, or NIL.")
+  (jump nil :documentation "The machines ASKING's ssh goes through, or NIL; T until they are looked for.")
   (directory "" :type string :read-only t :documentation "The private directory of ASKING's connection.")
   (question 0 :type fixnum :read-only t :documentation "This end of ASKING's pipe of questions.")
   (pending nil :documentation "What was read from ASKING's pipe of questions past the last question, or NIL.")
   (skipping 0 :type fixnum
             :documentation "How many zero octets of a question cut off are still to come on ASKING's pipe.")
   (asked 0 :type fixnum :documentation "How many questions ASKING's connection has asked.")
-  (said 0 :type fixnum :documentation "How many octets of what ASKING's ssh wrote have been shown."))
+  (shown (make-hash-table :test 'equal) :read-only t
+         :documentation "How many octets of each file ASKING's ssh writes in have been shown."))
 
 (setf (documentation 'make-ssh-asking 'function) "An SSH-ASKING for HOST with that pipe of questions."
       (documentation 'ssh-asking-p 'function) "True when OBJECT is an SSH-ASKING.")
@@ -109,38 +111,31 @@ the words of a question of ssh's."
        (let ((version (openssh-version program)))
          (and version (tuatara.text:software-version-at-least-p version '(8 5))))))
 
-(defun ssh-jump (program host)
-  "The machines ssh, PROGRAM, goes through to reach HOST (ProxyJump), cleaned to be shown, or NIL."
-  (let ((jump (cdr (assoc "proxyjump" (ssh-settings program host) :test #'string=))))
-    (and jump (string/= jump "none") (tuatara.frontend:shown-words jump))))
-
-(defun open-ssh-asking (program directory host &key (jump t))
-  "An SSH-ASKING for a connection to HOST through ssh, PROGRAM, its pipe of
-questions and script made in DIRECTORY, private to you; the pipe held open both
-ways here, so that a script never waits to open it. A
-TUATARA.IO:FILE-SYSTEM-ERROR when it cannot be made, nothing left open. With
-JUMP NIL, HOST is words naming the server for the questions, not a host ssh
-is asked about, and no machine ssh goes through is looked for."
+(defun open-ssh-asking (directory host &key (jump t))
+  "An SSH-ASKING for a connection to HOST through ssh, its pipe of questions and
+script made in DIRECTORY, private to you; the pipe held open both ways here, so
+that a script never waits to open it. A TUATARA.IO:FILE-SYSTEM-ERROR when it
+cannot be made, nothing left open. The machines ssh goes through are looked for
+once it asks something (SSH-JUMP-SHOWN), never before it connects; with JUMP
+NIL, HOST being words naming the server and not a host ssh knows, not at all."
   (tuatara.io:write-new-file (ssh-asking-script-path directory) *ssh-asking-script* :mode #o700)
   (let ((question (tuatara.io:open-named-pipe (tuatara.io:path-join directory "question"))) (made nil))
     (unwind-protect
-         (prog1 (make-ssh-asking host (and jump (ssh-jump program host)) directory question)
+         (prog1 (make-ssh-asking host jump directory question)
            (setf made t))
       (unless made (sb-posix:close question)))))
+
+(defun ssh-jump-shown (asking)
+  "The machines ASKING's ssh goes through (SSH-JUMP), cleaned to be shown, or
+NIL, looked for the first time this is asked. Not for the editor's own thread."
+  (when (eq (ssh-asking-jump asking) t)
+    (let ((jump (ssh-jump (ssh-asking-host asking))))
+      (setf (ssh-asking-jump asking) (and jump (tuatara.frontend:shown-words jump)))))
+  (ssh-asking-jump asking))
 
 (defun ssh-asking-script-path (directory)
   "Where the script ssh runs for a question is in DIRECTORY, the connection's."
   (tuatara.io:path-join directory "ask"))
-
-(defun ssh-error-path (directory)
-  "Where what ssh writes on its error output is kept, in DIRECTORY, the connection's."
-  (tuatara.io:path-join directory "e"))
-
-(defun ssh-error-octets (directory)
-  "What ssh wrote on its error output for the connection whose directory is
-DIRECTORY, the first *PROGRAM-SAID-LIMIT* octets at most; NIL when it cannot be read."
-  (ignoring-errors-reported ("reading what ssh said")
-                            (tuatara.io:file-octets (ssh-error-path directory) :limit tuatara.io:*program-said-limit*)))
 
 (defun close-ssh-asking (asking)
   "Take away ASKING's pipe of questions and close it, and end each question
@@ -265,12 +260,14 @@ question was given up; an answer that comes as it is given up is wiped."
 
 (defun quit-when-given-up (given-up)
   "A minibuffer question's UPDATE (READ-STRING) that ends the question, as
-\\[keyboard-quit] would, once the car of GIVEN-UP, a cons or NIL, turns true:
-the program that asked it has ended."
-  (lambda ()
-    (when (and given-up (car given-up))
-      (keyboard-quit-signal "Given up: what asked has ended"))
-    1/4))
+\\[keyboard-quit] would, once the car of GIVEN-UP, a cons, turns true: the
+program that asked it has ended, looked at four times a second. NIL with
+GIVEN-UP NIL, as such a question waits for its answer alone."
+  (when given-up
+    (lambda ()
+      (when (car given-up)
+        (keyboard-quit-signal "Given up: what asked has ended"))
+      1/4)))
 
 (defun ssh-question-words (text)
   "TEXT, a question of ssh's, its lines cleaned of what a server could have put
@@ -307,7 +304,8 @@ them."
          (to (format nil "ssh to ~a~@[ (or the jump host ~a)~]" host jump))
          (question (string-right-trim ": " words)))
     (flet ((details (line)
-             (format nil "~a~%~%~{~a~%~}~@[~%~a~%~]~%~a~%" to warnings (and (plusp (length said)) said) line)))
+             (format nil "~a~%~%~{~a~%~}~@[~%Said while connecting, perhaps by the server:~%~a~%~]~
+                          ~%~a~%" to warnings (and (plusp (length said)) said) line)))
       (ecase kind
         (:key
          (let ((end (or (cl-ppcre:scan "\\s*\\(yes/no(/\\[fingerprint\\])?\\)\\?\\s*$" words) (length words)))
@@ -343,7 +341,7 @@ warning of ssh's goes to *Messages* too. The answer as a string, which the
 caller wipes, or NIL for none and for a question given up."
   (multiple-value-bind (warnings said) (ssh-new-said asking)
     (multiple-value-bind (prompt kind fingerprint details)
-        (ssh-question-prompt (ssh-asking-host asking) (ssh-asking-jump asking) text said :warnings warnings)
+        (ssh-question-prompt (ssh-asking-host asking) (ssh-jump-shown asking) text said :warnings warnings)
       (let ((given-up *questions-given-up*))
         (ask-on-editor
          (lambda ()
@@ -353,25 +351,44 @@ caller wipes, or NIL for none and for a question given up."
                  (ssh-key-answer (read-string prompt :fresh t :update update :details details) fingerprint)
                  (read-password prompt :fresh t :update update :details details)))))))))
 
-(defun ssh-said-parts (text)
-  "TEXT, what ssh wrote on its error output, in two parts as two values: its
-warnings to you (lines that begin **, as about a connection not safe against
-quantum computers), a list of lines cleaned to be shown without the stars, and
-the rest (a server's banner and instructions), cleaned, on one line."
+(defparameter *ssh-warning-lines*
+  '("WARNING: connection is not using a post-quantum key exchange algorithm."
+    "This session may be vulnerable to \"store now, decrypt later\" attacks."
+    "The server may need to be upgraded. See https://openssh.com/pq.html")
+  "The lines ssh writes after ** in its log as warnings of its own once
+connected. ssh quotes a server there too, and some releases write the name and
+instructions of its question there, so that any other line that begins so may
+be the server's.")
+
+(defun ssh-said-parts (log said)
+  "What ssh wrote in two parts, as two values: its warnings to you
+\(*SSH-WARNING-LINES*, about a connection not safe against quantum computers),
+a list of lines to be shown without the stars, taken from LOG, its own log
+\(SSH-LOG-ARGUMENTS), alone; and all the rest of LOG and of SAID, its error
+output, where a server's banner comes, cleaned, on one line."
   (let ((warnings '()) (rest '()))
-    (dolist (line (uiop:split-string text :separator '(#\Newline #\Return)))
-      (if (uiop:string-prefix-p "** " line)
-          (push (ssh-question-words (subseq line 3)) warnings)
-          (push line rest)))
-    (values (nreverse warnings) (ssh-question-words (format nil "~{~a~%~}" (nreverse rest))))))
+    (dolist (line (uiop:split-string log :separator '(#\Newline #\Return)))
+      (let ((warning (and (uiop:string-prefix-p "** " line)
+                          (find (string-right-trim " " (subseq line 3)) *ssh-warning-lines* :test #'string=))))
+        (if warning
+            (push warning warnings)
+            (push line rest))))
+    (values (nreverse warnings) (ssh-question-words (format nil "~{~a~%~}~a" (nreverse rest) said)))))
 
 (defun ssh-new-said (asking)
-  "What ASKING's ssh has written on its error output since this was last
-asked, as two values: its warnings to you and the rest (SSH-SAID-PARTS)."
-  (let ((octets (or (ssh-error-octets (ssh-asking-directory asking)) (tuatara.text:make-octets 0))))
-    (multiple-value-prog1 (ssh-said-parts (tuatara.text:lenient-string (subseq octets (min (ssh-asking-said asking)
-                                                                                           (length octets)))))
-      (setf (ssh-asking-said asking) (length octets)))))
+  "What ASKING's ssh, each when there are several, has written in its log and on
+its error output since this was last asked, as two values: its warnings to you
+and the rest (SSH-SAID-PARTS)."
+  (let ((directory (ssh-asking-directory asking)) (shown (ssh-asking-shown asking)))
+    (flet ((new (path)
+             (let ((octets (or (ssh-written-octets path) (tuatara.text:make-octets 0)))
+                   (seen (gethash path shown 0)))
+               (setf (gethash path shown) (length octets))
+               (tuatara.text:lenient-string (subseq octets (min seen (length octets)))))))
+      (let ((parts (ssh-parts directory)))
+        (ssh-said-parts (format nil "~{~a~%~}" (loop for part in parts collect (new (ssh-log-path directory part))))
+                        (format nil "~{~a~%~}"
+                                (loop for part in parts collect (new (ssh-error-path directory part)))))))))
 
 (defun read-ssh-question (asking)
   "The question waiting in ASKING's pipe of questions, as three values: the
@@ -480,64 +497,43 @@ again; too many questions stop JOB, ending the program that ran ssh."
                      (return))))
       (tuatara.runtime:job-stopped () nil))))
 
+(defun call-with-ssh-directory (function)
+  "Call FUNCTION with a new private directory for what one run of ssh writes
+\(SSH-LOG-ARGUMENTS), deleted once it returns; its values are returned."
+  (let ((directory (new-private-directory (private-cache-directory "remote/"))))
+    (unwind-protect (funcall function directory)
+      (delete-private-directory directory))))
+
 (defun call-answering-ssh (who function)
   "Call FUNCTION, on a thread that is not the editor's, with what a program
 running ssh by itself (git) needs so that what ssh asks is put to you in the
-minibuffer while FUNCTION runs, as for a server's files: two values, the
-command running ssh as a list (its full path, then SSH-ASKING-OPTIONS), and
-the environment settings (NAME=VALUE) the program gives it. A key not seen
-before is then asked about, its fingerprint shown as ssh writes it, and ssh
-itself adds it to your known hosts on yes; a changed key is refused by ssh
-all the same, and a passphrase is read hidden. WHO names the server in the
-questions (the server of git fetch). FUNCTION gets NIL and NIL when nobody
-can be asked (SSH-CAN-ASK-P) or ssh is not installed. The questions stop,
-and their directory goes, once FUNCTION returns; its values are returned."
+minibuffer while FUNCTION runs, as for a server's files: three values, the
+command running ssh as a list (its full path, then SSH-ASKING-OPTIONS), the
+environment settings (NAME=VALUE) the program gives it, and the private
+directory ssh is to keep its log and its error output in, where its questions
+look for them. A key not seen before is then asked about, its fingerprint shown
+as ssh writes it, and ssh itself adds it to your known hosts on yes; a changed
+key is refused by ssh all the same, and a passphrase is read hidden. WHO names
+the server in the questions (the server of git fetch). FUNCTION gets NIL, NIL
+and the directory when nobody can be asked (SSH-CAN-ASK-P) or ssh is not
+installed. The questions stop, and their directory goes, once FUNCTION returns;
+its values are returned."
   (let ((program (system-ssh)))
-    (if (not (and program (ssh-can-ask-p program)))
-        (funcall function nil nil)
-        (let ((directory (new-private-directory (private-cache-directory "remote/")))
-              (asking nil) (answering nil) (done (list nil)) (job tuatara.runtime:*job*))
-          (unwind-protect
-               (progn
-                 (setf asking (open-ssh-asking program directory who :jump nil)
-                       answering (tuatara.runtime:make-guarded-thread
-                                  (lambda () (answer-ssh-questions asking done job)) :name "ssh questions"))
-                 (funcall function (cons program (ssh-asking-options asking)) (ssh-asking-environment asking)))
-            (setf (car done) t)
-            (when answering (sb-thread:join-thread answering :default nil))
-            (when asking (close-ssh-asking asking))
-            (delete-private-directory directory))))))
-
-(defun ssh-refusal-words (said &optional host)
-  "What SAID, what ssh wrote on its error output, tells of a server it would
-not reach, in plain words, and its kind as a second value: :CHANGED, the
-server's host key differs from the one known for it, which may be an attack
-and is never offered for trust; :UNKNOWN, a key ssh does not know yet, not
-accepted; :HELPER, ssh could not run the program asking its questions. The
-host is the one ssh names, else HOST, else the server. NIL for anything else."
-  (flet ((named (pattern)
-           (let ((found (nth-value 1 (cl-ppcre:scan-to-strings pattern said))))
-             (or (and found (tuatara.frontend:shown-words (aref found 0))) host))))
-    (cond ((or (search "IDENTIFICATION HAS CHANGED" said) (search "has changed and you have requested strict" said))
-           (let ((host (named "Host key for (\\S+) has changed")))
-             (values (format nil "the host key of ~:[the server~;~:*~a~] differs from the one ssh knows, which may be ~
-                                  an attack (someone between you and the server): nothing was changed and nothing ~
-                                  connected; check with the machine's owner before removing the old key with ~
-                                  ssh-keygen -R~:*~@[ ~a~]"
-                             host)
-                     :changed)))
-          ((search "ssh_askpass" said)
-           (values (format nil "ssh could not run the small program that asks its questions, in the cache directory ~
-                                here (a directory programs may not be run from, mounted noexec?): ~a"
-                           (tuatara.frontend:shown-words (tuatara.text:one-line said)))
-                   :helper))
-          ((search "Host key verification failed" said)
-           (let ((host (named "host key is known for (\\S+?) and")))
-             (values (if host
-                         (format nil "ssh does not know ~a's key yet (Host key verification failed)" host)
-                         (concatenate 'string "the server's key was not accepted, so ssh does not know it yet "
-                                      "(Host key verification failed)"))
-                     :unknown))))))
+    (call-with-ssh-directory
+     (lambda (directory)
+       (if (not (and program (ssh-can-ask-p program)))
+           (funcall function nil nil directory)
+           (let ((asking nil) (answering nil) (done (list nil)) (job tuatara.runtime:*job*))
+             (unwind-protect
+                  (progn
+                    (setf asking (open-ssh-asking directory who :jump nil)
+                          answering (tuatara.runtime:make-guarded-thread
+                                     (lambda () (answer-ssh-questions asking done job)) :name "ssh questions"))
+                    (funcall function (cons program (ssh-asking-options asking)) (ssh-asking-environment asking)
+                             directory))
+               (setf (car done) t)
+               (when answering (sb-thread:join-thread answering :default nil))
+               (when asking (close-ssh-asking asking)))))))))
 
 (defun say-connecting (host)
   "Say in the echo area, not in the record of messages, that a connection to

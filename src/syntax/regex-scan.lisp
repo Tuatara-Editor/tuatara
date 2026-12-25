@@ -101,36 +101,41 @@ part), when TEXTS is T and the pattern has groups; NIL otherwise."
   (and (eq texts t) (plusp (length group-starts))
        (map 'simple-vector (lambda (gs ge) (and gs (subseq string gs ge))) group-starts group-ends)))
 
-(defun map-slice-matches (function rope scanner line start end &key decoder texts)
+(defun map-slice-matches (function rope scanner start end &key decoder texts)
   "Call FUNCTION with (MATCH-START MATCH-END MATCHED GROUPS), byte offsets, for
 each match of SCANNER in ROPE starting at or after START and ending by END, a
-slice of the line that starts at LINE: the line's text before START is the
-pattern's context, none after END is seen, empty matches are reported, at END
-too. MATCHED and GROUPS only with TEXTS, as MAP-REGEX-MATCHES gives them.
-Made for many short slices, a rectangle's rows: it decodes no more than the
-line up to END. Stops as soon as FUNCTION returns true and returns that value;
-else returns NIL. DECODER, when given, holds the text decoded; else a spare
-one does (WITH-DECODER)."
-  (declare (type fixnum line start end) (type function function))
+slice of a line: the text before START, as much of it as the pattern looks back
+over, is its context (\\A matches at the text's start alone, as in any other
+search), none after END is seen, empty matches are reported, at END too. MATCHED
+and GROUPS only with TEXTS, as MAP-REGEX-MATCHES gives them. Made for many short
+slices, a rectangle's rows: it decodes no more than the slice and its context.
+Stops as soon as FUNCTION returns true and returns that value; else returns NIL.
+DECODER, when given, holds the text decoded; else a spare one does
+\(WITH-DECODER)."
+  (declare (type fixnum start end) (type function function))
   (unless decoder
     (return-from map-slice-matches
-      (with-decoder (spare) (map-slice-matches function rope scanner line start end :decoder spare :texts texts))))
-  (multiple-value-bind (string count table) (decode-window decoder rope line end)
-    (let ((from (octet-index table (- start line) count))
-          (scanner (scanner-for-rope scanner rope)))
-      (declare (type fixnum from))
-      (loop
-        (when (> from count) (return nil))
-        (multiple-value-bind (ms me group-starts group-ends)
-            (tuatara.runtime:stoppable (cl-ppcre:scan scanner string :start from :end count :real-start-pos 0))
-          (unless ms (return nil))
-          (let* ((bs (+ line (index-octet table ms)))
-                 (be (+ line (index-octet table me)))
-                 (result (funcall function bs be
-                                  (matched-text texts string ms me)
-                                  (matched-groups texts string group-starts group-ends))))
-            (when result (return result))
-            (setf from (if (= ms me) (1+ ms) me))))))))
+      (with-decoder (spare) (map-slice-matches function rope scanner start end :decoder spare :texts texts))))
+  (let* ((traits (gethash scanner **regex-traits**))
+         (low (tuatara.text:rope-char-start
+               rope (max 0 (- start (if traits (regex-traits-context traits) +regex-context+))))))
+    (declare (type fixnum low))
+    (multiple-value-bind (string count table) (decode-window decoder rope low end)
+      (let ((from (octet-index table (- start low) count))
+            (scanner (scanner-for-rope scanner rope)))
+        (declare (type fixnum from))
+        (loop
+          (when (> from count) (return nil))
+          (multiple-value-bind (ms me group-starts group-ends)
+              (tuatara.runtime:stoppable (cl-ppcre:scan scanner string :start from :end count :real-start-pos 0))
+            (unless ms (return nil))
+            (let* ((bs (+ low (index-octet table ms)))
+                   (be (+ low (index-octet table me)))
+                   (result (funcall function bs be
+                                    (matched-text texts string ms me)
+                                    (matched-groups texts string group-starts group-ends))))
+              (when result (return result))
+              (setf from (if (= ms me) (1+ ms) me)))))))))
 
 (defun scanner-for-rope (scanner rope &optional (traits (gethash scanner **regex-traits**)))
   "The scanner to match SCANNER's pattern with in ROPE: where ROPE holds no
@@ -146,13 +151,39 @@ one line, its lookaheads too (REGEX-TRAITS). O(1)."
   (let ((traits (gethash scanner **regex-traits**)))
     (and traits (regex-traits-line-bound traits) t)))
 
+(defvar *regex-reach-most* nil
+  "The most octets a scan looks past the stretch a match starts in, however far
+its pattern reaches (REGEX-REACH), or NIL for no other bound than the pattern's:
+a look that must end in a moment, as one for each frame drawn, sets it, and may
+then miss or cut short a match longer than that.")
+
+(defun scan-reach (traits)
+  "How far, in octets, a scan now looks past the stretch a match starts in, TRAITS
+its pattern's REGEX-TRAITS, or NIL for one with none: the pattern's reach, at most
+*REGEX-REACH-MOST*. O(1)."
+  (let ((reach (if traits (regex-traits-reach traits) +regex-overlap+)))
+    (if *regex-reach-most* (min reach *regex-reach-most*) reach)))
+
 (defun regex-reach (scanner)
   "How far, in octets, a scan for SCANNER (made by COMPILE-REGEX) looks past
-the stretch a match starts in (REGEX-TRAITS): +REGEX-OVERLAP+, or for one
-compiled thoroughly as far as its longest match may run, up to
+the stretch a match starts in (REGEX-TRAITS): +REGEX-OVERLAP+ or as far as its shortest match may
+run when that is further, or for one compiled thoroughly as far as its longest match may run, up to
 *REGEX-LONGEST-MATCH*. A look at a few rows costs time in step with it. O(1)."
   (let ((traits (gethash scanner **regex-traits**)))
     (if traits (regex-traits-reach traits) +regex-overlap+)))
+
+(defun regex-looks-far-p (scanner)
+  "True when a lookahead of SCANNER, made by COMPILE-REGEX, may look over any
+number of lines (REGEX-TRAITS), so that a search reads the same text over and
+over. O(1)."
+  (let ((traits (gethash scanner **regex-traits**)))
+    (and traits (regex-traits-far traits) t)))
+
+(defun regex-thorough-p (scanner)
+  "True when SCANNER was made by COMPILE-REGEX to find every match of up to
+*REGEX-LONGEST-MATCH* octets whole (*REGEX-THOROUGH*). O(1)."
+  (let ((traits (gethash scanner **regex-traits**)))
+    (and traits (regex-traits-thorough traits) t)))
 
 (defun regex-line-alone-p (scanner)
   "True when no match of SCANNER, made by COMPILE-REGEX, depends on anything
@@ -244,6 +275,165 @@ stands there."
                   (t (scan-shape-forward rope shape start end chunk)))
             variant-hit)))
 
+(defvar *scan-cut-short* nil
+  "When a cons, a scan sets its car true (MAP-REGEX-MATCHES) where a match may
+be longer than it looked for one: a try came to the end of the longest window
+\(*REGEX-LONGEST-MATCH*) while the pattern could go on. What the scan found may
+not be all there is then. The car is :GIVEN-UP where part of the text was left
+\(*LOOK-MOST*). The cdr turns T once the pattern was found to read on for
+long, which is then said (*LONG-LOOK-HOOK*), or not when the cdr was :QUIET, as
+whoever waits for the scan looks at it. The work done on several threads for a
+scan shares the cons.")
+
+(defvar *looks-bounded* nil
+  "True while the lookaheads of any pattern read no more than *LOOK-MOST* in one
+scan, those of a pattern compiled thoroughly too: for a count shown beside a
+question, which nothing is done by. The work done on several threads for it
+shares it.")
+
+(defun cut-short-task (task)
+  "TASK, a function run on another thread for the work here, made to note in
+the same place as this thread whether a scan is cut short (*SCAN-CUT-SHORT*),
+its lookaheads reading as much as here (*LOOKS-BOUNDED*)."
+  (let ((cell *scan-cut-short*) (bounded *looks-bounded*))
+    (if (or cell bounded)
+        (lambda () (let ((*scan-cut-short* cell) (*looks-bounded* bounded)) (funcall task)))
+        task)))
+
+(pushnew 'cut-short-task tuatara.runtime:*task-wrappers*)
+
+(defun note-cut-short (&optional (how t))
+  "Note that the scan under way may miss a match (*SCAN-CUT-SHORT*): HOW is
+:GIVEN-UP when it left part of the text."
+  (when *scan-cut-short* (setf (car *scan-cut-short*) how)))
+
+(defparameter *look-most* (* 512 1024 1024)
+  "How many characters the lookaheads of a pattern that may look over any
+number of lines read in one call of MAP-REGEX-MATCHES before that is too many or
+is said. Each place such a pattern may start at reads as far as its lookahead
+looks, so that all of them cost up to the square of the text. Past this a quick
+search, and a count beside a question (*LOOKS-BOUNDED*), give up the rest of the
+call's text and note it (*SCAN-CUT-SHORT*). A pattern compiled thoroughly reads
+on until it is done or stopped, and that is said once (*LONG-LOOK-HOOK*). It is
+counted in characters, not in seconds, so that the same text gives the same
+answer on any machine.")
+
+(defparameter *look-at-once* (* 16 1024 1024)
+  "How many characters the lookaheads of a pattern read in one call of
+MAP-REGEX-MATCHES before work given seconds, as on the editor's thread, is taken
+for slow (TUATARA.RUNTIME:LEAVE-AS-SLOW), to go on in the background: about a
+fifth of a second of reading, however short each try is.")
+
+(defvar *long-look-hook* nil
+  "A function of no arguments called, on whichever thread it is, the first time
+the lookaheads of a pattern have read *LOOK-MOST* characters in one call for a
+search that lets them read on, once for all that shares *SCAN-CUT-SHORT*; or
+NIL. It says so to the person waiting.")
+
+(defun note-long-look ()
+  "Note that the pattern reads on for long, and have it said (*LONG-LOOK-HOOK*),
+unless it was for the scan under way, whoever waits for it says so
+\(*SCAN-CUT-SHORT*), or none notes what it misses."
+  (let ((cell *scan-cut-short*))
+    (when (and cell (not (eq t (cdr cell))))
+      ;; not left half-way by the work being stopped meanwhile
+      (sb-sys:without-interrupts
+        (let ((quiet (shiftf (cdr cell) t)))
+          (when (and *long-look-hook* (not quiet)) (funcall *long-look-hook*)))))))
+
+(defun reading-for (traits)
+  "The LOOK-READING of one call for the pattern of TRAITS, a REGEX-TRAITS: past
+*LOOK-AT-ONCE* work given seconds is left as slow, and past *LOOK-MOST* the
+reading ends, unless the pattern was compiled thoroughly and nothing bounds it
+here (*LOOKS-BOUNDED*): it then goes on without end, which is said."
+  (let* ((most *look-most*) (first (min most *look-at-once*)) (began t))
+    (make-look-reading first
+                       (lambda (reading)
+                         (when (shiftf began nil)
+                           (tuatara.runtime:leave-as-slow)
+                           (incf (look-reading-left reading) (- most first)))
+                         (when (and (minusp (look-reading-left reading))
+                                    (regex-traits-thorough traits) (not *looks-bounded*))
+                           (setf (look-reading-left reading) most-positive-fixnum)
+                           (note-long-look))))))
+
+(defun note-passed-over (rope traits from to)
+  "Note that the scan under way may miss a match (*SCAN-CUT-SHORT*) that starts
+before FROM of ROPE, where it is not tried, and goes on to TO: when the pattern
+of TRAITS, a REGEX-TRAITS, may take all the text between, its line ends too. The
+text is read a piece at a time, no further than to what the pattern cannot take.
+Complexity: O(TO - FROM)."
+  (declare (type fixnum from to))
+  (when (and *scan-cut-short* (not (car *scan-cut-short*)) traits (regex-traits-touching traits))
+    (let ((taken (regex-traits-taken traits)) (line-ends (regex-traits-line-ends traits)) (passed 0))
+      (declare (type fixnum passed))
+      (when (or (and (null taken) (null line-ends))
+                (loop with chunk = (tuatara.text:make-octets 4096)
+                      for at of-type fixnum = from then (+ at 4096)
+                      while (< at to)
+                      always (let ((filled (tuatara.text:rope-copy-into rope at (min to (+ at 4096)) chunk)))
+                               (loop for i of-type fixnum below filled
+                                     for octet = (aref chunk i)
+                                     do (when (= octet 10) (incf passed))
+                                     always (and (or (null line-ends) (<= passed (the fixnum line-ends)))
+                                                 (or (null taken) (>= octet 128)
+                                                     (= 1 (sbit (the simple-bit-vector taken) octet))))))))
+        (note-cut-short)))))
+
+(defun cut-tail (string start end traits)
+  "The first place of STRING from START below END from which a match of the
+pattern of TRAITS, a REGEX-TRAITS, may go on to END: what lies between is text
+the pattern may take (TAKEN-TAIL), with no more line ends than it may.
+Complexity: O(END - START)."
+  (declare (type fixnum start end) (type string string))
+  (let ((tail (taken-tail string start end (regex-traits-taken traits)))
+        (line-ends (regex-traits-line-ends traits)))
+    (declare (type fixnum tail))
+    (when line-ends
+      (loop repeat (1+ (the fixnum line-ends))
+            for at of-type (or null fixnum) = (position #\Newline string :start tail :end end :from-end t)
+              then (position #\Newline string :start tail :end at :from-end t)
+            while at
+            finally (when at (setf tail (1+ at)))))
+    tail))
+
+(defun window-touched-p (traits string from below end window cut)
+  "True when some way of matching the pattern of TRAITS, a REGEX-TRAITS, from a
+start in STRING, a window of a text decoded, from FROM below BELOW, comes to END,
+where the window is cut short of the text, so that a match longer than the
+window may be there; true too when that cannot be told, the pattern too deep.
+WINDOW and CUT as WINDOW-SCAN takes them. Costs one more try of the pattern."
+  (tuatara.runtime:stoppable
+    (let ((*window-open* nil) (*window-rope* window) (*window-cut* cut) (*window-reached* nil)
+          (*window-cut-met* nil) (*window-cut-touched* nil) (*window-cut-gave-up* nil) (*look-reading* nil)
+          (*touching-below* below))
+      (handler-case (catch 'touching
+                      (cl-ppcre:scan (funcall (the function (regex-traits-touching traits))) string
+                                     :start from :end end :real-start-pos 0))
+        (storage-condition () (setf *window-cut-touched* t)))
+      *window-cut-touched*)))
+
+(defun fixed-place-end (rope traits start end bound reach variants)
+  "Below where in ROPE the fixed text or shape of TRAITS, a REGEX-TRAITS, may
+start and still lie within a match starting from START below END: past END by
+the pattern's REACH, but not past BOUND, or for matches within a line to the end
+of the line holding END - 1. END itself for a text matches begin with, unless a
+character standing in for a letter, one of VARIANTS, may come after where a
+match starts."
+  (declare (type fixnum start end bound reach))
+  (cond ((or (>= start end) (and (regex-traits-prefix traits) (not variants))) end)
+        ((regex-traits-line-bound traits)
+         (let ((cap (min bound (+ end *regex-longest-match*))))
+           (or (tuatara.text:rope-find-line-end rope :start (max start (1- end)) :end cap) cap)))
+        (t (min bound (+ end reach)))))
+
+(defun skip-chunk (decoder size)
+  "The octets DECODER keeps for looking through a text for what every match
+holds, SIZE of them at the least."
+  (when (< (length (decoder-skip decoder)) size)
+    (setf (decoder-skip decoder) (tuatara.text:make-octets size)))
+  (decoder-skip decoder))
+
 (defun map-regex-matches (function rope scanner start end &key bound decoder halt (texts t) empty (floor 0))
   "Call FUNCTION with (MATCH-START MATCH-END MATCHED-STRING GROUPS), byte
 offsets, the text matched and a vector of the groups' texts (NIL for a group
@@ -274,13 +464,15 @@ lookahead whose body meets that end has the window grow, up to
 *REGEX-LONGEST-MATCH*, and past that gives that way of matching up
 \(WINDOW-CUT-TREE): no match is found that the whole text does not have,
 though one that needs a larger window to be decided may be missed, as one cut
-short is. The scanners doing so are tried on the last stretch of the window
+short is; what a quick search reads for such lookaheads is bounded
+\(*LOOK-MOST*). The scanners doing so are tried on the last stretch of the window
 that holds only what the pattern may take (REGEX-TRAITS-GUARDED, TAKEN-TAIL),
 the pattern's own scanners before it.
 Otherwise a match needing text more than the pattern's reach (REGEX-TRAITS:
 +REGEX-OVERLAP+ octets, a thorough scanner's *REGEX-LONGEST-MATCH*) past the
 stretch it starts in may be cut short or missed. So may one whose fixed text
 lies further than that from its start.
+Where a match may be missed or cut short so, *SCAN-CUT-SHORT* is told.
 DECODER, when given, holds the text decoded; else a spare one does
 \(WITH-DECODER), so that a search piece after piece on several cores makes no
 new buffers."
@@ -293,8 +485,10 @@ new buffers."
   (let* ((total (tuatara.text:rope-octet-length rope))
          (bound (if bound (tuatara.text:rope-char-start rope (min bound total)) total))
          (end (min end bound))
-         (pos (tuatara.text:rope-char-start rope (min start total)))
+         (pos (character-start-from rope (min start total)))
          (last-end -1)
+         ;; below here no match begins, for want of room (PLACE-WITH-ROOM)
+         (roomless 0)
          (traits (gethash scanner **regex-traits**))
          (scanner (scanner-for-rope scanner rope traits))
          ;; for a window that is all ASCII, where no letter is written another way
@@ -311,9 +505,10 @@ new buffers."
          (span (if traits (fixed-place-span traits) 0))
          (prefix-p (and traits (regex-traits-prefix traits)))
          (line-bound (and traits (regex-traits-line-bound traits)))
+         (end-anchored (and traits (regex-traits-end-anchored traits)))
          ;; each match lies within a line holding NEEDLE: only those lines are tried
          (lines (and needle line-bound (not prefix-p) (plusp (length needle))))
-         (overlap (if traits (regex-traits-reach traits) +regex-overlap+))
+         (overlap (scan-reach traits))
          (context (if traits (regex-traits-context traits) +regex-context+))
          ;; the window a filter may read the rope around (*WINDOW-ROPE*): one list, set for each window
          (window (list rope 0 0 bound))
@@ -321,31 +516,24 @@ new buffers."
          (guarded (let ((pair (and traits (regex-traits-guarded traits))))
                     (and pair
                          (if (and (cdr pair) (not (tuatara.text:rope-holds-return-p rope))) (cdr pair) (car pair)))))
+         (far (and traits (regex-traits-far traits)))
+         (reading (and guarded (reading-for traits)))
          (taken (and traits (regex-traits-taken traits)))
-         (chunk (and (or needle shape)
-                     (let ((size (+ +search-chunk+ span)))
-                       (when (< (length (decoder-skip decoder)) size)
-                         (setf (decoder-skip decoder) (tuatara.text:make-octets size)))
-                       (decoder-skip decoder))))
-         ;; where an occurrence of NEEDLE or SHAPE may start and still lie within a match
-         ;; starting before END: past END by the pattern's reach, or for matches within a
-         ;; line, to the end of the line holding END - 1
-         (scan-end (cond ((or (not (or needle shape)) (>= pos end)) end)
-                         ;; a character standing in for a letter may come after where a match starts
-                         ((and prefix-p (not variants)) end)
-                         (line-bound
-                          (let ((cap (min bound (+ end *regex-longest-match*))))
-                            (or (tuatara.text:rope-find-line-end rope :start (max pos (1- end)) :end cap) cap)))
-                         (t (min bound (+ end overlap))))))
-    (declare (type fixnum total bound end pos last-end overlap context scan-end))
-    (when (and traits (regex-traits-end-anchored traits))
+         (room (and traits (regex-traits-room traits)))
+         ;; whether to note where a match may be longer than it is looked for (*SCAN-CUT-SHORT*)
+         (noting (and *scan-cut-short* (not (car *scan-cut-short*)) traits (regex-traits-touching traits)))
+         (chunk (and (or needle shape) (skip-chunk decoder (+ +search-chunk+ span))))
+         (scan-end (if (or needle shape) (fixed-place-end rope traits pos end bound overlap variants) end)))
+    (declare (type fixnum total bound end pos last-end roomless overlap context scan-end))
+    (when end-anchored
       ;; \z and \Z match only at the end: look there alone, in one window reaching BOUND
-      (setf pos (max pos (tuatara.text:rope-char-start rope (max 0 (- bound *regex-longest-match*))))))
+      (let ((near (tuatara.text:rope-char-start rope (max 0 (- bound *regex-longest-match*)))))
+        (when (> near pos)
+          (when noting (note-passed-over rope traits near bound))
+          (setf pos near))))
     (loop while (< pos end)
           do (when (and halt (funcall halt)) (return))
-             (let ((range (if (and traits (regex-traits-end-anchored traits))
-                              (max 1 (- end pos))
-                              (max +search-chunk+ overlap))))
+             (let ((range (if end-anchored (max 1 (- end pos)) (max +search-chunk+ overlap))))
                (when (or needle shape)
                  ;; every match holds NEEDLE, or SHAPE: find its next occurrence at literal speed and
                  ;; start there when matches begin with it; else at the start of its line
@@ -353,29 +541,36 @@ new buffers."
                  ;; could contain it. After a long jump the occurrences are sparse: only
                  ;; the starts up to this one are worth the regex, the next jump finds the
                  ;; next occurrence.
-                 (progn
-                   ;; a stride at a time when there is a HALT to ask: the fixed text may stand nowhere
-                   (loop with from fixnum = pos
-                         do (let ((to (if halt (min scan-end (+ from +halt-stride+)) scan-end)))
-                              (multiple-value-setq (q variant-hit) (fixed-place rope traits from to chunk span))
-                              (when (or q (>= to scan-end)) (return))
-                              (when (funcall halt) (return-from map-regex-matches nil))
-                              (setf from to)))
-                   (unless q (return))
-                   (let ((to (cond ((and prefix-p (not variant-hit)) q)
-                                   (line-bound (line-start-within rope q (max pos (- q *regex-longest-match*))))
-                                   (t (tuatara.text:rope-char-start rope (max 0 (- (+ q needle-length) overlap)))))))
-                     (if shape
-                         ;; a shape is found as fast as the window is made: try the pattern
-                         ;; only from where it can start up to this place of the shape
-                         (setf pos (max pos to) range (max 1 (- (1+ q) pos)))
-                         (progn (when (> to (+ pos overlap)) (setf range (max overlap (- (1+ q) to))))
-                                (setf pos (max pos to)))))
-                   (when (>= pos end) (return))))
+                 ;; a stride at a time when there is a HALT to ask: the fixed text may stand nowhere
+                 (loop with from fixnum = pos
+                       do (let ((to (if halt (min scan-end (+ from +halt-stride+)) scan-end)))
+                            (multiple-value-setq (q variant-hit) (fixed-place rope traits from to chunk span))
+                            (when (or q (>= to scan-end)) (return))
+                            (when (funcall halt) (return-from map-regex-matches nil))
+                            (setf from to)))
+                 (unless q
+                   ;; what a match starting before END holds may lie further on than was looked
+                   (when (and noting (or variants (not prefix-p)) (< end scan-end bound))
+                     (note-passed-over rope traits end scan-end))
+                   (return))
+                 (let ((to (cond ((and prefix-p (not variant-hit)) q)
+                                 (line-bound (line-start-within rope q (max pos (- q *regex-longest-match*))))
+                                 (t (tuatara.text:rope-char-start rope (max 0 (- (+ q needle-length) overlap)))))))
+                   (when (and noting (> to pos) (or variant-hit (not prefix-p))
+                              (not (and line-bound (tuatara.text:rope-line-start-p rope to))))
+                     (note-passed-over rope traits to q))
+                   (if shape
+                       ;; a shape is found as fast as the window is made: try the pattern
+                       ;; only from where it can start up to this place of the shape; one with a
+                       ;; long shortest match holds the shape at each place of a run, taken together
+                       (setf pos (max pos to) range (max (if room overlap 1) (- (1+ q) pos)))
+                       (progn (when (> to (+ pos overlap)) (setf range (max overlap (- (1+ q) to))))
+                              (setf pos (max pos to)))))
+                 (when (>= pos end) (return)))
              (let* ((context-start (tuatara.text:rope-char-start rope (max floor (- pos context))))
                     (limit (let ((l (tuatara.text:rope-char-start rope (min end (+ pos range)))))
                              (if (> l pos) l (min bound (tuatara.text:rope-next-boundary rope pos)))))
-                    (reach (cond ((and traits (regex-traits-end-anchored traits)) bound)
+                    (reach (cond (end-anchored bound)
                                  ;; every match lies within a line: the window ends after the
                                  ;; line holding the last start it answers for, and is exact
                                  (line-bound
@@ -395,8 +590,13 @@ new buffers."
                                           window))
                            ;; where the last stretch of what the pattern takes begins before TAIL-END, found
                            ;; once for each end the pattern is tried up to
-                           (tail-end -1) (tail-at 0))
-                       (declare (type fixnum from tail-end tail-at))
+                           (tail-end -1) (tail-at 0)
+                           ;; from where a match may go on past the window, when it is cut short and that is noted
+                           (cut-from (and noting (not (car *scan-cut-short*)) (< window-end bound)
+                                          (not (and line-bound (tuatara.text:rope-line-start-p rope window-end)))
+                                          -1))
+                           (growing (and (< window-end bound) (< (- window-end context-start) *regex-longest-match*))))
+                       (declare (type fixnum from tail-end tail-at) (type (or null fixnum) cut-from))
                        (when (loop
                                (when (> from count) (return t))
                                (let ((try-end count) (tail 0))
@@ -409,8 +609,11 @@ new buffers."
                                      (unless line-start (return t))
                                      (setf from (max from (octet-index table line-start count))
                                            try-end (octet-index table line-end count))))
+                                 (when (and room (< from try-end))
+                                   (setf from (place-with-room string from try-end traits (< window-end bound))
+                                         roomless (+ context-start (index-octet table from))))
                                  ;; from where what the pattern takes may reach a cut at TRY-END
-                                 (setf tail (cond ((not (and guarded (or (< try-end count) (< window-end bound))))
+                                 (setf tail (cond ((not (and guarded (or far (< try-end count) (< window-end bound))))
                                                    try-end)
                                                   ((= tail-end try-end) (max from tail-at))
                                                   (t (setf tail-end try-end
@@ -421,6 +624,7 @@ new buffers."
                                                             (and (or (< try-end count) (< window-end bound))
                                                                  (+ context-start (index-octet table try-end)))
                                                             ,guarded)))
+                                   (when guarded (setf (look-reading-grows reading) (and growing (= try-end count))))
                                    (multiple-value-bind (ms me group-starts group-ends reached cut-met)
                                        (if (and (<= tail from) (< tail try-end))
                                            (values nil)
@@ -429,16 +633,27 @@ new buffers."
                                        ;; the last stretch, through which a lookahead may meet the cut: tried
                                        ;; with the lookaheads guarded there
                                        (multiple-value-setq (ms me group-starts group-ends reached cut-met)
-                                         (try guarded (max from tail) t)))
-                                     (when (and cut-met (= try-end count) (< window-end bound)
-                                                (< (- window-end context-start) *regex-longest-match*))
+                                         (try guarded (max from tail) reading)))
+                                     (when (and guarded (minusp (look-reading-left reading)))
+                                       (note-cut-short :given-up)
+                                       (return-from map-regex-matches nil))
+                                     (when (and cut-met growing (= try-end count))
                                        ;; a lookahead met the window's end and could not be decided: look again
                                        ;; in a larger one
                                        (setf resume (+ context-start (index-octet table from))
                                              reach (+ window-end (- window-end context-start)))
                                        (return nil))
+                                     (when (and cut-from (= try-end count)
+                                                (not (and ms growing (= me count) (> me ms))))
+                                       (when (minusp cut-from) (setf cut-from (cut-tail string from count traits)))
+                                       (let ((low (max from cut-from))
+                                             (below (octet-index table (- limit context-start) count)))
+                                         (when (and (< low below) (or (null ms) (>= ms low))
+                                                    (window-touched-p traits string low below count window window-end))
+                                           (note-cut-short)
+                                           (setf cut-from nil))))
                                      (cond
-                                       ((and cut-met ms (nth-value 5 (try guarded ms t)))
+                                       ((and cut-met ms (nth-value 5 (try guarded ms reading)))
                                         ;; the window grows no more, and the match was found by giving a
                                         ;; lookahead up: another way of matching than the text's, so none
                                         (setf from (1+ ms)))
@@ -463,8 +678,7 @@ new buffers."
                                               (when result (return-from map-regex-matches result))
                                               (setf last-end reached)
                                               (return t)))
-                                          (when (and (= me count) (< window-end bound)
-                                                     (< (- window-end context-start) *regex-longest-match*))
+                                          (when (and growing (= me count))
                                             ;; the match may go on past the window: look again in a larger one
                                             (setf resume (+ context-start (index-octet table from))
                                                   reach (+ window-end (- window-end context-start)))
@@ -484,7 +698,7 @@ new buffers."
                                                 (when result (return-from map-regex-matches result))
                                                 (setf last-end be from me))))))))))
                          (return))))))
-               (setf pos (max limit last-end)))))
+               (setf pos (max limit last-end roomless)))))
     nil))
 
 (defun window-scan (scanner string start end window open cut guarded)
@@ -495,7 +709,8 @@ of its groups, where a filter read it on to past the window
 \(*WINDOW-CUT-MET*). WINDOW is the list *WINDOW-ROPE* is bound to, OPEN
 whether the match may go on past END (*WINDOW-OPEN*), CUT the octet of the
 text END stands at when the window is cut short of what the pattern may see
-\(*WINDOW-CUT*), else NIL. It can be stopped (TUATARA.RUNTIME:STOPPABLE)."
+\(*WINDOW-CUT*), else NIL. GUARDED is NIL, or the LOOK-READING of the call.
+It can be stopped (TUATARA.RUNTIME:STOPPABLE)."
   (tuatara.runtime:stoppable
     (let ((*window-open* open) (*window-rope* window) (*window-cut* cut) (*window-reached* nil))
       (flet ((scan ()
@@ -503,9 +718,32 @@ text END stands at when the window is cut short of what the pattern may see
                    (cl-ppcre:scan scanner string :start start :end end :real-start-pos 0)
                  (values ms me group-starts group-ends *window-reached* (and guarded *window-cut-met*)))))
         (if guarded
-            (let ((*window-cut-met* nil) (*window-cut-touched* nil) (*window-cut-gave-up* nil))
-              (scan))
+            (let ((*window-cut-met* nil) (*window-cut-touched* nil) (*window-cut-gave-up* nil)
+                  (*look-reading* guarded))
+              ;; left for a larger window, or when the lookaheads have read all they may
+              (block tried
+                (catch 'undecided (return-from tried (scan)))
+                (values nil nil nil nil nil *window-cut-met*)))
             (scan))))))
+
+(defun place-with-room (string start end traits open)
+  "The first place of STRING from START where a match of the pattern of TRAITS, a
+REGEX-TRAITS, has room before END: as many characters in a row that it may take
+as its shortest match holds (ROOM), or as many as there are up to END when OPEN,
+the text going on there. END when there is none. Complexity: O(END - START)."
+  (declare (type fixnum start end) (type string string))
+  (let ((taken (regex-traits-taken traits)) (room (regex-traits-room traits)) (from start))
+    (declare (type fixnum room from))
+    (loop
+      (let ((stop (if taken
+                      (loop for at of-type fixnum from from below (min end (+ from room))
+                            for code = (char-code (char string at))
+                            unless (or (>= code 128) (= 1 (sbit (the simple-bit-vector taken) code)))
+                              return at)
+                      nil)))
+        (cond (stop (setf from (1+ (the fixnum stop))))
+              ((or open (<= (+ from room) end)) (return from))
+              (t (return end)))))))
 
 (defun taken-tail (string start end taken)
   "Where the last stretch of STRING below END that holds only characters a
@@ -533,17 +771,79 @@ Complexity: O(the stretch)."
   (map-regex-matches (lambda (s e m g) (list s e m g)) rope scanner start end
                      :bound bound :decoder decoder :halt halt :empty empty))
 
-(defun regex-resync-start (rope scanner position floor)
+(defun match-chain-start (map rope position floor reach &optional most)
+  "Where in ROPE a scan should begin so that the matches it finds from POSITION
+on are those one scan from FLOOR finds, not some begun in the middle of others:
+before POSITION, or there, never before FLOOR. MAP is a function of (FUNCTION
+FROM TO) that calls FUNCTION with the start and end of each match starting in
+[FROM, TO), as one scan from FROM finds them, until it answers true. Two scans
+that both end a match at one place find the same from there on. So the matches
+are looked for from REACH octets back, and again from places within the first
+few of them. When all come together before POSITION, a scan from further back
+does too. When not, as within a long run that a pattern matches a part at a
+time, it is looked at from four times as far back, up to FLOOR or MOST octets.
+A second value is NIL when MOST was too little to tell."
+  (loop for back = reach then (* 4 back)
+        for from = (tuatara.text:rope-char-start rope (max floor (- position back)))
+        for ends = (make-array 16 :adjustable t :fill-pointer 0)
+        for first = nil
+        for few = '()
+        for start = from
+        do (when (= from floor) (return (values from t)))
+           (funcall map
+                    (lambda (s e)
+                      (unless first (setf first s))
+                      ;; those with a place inside to begin at
+                      (when (and (< (length few) 4) (> e (tuatara.text:rope-next-boundary rope s)))
+                        (push (cons s e) few))
+                      (setf start s)
+                      (vector-push-extend e ends)
+                      nil)
+                    from position)
+           (when (or (null few)
+                     (>= (- first from) reach)
+                     (loop for (low . high) in few
+                           always (loop for k from 0 to 3
+                                        for at = (if (zerop k)
+                                                     (tuatara.text:rope-next-boundary rope low)
+                                                     (tuatara.text:rope-char-start
+                                                      rope (+ low (floor (* k (- high low)) 4))))
+                                        always (or (<= at low) (>= at (min high position))
+                                                   (chain-joins-p map ends at position)))))
+             (return (values start t)))
+           (when (and most (>= back most)) (return (values start nil)))))
+
+(defun chain-joins-p (map ends from position)
+  "True when the matches MAP finds from FROM (MATCH-CHAIN-START) end where one
+of those ending at ENDS, a vector in order, does, before a match starts at
+POSITION or after; or when none of either lies over POSITION."
+  (let ((i 0) (last from))
+    (or (funcall map
+                 (lambda (s e)
+                   (declare (ignore s))
+                   (setf last e)
+                   (loop while (and (< i (length ends)) (< (aref ends i) e)) do (incf i))
+                   (and (< i (length ends)) (= (aref ends i) e)))
+                 from position)
+        (and (<= last position) (<= (aref ends (1- (length ends))) position)))))
+
+(defun regex-resync-start (rope scanner position floor &key bound decoder halt empty most)
   "Where a scan should begin so that the matches of SCANNER it finds from
-POSITION of ROPE on are those one scan from further back finds, not a match
-begun in the middle of a longer one. It is the start of POSITION's line for a
-pattern whose matches lie within a line, else the pattern's reach before
-POSITION (REGEX-TRAITS). It is never before FLOOR."
-  (let ((traits (gethash scanner **regex-traits**)))
-    (if (and traits (regex-traits-line-bound traits))
-        (line-start-within rope position (max floor (- position *regex-longest-match*)))
-        (tuatara.text:rope-char-start
-         rope (max floor (- position (if traits (regex-traits-reach traits) +regex-overlap+)))))))
+POSITION of ROPE on are those one scan from FLOOR finds, not a match begun in
+the middle of another. It is the start of POSITION's line for a pattern whose
+matches lie within a line, else as MATCH-CHAIN-START tells from the pattern's
+reach (REGEX-TRAITS), with MOST and its second value. BOUND, DECODER, HALT and
+EMPTY as for MAP-REGEX-MATCHES."
+  (let* ((traits (gethash scanner **regex-traits**))
+         (limit (max floor (- position *regex-longest-match*)))
+         (line (if (and traits (regex-traits-line-bound traits)) (line-start-within rope position limit) limit)))
+    (if (or (> line limit) (= position floor))
+        (values line t)
+        (match-chain-start (lambda (function from to)
+                             (map-regex-matches (lambda (s e m g) (declare (ignore m g)) (funcall function s e))
+                                                rope scanner from to :bound bound :decoder decoder :halt halt
+                                                                     :empty empty :texts nil))
+                           rope position floor (scan-reach traits) most))))
 
 (defun last-regex-match (rope scanner start end bound decoder &key halt (floor start) empty)
   "The last match starting in [START, END) and ending by BOUND as a list
@@ -567,12 +867,14 @@ as for MAP-REGEX-MATCHES."
                                   :bound bound :decoder decoder :halt halt :empty empty :texts nil)
                (when (and halt (funcall halt)) (return-from last-regex-match nil))
                (when (>= last a)
-                 (let ((from (regex-resync-start rope scanner a floor)))
+                 (let ((from (regex-resync-start rope scanner a floor :bound bound :decoder decoder :halt halt
+                                                                      :empty empty)))
                    (when (< from a)
                      (setf last -1)
                      (map-regex-matches (lambda (s e m g) (when (>= s a) (keep s e m g)))
                                         rope scanner from b :bound bound :decoder decoder :halt halt :empty empty
-                                                            :texts nil)))
+                                                            :texts nil)
+                     (when (and halt (funcall halt)) (return-from last-regex-match nil))))
                  (when (>= last a)
                    (return-from last-regex-match
                      (or (first-regex-match rope scanner last (1+ last) bound decoder :empty empty)
@@ -661,7 +963,7 @@ of a few texts make nothing each."
   (declare (type fixnum start end))
   (when (by-pattern-p string case-fold)
     (return-from map-literal-matches
-      (map-regex-matches function rope (literal-scanner string case-fold) (character-start-from rope start) end
+      (map-regex-matches function rope (literal-scanner string case-fold) start end
                          :bound bound :halt halt :texts texts)))
   (with-decoder (decoder)
     (let* ((needle (needle-octets string case-fold)) (n (length needle))
@@ -701,7 +1003,7 @@ of a few texts make nothing each."
                                                             (setf next e)
                                                             (funcall function s e m g))
                                                           rope (funcall scanner)
-                                                          (character-start-from rope (max pos next)) (+ pos below)
+                                                          (max pos next) (+ pos below)
                                                           :bound bound :halt halt :texts texts)))
                            (when result (return-from map-literal-matches result)))
                          (loop

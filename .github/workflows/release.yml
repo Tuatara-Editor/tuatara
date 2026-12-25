@@ -4,12 +4,15 @@
 # the AppImage (with Ubuntu 26.04's libraries) and the Fedora and Ubuntu
 # packages, and for x86_64 the Arch package (each installed and run in its
 # own system first); the sources, those of the libraries each AppImage
-# bundles, and SHA256SUMS of every file. The AppImage's
-# libraries come from its Ubuntu image in podman, which this runner's system
-# need not match. The draft is published by hand, once "What
-# changed" is written; a 0.x version is marked a pre-release. Run by hand
-# (Actions, Release, Run workflow), it builds the same files from the branch
-# chosen and keeps them with the run, nothing published.
+# bundles, and SHA256SUMS of every file. The files built get GitHub's build
+# record (an attestation), which says what workflow and commit made them. It
+# is released beside them, one for all, so that anyone can check a download
+# with gh attestation verify, without an account. The AppImage's libraries
+# come from its Ubuntu image in podman, which this runner's system need not
+# match. The draft is published by hand, once "What changed" is written; a 0.x
+# version is marked a pre-release. Run by hand (Actions, Release, Run
+# workflow), it builds the same files from the branch chosen and keeps them
+# with the run, nothing published.
 name: Release
 
 on:
@@ -18,8 +21,9 @@ on:
   workflow_dispatch:
 
 # Nothing by default: the build runs code of others (the Lisp libraries, the
-# grammars' builds, the packaging tools). Each job asks for what it needs, and
-# only the draft's job may write.
+# grammars' builds, the packaging tools). Each job asks for what it needs: only
+# the draft's job may write, and only the build record's may sign as this
+# workflow, which runs nothing but the three actions it names.
 permissions: {}
 
 concurrency:
@@ -98,10 +102,39 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  record:
+    name: GitHub's build record of every file
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-path: dist/*
+
+      # not named release-*, as the files it is the record of are
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-record
+          path: ${{ steps.attest.outputs.bundle-path }}
+          if-no-files-found: error
+          retention-days: 14
+
   draft:
     name: Make the draft
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, record]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -118,6 +151,15 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-record
+          path: record
+
+      # one file, under the name of the release; two would stop here
+      - name: The build record beside the files
+        run: mv record/* "dist/tuatara-$GITHUB_REF_NAME.attestation.json"
 
       - name: SHA256SUMS
         run: |

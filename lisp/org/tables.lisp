@@ -18,9 +18,10 @@
 each :RULE or a list of its fields' text. ROW, FIELD and OFFSET, where point is
 \(the row, the field, the character of the field's text, or :START before the
 spaces that align it). BEGIN and END, the characters of its rows in the text.
-NEWLINE, true when they end with one. FORMULAS, the formulas of its #+TBLFM:
-line, FORMULAS-END where that line ends (NIL when it has none), FORMULAS-CHANGED
-true when they are to be written."
+NEWLINE, true when they end with one. FORMULAS, the formulas of its first
+#+TBLFM: line, MORE-FORMULAS those of each further one, a list for each,
+FORMULAS-END where the last of these lines ends (NIL when it has none),
+FORMULAS-CHANGED true when they are to be written."
   (indent nil :documentation "The white space before the rows of an Org table.")
   (rows nil :documentation "The rows of an Org table, each :RULE or a list of the text of its fields.")
   (row nil :documentation "The row of an Org table where point is.")
@@ -31,8 +32,9 @@ that align it.")
   (begin nil :documentation "The character of the text where the rows of an Org table begin.")
   (end nil :documentation "The character of the text where the rows of an Org table end.")
   (newline nil :documentation "True when the rows of an Org table end with a line end.")
-  (formulas nil :documentation "The formulas of the #+TBLFM: line of an Org table.")
-  (formulas-end nil :documentation "Where the #+TBLFM: line of an Org table ends, or NIL when it has none.")
+  (formulas nil :documentation "The formulas of the first #+TBLFM: line of an Org table.")
+  (more-formulas nil :documentation "The formulas of each further #+TBLFM: line of an Org table, a list for each.")
+  (formulas-end nil :documentation "Where the last #+TBLFM: line of an Org table ends, or NIL when it has none.")
   (formulas-changed nil :documentation "True when the formulas of an Org table are to be written."))
 
 (defun org-table-at (tree text position)
@@ -46,8 +48,9 @@ the line of the character POSITION, or NIL."
                         (<= (org-node-contents-begin node) line-start) (< line-start (org-node-contents-end node)))))))
 
 (defun org-table-rule-line-p (line)
-  "True when LINE is a table's rule: | then -."
-  (cl-ppcre:scan "^[ \\t]*\\|-" line))
+  "True when LINE is a table's rule: | then -, and nothing after them but what
+rules are drawn with. A row begun |-12.50 | rent | holds fields."
+  (cl-ppcre:scan "^[ \\t]*\\|-[-+|: \\t]*$" line))
 
 (defun org-table-line-fields (line)
   "The raw fields of the table row LINE, each (START . END) of LINE: what is between its bars."
@@ -71,7 +74,7 @@ the line of the character POSITION, or NIL."
          (lines (uiop:split-string (subseq text begin (if newline (1- end) end)) :separator '(#\Newline)))
          (indent (let ((first (first lines))) (subseq first 0 (or (position #\| first) 0))))
          (row 0) (field 0) (offset 0)
-         (tblfm (first (org-property table :tblfm))))
+         (tblfm (org-property table :tblfm)))
     (loop for line in lines
           for line-start = begin then (+ line-start (length previous) 1)
           for previous = line
@@ -89,8 +92,13 @@ the line of the character POSITION, or NIL."
                                     0)))))
     (make-org-table-model
      :indent indent :row row :field field :offset offset :begin begin :end end :newline newline
-     :formulas (and tblfm (org-table-formula-texts tblfm))
-     :formulas-end (and tblfm (let ((nl (position #\Newline text :start end))) (if nl (1+ nl) (length text))))
+     :formulas (org-table-formula-texts (or (first tblfm) ""))
+     :more-formulas (mapcar #'org-table-formula-texts (rest tblfm))
+     :formulas-end (and tblfm
+                        (loop with at = end
+                              repeat (length tblfm)
+                              do (setf at (min (length text) (1+ (string-line-end text at))))
+                              finally (return at)))
      :rows (loop for line in lines
                  collect (if (org-table-rule-line-p line)
                              :rule
@@ -209,7 +217,7 @@ DESCRIPTIVE (a buffer's own choice, ORG-LINKS-DESCRIPTIVE-P)."
 
 (defun org-table-write (parse model)
   "Put MODEL's table, aligned, in place of its rows of PARSE (an ORG-PARSE) in
-its buffer (its #+TBLFM: line too when its formulas changed), one step to
+its buffer (its #+TBLFM: lines too when its formulas changed), one step to
 undo, point where MODEL has it. Refused when the buffer changed since PARSE
 \(ORG-TABLE-ASK carries a table across a question), the table left as it is."
   (unless (eql (org-parse-version parse) (tuatara.buffer:buffer-version (org-parse-buffer parse)))
@@ -218,11 +226,10 @@ undo, point where MODEL has it. Refused when the buffer changed since PARSE
       (org-table-render model (org-links-descriptive-p (org-parse-buffer parse)))
     (let ((begin (org-table-begin model)) (end (org-table-end model)))
       (when (org-table-formulas-changed model)
-        (let ((formulas (org-table-formulas model)))
+        (let ((formulas (remove nil (cons (org-table-formulas model) (org-table-more-formulas model)))))
           (setf new (concatenate 'string new (if (org-table-newline model) "" (string #\Newline))
-                                 (if formulas
-                                     (format nil "~a#+TBLFM: ~{~a~^::~}~%" (org-table-indent model) formulas)
-                                     ""))
+                                 (format nil "~:{~a#+TBLFM: ~{~a~^::~}~%~}"
+                                         (loop for line in formulas collect (list (org-table-indent model) line))))
                 end (or (org-table-formulas-end model) end))
           (when (and (not (org-table-newline model)) (null formulas))
             (setf new (string-right-trim '(#\Newline) new)))))
@@ -306,23 +313,23 @@ is left alone, as is any within remote() and one of more than nine digits."
                               :simple-calls t))
 
 (defun org-table-fix-formulas (model key replace &key limit delta remove)
-  "Renumber the references of KEY, \"$\" or \"@\", in the formulas of MODEL's
-table after its columns or rows changed, as Org does (ORG-FORMULA-FIXED): with
+  "Renumber the references of KEY, \"$\" or \"@\", in the formulas of all the
+#+TBLFM: lines of MODEL's table after its columns or rows changed, as Org does (ORG-FORMULA-FIXED): with
 REMOVE, the number of a column or row deleted, the formulas filling a field of
 it are taken out first, and the references to it read $INVALID or @INVALID,
-which no formula reads. The #+TBLFM: line is written again when they changed."
-  (let* ((formulas (org-table-formulas model))
-         (kept (if remove
-                   (remove-if (lambda (formula)
-                                (cl-ppcre:scan (if (string= key "$")
-                                                   (format nil "^\\s*(?:@[0-9]+)?\\$~d\\s*=" remove)
-                                                   (format nil "^\\s*@~d\\$[0-9]+\\s*=" remove))
-                                               formula))
-                              formulas)
-                   formulas))
-         (fixed (mapcar (lambda (formula) (org-formula-fixed formula key replace limit delta)) kept)))
-    (unless (equal fixed formulas)
-      (setf (org-table-formulas model) fixed
+which no formula reads. The #+TBLFM: lines are written again when they changed."
+  (let* ((lines (cons (org-table-formulas model) (org-table-more-formulas model)))
+         (gone (and remove
+                    (cl-ppcre:create-scanner (if (string= key "$")
+                                                 (format nil "^\\s*(?:@[0-9]+)?\\$~d\\s*=" remove)
+                                                 (format nil "^\\s*@~d\\$[0-9]+\\s*=" remove)))))
+         (fixed (loop for formulas in lines
+                      collect (loop for formula in formulas
+                                    unless (and gone (cl-ppcre:scan gone formula))
+                                      collect (org-formula-fixed formula key replace limit delta)))))
+    (unless (equal fixed lines)
+      (setf (org-table-formulas model) (first fixed)
+            (org-table-more-formulas model) (rest fixed)
             (org-table-formulas-changed model) t))))
 
 (defun org-table-go (model row field)

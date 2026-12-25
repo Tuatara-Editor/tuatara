@@ -59,16 +59,18 @@ lines before it is cut or copied, so a deleted line leaves no empty line
 behind.
 
 #+begin_try Try it, with a recipe
-1. 1. Press ~C-x C-f~, type =~/pancakes.txt= and press ~RET~. Press ~i~ and type
-   =Pancakes=, ~RET~, =2 eggs, 200 g flour, 1 cup milk=, ~RET~, =Mix and rest.=,
-   ~RET~, =Fry in butter.= Press ~C-g~. 2. Press ~g g j~ to go to the second
-   line. Press ~v~, then ~w w~. The first words of the line are selected. Press
-   ~C-g~ to let go. 3. Press ~V~. The whole line is selected. Press ~J~
-   (non-modal: ~C-z J~). The line below is selected too. Press ~d~. Both lines
-   are cut. Press ~u~ (non-modal: ~C-x u~) to undo. 4. Press ~V~ on the second
-   line, then ~K~: the line above joins the selection. Press ~C-g~. (~K~ alone,
-   with nothing selected, only moves up.) 5. Press ~%~. The whole buffer is
-   selected. Press ~C-g~.
+1. Press ~C-x C-f~, type =~/pancakes.txt= and press ~RET~. Press ~i~ and
+   type =Pancakes=, ~RET~, =2 eggs, 200 g flour, 1 cup milk=, ~RET~,
+   =Mix and rest.=, ~RET~, =Fry in butter.= Press ~C-g~.
+2. Press ~g g j~ to go to the second line. Press ~v~, then ~w w~. The first
+   words of the line are selected. Press ~C-g~ to let go.
+3. Press ~V~. The whole line is selected. Press ~J~ (non-modal: ~C-z J~).
+   The line below is selected too. Press ~d~. Both lines are cut. Press ~u~
+   (non-modal: ~C-x u~) to undo.
+4. Press ~V~ on the second line, then ~K~: the line above joins the
+   selection. Press ~C-g~. (~K~ alone, with nothing selected, only moves
+   up.)
+5. Press ~%~. The whole buffer is selected. Press ~C-g~.
 #+end_try
 
 *** Keys that select
@@ -387,10 +389,10 @@ selected, ~t~ or ~T~ puts one cursor on every selected line instead. At the
 start of each line when the selection was made with ~V~, or in the cursor's
 column otherwise. This holds at cursors too: when each selects its line with
 ~V~, or one selects more than a line, ~t~ ends them and puts one cursor on
-every line they selected. Lines that a fold or a search filter hides get no cursor,
-even past the limit below. A narrowed buffer takes cursors only on the lines of
-the part shown. If it is narrowed while cursors stand outside that part, the
-keys that change text say so and change nothing until you widen it.
+every line they selected. Lines that a fold or a search filter hides get no
+cursor, even past the limit below. A narrowed buffer takes cursors only on the
+lines of the part shown. If it is narrowed while cursors stand outside that
+part, the keys that change text say so and change nothing until you widen it.
 
 Press ~i~ and type, and the text appears at every cursor. Press ~C-g~ and you
 are back in NORMAL state with the cursors still there. Press ~C-g~ again and
@@ -517,6 +519,10 @@ every cursor and kept through the typing, each cursor's region lit, so
 ~C-SPC M-b C-x C-u~ puts the word before each cursor in capitals. ~C-g~ ends
 the typing and lets go of the marks with it.
 
+Each cursor has a mark and a mark ring of its own. A key that goes on when it
+is pressed again, such as ~M-SPC~ and ~M-/~, goes on at each cursor from what
+it did there the last time.
+
 The copy and paste rule is worth a moment. Say you select four lines, one at
 each of four cursors, and press ~y~. The four lines are one kill. ~p~ at the
 same four cursors puts each line back at its own cursor. If you paste a
@@ -525,8 +531,8 @@ In every other case each cursor gets the whole kill.
 
 ~M~ at the cursors starts a mark run at each one. Each run begins as the
 word at its cursor, or as the selection it had. ~w~ (non-modal: ~M-f~) then adds
-a word to every run at once, and ~u~ (non-modal: ~C-x u~) takes the last step back
-at all of them.
+a word to every run at once, and ~u~ (non-modal: ~C-x u~) takes the last step
+back at all of them.
 
 *** Limits
 
@@ -697,9 +703,10 @@ them changes nothing. To work on each row's whole line, replace with ~C-u r r~
    goes to the start of the next =pan=, and nothing is selected.
 #+end_try
 
-~s~ and ~f~ may miss a match of more than 4 KB that runs across several lines.
-For text where that matters, =split-selection-thorough= finds every match of up
-to a megabyte. It is slower, so it has no key of its own. A pattern with many
+~s~ and ~f~ may miss a match of more than 4 KB that runs across several lines,
+and say so when they may have. For text where that matters,
+=split-selection-thorough= finds every match of up to a megabyte. It is slower,
+so it has no key of its own. A pattern with many
 matches is limited by =*cursors-limit*= (see Limits above). A selection of 32 MB
 or more is searched in the background, and so is any selection where the pattern
 is so slow on its text that one step of the search would keep a key waiting. A

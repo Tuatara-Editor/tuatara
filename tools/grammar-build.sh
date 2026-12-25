@@ -5,9 +5,9 @@
 #
 # The copies of the array.h of tree-sitter in many grammars read one struct
 # type as another, which GCC compiles wrongly unless told not to assume that
-# never happens; the assertions of a grammar are left out, as a failed one
-# would end the editor; and its character classes answer for any code point
-# (syntax/safe-ctype.h); and the memory its scanner takes is counted with
+# never happens. The assertions of a grammar are left out, as a failed one
+# would end the helper program. Its character classes answer for any code point
+# (syntax/safe-ctype.h), and the memory its scanner takes is counted with
 # tree-sitter's, so that a parse's budget sees it (syntax/counted-memory.h).
 # A scanner written in C++ (the YAML and Vue grammars have one) is compiled
 # apart, with the same care but for the character classes and the memory:
@@ -107,6 +107,21 @@ grammars_listed_or_stop() {
 # (the manifest's fifth column), or nothing
 grammar_subpath() {
   grammar_manifest | awk -F'\t' -v n="$1" '$1 == n { print $5 }'
+}
+
+# grammar_corpus ROOT NAME: the directory of the test corpus of the grammar NAME in ROOT/build/grammar-sources/:
+# test/corpus, tests/corpus or corpus, in the grammar's own directory of its repository or at the top; or nothing
+grammar_corpus() {
+  local top="$1/build/grammar-sources/$2" subpath directory corpus
+  subpath=$(grammar_subpath "$2")
+  for directory in "$top${subpath:+/$subpath}" "$top"; do
+    for corpus in test/corpus tests/corpus corpus; do
+      if [ -d "$directory/$corpus" ]; then
+        echo "$directory/$corpus"
+        return
+      fi
+    done
+  done
 }
 
 # generate_parser DIR CLI: generate the parser of the grammar in the directory
@@ -217,12 +232,10 @@ grammar_inputs_hash() {
   printf '%s\n' "$sums" | sha256sum | cut -d' ' -f1
 }
 
-# pristine_grammar DIR: the checkout in DIR put back to its commit, every
-# change and file of its own gone but node_modules/ (what its grammar.js
-# requires, fetched there)
-pristine_grammar() {
-  https_git -C "$1" checkout -q -- . && https_git -C "$1" clean -q -fdx -e node_modules
-}
+# pristine_grammar DIR: the checkout in DIR put back to its commit
+# (pristine_checkout) but for node_modules/, what its grammar.js requires,
+# fetched there
+pristine_grammar() { pristine_checkout "$1" node_modules; }
 
 # grammar_checked NAME DIR RECORDED HASH: true when the checkout DIR of
 # grammar NAME is its commit with nothing changed or added (node_modules/

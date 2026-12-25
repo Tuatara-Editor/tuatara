@@ -176,6 +176,11 @@ the jobs and drops those marked.")
   (let ((b (tuatara.buffer:make-buffer "*lines done*" :text (format nil "a~%b~%"))))
     (unwind-protect
          (progn (is string= "Sorting the whole buffer" (tuatara.defaults::lines-done-words "Sorting" b 0 4))
+                ;; nothing selected: a file of records without its header, say
+                (is string= "Sorting lines" (tuatara.defaults::lines-done-words "Sorting" b 2 4))
+                (setf (tuatara.buffer:buffer-mark b) 1
+                      (tuatara.buffer:buffer-point b) 3
+                      (tuatara.buffer:buffer-mark-active-p b) t)
                 (is string= "Sorting the selection's lines" (tuatara.defaults::lines-done-words "Sorting" b 0 2))
                 (is string= "Sorting the selection's lines" (tuatara.defaults::lines-done-words "Sorting" b 2 4)))
       (tuatara.buffer:kill-buffer b))))

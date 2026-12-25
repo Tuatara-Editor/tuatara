@@ -471,27 +471,27 @@ literals do not count, else by the brackets in the text."
 (defun select-expression-at (inner)
   "Select the bracketed expression around point, without its brackets when
 INNER; see select-sexp-inside."
-  (let* ((b (current-buffer))
-         (state (and (eq (editor-last-command *editor*) (editor-this-command *editor*))
-                     (tuatara.buffer:buffer-mark-active-p b)
-                     (tuatara.buffer:buffer-local b 'select-sexp-state)))
-         (anchor (if state (car state) (point)))
-         (levels (+ (if state (cdr state) 0) (max 1 (prefix))))
-         (pairs (expression-pairs b anchor levels)))
-    (if (< (length pairs) levels)
-        (progn (message "Not inside a balanced expression") (note-nothing-found))
-        (destructuring-bind (open . close) (car (last pairs))
-          (let ((start (if inner (1+ open) open))
-                (end (if inner (1- close) close)))
-            (if (and inner (>= start end))
-                (progn (message "Empty expression") (note-nothing-found))
-                (progn
-                  (fresh-selection b)
-                  (setf (tuatara.buffer:buffer-mark b) end
-                        (tuatara.buffer:buffer-mark-active-p b) t
-                        (tuatara.buffer:buffer-local b 'select-sexp-state) (cons anchor levels))
-                  (goto start)
-                  (message (if inner "Marked inner expression" "Marked outer expression")))))))))
+  (let ((b (current-buffer)))
+    (with-last-run (kept b (editor-this-command *editor*))
+      (let* ((state (and (tuatara.buffer:buffer-mark-active-p b) kept))
+             (anchor (if state (car state) (point)))
+             (levels (+ (if state (cdr state) 0) (max 1 (prefix))))
+             (pairs (expression-pairs b anchor levels)))
+        (if (< (length pairs) levels)
+            (progn (message "Not inside a balanced expression") (note-nothing-found) state)
+            (destructuring-bind (open . close) (car (last pairs))
+              (let ((start (if inner (1+ open) open))
+                    (end (if inner (1- close) close)))
+                (cond ((and inner (>= start end))
+                       (message "Empty expression")
+                       (note-nothing-found)
+                       state)
+                      (t (fresh-selection b)
+                         (setf (tuatara.buffer:buffer-mark b) end
+                               (tuatara.buffer:buffer-mark-active-p b) t)
+                         (goto start)
+                         (message (if inner "Marked inner expression" "Marked outer expression"))
+                         (cons anchor levels))))))))))
 
 (define-command select-sexp-inside ()
   "Select what is inside the bracketed expression around point, its brackets

@@ -40,7 +40,8 @@ true when it took it. Nothing they are given is ever run.")
 are taken, as it is opened (FILE-DECLARES).")
 
 (defparameter *file-local-tail* 3000
-  "How many characters at a file's end are looked through for its Local Variables: block.")
+  "How many characters at a file's end are looked through for its Local
+Variables: block.")
 
 (defun file-local-value (text)
   "TEXT, a value as a file writes it, read without running anything: a whole
@@ -285,12 +286,12 @@ block comment's opener and closer (<!-- and -->), or nothing."
             (t (values "" ""))))))
 
 (defun set-file-local-setting (buffer name value)
-  "Write NAME: VALUE into the Local Variables block at the end of BUFFER's
-text, as one change, the buffer left modified and not saved; the line naming
-NAME changed, else one added before End:, else a block added at the end, each
-line written as a comment of the buffer's language (FILE-LOCAL-MARKS) and
-ended as the buffer's lines are. BUFFER's file then declares it
-\(FILE-DECLARES)."
+  "Write NAME: VALUE into the Local Variables block at the end of BUFFER's text,
+as one change, the buffer left modified and not saved; the line naming NAME
+changed, the last of several, which is the one that counts, else one added
+before End:, else a block added at the end, each line written as a comment of
+the buffer's language (FILE-LOCAL-MARKS) and ended as the buffer's lines are.
+BUFFER's file then declares it (FILE-DECLARES)."
   (let* ((size (tuatara.buffer:buffer-size buffer))
          (newline (tuatara.buffer:buffer-newline buffer))
          (setting (format nil "~a: ~a" name (file-local-text value))))
@@ -302,7 +303,7 @@ ended as the buffer's lines are. BUFFER's file then declares it
                    (tuatara.buffer:buffer-edit
                     buffer (vector (tuatara.text:make-edit
                                     start end (tuatara.text:string-octets (format nil "~{~a~}" pieces)))))))
-            (let ((line (find name settings :key #'third :test #'string-equal)))
+            (let ((line (find name settings :key #'third :test #'string-equal :from-end t)))
               (cond (line (edit (at (first line)) (at (second line)) prefix setting suffix))
                     ((null prefix)
                      (multiple-value-bind (prefix suffix) (file-local-marks buffer)

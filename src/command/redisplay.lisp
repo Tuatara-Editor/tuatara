@@ -1085,6 +1085,26 @@ last become those it was drawn from (DRAWN-ROWS-BEFORE)."
     (incf (drawn-rows-frame drawn))
     drawn))
 
+(defun forget-drawn ()
+  "Let go of what drawing keeps from one frame to the next to draw less: the
+rows and mode lines of each window, and the screen rows put together of them.
+The next frame makes them again."
+  (clrhash *drawn-rows*)
+  (clrhash *mode-lines-kept*)
+  (clrhash *screen-rows-kept*))
+
+(defun make-room (condition)
+  "When CONDITION says memory ran out, let go of what drawing keeps
+\(FORGET-DRAWN) and collect all garbage before anything else is done
+\(TUATARA.RUNTIME:MAKE-ROOM-AFTER); true when it did."
+  (when (tuatara.runtime:heap-exhausted-p condition)
+    (forget-drawn)
+    (tuatara.runtime:make-room-after condition)))
+
+(defun save-now-words ()
+  "What to do once memory has run out, in words, with the keys that do it."
+  (substitute-command-keys "save your files now (\\[save-some-buffers])"))
+
 (defun drawn-row-starting (drawn start)
   "The row DRAWN, a DRAWN-ROWS, drew in the frame before from where START, an
 octet, began, or NIL: looked for by halves, the rows drawn from the text going
@@ -1396,7 +1416,8 @@ question are brought up to date: nothing is drawn. While a window shows a
 secret buffer (FRAME-SECRET-P), a failure in drawing is reported without its
 text. The colours of texts in other languages drawn in the frame share one
 moment of the editor's time (TUATARA.SYNTAX:WITH-QUICK-BUDGET), the rest worked
-out in the background."
+out in the background. A display showing another frame shows this one from
+now (SHOW-FRAME)."
   (tuatara.syntax:with-quick-budget
     (paint-frame editor)))
 
@@ -1404,8 +1425,12 @@ out in the background."
   "Lay out EDITOR's windows and paint a frame, as REDISPLAY does."
   ;; what fails while a secret buffer is shown is reported without its text
   (let ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* (frame-secret-p editor))))
+    ;; a frame that waited its turn, painted because something is asked in it (CALL-IN-FRAME)
+    (unless (or (editor-keys-playing editor) (frame-shown-p (editor-frame editor)))
+      (show-frame editor (editor-frame editor)))
     (update-candidates editor)
     (when (editor-keys-playing editor) (return-from paint-frame nil))
+    (setf (frame-on-screen (editor-frame editor)) t)
     (preview-selection editor)
     (popup-follow editor)
     (multiple-value-bind (panel minibuffer-row panel-column) (panel-rows editor)

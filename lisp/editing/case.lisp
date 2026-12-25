@@ -9,7 +9,7 @@ apostrophe between two letters is part of the word (don't, it’s, o'clock)."
   (let ((result (copy-seq text)) (in-word nil))
     (dotimes (i (length result) result)
       (let ((c (char result i)))
-        (cond ((word-char-p c)
+        (cond ((word-goes-on-p c in-word)
                (setf (char result i) (if in-word (char-downcase c) (char-upcase c))
                      in-word t))
               ((and in-word (apostrophe-p c) (< (1+ i) (length result)) (word-char-p (char result (1+ i)))))

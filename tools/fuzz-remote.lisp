@@ -421,11 +421,13 @@ what went wrong."
           (sb-posix:close theirs))))))
 
 (defun put-raw-request (box &key (flags 1) (frames 1) (directory "/tmp") (terminal "") environment (files '())
-                                  (diff '()) (merge '()) environment-count files-count joins)
+                                  (diff '()) (merge '()) environment-count files-count joins (agent "")
+                                  (notes '()) notes-count)
   "Put in BOX the fields of a client's request as given, none held to its
 bounds: ENVIRONMENT, (NAME . VALUE) pairs, and FILES, paths, after the counts
 ENVIRONMENT-COUNT and FILES-COUNT say (their lengths unless given); JOINS, the
-word of a window asked for, last when given."
+word of a window asked for, when given; AGENT, the path of an agent's socket;
+and NOTES, texts, after the count NOTES-COUNT says (their length unless given)."
   (tuatara.frontend::put-number box flags 2)
   (tuatara.frontend::put-number box frames 1)
   (tuatara.frontend::put-text box directory)
@@ -440,7 +442,10 @@ word of a window asked for, last when given."
     (tuatara.frontend::put-number box (length paths) 1)
     (dolist (path paths) (tuatara.frontend::put-text box path)))
   (when joins
-    (tuatara.frontend::put-text box joins)))
+    (tuatara.frontend::put-text box joins))
+  (tuatara.frontend::put-text box agent)
+  (tuatara.frontend::put-number box (or notes-count (length notes)) 1)
+  (dolist (note notes) (tuatara.frontend::put-text box note)))
 
 (defparameter *hostile-attaches*
   `((:taken)
@@ -461,7 +466,9 @@ word of a window asked for, last when given."
     (:refused :terminal ,(format nil "/dev/pts/1~c" (code-char 0)))
     (:refused :frames 0)
     (:refused :frames 17)
-    (:refused :flags 64)
+    (:taken :flags 65)
+    (:refused :flags 65 :terminal "/dev/pts/1")
+    (:refused :flags 128)
     (:refused :diff ("/a"))
     (:refused :merge ("/a" "/b" "/c"))
     (:refused :descriptors 1)
@@ -473,7 +480,15 @@ word of a window asked for, last when given."
     (:refused :flags 33 :joins "")
     (:refused :flags 33 :joins "a word")
     (:refused :flags 33 :joins ,(format nil "W4X~cK" (code-char 0)))
-    (:refused :flags 33 :joins ,(make-string 65 :initial-element #\W)))
+    (:refused :flags 33 :joins ,(make-string 65 :initial-element #\W))
+    (:taken :flags 65 :agent "/tmp/agent")
+    (:refused :agent "/tmp/agent")
+    (:refused :flags 65 :agent "agent")
+    (:refused :flags 65 :agent ,(format nil "/tmp/a~cb" (code-char 0)))
+    (:refused :flags 65 :agent ,(concatenate 'string "/" (make-string 256 :initial-element #\a)))
+    (:taken :notes ("a note" ""))
+    (:refused :notes-count 255 :notes ("a note"))
+    (:refused :notes-count 1))
   "Requests a client may send as it attaches, each (OUTCOME . KEYS): KEYS as
 PUT-RAW-REQUEST takes them, and :DESCRIPTORS, how many pipe ends are passed
 with the attach; OUTCOME, whether the editor takes the client or refuses it.")

@@ -1190,6 +1190,8 @@ coloured.")
                                         ("/src/a.c" c-mode) ("/src/a.C" c++-mode) ("/src/a.H" c++-mode)
                                         ("/src/APP.PY" python-mode) ("/src/Main.Rs" rust-mode)
                                         ("/src/Makefile" makefile-mode) ("/src/CMakeLists.txt" cmake-mode)
+                                        ;; Debian's rules are a makefile, its other files its own
+                                        ("/src/debian/rules" makefile-mode) ("/src/debian/control" debian-control-mode)
                                         ("/src/.gitignore" gitignore-mode) ("/repo/.git/config" gitconfig-mode)
                                         ("/src/init.el" emacs-lisp-mode) ("/src/x.el" emacs-lisp-mode)
                                         ("/src/fix.patch" diff-mode) ("/src/main.rs" rust-mode)

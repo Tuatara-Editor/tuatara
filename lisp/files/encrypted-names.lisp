@@ -81,3 +81,36 @@ even while a buffer shows it decrypted."
   (or (encrypted-name-p (tuatara.io:native-file-name path))
       (let ((head (tuatara.io:file-head path 4096))) (and head (encrypted-head-p head)))
       (and text (encrypted-head-p (subseq text 0 (min (length text) 200))))))
+
+;;; Decrypted text on its way into another file
+
+(defun decrypted-source-name (buffer)
+  "The name of BUFFER when its text was decrypted (TUATARA.IO:BUFFER-PLAINTEXT-P),
+as DECRYPTED-TEXT-ALLOWED-P takes it; else NIL."
+  (and (tuatara.io:buffer-plaintext-p buffer) (tuatara.buffer:buffer-name buffer)))
+
+(defun decrypted-text-kept-p (buffer)
+  "True when text put in BUFFER is not written in clear by an ordinary save: BUFFER
+holds decrypted text itself, so its save encrypts it or asks, or its file's name
+has it encrypted (GPG-NAME-P)."
+  (let ((file (tuatara.buffer:buffer-file buffer)))
+    (or (tuatara.io:buffer-plaintext-p buffer)
+        (and file (gpg-name-p (tuatara.io:native file))))))
+
+(defun decrypted-text-allowed-p (name target &key (prompt "Put decrypted text in an unencrypted file?") details)
+  "True when text of the buffer NAME, decrypted there (DECRYPTED-SOURCE-NAME), or NIL for
+text that never was, may go into TARGET, a buffer, or NIL for files not encrypted:
+asked with PROMPT and DETAILS, the two names unless given, when a save of TARGET
+would write it in clear (DECRYPTED-TEXT-KEPT-P). Every command that moves text from
+one file to another asks here, before it changes anything."
+  (or (null name)
+      (and target (decrypted-text-kept-p target))
+      (yes-or-no-p* prompt :details (or details
+                                        (format nil "From ~a, decrypted, into ~a, which is saved as it is."
+                                                name (tuatara.buffer:buffer-name target))))))
+
+(defun check-decrypted-text (name target)
+  "Refuse, nothing changed, when decrypted text of the buffer NAME may not go into
+TARGET, a buffer (DECRYPTED-TEXT-ALLOWED-P)."
+  (unless (decrypted-text-allowed-p name target)
+    (refuse "Nothing put in ~a: the text of ~a was decrypted" (tuatara.buffer:buffer-name target) name)))

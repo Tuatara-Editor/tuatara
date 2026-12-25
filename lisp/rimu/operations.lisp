@@ -100,13 +100,14 @@ path (RIMU-PATH-MARK-KEY)."
 (defun rimu-set-mark (buffer line mark)
   "Give the entry on LINE of the rimu list BUFFER MARK, or none with NIL; a
 list narrowed by search filters is laid out again soon after, so that the
-whole list it is narrowed from shows the mark too (RIMU-LAY-OUT-AGAIN)."
+whole list it is narrowed from shows the mark too, and so is one being read or
+laid out just then, with the marks it had before (RIMU-LAY-OUT-AGAIN)."
   (let ((entry (list-line-entry buffer line)))
     (when (rimu-markable-p entry)
       (let ((key (rimu-mark-key (rimu-list-directory buffer) entry)))
         (rimu-put-mark buffer key mark))
       (rimu-show-mark buffer line mark)
-      (when (list-filters-on-p buffer)
+      (when (or (list-filters-on-p buffer) (rimu-list-job buffer))
         (rimu-flag-list buffer 'rimu-lay-out-again))
       t)))
 
@@ -394,7 +395,8 @@ directory, else (one path only) to that name. A list of (FROM . TO)."
 of the trash, a job (TUATARA.RUNTIME:JOB). VERB is one of *RIMU-VERBS*. PAIRS
 are each (FROM . TO), TO NIL for a deletion. LEFT is what was left alone
 before it began, as words. DONE is how many are through. FAILED is sentences
-of what could not be done. REPLACED is how many names there went to the trash
+of what could not be done. GONE is how many things to delete from the trash were
+gone already, only what the trash noted of them deleted. REPLACED is how many names there went to the trash
 first. DONE-PAIRS are the pairs done. LOCKED are the pairs of archives to
 extract that wait for their passwords. THEN is a function of no arguments
 called once it is taken in, or NIL. REFUSED says why it did nothing, when one
@@ -406,6 +408,7 @@ files."
   (then nil :documentation "A function of no arguments called once RIMU-OPERATION is taken in, or NIL.")
   (done 0 :documentation "How many of the pairs of RIMU-OPERATION are through.")
   (failed '() :documentation "The sentences saying what RIMU-OPERATION could not do.")
+  (gone 0 :documentation "How many things to delete from the trash were gone already, their .trashinfo alone deleted.")
   (replaced 0 :documentation "How many names RIMU-OPERATION replaced after sending them to the trash first.")
   (done-pairs '() :documentation "The pairs RIMU-OPERATION has done.")
   (locked '() :documentation "The pairs of archives to extract that wait for their passwords.")
@@ -512,8 +515,9 @@ untrusted wherever it is."
                       (let ((archive (tuatara.io:native-file-name from)))
                         (return-from rimu-work
                           (append (mapcar (lambda (name) (format nil "~a (in ~a)" name archive)) left)
-                                  (mapcar (lambda (name) (format nil "~a (in ~a, a link leading out or to evidence: not made)"
-                                                                 name archive))
+                                  (mapcar (lambda (name)
+                                            (format nil "~a (in ~a, a link leading out or to evidence: not made)"
+                                                    name archive))
                                           out))))))
           (:trash (tuatara.io:trash-path from))
           (:delete (unless (tuatara.io:delete-tree from :cancel cancel)
@@ -559,17 +563,48 @@ first such, or NIL."
                          (evidence-refusal (rimu-verb-words verb :verb) from))
                     (and to (evidence-refusal (rimu-verb-words verb :verb) to)))))
 
+(defparameter *trash-note-settles* 3600
+  "The seconds after a .trashinfo was written before it is taken for one whose
+file is gone for good rather than still on its way to the trash: a program
+writes it first, and a large file from another drive may take long to follow.")
+
+(defun trash-file-gone-p (path info began)
+  "True when PATH, the file of a thing in the trash, is known to be gone while
+its .trashinfo INFO is there, so that INFO is all there is to delete: the
+directory it was in, files/, is there on INFO's own drive, no link to another
+that may not be mounted, and INFO was written *TRASH-NOTE-SETTLES* ago or
+longer, and before BEGAN, in nanoseconds, when the work began; for an INFO dated
+later than that, when it last changed counts instead. NIL while PATH
+is there, and when INFO is gone as well, as with a drive pulled out. Refused,
+saying why, for a file that is not there and not known to be gone."
+  (let ((note (and (null (tuatara.io:path-stamp path :follow nil)) (tuatara.io:path-stamp info :follow nil))))
+    (when note
+      (let ((files (tuatara.io:path-stamp (tuatara.io:parent-path path) :follow nil)))
+        (unless (and files (eq :directory (tuatara.io:stamp-kind files))
+                     (= (tuatara.io:stamp-dev files) (tuatara.io:stamp-dev note)))
+          (refuse "it is not there, and the directory it was in may be on a drive not mounted; left as it is"))
+        (let* ((changed (tuatara.io:stamp-ctime note))
+               (written (if (> (tuatara.io:stamp-mtime note) began) changed (tuatara.io:stamp-mtime note))))
+          (when (> changed began)
+            (refuse "it is not there, and its note in the trash, ~a, is dated later than now; left as it is"
+                    (tuatara.io:native-file-name info)))
+          (unless (<= (+ written (* *trash-note-settles* 1000000000)) began)
+            (refuse "it is not there, but may still be on its way to the trash; left as it is")))
+        t))))
+
 (defun rimu-start-operation (verb pairs list &key replace left then along passwords before)
   "Do VERB to each of PAIRS, (FROM . TO), as a job of LIST, a rimu list or the
 list of the trash (TUATARA.RUNTIME:START-JOB-THREAD), :archive to all of them
-at once (RIMU-ARCHIVE-WORK); with REPLACE, the names
-there first moved to the trash. ALONG, a function of a pair's FROM, gives a
-file to delete with it once it is done, or NIL (a thing's .trashinfo in the
-trash), not counted apart. LEFT, what was left alone, is said when it is
+at once (RIMU-ARCHIVE-WORK); with REPLACE, the names there first moved to the
+trash. ALONG, a function of a pair's FROM, gives a file to delete with it once
+it is done, or NIL (a thing's .trashinfo in the trash), not counted apart. For
+a FROM to delete that has one and is itself known to be gone already
+\(TRASH-FILE-GONE-P) the file given is deleted, and that is said, not that FROM
+was. LEFT, what was left alone, is said when it is
 over; THEN, a function of no arguments, is called then. PASSWORDS, each
 \(FROM . PASSWORD), open the archives extracted that are locked, or, each
-\(TO . PASSWORD), lock the archive made; they are
-wiped once the job is over, and let go of (LET-GO-OF-SECRET). An archive
+\(TO . PASSWORD), lock the archive made; they are wiped once the job is over,
+and let go of (LET-GO-OF-SECRET). An archive
 found locked without one waits, and its password is asked for once the job
 is taken in (RIMU-ASK-PASSWORDS). BEFORE, a function of PAIRS, is called first
 on the job's thread, for what looks at the disk: it gives the pairs to work
@@ -582,6 +617,7 @@ looked at first on the job's thread: that is said when it is taken in."
     (tuatara.runtime:start-job-thread
      operation (lambda (operation)
                  (let ((*secret-at-hand* (or *secret-at-hand* (and passwords t)))
+                       (began (tuatara.io:now-nanoseconds))
                        (pairs pairs)
                        (replace replace))
                    (setf (rimu-operation-refused operation) (rimu-evidence-refusal verb pairs))
@@ -605,13 +641,19 @@ looked at first on the job's thread: that is said when it is taken in."
                                          (when (and replace (cdr pair) (tuatara.io:path-stamp (cdr pair) :follow nil))
                                            (tuatara.io:trash-path (cdr pair))
                                            (incf (rimu-operation-replaced operation)))
-                                         (let ((kept (rimu-work verb pair (rimu-operation-cancel operation)
-                                                                :password (cdr (assoc (car pair) passwords
-                                                                                      :test #'string=)))))
+                                         (let* ((with (and along (funcall along (car pair))))
+                                                (gone (and with (trash-file-gone-p (car pair) with began)))
+                                                (kept (cond ((not gone)
+                                                             (rimu-work verb pair (rimu-operation-cancel operation)
+                                                                        :password (cdr (assoc (car pair) passwords
+                                                                                              :test #'string=))))
+                                                            ((eq verb :delete)
+                                                             (incf (rimu-operation-gone operation))
+                                                             nil)
+                                                            (t (refuse "it is no longer in the trash")))))
                                            (when kept
                                              (setf (rimu-operation-left operation)
-                                                   (append (rimu-operation-left operation) kept))))
-                                         (let ((with (and along (funcall along (car pair)))))
+                                                   (append (rimu-operation-left operation) kept)))
                                            (when (and with (tuatara.io:path-stamp with :follow nil))
                                              (tuatara.io:remove-file with)))
                                          (push pair (rimu-operation-done-pairs operation)))
@@ -678,7 +720,7 @@ nothing, as it would have written in an evidence directory."
          (failed (reverse (rimu-operation-failed operation)))
          (list (rimu-operation-buffer operation))
          (locked (reverse (rimu-operation-locked operation)))
-         (count (- (rimu-operation-done operation) (length failed) (length locked)))
+         (count (- (rimu-operation-done operation) (length failed) (length locked) (rimu-operation-gone operation)))
          (target (rimu-target (rimu-operation-verb operation) pairs)))
     (when (eq (rimu-operation-verb operation) :move)
       (follow-moved-paths done))
@@ -699,11 +741,14 @@ nothing, as it would have written in an evidence directory."
       (trash-changed))
     (when (rimu-operation-then operation)
       (funcall (rimu-operation-then operation)))
-    (let ((said (format nil "~a ~a~@[ to ~a~]~@[ (~d replaced, the old in the trash)~]~@[; left alone: ~{~a~^, ~}~]~
-                             ~@[; not done: ~{~a~^; ~}~]"
+    (let ((said (format nil "~a ~a~@[ to ~a~]~@[ (~d replaced, the old in the trash)~]~@[; ~a~]~
+                             ~@[; left alone: ~{~a~^, ~}~]~@[; not done: ~{~a~^; ~}~]"
                         (rimu-verb-words (rimu-operation-verb operation) :done)
                         (rimu-counted (rimu-operation-verb operation) count) target
                         (and (plusp (rimu-operation-replaced operation)) (rimu-operation-replaced operation))
+                        (and (plusp (rimu-operation-gone operation))
+                             (format nil "~d gone already, only the trash's note of ~:*~[~;it~:;them~] deleted"
+                                     (rimu-operation-gone operation)))
                         (rimu-operation-left operation) failed)))
       (ecase (rimu-operation-status operation)
         ;; nothing but archives waiting for their passwords: those are asked for at once
@@ -1332,37 +1377,46 @@ Time grows with the number of names alone."
 steps, so that names can be swapped: each to a name of its own, then to its
 new name. Returns the renames done, each (FROM . TO), full names, and the
 words for each that failed in the second step, put back under its old name
-when it could be. When one fails in the first step, those gone before it are
-put back and nothing is renamed: the third value says why."
+when it could be. When one fails in the first step, or the job doing it is
+asked to stop there, those gone before it are put back and nothing is renamed:
+the third value says why. The second step runs to its end, whatever goes wrong
+with one, memory running out too, so that a file is left under a name of the
+first only when it could not be put back; both its names are then said."
   (let ((temporary (loop for nil in changes collect (tuatara.io:scratch-name directory "rename")))
         (done '()) (failed '()) (moved '()))
-    (loop for (old . nil) in changes
-          for temp in temporary
-          do (handling-errors-reported ("renaming ~a" old)
-                 (progn (tuatara.io:rename-path (tuatara.io:path-join directory old) temp)
-                        (push (cons temp old) moved))
-               (error (e)
-                 (let ((stuck (loop for (temp . old) in moved
-                                    unless (ignoring-errors-reported ("putting back ~a" old)
-                                             (tuatara.io:rename-path temp (tuatara.io:path-join directory old))
-                                             t)
-                                    collect (format nil "~a is left as ~a" old (tuatara.io:native-file-name temp)))))
-                   (return-from rimu-rename-in-two-steps
-                     (values '() '() (format nil "~a: ~a~@[; ~{~a~^; ~}~]" old e stuck)))))))
-    (loop for (old . new) in changes
-          for temp in temporary
-          do (handling-errors-reported ("renaming ~a" old)
-                 (progn (tuatara.io:rename-path temp (tuatara.io:path-join directory new))
-                        (push (cons (tuatara.io:path-join directory old) (tuatara.io:path-join directory new))
-                              done))
-               (error (e)
-                 (push (if (ignoring-errors-reported ("putting back ~a" old)
-                                                     (tuatara.io:rename-path temp (tuatara.io:path-join directory old))
-                                                     t)
-                           (format nil "~a: ~a" old e)
-                           ;; its old name taken meanwhile by another's new one: where it is, said
-                           (format nil "~a: ~a; it is left as ~a" old e (tuatara.io:native-file-name temp)))
-                       failed))))
+    (labels ((renamed (from to)
+               ;; NIL once FROM is TO, else what went wrong, which may have been after the rename itself
+               (handling-errors-reported ("renaming ~a" from)
+                   (progn (tuatara.io:rename-path from to) nil)
+                 (serious-condition (condition)
+                   (if (and (not (typep condition 'tuatara.io:file-system-error))
+                            (tuatara.io:path-stamp to :follow nil :failure nil)
+                            (null (tuatara.io:path-stamp from :follow nil :failure nil)))
+                       nil
+                       condition))))
+             (left-words (temp old)
+               ;; puts TEMP back as OLD; the words for it when it could not be
+               (and (renamed temp (tuatara.io:path-join directory old))
+                    (format nil "~a is left as ~a" old (tuatara.io:native-file-name temp))))
+             (put-back (why)
+               (return-from rimu-rename-in-two-steps
+                 (values '() '() (format nil "~a~@[; ~{~a~^; ~}~]"
+                                         why (loop for (temp . old) in moved
+                                                   for left = (left-words temp old)
+                                                   when left collect left))))))
+      (loop for (old . nil) in changes
+            for temp in temporary
+            do (when (car (tuatara.runtime:current-job-cancel)) (put-back "stopped"))
+               (let ((problem (renamed (tuatara.io:path-join directory old) temp)))
+                 (when problem (put-back (format nil "~a: ~a" old problem))))
+               (push (cons temp old) moved))
+      (loop for (old . new) in changes
+            for temp in temporary
+            for problem = (renamed temp (tuatara.io:path-join directory new))
+            do (if problem
+                   ;; its old name may be taken meanwhile by another's new one
+                   (push (format nil "~a: ~a~@[; ~a~]" old problem (left-words temp old)) failed)
+                   (push (cons (tuatara.io:path-join directory old) (tuatara.io:path-join directory new)) done))))
     (values done (reverse failed) nil)))
 
 (defun rimu-marks-renamed (list done)
@@ -1400,23 +1454,25 @@ the words saying why."
   :description (format nil "Renaming ~d in ~a" (length (rimu-names-job-changes job))
                        (abbreviated-path (rimu-names-job-directory job)))
   :verb "rename"
-  :left-words "the files renamed so far"
+  :left-words "no name changed"
   :at-exit :wait)
 
 (defmethod tuatara.runtime:job-take-in ((job rimu-names-job))
   "Take in JOB, the names edited as text renamed: say why nothing was, the
 names shown again as edited; else follow the files renamed, move their
-marks, let the names go and say how many were renamed."
+marks, let the names go and say how many were renamed, one asked to stop too
+late for it as any other."
   (let ((buffer (rimu-names-job-edits job))
         (list (tuatara.runtime:job-buffer job))
         (done (rimu-names-job-done job))
         (failed (rimu-names-job-failed job)))
-    (cond ((not (eq (tuatara.runtime:job-status job) :done))
-           (message "Renaming in ~a: ~a" (abbreviated-path (rimu-names-job-directory job))
-                    (tuatara.runtime:job-ending-words job)))
-          ((rimu-names-job-why job)
+    (cond ((rimu-names-job-why job)
            (when (live-buffer-p buffer) (show-buffer buffer))
            (message "Nothing renamed: ~a" (rimu-names-job-why job)))
+          ;; ended before anything was renamed
+          ((not (or done failed (eq (tuatara.runtime:job-status job) :done)))
+           (message "Renaming in ~a: ~a" (abbreviated-path (rimu-names-job-directory job))
+                    (tuatara.runtime:job-ending-words job)))
           (t
            (follow-moved-paths done)
            (rimu-forget-sizes (loop for (from . to) in done collect from collect to))

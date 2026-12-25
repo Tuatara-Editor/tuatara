@@ -88,12 +88,12 @@ knows calls there."
                 :none)
         (message "No language server here knows calls")))))
 
-(define-command lsp-incoming-calls ()
+(define-command lsp-incoming-calls (:cursors :once)
   "List the places that call the function at point, as its language server
 knows them, in *xref*: RET goes to one."
   (show-calls :incoming))
 
-(define-command lsp-outgoing-calls ()
+(define-command lsp-outgoing-calls (:cursors :once)
   "List the functions the function at point calls, as its language server
 knows them, in *xref*: RET goes to one."
   (show-calls :outgoing))
@@ -193,7 +193,7 @@ each is listed with what it is and where, and the one chosen is gone to."
                                              (let ((start (tuatara.text:json-object "line" 0 "character" 0)))
                                                (tuatara.text:json-object "start" start "end" start)))))))
         (if definition
-            (progn (push-xref-marker) (go-to-definition definition))
+            (follow-definition definition)
             (message "~a gives no place for ~a" (lsp-server-name server) (tuatara.text:json-text chosen "name")))))))
 
 (defun symbol-candidate (symbol)

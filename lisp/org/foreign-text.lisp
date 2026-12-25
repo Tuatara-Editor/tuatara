@@ -16,16 +16,18 @@
 (defun org-escaped-words (text)
   "TEXT, words a file given to you holds, written so that the note made from
 it reads them as those words and never as markup that writes into an export as
-it is. A zero-width space goes after each backslash (no LaTeX command, \\=\\(
-\\=\\) or \\=\\[ \\=\\] formula, \\begin{...} environment) and between the @s of
-@@ (no @@latex:...@@ snippet), the [s of [[ (no link) and the first two {s of
-{{{ (no macro call), and after the [ of [fn: (no footnote reference). One
-goes after an @, a [ or a { that a zero-width space follows too, so that
-ORG-SAFE-LINE-WORDS gives back the words' own. Each $ as \\dollar{}, which
-shows as $ (no $...$ formula)."
+it is, or is left out of one. A zero-width space goes after each backslash (no
+LaTeX command, \\=\\(\\=\\) or \\=\\[ \\=\\] formula, \\begin{...} environment) and between the
+@s of @@ (no @@latex:...@@ snippet), the [s of [[ (no link), the first two {s of
+{{{ (no macro call) and the <s of << (no target), after the [ of [fn: (no
+footnote reference) and of [cite (no citation), and before the _ of call_ and
+src_ (no call of a block or code in a line). One goes too where a zero-width
+space follows already, so that ORG-SAFE-LINE-WORDS gives back the words' own.
+Each $ as \\dollar{}, which shows as $ (no $...$ formula)."
   (cl-ppcre:regex-replace-all (load-time-value
                                (cl-ppcre:create-scanner
-                                (format nil "\\\\|\\$|@(?=@|~a)|\\[(?=\\[|fn:|~:*~a)|\\{(?=\\{\\{|~:*~a)"
+                                (format nil "\\\\|\\$|@(?=@|~a)|\\[(?=\\[|fn:|(?i:cite)|~:*~a)|\\{(?=\\{\\{|~:*~a)~
+                                             |<(?=<|~:*~a)|\\b(?i:call|src)(?=~:*~a*_)"
                                         *org-zero-width-space*)))
                               text
                               (lambda (match)
@@ -41,7 +43,8 @@ note made from it, and its words kept from being read as markup
 \(ORG-ESCAPED-WORDS). With ESCAPED true, TEXT is Org text already kept from
 markup, and its line breaks become a space as its line ends do."
   (if escaped
-      (cl-ppcre:regex-replace-all "(?:(?:\\\\\\\\)?[\\r\\n])+" text " ")
+      (cl-ppcre:regex-replace-all
+       "[\\r\\n]+" (cl-ppcre:regex-replace-all "\\\\\\\\(?=[\\r\\n])" text "") " ")
       (org-escaped-words (cl-ppcre:regex-replace-all "[\\r\\n]+" text " "))))
 
 (defun org-safe-term (text &key escaped)
@@ -54,11 +57,14 @@ program reading the note."
 
 (defun org-safe-line-words (text)
   "The words TEXT, a line ORG-SAFE-LINE made, said before they were kept from
-markup: the first zero-width space after each backslash, @, [ and {, the one
-ORG-ESCAPED-WORDS set there, taken out, and each \\dollar{} a $ again."
+markup: the first zero-width space after each backslash, @, [, { and <, and
+after call and src before a _, the one ORG-ESCAPED-WORDS set there, taken out,
+and each \\dollar{} a $ again."
   (cl-ppcre:regex-replace-all (load-time-value
                                (cl-ppcre:create-scanner
-                                (format nil "\\\\dollar\\{\\}|(?<=[\\\\@\\[{])~a" *org-zero-width-space*)))
+                                (format nil "\\\\dollar\\{\\}|~
+                                             (?:(?<=[\\\\@\\[{<])|(?i:(?<=\\bcall)|(?<=\\bsrc))(?=~a+_))~:*~a"
+                                        *org-zero-width-space*)))
                               text
                               (lambda (match) (if (string= match "\\dollar{}") "$" ""))
                               :simple-calls t))
@@ -75,11 +81,13 @@ every number read stays within the range of a float it is worked into."
   "TEXT with a zero-width space set before what begins each of its lines when
 Org would read the line as a heading, a keyword (#+, after spaces too), a
 comment (# and a space), a table, a drawer's line, a fixed-width line (: and a
-space), a horizontal rule (five dashes or more), a footnote or a diary entry.
+space), a horizontal rule (five dashes or more), a footnote, a diary entry, a
+clock or the dates of a task (CLOCK:, SCHEDULED:, DEADLINE:, CLOSED:).
 Text a file holds stays text in the note, whatever it says, and reads as it
 did."
   (cl-ppcre:regex-replace-all (concatenate 'string "(?m)^([ \\t]*)(\\*+\\s|#\\+|#(?=[ \\t]|$)|\\||:[-\\w]*:|"
-                                           ":(?=[ \\t]|$)|-{5,}(?=[ \\t]*$)|\\[fn:|%%\\()")
+                                           ":(?=[ \\t]|$)|-{5,}(?=[ \\t]*$)|\\[fn:|%%\\(|"
+                                           "(?i:CLOCK:)|(?:SCHEDULED|DEADLINE|CLOSED):)")
                               text
                               (format nil "\\1~a\\2" *org-zero-width-space*)))
 
@@ -136,14 +144,26 @@ you may name its parts ../../init.lisp; such a one is never written."
        (every (lambda (piece) (and (plusp (length piece)) (not (member piece '("." "..") :test #'string=))))
               (uiop:split-string name :separator '(#\/)))))
 
+(define-record (import-pictures (:conc-name import-pictures-) (:copier nil))
+  "The pictures of a document being imported and the files they are saved as
+\(IMPORT-PICTURE-FILE). SAVED lists them, each (SOURCE . FILE), the last met first."
+  (saved '() :documentation "The pictures of a document imported, each (SOURCE . FILE), the last met first.")
+  (files (make-hash-table :test 'equal) :documentation "The file each source of an import's pictures is saved as.")
+  (taken (make-hash-table :test 'equal)
+         :documentation "For each file an import's pictures take, T; for each name met, the last number given it."))
+
 (defun import-picture-file (source directory name pictures)
   "Where the picture SOURCE is saved when a document is imported: DIRECTORY/NAME,
-NAME numbered (TUATARA.IO:NUMBERED-NAME) when another picture among
-PICTURES, each (SOURCE . FILE), has that file already; the file SOURCE was
-given before when it has one."
-  (or (cdr (assoc source pictures :test #'equal))
-      (let ((taken (make-hash-table :test 'equal)))
-        (loop for (nil . file) in pictures do (setf (gethash file taken) t))
-        (loop for n from 1
+NAME numbered (TUATARA.IO:NUMBERED-NAME) when another of PICTURES, the
+IMPORT-PICTURES of this import, has that file already; the file SOURCE was given
+before when it has one. Complexity: O(1), however many there are."
+  (let ((files (import-pictures-files pictures)) (taken (import-pictures-taken pictures)))
+    (or (gethash source files)
+        (loop for n from (1+ (gethash (list name) taken 0))
               for file = (format nil "~a/~a" directory (tuatara.io:numbered-name name n))
-              unless (gethash file taken) return file))))
+              unless (gethash file taken)
+                do (setf (gethash (list name) taken) n
+                         (gethash file taken) t
+                         (gethash source files) file)
+                   (push (cons source file) (import-pictures-saved pictures))
+                   (return file)))))

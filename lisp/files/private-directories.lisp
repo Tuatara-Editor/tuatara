@@ -48,6 +48,11 @@ moved aside to delete, DIRECTORY, a native name, which is or will be called NAME
       (tuatara.io:append-to-file (concatenate 'string base "made-directories")
                                  (format nil "~a ~a~%" identity (escape-path name))))))
 
+(defun cache-directory-start ()
+  "The cache directory's name, native and ending in /, as the names of all in it
+begin: for comparing and reading, nothing made there or asked of it."
+  (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:cache-directory :name-only t))))
+
 (defun make-cache-top (base top)
   "Make TOP (ending in /), a directory in the cache directory BASE, of your
 choosing, which may hold other things of yours, and note it as Tuatara's
@@ -73,8 +78,7 @@ is done when TOP is there by then."
 \(IDENTITY . TOP): a directory's identity when it was made (DIRECTORY-IDENTITY)
 and its name, ending in /; none when it cannot be read, and a line of it that
 makes no sense is passed over. Reads the disk: for a thread of its own."
-  (let ((file (concatenate 'string (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:cache-directory)))
-                           "made-directories")))
+  (let ((file (concatenate 'string (cache-directory-start) "made-directories")))
     (when (eq :regular (tuatara.io:path-kind file :follow nil))
       (loop for line in (ignoring-errors-reported ("reading ~a" file)
                           (tuatara.text:text-lines (tuatara.text:octets-string (tuatara.io:file-octets file))))
@@ -92,7 +96,7 @@ still the one noted (DIRECTORY-IDENTITY), so that one of yours made later under
 the same name is not among them; none when the note of them cannot be read, and
 a line of it that makes no sense is passed over.
 Reads the disk: for a thread of its own."
-  (loop with root = (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:cache-directory)))
+  (loop with root = (cache-directory-start)
         for (identity . top) in (made-directory-notes)
         when (equal identity (ignoring-errors-reported ("looking at ~a" top)
                                (directory-identity (concatenate 'string root top))))
@@ -115,14 +119,25 @@ to have made (CACHE-TOPS-MADE). Reads the disk: for a thread of its own."
 (defun private-directory-in (base name)
   "The directory NAME (ending in /, latex/pictures/ for one within another)
 in the directory BASE, for you alone, made with those above it when it is
-not there (ENSURE-PRIVATE-DIRECTORY); its native name, ending in /. The first
+not there (ENSURE-PRIVATE-DIRECTORY), or, asked for by the init file, once that
+is read (TUATARA.IO:WHEN-OWN-DIRECTORIES-FREE); its native name, ending in /. The first
 directory of NAME, made in a cache directory of your choosing, is noted as
 Tuatara's (MAKE-CACHE-TOP)."
   (let* ((base (tuatara.io:slash-ended (tuatara.io:native base)))
-         (top (subseq name 0 (1+ (position #\/ name)))))
+         (place (tuatara.io:path-join base name)))
+    (cond ((and tuatara.io:*own-directories-held-back* (tuatara.io:own-directory-held-back-p place)
+                (tuatara.io:own-directories-still-held-p))
+           (tuatara.io:when-own-directories-free place (lambda () (make-private-directory-in base name)))
+           place)
+          (t (make-private-directory-in base name)))))
+
+(defun make-private-directory-in (base name)
+  "Make the directory NAME in BASE, native names ending in /, as
+PRIVATE-DIRECTORY-IN has it; its native name."
+  (let ((top (subseq name 0 (1+ (position #\/ name)))))
     (when *cache-directory*
       (ignoring-errors-reported ("making ~a" top)
-        (when (and (string= base (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:cache-directory))))
+        (when (and (string= base (cache-directory-start))
                    (null (tuatara.io:path-kind (concatenate 'string base (string-right-trim "/" top)) :follow nil)))
           (unless (tuatara.io:path-kind base) (tuatara.io:ensure-private-directory base))
           (make-cache-top base top))))
@@ -172,7 +187,7 @@ of then, FILE in a directory of the session's own there, locked while it runs.")
   "Note PLACE, a private directory about to be made, as this session's, when it
 is in the cache directory: other sessions are told by it that PLACE is of a
 session still running (RUNNING-PRIVATE-DIRECTORIES)."
-  (let ((root (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:cache-directory)))))
+  (let ((root (cache-directory-start)))
     (when (uiop:string-prefix-p root place)
       (let ((file (sb-thread:with-mutex (*session-notes-lock*)
                     (or (let ((file (cdr (assoc root *session-notes* :test #'string=))))
@@ -187,7 +202,7 @@ session still running (RUNNING-PRIVATE-DIRECTORIES)."
   "The private directories in the cache directory that sessions still running
 made, this one among them, and that are still there; native names ending in /.
 Reads the disk: for a thread of its own."
-  (let* ((root (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:cache-directory))))
+  (let* ((root (cache-directory-start))
          (notes (concatenate 'string root "running/")))
     (when (tuatara.io:path-kind notes)
       (loop for (session) in (tuatara.io:directory-entries notes)
@@ -201,6 +216,14 @@ Reads the disk: for a thread of its own."
                            when (and (plusp (length line)) (eq :directory (tuatara.io:path-kind place :follow nil)))
                              collect place)))))
 
+(defun make-held-directory (place)
+  "Make the directory PLACE, a native name ending in /, for you alone, and hold it
+\(*PRIVATE-DIRECTORIES-HELD*); PLACE."
+  (tuatara.io:make-directory place #o700)
+  ;; known again by what it is, not by its name alone, where that can be told
+  (setf (gethash place *private-directories-held*) (or (directory-identity place) t))
+  place)
+
 (defun new-private-directory (directory &key (hold t) (noted t))
   "A new directory of its own in DIRECTORY, its name random, for you alone,
 made; what DIRECTORY holds that was last used more than *CACHE-KEEP* ago is
@@ -210,34 +233,106 @@ old, until DELETE-PRIVATE-DIRECTORY deletes it or the session ends; with HOLD
 NIL, it goes *CACHE-KEEP* after it was last changed, as the copies opened in
 other programs do, unless it is an entry of the cache in use or pinned
 \(\\[cache-manager]). It is noted as this session's (NOTE-PRIVATE-DIRECTORY)
-unless NOTED is NIL, for one with a lock of its own."
+unless NOTED is NIL, for one with a lock of its own. Asked for by the init file,
+before anything may be written in the cache directory, it is one in memory
+\(NEW-MEMORY-DIRECTORY), deleted as the session ends."
+  (when (and tuatara.io:*own-directories-held-back* (tuatara.io:own-directory-held-back-p directory)
+             (tuatara.io:own-directories-still-held-p))
+    (return-from new-private-directory (new-memory-directory)))
   (sweep-old-copies directory)
   (let ((place (tuatara.io:path-join directory (tuatara.io:slash-ended (tuatara.io:random-name)))))
     (when noted
       (ignoring-errors-reported ("noting ~a" place) (note-private-directory place)))
-    (tuatara.io:make-directory place #o700)
-    (when hold
-      (setf (gethash place *private-directories-held*) t))
-    place))
+    (if hold (make-held-directory place) (tuatara.io:make-directory place #o700))))
 
-(defun make-owned-directory (name &key (base (tuatara.io:cache-directory)))
-  "A new directory of its own in NAME (ending in /, in the directory BASE, by
-default the cache directory), its file owner.lock locked from the moment it
-is made while the session runs, and then naming this machine, so that no
-other session, whatever process numbers it sees, takes it for one left
-behind (FORGET-ABANDONED-DIRECTORIES). Returns the directory, a native name ending
-in /, and the descriptor of the lock, to close when the directory is deleted."
-  (let* ((directory (new-private-directory (private-directory-in base name) :noted nil))
-         (lock (tuatara.io:path-join directory "owner.lock"))
-         (fd nil) (made nil))
+(defvar *memory-directories* (make-hash-table :test 'equal :synchronized t)
+  "The directories in memory this session made (NEW-MEMORY-DIRECTORY) and has not
+deleted, native names ending in /, each with the descriptor of its lock.")
+
+(defun lock-owned-directory (directory)
+  "Make the file owner.lock in DIRECTORY, a private directory just made, locked
+while the session runs and naming this machine, so that no other session,
+whatever process numbers it sees, takes DIRECTORY for one left behind
+\(FORGET-ABANDONED-DIRECTORIES). Returns the descriptor of the lock, to close when
+DIRECTORY is deleted, which it is here when no lock can be made."
+  (let ((lock (tuatara.io:path-join directory "owner.lock"))
+        (fd nil) (made nil))
     (unwind-protect
          (progn (setf fd (tuatara.io:open-lock-file lock))
                 (tuatara.io:write-octets fd (tuatara.text:string-octets (machine-instance)) :path lock)
                 (setf made t)
-                (values directory fd))
+                fd)
       (unless made
         (when fd (tuatara.runtime:close-fd-quietly fd "~a" lock))
         (delete-private-directory directory)))))
+
+(defun make-owned-directory (name &key (base (tuatara.io:cache-directory)))
+  "A new directory of its own in NAME (ending in /, in the directory BASE, by
+default the cache directory), locked while the session runs
+\(LOCK-OWNED-DIRECTORY). Returns the directory, a native name ending in /, and the
+descriptor of the lock, to close when the directory is deleted."
+  (let ((directory (new-private-directory (private-directory-in base name) :noted nil)))
+    (values directory (lock-owned-directory directory))))
+
+(defun memory-bases ()
+  "The directories in memory that are asked for a new one (NEW-MEMORY-DIRECTORY),
+the first first: tuatara/ in $XDG_RUNTIME_DIR, when that is set, and one of your
+own in /dev/shm/; native names ending in /. Nothing is made or looked at."
+  (let ((runtime (tuatara.io:own-directory "XDG_RUNTIME_DIR")))
+    (append (and runtime (list (tuatara.io:native (merge-pathnames "tuatara/" runtime))))
+            (list (format nil "/dev/shm/tuatara-~d/" (sb-posix:getuid))))))
+
+(defun memory-base-yours-p (base)
+  "True when BASE, one of MEMORY-BASES, is there, a directory of yours and no link:
+anyone may put something under its name in /dev/shm/."
+  (let ((stamp (tuatara.io:path-stamp (string-right-trim "/" base) :follow nil :failure nil)))
+    (and stamp (eq :directory (tuatara.io:stamp-kind stamp)) (= (tuatara.io:stamp-uid stamp) (sb-posix:getuid)))))
+
+(defun new-memory-directory (&optional base)
+  "A new directory in memory for you alone, its native name ending in /, for what
+the init file has written before anything may be in the state and cache
+directories (TUATARA.IO:*OWN-DIRECTORIES-HELD-BACK*): in start/ in BASE, one of
+MEMORY-BASES, or in the first of them where it can be made. It is held
+\(*PRIVATE-DIRECTORIES-HELD*) and locked (LOCK-OWNED-DIRECTORY) until
+DELETE-PRIVATE-DIRECTORY deletes it or the session ends
+\(DELETE-MEMORY-DIRECTORIES)."
+  (if (null base)
+      (loop for (base . others) on (memory-bases)
+            thereis (if others
+                        (ignoring-errors-reported ("making a directory in ~a" base) (new-memory-directory base))
+                        (new-memory-directory base)))
+      (progn
+        (tuatara.io:ensure-private-directory base)
+        (unless (memory-base-yours-p base)
+          (error 'tuatara.io:file-system-error :operation "keep files in" :path base
+                                               :reason "it is a link, or someone else's"))
+        (let ((directory (make-held-directory
+                          (format nil "~a~a/" (tuatara.io:ensure-private-directory (concatenate 'string base "start/"))
+                                  (tuatara.io:random-name)))))
+          (setf (gethash directory *memory-directories*) (lock-owned-directory directory))
+          ;; last, as an exit function of a package may use one yet
+          (unless (member 'delete-memory-directories *exit-functions*)
+            (setf *exit-functions* (append *exit-functions* (list 'delete-memory-directories))))
+          directory))))
+
+(defun delete-memory-directories (editor)
+  "Exit function (*EXIT-FUNCTIONS*): delete the directories in memory this session
+made and still holds (NEW-MEMORY-DIRECTORY)."
+  (declare (ignore editor))
+  (dolist (directory (alexandria:hash-table-keys *memory-directories*))
+    (ignoring-errors-reported ("deleting ~a" directory) (delete-private-directory directory))))
+
+(defun forget-memory-directories ()
+  "Delete the directories in memory that sessions no longer running left
+\(NEW-MEMORY-DIRECTORY, FORGET-ABANDONED-DIRECTORIES), as the editor starts, on a
+thread of its own."
+  (tuatara.runtime:make-guarded-thread
+   (lambda ()
+     (dolist (base (memory-bases))
+       (when (and (memory-base-yours-p base) (tuatara.io:path-kind (concatenate 'string base "start")))
+         (ignoring-errors-reported ("looking for what was left in ~a" base)
+           (forget-abandoned-directories "start/" :base base)))))
+   :name "tuatara old directories in memory"))
 
 (defun forget-abandoned-directories (name &key own base before)
   "Delete the directories in NAME (in the directory BASE, by default the cache
@@ -251,7 +346,7 @@ NAME (CACHE-TOP-KNOWN-MADE-P).
 OWN, a directory of this session, stays. Another machine's, sharing the
 directory, are its own to judge."
   (let* ((*cache-directory* *cache-directory*) ; the same all through, whatever is set meanwhile
-         (cache (tuatara.io:cache-directory))
+         (cache (tuatara.io:cache-directory :name-only (and base t)))
          (base (or base cache))
          (all (private-directory-in base name))
          (hour-ago (- (get-universal-time) 3600))
@@ -287,7 +382,23 @@ directory, are its own to judge."
                 (ignoring-errors-reported ("deleting ~a" directory) (tuatara.io:delete-tree directory)))))))))
 
 (defun delete-private-directory (directory)
-  "Delete DIRECTORY, a private directory NEW-PRIVATE-DIRECTORY made, and all in it; it
-is held no longer."
-  (ignoring-errors-reported ("deleting ~a" directory) (tuatara.io:delete-tree directory))
-  (remhash directory *private-directories-held*))
+  "Delete DIRECTORY, a private directory NEW-PRIVATE-DIRECTORY made in this
+session and holds, and all in it, what a program shut in locked there too; it
+is held no longer once it is gone, so that one that could not be deleted may
+be tried again. Any other directory is refused, nothing in it touched, one put
+in the place of a held one too; one that is not there, as it was deleted
+already, is no error."
+  (let* ((directory (tuatara.io:slash-ended (tuatara.io:native directory)))
+         (bare (string-right-trim "/" directory))
+         (held (gethash directory *private-directories-held*)))
+    (cond ((and held (or (eq held t) (equal held (directory-identity directory))))
+           (ignoring-errors-reported ("deleting ~a" directory) (tuatara.io:delete-tree directory :locked-too t)))
+          ((tuatara.io:path-kind bare :follow nil)
+           (refuse "~a is not deleted: it is no private directory this session holds" (escape-controls directory))))
+    (unless (tuatara.io:path-kind bare :follow nil)
+      (remhash directory *private-directories-held*)
+      (let ((lock (gethash directory *memory-directories*)))
+        (when lock
+          (remhash directory *memory-directories*)
+          (tuatara.runtime:close-fd-quietly lock "the lock of ~a" directory)))))
+  nil)

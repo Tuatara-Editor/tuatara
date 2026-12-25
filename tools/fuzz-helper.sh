@@ -30,6 +30,8 @@ while [ $# -gt 0 ]; do
     *) usage ;;
   esac
 done
+# no round at all would pass
+[[ "$rounds" =~ ^[1-9][0-9]*$ ]] || usage
 ts="$PWD/build/grammar-sources/tree-sitter"
 if [ ! -d "$ts/lib/src" ] || [ ! -d build/grammars ]; then
   echo "tools/fuzz-helper.sh: no tree-sitter sources or grammars: run tools/grammars.sh first." >&2

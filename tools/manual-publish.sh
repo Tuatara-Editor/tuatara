@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # tools/manual-publish.sh --- Publish the manual's web pages on GitHub Pages.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Build the pages (tools/manual-html.sh), refuse them if they name this
-# account or its home directory, and commit them as the whole of the branch
+# Refuse a repository with changes that are in no commit, build the pages
+# (tools/manual-html.sh), refuse them if they name this account or its home
+# directory, and commit them as the whole of the branch
 # gh-pages, one signed commit on top of what REMOTE has, which is then
 # pushed. GitHub Pages serves that branch. Given a package's repository
 # (../tuatara-packages/tuatara-palimpsest), publish that package's manual
@@ -24,9 +25,15 @@ for argument in "$@"; do
 done
 cd "$(dirname "$0")/.."
 . tools/inside.sh
-tools/manual-html.sh ${package:+"$package"}
 # the repository whose pages these are: Tuatara's own or the package's
 repository="${package:-$PWD}"
+# the pages are committed as those of the version the repository is at, so they are made from nothing else
+changes="$(git -C "$repository" status --porcelain)"
+if [ -n "$changes" ]; then
+  printf '%s has changes that are in no commit: not published\n%s\n' "$repository" "$changes" >&2
+  exit 1
+fi
+tools/manual-html.sh ${package:+"$package"}
 name=$(basename "$repository")
 [ -z "$package" ] && name=Tuatara
 site="$repository/build/manual"

@@ -164,14 +164,18 @@ contains upper case."
 (defun component-score (folded string case-sensitive)
   "How well FOLDED, a component as FOLD-COMPONENT gives it, matches STRING,
 lower better, or NIL when it does not: its kind of match (*MATCH-SCORES*,
-COMPONENT-WALK), a part of a name found earlier and at a word's start better,
-letters in order less spread out better. The second value says how closely
-it matches, lower closer: 0 found at the start of a word, 1 found inside one,
-2 the first letters of its words, 3 its letters apart."
+COMPONENT-WALK), a part of a name found earlier and at a word's start
+\(WORD-START-P), or right after what separates words, better, letters in order
+less spread out better. The second value says how closely it matches, lower
+closer: 0 found at the start of a word, 1 found inside one, 2 the first
+letters of its words, 3 its letters apart. The first place a part is found is
+the one judged."
   (multiple-value-bind (kind at spread) (component-walk folded string case-sensitive)
     (when kind
       ;; at the start of a word before inside one
-      (let ((inside (and (eq kind :substring) (not (word-separator-p (char string (1- at)))))))
+      (let ((inside (and (eq kind :substring)
+                         (let ((previous (char string (1- at))))
+                           (not (or (word-separator-p previous) (word-start-p (char string at) previous)))))))
         (values (+ (cdr (assoc kind *match-scores*))
                    (case kind
                      (:substring (+ (min 49 at) (if inside 50 0)))
@@ -561,35 +565,42 @@ string for NIL."
              (end (min (or stop (length string)) (or blank (length string)))))
         (substitute #\Space #\Newline (string-trim '(#\Space #\Newline) (subseq string 0 end))))))
 
-(defun prefix-entries (keymaps prefix)
-  "For the key specs PREFIX, the entries reachable one key further in KEYMAPS
-\(consulted in order, earlier maps shadowing later ones): a list of
-\(KEY-DESCRIPTION . NAME) sorted by key, NAME being the command name or
-\"+prefix\" for a nested keymap, or the label the key was given instead
-\(SET-KEY-LABEL). A key taken away there (:UNDEFINED) is left out. The
-prefix is followed into each keymap and each of its parents, the nearest
-first, as a key typed after it is: a mode's g keys and those its parent
-mode's g has (g r) are shown together."
-  (let ((seen (make-hash-table :test 'equal)) (entries '()))
-    (dolist (map keymaps)
+(defun prefix-bindings (keymaps prefix)
+  "What each key typed after the key specs PREFIX does in KEYMAPS, a list
+consulted in order: a list of (KEY-SPEC BINDING KEYMAP), BINDING the command or
+the nested keymap that typing it reaches (KEYMAPS-LOOKUP), KEYMAP the one it
+was found in, for its label (KEY-LABEL). A key that typing cannot reach, or
+that was taken away, is left out. The prefix is followed into each keymap and
+each of its parents, the nearest first, as a key typed after it is: a mode's g
+keys and those its parent mode's g has (g r) are given together.
+Complexity: O(keys × depth of the keymaps)."
+  (let ((seen (make-hash-table :test 'equal)) (bindings '()))
+    (dolist (map keymaps (nreverse bindings))
       (dolist (target (if prefix
                           (loop for ancestor = map then (keymap-parent ancestor)
                                 while ancestor
                                 for found = (lookup-key ancestor prefix :parents nil)
                                 when (keymap-p found) collect found)
                           (list map)))
-        (dolist (entry (keymap-entries target))
-          (unless (gethash (car entry) seen)
-            (setf (gethash (car entry) seen) t)
-            ;; a key taken away (:UNDEFINED) is not shown, and hides it in the keymaps after
-            (unless (eq (cdr entry) :undefined)
-              (push (cons (tuatara.frontend:key-description (car entry))
-                          (let ((label (key-label target (car entry))))
-                            (if (keymap-p (cdr entry))
-                                (format nil "+~a" (or label (keymap-name (cdr entry)) "prefix"))
-                                (or label (string-downcase (symbol-name (cdr entry)))))))
-                    entries))))))
-    (sort entries #'string< :key #'car)))
+        (loop for (spec . binding) in (keymap-entries target)
+              do (unless (gethash spec seen)
+                   (setf (gethash spec seen) t)
+                   ;; not what an earlier keymap runs, or takes away, on the prefix or the key
+                   (when (and binding (eq binding (keymaps-lookup keymaps (append prefix (list spec)))))
+                     (push (list spec binding target) bindings))))))))
+
+(defun prefix-entries (keymaps prefix)
+  "For the key specs PREFIX, the entries reachable one key further in KEYMAPS
+\(PREFIX-BINDINGS): a list of (KEY-DESCRIPTION . NAME) sorted by key, NAME
+being the command name or \"+prefix\" for a nested keymap, or the label the key
+was given instead (SET-KEY-LABEL)."
+  (sort (loop for (spec binding keymap) in (prefix-bindings keymaps prefix)
+              for label = (key-label keymap spec)
+              collect (cons (tuatara.frontend:key-description spec)
+                            (if (keymap-p binding)
+                                (format nil "+~a" (or label (keymap-name binding) "prefix"))
+                                (or label (string-downcase (symbol-name binding))))))
+        #'string< :key #'car))
 
 (defvar *where-is-tables* '()
   "The tables WHERE-IS-TABLE made lately, each (GENERATION KEYMAPS TABLE), the

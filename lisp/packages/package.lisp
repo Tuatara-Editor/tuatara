@@ -13,18 +13,25 @@
                 #:ignoring-errors-reported #:refusal #:refuse
                 #:define-setting #:user-count-number)
   (:import-from #:tuatara.git
-                #:git-failure-words #:git-address-p #:git-hash-p #:git-network-environment #:run-git-program)
+                #:git-failure-words #:git-address-p #:git-hash-p #:*git-ssh-directory* #:git-network-environment
+                #:run-git-program)
   (:import-from #:tuatara.defaults
-                #:*display-toggles* #:*global-keymap* #:*init-file-stop* #:*mode-commands*
-                #:act-on-list #:ask-list-question #:buffer-in-mode #:commands-for-mode #:config-file
-                #:define-state-list #:delete-entries
+                #:*display-toggles* #:*global-keymap* #:*init-file-stop* #:init-file-trouble
+                #:*init-form-line* #:note-unsettled-directories #:settle-directories
+                #:init-form-failure-words #:init-form-failure-kind #:note-init-file-failure #:*mode-commands*
+                #:act-on-list #:ask-list-question #:buffer-in-mode #:call-with-ssh-directory
+                #:commands-for-mode #:config-file
+                #:define-state-list #:delete-entries #:delete-private-directory #:memory-bases #:new-memory-directory
                 #:display-toggle-name #:editor-package-p #:name-near-p
                 #:entry-list-keys #:entry-preview-again #:entry-preview-keys #:entry-preview-width
-                #:escape-path #:field-line-key #:gpg-signatures #:gpg-status-lines #:keep-shown-current #:list-entry-at
+                #:escape-path #:field-line-key #:gpg-signatures #:gpg-status-lines #:gpg-vouched-names
+                #:init-file-text #:keep-shown-current
+                #:list-entry-at
                 #:list-entry-noun #:list-mark-face
                 #:list-mark-sign #:list-preview-p #:list-question #:map-text-forms #:mark-from-outside
                 #:marked-list-mode #:mode-named
-                #:attachment-file-name #:outside-program-install-words #:file-sha256 #:sha256-hex-p #:call-with-program-shut-in
+                #:attachment-file-name #:outside-program-install-words #:file-sha256 #:sha256-hex-p
+                #:call-with-program-shut-in
                 #:sum-source #:user-program-path #:preview-entry
                 #:render-table-list #:rimu-show-directory
                 #:set-dumpable #:show-help #:side-preview-note #:state-line-fields #:state-list-drop
@@ -36,7 +43,8 @@ editor installs it, reads the init file with the packages it loads timed,
 makes a package's settings, and runs a compile of a package asked for in a
 process of its own; a package repository's tests load its package through
 LOAD-PACKAGE-FOR-TEST.")
-  (:export #:install-packages #:packages-directory #:call-with-start-packages #:define-package-setting
+  (:export #:install-packages #:packages-directory #:call-with-start-packages #:package-setting-name-p
+           #:define-package-setting
            #:declare-package-needs #:*package-needs* #:package-need-state #:package-program #:package-refusals
            #:claim-package-setting #:compile-package-child #:load-package-for-test
            #:sandbox-call #:sandbox-call-report #:sandbox-call-child #:*sandbox-call-variable*

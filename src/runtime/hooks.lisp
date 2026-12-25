@@ -4,7 +4,8 @@
 ;;;; A hook is a list of functions the editor calls at one moment: after a file
 ;;;; is saved, as a buffer is killed, for the parts of the mode line. Hooks are
 ;;;; run here, so that a function that fails is dealt with the same way for
-;;;; each kind of hook. RUN-HOOK calls every function for what it does, and
+;;;; each kind of hook. RUN-HOOK calls every function for what it does,
+;;;; RUN-HOOK-TO-THE-END even when C-g stops one of them, and
 ;;;; RUN-HOOK-UNTIL-SUCCESS asks a question as the screen is drawn or a key is
 ;;;; typed: one that fails is said once, in the debug log every time, and the
 ;;;; others are still called. RUN-HOOK-UNTIL-DONE offers a command's work, and
@@ -101,6 +102,24 @@ that is to give up once they have all run."
     (dolist (function functions first)
       (with-failure-said (function condition) (apply function arguments)
         (unless first (setf first condition))))))
+
+(defun run-hook-to-the-end (functions &rest arguments)
+  "Call each of FUNCTIONS, a hook's, with ARGUMENTS, in order, as RUN-HOOK
+does, every one of them however one before it is left: \\`C-g' in one stops
+that one, the others are called, and then the quit goes on to the caller. For
+functions that follow a text and would be out of step with it had they missed
+a change."
+  (declare (dynamic-extent arguments))
+  (labels ((go-on ()
+             (unwind-protect
+                  (loop while functions
+                        do (let ((function (pop functions)))
+                             (with-failure-said (function condition) (apply function arguments))))
+               ;; one of them was left: the rest, before that goes on
+               (when functions (go-on)))))
+    (declare (dynamic-extent #'go-on))
+    (go-on)
+    nil))
 
 (defun run-hook-until-success (functions &rest arguments)
   "Ask each of FUNCTIONS, a hook's, with ARGUMENTS, in order, until one answers

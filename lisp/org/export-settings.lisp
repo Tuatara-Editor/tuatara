@@ -130,7 +130,8 @@ lines are looked at where they are read."
              (format nil "spacing: ~a is none of single, double or a number (1.15); left out" value)))
           ((string= name "font")
            ;; LaTeX's own commands by name, and nothing else of LaTeX
-           (unless (or (assoc value *org-font-sizes* :test #'string-equal) (cl-ppcre:scan "^(\\\\[A-Za-z]+ *)+$" value))
+           (unless (or (assoc value *org-font-sizes* :test #'string-equal)
+                       (cl-ppcre:scan "^(\\\\[A-Za-z]+ *){1,100}$" value))
              (format nil "font: ~a is none of ~{~a~^, ~}; left out" value (mapcar #'car *org-font-sizes*))))
           ((string= name "columns")
            (let ((most (export-most-columns)))
@@ -714,11 +715,27 @@ so that other programs exporting the note as Org leave the drawers out too."
                                     (1+ (or (position #\Newline text :start (org-node-begin node))
                                             (1- (length text)))))))
                          (org-node-begin node)))
-                 (drawer (concatenate 'string (org-text-lead-newline text at) drawer)))
+                 ;; as far in as what it is for, whose list it would end else
+                 (line-start (string-line-start text at))
+                 (blanks (org-leading-blanks text line-start))
+                 (indent (if (eq kind :heading)
+                             ""
+                             (concatenate 'string (subseq text line-start (+ line-start blanks))
+                                          (spaces (max 0 (- at line-start blanks))))))
+                 (drawer (format nil "~a~a~a" (org-text-lead-newline text at)
+                                 (cl-ppcre:regex-replace-all "(?m)^(?=.)" drawer (list indent))
+                                 (if (> at line-start) indent ""))))
             (org-replace-chars parse at at drawer :point (+ at (search ":EXPORT:" drawer) (length ":EXPORT:") 1))
             (let ((said (org-export-hide-drawers-option buffer)))
               (message "An :EXPORT: drawer for this ~(~a~): change auto to what you want (~a)~@[; ~a~]"
                        kind (substitute-command-keys "\\[describe-export-settings]") said)))))))
+
+(defparameter *org-note-keyword-line-scanner*
+  (cl-ppcre:create-scanner
+   (format nil "(?i)\\A[ \\t]*#\\+(?!BEGIN[_:]|(?:~{~a~^|~}|ATTR_[-\\w]+)(?:\\[.*\\])?:).*(?:\\n|$)"
+           *org-affiliated-keywords*))
+  "A keyword line of the whole note at the start of its scan: no block's first
+line, and none that goes with what comes after it (#+caption:, #+name:).")
 
 (defun org-export-hide-drawers-option (buffer)
   "Have BUFFER's #+options: leave :EXPORT: drawers out when other programs export it
@@ -739,13 +756,13 @@ already; a sentence saying what was done, or NIL."
            "#+options: gained d:(not \"EXPORT\" \"LOGBOOK\") for other programs' exports")
           (t
            ;; after a first line saying the file's mode (-*- mode: org -*-), which stays first, and the keyword
-           ;; lines at the top, a block's first line not among them; the last of them perhaps the text's end
+           ;; lines at the top; the last of them perhaps the text's end
            (let* ((mode-end (and (cl-ppcre:scan "^[^\\n]*-\\*-" text)
                                  (let ((newline (position #\Newline text))) (if newline (1+ newline) (length text)))))
-                  (after (or (nth-value 1 (cl-ppcre:scan "^(?:[ \\t]*#\\+(?![Bb][Ee][Gg][Ii][Nn]_)[^\\n]*(?:\\n|$))+"
-                                                         text :start (or mode-end 0)))
-                             mode-end
-                             0)))
+                  (after (loop with at = (or mode-end 0)
+                               for end = (nth-value 1 (cl-ppcre:scan *org-note-keyword-line-scanner* text :start at))
+                               while end do (setf at end)
+                               finally (return at))))
              (org-replace-chars parse after after
                                 (format nil "~:[~;~%~]#+options: ~a~%"
                                         (and (plusp after) (char/= (char text (1- after)) #\Newline))

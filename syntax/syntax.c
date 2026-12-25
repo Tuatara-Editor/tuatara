@@ -88,7 +88,9 @@ void tuatara_tree_delete_aside(TSTree *tree) {
    (tuatara_take_reserve) or when the editor asks (tuatara_memory_back).
    The two change together under TUATARA_RESERVE_LOCK, so the flag is set
    exactly while the reserve is given back: a thread taking it again cannot
-   clear the flag another has just set on giving it back.
+   clear the flag another has just set on giving it back. TUATARA_GIVEN
+   counts the times it was: an allocation that failed before the last of
+   them, on another thread, is made again too.
 
    An allocation that fails again, or one larger than the reserve (which
    giving the reserve back could not make room for), cannot be answered. In
@@ -108,17 +110,25 @@ void tuatara_tree_delete_aside(TSTree *tree) {
 static pthread_mutex_t tuatara_reserve_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *tuatara_reserve;
 static atomic_bool tuatara_short;
+static atomic_uint tuatara_given;
 static _Thread_local jmp_buf *tuatara_escape;
 
-/* Give the reserve back; false when it was given back already. */
-static bool tuatara_give_reserve(void) {
+/* Give the reserve back. True when an allocation may be made again: it was
+   given back now, or since the *SEEN times the caller knew of, *SEEN then
+   set to how often it has been. */
+static bool tuatara_give_reserve(unsigned *seen) {
   pthread_mutex_lock(&tuatara_reserve_lock);
-  void *reserve = tuatara_reserve;
-  tuatara_reserve = NULL;
-  atomic_store(&tuatara_short, true);
+  if (tuatara_reserve) {
+    free(tuatara_reserve);
+    tuatara_reserve = NULL;
+    atomic_store(&tuatara_short, true);
+    atomic_fetch_add(&tuatara_given, 1);
+  }
+  unsigned given = atomic_load(&tuatara_given);
+  bool again = given != *seen;
+  *seen = given;
   pthread_mutex_unlock(&tuatara_reserve_lock);
-  free(reserve);
-  return reserve != NULL;
+  return again;
 }
 
 /* Take the reserve again when it was given back and the memory can be had. */
@@ -136,10 +146,11 @@ static void tuatara_take_reserve(void) {
   free(reserve);
 }
 
-/* An allocation of SIZE octets for tree-sitter failed: true to make it again,
-   the reserve given back; else it does not return (see above). */
-static bool tuatara_again(size_t size) {
-  if (size <= TUATARA_RESERVE && tuatara_give_reserve()) return true;
+/* An allocation of SIZE octets for tree-sitter failed, the reserve given back
+   *SEEN times before it was made: true to make it again, the reserve given
+   back now or meanwhile; else it does not return (see above). */
+static bool tuatara_again(size_t size, unsigned *seen) {
+  if (size <= TUATARA_RESERVE && tuatara_give_reserve(seen)) return true;
   if (tuatara_escape) longjmp(*tuatara_escape, 1);
   static const char said[] = "tuatara: out of memory in the syntax library\n";
   if (write(2, said, sizeof said - 1) < 0) {}
@@ -147,16 +158,18 @@ static bool tuatara_again(size_t size) {
 }
 
 static void *tuatara_malloc(size_t size) {
+  unsigned seen = atomic_load(&tuatara_given);
   void *pointer = malloc(size);
-  while (!pointer && size && tuatara_again(size)) pointer = malloc(size);
+  while (!pointer && size && tuatara_again(size, &seen)) pointer = malloc(size);
   tuatara_count(pointer, 1);
   return pointer;
 }
 
 static void *tuatara_calloc(size_t count, size_t size) {
+  unsigned seen = atomic_load(&tuatara_given);
   void *pointer = calloc(count, size);
   size_t total = size && count > SIZE_MAX / size ? SIZE_MAX : count * size;
-  while (!pointer && total && tuatara_again(total)) pointer = calloc(count, size);
+  while (!pointer && total && tuatara_again(total, &seen)) pointer = calloc(count, size);
   tuatara_count(pointer, 1);
   return pointer;
 }
@@ -170,8 +183,9 @@ static void *tuatara_calloc(size_t count, size_t size) {
 static void *tuatara_realloc(void *old, size_t size) {
   int64_t before = old ? (int64_t)malloc_usable_size(old) : 0;
   bool had = old != NULL;
+  unsigned seen = atomic_load(&tuatara_given);
   void *pointer = realloc(old, size);
-  while (!pointer && size && tuatara_again(size)) pointer = realloc(old, size);
+  while (!pointer && size && tuatara_again(size, &seen)) pointer = realloc(old, size);
   if (pointer)
     atomic_fetch_add_explicit(&tuatara_held_octets, (int64_t)malloc_usable_size(pointer) - before,
                               memory_order_relaxed);
@@ -199,12 +213,6 @@ bool tuatara_memory_back(void) {
 /* The octets the tree-sitter library holds now. */
 int64_t tuatara_held(void) {
   return atomic_load_explicit(&tuatara_held_octets, memory_order_relaxed);
-}
-
-/* The octets of memory the machine has, or 0 when the system does not say. */
-int64_t tuatara_physical_memory(void) {
-  long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
-  return pages > 0 && size > 0 ? (int64_t)pages * size : 0;
 }
 
 /* The octets of address space this program may still take, when it is held
@@ -438,15 +446,30 @@ int32_t tuatara_ancestry(const TSTree *tree, uint32_t start, uint32_t end, uint3
   return (int32_t)n;
 }
 
+/* Move CURSOR, at the parent of CHILD, to CHILD: from its first child, or
+   with BY_OCTETS from the first ending after CHILD's start, through the
+   hidden nodes a long list is kept in. An empty CHILD, as a name put in for
+   one missing, ends where it starts, so the octet before is looked for. */
+static bool cursor_to_child(TSTreeCursor *cursor, TSNode child, bool by_octets) {
+  uint32_t start = ts_node_start_byte(child);
+  if (by_octets && ts_node_end_byte(child) == start && start-- == 0) return false;
+  bool on = by_octets ? ts_tree_cursor_goto_first_child_for_byte(cursor, start) >= 0
+                      : ts_tree_cursor_goto_first_child(cursor);
+  while (on && !ts_node_eq(ts_tree_cursor_current_node(cursor), child))
+    on = ts_tree_cursor_goto_next_sibling(cursor);
+  return on;
+}
+
 /* The next named sibling of CHILD among the children of PARENT when NEXT,
    else the previous one; a null node when there is none. */
 static TSNode named_sibling(TSNode parent, TSNode child, bool next) {
   TSNode found = {0};
   TSTreeCursor cursor = ts_tree_cursor_new(parent);
-  /* to CHILD by its octets, through the hidden nodes a long list is kept in, then beside it */
-  bool on = ts_tree_cursor_goto_first_child_for_byte(&cursor, ts_node_start_byte(child)) >= 0;
-  while (on && !ts_node_eq(ts_tree_cursor_current_node(&cursor), child))
-    on = ts_tree_cursor_goto_next_sibling(&cursor);
+  bool on = cursor_to_child(&cursor, child, true);
+  if (!on) {
+    ts_tree_cursor_reset(&cursor, parent);
+    on = cursor_to_child(&cursor, child, false);
+  }
   while (on && (next ? ts_tree_cursor_goto_next_sibling(&cursor) : ts_tree_cursor_goto_previous_sibling(&cursor))) {
     TSNode here = ts_tree_cursor_current_node(&cursor);
     if (ts_node_is_named(here)) {

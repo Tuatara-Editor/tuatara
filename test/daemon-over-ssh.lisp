@@ -475,7 +475,8 @@ processes."
       (true (tuatara.frontend:request-far (tuatara.frontend:remote-request remote)))
       (false (tuatara.frontend:frontend-clipboard remote) "the desk's clipboard is not given")
       (tuatara.frontend:frontend-set-clipboard remote "planted")
-      (tuatara.frontend:frontend-lend-terminal remote (lambda () (setf ran t)) :words "gpg asks here")
+      (tuatara.frontend:frontend-lend-terminal remote (lambda (given-up) (declare (ignore given-up)) (setf ran t))
+                                               :words "gpg asks here")
       (true ran)
       ;; asked all the same, as a daemon on a machine broken into could
       (false (eql 1 (tuatara.frontend::ask-client remote :lend "gpg asks here" 2)))
@@ -591,7 +592,7 @@ processes."
           (false link)
           (false (find (code-char 27) said) "no escape reaches the terminal")
           (false (find (code-char 7) said))
-          (true (search "build.example: ^[]52;c;cGxhbnRlZA==^GPassword: " said)))))))
+          (true (search "ssh or build.example wrote: ^[]52;c;cGxhbnRlZA==^GPassword: " said)))))))
 
 (define-test (daemon another-machine-answers-in-time)
   ;; a machine that does not answer is given up once the time is up, its connection ended; a program there
@@ -648,11 +649,12 @@ processes."
            (tuatara.program::ssh-failure-words "kea" code doing complained)))
     (true (search ": the connection is given up" (said nil "")))
     (is string= "ssh lost its connection to kea" (said 255 ""))
-    (is string= "ssh lost its connection to kea (it says why below)" (said 255 (format nil "Connection reset~%")))
+    (is string= "ssh lost its connection to kea (what ssh and kea wrote is below)"
+        (said 255 (format nil "Connection reset~%")))
     (false (said 0 ""))
     (is string= (said nil "" "say where its daemon listens")
         (tuatara.program::link-refusal "kea" nil nil "default" ""))
-    (false (search "says why below" (tuatara.program::link-refusal "kea" 1 nil "default" "")))))
+    (false (search "is below" (tuatara.program::link-refusal "kea" 1 nil "default" "")))))
 
 (define-test (daemon password-sent-to-another-machine)
   ;; a password asked in the frame of a client on another machine says it is typed into that machine
@@ -669,10 +671,10 @@ processes."
         (client-ends runner)))))
 
 (define-test (daemon unreached-host-key-hint)
-  (true (search "did not accept its host key" (tuatara.program::unreached-words
-                                               "far.example" "Host key verification failed.")))
-  (false (search "host key" (tuatara.program::unreached-words
-                             "far.example" "ssh: Could not resolve hostname far.example"))))
+  (true (search "does not know the key of far.example yet"
+                (tuatara.program::unreached-words "far.example" '((nil "Host key verification failed." "")))))
+  (false (search "key" (tuatara.program::unreached-words "far.example"
+                                                         '((nil "ssh: Could not resolve hostname far.example" ""))))))
 
 (define-test (daemon failure-window-lines)
   (is equal '("one two" "three" "" "abcdefghij" "k")
@@ -683,7 +685,7 @@ processes."
   (let ((said (with-output-to-string (*error-output*)
                 (tuatara.program::say-what-ssh-said
                  "far.example" (format nil "ssh: Could not resolve hostname far.example~c~%" #\Return)))))
-    (true (search "far.example: ssh: Could not resolve" said))
+    (true (search "ssh or far.example wrote: ssh: Could not resolve" said))
     (false (search "^M" said))))
 
 

@@ -55,6 +55,9 @@ DIRECTORY, true when it is a directory."
   "THING's .trashinfo."
   (tuatara.io:path-join (trashed-trash thing) (format nil "info/~a.trashinfo" (trashed-name thing))))
 
+(defparameter +trash-unsound-words+ "the trash on that drive has links in it or is not yours"
+  "Why a thing in a drive's trash is left alone there (TRASH-SOUND-THINGS).")
+
 (defun trash-sound-things (things)
   "Those of THINGS whose trash may still be used (TUATARA.IO:DRIVE-TRASH-SOUND-P),
 looked at again just before they are changed, each trash once."
@@ -349,7 +352,7 @@ the trash, and why said; LIST read again after."
                         when why collect (cons thing why)))
          (things (remove-if (lambda (thing) (assoc thing refused)) things)))
     (cond ((/= (length things) (length (trash-sound-things things)))
-           (message "Not put back: the trash on that drive has links in it or is not yours"))
+           (message "Not put back: ~a" +trash-unsound-words+))
           ((null things)
            (message "Not put back: ~{~a~^; ~}" (trash-refused-words refused)))
           ((trash-restore-question things refused)
@@ -387,7 +390,7 @@ taken away and the list read again once that is done."
 background (TRASH-DELETE-THINGS); they cannot be put back."
   (let ((things (trash-things-of list keys)))
     (cond ((/= (length things) (length (trash-sound-things things)))
-           (message "Not deleted: the trash on that drive has links in it or is not yours"))
+           (message "Not deleted: ~a" +trash-unsound-words+))
           ((ask-list-question (yes-or-no-p* :end " for good?")
              (list-question "Delete" "thing" things
                             :name-of (lambda (thing)
@@ -425,12 +428,19 @@ selected."
 
 (define-command rimu-trash-empty (:cursors :once)
   "Empty the trash: everything the list of the trash shows deleted for good,
-after asking twice, in the background."
+after asking twice, in the background. What is in a drive's trash found since
+to have links in it, or not to be yours, stays, and that is said."
   (let* ((list (current-buffer))
-         (things (trash-sound-things (tuatara.buffer:buffer-local list 'trash-things))))
+         (shown (tuatara.buffer:buffer-local list 'trash-things))
+         (things (trash-sound-things shown))
+         (left (- (length shown) (length things))))
     (cond ((null (tuatara.buffer:buffer-local list 'trash-read-at)) (message "The trash is still being read"))
-          ((null things) (message "The trash is empty"))
-          ((and (yes-or-no-p* (format nil "Empty the trash, ~d thing~:p, for good?" (length things)))
+          ((null shown) (message "The trash is empty"))
+          ((null things) (message "Not deleted: ~a" +trash-unsound-words+))
+          ((and (yes-or-no-p* (format nil "Empty the trash, ~d thing~:p, for good?" (length things))
+                              :details (and (plusp left)
+                                            (format nil "~d thing~:p left as ~:*~[~;it is~:;they are~]: ~a"
+                                                    left +trash-unsound-words+)))
                 (yes-or-no-p* "Really empty the trash for good?" :details +cannot-be-put-back+))
            (trash-delete-things things list)))))
 

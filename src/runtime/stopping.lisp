@@ -21,6 +21,15 @@
   (:documentation "Signalled in a job's work where it finds it was asked to stop (JOB-CHECK-STOP):
 the job ends :STOPPED."))
 
+(define-condition too-deep (refusal) ()
+  (:default-initargs :format-control "the pattern is too deep for this text"
+                     :format-arguments '())
+  (:documentation "Signalled where a stoppable call (STOPPABLE) ran out of stack or memory, as a regular
+expression repeating a group over a great many lines does, once the call is left
+and its stack is free again. It is an error, so that the work the call is part
+of ends as work that failed, told in words; work given seconds for its calls is
+stopped as slow instead (STOPPABLE-WORK)."))
+
 (defvar *stop-cells* '()
   "On a thread, the cancels of the work it does (STOPPABLE-WORK), the
 innermost first.")
@@ -96,28 +105,32 @@ again on the way out, the thread goes on leaving it."
       (throw outermost (car outermost)))))
 
 (defun call-stoppable (function)
-  "Call FUNCTION as STOPPABLE does, within work that can be stopped."
-  (if *stoppable-call*
-      (funcall function)
-      (let ((*stoppable-call* (incf (the fixnum (car *stoppable-calls*)))))
-        (when *watched-work*
-          ;; the watching thread looks at this call, or the first call since it began to wait tells it
-          (sb-thread:barrier (:memory))
-          (when (sb-ext:compare-and-swap (symbol-value '**stop-watch-waiting**) t nil)
-            (sb-thread:signal-semaphore **stop-watch-wake**)))
-        (check-stopped)
-        (funcall function))))
+  "Call FUNCTION as STOPPABLE does."
+  (flet ((call ()
+           (handler-case (funcall function)
+             (storage-condition () (error 'too-deep)))))
+    (cond (*stoppable-call* (funcall function))
+          ((null *stop-cells*) (call))
+          (t (let ((*stoppable-call* (incf (the fixnum (car *stoppable-calls*)))))
+               (when *watched-work*
+                 ;; the watching thread looks at this call, or the first call since it began to wait tells it
+                 (sb-thread:barrier (:memory))
+                 (when (sb-ext:compare-and-swap (symbol-value '**stop-watch-waiting**) t nil)
+                   (sb-thread:signal-semaphore **stop-watch-wake**)))
+               (check-stopped)
+               (call))))))
 
 (defmacro stoppable (&body body)
   "Run BODY, a call that may take long without looking whether it is to
 stop (a regular expression's matcher), so that it is cut short as soon as the
 work it is part of is stopped (STOPPABLE-WORK, STOP-WORK). BODY must change
-nothing outside itself and hold no lock: it may be left at any point. Costs
-nothing outside stoppable work."
+nothing outside itself and hold no lock: it may be left at any point. Running
+out of stack or memory it is left too, TOO-DEEP signalled in its place, also
+outside stoppable work, where nothing else is done."
   (let ((name (gensym "STOPPABLE")))
     `(flet ((,name () ,@body))
        (declare (dynamic-extent #',name))
-       (if *stop-cells* (call-stoppable #',name) (,name)))))
+       (call-stoppable #',name))))
 
 (defun ensure-stop-watch ()
   "Start the thread watching stoppable work, unless it runs; **STOP-LOCK** held.
@@ -164,7 +177,15 @@ and return what it returns."
     (within *around-long-work*)))
 
 (defun call-stoppable-work (cancel slow function)
-  "Call FUNCTION as STOPPABLE-WORK does. Begun inside a stoppable call of other
+  "Call FUNCTION as STOPPABLE-WORK does, a call that went TOO-DEEP taken for a
+slow one when SLOW is given."
+  (if slow
+      (handler-case (call-within-stoppable-work cancel slow function)
+        (too-deep () (values nil (setf (car cancel) :slow))))
+      (call-within-stoppable-work cancel nil function)))
+
+(defun call-within-stoppable-work (cancel slow function)
+  "Call FUNCTION as the work CANCEL stops (STOPPABLE-WORK). Begun inside a stoppable call of other
 work that is stopped meanwhile, this work's entry and leaving are never cut
 short: interrupts wait until they are done, only FUNCTION taking them."
   (sb-sys:without-interrupts
@@ -189,8 +210,8 @@ on this thread or on the worker pool for it, ends BODY at once; what BODY
 does between such calls goes on until it looks at CANCEL itself. Returns
 BODY's values, or NIL and CANCEL's car when BODY was stopped so. With SLOW,
 seconds, BODY is also stopped, CANCEL's car :SLOW, when one of its stoppable
-calls takes longer: for work on the editor's thread, which then goes on with
-it in the background."
+calls takes longer, or goes TOO-DEEP: for work on the editor's thread, which
+then goes on with it in the background, where a call too deep fails in words."
   `(call-stoppable-work ,cancel ,slow (lambda () ,@body)))
 
 (defun call-within-stop-cells (cells function)
@@ -255,6 +276,19 @@ internal real time, kept for the next look in **CALLS-SEEN**."
                (and entry (stop-entry-slow entry))))
            (values (sb-thread:symbol-value-in-thread '*stop-cells* thread nil))))
 
+(defun leave-as-slow ()
+  "Take the work this thread does for slow, as if one stoppable call of it had
+taken longer than it may: the innermost work given seconds (STOPPABLE-WORK with
+:SLOW) is stopped, on every thread, and left at once. For a call that can tell
+sooner than the clock that it will take long. Does nothing, and returns NIL,
+when none of the work under way was given seconds."
+  (when *watched-work*
+    (let ((cancel (sb-sys:without-interrupts
+                    (sb-thread:with-mutex (**stop-lock**) (innermost-slow-cancel sb-thread:*current-thread*)))))
+      (when cancel
+        (sb-sys:without-interrupts (stop-work cancel :slow))
+        (check-stopped)))))
+
 (defun watch-stoppable-work ()
   "What the watching thread does, for as long as the editor runs. Every few
 milliseconds while a stoppable call runs, it stops as slow the innermost work
@@ -301,3 +335,19 @@ asked to stop: work making many short calls tells it once, not for each call."
                (sleep 0.005))
               (t (setf quiet 0)
                  (sb-thread:wait-on-semaphore **stop-watch-wake**)))))))
+
+(defun interrupted-in-lisp-p (outer)
+  "Called in a function another thread has this one run (INTERRUPT-THREAD): true
+when what it interrupted was Lisp code, with no C function under way in any
+call out to the innermost one of the function named OUTER, a symbol. Only then
+may the function leave what it interrupted by a THROW out of OUTER: C code left
+half-way keeps its locks and is never run to its end. Complexity: O(calls under
+way inside OUTER)."
+  (let ((context (sb-di::nth-interrupt-context (1- sb-kernel:*free-interrupt-context-index*))))
+    (and (sb-di::code-header-from-pc (sb-vm:context-pc context))
+         (loop for frame = (sb-di::signal-context-frame (sb-alien:alien-sap context)) then (sb-di:frame-down frame)
+               for function = (and frame (sb-di:frame-debug-fun frame))
+               when (or (null function) (typep function 'sb-di::bogus-debug-fun))
+                 return nil
+               when (eq outer (sb-di:debug-fun-name function))
+                 return t))))

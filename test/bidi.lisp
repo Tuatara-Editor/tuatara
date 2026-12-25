@@ -86,6 +86,33 @@ order, worked out then wanted."
       (is equal wanted-levels levels "levels of ~a" line)
       (is equal wanted-order order "order of ~a" line))))
 
+(define-test (bidi nothing-to-lay-out)
+  ;; no characters: the paragraph's level alone
+  (dolist (level '(nil 0 1))
+    (is = (or level 0) (tuatara.display::resolve-levels (tuatara.display::make-bidi-scratch) 0 level :brackets t))))
+
+(define-test (bidi paragraph-cut-short-not-found-again)
+  ;; a kept paragraph used again and left on the way, by an error or C-g, is not found for the text it held before
+  (let* ((cache (tuatara.display::make-bidi-cache))
+         (rope (tuatara.text:string->rope (coerce (list #\a (code-char #x5d0) (code-char #x5d1) #\b) 'string)))
+         (end (tuatara.text:rope-octet-length rope)))
+    (flet ((levels ()
+             ;; and where each character begins
+             (let ((paragraph (tuatara.display::cached-paragraph cache rope 0 end :auto 0 4096)))
+               (loop for i below 4 collect (list (aref (tuatara.display::bidi-paragraph-levels paragraph) i)
+                                                 (aref (tuatara.display::bidi-paragraph-bytes paragraph) i))))))
+      (let ((right (levels)))
+        (is equal '((0 0) (1 1) (1 3) (0 5)) right)
+        (sb-int:encapsulate 'tuatara.display::resolve-levels 'failing
+                            (lambda (original &rest arguments)
+                              (declare (ignore original arguments))
+                              (error "Cut short.")))
+        (unwind-protect
+             (fail (tuatara.display::fill-paragraph cache (aref (tuatara.display::bidi-cache-paragraphs cache) 0)
+                                                    (tuatara.text:string->rope "other text") 0 10 :auto nil nil 10))
+          (sb-int:unencapsulate 'tuatara.display::resolve-levels 'failing))
+        (is equal right (levels))))))
+
 (define-test (bidi right-to-left-characters-all-found)
   ;; every character of a class that can change a line's order is found, and none other
   (let ((wrong (loop for code from 0 below char-code-limit

@@ -74,7 +74,7 @@ its file system has room. The copy reads through a descriptor of its own.
 Returns the snapshot, or NIL."
   (let ((free (free-octets directory)))
     (when (and free (> free (+ (stamp-size stamp) *snapshot-free-margin*)))
-      (let* ((source (sb-posix:dup fd))
+      (let* ((source (duplicate-fd fd))
              (snapshot (%make-snapshot :mapping mapping :source source :path path :stamp stamp)))
         (tuatara.runtime:with-fd-closed-on-error (source "~a" path)
           (tuatara.runtime:start-job-thread
@@ -528,7 +528,8 @@ its counting then waits for the edits to pause."
   (and (tuatara.buffer:buffer-local buffer :index-donor)
        (> (tuatara.buffer:buffer-size buffer) *index-again-octets*)
        (let ((seen (tuatara.buffer:buffer-local buffer :index-again-seen))
-             (version (tuatara.buffer:buffer-version buffer))
+             ;; its number, not the version, which would hold the texts from it on after undo let them go
+             (version (tuatara.text:version-number (tuatara.buffer:buffer-version buffer)))
              (now (get-internal-real-time)))
          (if (and seen (eql (car seen) version))
              (< (- now (cdr seen)) (* *index-again-pause* internal-time-units-per-second))
@@ -578,7 +579,7 @@ cannot. One that shares no blocks (SHARES-BLOCKS-P) is not tried, and so
 not written to."
   (when *clone-large-files*
     (let ((directory (parent-path path)))
-      (when (and (writable-p directory) (shares-blocks-p directory))
+      (when (and (writable-p directory :wait :briefly) (shares-blocks-p directory))
         (let ((clone (tuatara.runtime:ignoring-errors-reported ("making a clone of ~a" path)
                        (open-scratch-file directory))))
           (when clone
@@ -636,7 +637,7 @@ written back to the same drive, such as a USB stick with exFAT, is slower,
 and is gone with the drive when it is unplugged. Else DIRECTORY, when it is
 LOCAL and takes new files; else the cache directory. Never /tmp, which may be
 memory."
-  (cond ((not (and directory local (writable-p directory))) (cache-directory))
+  (cond ((not (and directory local (writable-p directory :wait :briefly))) (cache-directory))
         ((shares-blocks-p directory) directory)
         ((let ((free (free-octets (cache-directory))))
            (and free (> free (+ room *snapshot-free-margin*))))
@@ -651,9 +652,12 @@ NIL, for a buffer without a file."
     (copies-directory directory (and directory (eq (directory-class directory) :local)) room)))
 
 (defun buffer-plaintext-p (buffer)
-  "True when BUFFER's text, decrypted, is kept from the disk and from other
-programs: auto-save, the session, scratch files, the git gutter, the
-clipboard, exports and code files leave it alone."
+  "True when BUFFER holds text decrypted in it, all of it or a part, from the
+moment it was: the one question whatever would take a buffer's text out of it
+asks. Such text is kept from the disk and from other programs: auto-save, the
+session, scratch files, the git gutter, the clipboard, language servers,
+formulas drawn by LaTeX, word completion elsewhere, notifications, exports and
+code files leave it alone."
   (tuatara.buffer:buffer-local buffer :plaintext))
 
 (defun (setf buffer-plaintext-p) (value buffer)

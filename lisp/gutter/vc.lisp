@@ -40,7 +40,8 @@ or narrow it; KIND :added, :changed or :deleted."
 (setf (documentation 'make-vc-mark 'function) "Return a mark of KIND over the lines from ANCHOR's to LAST's.")
 
 (defun committed-name (path)
-  "The name of the file at PATH from its directory, as git is given it there (GIT-OBJECT-NAME)."
+  "The name of the file at PATH from its directory, as git is given it there
+\(GIT-OBJECT-NAME)."
   (concatenate 'string "./" (tuatara.io:native-file-name path)))
 
 (defun committed-path (path)
@@ -100,7 +101,8 @@ as a second value for a text larger than *VC-GUTTER-MAX-BYTES*."
                     (setf (gethash id **committed-lines**) hashes)))))))))
 
 (defun line-mark (buffer first last kind)
-  "A mark of KIND over the lines FIRST to LAST (from 0) of BUFFER's text as it is now."
+  "A mark of KIND over the lines FIRST to LAST (from 0) of BUFFER's text as it
+is now."
   (let ((version (tuatara.buffer:buffer-version buffer)))
     (make-vc-mark (tuatara.text:make-anchor version (tuatara.buffer:buffer-goto-line buffer first))
                   (tuatara.text:make-anchor version (tuatara.buffer:buffer-goto-line buffer last))
@@ -247,7 +249,8 @@ none. Complexity: O(log marks)."
             (tuatara.buffer:buffer-line-number buffer (tuatara.text:anchor-position (vc-mark-last mark) version)))))
 
 (defun line-after-start (buffer line)
-  "Where the line after LINE of BUFFER starts, or one past the text's end when LINE is its last."
+  "Where the line after LINE of BUFFER starts, or one past the text's end when
+LINE is its last."
   (if (< line (1- (tuatara.buffer:buffer-line-count buffer)))
       (tuatara.buffer:buffer-goto-line buffer (1+ line))
       (1+ (tuatara.buffer:buffer-size buffer))))
@@ -308,17 +311,20 @@ Complexity: O(log marks + the marks there)."
                       (list first last (vc-mark-kind (svref marks j))))))))
 
 (defun vc-kind-on (visible line)
-  "The kind of the first of VISIBLE (as VC-VISIBLE-MARKS gives them) that covers LINE, or NIL."
+  "The kind of the first of VISIBLE (as VC-VISIBLE-MARKS gives them) that covers
+LINE, or NIL."
   (loop for (first last kind) in visible
         when (<= first line last) return kind))
 
 (defun vc-mark-at (buffer line)
-  "The kind of mark covering 0-based LINE in BUFFER, or NIL. Complexity: O(log marks)."
+  "The kind of mark covering 0-based LINE in BUFFER, or NIL. Complexity: O(log
+marks)."
   (let ((start (tuatara.buffer:buffer-goto-line buffer line)))
     (vc-kind-on (vc-visible-marks buffer start start) line)))
 
 (defun vc-gutter-prepare (editor window rows)
-  "The marks over the text of ROWS of WINDOW, worked out once a frame (VC-VISIBLE-MARKS)."
+  "The marks over the text of ROWS of WINDOW, worked out once a frame
+\(VC-VISIBLE-MARKS)."
   (declare (ignore editor))
   (let ((buffer (tuatara.display:window-buffer window)))
     (when (and (plusp (length rows))
@@ -356,12 +362,13 @@ be looked at (SURROUNDINGS-REFUSAL), as one opened safely."
 (define-command vc-gutter-refresh (:cursors :once)
   "Recompute the version-control marks of the current buffer from git; none
 for a buffer with no file, or one whose file's repository may not be read, as
-one opened safely."
+one opened safely, nor while the gutter is off (\\[vc-gutter-mode])."
   (let ((why (surroundings-refusal (current-buffer))))
-    (if why
-        (message "No version-control marks for ~a: ~a" (tuatara.buffer:buffer-name (current-buffer)) why)
-        (progn (vc-attach (current-buffer))
-               (message "Version-control marks being worked out again")))))
+    (cond ((not *vc-gutter-enabled*)
+           (message "~a" (format-with-keys nil "The version-control gutter is off: \\[vc-gutter-mode] switches it on")))
+          (why (message "No version-control marks for ~a: ~a" (tuatara.buffer:buffer-name (current-buffer)) why))
+          (t (vc-attach (current-buffer))
+             (message "Version-control marks being worked out again")))))
 
 (define-command vc-gutter-mode (:cursors :once)
   "Switch the version-control gutter on or off for all buffers; with a count,
@@ -374,7 +381,8 @@ with a file has its marks worked out again once a window shows it."
   (message "Version-control gutter ~a" (if *vc-gutter-enabled* "on" "off")))
 
 (defun vc-after-save (buffer)
-  "After BUFFER is saved: its marks worked out again, in the background, once a window shows it."
+  "After BUFFER is saved: its marks worked out again, in the background, once a
+window shows it."
   (setf (tuatara.buffer:buffer-local buffer 'vc-checked) nil))
 
 (defun vc-attach-shown (editor)

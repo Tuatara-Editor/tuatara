@@ -167,8 +167,8 @@ else, and always in the hex view, nothing, so that it changes no text."
   "The major modes where \\<normal>\\[tuatara-normal-tab] in NORMAL state does
 what \\`TAB' does in the mode, the modes derived from them too, but for typing:
 it folds, goes from field to field and sets an empty Org item in and out, and
-indents no text and puts nothing in. In the others it does nothing, as the keys that would type do nothing
-there.
+indents no text and puts nothing in. In the others it does nothing, as the
+keys that would type do nothing there.
 - a list of major modes' names: those modes; (org-mode) as standard.
 - nil: \\[tuatara-normal-tab] does nothing in NORMAL state anywhere."
   :values (list-of symbol))
@@ -178,7 +178,8 @@ there.
 mode is one of *tuatara-normal-tab-modes* (Org), or derives from one, what
 \\`TAB' does in that mode as in INSERT state, folding, going to a table's next
 field or setting an empty item in and out, but never indenting text or putting
-anything in; in the hex view, from its hex digits to its text or back (hex-switch-column); elsewhere nothing."
+anything in; in the hex view, from its hex digits to its text or back
+\(hex-switch-column); elsewhere nothing."
   (when (hex-view-here-p)
     ;; the hex view: from the hex digits to the text, or back
     (return-from tuatara-normal-tab (hex-switch-column)))
@@ -227,8 +228,9 @@ made, while neither changed."
 
 (define-command toggle-mode-line-tuatara (:cursors :once)
   "Write TUATARA before the modal state in the mode line, TUATARA[N], or the
-state alone, [N]; *mode-line-tuatara* says which as Tuatara starts."
-  (setf *mode-line-tuatara* (not *mode-line-tuatara*))
+state alone, [N]; with a count, write it when the count is positive, not when
+it is zero or less. *mode-line-tuatara* says which as Tuatara starts."
+  (setf *mode-line-tuatara* (switched-by-count *mode-line-tuatara*))
   (message "The mode line's state ~:[alone~;after TUATARA~]" *mode-line-tuatara*))
 
 (define-setting *tuatara-normal-cursor-shape* nil

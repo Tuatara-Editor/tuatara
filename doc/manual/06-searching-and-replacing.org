@@ -31,7 +31,9 @@ Three keys end a search.
   began is saved as the mark, so ~C-x C-x~ takes you back.
 - ~C-g~ or ~ESC~ gives up. The cursor goes back to where you began.
 - ~C-s~ or ~C-r~ do not end it. They go to the next match, or the one before.
-  At the last match, ~C-s~ goes round to the first.
+  At the last match, ~C-s~ stops once, its count reading =0/2= where there are
+  two; the next ~C-s~ goes round to the first. ~C-r~ does the same at the first match. Typed
+  again before a slow search has come to its match, each goes one match further.
 
 Straight after ~RET~, the keys ~C-s~ and ~C-r~ keep working: the echo area says
 =Repeat with C-s, C-r=, and each press moves to the next or previous match
@@ -83,9 +85,8 @@ nothing, so =i= does not find them.
 What you type after ~C-s~ is a regular expression, called a regex for short. It
 is a pattern in which a few characters are special. A dot stands for any one
 character, a star means "any number of the one before", and so on. That lets
-you search for "a digit in brackets" or "a line that starts with a date".
-Table 6.1 lists the forms you will use most. The regex handbook teaches the
-whole language.
+you search for "a digit in brackets" or "a line that starts with a date". Table
+6.1 lists the forms you will use most.
 
 When the text you want is full of special characters, you do not want to
 escape each one. Press ~M-r~ in the middle of a search to switch to plain
@@ -180,17 +181,50 @@ hundredth of a second. Otherwise the count waits until you stop typing for
 being counted, the old count stays in view. If you do not want the count, set
 =*show-completion-count*= to nil.
 
+The text may change while you search it, when a log you follow grows or a job
+ends. The match moves with the text around it, and is looked at again when text
+near it changes. It is kept while the pattern still matches there, even when
+another match has come before it. When it is a match no longer, the search goes
+on to the next one. A search that found nothing goes on by itself as soon as
+what you look for arrives.
+
 *** Matches that cross many lines
 
 A regex search is fast because it looks only at the part of the text in view,
 plus what it needs. It will find a match of more than 4 KB that runs across
-lines only when the text after the match is already in view. For a block such
-as =BEGIN[\s\S]*?END= use a thorough command instead. It finds every match of
-up to a megabyte, at up to twice the time. The prompt says =thorough= when it
-is in use, and ~C-s~ after ~RET~ goes on as thoroughly. A replacement, and a
+lines only when the text after the match is already in view, or when no match
+of the pattern is shorter than that, as with a long text pasted in. For a block
+such as =BEGIN[\s\S]*?END= use a thorough command instead. It finds every match
+of up to a megabyte, at up to twice the time. The prompt says =thorough= when
+it is in use, and ~C-s~ after ~RET~ goes on as thoroughly. A replacement, and a
 count with the =n= flag, is always thorough: it finds every match of up to a
 megabyte, so none is left out for being long. The count shown before a search's
-prompt has the reach of the search itself, so the two agree.
+prompt has the reach of the search itself, so the two agree. Where a longer
+match may have been passed over the count ends in an ellipsis, as in =3/12…=,
+and a replacement says =a match may be longer than the 1.0 MiB looked through=
+after what it did. A search that finds nothing says on ~RET~ that a long match
+may be missed, and which command finds it. Of the matches in sight, one longer
+than 64 KB is lit only when it is the match you are at.
+
+A lookahead that may run over any number of lines, such as
+=error(?=[\s\S]*done)=, reads on from every place the pattern may start at, so
+that in a large file it reads the same text over and over: minutes for a
+megabyte, hours for several. A quick search and the count before a prompt let it
+read half a billion characters for each stretch of the file, and then leave the
+rest of that stretch: the count ends in an ellipsis, and the words are =part of
+the text not searched: the pattern looks too far ahead=. The same file gives the
+same answer each time. A thorough search, a filter, a replacement, a split,
+deleting lines and a search of your files read on to the end instead, and say
+that the pattern reads the rest of the text at each place. ~C-x J~ stops the
+work, or ~C-g~ where Tuatara waits for it or a question is open, and the text
+stays as it was.
+
+A pattern that repeats a group, such as =START\n(?:ERROR.*\n)+END=, needs memory
+for each round, and there is an end to it after some thousands of lines. Tuatara
+then says =the pattern is too deep for this text=, and shows no match, no count
+and no replacement. Say the same without the group if you can: a class such as
+=START[^#]*?END=, with a character the block does not hold, runs over any number
+of lines.
 
 #+begin_try Try it, with a list of names
 1. Press ~C-x C-f~, type =~/birds.txt= and press ~RET~. Press ~i~ and type these
@@ -257,23 +291,23 @@ same marks show while ~s~ and ~f~ ask for their pattern, while
 =sort-regexp-fields= asks for its patterns, and while ~C-x r t~ and
 ~C-u C-x r N~ ask about a rectangle.
 
-
 While you type, Tuatara shows what will happen. Each match that is going away
 is lit as =:replace-going=, and the new text stands beside it in
 =:replace-coming=, before you press ~RET~. Look before you press it.
 Afterwards the echo area says how much was done, for instance =Replaced 3
 occurrences on 3 lines=.
 
-~M-%~ replaces plain text at every match in the region, or in the whole
-buffer. Everything before the slash is the text, so =-a/b= replaces every
-=-a=. A slash in the text is written =\/= and a
-backslash =\\=, here and wherever plain text is asked for (~f~ switched to
-plain text with ~M-r~ too); any other backslash stands for itself, so
-=a\b/c= replaces =a\b=. A plain-text pattern with a line break or a tab comes
-back from the history as it was meant. A word after a second slash there gives
-flags: =n= only counts what would be replaced, and =i= or =I= ignores or keeps
-case. A count changes nothing in a text of any size, so it also works in a
-read-only buffer and in a file opened safely.
+~M-%~ replaces plain text in the region, or in the whole buffer, and asks at
+each match: ~y~ replaces it, ~n~ leaves it, ~!~ replaces it and all the rest
+without asking again, ~.~ replaces it and stops, and ~q~ stops. Everything
+before the slash is the text, so =-a/b= replaces every =-a=. A slash in the
+text is written =\/= and a backslash =\\=, here and wherever plain text is
+asked for (~f~ switched to plain text with ~M-r~ too); any other backslash
+stands for itself, so =a\b/c= replaces =a\b=. A plain-text pattern with a line
+break or a tab comes back from the history as it was meant. A word after a
+second slash there gives flags: =n= only counts what would be replaced, and =i=
+or =I= ignores or keeps case. A count changes nothing in a text of any size, so
+it also works in a read-only buffer and in a file opened safely.
 
 *** What goes in the new text
 
@@ -358,7 +392,8 @@ you can see change at once and the rest follows. A pattern that can take a
 line's end, such as =\n= or =\s+=, is replaced by the background job alone,
 so that the result is what one pass from the start of the text gives. The
 matches still to change are shaded until it is done. Either way one undo
-takes the whole replacement back.
+takes the whole replacement back. If it is stopped or fails halfway, the echo
+area says how many stand replaced, that the rest was left, and why.
 
 #+begin_try Try it, with a letter
 1. Open =~/letter.txt= and type this text: =Dear Hana,=, a line break,
@@ -413,6 +448,14 @@ gives each filter's number on its own: how many entries of the whole it
 leaves, not what it leaves of the ones before it. ~t~ again goes back. Apart
 costs a full pass over the text for each filter.
 
+A filter finds every match of up to a megabyte whole, however many lines it
+runs across, as a thorough search does. Where a match may be longer than that,
+over many lines or on one very long line, it is not found, and the count says
+so: =12…/1000= before the prompt, and =a match may be longer than the 1.0 MiB
+looked through= after the count in the mode line. A pattern too deep for the
+text (see above) is told in the question while you type it. If it was kept, the
+filter is taken away again, and what the filters before it leave is shown.
+
 The same filter works on files whose lines are records, such as a log or a
 CSV. The modes that count are named in =*line-record-modes*=. In these, the
 first line of a CSV is a header and is always shown. ~C-x / f~ shows only the
@@ -433,10 +476,16 @@ Reading the file again or sorting it replaces the whole text, and then this
 filter goes, with a message.
 
 Two keys delete instead of hide. ~C-x / k~ keeps the records that match and
-deletes the others. ~C-x / d~ deletes the ones that match. Both can be undone
-with ~u~ (non-modal: ~C-x u~). ~C-x / t~ makes the first line of a file of records
-its header, or a record like the rest, and ~C-x / L~ keeps the header at the top
-of the window as the rest scrolls.
+deletes the others. ~C-x / d~ deletes the ones that match. Neither deletes
+anything when a match may have been missed, and the echo area then says why. In
+a large file they work in the background while you go on. A record you edit
+meanwhile stays, all its lines, and so does one your edit joins to it. When an
+edit leaves a quoted field without its closing mark, so that it is not clear
+where the records end, nothing is deleted from there on, and the echo area says
+from which line. Both can be undone with ~u~ (non-modal: ~C-x u~). ~C-x / t~
+makes the first line of a file of records its header, or a record like the
+rest, and ~C-x / L~ keeps the header at the top of the window as the rest
+scrolls.
 
 You can still type in the lines you see. A change that would reach a hidden
 line is refused with a message, so a filter never changes what you cannot
@@ -480,10 +529,15 @@ it. Each word is a regex, as for ~C-s~, and ~M-r~ switches to plain text, where
 the whole line you typed is found as it stands, spaces and all.
 
 Each file is searched as a text of its own, as if you had opened it and
-searched there. A match never runs from one file into the next. =\A= and
-=\z= match where a file begins and ends, a lookbehind sees nothing of the
-file before, and =foo\n= does not find a last line that has no line break
-after it.
+searched there. A match never runs from one file into the next. =\A= and =\z=
+match where a file begins and ends, a lookbehind sees nothing of the file
+before, and =foo\n= does not find a last line that has no line break after it.
+Matches of up to a megabyte are found whole. Where one may be longer the
+question says =[a match may be longer than the 1.0 MiB looked through]=, and so
+does the first line of the list. A file the pattern is too deep for is not
+searched through, the others are: the question names it, or says how many there
+are, and the first line of the list names each. A line longer than 200
+characters is listed by its start, with =…= after it.
 
 Files that are not text are not searched: binary files, UTF-16 text (it holds
 zero bytes), pictures, archives and encrypted files, and files you may not
@@ -503,7 +557,9 @@ Each key you type stops the search before it and starts a new one, even in
 the middle of a pattern that is slow on some line. A pattern that takes more
 than two seconds on one stretch of text, such as =^(a+)+$= on a long line it
 does not match, is given up, and the question says
-=[slow pattern: search stopped]=. The lines found until then stay listed.
+=[slow pattern: search stopped]=. The lines found until then stay listed. A
+pattern with a lookahead that may run over any number of lines is not given up:
+the question says =still searching= and why it takes long, and ~C-g~ ends it.
 
 Move down the list with ~C-n~ (modal: ~j~) and ~RET~ opens the file at that
 line. With =*preview-file-search*= set to true, the file of the selected line is
@@ -557,11 +613,11 @@ the most files whose text it keeps, 100,000 as standard. Files past either are
 searched from the disk, more slowly, so none is left out.
 
 #+begin_try Try it, with a directory of notes
-1. Make a directory called =notes= in your home directory, with your file manager
-   or with =mkdir ~/notes= in a terminal. Open =~/notes/akaroa.txt= with
-   ~C-x C-f~ and type =Tui and kereru near the harbour=. Save it with
-   ~C-x C-s~. Make a second file, =~/notes/kaikoura.txt=, with =Fantail and
-   tui by the stream= and save it.
+1. Make a directory called =notes= in your home directory, with your file
+   manager or with =mkdir ~/notes= in a terminal. Open =~/notes/akaroa.txt= with
+   ~C-x C-f~ and type =Tui and kereru near the harbour=. Save it with ~C-x C-s~.
+   Make a second file, =~/notes/kaikoura.txt=, with
+   =Fantail and tui by the stream= and save it.
 2. With =kaikoura.txt= showing, press ~M-s g~ and type =tui=. Nothing is listed
    before the third letter. Then both lines are, each as =path:line: text=.
 3. Press ~RET~. =akaroa.txt= opens at its line. Press ~M-g n~ to go on to the

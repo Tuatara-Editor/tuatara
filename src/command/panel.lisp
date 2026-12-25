@@ -80,8 +80,10 @@ SELECT function names."
                                    (coerce all 'simple-vector))))))
             (setf (completion-candidates completion) candidates
                   (completion-index completion)
-                  (let ((index (cond (kept (position (candidate-string kept) candidates
-                                                     :key #'candidate-string :test #'string=))
+                  (let ((index (cond (kept (or (position kept candidates)
+                                               ;; the table made anew: the one that reads the same
+                                               (position (candidate-string kept) candidates
+                                                         :key #'candidate-string :test #'string=)))
                                      ;; more come, the line typed was selected: it stays so
                                      ((and same (= was -1) (input-selectable-p completion)) :input)
                                      (select (funcall select candidates input)))))
@@ -229,27 +231,12 @@ is for it."
         (when chosen
           (values (first focus) chosen (remove-if (lambda (e) (member e chosen)) entries)))))))
 
-(defun key-hints-unavailable (editor entries)
-  "The keys of ENTRIES, key hints for the keys EDITOR has pending, whose
+(defun key-hints-unavailable (editor)
+  "The keys hinted for the keys EDITOR has pending (PREFIX-BINDINGS) whose
 commands cannot run here now (HOST-COMMAND-REFUSAL), shown dimmed."
-  (let* ((keymaps (active-keymaps editor))
-         (pending (editor-pending editor))
-         (hinted (make-hash-table :test #'equal))
-         (looked (make-hash-table :test #'equal))
-         (found '()))
-    (loop for (key) in entries do (setf (gethash key hinted) t))
-    (dolist (map keymaps)
-      (let ((target (if pending (lookup-key map pending) map)))
-        (when (keymap-p target)
-          (dolist (entry (keymap-entries target))
-            (let ((key (tuatara.frontend:key-description (car entry))))
-              (when (and (gethash key hinted) (not (gethash key looked)))
-                (setf (gethash key looked) t)
-                (let ((command (keymaps-lookup keymaps (append pending (list (car entry))))))
-                  (when (and command (symbolp command) (not (keywordp command))
-                             (host-command-refusal tuatara.runtime:*host* command))
-                    (push key found)))))))))
-    found))
+  (loop for (spec binding) in (prefix-bindings (active-keymaps editor) (editor-pending editor))
+        when (and (symbolp binding) (host-command-refusal tuatara.runtime:*host* binding))
+          collect (tuatara.frontend:key-description spec)))
 
 (defun key-hint-column-width (&rest lists)
   "The width of a column of key hints holding every entry of LISTS, each a
@@ -525,13 +512,26 @@ column narrows, down to ten, so that the columns and ANNOTATION-WIDTH fit."
           (setf (nth widest widths) (max (min 10 (nth widest widths)) (- (nth widest widths) over))))))
     widths))
 
+(defun completion-room (editor completion)
+  "The most rows the panel has for COMPLETION's candidates in EDITOR's frame as
+large as it is now: *PANEL-MAX-ROWS*, or all there is room for when they are
+shown tall, less the prompt's row (PANEL-ROOM), and no more than the frame has
+over a prompt of several rows (PROMPT-PIECES)."
+  (max 0 (min (1- (panel-room editor *panel-max-rows* (completion-tall completion)))
+              (- (panel-room editor 0 t) 1 (length (prompt-pieces editor))))))
+
 (defun completion-page (editor completion)
   "What the panel shows of COMPLETION's candidates in the rows it has for
 them (CANDIDATE-PAGE): NIL when there are none."
   (let ((candidates (completion-candidates completion)))
     (and (plusp (length candidates))
-         (candidate-page candidates (max 0 (completion-index completion))
-                         (1- (panel-room editor *panel-max-rows* (completion-tall completion)))))))
+         (candidate-page candidates (max 0 (completion-index completion)) (completion-room editor completion)))))
+
+(defun completion-height (editor completion shown)
+  "The rows the panel gives COMPLETION's candidates, SHOWN of them holding one
+now: as many as the most the question has shown (COMPLETION-TALLEST), so that
+the windows above stay put, but no more than there is room for now."
+  (max shown (min (completion-tallest completion) (completion-room editor completion))))
 
 (defun completion-rows (editor completion width items)
   "The panel rows of COMPLETION's candidates WIDTH wide, ITEMS being what of
@@ -648,24 +648,25 @@ read whole, as the minibuffer's are."
         (values '() text '()))))
 
 (defvar *key-hint-entries-kept* nil
-  "What KEY-HINT-ENTRIES last made, as (KEY ENTRIES . UNAVAILABLE): the pending
-keys, key maps and buffer it was made for, with the entries and the keys of
-those that cannot run there, so that the panel's height and its rows, asked
-for in one frame and in each frame after, walk the key maps once.")
+  "What KEY-HINT-ENTRIES last made, as (BUFFER KEY ENTRIES . UNAVAILABLE): the
+buffer it was made for, held by a weak pointer so that it can go once killed,
+the pending keys and key maps, with the entries and the keys of those that
+cannot run there, so that the panel's height and its rows, asked for in one
+frame and in each frame after, walk the key maps once.")
 
 (defun key-hint-entries (editor)
   "The entries, (KEY . NAME), of the keys that can follow the keys EDITOR has
 pending, in the active key maps, and as a second value the keys of those whose
 commands cannot run in the current buffer (KEY-HINTS-UNAVAILABLE); made again
 only when the keys, the key maps or the buffer changed."
-  (let ((key (list (editor-pending editor) *keymaps-generation* (active-keymaps editor)
-                   (selected-window-buffer editor)))
+  (let ((key (list (editor-pending editor) *keymaps-generation* (active-keymaps editor)))
+        (buffer (selected-window-buffer editor))
         (kept *key-hint-entries-kept*))
-    (unless (and kept (equal (car kept) key))
+    (unless (and kept (eq (sb-ext:weak-pointer-value (first kept)) buffer) (equal (second kept) key))
       (let ((entries (prefix-entries (active-keymaps editor) (editor-pending editor))))
-        (setf kept (list* key entries (key-hints-unavailable editor entries))
+        (setf kept (list* (sb-ext:make-weak-pointer buffer) key entries (key-hints-unavailable editor))
               *key-hint-entries-kept* kept)))
-    (values (second kept) (cddr kept))))
+    (values (third kept) (cdddr kept))))
 
 (defun key-hint-parts (editor)
   "The key hints for the keys EDITOR has pending, as the panel shows them: a
@@ -673,15 +674,17 @@ list of (TITLE ENTRIES MAX-ROWS COLUMN-WIDTH), each entry (KEY . NAME). What
 acts on what the cursor is on comes first under its title, then the rest
 \(KEY-HINT-FOCUS); else all of them, with no title. MAX-ROWS of the first is
 what its rows may take, of the rest what the first leaves; COLUMN-WIDTH is
-shared by both, or NIL. The keys whose commands cannot run here are a second
-value (KEY-HINT-ENTRIES)."
+shared by both, or NIL. With no room for the title and a row of keys for each,
+they are one list with no title, those that act on it first. The keys whose
+commands cannot run here are a second value (KEY-HINT-ENTRIES)."
   (multiple-value-bind (entries unavailable) (key-hint-entries editor)
     (let ((room (key-hint-room editor)))
       (multiple-value-bind (title chosen rest) (key-hint-focus editor entries)
-        (values (if chosen
+        (values (if (and chosen (>= room (if rest 4 3)))
+                    ;; the title, a row of keys for each part, and the echo row
                     (let ((column (key-hint-column-width chosen rest)))
                       (list (list title chosen (- room 2) column) (list nil rest (- room 2) column)))
-                    (list (list nil entries (1- room) nil)))
+                    (list (list nil (if chosen (append chosen rest) entries) (1- room) nil)))
                 unavailable)))))
 
 (defun key-hint-panel-rows (editor width)
@@ -715,7 +718,7 @@ While the minibuffer reads, they are the prompt row (its prompt in
 :minibuffer-prompt) and the candidates of a completing read, the selected one
 in :completion-selected. The candidates are above or below the prompt as
 *PROMPT-ABOVE-CANDIDATES* says, as many rows as the most it has shown for the
-question (COMPLETION-TALLEST), at most PANEL-ROOM. After the text typed
+question (COMPLETION-HEIGHT), at most PANEL-ROOM. After the text typed
 comes what a key in it said, in brackets.
 Otherwise they are the menu open (OPEN-MENU), while no key of it is half
 typed; the key hints under a pending prefix key; else the echo row."
@@ -727,9 +730,10 @@ typed; the key hints under a pending prefix key; else the echo row."
                   ;; the panel grows but does not shrink while the question is open: blank
                   ;; rows on the side away from the prompt, so that the windows above stay put
                   (rows (if completion
-                            (let ((blank (max 0 (- (setf (completion-tallest completion)
-                                                         (max (completion-tallest completion) (length rows)))
-                                                   (length rows)))))
+                            (let ((blank (progn
+                                           (setf (completion-tallest completion)
+                                                 (max (completion-tallest completion) (length rows)))
+                                           (- (completion-height editor completion (length rows)) (length rows)))))
                               (if *prompt-above-candidates*
                                   (append rows (make-list blank :initial-element (list "" nil nil)))
                                   (append (make-list blank :initial-element (list "" nil nil)) rows)))
@@ -811,7 +815,7 @@ hint laid out."
            (let ((completion (editor-completion editor)))
              (+ (length (prompt-pieces editor)) 1
                 (if completion
-                    (max (completion-tallest completion) (length (completion-page editor completion)))
+                    (completion-height editor completion (length (completion-page editor completion)))
                     0))))
           ((and (editor-menu editor) (menu-keys-pending-p editor))
            (1+ (menu-panel-height editor width (1- (panel-room editor 0 t)))))

@@ -37,29 +37,102 @@ directory (~/.config/tuatara/docx-templates/), each a directory NAME/."
     (cl-ppcre:do-register-groups (text) ("<w:t(?:\\s[^>]*)?>([^<]*)</w:t>" xml)
                                  (write-string (xml-text-value text) s))))
 
-;;; Filling a paragraph whose places Word may have split among runs
+;;; The words of paragraphs, and other words put in their place
 
-(defun docx-run-items (paragraph)
-  "The parts of PARAGRAPH's XML after its properties, each (KIND XML TEXT
-PROPERTIES): :TEXT for a run of text alone (its text, its w:rPr), :OTHER for
-anything else (a bookmark, a field, a picture), its text empty; as a second
-value the paragraph's opening tag and properties, as a third its closing tag."
-  (let* ((open-end (1+ (position #\> paragraph)))
-         (close (- (length paragraph) (length "</w:p>")))
-         (ppr (xml-element paragraph "w:pPr" :start open-end :end close))
-         (start (if ppr (cdr ppr) open-end))
-         (items (loop for (name . element) in (xml-top-elements paragraph start close)
-                      collect (let* ((xml (subseq paragraph (car element) (cdr element)))
-                                     (rpr (let ((r (xml-element xml "w:rPr"))) (and r (subseq xml (car r) (cdr r)))))
-                                     (inner (and (string= name "w:r")
-                                                 (cl-ppcre:regex-replace-all
-                                                  "<w:rPr>.*?</w:rPr>|<w:rPr/>|<w:lastRenderedPageBreak/>" xml ""))))
-                                (if (and inner
-                                         (cl-ppcre:scan
-                                          "^<w:r(?:\\s[^>]*)?>(?:<w:t(?:\\s[^>]*)?>[^<]*</w:t>|<w:t/>)*</w:r>$" inner))
-                                    (list :text xml (docx-xml-text xml) rpr)
-                                    (list :other xml "" nil))))))
-    (values items (subseq paragraph 0 start) "</w:p>")))
+(defparameter *docx-word-holders*
+  '("w:hyperlink" "w:fldSimple" "w:ins" "w:moveTo" "w:smartTag" "w:sdt" "w:customXml" "w:bdo" "w:dir")
+  "The elements of a Word document that may stand around a paragraph's runs,
+whose words are the paragraph's: a link, a simple field, an insertion, a content
+control and the like.")
+
+(defparameter *docx-word-holders-deepest* 32
+  "How many elements (*DOCX-WORD-HOLDERS*) a paragraph's runs may stand within
+one another and still be among its words.")
+
+(defun docx-run-child-words (name xml)
+  "The words the element XML of a run, called NAME, stands for in its paragraph:
+a w:t's text, a tab or a line end one character; an empty string for any other."
+  (cond ((string= name "w:t") (xml-text-value (xml-element-inside xml (cons 0 (length xml)))))
+        ((string= name "w:tab") (string #\Tab))
+        ((or (string= name "w:cr") (and (string= name "w:br") (null (xml-value xml "w:br" "w:type"))))
+         (string #\Newline))
+        ((string= name "w:noBreakHyphen") "-")
+        (t "")))
+
+(defun docx-word-pieces (paragraph)
+  "The pieces of PARAGRAPH, a w:p of a Word document, in order: (:MARKUP XML) for
+XML that holds no words of its own, and for a run (:RUN XML TAG PROPERTIES
+CHILDREN FORMAT), TAG its opening tag, PROPERTIES its w:rPr or an empty string,
+CHILDREN each element in it as (XML . WORDS) (DOCX-RUN-CHILD-WORDS), and FORMAT
+the date format of the content control it stands in, or NIL. The first piece is
+the paragraph's opening tag with its properties. What a drawing in a run holds, a
+text box's paragraphs, are no words of this one."
+  (let ((pieces '()) (n (length paragraph)))
+    (labels ((markup (start end)
+               (push (list :markup (subseq paragraph start end)) pieces))
+             (run (start end format)
+               (multiple-value-bind (inner inner-end) (xml-element-inner paragraph (cons start end))
+                 (let ((properties "") (children '()))
+                   (loop for (name from . to) in (xml-top-elements paragraph inner inner-end)
+                         for xml = (subseq paragraph from to)
+                         do (cond ((string= name "w:rPr") (setf properties xml))
+                                  ;; where a page once ended says nothing
+                                  ((string= name "w:lastRenderedPageBreak"))
+                                  (t (push (cons xml (docx-run-child-words name xml)) children))))
+                   (push (list :run (subseq paragraph start end) (subseq paragraph start inner) properties
+                               (nreverse children) format)
+                         pieces))))
+             (walk (start end format depth)
+               (loop for (name from . to) in (xml-top-elements paragraph start end)
+                     do (cond ((string= name "w:r") (run from to format))
+                              ((and (member name *docx-word-holders* :test #'string=)
+                                    (< depth *docx-word-holders-deepest*))
+                               (let ((control (string= name "w:sdt")))
+                                 (multiple-value-bind (inner inner-end)
+                                     (let ((held (if control
+                                                     (xml-element paragraph "w:sdtContent" :start from :end to)
+                                                     (cons from to))))
+                                       (if held (xml-element-inner paragraph held) (values to to)))
+                                   (push (list :markup
+                                               (let ((opened (subseq paragraph from inner)))
+                                                 ;; a control with a place in it shows its placeholder no longer
+                                                 (if (and control
+                                                          (search "{{{" paragraph :start2 inner :end2 inner-end))
+                                                     (cl-ppcre:regex-replace-all "<w:showingPlcHdr\\s*/>" opened "")
+                                                     opened)))
+                                         pieces)
+                                   (walk inner inner-end
+                                         (or (and control
+                                                  (xml-value (subseq paragraph from inner) "w:dateFormat"))
+                                             format)
+                                         (1+ depth))
+                                   (when (< inner-end to) (markup inner-end to)))))
+                              (t (markup from to))))))
+      (let* ((open (1+ (xml-tag-end paragraph 0)))
+             (properties (xml-element paragraph "w:pPr" :start open))
+             ;; those of the paragraph itself, not of one within it
+             (start (if (and properties (not (cl-ppcre:scan "\\S" paragraph :start open :end (car properties))))
+                        (cdr properties)
+                        open)))
+        (markup 0 start)
+        (when (< start n)
+          (multiple-value-bind (inner inner-end) (xml-element-inner paragraph (cons 0 n))
+            (declare (ignore inner))
+            (walk start inner-end nil 0)
+            (markup inner-end n)))))
+    (nreverse pieces)))
+
+(defun docx-pieces-words (pieces)
+  "The words of a paragraph whose PIECES are as DOCX-WORD-PIECES gives them, as one string."
+  (with-output-to-string (out)
+    (dolist (piece pieces)
+      (when (eq (first piece) :run)
+        (dolist (child (fifth piece)) (write-string (cdr child) out))))))
+
+(defun docx-paragraph-words (paragraph)
+  "The words of PARAGRAPH, a w:p of a Word document, a tab or a line end one
+character, without those of a text box in it."
+  (docx-pieces-words (docx-word-pieces paragraph)))
 
 (defun docx-with-properties (runs properties)
   "RUNS, as DOCX-RUN writes them, each given PROPERTIES (a run's w:rPr from a
@@ -70,132 +143,172 @@ template) when it has none of its own."
         (cl-ppcre:regex-replace-all "<w:r>(?!<w:rPr>)" runs (lambda (match) (declare (ignore match)) replacement)
                                     :simple-calls t))))
 
-(defun docx-fill-text (text properties)
-  "TEXT of a template, its places and the conditions within it filled, as runs
-looking as PROPERTIES says. A condition whose end is in another cell or
-paragraph, kept or not by its row or run of paragraphs already
-\(OFFICE-KEEP-ROWS), has its mark alone dropped."
-  (with-output-to-string (out)
-    (map-template-text
-     text
-     (lambda (words) (write-string (docx-with-properties (docx-run words) properties) out))
-     (lambda (place)
-       (let ((*template-date-format* (or (getf place :date) *template-date-format*))
-             (size (getf place :size)))
-         (write-string (docx-with-properties
-                        (or (apply #'office-field (getf place :name) (getf place :way)
-                                   (and size (list (first size) (office-length (second size)))))
-                            "")
-                        properties)
-                       out)))
-     #'office-has-value-p
-     :unclosed :skip)))
+(defun docx-pieces-xml (pieces edits)
+  "The XML of a paragraph whose PIECES are as DOCX-WORD-PIECES gives them, with
+EDITS made, each (START END XML), in order and apart: XML, runs or an empty
+string, in place of the words from START below END, in the look of the run they
+begin in (a placeholder's grey style left out); everything else kept."
+  (let ((at 0))
+    (with-output-to-string (out)
+      (loop for (kind xml tag properties children) in pieces
+            do (if (eq kind :markup)
+                   (write-string xml out)
+                   (let ((made (make-string-output-stream)) (open nil) (touched nil)
+                         (look (cl-ppcre:regex-replace-all "<w:rStyle w:val=\"PlaceholderText\"/>" properties "")))
+                     (labels ((in-run (xml)
+                                (unless open
+                                  (write-string tag made)
+                                  (write-string properties made)
+                                  (setf open t))
+                                (write-string xml made))
+                              (end-run ()
+                                (when open
+                                  (write-string "</w:r>" made)
+                                  (setf open nil))))
+                       (loop for (child . words) in children
+                             for end = (+ at (length words))
+                             do (loop while (and edits (<= (second (first edits)) at)) do (pop edits))
+                                (when (if (= end at)
+                                          (progn (in-run child) nil)
+                                          (office-map-edits
+                                           words at edits
+                                           (lambda (from to)
+                                             (in-run (if (and (zerop from) (= to (length words)))
+                                                         child
+                                                         (format nil "<w:t xml:space=\"preserve\">~a</w:t>"
+                                                                 (xml-escape words :start from :end to)))))
+                                           (lambda (new)
+                                             (end-run)
+                                             (write-string (docx-with-properties new look) made))))
+                                  (setf touched t))
+                                (setf at end))
+                       (end-run))
+                     (write-string (if touched (get-output-stream-string made) xml) out)))))))
 
-(defun docx-fill-controls (paragraph)
-  "PARAGRAPH with the places in its content controls (w:sdt, Word's fields)
-filled, the controls kept: no longer showing their placeholder, a date
-written in its control's format and the control set to it."
-  (if (not (search "<w:sdt" paragraph))
-      paragraph
-      (xml-replace-elements
-       paragraph "w:sdt"
-       (lambda (xml)
-         (let ((content (xml-element xml "w:sdtContent")))
-           (if (or (null content) (not (search "{{{" xml :start2 (car content))))
-               xml
-               (let* ((properties (subseq xml 0 (car content)))
-                      (inner (xml-element-inside xml content))
-                      (*template-date-format* (xml-value properties "w:dateFormat"))
-                      (filled (let ((p (docx-fill-paragraph (concatenate 'string "<w:p>" inner "</w:p>"))))
-                                (subseq p (length "<w:p>") (- (length p) (length "</w:p>"))))))
-                 (format nil "~a<w:sdtContent>~a</w:sdtContent></w:sdt>"
-                         (cl-ppcre:regex-replace-all "<w:showingPlcHdr/>" properties "") filled)))))
-       :start (1+ (position #\> paragraph)))))
+(defun docx-with-last-paragraphs (xml)
+  "XML, a part of a Word document, with an empty paragraph at the end of each
+table cell and text box that has none there, as Word opens no other."
+  (cl-ppcre:regex-replace-all
+   "(<w:tc(?:\\s[^>]*)?>|<w:tcPr/>|</w:tcPr>|<w:txbxContent>|</w:tbl>)(\\s*</w:(?:tc|txbxContent)>)"
+   xml "\\1<w:p/>\\2"))
 
-(defun docx-fill-paragraph (paragraph)
-  "PARAGRAPH, a w:p of a template, its places filled: each place, wherever it
-is split among runs, replaced by what it stands for in the look of the run it
-begins in, those in its content controls too (DOCX-FILL-CONTROLS); a
-condition's marker left alone in a paragraph (its other end elsewhere) taken
-away."
-  (if (uiop:string-suffix-p paragraph "/>")
-      ;; an empty paragraph, <w:p/>, has nothing to fill
-      paragraph
-      (let ((paragraph (docx-fill-controls paragraph)))
-        (multiple-value-bind (items head tail) (docx-run-items paragraph)
-          (let ((text (format nil "~{~a~}" (mapcar #'third items))))
-            (cond ((not (search "{{{" text)) paragraph)
-                  ;; each place within one run: each run filled in its own look, the label's and the value's apart
-                  ((every (lambda (item)
-                            (let ((item-text (third item)))
-                              (and (= (search-count "{{{" item-text) (search-count "}}}" item-text))
-                                   (not (cl-ppcre:scan "\\{\\{\\{[#^/]" item-text)))))
-                          items)
-                   (with-output-to-string (out)
-                     (write-string head out)
-                     (dolist (item items)
-                       (write-string (if (and (eq (first item) :text) (search "{{{" (third item)))
-                                         (docx-fill-text (third item) (fourth item))
-                                         (second item))
-                                     out))
-                     (write-string tail out)))
-                  ;; else the runs of text, joined into one in the first one's look, the rest kept around them
-                  (t
-                   (let ((properties (fourth (find :text items :key #'first)))
-                         (written nil))
-                     (with-output-to-string (out)
-                       (write-string head out)
-                       (dolist (item items)
-                         (if (eq (first item) :other)
-                             (write-string (second item) out)
-                             (unless written
-                               (write-string (docx-fill-text text properties) out)
-                               (setf written t))))
-                       (write-string tail out))))))))))
+(defun docx-date-format-at (pieces)
+  "A function of a position in the words of a paragraph's PIECES
+\(DOCX-WORD-PIECES) that gives the date format of the content control there, or
+NIL. Complexity: O(log PIECES) a call."
+  (let* ((at 0)
+         (runs (coerce (loop for (kind nil nil nil children format) in pieces
+                             when (eq kind :run)
+                               collect (cons (incf at (loop for (nil . words) in children sum (length words))) format))
+                       'simple-vector)))
+    (lambda (position)
+      ;; the first run that ends after POSITION
+      (let ((low 0) (high (length runs)))
+        (loop while (< low high)
+              do (let ((middle (floor (+ low high) 2)))
+                   (if (< position (car (svref runs middle)))
+                       (setf high middle)
+                       (setf low (1+ middle)))))
+        (and (< low (length runs)) (cdr (svref runs low)))))))
+
+(defun docx-map-paragraphs (xml function)
+  "XML, a part of a Word document, with each paragraph changed as FUNCTION says,
+called with its words (DOCX-PARAGRAPH-WORDS), its opening tag with its
+properties, and a function of a position in the words that gives the date format
+of the content control there, or NIL. It returns NIL to leave the paragraph, a
+string to have in its place, or a list of edits as DOCX-PIECES-XML takes them. The
+paragraphs of a text box are changed before the one it stands in."
+  (xml-replace-elements
+   xml "w:p"
+   (lambda (paragraph)
+     (let* ((paragraph (if (search "<w:txbxContent" paragraph)
+                           (xml-replace-elements
+                            paragraph "w:txbxContent"
+                            (lambda (box)
+                              (multiple-value-bind (start end) (xml-element-inner box (cons 0 (length box)))
+                                (concatenate 'string (subseq box 0 start)
+                                             (docx-map-paragraphs (subseq box start end) function)
+                                             (subseq box end)))))
+                           paragraph))
+            (pieces (docx-word-pieces paragraph))
+            (change (funcall function (docx-pieces-words pieces) (second (first pieces))
+                             (if (some #'sixth pieces)
+                                 (docx-date-format-at pieces)
+                                 (constantly nil)))))
+       (cond ((stringp change) change)
+             (change (docx-pieces-xml pieces change))
+             (t paragraph))))))
 
 ;;; Filling a template's XML
 
 (defun docx-fill-xml (xml)
   "XML, a template's part, its places filled (rows, runs of paragraphs, then
 each paragraph); a paragraph holding only {{{body}}} as *OFFICE-BODY-MARK*, one
-holding only {{{NAME:path}}} as that picture."
-  (xml-replace-elements
-   (office-keep-blocks (office-keep-rows xml "w:tr" #'docx-xml-text) "w:p" #'docx-xml-text) "w:p"
-   (lambda (paragraph-xml)
-     (let ((text (string-trim '(#\Space #\Tab) (docx-xml-text paragraph-xml))))
-       (concatenate
-        'string
-        ;; the note's text and contents begin a page when the paragraph that held them did
-        (if (and (member text '("{{{body}}}" "{{{contents}}}") :test #'string=)
-                 (search "<w:pageBreakBefore/>" paragraph-xml))
-            "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
-            "")
-        (multiple-value-bind (name way size) (office-place text)
-          (cond ((string= text "{{{body}}}") *office-body-mark*)
-                ;; the contents, unless #+OPTIONS: toc:nil leaves them out
-                ((string= text "{{{contents}}}")
-                 (let ((depth (org-export-contents-depth))) (if depth (docx-contents depth) "")))
-                ((and name (eq way :path))
-                 (let ((picture (apply #'office-field name :path size)))
-                   (if picture
-                       (multiple-value-bind (items head tail) (docx-run-items paragraph-xml)
-                         (declare (ignore items))
-                         (concatenate 'string head picture tail))
-                       "")))
-                (t (docx-fill-paragraph paragraph-xml)))))))))
+holding only {{{contents}}} as the contents, and one holding only a picture's
+place that has none left out."
+  (docx-map-paragraphs
+   (docx-with-last-paragraphs
+    (office-without-empty-tables
+     (office-keep-blocks (office-keep-rows xml "w:tr" #'docx-xml-text) '("w:p") #'docx-paragraph-words)
+     "w:tbl" "w:tr"))
+   (lambda (words head format-at)
+     (let ((alone (string-trim *blank-characters* words)))
+       (flet ((page-begun ()
+                ;; the note's text and contents begin a page when the paragraph that held them did
+                (if (search "<w:pageBreakBefore/>" head) "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>" "")))
+         (cond ((not (search "{{{" words)) nil)
+               ((string= alone "{{{body}}}") (concatenate 'string (page-begun) *office-body-mark*))
+               ;; the contents, unless #+OPTIONS: toc:nil leaves them out
+               ((string= alone "{{{contents}}}")
+                (let ((depth (org-export-contents-depth)))
+                  (concatenate 'string (page-begun) (if depth (docx-contents depth) ""))))
+               (t (multiple-value-bind (name way) (office-place alone)
+                    (if (and name (eq way :path) (not (office-has-value-p name)))
+                        ""
+                        (office-template-edits words format-at))))))))))
 
-(defun docx-header-part-p (name)
-  "True when NAME, a part of a Word template, is one of its headers or
-footers (word/header1.xml), in any case."
-  (and (cl-ppcre:scan "(?i)^word/(header|footer)\\d*\\.xml$" name) t))
+(defun docx-header-names (names relations)
+  "Those of NAMES, the parts of a Word document whose text is word/document.xml,
+that are its headers and footers: the ones its text's RELATIONS, that part as an
+XML tree or NIL, lead to as such, whatever they are called, and any named as Word
+names them (word/header1.xml); in any case, as Word finds parts."
+  (let ((headers (make-hash-table :test 'equalp)))
+    (dolist (relation (and relations (xml-find-all relations "Relationship" :local t)))
+      (when (and (cl-ppcre:scan "(?i)/(?:header|footer)$" (or (xml-attribute relation "Type") ""))
+                 (not (equal (xml-attribute relation "TargetMode") "External")))
+        (let ((target (office-target-part "word/document.xml" (or (xml-attribute relation "Target") ""))))
+          (setf (gethash target headers) t
+                (gethash (tuatara.io:percent-decoded target) headers) t))))
+    (remove-if-not (lambda (name)
+                     (or (gethash name headers) (cl-ppcre:scan "(?i)^word/(?:header|footer)\\d*\\.xml$" name)))
+                   names)))
+
+(defun docx-template-header-names (parts)
+  "The names of the headers and footers of the template PARTS (DOCX-HEADER-NAMES)."
+  (let ((relations (template-part-text parts "word/_rels/document.xml.rels")))
+    (docx-header-names (mapcar #'car parts) (and relations (xml-parse relations)))))
 
 (defun docx-template-text (parts)
   "The text of the template PARTS' document, headers and footers, together,
 where its places are."
   (format nil "~{~a~^ ~}"
-          (loop for (name) in parts
-                when (or (string= name "word/document.xml") (docx-header-part-p name))
-                collect (docx-xml-text (template-part-text parts name)))))
+          (mapcar (lambda (name) (docx-xml-text (or (template-part-text parts name) "")))
+                  (cons "word/document.xml" (docx-template-header-names parts)))))
+
+(defun docx-template-note-places-left (parts)
+  "Say which places of the template PARTS are in the document as they are written,
+for nothing is filled in there (TEMPLATE-NOTE-PLACES-LEFT)."
+  (let ((filled (cons "word/document.xml" (docx-template-header-names parts))))
+    (template-note-places-left
+     (loop for (name) in parts
+           when (cl-ppcre:scan "(?i)\\.(?:xml|rels)$" name) collect (cons name (template-part-text parts name)))
+     (lambda (name xml)
+       (with-output-to-string (out)
+         (when (member name filled :test #'string=)
+           (docx-map-paragraphs xml (lambda (words head date-format-at)
+                                      (declare (ignore head date-format-at))
+                                      (write-line words out)
+                                      nil))))))))
 
 ;;; The template's parts with what the note needs
 
@@ -286,17 +399,16 @@ the first section's, and what follows columns going on on their page."
          ;; the text's own last section, when a break ends it and nothing follows it in the template,
          ;; in place of the template's last (no empty section after it)
          (last nil)
-         (document (let ((at (search *office-body-mark* document)))
-                     (if at
-                         (let* ((after (subseq document (+ at (length *office-body-mark*))))
-                                (final (search "<w:sectPr" after)))
+         (document (multiple-value-bind (before after) (office-around-body document)
+                     (if before
+                         (let ((final (search "<w:sectPr" after)))
                            (multiple-value-bind (folded section) (docx-fold-last-break body)
                              (if (and section final (not (cl-ppcre:scan "<w:p[\\s>]" (subseq after 0 final))))
                                  (let ((end (+ (search "</w:sectPr>" after :start2 final) (length "</w:sectPr>"))))
                                    (setf last t)
-                                   (concatenate 'string (subseq document 0 at) folded (subseq after 0 final) section
+                                   (concatenate 'string before folded (subseq after 0 final) section
                                                 (subseq after end)))
-                                 (concatenate 'string (subseq document 0 at) body after))))
+                                 (concatenate 'string before body after))))
                          document))))
     ;; sections in the text: the first page is the first section's, not the last's, and the text
     ;; after columns goes on on their page, the columns balanced, not on a new one; after pages
@@ -410,6 +522,7 @@ ContentType=\"application/vnd.openxmlformats-~a+xml\"/>"
                                                   "<Default Extension=\"png\" ContentType=\"image/png\"/>")
                                              (and (not (search "Extension=\"jpeg\"" theirs))
                                                   "<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>")
+                                             (missing "/word/styles.xml" "officedocument.wordprocessingml.styles")
                                              (missing "/word/numbering.xml" "officedocument.wordprocessingml.numbering")
                                              (missing "/word/footnotes.xml" "officedocument.wordprocessingml.footnotes")
                                              (missing "/docProps/core.xml" "package.core-properties"))))))))
@@ -419,15 +532,16 @@ ContentType=\"application/vnd.openxmlformats-~a+xml\"/>"
 are, its headers and footers filled, each with its own relations when the
 note adds pictures to it, those in place of the template's own relations of
 that header; the template's design for Tuatara left out."
-  (let ((made '()))
+  (let ((made '()) (headers (docx-template-header-names parts)))
     (let ((others
            (loop for (name . octets) in parts
                  ;; what the template says of its design for Tuatara, never in the document
                  unless (string= name *template-design-file*)
-                 append (if (docx-header-part-p name)
+                 append (if (member name headers :test #'string=)
                             ;; a picture in a header is named in the header's own relations
                             (let* ((*docx-part* name)
-                                   (filled (docx-fill-xml (template-part-text parts name)))
+                                   (filled (office-without-body (docx-fill-xml (template-part-text parts name))
+                                                                *office-body-in-header*))
                                    (relations (docx-template-part-relations parts name)))
                               (setf made (append relations made))
                               (cons (cons name filled) relations))
@@ -441,7 +555,8 @@ that header; the template's design for Tuatara left out."
 text written: the template's document filled, its styles with Tuatara's
 added where it has none of that name, its lists and footnotes with the
 note's, its relations and types with the pictures and links the note adds."
-  (setf (org-export-refused *org-export*) (template-refused-pictures (docx-template-text parts)))
+  (template-take-in (docx-template-text parts))
+  (docx-template-note-places-left parts)
   ;; in this order: filling the document names its pictures in the relations, filling the headers adds theirs
   (let* ((document (docx-template-document parts body))
          (styles (docx-template-styles parts))

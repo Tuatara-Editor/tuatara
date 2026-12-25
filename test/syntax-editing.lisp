@@ -1959,3 +1959,26 @@ SELECTING, the matches of its second step given up once."
                                    (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer)))))))
       (sb-int:unencapsulate 'tuatara.syntax:matches-found 'counted))
     (is = 1 started "jobs started")))
+
+(define-test (syntax lines-asked-for-meanwhile-indented-to-the-last)
+  ;; lines to indent asked for while others are indented in the background: the last of them too
+  (let* ((half (format nil "fn a() {~%~{~a~%~}}~%" (loop repeat 6 collect "x();")))
+         (tuatara.defaults::*indent-later-lines* 3) (asked '()) (indented nil))
+    (flet ((settled (f)
+             (declare (ignore f))
+             (let ((buffer (tuatara.command:current-buffer)))
+               (and (null (tuatara.runtime:jobs-of buffer))
+                    (null (tuatara.buffer:buffer-local buffer 'tuatara.defaults::indent-later))))))
+      (session-on-deep-rust
+       (list (lambda ()
+               (let ((buffer (tuatara.command:current-buffer)) (size (length half)))
+                 (push (tuatara.defaults::indent-lines buffer 0 size :later t) asked)
+                 ;; the second function's lines but its closing bracket
+                 (push (tuatara.defaults::indent-lines buffer size (- (* 2 size) 3) :later t) asked)))
+             (session-awaited #'settled
+                              :then (list (lambda ()
+                                            (setf indented (tuatara.buffer:buffer-string
+                                                            (tuatara.command:current-buffer)))))))
+       :text (concatenate 'string half half)))
+    (is equal '(:later :later) asked)
+    (is equal '(0 4 4 4 4 4 4 0 0 4 4 4 4 4 4 0) (subseq (line-indents indented) 0 16))))

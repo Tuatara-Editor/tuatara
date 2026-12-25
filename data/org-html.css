@@ -66,7 +66,7 @@ nav.contents ol { padding-left: 22px; }
 blockquote { margin: 16px 0; padding-left: 16px; border-left: 3px solid var(--rule); }
 .centre { text-align: center; }
 p.verse { white-space: pre-line; }
-.todo { color: var(--amber); font-weight: 600; }
+.todo { color: var(--todo); font-weight: 600; }
 .tag, .timestamp, .priority { color: var(--soft); font-size: 0.85em; }
 .redacted { background: var(--fg); color: var(--fg); }
 .footnotes { border-top: 1px solid var(--rule); margin-top: 40px; font-size: 15px; }

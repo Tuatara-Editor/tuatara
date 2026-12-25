@@ -67,10 +67,9 @@ case "$processor" in
 esac
 appimagetool="$tools_dir/appimagetool-$processor.AppImage"
 
-fetch() { checked_download "$@" || exit 1; }
 mkdir -p "$tools_dir"
-fetch "$excludelist_url" "$tools_dir/excludelist" "$excludelist_sha256"
-fetch "$appimagetool_url" "$appimagetool" "$appimagetool_sha256"
+checked_download "$excludelist_url" "$tools_dir/excludelist" "$excludelist_sha256"
+checked_download "$appimagetool_url" "$appimagetool" "$appimagetool_sha256"
 runtime="$(appimage_runtime "$tools_dir" "$processor")" || exit 1
 chmod +x "$appimagetool"
 
@@ -78,7 +77,7 @@ tools/release.sh >/dev/null
 rm -rf "$root/build/appimage"
 mkdir -p "$appdir/lib"
 cp -a build/release/tuatara "$appdir/tuatara"
-# no man path to install the pages on: --help and the handbooks say what they do
+# no man path to install the pages on: --help and the manual say what they do
 rm -rf "$appdir/tuatara/man"
 
 # the libraries, from the Ubuntu image: those the program loads (libzstd, which the
@@ -140,8 +139,7 @@ cp "$manifest" "$appdir/tuatara/licenses/bundled-libraries.txt"
 # saying it runs from the AppImage; --install-desktop and --remove-desktop put it in
 # the desktop's applications and take it out (tools/install-desktop.sh, inside
 # it).
-{
-  cat <<'APPRUN'
+cat > "$appdir/AppRun" <<'APPRUN'
 #!/bin/sh
 here="$(dirname "$(readlink -f "$0")")"
 export TUATARA_APPIMAGE=1
@@ -154,7 +152,6 @@ export TUATARA_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
 export LD_LIBRARY_PATH="$here/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$here/tuatara/tuatara" "$@"
 APPRUN
-} > "$appdir/AppRun"
 chmod +x "$appdir/AppRun"
 cp tools/install-desktop.sh "$appdir/install-desktop.sh"
 # the application's entry, the one an AppImage holds, written by the program as

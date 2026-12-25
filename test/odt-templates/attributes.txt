@@ -1,0 +1,1035 @@
+# The attributes of OpenDocument texts, each with elements that have it: from the schema of OpenDocument 1.3
+# with LibreOffice's additions, and from documents LibreOffice wrote.
+css3t:text-justify style:paragraph-properties style:table-cell-properties
+draw:align draw:glue-point
+draw:angle draw:gradient draw:opacity
+draw:archive draw:applet
+draw:auto-grow-height loext:graphic-properties style:graphic-properties
+draw:auto-grow-width loext:graphic-properties style:graphic-properties
+draw:background-size style:drawing-page-properties
+draw:blue loext:graphic-properties style:graphic-properties
+draw:border draw:gradient draw:opacity
+draw:caption-angle loext:graphic-properties style:graphic-properties
+draw:caption-angle-type loext:graphic-properties style:graphic-properties
+draw:caption-escape loext:graphic-properties style:graphic-properties
+draw:caption-escape-direction loext:graphic-properties style:graphic-properties
+draw:caption-fit-line-length loext:graphic-properties style:graphic-properties
+draw:caption-gap loext:graphic-properties style:graphic-properties
+draw:caption-id draw:caption draw:circle draw:frame
+draw:caption-line-length loext:graphic-properties style:graphic-properties
+draw:caption-point-x draw:caption office:annotation
+draw:caption-point-y draw:caption office:annotation
+draw:caption-type loext:graphic-properties style:graphic-properties
+draw:chain-next-name draw:text-box
+draw:class-id draw:object-ole
+draw:class-names draw:caption draw:circle draw:frame
+draw:code draw:applet
+draw:color draw:hatch
+draw:color-inversion loext:graphic-properties style:graphic-properties
+draw:color-mode loext:graphic-properties style:graphic-properties
+draw:concave draw:regular-polygon
+draw:concentric-gradient-fill-allowed draw:enhanced-geometry
+draw:contrast loext:graphic-properties style:graphic-properties
+draw:control draw:control
+draw:copy-of draw:frame
+draw:corner-radius draw:caption draw:rect draw:text-box
+draw:corners draw:regular-polygon
+draw:cx draw:gradient draw:opacity
+draw:cy draw:gradient draw:opacity
+draw:data draw:custom-shape
+draw:decimal-places loext:graphic-properties style:graphic-properties
+draw:display draw:layer
+draw:display-name draw:fill-image draw:gradient draw:hatch draw:marker draw:opacity draw:stroke-dash
+draw:distance draw:hatch draw:stroke-dash
+draw:dots1 draw:stroke-dash
+draw:dots1-length draw:stroke-dash
+draw:dots2 draw:stroke-dash
+draw:dots2-length draw:stroke-dash
+draw:draw-aspect loext:graphic-properties style:graphic-properties
+draw:end draw:opacity
+draw:end-angle draw:circle draw:ellipse
+draw:end-color draw:gradient
+draw:end-glue-point draw:connector
+draw:end-guide loext:graphic-properties style:graphic-properties
+draw:end-intensity draw:gradient
+draw:end-line-spacing-horizontal loext:graphic-properties style:graphic-properties
+draw:end-line-spacing-vertical loext:graphic-properties style:graphic-properties
+draw:end-shape draw:connector
+draw:engine draw:custom-shape
+draw:enhanced-path draw:enhanced-geometry
+draw:escape-direction draw:glue-point
+draw:extrusion draw:enhanced-geometry
+draw:extrusion-allowed draw:enhanced-geometry
+draw:extrusion-brightness draw:enhanced-geometry
+draw:extrusion-color draw:enhanced-geometry
+draw:extrusion-depth draw:enhanced-geometry
+draw:extrusion-diffusion draw:enhanced-geometry
+draw:extrusion-first-light-direction draw:enhanced-geometry
+draw:extrusion-first-light-harsh draw:enhanced-geometry
+draw:extrusion-first-light-level draw:enhanced-geometry
+draw:extrusion-light-face draw:enhanced-geometry
+draw:extrusion-metal draw:enhanced-geometry
+draw:extrusion-number-of-line-segments draw:enhanced-geometry
+draw:extrusion-origin draw:enhanced-geometry
+draw:extrusion-rotation-angle draw:enhanced-geometry
+draw:extrusion-rotation-center draw:enhanced-geometry
+draw:extrusion-second-light-direction draw:enhanced-geometry
+draw:extrusion-second-light-harsh draw:enhanced-geometry
+draw:extrusion-second-light-level draw:enhanced-geometry
+draw:extrusion-shininess draw:enhanced-geometry
+draw:extrusion-skew draw:enhanced-geometry
+draw:extrusion-specularity draw:enhanced-geometry
+draw:extrusion-viewpoint draw:enhanced-geometry
+draw:fill loext:graphic-properties style:drawing-page-properties style:graphic-properties style:header-footer-properties style:page-layout-properties
+draw:fill-color loext:graphic-properties style:drawing-page-properties style:graphic-properties style:header-footer-properties style:page-layout-properties
+draw:fill-gradient-name loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:fill-hatch-name loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:fill-hatch-solid loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:fill-image-height loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:fill-image-name loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:fill-image-ref-point loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:fill-image-ref-point-x loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:fill-image-ref-point-y loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:fill-image-width loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:filter-name draw:image
+draw:fit-to-contour loext:graphic-properties style:graphic-properties
+draw:fit-to-size loext:graphic-properties style:graphic-properties
+draw:formula draw:equation
+draw:frame-display-border loext:graphic-properties style:graphic-properties
+draw:frame-display-scrollbar loext:graphic-properties style:graphic-properties
+draw:frame-margin-horizontal loext:graphic-properties style:graphic-properties
+draw:frame-margin-vertical loext:graphic-properties style:graphic-properties
+draw:frame-name draw:floating-frame
+draw:gamma loext:graphic-properties style:graphic-properties
+draw:glue-point-leaving-directions draw:enhanced-geometry
+draw:glue-point-type draw:enhanced-geometry
+draw:glue-points draw:enhanced-geometry
+draw:gradient-step-count loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:green loext:graphic-properties style:graphic-properties
+draw:guide-distance loext:graphic-properties style:graphic-properties
+draw:guide-overhang loext:graphic-properties style:graphic-properties
+draw:handle-mirror-horizontal draw:handle
+draw:handle-mirror-vertical draw:handle
+draw:handle-polar draw:handle
+draw:handle-position draw:handle
+draw:handle-radius-range-maximum draw:handle
+draw:handle-radius-range-minimum draw:handle
+draw:handle-range-x-maximum draw:handle
+draw:handle-range-x-minimum draw:handle
+draw:handle-range-y-maximum draw:handle
+draw:handle-range-y-minimum draw:handle
+draw:handle-switched draw:handle
+draw:id draw:frame draw:glue-point draw:text-box
+draw:image-opacity loext:graphic-properties style:graphic-properties
+draw:kind draw:circle draw:ellipse
+draw:layer draw:caption draw:circle draw:frame
+draw:line-distance loext:graphic-properties style:graphic-properties
+draw:line-skew draw:connector
+draw:luminance loext:graphic-properties style:graphic-properties
+draw:marker-end loext:graphic-properties style:graphic-properties
+draw:marker-end-center loext:graphic-properties style:graphic-properties
+draw:marker-end-width loext:graphic-properties style:graphic-properties
+draw:marker-start loext:graphic-properties style:graphic-properties
+draw:marker-start-center loext:graphic-properties style:graphic-properties
+draw:marker-start-width loext:graphic-properties style:graphic-properties
+draw:master-page-name draw:page
+draw:may-script draw:applet
+draw:measure-align loext:graphic-properties style:graphic-properties
+draw:measure-vertical-align loext:graphic-properties style:graphic-properties
+draw:mime-type draw:image draw:plugin
+draw:mirror-horizontal draw:enhanced-geometry
+draw:mirror-vertical draw:enhanced-geometry
+draw:modifiers draw:enhanced-geometry
+draw:name draw:custom-shape draw:equation draw:fill-image draw:frame draw:g draw:gradient draw:hatch draw:image-map draw:layer draw:line draw:marker draw:page draw:param draw:stroke-dash style:background-image
+draw:nav-order draw:page
+draw:nohref draw:area-circle draw:area-polygon draw:area-rectangle
+draw:notify-on-update-of-ranges draw:object
+draw:object draw:applet
+draw:ole-draw-aspect loext:graphic-properties style:graphic-properties
+draw:opacity loext:graphic-properties style:drawing-page-properties style:header-footer-properties style:page-layout-properties
+draw:opacity-name loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:page-number draw:page-thumbnail
+draw:parallel loext:graphic-properties style:graphic-properties
+draw:path-stretchpoint-x draw:enhanced-geometry
+draw:path-stretchpoint-y draw:enhanced-geometry
+draw:placing loext:graphic-properties style:graphic-properties
+draw:points draw:area-polygon draw:contour-polygon draw:polygon
+draw:protected draw:layer
+draw:recreate-on-edit draw:contour-path draw:contour-polygon
+draw:red loext:graphic-properties style:graphic-properties
+draw:rotation draw:hatch
+draw:secondary-fill-color loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:shadow loext:graphic-properties style:graphic-properties
+draw:shadow-color loext:graphic-properties style:graphic-properties
+draw:shadow-offset-x loext:graphic-properties style:graphic-properties
+draw:shadow-offset-y loext:graphic-properties style:graphic-properties
+draw:shadow-opacity loext:graphic-properties style:graphic-properties
+draw:sharpness draw:regular-polygon
+draw:show-unit loext:graphic-properties style:graphic-properties
+draw:start draw:opacity
+draw:start-angle draw:circle draw:ellipse
+draw:start-color draw:gradient
+draw:start-glue-point draw:connector
+draw:start-guide loext:graphic-properties style:graphic-properties
+draw:start-intensity draw:gradient
+draw:start-line-spacing-horizontal loext:graphic-properties style:graphic-properties
+draw:start-line-spacing-vertical loext:graphic-properties style:graphic-properties
+draw:start-shape draw:connector
+draw:stroke loext:graphic-properties style:graphic-properties
+draw:stroke-dash loext:graphic-properties style:graphic-properties
+draw:stroke-dash-names loext:graphic-properties style:graphic-properties
+draw:stroke-linejoin loext:graphic-properties style:graphic-properties
+draw:style draw:gradient draw:hatch draw:stroke-dash
+draw:style-name draw:custom-shape draw:frame draw:line style:master-page
+draw:symbol-color loext:graphic-properties style:graphic-properties
+draw:text-areas draw:enhanced-geometry
+draw:text-path draw:enhanced-geometry
+draw:text-path-allowed draw:enhanced-geometry
+draw:text-path-mode draw:enhanced-geometry
+draw:text-path-same-letter-heights draw:enhanced-geometry
+draw:text-path-scale draw:enhanced-geometry
+draw:text-rotate-angle draw:enhanced-geometry
+draw:text-style-name draw:custom-shape draw:frame draw:line
+draw:textarea-horizontal-align loext:graphic-properties style:graphic-properties
+draw:textarea-vertical-align loext:graphic-properties style:graphic-properties
+draw:tile-repeat-offset loext:graphic-properties style:drawing-page-properties style:graphic-properties
+draw:transform draw:caption draw:circle draw:connector
+draw:type draw:connector draw:enhanced-geometry
+draw:unit loext:graphic-properties style:graphic-properties
+draw:value draw:param
+draw:visible-area-height loext:graphic-properties style:graphic-properties
+draw:visible-area-left loext:graphic-properties style:graphic-properties
+draw:visible-area-top loext:graphic-properties style:graphic-properties
+draw:visible-area-width loext:graphic-properties style:graphic-properties
+draw:wrap-influence-on-position loext:graphic-properties style:graphic-properties
+draw:z-index draw:custom-shape draw:frame draw:line
+drawooo:enhanced-path draw:enhanced-geometry
+drawooo:sub-view-size draw:enhanced-geometry
+fo:background-color style:graphic-properties style:header-footer-properties style:page-layout-properties style:paragraph-properties style:section-properties style:table-cell-properties style:text-properties
+fo:border style:graphic-properties style:page-layout-properties style:paragraph-properties style:table-cell-properties
+fo:border-bottom loext:graphic-properties style:paragraph-properties style:table-cell-properties
+fo:border-left loext:graphic-properties style:paragraph-properties style:table-cell-properties
+fo:border-right loext:graphic-properties style:paragraph-properties style:table-cell-properties
+fo:border-top loext:graphic-properties style:paragraph-properties style:table-cell-properties
+fo:break-after style:paragraph-properties style:table-column-properties style:table-properties
+fo:break-before style:paragraph-properties style:table-column-properties style:table-properties
+fo:clip loext:graphic-properties style:graphic-properties
+fo:color style:text-properties
+fo:column-count style:columns
+fo:column-gap style:columns
+fo:country style:text-properties text:alphabetical-index-source text:bibliography-configuration
+fo:end-indent style:column
+fo:font-family style:text-properties
+fo:font-size style:text-properties
+fo:font-style style:text-properties
+fo:font-variant style:text-properties
+fo:font-weight style:text-properties
+fo:height style:list-level-properties
+fo:hyphenate style:text-properties
+fo:hyphenation-keep style:paragraph-properties
+fo:hyphenation-ladder-count style:paragraph-properties
+fo:hyphenation-push-char-count style:text-properties
+fo:hyphenation-remain-char-count style:text-properties
+fo:keep-together style:paragraph-properties style:table-row-properties
+fo:keep-with-next style:paragraph-properties style:table-properties
+fo:language style:text-properties text:alphabetical-index-source text:bibliography-configuration
+fo:letter-spacing style:text-properties
+fo:line-height style:paragraph-properties
+fo:margin loext:graphic-properties style:graphic-properties style:header-footer-properties
+fo:margin-bottom style:graphic-properties style:header-footer-properties style:page-layout-properties style:paragraph-properties style:table-properties
+fo:margin-left style:graphic-properties style:header-footer-properties style:list-level-label-alignment style:page-layout-properties style:paragraph-properties style:table-properties
+fo:margin-right style:graphic-properties style:header-footer-properties style:page-layout-properties style:paragraph-properties style:table-properties
+fo:margin-top style:graphic-properties style:header-footer-properties style:page-layout-properties style:paragraph-properties style:table-properties
+fo:max-height draw:text-box loext:graphic-properties style:graphic-properties
+fo:max-width draw:text-box loext:graphic-properties style:graphic-properties
+fo:min-height draw:text-box style:graphic-properties style:header-footer-properties
+fo:min-width draw:text-box loext:graphic-properties style:graphic-properties
+fo:orphans style:paragraph-properties
+fo:padding style:graphic-properties style:page-layout-properties style:paragraph-properties style:table-cell-properties
+fo:padding-bottom loext:graphic-properties style:graphic-properties style:table-cell-properties
+fo:padding-left loext:graphic-properties style:graphic-properties style:table-cell-properties
+fo:padding-right loext:graphic-properties style:graphic-properties style:table-cell-properties
+fo:padding-top loext:graphic-properties style:graphic-properties style:table-cell-properties
+fo:page-height style:page-layout-properties
+fo:page-width style:page-layout-properties
+fo:script style:text-properties text:alphabetical-index-source text:bibliography-configuration
+fo:space-after style:column
+fo:space-before style:column
+fo:start-indent style:column
+fo:text-align style:list-level-properties style:paragraph-properties
+fo:text-align-last style:paragraph-properties
+fo:text-indent style:list-level-label-alignment style:paragraph-properties
+fo:text-shadow style:text-properties
+fo:text-transform style:text-properties
+fo:widows style:paragraph-properties
+fo:width style:list-level-properties
+fo:wrap-option loext:graphic-properties style:graphic-properties style:table-cell-properties
+form:apply-design-mode office:forms
+form:apply-filter form:form
+form:automatic-focus office:forms
+form:control-implementation form:form
+form:name form:form
+form:property-name form:property
+grddl:transformation office:document-content
+loext:alias loext:content-control
+loext:allow-overlap loext:graphic-properties style:graphic-properties
+loext:border style:text-properties
+loext:border-bottom style:text-properties
+loext:border-left style:text-properties
+loext:border-right style:text-properties
+loext:border-top style:text-properties
+loext:bounciness loext:animatePhysics
+loext:can-add-comment loext:signatureline
+loext:char-shading-value style:text-properties
+loext:color loext:color
+loext:color-type loext:gradient-stop
+loext:color-value loext:gradient-stop
+loext:condition text:bookmark-start
+loext:custom-leader-lines style:chart-properties
+loext:decorative style:graphic-properties
+loext:delete-columns loext:table-protection
+loext:delete-rows loext:table-protection
+loext:density loext:animatePhysics
+loext:external-data style:chart-properties
+loext:font-optical-sizing style:text-properties
+loext:font-style svg:definition-src svg:font-face-uri
+loext:font-weight svg:definition-src svg:font-face-uri
+loext:glow-color loext:graphic-properties style:graphic-properties
+loext:glow-radius loext:graphic-properties style:graphic-properties
+loext:glow-transparency loext:graphic-properties style:graphic-properties
+loext:hidden text:bookmark-start
+loext:hyphenation-compound-push-char-count style:text-properties
+loext:hyphenation-compound-remain-char-count style:text-properties
+loext:hyphenation-keep-line style:paragraph-properties
+loext:hyphenation-keep-type style:paragraph-properties
+loext:hyphenation-no-caps style:text-properties
+loext:hyphenation-no-last-word style:text-properties
+loext:hyphenation-word-char-count style:text-properties
+loext:hyphenation-zone style:text-properties
+loext:id loext:signatureline
+loext:insert-columns loext:table-protection
+loext:insert-rows loext:table-protection
+loext:label-followed-by style:list-level-label-alignment
+loext:major-origin style:chart-properties
+loext:margin-gutter style:page-layout-properties
+loext:max-numerator-digits number:fraction
+loext:name loext:color loext:theme loext:theme-colors
+loext:num-list-format text:list-level-style-bullet text:list-level-style-number text:outline-level-style
+loext:opacity style:text-properties
+loext:outline-content-visible text:index-entry-chapter
+loext:padding style:text-properties
+loext:padding-bottom style:text-properties
+loext:padding-left style:text-properties
+loext:padding-right style:text-properties
+loext:padding-top style:text-properties
+loext:paragraph-composer style:paragraph-properties
+loext:protection-key-digest-algorithm-2 loext:table office:spreadsheet table:table
+loext:qrcode-border loext:qrcode
+loext:qrcode-errorcorrection loext:qrcode
+loext:reference-language text:bookmark-ref text:note-ref text:reference-ref
+loext:regression-extrapolate-backward style:chart-properties
+loext:regression-extrapolate-forward style:chart-properties
+loext:regression-force-intercept style:chart-properties
+loext:regression-intercept-value style:chart-properties
+loext:regression-max-degree style:chart-properties
+loext:regression-name style:chart-properties
+loext:regression-period style:chart-properties
+loext:rel-height-rel draw:custom-shape draw:frame loext:graphic-properties
+loext:rel-width-rel draw:custom-shape draw:frame loext:graphic-properties
+loext:resolved office:annotation
+loext:ruby-position style:ruby-properties
+loext:select-protected-cells loext:table-protection
+loext:select-unprotected-cells loext:table-protection
+loext:shadow style:text-properties
+loext:shadow-blur loext:graphic-properties style:graphic-properties
+loext:show-sign-date loext:signatureline
+loext:signing-instructions loext:signatureline
+loext:softedge-radius loext:graphic-properties style:graphic-properties
+loext:std-weight style:chart-properties
+loext:suggested-signer-email loext:signatureline
+loext:suggested-signer-name loext:signatureline
+loext:suggested-signer-title loext:signatureline
+loext:tab-stop-distance style:paragraph-properties
+loext:try-staggering-first style:chart-properties
+loext:velocity-x loext:animatePhysics
+loext:velocity-y loext:animatePhysics
+loext:vertical-justify style:paragraph-properties style:table-cell-properties
+loext:vertical-rel loext:graphic-properties style:graphic-properties style:list-level-properties
+loext:writing-mode loext:graphic-properties style:graphic-properties style:page-layout-properties
+loext:x number:text
+number:automatic-order number:currency-style number:date-style
+number:calendar number:day number:day-of-week number:era
+number:country number:boolean-style number:currency-style number:date-style
+number:decimal-places number:number number:scientific-number number:seconds
+number:decimal-replacement number:number
+number:denominator-value number:fraction
+number:display-factor number:number
+number:exponent-interval number:scientific-number
+number:forced-exponent-sign number:scientific-number
+number:format-source number:date-style number:time-style
+number:grouping number:fraction number:number number:scientific-number
+number:language number:boolean-style number:currency-style number:currency-symbol
+number:max-denominator-value number:fraction
+number:min-decimal-places number:number number:scientific-number
+number:min-denominator-digits number:fraction
+number:min-exponent-digits number:scientific-number
+number:min-integer-digits number:fraction number:number number:scientific-number
+number:min-numerator-digits number:fraction
+number:position number:embedded-text
+number:possessive-form number:month
+number:rfc-language-tag number:boolean-style number:currency-style number:currency-symbol
+number:script number:boolean-style number:currency-style number:currency-symbol
+number:style number:day number:month number:year
+number:textual number:month
+number:title number:boolean-style number:currency-style number:date-style number:number-style
+number:transliteration-country number:boolean-style number:currency-style number:date-style
+number:transliteration-format number:boolean-style number:currency-style number:date-style
+number:transliteration-language number:boolean-style number:currency-style number:date-style
+number:transliteration-style number:boolean-style number:currency-style number:date-style
+number:truncate-on-overflow number:time-style
+office:automatic-update office:dde-source text:dde-connection-decl
+office:boolean-value form:property loext:covered-table-cell loext:table-cell
+office:conversion-mode office:dde-source
+office:currency loext:covered-table-cell loext:table-cell table:change-track-table-cell
+office:date-value loext:covered-table-cell loext:table-cell table:table-cell
+office:dde-application office:dde-source text:dde-connection-decl
+office:dde-item office:dde-source text:dde-connection-decl
+office:dde-topic office:dde-source text:dde-connection-decl
+office:display office:annotation
+office:mimetype office:document
+office:name draw:a draw:area-rectangle office:text text:a
+office:server-map draw:a
+office:string-value form:property table:table-cell text:user-field-decl
+office:target-frame form:form
+office:target-frame-name draw:a draw:area-rectangle text:a
+office:time-value loext:covered-table-cell loext:table-cell table:change-track-table-cell
+office:title draw:a text:a
+office:value loext:covered-table-cell table:table-cell text:user-field-decl
+office:value-type form:property table:table-cell text:user-field-decl
+office:version office:document office:document-content office:document-styles
+office:x office:body
+officeooo:paragraph-rsid style:text-properties
+officeooo:rsid style:text-properties
+script:event-name script:event-listener
+script:language script:event-listener
+script:macro-name script:event-listener
+style:adjustment style:footnote-sep
+style:apply-style-name style:map
+style:auto-text-indent style:paragraph-properties
+style:auto-update style:style
+style:background-transparency loext:graphic-properties style:graphic-properties style:paragraph-properties
+style:base-cell-address style:map
+style:border-line-width loext:graphic-properties style:graphic-properties style:header-footer-properties
+style:border-line-width-bottom loext:graphic-properties style:paragraph-properties style:table-cell-properties
+style:border-line-width-left loext:graphic-properties style:graphic-properties style:header-footer-properties
+style:border-line-width-right loext:graphic-properties style:graphic-properties style:header-footer-properties
+style:border-line-width-top loext:graphic-properties style:graphic-properties style:header-footer-properties
+style:cell-protect style:table-cell-properties
+style:char style:tab-stop
+style:class style:style
+style:color style:column-sep style:footnote-sep
+style:column-width style:table-column-properties
+style:condition style:map
+style:contextual-spacing style:paragraph-properties
+style:country-asian style:text-properties
+style:country-complex style:text-properties
+style:data-style-name style:style text:creation-date text:date
+style:decimal-places style:table-cell-properties
+style:default-outline-level style:style
+style:diagonal-bl-tr style:table-cell-properties
+style:diagonal-bl-tr-widths style:table-cell-properties
+style:diagonal-tl-br style:table-cell-properties
+style:diagonal-tl-br-widths style:table-cell-properties
+style:direction style:chart-properties style:table-cell-properties
+style:display style:footer style:footer-first style:footer-left
+style:display-name style:master-page style:style text:list-style
+style:distance style:drop-cap
+style:distance-after-sep style:footnote-sep
+style:distance-before-sep style:footnote-sep
+style:dynamic-spacing style:header-footer-properties
+style:editable loext:graphic-properties style:graphic-properties style:section-properties
+style:family style:default-style style:style
+style:filter-name style:background-image
+style:first-page-number style:page-layout-properties
+style:flow-with-text loext:graphic-properties style:graphic-properties
+style:font-adornments style:font-face
+style:font-charset style:font-face style:text-properties
+style:font-charset-asian style:text-properties
+style:font-charset-complex style:text-properties
+style:font-family-asian style:text-properties
+style:font-family-complex style:text-properties
+style:font-family-generic style:font-face style:text-properties
+style:font-family-generic-asian style:text-properties
+style:font-family-generic-complex style:text-properties
+style:font-independent-line-spacing style:paragraph-properties
+style:font-name style:list-level-properties style:text-properties
+style:font-name-asian style:text-properties
+style:font-name-complex style:text-properties
+style:font-pitch style:font-face style:text-properties
+style:font-pitch-asian style:text-properties
+style:font-pitch-complex style:text-properties
+style:font-relief style:text-properties
+style:font-size-asian style:text-properties
+style:font-size-complex style:text-properties
+style:font-size-rel style:text-properties
+style:font-size-rel-asian style:text-properties
+style:font-size-rel-complex style:text-properties
+style:font-style-asian style:text-properties
+style:font-style-complex style:text-properties
+style:font-style-name style:text-properties
+style:font-style-name-asian style:text-properties
+style:font-style-name-complex style:text-properties
+style:font-weight-asian style:text-properties
+style:font-weight-complex style:text-properties
+style:footnote-max-height style:page-layout-properties
+style:glyph-orientation-vertical style:table-cell-properties
+style:height style:column-sep
+style:horizontal-pos loext:graphic-properties style:graphic-properties
+style:horizontal-rel loext:graphic-properties style:graphic-properties
+style:join-border style:paragraph-properties
+style:justify-single-word style:paragraph-properties
+style:language-asian style:text-properties
+style:language-complex style:text-properties
+style:layout-grid-base-height style:page-layout-properties
+style:layout-grid-base-width style:page-layout-properties
+style:layout-grid-color style:page-layout-properties
+style:layout-grid-display style:page-layout-properties
+style:layout-grid-lines style:page-layout-properties
+style:layout-grid-mode style:page-layout-properties
+style:layout-grid-print style:page-layout-properties
+style:layout-grid-ruby-below style:page-layout-properties
+style:layout-grid-ruby-height style:page-layout-properties
+style:layout-grid-snap-to style:page-layout-properties
+style:layout-grid-standard-mode style:page-layout-properties
+style:leader-char text:index-entry-tab-stop
+style:leader-color style:tab-stop
+style:leader-style style:tab-stop
+style:leader-text style:tab-stop
+style:leader-text-style style:tab-stop
+style:leader-type style:tab-stop
+style:leader-width style:tab-stop
+style:length style:drop-cap
+style:letter-kerning style:text-properties
+style:line-break style:paragraph-properties
+style:line-height-at-least style:paragraph-properties
+style:line-spacing style:paragraph-properties
+style:line-style style:footnote-sep
+style:lines style:drop-cap
+style:list-level style:style
+style:list-style-name style:style
+style:master-page-name style:style
+style:may-break-between-rows style:table-properties
+style:min-row-height style:table-row-properties
+style:mirror loext:graphic-properties style:graphic-properties
+style:name number:date-style style:font-face style:master-page style:page-layout style:presentation-page-layout style:style text:list-style text:outline-style
+style:next-style-name style:master-page style:style
+style:num-format style:page-layout-properties text:linenumbering-configuration text:list-level-style-number text:notes-configuration text:outline-level-style text:page-count
+style:num-letter-sync style:page-layout-properties text:character-count text:database-row-number
+style:num-prefix style:page-layout-properties text:list-level-style-bullet text:list-level-style-number
+style:num-suffix style:page-layout-properties text:list-level-style-bullet text:list-level-style-number
+style:number-wrapped-paragraphs loext:graphic-properties style:graphic-properties
+style:overflow-behavior loext:graphic-properties style:graphic-properties
+style:page-layout-name style:handout-master style:master-page
+style:page-number style:paragraph-properties style:table-properties
+style:page-usage style:page-layout
+style:paper-tray-name style:page-layout-properties
+style:parent-style-name style:style
+style:percentage-data-style-name style:style
+style:position style:background-image style:tab-stop text:index-entry-tab-stop
+style:print style:page-layout-properties
+style:print-content loext:graphic-properties style:graphic-properties style:table-cell-properties
+style:print-orientation style:page-layout-properties
+style:print-page-order style:page-layout-properties
+style:protect loext:graphic-properties style:graphic-properties style:section-properties
+style:punctuation-wrap style:paragraph-properties
+style:register-true style:paragraph-properties
+style:register-truth-ref-style-name style:page-layout-properties
+style:rel-column-width style:table-column-properties
+style:rel-height draw:custom-shape draw:frame loext:graphic-properties
+style:rel-width style:column style:footnote-sep style:table-properties
+style:repeat loext:graphic-properties style:background-image style:drawing-page-properties
+style:repeat-content style:table-cell-properties
+style:rfc-language-tag style:text-properties text:alphabetical-index-source text:bibliography-configuration
+style:rfc-language-tag-asian style:text-properties
+style:rfc-language-tag-complex style:text-properties
+style:rotation-align style:table-cell-properties
+style:rotation-angle style:chart-properties style:table-cell-properties
+style:row-height style:table-row-properties
+style:ruby-align style:ruby-properties
+style:ruby-position style:ruby-properties
+style:run-through loext:graphic-properties style:graphic-properties
+style:scale-to style:page-layout-properties
+style:scale-to-X style:page-layout-properties
+style:scale-to-Y style:page-layout-properties
+style:scale-to-pages style:page-layout-properties
+style:script-asian style:text-properties
+style:script-complex style:text-properties
+style:script-type style:text-properties
+style:shadow loext:graphic-properties style:graphic-properties style:paragraph-properties
+style:shrink-to-fit loext:graphic-properties style:graphic-properties style:table-cell-properties
+style:snap-to-layout-grid style:paragraph-properties
+style:style style:column-sep
+style:style-name style:drop-cap
+style:tab-stop-distance style:paragraph-properties
+style:table-centering style:page-layout-properties
+style:text-align-source style:table-cell-properties
+style:text-autospace style:paragraph-properties
+style:text-blinking style:text-properties
+style:text-combine style:text-properties
+style:text-combine-end-char style:text-properties
+style:text-combine-start-char style:text-properties
+style:text-emphasize style:text-properties
+style:text-line-through-color style:text-properties
+style:text-line-through-mode style:text-properties
+style:text-line-through-style style:text-properties
+style:text-line-through-text style:text-properties
+style:text-line-through-text-style style:text-properties
+style:text-line-through-type style:text-properties
+style:text-line-through-width style:text-properties
+style:text-outline style:text-properties
+style:text-overline-color style:text-properties
+style:text-overline-mode style:text-properties
+style:text-overline-style style:text-properties
+style:text-overline-type style:text-properties
+style:text-overline-width style:text-properties
+style:text-position style:text-properties
+style:text-rotation-angle style:text-properties
+style:text-rotation-scale style:text-properties
+style:text-scale style:text-properties
+style:text-underline-color style:text-properties
+style:text-underline-mode style:text-properties
+style:text-underline-style style:text-properties
+style:text-underline-type style:text-properties
+style:text-underline-width style:text-properties
+style:type style:tab-stop text:index-entry-tab-stop
+style:use-optimal-column-width style:table-column-properties
+style:use-optimal-row-height style:table-row-properties
+style:use-window-font-color style:text-properties
+style:vertical-align style:column-sep style:paragraph-properties style:table-cell-properties
+style:vertical-justify style:paragraph-properties style:table-cell-properties
+style:vertical-pos loext:graphic-properties style:graphic-properties style:list-level-properties
+style:vertical-rel loext:graphic-properties style:graphic-properties style:list-level-properties
+style:volatile number:boolean-style number:currency-style number:date-style
+style:width style:column-sep style:footnote-sep style:table-properties
+style:with-tab text:index-entry-tab-stop
+style:wrap loext:graphic-properties style:graphic-properties
+style:wrap-contour loext:graphic-properties style:graphic-properties
+style:wrap-contour-mode loext:graphic-properties style:graphic-properties
+style:wrap-dynamic-threshold loext:graphic-properties style:graphic-properties
+style:writing-mode style:graphic-properties style:page-layout-properties style:paragraph-properties
+style:writing-mode-automatic style:paragraph-properties
+svg:accent-height style:font-face
+svg:alphabetic style:font-face
+svg:ascent style:font-face
+svg:bbox style:font-face
+svg:cap-height style:font-face
+svg:cx draw:area-circle draw:circle draw:ellipse
+svg:cy draw:area-circle draw:circle draw:ellipse
+svg:d draw:connector draw:contour-path draw:marker
+svg:descent style:font-face
+svg:fill-rule loext:graphic-properties style:drawing-page-properties style:graphic-properties
+svg:font-family style:font-face
+svg:font-size style:font-face
+svg:font-stretch style:font-face
+svg:font-style style:font-face
+svg:font-variant style:font-face
+svg:font-weight style:font-face
+svg:fx svg:radialGradient
+svg:fy svg:radialGradient
+svg:gradientTransform svg:linearGradient svg:radialGradient
+svg:gradientUnits svg:linearGradient svg:radialGradient
+svg:hanging style:font-face
+svg:height draw:area-polygon draw:custom-shape draw:frame
+svg:id svg:linearGradient
+svg:ideographic style:font-face
+svg:mathematical style:font-face
+svg:name svg:font-face-name
+svg:offset loext:gradient-stop svg:stop
+svg:overline-position style:font-face
+svg:overline-thickness style:font-face
+svg:panose-1 style:font-face
+svg:r draw:area-circle draw:circle svg:radialGradient
+svg:rx draw:ellipse draw:rect
+svg:ry draw:ellipse draw:rect
+svg:slope style:font-face
+svg:spreadMethod svg:linearGradient svg:radialGradient
+svg:stemh style:font-face
+svg:stemv style:font-face
+svg:stop-color svg:stop
+svg:stop-opacity svg:stop
+svg:strikethrough-position style:font-face
+svg:strikethrough-thickness style:font-face
+svg:string svg:font-face-format
+svg:stroke-color loext:graphic-properties style:graphic-properties
+svg:stroke-linecap loext:graphic-properties style:graphic-properties
+svg:stroke-opacity loext:graphic-properties style:graphic-properties
+svg:stroke-width loext:graphic-properties style:graphic-properties
+svg:underline-position style:font-face
+svg:underline-thickness style:font-face
+svg:unicode-range style:font-face
+svg:units-per-em style:font-face
+svg:v-alphabetic style:font-face
+svg:v-hanging style:font-face
+svg:v-ideographic style:font-face
+svg:v-mathematical style:font-face
+svg:viewBox draw:area-polygon draw:enhanced-geometry draw:marker
+svg:width draw:custom-shape draw:frame style:graphic-properties
+svg:widths style:font-face
+svg:x draw:custom-shape draw:frame style:graphic-properties
+svg:x-height style:font-face
+svg:x1 draw:connector draw:line draw:measure
+svg:x2 draw:connector draw:line draw:measure
+svg:y draw:custom-shape draw:frame style:graphic-properties
+svg:y1 draw:connector draw:line draw:measure
+svg:y2 draw:connector draw:line draw:measure
+table:acceptance-state table:cell-content-change table:deletion table:insertion
+table:add-empty-lines table:data-pilot-layout-info
+table:algorithm table:sort
+table:align style:table-properties
+table:allow-empty-cell table:content-validation
+table:application-data table:data-pilot-table
+table:automatic-find-labels table:calculation-settings
+table:base-cell-address table:content-validation table:named-expression table:named-range
+table:bind-styles-to-content table:sort table:subtotal-rules
+table:border-color table:scenario
+table:border-model style:table-properties
+table:buttons table:data-pilot-table
+table:case-sensitive table:calculation-settings table:filter-condition table:sort
+table:cell-address table:change-track-table-cell
+table:cell-range-address table:highlighted-range table:named-range table:source-cell-range
+table:column table:cell-address table:source-range-address table:target-range-address
+table:comment table:scenario
+table:condition table:content-validation
+table:condition-source table:filter
+table:condition-source-range-address table:filter
+table:contains-error table:highlighted-range
+table:contains-header table:database-range
+table:content-validation-name loext:covered-table-cell loext:table-cell table:table-cell
+table:copy-back table:scenario
+table:copy-formulas table:scenario
+table:copy-styles table:scenario
+table:count table:insertion
+table:country table:sort
+table:data-cell-range-address table:label-range
+table:data-field table:data-pilot-display-info table:data-pilot-sort-info
+table:data-type table:filter-condition table:sort-by table:sort-groups
+table:database-name table:database-source-query table:database-source-sql table:database-source-table
+table:database-table-name table:database-source-table
+table:date-end table:data-pilot-groups
+table:date-start table:data-pilot-groups
+table:date-value table:null-date
+table:default-cell-style-name loext:table-column loext:table-row table:table-column
+table:direction table:highlighted-range
+table:display style:table-properties table:data-pilot-member table:error-message
+table:display-border table:scenario
+table:display-duplicates table:filter
+table:display-filter-buttons table:database-range
+table:display-list table:content-validation
+table:display-member-mode table:data-pilot-display-info
+table:drill-down-on-double-click table:data-pilot-table
+table:embedded-number-behavior table:sort
+table:enabled table:data-pilot-display-info
+table:end table:data-pilot-groups
+table:end-cell-address draw:caption draw:circle draw:connector
+table:end-column table:source-range-address table:target-range-address
+table:end-position table:movement-cut-off
+table:end-row table:source-range-address table:target-range-address
+table:end-table table:source-range-address table:target-range-address
+table:end-x draw:caption draw:circle draw:connector
+table:end-y draw:caption draw:circle draw:connector
+table:execute table:error-macro
+table:expression table:named-expression
+table:field-name table:data-pilot-field-reference
+table:field-number table:filter-condition table:sort-by table:subtotal-field
+table:filter-name table:cell-range-source table:table-source
+table:filter-options table:cell-range-source table:table-source
+table:first-row-end-column table:table-template
+table:first-row-start-column table:table-template
+table:formula loext:covered-table-cell loext:table-cell table:table-cell
+table:function table:consolidation table:data-pilot-field table:data-pilot-subtotal
+table:grand-total table:data-pilot-table
+table:group-by-field-number table:subtotal-rule
+table:grouped-by table:data-pilot-groups
+table:has-persistent-data table:database-range
+table:id table:cell-content-change table:cell-content-deletion table:change-deletion
+table:identify-categories table:data-pilot-table
+table:ignore-empty-rows table:data-pilot-table
+table:index table:operation
+table:is-active table:scenario
+table:is-data-layout-field table:data-pilot-field
+table:is-selection table:database-range
+table:is-sub-table loext:table table:table
+table:label-cell-range-address table:label-range
+table:language table:sort
+table:last-column-spanned table:cell-range-source
+table:last-row-end-column table:table-template
+table:last-row-spanned table:cell-range-source
+table:last-row-start-column table:table-template
+table:layout-mode table:data-pilot-layout-info
+table:link-to-source-data table:consolidation
+table:marked-invalid table:highlighted-range
+table:matrix-covered table:change-track-table-cell
+table:maximum-difference table:iteration
+table:member-count table:data-pilot-display-info
+table:member-name table:data-pilot-field-reference
+table:member-type table:data-pilot-field-reference
+table:message-type table:error-message
+table:mode table:table-source
+table:multi-deletion-spanned table:deletion
+table:name style:table-properties table:content-validation table:data-pilot-table table:database-range table:named-range table:table table:table-template
+table:null-year table:calculation-settings
+table:number-columns-repeated loext:covered-table-cell loext:table-cell table:table-column
+table:number-columns-spanned loext:table-cell table:table-cell
+table:number-matrix-columns-spanned loext:table-cell table:change-track-table-cell table:table-cell
+table:number-matrix-rows-spanned loext:table-cell table:change-track-table-cell table:table-cell
+table:number-rows-repeated loext:table-row table:table-row
+table:number-rows-spanned loext:table-cell table:table-cell
+table:object-name table:source-service
+table:on-update-keep-size table:database-range
+table:on-update-keep-styles table:database-range
+table:operator table:filter-condition
+table:order table:data-pilot-sort-info table:sort-by table:sort-groups
+table:orientation table:data-pilot-field table:database-range table:label-range
+table:page-breaks-on-group-change table:subtotal-rules
+table:paragraph-style-name loext:first-row-end-column loext:first-row-even-column loext:first-row-start-column
+table:parse-sql-statement table:database-source-sql
+table:password table:source-service
+table:position table:deletion table:insertion table:insertion-cut-off
+table:precision-as-shown table:calculation-settings
+table:print loext:table table:table
+table:print-ranges loext:table table:table
+table:protect loext:covered-table-cell loext:table-cell table:covered-table-cell
+table:protected loext:covered-table-cell loext:table loext:table-cell
+table:protection-key loext:table table:table table:table-cell
+table:protection-key-digest-algorithm loext:table office:spreadsheet table:table
+table:query-name table:database-source-query
+table:range-usable-as table:named-range
+table:refresh-delay table:cell-range-source table:database-range table:table-source
+table:rejecting-change-id table:cell-content-change table:deletion table:insertion
+table:rfc-language-tag table:sort
+table:row table:cell-address table:source-range-address table:target-range-address
+table:scenario-ranges table:scenario
+table:script table:sort
+table:search-criteria-must-apply-to-whole-cell table:calculation-settings
+table:selected-page table:data-pilot-field
+table:show-details table:data-pilot-member
+table:show-empty table:data-pilot-level
+table:show-filter-button table:data-pilot-table
+table:sort-mode table:data-pilot-sort-info
+table:source-cell-range-addresses table:consolidation
+table:source-field-name table:data-pilot-field table:data-pilot-groups
+table:source-name table:source-service
+table:sql-statement table:database-source-sql
+table:start table:data-pilot-groups
+table:start-column table:source-range-address table:target-range-address
+table:start-position table:movement-cut-off
+table:start-row table:source-range-address table:target-range-address
+table:start-table table:source-range-address table:target-range-address
+table:status table:iteration
+table:step table:data-pilot-groups
+table:steps table:iteration
+table:structure-protected office:spreadsheet
+table:style-name table:table table:table-cell table:table-column
+table:tab-color style:table-properties
+table:table table:cell-address table:deletion table:insertion
+table:table-background draw:caption draw:circle draw:connector
+table:table-name table:table-source
+table:target-cell-address table:consolidation
+table:target-range-address table:data-pilot-table table:database-range table:filter
+table:template-name loext:table table:table
+table:title table:error-message table:help-message
+table:track-changes table:tracked-changes
+table:type table:data-pilot-field-reference table:deletion table:insertion
+table:use-banding-columns-styles loext:table table:table
+table:use-banding-rows-styles loext:table table:table
+table:use-first-column-styles loext:table table:table
+table:use-first-row-styles loext:table table:table
+table:use-labels table:consolidation
+table:use-last-column-styles loext:table table:table
+table:use-last-row-styles loext:table table:table
+table:use-regular-expressions table:calculation-settings
+table:use-wildcards table:calculation-settings
+table:used-hierarchy table:data-pilot-field
+table:user-name table:source-service
+table:value table:filter-condition table:filter-set-item
+table:value-type table:null-date
+table:visibility loext:table-column loext:table-row table:table-column
+tableooo:display-name table:data-pilot-field
+text:active text:page-variable-set
+text:address text:bibliography-mark
+text:alphabetical-separators text:alphabetical-index-source
+text:anchor-page-number draw:caption draw:circle draw:frame
+text:anchor-type draw:custom-shape draw:frame draw:line style:graphic-properties
+text:animation loext:graphic-properties style:graphic-properties
+text:animation-delay loext:graphic-properties style:graphic-properties
+text:animation-direction loext:graphic-properties style:graphic-properties
+text:animation-repeat loext:graphic-properties style:graphic-properties
+text:animation-start-inside loext:graphic-properties style:graphic-properties
+text:animation-steps loext:graphic-properties style:graphic-properties
+text:animation-stop-inside loext:graphic-properties style:graphic-properties
+text:annote text:bibliography-mark
+text:author text:bibliography-mark
+text:bibliography-data-field text:index-entry-bibliography
+text:bibliography-type text:bibliography-entry-template text:bibliography-mark
+text:booktitle text:bibliography-mark
+text:bullet-char text:list-level-style-bullet
+text:bullet-relative-size text:list-level-style-bullet
+text:c text:s
+text:capitalize-entries text:alphabetical-index-source
+text:caption-sequence-format text:illustration-index-source text:table-index-source
+text:caption-sequence-name text:illustration-index-source text:table-index-source
+text:change-id text:change text:change-end text:change-start
+text:chapter text:bibliography-mark
+text:citation-body-style-name text:notes-configuration
+text:citation-style-name text:notes-configuration
+text:class-names loext:p text:h text:p
+text:column-name text:database-display
+text:combine-entries text:alphabetical-index-source
+text:combine-entries-with-dash text:alphabetical-index-source
+text:combine-entries-with-pp text:alphabetical-index-source
+text:comma-separated text:alphabetical-index-source
+text:cond-style-name loext:p text:h text:p
+text:condition style:text-properties text:conditional-text text:section
+text:connection-name text:dde-connection
+text:consecutive-numbering text:list-style
+text:continue-list text:list
+text:continue-numbering text:list text:numbered-paragraph
+text:copy-outline-levels text:user-index-source
+text:count-empty-lines text:linenumbering-configuration
+text:count-in-text-boxes text:linenumbering-configuration
+text:current-selected text:label
+text:current-value text:conditional-text
+text:custom1 text:bibliography-mark
+text:custom2 text:bibliography-mark
+text:custom3 text:bibliography-mark
+text:custom4 text:bibliography-mark
+text:custom5 text:bibliography-mark
+text:database-name text:database-display text:database-name text:database-next
+text:date-adjust text:date
+text:date-value text:creation-date text:date text:modification-date
+text:default-style-name text:notes-configuration
+text:description text:placeholder text:text-input text:user-field-input
+text:display style:text-properties text:chapter text:section
+text:display-levels text:list-level-style-number text:outline-level-style
+text:display-outline-level text:sequence-decl
+text:dont-balance-text-columns style:section-properties
+text:duration text:editing-duration
+text:edition text:bibliography-mark
+text:editor text:bibliography-mark
+text:filter-name text:section-source
+text:first-row-start-column table:table-template
+text:fixed text:author-initials text:author-name text:date
+text:footnotes-position text:notes-configuration
+text:formula text:expression text:sequence text:table-formula
+text:global office:text
+text:howpublished text:bibliography-mark
+text:id text:h text:note text:p text:toc-mark-start
+text:identifier text:bibliography-mark
+text:ignore-case text:alphabetical-index-source
+text:increment text:linenumbering-configuration text:linenumbering-separator
+text:index-name text:user-index-mark text:user-index-mark-start text:user-index-source
+text:index-scope text:alphabetical-index-source text:illustration-index-source text:object-index-source
+text:institution text:bibliography-mark
+text:is-hidden text:hidden-paragraph text:hidden-text
+text:is-list-header text:h
+text:isbn text:bibliography-mark
+text:issn text:bibliography-mark
+text:journal text:bibliography-mark
+text:key text:sort-key
+text:key1 text:alphabetical-index-mark text:alphabetical-index-mark-start
+text:key1-phonetic text:alphabetical-index-mark text:alphabetical-index-mark-start
+text:key2 text:alphabetical-index-mark text:alphabetical-index-mark-start
+text:key2-phonetic text:alphabetical-index-mark text:alphabetical-index-mark-start
+text:kind text:measure
+text:label text:note-citation
+text:label-followed-by style:list-level-label-alignment
+text:level text:list-level-style-bullet text:list-level-style-number text:outline-level-style
+text:line-break style:chart-properties
+text:line-number style:paragraph-properties
+text:list-id text:numbered-paragraph
+text:list-level-position-and-space-mode style:list-level-properties
+text:list-tab-stop-position style:list-level-label-alignment
+text:main-entry text:alphabetical-index-mark text:alphabetical-index-mark-start
+text:main-entry-style-name text:alphabetical-index-source
+text:master-page-name text:notes-configuration text:page
+text:min-label-distance style:list-level-properties
+text:min-label-width style:list-level-properties
+text:month text:bibliography-mark
+text:name text:bookmark text:bookmark-end text:bookmark-start text:illustration-index text:index-title text:reference-mark text:section text:sequence text:sequence-decl text:table-of-content text:user-field-decl text:user-field-get text:variable-set
+text:note text:bibliography-mark
+text:note-class text:note text:note-ref text:notes-configuration
+text:number text:bibliography-mark
+text:number-lines style:paragraph-properties text:linenumbering-configuration
+text:number-position text:linenumbering-configuration
+text:numbered-entries text:bibliography-configuration
+text:offset text:linenumbering-configuration
+text:organizations text:bibliography-mark
+text:outline-level text:h text:toc-mark text:user-index-mark
+text:page-adjust text:page-number text:page-variable-set
+text:pages text:bibliography-mark
+text:placeholder-type text:placeholder
+text:prefix text:bibliography-configuration
+text:protected text:alphabetical-index text:bibliography text:section
+text:protection-key text:alphabetical-index text:section text:table-of-content
+text:protection-key-digest-algorithm text:alphabetical-index text:bibliography text:illustration-index
+text:publisher text:bibliography-mark
+text:ref-name text:bookmark-ref text:note-ref text:reference-ref text:sequence text:sequence-ref
+text:reference-format text:bookmark-ref text:note-ref text:reference-ref
+text:relative-tab-stop-position text:alphabetical-index-source text:illustration-index-source text:object-index-source
+text:report-type text:bibliography-mark
+text:restart-numbering text:h
+text:restart-on-page text:linenumbering-configuration
+text:row-number text:database-row-select
+text:school text:bibliography-mark
+text:section-name text:section-source
+text:select-page text:page-continuation text:page-number
+text:separation-character text:sequence-decl
+text:series text:bibliography-mark
+text:sort-algorithm text:alphabetical-index-source text:bibliography-configuration
+text:sort-ascending text:sort-key
+text:sort-by-position text:bibliography-configuration
+text:space-before style:list-level-properties
+text:start-numbering-at text:notes-configuration
+text:start-value text:h text:list-level-style-number text:notes-configuration
+text:string-value text:alphabetical-index-mark text:page-continuation text:toc-mark text:user-index-mark
+text:string-value-if-false text:conditional-text
+text:string-value-if-true text:conditional-text
+text:string-value-phonetic text:alphabetical-index-mark text:alphabetical-index-mark-start
+text:style-name text:a text:h text:index-entry-span text:linenumbering-configuration text:list text:list-level-style-bullet text:list-level-style-number text:p text:ruby text:section text:span
+text:style-override text:list-item
+text:suffix text:bibliography-configuration
+text:tab-ref text:tab
+text:table-name text:database-display text:database-name text:database-next
+text:table-type text:database-display text:database-name text:database-next
+text:time-adjust text:time
+text:time-value text:creation-time text:modification-time text:print-time
+text:title text:bibliography-mark
+text:track-changes text:tracked-changes
+text:url text:bibliography-mark
+text:use-caption text:illustration-index-source text:table-index-source
+text:use-chart-objects text:object-index-source
+text:use-draw-objects text:object-index-source
+text:use-floating-frames text:user-index-source
+text:use-graphics text:user-index-source
+text:use-index-marks text:table-of-content-source text:user-index-source
+text:use-index-source-styles text:table-of-content-source text:user-index-source
+text:use-keys-as-entries text:alphabetical-index-source
+text:use-math-objects text:object-index-source
+text:use-objects text:user-index-source
+text:use-other-objects text:object-index-source
+text:use-outline-level text:table-of-content-source
+text:use-soft-page-breaks office:text
+text:use-spreadsheet-objects text:object-index-source
+text:use-tables text:user-index-source
+text:value text:database-row-number text:label
+text:visited-style-name text:a
+text:volume text:bibliography-mark
+text:year text:bibliography-mark
+xhtml:about text:bookmark-start
+xhtml:property text:p
+xlink:actuate draw:a draw:image draw:object
+xlink:href draw:a draw:area-rectangle draw:fill-image draw:image draw:object style:background-image text:a
+xlink:show draw:a draw:image draw:object
+xlink:title draw:a text:a
+xlink:type draw:image draw:object text:a
+xml:id draw:frame draw:image table:table text:bookmark text:list
