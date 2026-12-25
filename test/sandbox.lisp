@@ -1407,6 +1407,47 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
                                   (- (bytes-consed) before)))))
     (true (< (- consed (* 4 size)) (* 3 size)) "~,1f octets made for each octet of output" (/ consed size))))
 
+(define-test (sandbox output-in-small-reads-kept-small)
+  ;; a program that prints an octet at a time costs little more than what it printed, or one shut in could fill
+  ;; the editor's memory long before its limit
+  (let ((text (tuatara.text:string-octets (format nil "~{~d ~}" (alexandria:iota 5000)))) (gathered '()))
+    (sb-int:encapsulate 'tuatara.io::read-fd-into 'one
+                        (lambda (function fd octets &rest keys &key (start 0) &allow-other-keys)
+                          (apply function fd octets :end (1+ start) keys)))
+    (sb-int:encapsulate 'tuatara.io::wipe-octet-pieces 'kept
+                        (lambda (function pieces) (push pieces gathered) (funcall function pieces)))
+    (unwind-protect
+         (multiple-value-bind (read write) (sb-posix:pipe)
+           (tuatara.io:write-octets write text :path "test")
+           (sb-posix:close write)
+           (is equalp text (first (tuatara.io::read-outputs (list read) '(nil) '(nil) :wipe t)))
+           (sb-posix:close read))
+      (sb-int:unencapsulate 'tuatara.io::read-fd-into 'one)
+      (sb-int:unencapsulate 'tuatara.io::wipe-octet-pieces 'kept))
+    (let ((vectors (mapcar #'first (tuatara.io::octet-pieces-pieces (first gathered)))))
+      (true (< (length vectors) 20) "~d vectors for ~d octets" (length vectors) (length text))
+      (true (<= (reduce #'+ vectors :key #'length) (* 2 (length text))))
+      ;; what was gathered in them is wiped as well
+      (true (every (lambda (vector) (every #'zerop vector)) vectors)))))
+
+(define-test (sandbox octets-gathered-in-order)
+  ;; octets copied in and vectors kept as they are, mixed, are joined in the order they came, and a vector kept
+  ;; is never written in
+  (let* ((random (sb-ext:seed-random-state 24)) (pieces (tuatara.io:make-octet-pieces)) (all '()) (kept '()))
+    (loop repeat 400
+          do (let* ((n (random (if (zerop (random 20 random)) 90000 40) random))
+                    (octets (make-array (+ n (random 9 random)) :element-type '(unsigned-byte 8))))
+               (map-into octets (lambda () (random 256 random)))
+               (push (subseq octets 0 n) all)
+               (cond ((zerop (random 3 random))
+                      (push (cons octets (copy-seq octets)) kept)
+                      (tuatara.io:add-octet-piece pieces octets n))
+                     (t (tuatara.io::gather-octets pieces octets n)
+                        ;; its octets are copied: the vector is free for the next
+                        (fill octets 0)))))
+    (is equalp (apply #'concatenate '(vector (unsigned-byte 8)) (reverse all)) (tuatara.io:joined-octets pieces))
+    (true (every (lambda (pair) (equalp (car pair) (cdr pair))) kept))))
+
 (define-test (sandbox command-words)
   ;; a command line split as a shell splits it, no shell running; with :escapes a backslash
   ;; outside quotes is itself, and within double quotes begins one of a few escapes

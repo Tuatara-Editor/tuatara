@@ -719,7 +719,7 @@ when CANCEL did; the fifth is what WATCH returned, or NIL."
                                   (t (incf (nth i read) got)
                                      (when (nth i kept)
                                        (let ((n (if limit (min got (max 0 (- limit (octet-pieces-size into)))) got)))
-                                         (when (plusp n) (add-octet-piece into (subseq buffer 0 n)))))
+                                         (when (plusp n) (gather-octets into buffer n))))
                                      (when (and limit (> (nth i read) limit))
                                        (setf (nth i over) t)
                                        (unless (nth i drains)

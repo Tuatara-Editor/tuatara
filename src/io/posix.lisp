@@ -1100,11 +1100,13 @@ the octets read."
     (if (= filled (length buffer)) buffer (sb-kernel:%shrink-vector buffer filled))))
 
 (define-record (octet-pieces (:constructor make-octet-pieces ()) (:copier nil))
-  "Octets gathered a piece at a time (ADD-OCTET-PIECE), joined into one vector
-once all have come (JOINED-OCTETS): SIZE octets in all, PIECES each (VECTOR
-. N), the first N octets of VECTOR, the latest first."
+  "Octets gathered a piece at a time (ADD-OCTET-PIECE, GATHER-OCTETS), joined
+into one vector once all have come (JOINED-OCTETS): SIZE octets in all, PIECES
+each (VECTOR . N), the first N octets of VECTOR, the latest first, and ROOM,
+how many more the latest vector takes."
   (size 0 :type fixnum :documentation "How many octets an OCTET-PIECES holds in all.")
-  (pieces '() :type list :documentation "The pieces of an OCTET-PIECES, each (VECTOR . N), the latest first."))
+  (pieces '() :type list :documentation "The pieces of an OCTET-PIECES, each (VECTOR . N), the latest first.")
+  (room 0 :type fixnum :documentation "How many more octets the latest vector of an OCTET-PIECES takes."))
 
 (setf (documentation 'make-octet-pieces 'function) "A new OCTET-PIECES, holding no octets yet.")
 
@@ -1113,6 +1115,32 @@ once all have come (JOINED-OCTETS): SIZE octets in all, PIECES each (VECTOR
 kept, not copied: it is not to be changed after. Returns PIECES."
   (push (cons octets n) (octet-pieces-pieces pieces))
   (incf (octet-pieces-size pieces) n)
+  (setf (octet-pieces-room pieces) 0)
+  pieces)
+
+(defconstant +gathered-block+ 65536
+  "The octets a vector GATHER-OCTETS makes holds, once that many have come.")
+
+(defun gather-octets (pieces octets n)
+  "Copy the first N octets of OCTETS to the end of PIECES (OCTET-PIECES), so
+that OCTETS may be filled again. They fill what room the latest vector has
+before another is made, as large as all before it up to +GATHERED-BLOCK+, so
+that octets that come a few at a time take at most about twice their number.
+Returns PIECES. Complexity: O(N)."
+  (let ((into (min n (octet-pieces-room pieces))))
+    (when (plusp into)
+      (let ((latest (first (octet-pieces-pieces pieces))))
+        (replace (car latest) octets :start1 (cdr latest) :end2 into)
+        (incf (cdr latest) into)
+        (incf (octet-pieces-size pieces) into)
+        (decf (octet-pieces-room pieces) into)))
+    (when (< into n)
+      (let* ((rest (- n into))
+             (block (make-array (max rest (min +gathered-block+ (octet-pieces-size pieces)))
+                                :element-type '(unsigned-byte 8))))
+        (replace block octets :start2 into :end2 n)
+        (add-octet-piece pieces block rest)
+        (setf (octet-pieces-room pieces) (- (length block) rest)))))
   pieces)
 
 (defun joined-octets (pieces)

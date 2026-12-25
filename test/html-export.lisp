@@ -441,6 +441,19 @@ Text.
   (is string= "naming a case (=[[:upper:]]=, =\\p{Lu}=) heeds"
       (funcall (find-symbol "PLAIN-BACKSLASHES" "TUATARA.MANUAL-TABLES") "naming a case ([[:upper:]], \\p{Lu}) heeds")))
 
+(define-test (html-export every-docstring-fits-the-manual)
+  ;; the first sentence of every command, as the manual's tables show it, exports beside a chapter's own words
+  ;; on a mark written nearly right, and one naming a macro call keeps its characters
+  (unless (find-package "TUATARA.MANUAL-TABLES")
+    (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
+  (let* ((sentence (find-symbol "SENTENCE" "TUATARA.MANUAL-TABLES"))
+         (rows (mapcar #'third (funcall (find-symbol "COMMAND-ROWS" "TUATARA.MANUAL-TABLES"))))
+         (body (html-body-of (format nil "A note may have ={{R(data)}}= in its text.~%~%~{| ~a |~%~}"
+                                     (cons (funcall sentence "Wrapped, {{{R(John Otago)}}} is hidden.") rows)))))
+    (true (> (length rows) 500))
+    (true (search "{{R(John Otago)}}} is hidden." body))
+    (true (search "{{R(data)}}" body))))
+
 (define-test (html-export table-cells-keep-names-and-values-as-written)
   ;; a setting a docstring names keeps its stars, in lower case as it is typed, not made bold; a default holding =
   ;; is code to its end; a block's lines that begin with | are no table to split, and a table without a rule

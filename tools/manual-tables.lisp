@@ -54,6 +54,13 @@ make it bold and drop its stars."
                               (lambda (match) (code (string-downcase match)))
                               :simple-calls t))
 
+(defun plain-macros (string)
+  "STRING with a zero-width space in the braces that would begin an Org macro
+call, so that a docstring saying {{{R(John Otago)}}} is read as those
+characters: a mark that hides text would hide them, and have the whole chapter
+looked over as one that hides something."
+  (cl-ppcre:regex-replace-all "\\{(?=\\{\\{)" string (format nil "{~a" (code-char #x200B))))
+
 (defun cell (string)
   "STRING made fit for a cell of an Org table."
   (let ((one-line (substitute #\Space #\Newline string)))
@@ -64,8 +71,9 @@ make it bold and drop its stars."
 (defun sentence (doc)
   "The first sentence of DOC, a docstring, with the keys it names written in, plain."
   (let ((words (and doc (tuatara.command:substitute-command-keys doc))))
-    (cell (named-settings (plain-backslashes (remove-if (lambda (char) (< (char-code char) 32))
-                                                        (tuatara.command:first-sentence words)))))))
+    (cell (plain-macros
+           (named-settings (plain-backslashes (remove-if (lambda (char) (< (char-code char) 32))
+                                                         (tuatara.command:first-sentence words))))))))
 
 (defun key-cells (keys)
   "KEYS, key sequence strings, as one table cell: the shortest first, each in the
