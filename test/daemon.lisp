@@ -1333,8 +1333,8 @@ after, as it does by itself."
         (setf tuatara-user:*auto-save* was)))))
 
 (defun ended-while-a-write-waits (seconds end)
-  "Have a test daemon make a directory while a look for links to evidence goes on
-for SECONDS (NIL: without end), a file changed in it, and call END with its name,
+  "Have a test daemon make a directory once a tree was looked through for evidence,
+which goes on for SECONDS (NIL: without end), a file changed in it, and call END with its name,
 the daemon, its thread, the client's fake screen and the thread running the
 client once that is waited for. Four values: how many seconds END took, what it
 returned, what became of the write (:MADE, or why it was given up), and the text
@@ -1345,13 +1345,12 @@ of the file's auto-saved copy, or NIL."
            (outcome nil) (took nil) (value nil) (copy nil) (was tuatara-user:*auto-save*))
       (ensure-directories-exist (concatenate 'string root "cases/a/"))
       (setf tuatara-user:*auto-save* t)
-      (sb-int:encapsulate 'tuatara.defaults::look-for-new-links 'held
+      (sb-int:encapsulate 'tuatara.defaults::tree-refusal 'held
                           (lambda (function &rest arguments)
                             (when held (sb-thread:wait-on-semaphore go-on :timeout seconds))
                             (apply function arguments)))
       (unwind-protect
            (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
-             (wait-for-evidence-links)
              (with-test-daemon (name thread daemon)
                (multiple-value-bind (local runner) (attach-test-client name :directory dir :files (list file))
                  (true (shows local "kept"))
@@ -1362,12 +1361,14 @@ of the file's auto-saved copy, or NIL."
                  (ensure-directories-exist (concatenate 'string root "cases/b/"))
                  (tuatara.command:defer-action
                   (lambda ()
-                    (setf outcome (handler-case (progn (tuatara.io:make-directory made) :made)
+                    (setf outcome (handler-case (let ((why (tuatara.io:host-tree-writing-refusal tuatara.runtime:*host*
+                                                                                                   root)))
+                                                  (or why (progn (tuatara.io:make-directory made) :made)))
                                     (tuatara.command:quit (condition)
                                       (or (tuatara.command::quit-words condition) :quit))
                                     (error (condition) (princ-to-string condition)))))
                   :without-screen t)
-                 (true (shows local "Looking for links"))
+                 (true (shows local "Looking through"))
                  (let ((start (get-internal-real-time)))
                    (setf value (funcall end name daemon thread local runner)
                          took (tuatara.runtime:seconds-since start)))
@@ -1376,7 +1377,7 @@ of the file's auto-saved copy, or NIL."
              (false (probe-file (concatenate 'string made "/")))
              (values took value outcome (and (probe-file copy) (file-text copy))))
         (setf tuatara-user:*auto-save* was)
-        (sb-int:unencapsulate 'tuatara.defaults::look-for-new-links 'held)
+        (sb-int:unencapsulate 'tuatara.defaults::tree-refusal 'held)
         (sb-thread:signal-semaphore go-on 1000)
         (when copy (ignore-errors (delete-file copy)))))))
 
@@ -1752,6 +1753,42 @@ returns true when it would have been. The function is left out again after."
           (setf tuatara.defaults::*keep-session* was)
           (forget-buffers)
           (ignore-errors (delete-file (daemon-session-path name))))))))
+
+(define-test (daemon evidence-as-it-was-after-termination)
+  ;; a daemon with changes to a file in an evidence directory is left alone, then ended by SIGTERM: the changes are in
+  ;; the auto-saved copy, or, with the copies' directory evidence too, in none; nothing in the evidence is touched
+  (with-test-directory (dir)
+    (let* ((file (namestring (put-file (ensure-directories-exist (merge-pathnames "seized/a.txt" dir)) "as found")))
+           (seized (directory-namestring file))
+           (before (files-as-they-are (namestring dir) '("seized/")))
+           (settings '(tuatara-user:*auto-save* tuatara-user:*auto-save-directory* tuatara-user:*auto-save-idle*))
+           (was (mapcar #'symbol-value settings)))
+      (unwind-protect
+           (with-evidence-directories ((list seized))
+             (loop for (place copied) in `((,(namestring (merge-pathnames "copies/" dir)) t) (,seized nil))
+                   do (mapc #'set settings (list t place 1/10))
+                      (with-test-daemon (name thread daemon)
+                        (multiple-value-bind (local runner) (attach-test-client name :directory dir :files (list file))
+                          (true (shows local "as found"))
+                          (in-daemon (lambda ()
+                                       (let ((buffer (tuatara.defaults::buffer-visiting file)))
+                                         (setf (tuatara.io:safe-visit-p buffer) nil
+                                               (tuatara.buffer:buffer-read-only-p buffer) nil)
+                                         (tuatara.buffer:buffer-insert buffer 0 "not "))))
+                          (true (shows local "not as found"))
+                          (sleep 1/2)
+                          (true (daemon-terminated daemon thread))
+                          (client-ends runner)))
+                      (is equal copied
+                          (and (find "not as found" (directory (merge-pathnames "copies/*.*" dir))
+                                     :test #'string= :key #'file-text)
+                               t)
+                          "changes kept in ~a" place)
+                      (is equal before (files-as-they-are (namestring dir) '("seized/")) "copies in ~a" place)
+                      (let ((buffer (tuatara.defaults::buffer-visiting file)))
+                        (when buffer (tuatara.buffer:kill-buffer buffer)))
+                      (mapc #'delete-file (directory (merge-pathnames "copies/*.*" dir)))))
+        (mapc #'set settings was)))))
 
 (define-test (daemon evidence-directory-waits-for-take-up)
   ;; a directory listed safely waits closed as a file opened safely does, not read as the daemon starts again

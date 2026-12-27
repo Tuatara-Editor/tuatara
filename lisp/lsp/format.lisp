@@ -14,13 +14,17 @@
 
 (in-package #:tuatara.lsp)
 
+(defun format-on-save-entry-p (entry)
+  "True when ENTRY can be an entry of *FORMAT-ON-SAVE*, a language's name."
+  (typep entry '(or symbol string character)))
+
 (define-setting *format-on-save* '()
   "The languages whose buffers are formatted (\\[format-buffer]) before each
 save, the save going on once the text is laid out.
 - a list of language names, (rust python): those languages.
 - t: every language with a formatter installed.
 - nil: none, as standard."
-  :values (or (member t) (list-of "a language's name")))
+  :values (or (member t) (list-of (such "a language's name" format-on-save-entry-p))))
 
 (define-setting *format-in-sandbox* t
   "Whether formatters run shut in the sandbox. A formatter reads the project's

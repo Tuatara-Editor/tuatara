@@ -2271,7 +2271,11 @@ question is left with \\[keyboard-quit]."
   (let ((allowed nil) (why nil))
     (unwind-protect
          (setf (values allowed why)
-               (export-target-allowed-p buffer types :text text :source source :delivery delivery))
+               (handler-case (progn (when (and source (not (remote-name-p source)))
+                                      (tuatara.io:ask-before-writing source "export to"))
+                                    (export-target-allowed-p buffer types :text text :source source
+                                                                          :delivery delivery))
+                 (tuatara.io:writing-refused (e) (values nil e))))
       (when (and delivery (not allowed))
         (delete-private-directory (tuatara.io:parent-path source))))
     (unless allowed

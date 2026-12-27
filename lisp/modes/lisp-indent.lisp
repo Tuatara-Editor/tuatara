@@ -383,7 +383,7 @@ character cut at either end shows as its octets."
 past those marks (' ` , @ and #, not the # of #\\x) and blanks between them."
   (let ((p position))
     (loop for b = (lisp-octet line p)
-          while (or (lisp-blank-octet-p b) (member b '(39 96 44 64))
+          while (or (tuatara.text:separating-octet-p b) (member b '(39 96 44 64))
                     (and (= b 35) (/= (lisp-octet line (1+ p)) 92)))
           do (incf p))
     p))
@@ -632,7 +632,7 @@ be extended, as when the form ends with no second expression."
           (loop
             (when (>= p size) (return t))
             (let ((b (tuatara.text:rope-octet rope p)))
-              (cond ((lisp-blank-octet-p b) (incf p))
+              (cond ((tuatara.text:separating-octet-p b) (incf p))
                     ((= b 59) (setf p (1+ (tuatara.text:rope-line-end rope p))))
                     ((= b 41) (return t))
                     (t (return (or (= b 58) (alphanumericp (code-char b))))))))))))

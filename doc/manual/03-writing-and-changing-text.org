@@ -498,6 +498,12 @@ so then nothing is deleted, and the echo area says so. The same holds for a
 match longer than the megabyte that is looked for: as which lines it lies on is
 not known, both commands then delete nothing and say why.
 
+A match may run on from one line into the next, as the pattern =tea\ntui= does,
+or =\s+milk= after an empty line. Every line it lies on counts as matching.
+Before anything is deleted both commands then ask, as in =3 matches run over a
+line's end, the first on line 2: delete?=. ~y~ goes on, and ~n~ or ~C-g~ deletes
+nothing. In a large file the question comes once the lines are found.
+
 A selection of any size can be sorted by line, reversed or cleared of duplicate
 lines: past 32 MB or about four million lines the work goes to disk in pieces.
 A piece holds each of its lines whole, so a single line too long for the memory

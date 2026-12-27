@@ -778,9 +778,9 @@ ITEMS and OPTIONS, the buffer killed and its file deleted after."
                (tuatara.defaults::filter-count-words filtering 1)))
       (tuatara.buffer:kill-buffer buffer)))
   (is string= "8 left out; a match may be longer than the 1.0 MiB looked through"
-      (tuatara.defaults::found-lines-note 3 2000 0 nil '(4 1 1 2) t))
+      (tuatara.defaults::found-lines-note 3 2000 0 nil '(4 1 1 0 2) t))
   (is string= "A match may be longer than the 1.0 MiB looked through"
-      (tuatara.defaults::found-lines-cut 3 2000 t 0 '(0 0 0 0) t)))
+      (tuatara.defaults::found-lines-cut 3 2000 t 0 '(0 0 0 0 0) t)))
 
 ;; Nothing is deleted when a match may have been missed, and that is said: at once, in the background, and in the
 ;; commands for records.
@@ -2626,3 +2626,22 @@ JSON and the value looked up in what is read: the oracle of the JSON Lines filte
              (tuatara.defaults::search-filters-render list buffer)
              (true (search "No filters" (tuatara.buffer:buffer-string list))))
         (tuatara.buffer:kill-buffer list)))))
+
+(define-test (search-filters toggled-apart-from-the-list-narrowed)
+  ;; search-filter-toggle-apart in the list itself changes what a pattern running across lines leaves: in turn
+  ;; it never reaches the line the filter before it left out, apart it is judged on the whole file; again, back
+  (let ((keys "C-x / s k i w i RET C-x / s 3 \\ n t u i RET")
+        (toggle (command-keys "search-filter-toggle-apart")))
+    (with-records (f buffer path) ((list keys))
+      (is equal '("name,place,count") (records-shown buffer)))
+    (with-records (f buffer path) ((list (format nil "~a ~a" keys toggle)))
+      (true (screen-showing f "Filters judged apart, each on the whole"))
+      (is equal '("name,place,count" "kiwi,Akaroa,3") (records-shown buffer))
+      (is string= *filter-test-records* (tuatara.buffer:buffer-string buffer)))
+    (with-records (f buffer path) ((list (format nil "~a ~a ~a" keys toggle toggle)))
+      (true (screen-showing f "Filters narrow in turn"))
+      (is equal '("name,place,count") (records-shown buffer))))
+  ;; in a buffer no filter narrows, it says so
+  (multiple-value-bind (f editor) (run-keys (command-keys "search-filter-toggle-apart") :text "kiwi" :width 100)
+    (is string= "kiwi" (session-text editor))
+    (true (plusp (length (echo-text f))))))

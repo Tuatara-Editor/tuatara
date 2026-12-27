@@ -95,6 +95,15 @@ identifier: {identifier}
 "
   "The header of a new Markdown file with a formatted name, as standard.")
 
+(defun formatted-file-type-entry-p (entry)
+  "True when ENTRY can be an entry of *FORMATTED-FILE-TYPES*, (NAME EXTENSION STYLE
+HEADER)."
+  (and (alexandria:proper-list-p entry) (>= (length entry) 4)
+       (destructuring-bind (name extension style header &rest more) entry
+         (declare (ignore more))
+         (and name (symbolp name) (stringp extension) (member style '(:org :text :markdown)) (stringp header)))
+       t))
+
 (define-setting *formatted-file-types*
   (list (list :org ".org" :org *formatted-file-org-header*)
         (list :text ".txt" :text *formatted-file-text-header*)
@@ -115,7 +124,7 @@ header.
 - STYLE :text: writes 2026-09-27 and garden project.
 - STYLE :markdown: writes 2026-09-27T21:34:46+02:00, [\"garden\", \"project\"],
   and the title and identifier in quotes."
-  :values (list-of "(NAME EXTENSION STYLE HEADER)"))
+  :values (list-of (such "(NAME EXTENSION STYLE HEADER)" formatted-file-type-entry-p)))
 
 (defun tuatara-user:set-formatted-file-header (kind header)
   "Make HEADER the header new files of KIND begin with, KIND a name in

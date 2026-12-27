@@ -9,6 +9,11 @@
 
 (in-package #:tuatara.defaults)
 
+(defun org-refile-target-entry-p (entry)
+  "True when ENTRY can be an entry of *ORG-REFILE-TARGETS*, (WHERE . LEVELS)."
+  (and (consp entry) (typep (car entry) '(or (member :agenda-files :this-file) string pathname))
+       (realp (cdr entry))))
+
 (define-setting *org-refile-targets* '((:agenda-files . 3) (:this-file . 3))
   "Where \\[org-refile] offers to move an entry, a list of (WHERE . LEVELS).
 WHERE is one of these:
@@ -17,7 +22,7 @@ WHERE is one of these:
 - a file's name: that file.
 
 LEVELS is the deepest headings offered (3: down to ***)."
-  :values (list-of "(WHERE . LEVELS)"))
+  :values (list-of (such "(WHERE . LEVELS)" org-refile-target-entry-p)))
 
 ;;; Entries put under a heading
 

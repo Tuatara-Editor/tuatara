@@ -434,10 +434,10 @@ through, the pattern TUATARA.RUNTIME:TOO-DEEP for it."
                    (loop
                      (when (or (car cancel) (>= count most)) (return))
                      (let* ((back (min offset *search-disk-before*))
-                            (got (or (ignoring-errors-reported ("reading ~a to search" path)
-                                       (tuatara.io:read-fd-at fd buffer (- offset back) :path path))
-                                     0)))
-                       (when (<= got back) (return))
+                            (got (ignoring-errors-reported ("reading ~a to search" path)
+                                   (tuatara.io:read-fd-at fd buffer (- offset back) :path path))))
+                       ;; the rest of a file that cannot be read was not searched, which is said
+                       (cond ((null got) (setf unread t) (return)) ((<= got back) (return)))
                        (let* ((whole (or (< got (length buffer)) (>= (+ offset (- got back)) size)))
                               ;; the piece: from OFFSET, BACK into what was read, up to its last line end
                               ;; before what is read ahead
@@ -707,15 +707,15 @@ back into their files."
 
 (define-keys *search-files-keymap* '(("C-c C-l" search-files-list)))
 
-(defun found-lines-cut (count most ended &optional (unread 0) (left-out '(0 0 0 0)) short deep)
+(defun found-lines-cut (count most ended &optional (unread 0) (left-out '(0 0 0 0 0)) short deep)
   "What to say of COUNT lines found by a search of files as they are listed, NIL
 when there is nothing to say: that it stopped at MOST
 \(*SEARCH-FILES-LINES-LIMIT* when it began), or had not ENDED; that UNREAD files
 were not searched, being no text or not readable, when there were any; how many
-entries were LEFT-OUT, four counts as LEFT-OUT-UNDER gives them, when any were
-\(LEFT-OUT-WORDS); that longer matches were not looked for, when SHORT, as there
-may be some; and which files were not searched through, DEEP the paths of those
-the pattern is too deep for."
+entries were LEFT-OUT, five counts as LEFT-OUT-UNDER gives them, when any were
+\(LEFT-OUT-WORDS), directories that cannot be read among them; that longer
+matches were not looked for, when SHORT, as there may be some; and which files
+were not searched through, DEEP the paths of those the pattern is too deep for."
   (let ((lines (cond ((>= count most)
                       (format nil "The first ~:d lines found only: the search stops there, and more may be found ~
 (*search-files-lines-limit* to see more)" count))
@@ -724,38 +724,54 @@ the pattern is too deep for."
         (files (and (plusp unread)
                     (format nil "~:d file~:p not searched: no text (binary, UTF-16, a picture, an archive, ~
 encrypted) or not readable" unread))))
-    (let ((said (remove nil (list lines files (left-out-words left-out)
+    (let ((said (remove nil (list lines files
+                                  (let ((words (unread-directories-words left-out)))
+                                    (and words (format nil "~a, as ~:[they~;it~] cannot be read"
+                                                       words (= 1 (fourth left-out)))))
+                                  (left-out-words left-out)
                                   (and short (string-upcase (longest-match-words short) :end 1))
                                   (and deep (format nil "Not searched through, the pattern too deep for them: ~
 ~{~a~^, ~}" deep))))))
       (and said (format nil "~{~a~^. ~}" said)))))
 
 (defun left-out-words (left-out)
-  "Words saying how many entries a search of files left out, LEFT-OUT, four
+  "Words saying how many entries a search of files left out, LEFT-OUT, five
 counts as LEFT-OUT-UNDER gives them: hidden ones, backups, symbolic links and
-those .gitignore files leave out, a directory counting as one; NIL when none."
-  (and (some #'plusp left-out)
-       (destructuring-bind (hidden backups links ignored) left-out
-         (format nil "~:d left out, files or directories:~{ ~a~^,~}" (reduce #'+ left-out)
-                 (remove nil (list (and (plusp hidden) (format nil "~:d hidden" hidden))
-                                   (and (plusp backups) (format nil "~:d backup~:p" backups))
-                                   (and (plusp links) (format nil "~:d symbolic link~:p" links))
-                                   (and (plusp ignored) (format nil "~:d as .gitignore files say" ignored))))))))
+those .gitignore files leave out, a directory counting as one; NIL when none.
+The directories not read are said apart (UNREAD-DIRECTORIES-WORDS)."
+  (destructuring-bind (hidden backups links unread ignored) left-out
+    (declare (ignore unread))
+    (let ((all (+ hidden backups links ignored)))
+      (and (plusp all)
+           (format nil "~:d left out, files or directories:~{ ~a~^,~}" all
+                   (remove nil (list (and (plusp hidden) (format nil "~:d hidden" hidden))
+                                     (and (plusp backups) (format nil "~:d backup~:p" backups))
+                                     (and (plusp links) (format nil "~:d symbolic link~:p" links))
+                                     (and (plusp ignored) (format nil "~:d as .gitignore files say" ignored)))))))))
 
-(defun found-lines-note (count most unread &optional slow (left-out '(0 0 0 0)) short deep long)
+(defun unread-directories-words (left-out)
+  "Words saying how many directories a search of files could not read, and so
+did not search, by LEFT-OUT, five counts as LEFT-OUT-UNDER gives them; NIL when
+it read them all."
+  (let ((unread (fourth left-out)))
+    (and (plusp unread) (format nil "~:d director~:@p not searched" unread))))
+
+(defun found-lines-note (count most unread &optional slow (left-out '(0 0 0 0 0)) short deep long)
   "What the question of a search of files says in brackets of the COUNT lines
 found so far: that they are the first MOST only, when the search stops there,
 that the pattern was given up as too SLOW on these files, how many files,
-UNREAD, were not searched, how many entries were LEFT-OUT, four counts as
-LEFT-OUT-UNDER gives them, that longer matches were not looked for, when SHORT,
-as there may be some, how many files were not searched through, DEEP the paths
-of those the pattern is too deep for, a single one named, and while LONG, that
-the search goes on and why it takes long; NIL when none of these."
+UNREAD, and how many directories were not searched, how many entries were
+LEFT-OUT, five counts as LEFT-OUT-UNDER gives them, that longer matches were
+not looked for, when SHORT, as there may be some, how many files were not
+searched through, DEEP the paths of those the pattern is too deep for, a single
+one named, and while LONG, that the search goes on and why it takes long; NIL
+when none of these."
   (let ((notes (remove nil (list (cond (slow "slow pattern: search stopped")
                                        ((>= count most) (format nil "first ~:d lines only" most)))
                                  (and (plusp unread) (format nil "~:d file~:p not searched" unread))
-                                 (and (some #'plusp left-out)
-                                      (format nil "~:d left out" (reduce #'+ left-out)))
+                                 (unread-directories-words left-out)
+                                 (let ((others (- (reduce #'+ left-out) (fourth left-out))))
+                                   (and (plusp others) (format nil "~:d left out" others)))
                                  (longest-match-words short)
                                  (and long (format nil "still searching: ~a" (long-look-words)))
                                  (and deep (format nil "~:[~:d files~;~*~a~] not searched through: pattern too deep"
@@ -841,7 +857,7 @@ not empty and fill again at every key."
   (most 0 :documentation "The most lines a search gives (*SEARCH-FILES-LINES-LIMIT* when it began).")
   (unread 0 :documentation "How many files the reading or the index found no text or not readable.")
   (unread-on-disk 0 :documentation "How many files searched from disk by the search of the input typed last were not.")
-  (left-out '(0 0 0 0) :documentation "How many entries were left out, four counts as LEFT-OUT-UNDER gives them.")
+  (left-out '(0 0 0 0 0) :documentation "How many entries were left out, five counts as LEFT-OUT-UNDER gives them.")
   (searching nil :documentation "The search of the input typed last, a gathering, or NIL.")
   (searched-input nil :documentation "The input and kind, (INPUT REGEX), of the search last started, or NIL.")
   (found '() :documentation "The lines found, as candidates, for FOUND-INPUT.")

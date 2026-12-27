@@ -1640,3 +1640,118 @@ stands around takes it off).")
     (true (search "not found within 100 bytes"
                   (echo-text (session-in nil (format nil "~a z" (make-string 400 :initial-element #\a)) "M-z z"
                                          :width 100))))))
+
+;;; The commands that choose between the selection and the words
+
+(defun command-keys (name &optional before)
+  "The keys that run the command NAME, a string, by M-x, the keys BEFORE typed first."
+  (format nil "~@[~a ~]M-x ~a RET" before (key-string name)))
+
+(defun check-cases (cases)
+  "For each of CASES, (MODE TEXT KEYS EXPECTED) as *EDITING-CASES* has them,
+the text, the selection and point after KEYS are typed on TEXT in MODE, with
+the modal layer off. A case that fails is told by its number and keys."
+  (let ((tuatara.defaults::*modal-editing* nil))
+    (loop for (mode text keys expected) in cases
+          for i from 0
+          do (multiple-value-bind (plain point mark) (point-and-mark-text text)
+               (let ((editor (nth-value 1 (session-in mode plain keys :point point :mark mark :width 100))))
+                 (is string= expected (text-with-marks (session-buffer editor)) "case ~d: ~s then ~a" i text keys))))))
+
+(define-test (simple case-of-the-selection-or-the-words)
+  (let ((up (command-keys "upcase-dwim"))
+        (down (command-keys "downcase-dwim"))
+        (capital (command-keys "capitalize-dwim"))
+        (crlf (format nil "ab~c~%cd~c~%" #\Return #\Return)))
+    (check-cases
+     (list
+      ;; nothing selected: the next word, point going over it
+      (list nil "" up "<POINT>")
+      (list nil "<POINT>a" up "A<POINT>")
+      (list nil "ab<POINT>" up "ab<POINT>")
+      (list nil (format nil "<POINT>~cone two" #\Tab) up (format nil "~cONE<POINT> two" #\Tab))
+      (list nil "<POINT>héllo 中文" up "HÉLLO<POINT> 中文")
+      (list nil (format nil "<POINT>cafe~c noir" (code-char #x301)) up
+            (format nil "CAFE~c<POINT> noir" (code-char #x301)))
+      (list nil "<POINT>ONE Two" down "one<POINT> Two")
+      (list nil "<POINT>hELLO wORLD" capital "Hello<POINT> wORLD")
+      (list nil (concatenate 'string "<POINT>" crlf) (command-keys "upcase-dwim" "C-u 2")
+            (format nil "AB~c~%CD<POINT>~c~%" #\Return #\Return))
+      ;; a negative count: the word before point, point staying
+      (list nil "one two<POINT>" (command-keys "upcase-dwim" "C-u - 1") "one TWO<POINT>")
+      ;; a selection, made forward or backwards, and nothing outside it
+      (list nil "a<MARK>bc de<POINT>f" up "a<MARK>BC DE<POINT>f")
+      (list nil "a<POINT>bc de<MARK>f" up "a<POINT>BC DE<MARK>f")
+      (list nil "A<MARK>BC DE<POINT>F" down "A<MARK>bc de<POINT>F")
+      (list nil "<MARK>hELLO wORLD<POINT> aGAIN" capital "<MARK>Hello World<POINT> aGAIN")
+      (list nil (format nil "<MARK>~a<POINT>" crlf) up
+            (format nil "<MARK>AB~c~%CD~c~%<POINT>" #\Return #\Return))
+      ;; a read-only buffer is left as it is
+      (list nil "<POINT>one two" (command-keys "upcase-dwim" "C-x C-q") "<POINT>one two")
+      (list nil "<MARK>one<POINT> two" (command-keys "capitalize-dwim" "C-x C-q") "<MARK>one<POINT> two")
+      ;; a narrowed buffer: no word past its end
+      (list nil "aa <MARK>bb<POINT> cc"
+            (format nil "C-x x n M-< ~a C-x x w" (command-keys "upcase-dwim" "C-u 9"))
+            "aa BB<POINT> cc")))))
+
+;;; The expression before point killed or marked, lists moved back over, symbols selected
+
+(define-test (simple expressions-and-symbols-backward)
+  (let ((kill (command-keys "backward-kill-sexp"))
+        (mark "C-M-SPC"))
+    (check-cases
+     (list
+      (list :lisp-mode "" "C-M-DEL" "<POINT>")
+      (list :lisp-mode "<POINT>a b" "C-M-DEL" "<POINT>a b")
+      (list :lisp-mode "a<POINT>" "C-M-DEL" "<POINT>")
+      (list :lisp-mode "(a (b c)<POINT> d)" "C-M-DEL" "(a <POINT> d)")
+      (list :lisp-mode (format nil "one~c(two)<POINT>" #\Tab) kill (format nil "one~c<POINT>" #\Tab))
+      (list :lisp-mode "x \"中文 b\"<POINT>" "C-M-DEL" "x <POINT>")
+      (list :lisp-mode "a b c<POINT>" "C-u 2 C-M-DEL" "a <POINT>")
+      ;; what is killed comes back, two kills in a row as one
+      (list :lisp-mode "a (b) c<POINT>" "C-M-DEL C-M-DEL C-a C-y" "(b) c<POINT>a ")
+      ;; at a list's start, and unbalanced, nothing is killed
+      (list :lisp-mode "(<POINT>a b)" "C-M-DEL" "(<POINT>a b)")
+      (list :lisp-mode "a)<POINT>" "C-M-DEL" "a)<POINT>")
+      (list :lisp-mode "(a b)<POINT>" (command-keys "backward-kill-sexp" "C-x C-q") "(a b)<POINT>")
+      ;; marking: the mark after the next expression, point staying, more with each time
+      (list :lisp-mode "" mark "<MARK><POINT>")
+      (list :lisp-mode "<POINT>(a b) c d" mark "<POINT>(a b)<MARK> c d")
+      (list :lisp-mode "<POINT>(a b) c d" "C-M-SPC C-M-SPC" "<POINT>(a b) c<MARK> d")
+      (list :lisp-mode "<POINT>a b c" "C-u 2 C-M-SPC" "<POINT>a b<MARK> c")
+      (list :lisp-mode "a b c<POINT>" "C-u - 1 C-M-SPC" "a b <MARK>c<POINT>")
+      (list :lisp-mode "a b c<POINT>" "C-u - 1 C-M-SPC C-M-SPC" "a <MARK>b c<POINT>")
+      (list :lisp-mode "(a b<POINT>)" mark "(a b<POINT>)")
+      (list :lisp-mode "<POINT>(a b" mark "<POINT>(a b")
+      ;; marking changes no text, so a read-only buffer allows it
+      (list :lisp-mode "<POINT>ab cd" "C-x C-q C-M-SPC" "<POINT>ab<MARK> cd")
+      ;; back over the group before point
+      (list :lisp-mode "" "C-M-p" "<POINT>")
+      (list :lisp-mode "a (b) c (d) e<POINT>" "C-M-p" "a (b) c <POINT>(d) e")
+      (list :lisp-mode "a (b) c (d) e<POINT>" "C-u 2 C-M-p" "a <POINT>(b) c (d) e")
+      (list :lisp-mode "(<POINT>a)" "C-M-p" "(<POINT>a)")
+      (list :lisp-mode "a)) b<POINT>" "C-M-p" "a)) b<POINT>")))))
+
+(define-test (simple symbols-selected-backward)
+  (with-modal-layer
+    (flet ((selected (text keys &optional mode)
+             (multiple-value-bind (plain point mark) (point-and-mark-text text)
+               (let ((editor (nth-value 1 (session-in mode plain keys :point point :mark mark :width 100))))
+                 (text-with-marks (session-buffer editor))))))
+      (is string= "<POINT>" (selected "" "m B"))
+      ;; on a symbol, the whole of it, point at its start
+      (is string= "one <POINT>two-three<MARK>, four" (selected "one two-th<POINT>ree, four" "m B"))
+      ;; from the gap between two, the one behind
+      (is string= "<POINT>one<MARK>  two" (selected "one <POINT> two" "m B"))
+      ;; again, it grows backward
+      (is string= "a <POINT>b-b c-c<MARK> d" (selected "a b-b c-<POINT>c d" "m B m B"))
+      (is string= "<POINT>中文<MARK> x" (selected "中文<POINT> x" "m B"))
+      (is string= (format nil "x~c<POINT>y_z<MARK>" #\Tab) (selected (format nil "x~cy_z<POINT>" #\Tab) "m B")))))
+
+(define-test (simple case-change-keeps-a-mark-after-point)
+  ;; a region selected from its end back keeps its other end, as one selected from its start does
+  (check-cases (list (list nil "a<POINT>bc de<MARK>f" (command-keys "upcase-region") "a<POINT>BC DE<MARK>f")
+                     (list nil "a<POINT>BC<MARK> d" (command-keys "downcase-region") "a<POINT>bc<MARK> d")
+                     ;; a letter whose other case takes more octets
+                     (list nil (format nil "<POINT>~cb<MARK> c" (code-char #x23A)) (command-keys "downcase-region")
+                           (format nil "<POINT>~cb<MARK> c" (code-char #x2C65))))))

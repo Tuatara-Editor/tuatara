@@ -149,6 +149,13 @@ This is with *ORG-BULLETS* or in the indented view.
 - nil: shown as written."
   :values boolean)
 
+(defun org-todo-keyword-face-entry-p (entry)
+  "True when ENTRY can be an entry of *ORG-TODO-KEYWORD-FACES*: (KEYWORD . FACE),
+or nil."
+  (or (null entry)
+      (and (consp entry) (typep (car entry) '(or string symbol character))
+           (tuatara.display:faces-named-p (cdr entry)))))
+
 (define-setting *org-todo-keyword-faces*
     '(("WAIT" . :org-wait) ("CANCELLED" . :org-cancelled) ("CANCELED" . :org-cancelled))
   "The TODO keywords with a face of their own, each (KEYWORD . FACE).
@@ -156,7 +163,7 @@ The faces are used in an Org file's headlines and in the agenda: WAIT in
 :org-wait, CANCELLED in :org-cancelled. Any other keyword is in :org-todo
 while its task is open and in :org-done once it is closed. Add your own:
 (push '(\"NEXT\" . :org-wait) *org-todo-keyword-faces*)."
-  :values (list-of "(KEYWORD . FACE)"))
+  :values (list-of (such "(KEYWORD . FACE)" org-todo-keyword-face-entry-p)))
 
 (defun org-todo-keyword-face (keyword done)
   "The face of the TODO keyword KEYWORD, of a task closed when DONE is true:

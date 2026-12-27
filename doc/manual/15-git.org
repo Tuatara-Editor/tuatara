@@ -749,6 +749,12 @@ gone and its changes are in your files to stage again as you like. ~X H~ is
 for when you want to throw work away, and it does. The reflog can still find
 the commits afterwards, but changes that were never committed are gone.
 
+In a repository just copied to another place, git can take every file for
+changed until it has looked at them again. Before ~X K~, moving the branch
+checked out with ~b x~, applying a patch staged or three ways, and adding or
+pulling a subtree, Tuatara has git look again, so that only a change of yours
+stops the command.
+
 #+table: commands git-reset-menu git-reset-mixed git-reset-soft git-reset-keep git-reset-hard git-reset-file
 
 ** Pulling and pushing

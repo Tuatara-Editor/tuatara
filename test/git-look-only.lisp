@@ -250,7 +250,7 @@ since their commit."
   (is string= "/cases/seized/" (funcall (tuatara.defaults::state-list-line-key tuatara.defaults::*look-only*)
                                         (format nil "/cases/seized/~cfield of later" #\Tab))))
 
-(define-test (evidence seized-repository-read-untouched)
+(define-test (evidence-directories seized-repository-read-untouched)
   ;; a repository in an evidence directory: read in look-only mode, and nothing of it changes, its index included
   (with-test-directory (dir)
     (let* ((ev (namestring (ensure-directories-exist (merge-pathnames "ev/" dir))))
@@ -563,13 +563,9 @@ in the private cache, not those of other sessions sharing the cache."
 
 (define-test (git live-sessions-shadows-kept)
   ;; a directory of shadows whose owner.lock a running session holds is never taken for one left behind
-  (let* ((directory (tuatara.defaults::new-private-directory (tuatara.defaults::private-cache-directory "git-shadow/")
-                                                       :hold nil))
-         (fd (progn (tuatara.io:write-private-file (tuatara.io:path-join directory "owner.lock") (machine-instance))
-                    (sb-posix:open (tuatara.io:path-join directory "owner.lock") sb-posix:o-rdwr))))
+  (multiple-value-bind (directory fd) (tuatara.defaults::make-owned-directory "git-shadow/")
     (unwind-protect
          (progn
-           (true (tuatara.runtime:lock-fd fd))
            ;; another descriptor's lock: as another session's
            (let ((other (sb-posix:open (tuatara.io:path-join directory "owner.lock") sb-posix:o-rdwr)))
              (false (tuatara.runtime:lock-fd other))

@@ -113,13 +113,16 @@ octets of its parts unpacked so far, each counted once (the names in
 UNPACKED-NAMES), held to *OFFICE-LARGEST-UNPACKED*. ELEMENTS, the XML elements
 of its parts read so far, held to *XML-MOST-ELEMENTS*. ROOM, the characters its
 note may still take (*OFFICE-NOTE-SIZE-LIMIT*). CANCEL, a cons whose car turns
-true to stop the reading, or NIL."
+true to stop the reading, or NIL. FAULTS, what is wrong with its parts that
+are not whole."
   (octets nil :documentation "The octets of the file OFFICE-READING reads.")
   (entries nil :documentation "The zip entries of OFFICE-READING.")
   (cancel nil :documentation "A cons whose car turns true to stop the reading of OFFICE-READING, or NIL.")
   (namespaces *ooxml-namespaces*
               :documentation "The prefixes the parts of OFFICE-READING are read with, by namespace
 \(XML-STANDARD-NAMES).")
+  (faults '() :documentation "The parts of OFFICE-READING read so far that are not whole XML, the latest first,
+each its name and what is wrong with it in words.")
   (unpacked 0 :documentation "The octets of its parts that OFFICE-READING has unpacked so far, each counted once.")
   (elements 0 :documentation "How many XML elements OFFICE-READING has read so far, held to *XML-MOST-ELEMENTS*.")
   (room *office-note-size-limit*
@@ -192,13 +195,16 @@ or its name may be no file's."
   "The part NAME of the document being read, as an XML tree, or NIL when it
 has none; its elements and those of the parts read before it no more than
 *XML-MOST-ELEMENTS* together. Its names are written with the prefixes the
-reading gives their namespaces (XML-STANDARD-NAMES), whatever the file binds."
+reading gives their namespaces (XML-STANDARD-NAMES), whatever the file binds.
+One that is not whole is read as far as it goes, and the note says so."
   (office-part-once #'office-reading-parts name
                     (lambda (name)
                       (let ((reading *office-reading*))
-                        (multiple-value-bind (tree elements)
+                        (multiple-value-bind (tree elements fault)
                             (xml-parse (office-reading-text name :keep nil)
                                        :most (- *xml-most-elements* (office-reading-elements reading)))
+                          (unless (or fault (xml-root tree)) (setf fault "it holds no element"))
+                          (when fault (push (cons (office-part-name name) fault) (office-reading-faults reading)))
                           (incf (office-reading-elements reading) elements)
                           (xml-standard-names tree (office-reading-namespaces reading)))))))
 
@@ -284,6 +290,18 @@ it stays on one line of the note and holds no markup of its own (ORG-SAFE-LINE).
   "TEXT, a value an office file holds, as OFFICE-VALUE takes it, written as one
 term of the note (ORG-SAFE-TERM)."
   (org-safe-term (office-value text)))
+
+(defun office-described (&rest words)
+  "WORDS, what a file says a picture or a shape shows (its title, its
+description), each a string or NIL, as one: each once, one after another; NIL
+when they say nothing."
+  (let ((said (remove-duplicates (remove-if #'blank-text-p (remove nil words)) :test #'equal :from-end t)))
+    (and said (format nil "~{~a~^; ~}" said))))
+
+(defun office-drawing-words (alt)
+  "How the note tells of a shape that is no picture: [a drawing: ALT], the words
+describing it left out when NIL."
+  (format nil "[a drawing~@[: ~a~]]" (and alt (office-line alt))))
 
 (defun office-picture-words (target alt)
   "How the note tells of a picture: [picture TARGET: ALT], the file it shows and
@@ -552,6 +570,16 @@ where Org would not read one."
                 do (setf inner (concatenate 'string mark inner mark)))
           (concatenate 'string lead inner tail)))))
 
+(defmacro with-words-of-look ((look) &body body)
+  "Run BODY, which gives the words of a run of LOOK, with the words before it
+(*ORG-WORDS-BEFORE*) afterwards as they were when OFFICE-MARKED-TEXT leaves out
+the run, so that the pieces on both sides of it are seen as next to each other."
+  (let ((before (gensym "BEFORE")))
+    `(let ((,before (first *org-words-before*)))
+       (prog1 (progn ,@body)
+         (when (and ,before *office-read-writing* (member :hidden ,look))
+           (setf (first *org-words-before*) ,before))))))
+
 (define-record (marked-runs (:constructor make-marked-runs (out)) (:copier nil))
   "Text being written to OUT as runs of one look each: neighbouring runs of the
 same look are marked as one (MARKED-RUN, MARKED-RUNS-END)."
@@ -617,12 +645,18 @@ drawings name it, and the walk stops when the reading is asked to."
     (destructuring-bind (&optional words . more) (office-part-once #'office-reading-graphic-words target #'words)
       (values words (or more 0)))))
 
+(defun office-graphic-data (frame)
+  "The a:graphicData of FRAME, a drawing of a Word document or a slide, what it shows;
+NIL for none. One of a drawing within it is not looked for."
+  (loop for child in (xml-children frame)
+        thereis (first (xml-outermost child '("a:graphicData") :except '("p:graphicFrame" "w:drawing")))))
+
 (defun office-graphic-words (frame relations)
   "What FRAME, a drawing of a Word document or a slide, shows from another
 part when it is a chart or a SmartArt diagram, as three values: :CHART or
 :DIAGRAM, then the words of the part it names by one of RELATIONS and how
 many more it has, as OFFICE-PART-WORDS gives them; NIL when it is neither."
-  (let* ((data (first (xml-find-all frame "a:graphicData")))
+  (let* ((data (office-graphic-data frame))
          (uri (or (and data (xml-attribute data "uri")) ""))
          (kind (cond ((uiop:string-suffix-p uri "/chart") :chart) ((uiop:string-suffix-p uri "/diagram") :diagram))))
     (when kind
@@ -720,22 +754,6 @@ so that what it says has room first."
     (when (plusp comments) (format s "- Comments :: ~d~%" comments))
     (terpri s)))
 
-(defun office-about-changes (about changes &key hidden unread)
-  "ABOUT, the first section of a note (OFFICE-ABOUT-SECTION), with what is known
-only once the file's text has been read: how many tracked CHANGES it has, the names
-of its parts whose words the note does not show, HIDDEN, and of those that could not
-be read, UNREAD, each when there are any."
-  (if (or (plusp changes) hidden unread)
-      (with-output-to-string (s)
-        (format s "~a~%" (string-right-trim '(#\Newline) about))
-        (when (plusp changes) (format s "- Tracked changes :: ~d (listed at the end)~%" changes))
-        (loop for (label names) in `(("Parts with words not shown here" ,hidden)
-                                  ("Parts that could not be read" ,unread))
-              when names
-                do (format s "- ~a :: ~{~a~^, ~}~%" label (mapcar #'org-safe-line (office-listed names))))
-        (terpri s))
-      about))
-
 (define-record (office-output (:constructor make-office-output (text)))
   "What a pass over a document's XML has written so far."
   (text "" :type (simple-array character (*))
@@ -822,13 +840,41 @@ section cut where the note is full."
          (terpri s)))))
 
 (defun office-note (path &rest sections)
-  "The note read from the office file at PATH: its name as the title, then SECTIONS, strings, one after the other."
-  (apply #'concatenate 'string (format nil "#+title: ~a~%~%" (metadata-line (tuatara.io:native-file-name path)))
-         sections))
+  "The note read from the office file at PATH: its name as the title, what is
+wrong with the parts of it that are not whole XML, read as far as they go, then
+SECTIONS, strings, one after the other."
+  (let ((faults (reverse (office-reading-faults *office-reading*))))
+    (apply #'concatenate 'string (format nil "#+title: ~a~%~%" (metadata-line (tuatara.io:native-file-name path)))
+           (if faults
+               (format nil "* Damaged~%Words may be missing below: these parts of the file are not whole.~%~
+                            ~{- ~a~%~}~@[- And ~:d more~%~]~%"
+                       (loop for (name . fault) in faults
+                             repeat *office-most-listed*
+                             collect (format nil "~a :: ~a" (org-safe-term (metadata-value name) :escaped t)
+                                             (metadata-value fault)))
+                       (let ((more (- (length faults) *office-most-listed*))) (and (plusp more) more)))
+               "")
+           sections)))
 
 (defun office-text-section (text)
   "The section holding TEXT, a document's own text read as a note, its headings put below the section's."
   (concatenate 'string (format nil "* The text~%~%") (org-shift-levels text 1)))
+
+(defun office-other-facts (holder told)
+  "What a file says of itself in HOLDER, the element that holds its facts, or
+NIL, besides the elements called one of TOLD, each (LABEL . VALUE) for
+METADATA-LINES: Category, Language, whatever it names; at most
+*OFFICE-MOST-LISTED* of them, the rest counted."
+  (let* ((others (remove-if (lambda (child) (or (null (xml-name child)) (member (xml-name child) told :test #'string=)))
+                            (and holder (xml-children holder))))
+         (more (- (length others) *office-most-listed*)))
+    (append (loop for child in others
+                  repeat *office-most-listed*
+                  collect (cons (string-capitalize (substitute #\Space #\- (cl-ppcre:regex-replace-all
+                                                                            "(?<=[a-z])(?=[A-Z])" (xml-local-name child) " "))
+                                                   :end 1)
+                                (string-trim " " (xml-all-text child))))
+            (and (plusp more) (list (cons "More facts" (format nil "~:d (*office-most-listed*)" more)))))))
 
 (defun office-package-about (path &key what program usual more events outside reaching (comments 0))
   "The first section of the note (OFFICE-ABOUT-SECTION): what the file at PATH
@@ -845,21 +891,26 @@ and how many COMMENTS it has."
              (app (name) (xml-first-text app name)))
         (office-about-section
          what path
-         (list (cons "Title" (core "dc:title")) (cons "Subject" (core "dc:subject"))
-               (cons "Made by" (core "dc:creator")) (cons "Last changed by" (core "cp:lastModifiedBy"))
-               (cons "Made" (core "dcterms:created")) (cons "Last changed" (core "dcterms:modified"))
-               (cons "Printed" (core "cp:lastPrinted")) (cons "Revision" (core "cp:revision"))
-               (cons "Keywords" (core "cp:keywords")) (cons "Description" (core "dc:description"))
-               (cons "Company" (app "Company")) (cons "Program" (app "Application"))
-               (cons "Template" (app "Template"))
-               (cons "Editing time" (let ((m (app "TotalTime"))) (and m (format nil "~a minutes" m))))
-               (cons "Pages, words"
-                     (let ((p (app "Pages")) (w (app "Words")))
-                       (office-pages-words p w)))
-               (cons "Slides" (let ((n (app "Slides")) (hidden (app "HiddenSlides")) (notes (app "Notes")))
-                                (and n (format nil "~a~@[, ~a hidden~]~@[, ~a with notes~]" n
-                                               (and (not (equal hidden "0")) hidden)
-                                               (and (not (equal notes "0")) notes))))))
+         (append
+          (list (cons "Title" (core "dc:title")) (cons "Subject" (core "dc:subject"))
+                (cons "Made by" (core "dc:creator")) (cons "Last changed by" (core "cp:lastModifiedBy"))
+                (cons "Made" (core "dcterms:created")) (cons "Last changed" (core "dcterms:modified"))
+                (cons "Printed" (core "cp:lastPrinted")) (cons "Revision" (core "cp:revision"))
+                (cons "Keywords" (core "cp:keywords")) (cons "Description" (core "dc:description"))
+                (cons "Company" (app "Company")) (cons "Manager" (app "Manager"))
+                (cons "Program" (app "Application")) (cons "Template" (app "Template"))
+                (cons "Base of its links" (app "HyperlinkBase"))
+                (cons "Editing time" (let ((m (app "TotalTime"))) (and m (format nil "~a minutes" m))))
+                (cons "Pages, words"
+                      (let ((p (app "Pages")) (w (app "Words")))
+                        (office-pages-words p w)))
+                (cons "Slides" (let ((n (app "Slides")) (hidden (app "HiddenSlides")) (notes (app "Notes")))
+                                 (and n (format nil "~a~@[, ~a hidden~]~@[, ~a with notes~]" n
+                                                (and (not (equal hidden "0")) hidden)
+                                                (and (not (equal notes "0")) notes))))))
+          (office-other-facts (and core (xml-root core))
+                              '("dc:title" "dc:subject" "dc:creator" "cp:lastModifiedBy" "dcterms:created"
+                                "dcterms:modified" "cp:lastPrinted" "cp:revision" "cp:keywords" "dc:description")))
          :more (with-output-to-string (s)
                  ;; the part its program shows is elsewhere than usual: said, and what is under the usual name too
                  (let ((main (office-main-part usual)))

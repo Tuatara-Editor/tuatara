@@ -42,6 +42,15 @@
       (let ((names (mapcar #'car (tuatara.defaults::template-read-directory (namestring template)))))
         (is equal '("word/document.xml") names)))))
 
+(define-test (docx-view template-directory-files-closed)
+  ;; reading a template's directory leaves none of its files open
+  (with-test-directory (dir)
+    (dotimes (i 5) (put-file (merge-pathnames (format nil "part-~d.xml" i) dir) "<x/>"))
+    (is = 5 (length (tuatara.defaults::template-read-directory (tuatara.io:native dir))))
+    (is equal '() (loop for name in (directory-names "/proc/self/fd/")
+                        for leads = (ignore-errors (sb-posix:readlink (concatenate 'string "/proc/self/fd/" name)))
+                        when (and leads (search (tuatara.io:native dir) leads)) collect leads))))
+
 (define-test (docx-view look-rows-held-to-a-list)
   ;; the pages table, like every table of a document's look, shows no more rows than a list does
   (with-test-directory (dir)
@@ -104,6 +113,28 @@
       (let ((note (alexandria:read-file-into-string (tuatara.defaults::latex-import source "v" :tex tex))))
         (true (search "  ,#+end_example" note) "~a" note)
         (true (search ",* Forged" note) "~a" note)))))
+
+(define-test (template-import latex-line-ends-of-another-system)
+  ;; the same document with its lines ended by CR LF gives the same note and template
+  (with-test-directory (dir)
+    (let* ((lines '("\\documentclass{article}" "\\title{A plan}  " "\\begin{document}" "\\maketitle"
+                    "\\section{First}" "One line  " "and the next." "" "" "" "A second paragraph."
+                    "\\begin{itemize}" "\\item one" "\\item two" "" "\\end{itemize}"
+                    "\\begin{verbatim}" "  kept" "\\end{verbatim}"
+                    "\\begin{quote}" "Said." "\\end{quote}" "\\end{document}"))
+           (made (loop for (name end) in (list (list "lf" (format nil "~%")) (list "crlf" (format nil "~c~%" #\Return)))
+                       collect (let ((source (format nil "~a/~a/plan.tex" dir name))
+                                     (tex (format nil "~a/~a/made.tex" dir name))
+                                     (note (format nil "~a/~a/made.org" dir name)))
+                                 (ensure-directories-exist source)
+                                 (alexandria:write-string-into-file
+                                  (format nil "~{~a~}" (loop for line in lines collect line collect end)) source)
+                                 (tuatara.defaults::latex-import source "plan" :tex tex :note note)
+                                 (cons (alexandria:read-file-into-string note)
+                                       (alexandria:read-file-into-string tex))))))
+      (is string= (car (first made)) (car (second made)))
+      (is string= (cdr (first made)) (cdr (second made)))
+      (true (search "A second paragraph." (car (first made)))))))
 
 (define-test (template-import latex-group-ends-kept-to-an-import)
   ;; the ends of a document's groups are an import's own, never left behind for another thread
@@ -304,7 +335,7 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
          (end nil)
          (seconds (least-seconds (lambda ()
                                    (setf end (tuatara.defaults::latex-environment-end
-                                              text "quote" (length "\\begin{quote}") (length text)))))))
+                                              text (length "\\begin{quote}") (length text)))))))
     (is = (- (length text) (length "\\end{quote}")) end)
     (true (< seconds 1/2) "~,2f s for ~:d environments" seconds n)))
 

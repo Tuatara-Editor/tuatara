@@ -508,7 +508,8 @@ columns with margins of its own, as Word writes sections."
   (let ((tuatara.defaults::*template-import* (tuatara.defaults::make-template-import))
         (outside '("\\input{../../.ssh/x}" "\\input /etc/passwd" "\\input/etc/passwd" "\\openin\\x=/etc/passwd"
                    "\\IfFileExists{/etc/passwd}" "\\includegraphics{\"~/x\"}" "\\import{sec/}{../../f}"
-                   "\\includegraphics[width=2cm]{figs/../../x.png}"))
+                   "\\includegraphics[width=2cm]{figs/../../x.png}"
+                   "\\input[a][b]{ \"../x\"}" "\\openin3 = ../x" "\\import{../a}" "\\input*a/../../x"))
         (inside '("\\input{chapter}" "\\includegraphics[width=0.5\\textwidth]{figs/a.png}" "\\input{a}~\\cite{b}" "\\include{a/b}")))
     (let ((template (tuatara.defaults::latex-import-without-outside-files (format nil "~{~a~%~}"
                                                                                   (append outside inside)))))

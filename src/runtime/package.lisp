@@ -12,7 +12,8 @@ line and column numbers a person sees start, refusals and the reports of debug m
   (:export #:define-record #:structure-function-names #:document-accessors
            #:one-line #:control-code-p #:control-char-display
            #:*direction-controls* #:in-ranges-p #:line-separator-code-p #:line-control-code-p #:invisible-code-display
-           #:*invisible-characters* #:hiding-code-p #:flag-tags-end #:hiding-at-p #:raw-byte-display #:escape-controls
+           #:*invisible-characters* #:mark-code-p #:hiding-code-p #:flag-tags-end #:hiding-at-p
+           #:raw-byte-display #:escape-controls
            #:host #:*host* #:host-wake #:host-waits-briefly-p #:jobs-of
            #:make-spares #:take-spare #:give-back-spare #:with-spare #:with-scratch-vectors #:with-scratch-store
            #:heap-exhausted-p #:heap-short-p #:make-room-after #:make-room-again #:resource-directories #:own-variable

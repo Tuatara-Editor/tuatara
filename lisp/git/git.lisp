@@ -129,7 +129,11 @@ THEN is called on the editor's thread with the values WORK returned once it
 did all of it, AFTER, a function of no arguments, however it ended, and then,
 with REFRESH, the top of a repository, that repository's state read again
 \(GIT-REFRESH-REPOSITORY), even when AFTER failed. QUIET for work that only
-reads."
+reads; before any other, what must be asked is asked
+\(TUATARA.IO:ASK-BEFORE-WRITING)."
+  (unless quiet
+    (let ((place (or refresh (tuatara.io:native (tuatara.io:default-directory)))))
+      (unless (remote-name-p place) (tuatara.io:ask-before-writing place "run git in"))))
   (tuatara.runtime:start-job-thread
    (make-git-job buffer doing then
                  (if refresh
@@ -366,6 +370,28 @@ Complexity: O(branches)."
               (cons (subseq line (1+ space)) (subseq line 0 space))))
           (git-lines job top (list "for-each-ref" "--format=%(objectname) %(refname)" "refs/heads/"))))
 
+(defun git-needs-fresh-index-p (arguments)
+  "True when git run with ARGUMENTS refuses over an index whose record of the
+files is out of date (a repository copied, or a file written again as it was),
+though nothing in them has changed, and does not read it again itself: reset
+--keep or --merge, apply --index or --3way, and subtree add, merge and pull."
+  (destructuring-bind (&optional command &rest more) (git-command-words arguments)
+    (flet ((given (&rest options)
+             (some (lambda (option) (member option more :test #'string=)) options)))
+      (cond ((equal command "reset") (given "--keep" "--merge"))
+            ((equal command "apply") (given "--index" "--3way"))
+            ((equal command "subtree") (given "add" "merge" "pull"))))))
+
+(defun git-refresh-index (job top arguments)
+  "On JOB's thread: before git is run with ARGUMENTS for the repository at TOP,
+have it read again the files its index is out of date about, for a command
+that needs that (GIT-NEEDS-FRESH-INDEX-P). Refused, with nothing written, when
+the command itself is (CHECK-GIT-WRITING); what else goes wrong is left to
+the command to say."
+  (when (git-needs-fresh-index-p arguments)
+    (check-git-writing top arguments)
+    (git-job-try job top (list "update-index" "-q" "--unmerged" "--refresh"))))
+
 (defun git-run (doing top arguments done &key input environment then before)
   "Run git with ARGUMENTS for the repository at TOP as a job doing DOING,
 INPUT on its standard input and ENVIRONMENT added (as
@@ -377,6 +403,7 @@ status is read again however git ended. Git runs as a job of the current
 buffer (START-GIT-JOB, GIT-JOB-OUTPUT)."
   (start-git-job doing (lambda (job)
                          (when before (funcall before job))
+                         (git-refresh-index job top arguments)
                          (call-with-git-environment environment top arguments
                                                     (lambda (environment)
                                                       (git-job-output job top arguments :environment environment
@@ -1785,15 +1812,16 @@ when a name is not UTF-8."
 at TOP, that git still does not track and that are inside it (GIT-FILE-INSIDE-P),
 a link moved as a link, never what it points to. Two values: the paths moved,
 and those left as they are, each (PATH WHY)."
-  (let ((untracked (git-untracked-among job top paths))
-        (real-top (real-directory top))
-        (moved '()) (left '()))
-    (dolist (path paths)
-      (cond ((not (gethash path untracked)) (push (list path "git tracks it now, or it is gone") left))
-            ((not (git-file-inside-p top path real-top)) (push (list path "it is reached through a link") left))
-            (t (handler-case (progn (tuatara.io:trash-path (concatenate 'string top path)) (push path moved))
-                 (tuatara.io:file-system-error (e) (push (list path (princ-to-string e)) left))))))
-    (values (nreverse moved) (nreverse left))))
+  (tuatara.io:with-places-looked-at-once ()
+    (let ((untracked (git-untracked-among job top paths))
+          (real-top (real-directory top))
+          (moved '()) (left '()))
+      (dolist (path paths)
+        (cond ((not (gethash path untracked)) (push (list path "git tracks it now, or it is gone") left))
+              ((not (git-file-inside-p top path real-top)) (push (list path "it is reached through a link") left))
+              (t (handler-case (progn (tuatara.io:trash-path (concatenate 'string top path)) (push path moved))
+                   (tuatara.io:file-system-error (e) (push (list path (princ-to-string e)) left))))))
+      (values (nreverse moved) (nreverse left)))))
 
 (defun git-reverse-work (top files section unborn)
   "The work, a function of the job, reversing the changes of FILES, each (PATH

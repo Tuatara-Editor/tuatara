@@ -34,11 +34,16 @@ made, when something is at NAME already, a link too."
           (tuatara.runtime:ignoring-errors-reported ("taking away ~a beside ~a" name path)
             (unlink-entry-at dirfd name)))))))
 
-(defun resolve-links (path)
+(defun resolve-links (path &key writing)
   "PATH with symbolic links followed to the file they name, even one not there
 yet, so that saving writes that file and the link stays a link: for a file of
-your own kept as a link, never for a name in a directory others fill."
+your own kept as a link, never for a name in a directory others fill. With
+WRITING, a verb phrase (\"save\"), for a path about to be written: refused
+\(WRITING-REFUSED) before a link is read that is where nothing may be written,
+wherever it leads, as reading a link changes its access time."
   (let ((path (expand-path path)))
+    (when (and writing (eq :symlink (path-kind path :follow nil)))
+      (check-writing path writing :wait nil))
     (loop repeat 40
           do (let ((stamp (path-stamp path :follow nil :failure nil)))
                (unless (and stamp (eq (stamp-kind stamp) :symlink))
@@ -70,7 +75,9 @@ Refused (WRITING-REFUSED) where nothing may be written, told by the directory
 opened, in which the new file is made and renamed."
   (let* ((name (native path))
          (stamp (path-stamp name :follow nil :failure nil))
-         (name (if (and follow-links stamp (eq (stamp-kind stamp) :symlink)) (native (resolve-links name)) name))
+         (name (if (and follow-links stamp (eq (stamp-kind stamp) :symlink))
+                   (native (resolve-links name :writing "write"))
+                   name))
          (octets (if (stringp contents) (tuatara.text:string-octets contents) contents)))
     (when private (setf mode #o600))
     (call-with-parent

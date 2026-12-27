@@ -340,7 +340,12 @@ up.")
 
 (defvar *init-file-failures* '()
   "Each thing that went wrong with the init file, an INIT-FILE-FAILURE, the latest
-first, *INIT-FILE-FAILURES-MOST* of them at most.")
+first, *INIT-FILE-FAILURES-MOST* of them at most, and the one that stopped the
+reading besides.")
+
+(defvar *init-file-failures-not-kept* 0
+  "How many things that went wrong with the init file came after
+*INIT-FILE-FAILURES-MOST* were kept, and are counted only.")
 
 (defparameter *init-file-failures-most* 50
   "The most failures of the init file kept to be shown; *Messages* has every one.")
@@ -405,8 +410,9 @@ said too."
   (when (or (atom *init-file-outcome*) (not (eq how :error)))
     (setf *init-file-outcome* (cons how why)
           *init-file-stop* (cons line why)))
-  (when (< (length *init-file-failures*) *init-file-failures-most*)
-    (push (make-init-file-failure line why how kind (or text form) detail) *init-file-failures*))
+  (if (or (< (length *init-file-failures*) *init-file-failures-most*) (not (eq how :error)))
+      (push (make-init-file-failure line why how kind (or text form) detail) *init-file-failures*)
+      (incf *init-file-failures-not-kept*))
   (note-unsettled-directories form :why why)
   (when (protecting-form-p form)
     (message "The evidence directories and untrusted directories line ~d of your init file sets may not be known"
@@ -530,6 +536,7 @@ failed."
   (let* ((file (config-file)) (path (tuatara.io:native file)))
     (setf *init-file-outcome* :none
           *init-file-failures* '()
+          *init-file-failures-not-kept* 0
           *unsettled-directories* '())
     (cond ((not (drive-answers-p path))
            (say-init-file-unread file (format nil "its drive did not answer in ~d seconds; start Tuatara again once ~

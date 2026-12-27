@@ -67,27 +67,6 @@ when given, with the job. Returns the frontend, the editor and the job."
                                                 :buffer (tuatara.buffer:find-buffer "*scratch*"))))
       (values f editor job))))
 
-(defvar *question-details* '()
-  "What was shown below the questions WITH-QUESTIONS answered, the first first.")
-
-(defmacro with-questions ((prompts &optional answer) &body body)
-  "Run BODY with every yes-or-no question, typed or of one key, answered
-ANSWER (NIL by default) at once, and PROMPTS bound to the list of the
-questions asked, the first first; what would be shown below them is kept in
-*QUESTION-DETAILS* instead."
-  `(let ((,prompts '()) (*question-details* '()))
-     (dolist (asking '(tuatara.command:yes-or-no-p* tuatara.command:y-or-n-p*))
-       (sb-int:encapsulate asking 'job-runner
-                           (lambda (f prompt &rest how)
-                             (declare (ignore f))
-                             (setf ,prompts (append ,prompts (list prompt)))
-                             (when (getf how :details)
-                               (setf *question-details* (append *question-details* (list (getf how :details)))))
-                             ,answer)))
-     (unwind-protect (progn ,@body)
-       (dolist (asking '(tuatara.command:yes-or-no-p* tuatara.command:y-or-n-p*))
-         (sb-int:unencapsulate asking 'job-runner)))))
-
 (define-test (job-runner stopping-every-kind)
   ;; M-x stop-job stops each kind, after one question of one form; how it stopped is said in one form
   (loop for (name make question stopped) in (job-kinds)

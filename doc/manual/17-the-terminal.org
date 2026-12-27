@@ -217,9 +217,11 @@ and copies first whatever you selected, so that what you found is ready to
 paste.
 
 The history keeps 100,000 lines of what went off the screen as standard.
-=*terminal-scrollback*= changes the number. A terminal that has not printed
-anything for ten seconds has its older history packed away in the background,
-a little at a time, so that a long history costs a fraction of the memory.
+=*terminal-scrollback*= changes the number, and 0 keeps no history at all.
+Lines are let go a block at a time, so a small number keeps more than it says.
+A terminal that has not printed anything
+for ten seconds has its older history packed away in the background, a little
+at a time, so that a long history costs a fraction of the memory.
 Reading it unpacks it again without you noticing. =*terminal-compress-after*=
 sets the ten seconds, and =nil= turns the packing off.
 

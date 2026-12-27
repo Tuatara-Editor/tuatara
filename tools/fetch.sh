@@ -22,15 +22,16 @@
 # asking for a user name or password (a repository gone or made private
 # counts as not fetched), and never running a program a checkout names for
 # itself (a file monitor, hooks, an SSH command), as a fetched repository's
-# .git could name one. With HTTPS_GIT_SECONDS set, git is given up on after
-# that many seconds.
+# .git could name one. A transfer that stays under a kilobyte a second for a
+# minute is given up on; with HTTPS_GIT_SECONDS set, git itself is after that
+# many seconds.
 #
 # quicklisp_setup  prints where Quicklisp's setup.lisp is, as tools/quicklisp.lisp
 # finds it: the file QUICKLISP_SETUP names when it is set, else the one in
 # ~/quicklisp/ or ~/.local/share/quicklisp/; returns 1, saying so, when it is
 # not there.
 #
-# fetch_commit DIR URL COMMIT  makes DIR a checkout of the repository at URL
+# fetch_commit DIR URL COMMIT [MIRROR]  makes DIR a checkout of the repository at URL
 # at COMMIT (40 hexadecimal digits: a branch or tag name, which can move, is
 # refused), fetched afresh with https_git unless DIR is one already: a
 # repository of its own (not a directory inside another) whose HEAD is that
@@ -39,7 +40,9 @@
 # ends changed, no filter run; and an archive of it (git archive) leaves no
 # file out and rewrites none. A fetch that fails, as a host answering 504 for
 # a moment, is tried again after each pause of FETCH_PAUSES (seconds, 10 30
-# 60 as standard), saying so.
+# 60 as standard), saying so. With MIRROR, a repository holding copies of
+# commits, it is asked first, and URL only when COMMIT cannot be had there: what
+# is fetched is the same commit wherever it comes from, as git checks it.
 #
 # pristine_checkout DIR NAME...  puts the checkout in DIR back to its commit:
 # every change and file of its own gone but the files and directories called
@@ -73,7 +76,8 @@ https_git() {
   # shellcheck disable=SC2086 # the timeout and its seconds are two words, or none
   GIT_TERMINAL_PROMPT=0 ${HTTPS_GIT_SECONDS:+timeout $HTTPS_GIT_SECONDS} \
     git -c protocol.allow=never -c protocol.https.allow=always -c core.fsmonitor=false \
-      -c core.hooksPath=/dev/null -c core.sshCommand=false "$@"
+      -c core.hooksPath=/dev/null -c core.sshCommand=false \
+      -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 "$@"
 }
 
 checked_download() {
@@ -93,7 +97,7 @@ checked_download() {
 }
 
 fetch_commit() {
-  local dir="$1" url="$2" commit="$3" head
+  local dir="$1" url="$2" commit="$3" mirror="${4:-}" head from
   local verbatim="* -text -ident -filter -working-tree-encoding -export-ignore -export-subst"
   if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
     echo "$url is pinned at $commit, which is no commit (40 hexadecimal digits): not fetched" >&2
@@ -105,17 +109,21 @@ fetch_commit() {
      [ "$(https_git -C "$dir" rev-parse --git-dir 2>/dev/null)" != .git ] ||
      [ "$(cat "$dir/.git/info/attributes" 2>/dev/null)" != "$verbatim" ]; then
     local pause
-    for pause in "" ${FETCH_PAUSES-10 30 60}; do
-      if [ -n "$pause" ]; then
+    for pause in ${mirror:+mirror} "" ${FETCH_PAUSES-10 30 60}; do
+      from="$url"
+      if [ "$pause" = mirror ]; then
+        from="$mirror"
+      elif [ -n "$pause" ]; then
         echo "$url could not be fetched; trying again in $pause seconds" >&2
         sleep "$pause"
       fi
       rm -rf "$dir" && mkdir -p "$dir/.git/info" &&
         https_git -C "$dir" init -q &&
         echo "$verbatim" > "$dir/.git/info/attributes" &&
-        https_git -C "$dir" fetch -q --depth 1 "$url" "$commit" &&
+        https_git -C "$dir" fetch -q --depth 1 "$from" "$commit" &&
         https_git -C "$dir" checkout -q FETCH_HEAD &&
         return 0
+      [ "$pause" != mirror ] || echo "$commit could not be fetched from $mirror; asking $url" >&2
     done
     return 1
   fi

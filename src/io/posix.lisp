@@ -491,6 +491,34 @@ garbage is made (WITH-C-STRING), so the cost does not grow with its length."
   (multiple-value-bind (buffer errno) (statx-fields dirfd path flags)
     (if buffer (statx-buffer-stamp buffer) (values nil errno))))
 
+(defun mount-root-at-p (dirfd &optional name)
+  "True when NAME (a string, or octets) in the directory open as DIRFD, or that
+directory itself with no NAME, is where something is mounted: a drive, or a directory shown there a second time (mount
+--bind), which has the device number of the drive around it. NIL when it is
+not, or the system does not say (Linux before 5.8)."
+  (let ((buffer (statx-fields dirfd (or name "") (if name +at-symlink-nofollow+ +at-empty-path+))))
+    ;; STATX_ATTR_MOUNT_ROOT, among the attributes set and among those the system tells
+    (and buffer
+         (logtest #x2000 (logand (octets-integer buffer 8 8) (octets-integer buffer 56 8))))))
+
+(defun map-directories-up (function fd)
+  "Call FUNCTION with the STAMP and the birth time (NIL where none is kept) of the
+directory open as file descriptor (FD), then of each one above it up to the
+root, as the system goes up by .. whatever they are called; its first true value
+is returned. A FILE-SYSTEM-ERROR when one of them cannot be examined.
+Complexity: one examination of each."
+  (loop with below = nil
+        for name = "" then (if (string= name "") ".." (concatenate 'string name "/.."))
+        do (multiple-value-bind (buffer errno)
+               (statx-fields fd name (if (string= name "") +at-empty-path+ 0) :mask #xfff)
+             (unless buffer (fail "examine what is above" (or (fd-real-path fd) "a directory") errno))
+             (let* ((stamp (statx-buffer-stamp buffer)) (key (cons (stamp-dev stamp) (stamp-ino stamp))))
+               ;; the root is above itself
+               (when (equal key below) (return nil))
+               (setf below key)
+               (let ((found (funcall function stamp (statx-birth-time buffer))))
+                 (when found (return found)))))))
+
 (defun path-times (path)
   "When the file at PATH (a link followed) was last modified, changed (its
 contents, name, owner or permissions), accessed and born, as a plist of
@@ -1646,8 +1674,6 @@ IN_DELETE_SELF and IN_MOVE_SELF.")
 
 (defconstant +in-only-directory+ #x1000000 "The inotify flag to watch a directory only, IN_ONLYDIR.")
 
-(defconstant +in-is-directory+ #x40000000 "The inotify flag of an event about a directory, IN_ISDIR.")
-
 (defconstant +watch-events+
   (logior +in-modify+ #x4 #x8 #x40 #x200 +in-made+ +in-directory-itself+ +in-only-directory+)
   "The inotify events a watched directory reports: a file in it written
@@ -1995,32 +2021,47 @@ STAMP: the process runs as root, or as that owner and a member of that group."
 
 ;;; Places nothing is written in
 
+(defvar *places-looked* nil
+  "A cons whose car is what the host saw when it last looked at the places nothing
+is written in, for the steps of the operation under way to share, or NIL outside
+one (WITH-PLACES-LOOKED-AT-ONCE).")
+
+(defmacro with-places-looked-at-once (() &body body)
+  "Run BODY, one operation of many steps, what each step may write asked of one
+look at the disk (HOST-WRITING-REFUSAL), which the host takes anew when it is no
+longer fresh. Within another such operation, that one's look is shared. On this
+thread only."
+  `(let ((*places-looked* (or *places-looked* (list nil)))) ,@body))
+
+(defun forget-places-looked ()
+  "Have the next step of the operation under way look at the disk anew
+\(WITH-PLACES-LOOKED-AT-ONCE): this one put a link, or a directory that may hold
+one, where it may lead to a place nothing is written in."
+  (when *places-looked* (setf (car *places-looked*) nil)))
+
 (define-condition writing-refused (file-system-error) ()
   (:documentation "A file operation refused by the editor itself for where it
 would write, make, change or delete something (WRITING-REFUSAL)."))
 
 (defvar *file-at-once* nil
-  "The one file whose writer waits for nothing (WITH-FILE-AT-ONCE), a native
-name, or NIL.")
+  "The one file written whether or not every drive answers (WITH-FILE-AT-ONCE), a
+native name, or NIL.")
 
 (defmacro with-file-at-once ((path) &body body)
   "Run BODY, which writes the one file at PATH and nothing else, a copy of
-changes not saved, without waiting for what there is to look at before
-anything is written (HOST-WRITING-REFUSAL): where nothing may be written is
-told by what is known now, for that file and, while BODY makes it there, its
-directory. Every other place BODY writes in waits as ever. On this thread
+changes not saved, whether or not every drive that may lead to a place nothing
+is written in answers (HOST-WRITING-REFUSAL): for that file and, while BODY
+makes them, the directories it is in. A place known to be one is refused as
+ever, and every other place BODY writes in is asked of as ever. On this thread
 only."
   `(let ((*file-at-once* (native ,path))) ,@body))
 
 (defun writing-wait (path wait)
-  "How what there is to look at is waited for before PATH, a native name, is
-written: WAIT, or :KNOWN for the file written at once and the directory it is
-in (WITH-FILE-AT-ONCE)."
-  (flet ((same-p (one other) (string= (string-right-trim "/" one) (string-right-trim "/" other))))
-    (if (and *file-at-once*
-             (or (same-p path *file-at-once*) (same-p path (native (parent-path *file-at-once*)))))
-        :known
-        wait)))
+  "What is done about a drive that does not answer before PATH, a native name, is
+written (HOST-WRITING-REFUSAL): WAIT, or :KNOWN for the file written at once and
+the directories it is in, made for it where they are not there
+\(WITH-FILE-AT-ONCE)."
+  (if (and *file-at-once* (path-within-p *file-at-once* path)) :known wait))
 
 (defgeneric host-writing-refusal (host path &key dirfd fd follow wait)
   (:documentation "Where the editor writes nothing: why nothing may be written at PATH (a native
@@ -2030,12 +2071,11 @@ in, and file descriptor (FD), one of the thing itself, tell where that really
 is. Told by PATH alone, a link at its end is judged by where it leads as well
 when FOLLOW is true, else by its own place only. With NIL for PATH, true when
 any place at all is refused. The evidence directories (*EVIDENCE-DIRECTORIES*)
-are refused so. What there is to look at first is waited for with WAIT T, the
-editor reading keys meanwhile. With :BRIEFLY the editor's thread waits a tenth
-of a second at most, PATH refused when that is not enough. With NIL the answer
-is told by what is known now, for what only asks and writes nothing; with
-:KNOWN so too, for the writer of a copy of changes not saved, never refused
-for what there is still to look at.")
+are refused so. Where a drive that may lead to one does not answer, WAIT says
+what is done. With T it is given some seconds, and then you are asked, where
+you can be. With :BRIEFLY PATH is refused at once. With NIL it counts as one
+that may be written, for what only asks and writes nothing, and with :KNOWN so
+too, for the writer of a copy of changes not saved.")
   (:method ((host tuatara.runtime:host) path &key dirfd fd follow wait)
     (declare (ignore path dirfd fd follow wait))
     nil))
@@ -2127,6 +2167,23 @@ init file has been read (OWN-DIRECTORIES-STILL-HELD-P)."
 nothing may be written there (WRITING-REFUSAL, DIRFD, file descriptor (FD) and
 FOLLOW as it has them); WAIT as HOST-WRITING-REFUSAL has it."
   (let ((why (refusal-words (native path) :dirfd dirfd :fd fd :follow follow :wait wait)))
+    (when why
+      (error 'writing-refused :operation operation :path (native path) :reason why))))
+
+(defgeneric host-ask-before-writing (host path)
+  (:documentation "Put the question a write at PATH (a native name) may need, on the editor's
+thread, before a job is given the writing, as a job asks nothing
+\(HOST-WRITING-REFUSAL): why nothing is written there, in words, or NIL.")
+  (:method ((host tuatara.runtime:host) path)
+    (declare (ignore path))
+    nil))
+
+(defun ask-before-writing (path operation)
+  "Signal WRITING-REFUSED for OPERATION (a verb phrase, \"save\") on PATH when it
+needs a yes that is not given (HOST-ASK-BEFORE-WRITING). A command calls it before
+it has a job write there; whether anything may be written there at all is looked
+at by the job."
+  (let ((why (host-ask-before-writing tuatara.runtime:*host* (native path))))
     (when why
       (error 'writing-refused :operation operation :path (native path) :reason why))))
 

@@ -1476,3 +1476,28 @@ and letters."
       (tuatara.terminal-emulator::open-terminal-link "file:///ssh:beacon.invalid:/x"))
     (is equal '("Connect to beacon.invalid?") asked)
     (is equal '() visited)))
+
+(define-test (terminal scrollback-as-set)
+  ;; *terminal-scrollback*: 0 keeps only the screen, no history at all
+  (flet ((history (scrollback wanted)
+           ;; the history comes into the view a moment after it is shown: waited for by a row WANTED, else a while
+           (let ((tuatara-user:*terminal-scrollback* scrollback)
+                 (text nil))
+             (terminal-session (list "M-x t e r m i n a l RET"
+                                     (list :until (buffer-holding "ready"))
+                                     "C-g"
+                                     (list :until (if wanted
+                                                      (buffer-holding wanted)
+                                                      (let ((from nil))
+                                                        (lambda (buffer)
+                                                          (declare (ignore buffer))
+                                                          (unless from (setf from (get-internal-real-time)))
+                                                          (> (- (get-internal-real-time) from)
+                                                             internal-time-units-per-second)))))
+                                     (list :do (lambda (buffer) (setf text (tuatara.buffer:buffer-string buffer)))))
+                               :program '("sh" "-c" "seq -f 'row-%g.' 100; echo ready; cat"))
+             text)))
+    (true (search "row-1." (history 100000 "row-1.")))
+    (let ((none (history 0 nil)))
+      (true (search "row-100." none))
+      (false (search "row-1." none) "~a" none))))

@@ -373,7 +373,8 @@ the mode its file calls for, or fundamental-mode. Their commands go, and those
 whose function is theirs. The keys bound to their commands go, with their
 labels. The places they gave commands to run in (COMMANDS-FOR-MODE) go,
 Tuatara's own among them. Their ways of showing text (DEFINE-DISPLAY-TOGGLE)
-go. Their functions on the lists of functions Tuatara calls (*FILE-VIEWS*,
+go, and so does what they added to read entries of *EVIDENCE-DIRECTORIES*
+\(ADD-EVIDENCE-READER). Their functions on the lists of functions Tuatara calls (*FILE-VIEWS*,
 *TICK-FUNCTIONS* and the rest) go, and so do the hooks they added to modes
 \(ADD-MODE-HOOK) and their methods of Tuatara's generic functions. Their
 settings are settings no more, their values kept for when they load again.

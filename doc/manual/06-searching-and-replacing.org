@@ -93,7 +93,9 @@ escape each one. Press ~M-r~ in the middle of a search to switch to plain
 text. The prompt changes to =Literal search forward:= and every character
 stands for itself, so =(4)= finds the four characters ( 4 ). Press ~M-r~ again
 to switch back. ~C-M-s~ and ~C-M-r~ start a search that is plain text from the
-first key.
+first key. Pressed again, they go to the next match and the one before, as ~C-s~
+and ~C-r~ do. In any search the four keys only move: it stays a regex or plain
+text, as it was.
 
 A regex that is not finished, such as =kea(=, cannot be searched for. The
 prompt says why in brackets, for example =[incomplete]=, and ~RET~ waits until
@@ -247,7 +249,68 @@ of lines.
    ~M-p~: the pattern you used before comes back. Press ~C-g~.
 #+end_try
 
-#+table: commands regex-search-forward regex-search-backward literal-search-forward literal-search-backward search-repeat-forward search-repeat-backward search-toggle-regex search-insert-symbol search-exit search-abort search-next-match search-previous-match search-toggle-highlight regex-search-forward-thorough regex-search-backward-thorough save-named-pattern forget-named-pattern
+*** Text that only looks the same
+
+A search is exact. =kiwi tree= does not find a =kiwi tree= with a no-break space
+in it, or with a Cyrillic letter that is drawn like the Latin i. Someone who
+wants a word not to be found can write it so, and text copied from a web page or
+a PDF often has such characters by accident. ~M-s l~ lists those places. It asks
+for a pattern as a search does, and lists each place that looks like it and that
+the search does not find, or finds only in part. Under each line stand the
+characters that differ, with their code points and names:
+
+#+begin_example
+report.txt: 2 places like kiwi tree that a search for it does not find, or finds only in part
+
+12: the kiwi tree by the gate
+    U+00A0 NO-BREAK SPACE
+40: k<AD>iwi tree
+    U+00AD SOFT HYPHEN
+#+end_example
+
+~RET~ on a place goes to it, ~o~ shows it with the list still selected, and ~q~
+closes the list. It looks past five kinds of difference:
+- a no-break space or another odd space where you typed a space, or the other
+  way round
+- invisible characters inside the text, such as a soft hyphen, a zero-width space
+  or a mark that sets the direction of the text
+- a letter with an accent written as one character or as the letter and its
+  accent
+- two letters written as one character, such as =ﬁ= for fi, =ß= for ss, =œ= and
+  =æ=
+- a letter drawn like another one: Cyrillic, Greek, full-width and mathematical
+  letters, and other hyphens, apostrophes and quotation marks
+
+The table of letters drawn alike is a small one, so a text can still hold
+others. Characters of a plain English keyboard are never taken for each other: a
+tab for a space, a capital O for a zero or a small l for a one is not listed.
+
+A regex works too. The dot, a set such as =[a-z]= or =[^,]=, =\S= and a count
+such as =.{4}= go by the characters you see, so =k.wi= lists a =kiwi= with a soft
+hyphen in it. For =\d= and =[0-9]=, a letter drawn like a digit counts where a
+real digit stands in the same place: =\d{4}= lists a 2026 written with a Cyrillic
+o, but not the words of a Russian text. How many places were left out for that
+is said above the list.
+
+A few things are taken as you wrote them: a back-reference, a lookbehind, a
+negative lookahead, a named pattern such as =[[:ipv4:]]= and a property such as
+=\p{L}=. When your pattern has one, a line above the list says so.
+
+A match that begins or ends inside a character for two letters is listed with the
+whole of it: =ile= lists =ﬁle=. Such a character is not looked for where a set, a
+group or a repeat stands between its letters, as in =f[a-z]le=. When the text has
+any, the line above the list says how many.
+
+Some patterns take very long on a long row without a break: =[0-9]+x= on
+thousands of digits with no x after them. After two seconds the line is passed
+over, or a part of it when it is very long. The line above the list says how many
+such stretches there were and on which line the first is.
+
+The whole buffer is searched, hidden records too, or the part it is narrowed to.
+In a large file the work goes on in the background. The first 2,000 places are
+listed and the rest are counted.
+
+#+table: commands regex-search-forward regex-search-backward literal-search-forward literal-search-backward search-repeat-forward search-repeat-backward search-toggle-regex search-insert-symbol search-exit search-abort search-next-match search-previous-match search-toggle-highlight regex-search-forward-thorough regex-search-backward-thorough save-named-pattern forget-named-pattern search-look-alikes
 
 #+table: settings *show-completion-count* *typing-pause*
 
@@ -475,8 +538,15 @@ the filter by how many records it holds now, as =3 chosen records hidden=.
 Reading the file again or sorting it replaces the whole text, and then this
 filter goes, with a message.
 
+A match can run on from one record into the next: =[^,]*,,= takes in the line
+end before the two commas as well. Every record it lies on counts as matching.
+The filter keys only hide, so they do not ask, but the message and the mode line
+say it: =1 match runs over a record's end, the first on line 2=.
+
 Two keys delete instead of hide. ~C-x / k~ keeps the records that match and
-deletes the others. ~C-x / d~ deletes the ones that match. Neither deletes
+deletes the others. ~C-x / d~ deletes the ones that match. Where matches run
+over a record's end, both say how many, name the line of the first and ask
+before they delete anything. ~n~ or ~C-g~ deletes nothing. Neither deletes
 anything when a match may have been missed, and the echo area then says why. In
 a large file they work in the background while you go on. A record you edit
 meanwhile stays, all its lines, and so does one your edit joins to it. When an
@@ -544,7 +614,9 @@ zero bytes), pictures, archives and encrypted files, and files you may not
 read. A text that only begins with the letters such a file begins with,
 =GIF89a= or =070701=, is text and is searched. The question counts them in
 brackets, as in =[3 files not searched]=, and so does the first line of the
-list. It counts what it skipped too, as in =[12 left out]=, and the first line
+list. A directory you may not read is not searched either, nor what is in it, and
+is counted the same way: =[1 directory not searched]=. The question counts what
+it skipped too, as in =[12 left out]=, and the first line
 of the list says how many of each kind: hidden, backups, symbolic links and
 those =.gitignore= leaves out. A directory skipped counts as one. Text in
 another encoding than UTF-8, such as Latin-1, is searched as the bytes stored,

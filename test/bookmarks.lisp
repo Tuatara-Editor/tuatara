@@ -471,7 +471,6 @@
            (out (concatenate 'string evidence "out")))
       (unwind-protect
            (with-evidence-directories ((list evidence))
-             (wait-for-evidence-links)
              (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "x" "/notes/a.txt")))
              (multiple-value-bind (f editor)
                  (run-keys (list (format nil "M-x ~a RET ~a RET" (typed-keys "bookmark-export") (typed-keys out))
@@ -628,3 +627,34 @@ and the questions asked, each (OURS THEIRS FREE)."
              (is equal "/elsewhere" (second (tuatara.defaults::find-bookmark "mine<2>")))
              (is equal missing (second (tuatara.defaults::find-bookmark "far"))))
         (forget-all-bookmarks)))))
+
+(define-test (bookmarks deleted-by-name)
+  ;; C-x m d forgets the bookmark named and no other; C-g and a name that is none forget nothing; with none
+  ;; kept it says so
+  (with-test-directory (dir)
+    (let ((tuatara.defaults::*modal-editing* nil)
+          (path (tuatara.io:native (merge-pathnames "n.txt" dir))))
+      (alexandria:write-string-into-file "one" path)
+      (flet ((names () (sort (copy-list (tuatara.defaults::bookmark-names)) #'string<))
+             (forget () (tuatara.defaults::state-list-drop tuatara.defaults::*bookmarks*
+                                                           (tuatara.defaults::bookmark-names)))
+             (typed (keys) (run-keys keys :width 100)))
+        (unwind-protect
+             (progn
+               (forget)
+               (multiple-value-bind (f editor) (typed "C-x m d")
+                 (declare (ignore editor))
+                 (true (tuatara.frontend.fake:fake-frame-showing f "No bookmarks")))
+               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
+                                                 (mapcar (lambda (name) (bookmark-of name path))
+                                                         '("kea" "tui two" "weka 中")))
+               (typed (format nil "C-x m d ~a C-g" (typed-keys "kea")))
+               (typed "C-x m d z z z RET C-g")
+               (is equal '("kea" "tui two" "weka 中") (names))
+               (multiple-value-bind (f editor) (typed (format nil "C-x m d ~a RET" (typed-keys "tui two")))
+                 (declare (ignore editor))
+                 (true (tuatara.frontend.fake:fake-frame-showing f "Bookmark tui two deleted")))
+               ;; and so it stays in the file
+               (tuatara.defaults::finish-state-writes)
+               (is equal '("kea" "weka 中") (names)))
+          (forget))))))

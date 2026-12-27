@@ -59,6 +59,56 @@ storage condition itself."
                   (svref **recent-regexes** (mod (incf **recent-regex-count**) (length **recent-regexes**)))
                   scanner))))))
 
+(defparameter *set-items-most* 8
+  "The most characters and ranges of a pattern's set tried one after another; one
+with more is looked up in a table (QUICK-SETS).")
+
+(defparameter *set-table-codes* #x3000
+  "The codes below which the table of a set tells of each character; those from
+there on are looked for in the set's ranges.")
+
+(defun set-table-test (items)
+  "A function true of the characters ITEMS hold, characters and ranges of a parse
+tree's set, however many they are: at once below *SET-TABLE-CODES*."
+  (let ((bits (make-array *set-table-codes* :element-type 'bit :initial-element 0)) (rest '()))
+    (dolist (item items)
+      (destructuring-bind (low . high)
+          (if (characterp item)
+              (cons (char-code item) (char-code item))
+              (cons (char-code (second item)) (char-code (third item))))
+        (loop for code from low to (min high (1- (length bits))) do (setf (sbit bits code) 1))
+        (when (>= high (length bits)) (push (cons low high) rest))))
+    (lambda (char)
+      (let ((code (char-code char)))
+        (if (< code (length bits))
+            (= 1 (sbit bits code))
+            (loop for (low . high) in rest thereis (<= (the fixnum low) code (the fixnum high))))))))
+
+(defun quick-sets (tree)
+  "TREE, a cl-ppcre parse tree, with the characters and ranges of each set that
+has more than *SET-ITEMS-MOST* of them made one test (SET-TABLE-TEST), as
+cl-ppcre tries each in turn for every character of a text."
+  (let ((tests (make-hash-table :test 'equal)))
+    (labels ((listed-p (item) (or (characterp item) (and (consp item) (eq (first item) :range))))
+             (walk (node)
+               (cond ((atom node) node)
+                     ((member (first node) '(:char-class :inverted-char-class))
+                      (let ((listed (remove-if-not #'listed-p (rest node))))
+                        (if (> (length listed) *set-items-most*)
+                            `(,(first node) ,@(remove-if #'listed-p (rest node))
+                              (:property ,(or (gethash listed tests)
+                                              (setf (gethash listed tests) (set-table-test listed)))))
+                            node)))
+                     (t (mapcar #'walk node)))))
+      (walk tree))))
+
+(defun tree-scanner (tree filtered case-fold)
+  "The cl-ppcre scanner of TREE, a parse tree ready for it, FILTERED and CASE-FOLD
+as ENGINE-SCANNERS takes them."
+  ;; card numbers: read by code as they are matched
+  (cl-ppcre:create-scanner (quick-sets (if filtered (filter-tree tree) tree))
+                           :case-insensitive-mode case-fold :multi-line-mode t))
+
 (defun engine-scanners (tree filtered case-fold &key (guarded t))
   "The scanners of TREE, a cl-ppcre parse tree with its case folded
 \(FOLD-TREE): the one for any text, its lines ending as every text's do
@@ -77,10 +127,7 @@ for $, \\b, \\B and lookaheads too, or NIL when they would be the same
              (let ((cut (window-cut-tree tree :case-fold case-fold :exact exact)))
                (cons (line-tree cut :exact exact) (line-tree cut :returns nil :exact exact))))
            (scanners-of (trees)
-             (flet ((scanner-of (tree)
-                      ;; card numbers: read by code as they are matched
-                      (cl-ppcre:create-scanner (if filtered (filter-tree tree) tree)
-                                               :case-insensitive-mode case-fold :multi-line-mode t)))
+             (flet ((scanner-of (tree) (tree-scanner tree filtered case-fold)))
                (cons (scanner-of (car trees)) (and (not (equal (cdr trees) (car trees))) (scanner-of (cdr trees)))))))
       (let* ((trees (trees-of nil))
              (scanners (scanners-of trees))
@@ -96,9 +143,8 @@ as few patterns come to a cut."
   (let ((scanner nil))
     (lambda ()
       (or scanner
-          (setf scanner (let ((tree (line-tree (touching-tree tree case-fold))) (cl-ppcre:*use-bmh-matchers* t))
-                          (cl-ppcre:create-scanner (if filtered (filter-tree tree) tree)
-                                                   :case-insensitive-mode case-fold :multi-line-mode t)))))))
+          (setf scanner (let ((cl-ppcre:*use-bmh-matchers* t))
+                          (tree-scanner (line-tree (touching-tree tree case-fold)) filtered case-fold)))))))
 
 (defun telling-too-deep (scanner)
   "SCANNER, a cl-ppcre scanner, made to signal TUATARA.RUNTIME:TOO-DEEP where it
@@ -109,9 +155,32 @@ is too deep for the text, whoever scans with it. It gives what SCANNER gives."
     (handler-case (funcall scanner string start end)
       (storage-condition () (error 'tuatara.runtime:too-deep)))))
 
-(defun compile-engine-pattern (regex case-fold thorough)
-  "COMPILE-REGEX's work on REGEX, as ENGINE-PATTERN gives it."
-  (let* ((tree (handler-case (cl-ppcre:parse-string regex) (cl-ppcre:ppcre-syntax-error () nil)))
+(defun backward-repeat (tree)
+  "The first repeat in the parse TREE that asks for at least more than at most,
+as {3,1} does, as (LEAST MOST); NIL when there is none."
+  (when (consp tree)
+    (if (and (member (first tree) '(:greedy-repetition :non-greedy-repetition))
+             (integerp (third tree))
+             (> (second tree) (third tree)))
+        (list (second tree) (third tree))
+        (some #'backward-repeat tree))))
+
+(defun backward-range (tree)
+  "The first range of a set in the parse TREE that runs backwards, as z-b does,
+as (:RANGE FROM TO); NIL when there is none."
+  (when (consp tree)
+    (if (and (eq (first tree) :range) (char> (second tree) (third tree)))
+        tree
+        (some #'backward-range tree))))
+
+(defun compile-engine-pattern (regex case-fold thorough &optional (change #'identity))
+  "COMPILE-REGEX's work on REGEX, as ENGINE-PATTERN gives it. CHANGE, a function
+of its parse tree, gives the one compiled, as COMPILE-LOOK-ALIKES widens it."
+  (let* ((parsed (handler-case (cl-ppcre:parse-string regex) (cl-ppcre:ppcre-syntax-error () nil)))
+         ;; refused before any set is made a table, in cl-ppcre's words whatever the set's length
+         (backward (and parsed (backward-range parsed)))
+         (tree (progn (when backward (cl-ppcre:create-scanner (list :char-class backward)))
+                      (and parsed (funcall change parsed))))
          (filtered (and tree (search *filter-mark* regex)))
          ;; case ignored as Unicode folds it: s the long s too, sigma the final sigma
          (folded (and tree (multiple-value-list (fold-tree tree case-fold))))
@@ -127,6 +196,10 @@ is too deep for the text, whoever scans with it. It gives what SCANNER gives."
                       (multiple-value-bind (scanner plain) (engine-scanners tree filtered case-fold :guarded nil)
                         (cons scanner plain)))))
     (when tree
+      ;; cl-ppcre takes such a repeat for one of the least alone, finding what was never asked for
+      (let ((repeat (backward-repeat tree)))
+        (when repeat
+          (refuse-pattern "invalid: {~d,~d} asks for more at least than at most" (first repeat) (second repeat))))
       ;; (?i) and the like, and a group's own, (?i:a): what a match must hold, and
       ;; whether it stays within a line, cannot be read from the text then
       (let ((flags (tree-has tree :flags :case-insensitive-p :case-sensitive-p :multi-line-mode-p

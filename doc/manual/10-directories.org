@@ -422,6 +422,7 @@ deletion", while any file is marked.
 ~K~ takes the lines of the marked entries out of the list. The files stay as
 they are, and only the list shows fewer lines. It is a way to cross off what
 you have dealt with and look at what is left. ~r~ brings the lines back.
+~K~ and ~C-x C-q~ work in a directory list alone, and say so elsewhere.
 
 *** Filtering a list
 
@@ -599,7 +600,10 @@ empties the whole trash and asks twice. A thing whose file is gone already has
 only its note in the trash taken away, and that is what is said. When the file
 may only be out of reach, on a drive not mounted, or still on its way to the
 trash, the note stays, and why is said. A note with a date still to come is
-judged by when it was last changed. ~RET~ opens a thing safely so that you
+judged by when it was last changed. A thing whose note cannot be read, because
+it is missing, damaged, far too large or closed to you, is at the end of its section
+under the name it has in the trash, with =record cannot be read= in place of
+where it was. ~R~ then asks where to put it. ~RET~ opens a thing safely so that you
 can look at it before you decide. ~q~ returns to your directory.
 
 A file that you trash on a USB stick goes to the stick's own trash and comes
@@ -616,7 +620,10 @@ file's changes (chapter 7) holds its text too, and is wiped with it. A file
 still open with changes not saved is auto-saved again afterwards, which the
 question and the last message say: kill its buffer first to leave no copy. This
 is slow, and it asks once, with the files' names and what wiping cannot promise
-shown below the question.
+shown below the question. What another program adds to a file meanwhile is
+written over too. A file that a program goes on adding to, a log for instance,
+or cuts short before all of it was written over, is said not to be wiped, and
+stays: stop that program and wipe it again.
 
 #+begin_try Try it, with some letters
 1. Make two new files in a directory with ~a~: type =old-1.txt= and =RET=, then
@@ -654,7 +661,8 @@ makes tar, zip and 7z ones. ~c~ packs the marked entries into an archive,
 ~C-c e~ shows what an archive holds, in a buffer of its own, without
 unpacking it. ~q~ closes it. It is a way to look inside a zip before you
 decide whether to unpack it. Each line gives the kind and permissions, the
-owner, the size, the time and the name, and where a link leads.
+owner, the size, the time and the name, and where a link leads. When a tar
+archive may be cut short, the list begins by saying so.
 
 Tuatara tells the kind from the first bytes of the file, never from its
 name, so an archive with a wrong name still works. Word, EPUB and Java files
@@ -687,6 +695,13 @@ made. Unpacking stops before the drive has less than =*archive-free-reserve*=
 free, which is a gigabyte unless you change it, so that a small archive that
 holds a great deal cannot fill the drive. Archives inside an archive stay
 packed.
+
+A tar archive ends with a mark of its own, two blocks of zeros. When a
+download broke off between two of its files, everything there is unpacks well,
+and only the missing mark gives it away. Tuatara looks for the mark, however
+the archive is squeezed. Without it the archive counts as not extracted: the
+files that came out stay in the directory, and the message says that others may
+be missing. Fetch the archive again if you can.
 
 *** Locked archives
 
@@ -726,7 +741,8 @@ what it packs only to read, and writes only in the directory the archive goes
 to. It writes under a passing name, and the archive gets its own name only
 once it is whole, so a failed or stopped one leaves nothing behind. If a file
 of that name is there already, Tuatara asks whether to replace it, and the old
-one goes to the trash.
+one goes to the trash. Should the new one then not get the name, the old one is
+put back, or the message says what it is called in the trash.
 
 *** Locking an archive with a password
 
@@ -817,6 +833,9 @@ When extracting or looking inside:
 - =bsdtar opens no 7z archive so locked; 7-Zip does=: install 7-Zip.
 - =bsdtar is not installed=: there is no program for zip, 7z, rar, ISO 9660
   or cpio archives.
+- =it has no whole end mark (two blocks of zeros), so it may be cut short and
+  files may be missing=: the end of a tar archive is not there. What came out
+  of it stays.
 - =it was read as ..., not as the ... archive its first octets say it is=:
   the file pretends to be one kind and is another.
 - =unpacking stopped=: the drive has too little room, or came near

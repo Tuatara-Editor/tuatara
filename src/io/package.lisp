@@ -27,17 +27,17 @@ elsewhere.")
    #:file-system-error #:file-system-error-operation #:file-system-error-path #:file-system-error-reason
    #:file-system-error-errno #:file-changed-on-disk #:file-changed-on-disk-path
    ;; what the system says about files
+   #:errno-missing-p
    #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:stamp-kind #:make-stamp #:same-content-p #:stamp-dev
    #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime #:fd-holes-p
-   #:make-directory-changes #:directory-changes-note #:directory-changes-take
-   #:directory-changes-pending-p #:directory-changes-polled-p #:directory-changes-drop #:directory-changes-close
-   #:standard-own-directories #:directory-changes-count #:directory-changes-sweep
-   #:settled-stamp #:unchanged-since-p #:now-nanoseconds #:same-stamped-file-p #:same-state-p #:symlink-target
+   #:standard-own-directories
+   #:now-nanoseconds #:same-stamped-file-p #:same-state-p #:symlink-target
    #:fd-file-system #:path-file-system
    #:file-system-class #:mount-type-class #:path-class-from-mounts #:free-octets #:free-inodes #:set-path-mode
    #:umask-bits #:read-only-mount-p #:can-give-owner-p #:writable-p #:nearest-directory #:writing-refused
    #:host-writing-refusal #:writing-refusal #:writing-refused-anywhere-p #:check-writing #:check-tree-writing
-   #:with-file-at-once
+   #:host-ask-before-writing #:ask-before-writing
+   #:with-file-at-once #:with-places-looked-at-once #:*places-looked*
    #:host-tree-writing-refusal #:fd-real-path #:proc-link-path #:host-say-writing #:tell-writing #:take-read-lease
    #:lease-breaking-p #:release-lease
    ;; copies and scratch files
@@ -46,7 +46,8 @@ elsewhere.")
    #:advise-will-need #:write-octets #:truncate-fd
    #:writer #:make-writer #:writer-p #:writer-fd #:writer-flush #:writer-length
    #:writer-octets #:writer-sap #:writer-rope #:writer-spaces #:copy-xattrs #:host-save-transform #:wipe-file
-   #:copy-on-write-p #:fd-xattr-names #:fd-xattr-value #:path-times #:top-path-p
+   #:copy-on-write-p #:fd-xattr-names #:fd-xattr-value #:path-times #:map-directories-up #:call-with-directory-held
+   #:top-path-p
    ;; waiting
    #:terminal-window-size #:set-terminal-window-size #:wait-for-fds #:open-named-pipe #:open-named-pipe-to-write
    #:close-named-pipe #:new-pipe #:make-wake-pipe #:wake #:drain-wake-pipe #:close-wake-pipe #:poll-fd #:+pollin+
@@ -83,7 +84,8 @@ elsewhere.")
    #:user-shell #:session-command #:session-leader #:session-processes #:signal-session #:process-unreaped-p
    #:wait-for-program #:filter-through-program #:*program-said-limit* #:setpriv-command #:terminal-p #:desktop-p
    #:askpass-program #:*askpass-programs* #:*restricted-variables* #:restricted-environment #:rename-path
-   #:make-directory #:path-join #:parent-path #:copy-path-tree #:delete-tree #:move-path #:trash-path #:walk-directory
+   #:make-directory #:path-join #:parent-path #:copy-path-tree #:delete-tree #:move-path #:trash-path
+   #:put-back-from-trash #:walk-directory
    #:tree-size #:remove-special-entries #:trash-for #:home-trash #:scratch-directory #:buffer-scratch-directory
    #:kind-words #:size-words #:open-scratch-file #:open-unnamed-file #:name-unnamed-file #:cache-directory
    #:chosen-directory #:directory-in-memory-p #:*directories-in-memory*
@@ -117,7 +119,7 @@ elsewhere.")
    #:open-for-reading #:open-for-writing #:open-file-text #:visit-file #:buffer-for-file
    #:forgetting-visit-unless-done #:copy-descriptor-to-scratch
    #:copy-descriptor #:scratch-file-text #:safe-visit-p #:end-safe-visit #:safe-visit-reason #:safe-visit-kind
-   #:host-visit-safely-reason #:binary-head-p #:+binary-sample+ #:file-head #:call-with-file-heads #:open-examined
+   #:host-visit-safely-reason #:host-check-visiting #:binary-head-p #:+binary-sample+ #:file-head #:call-with-file-heads #:open-examined
    #:buffer-arriving-p #:refuse-arriving-file #:note-disk-status #:index-job-of #:index-job-status #:index-progress
    #:start-indexing #:finish-indexing #:stop-indexing #:counted-line-number #:buffer-known-line-number
    #:buffer-known-line-position #:counted-line-start #:counted-lines #:file-isolation #:file-status #:finish-snapshots

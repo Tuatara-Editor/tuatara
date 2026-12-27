@@ -353,8 +353,8 @@ keys, faces and themes.
 
 * Status
 
-Version 0.90.76, a pre-release: in daily use by its author, its parts tested
-(=tools/test.sh=, about 225,000 checks), its interfaces still changing until
+Version 0.90.77, a pre-release: in daily use by its author, its parts tested
+(=tools/test.sh=, about 600,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 
 From 1.0.0 on, the version says what changed, as semantic versioning has it.

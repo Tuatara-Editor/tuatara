@@ -2613,3 +2613,74 @@ tried by M-/ one after another are one change."
                                                                      :mode 'tuatara.defaults::org-mode)))))
     (is string= (format nil "- a~%  - ~%    - ") (run "t A TAB"))
     (is string= (format nil "- a~%  - ~%- ") (run "t A TAB TAB"))))
+
+;;; Indenting, redoing, banking, and cursors that touch
+
+(defun cursor-states (text turns &key mode crlf)
+  "TEXT as it stands after each of TURNS, key sequences typed one after another
+on it in MODE, the lines ending in CR LF with CRLF."
+  (let ((states '()))
+    (with-modal-layer
+      (run-keys-in-turns (loop for keys in turns
+                               collect keys
+                               collect (lambda ()
+                                         (push (tuatara.buffer:buffer-string (session-buffer tuatara.command:*editor*))
+                                               states)))
+                         :text text :mode mode :crlf crlf))
+    (reverse states)))
+
+(define-modal-test (split cursors-indent)
+  ;; > indents every cursor's line as the mode does, all of it one change
+  (let ((before (format nil "(let ((a 1))~%foo~%bar~% a)"))
+        (after (format nil "(let ((a 1))~%  foo~%  bar~% a)")))
+    (is equal (list after before after)
+        (cursor-states before '("j t >" "u" "U") :mode 'tuatara.defaults::lisp-mode)))
+  ;; on an empty buffer, and in a read-only one, nothing changes
+  (is string= "" (split-text "t >" ""))
+  (is string= (format nil "(a~%b)") (first (cursor-states (format nil "(a~%b)") '("C-x C-q t >")
+                                                          :mode 'tuatara.defaults::lisp-mode))))
+
+(define-modal-test (split cursors-redo)
+  ;; typing and deleting at the cursors are undone and redone at them all, and the cursors stay
+  (let* ((text (format nil "abc~%中~cx~%cafe" #\Tab))
+         (typed (format nil "XYabc~%XY中~cx~%XYcafe" #\Tab))
+         (cut (format nil "Yabc~%Y中~cx~%Ycafe" #\Tab)))
+    (is equal (list typed cut typed text typed cut cut)
+        (cursor-states text '("t t i X Y C-g" "g h d" "u" "u" "U" "U" "U")))
+    (is equal (list cut text cut) (cursor-states text '("t t i X Y C-g g h d" "C-u 2 u" "C-u 2 U")))
+    ;; the cursors are there after a redo, to type at again
+    (is string= (format nil "ZXYabc~%ZXY中~cx~%ZXYcafe" #\Tab)
+        (split-text "t t i X Y C-g u U g h i Z C-g" text)))
+  (true (search "Nothing to redo" (split-echo "t U" (format nil "a~%b")))))
+
+(define-modal-test (split cursors-bank-and-unbank)
+  (let ((text (format nil "aa~%bb~%cc~%dd")))
+    ;; m l banks every cursor's line, for d once the cursors end, the whole lines
+    (is string= (format nil "cc~%dd") (split-text "t m l C-g d" text))
+    ;; the last line, with no newline, among them
+    (is string= (format nil "aa~%bb~%") (split-text "j j t m l C-g d" text))
+    ;; m l again takes them all out, and d deletes a character
+    (is string= (format nil "a~%bb~%cc~%dd") (split-text "t m l m l C-g d" text))
+    ;; m u takes the cursors' lines out and no other: lines 1 to 3 banked, then 2 and 3 released
+    (is string= (format nil "bb~%cc~%dd") (split-text "t t m l C-g j t g k k j m u C-g d" text))
+    (true (search "Unbanked at 2 cursors (0 banked in all)" (split-echo "t m l m u" text)))))
+
+(define-modal-test (split cursors-that-touch)
+  ;; matches that touch are refused, so that no two cursors stand against each other to begin with
+  (true (search "Matches touch on line 1" (split-echo "s a RET" "aaa")))
+  ;; selections grown until they touch are one cursor, which deletes and types once
+  (is string= "a" (split-text "s a RET v l l l d" "abcabc"))
+  (is string= "aXbcabc" (split-text "s a RET v l l l i X C-g" "abcabc"))
+  ;; matches at the start and the end of the text, the last line with no newline and newlines at both ends
+  (is equal (list "Xa b Xa" "a b a") (cursor-states "a b a" '("s a RET i X C-g" "u")))
+  (let ((lines (format nil "~%ab~%~%ab")))
+    (is equal (list (format nil "~%ab!~%~%ab!") lines) (cursor-states lines '("% s a b RET a ! C-g" "u"))))
+  (is equal (list "X中 X中" "中 中") (cursor-states "中 中" '("s 中 RET i X C-g" "u")))
+  ;; cursors at the ends of lines, the last with no newline: what is typed goes there, d takes nothing
+  (is string= (format nil "ab!~%cd!") (split-text "g l t i ! C-g" (format nil "ab~%cd")))
+  (is string= (format nil "ab~%cd") (split-text "g l t d" (format nil "ab~%cd")))
+  ;; CR LF line ends stay whole
+  (is equal (list (format nil "Xab~%Xcd~%"))
+      (cursor-states (format nil "ab~%cd~%") '("t i X C-g") :crlf t))
+  ;; in a read-only buffer nothing is typed or deleted
+  (is string= (format nil "ab~%cd") (split-text "C-x C-q t d" (format nil "ab~%cd"))))

@@ -23,6 +23,11 @@
 most people write, each grammar kept by tree-sitter's own projects, by the
 language's own, or used by many, and those Tuatara's own modes and lists use.")
 
+(defun grammars-on-entry-p (entry)
+  "True when ENTRY can be an entry of *GRAMMARS-ON*: a language's or a grammar's
+name, or :common."
+  (typep entry '(or symbol string character)))
+
 (define-setting *grammars-on* '(:common)
   "The languages whose grammars read text without asking.
 A file in such a language is coloured and parsed as it opens, and so is the
@@ -37,7 +42,7 @@ never parsed, whatever this says.
   '(:common).
 - a list without :common: every grammar not named stays off, the common ones
   too."
-  :values (list-of "a language's name, or :common"))
+  :values (list-of (such "a language's name, or :common" grammars-on-entry-p)))
 
 (defvar *grammar-answers-kept* 1000
   "How many answers to whether to turn a grammar on are remembered.")
@@ -338,7 +343,9 @@ well; turned on, a grammar you added is kept as its file is now
 (defun grammars-changed ()
   "Parse the text of every buffer whose language's grammar was off and is on
 now, stop parsing that of those whose grammar is off now, and have text in
-other languages coloured again by the grammars on."
+other languages coloured again by the grammars on. The program that parses is
+looked for again if there was none."
+  (tuatara.syntax:grammar-directories :fresh t)
   (dolist (buffer tuatara.buffer:*buffers*)
     (let ((language (buffer-language buffer)))
       (when language

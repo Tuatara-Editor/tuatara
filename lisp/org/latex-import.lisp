@@ -64,6 +64,18 @@ ones are kept as the document writes them.")
   "The pictures met, as IMPORT-PICTURES, or NIL while none are saved: each by its
 full name, with the file the note links it as.")
 
+(defvar *latex-org-left-out* nil
+  "While the text of a note is made of a LaTeX document, a table of how many times
+each thing was left out of it, by (KIND . NAME) (LATEX-ORG-LEAVE-OUT); else NIL.")
+
+(defvar *latex-org-on-one-line* nil
+  "True while what is read of a LaTeX document goes on one line of the note, where
+Org reads no block and no environment.")
+
+(defvar *latex-org-listed* nil
+  "True while the content of a list's item is read (LATEX-ORG-LIST), where Org
+reads a line beginning with a bullet as an item, in a formula too.")
+
 (defvar *latex-org-directory* nil
   "The directory of the LaTeX document being read, its pictures' only source.")
 
@@ -105,8 +117,12 @@ in \\verb's text and in the environments of *LATEX-VERBATIM-ENVIRONMENTS*."
                                       (+ i 5)))))
                        ((char= c #\\)
                         (let ((verbatim (and (at-p "\\begin{")
-                                             (find-if (lambda (name) (at-p (format nil "\\begin{~a}" name)))
-                                                      *latex-verbatim-environments*))))
+                                             (let ((close (position-if (lambda (c) (find c "{}\\")) text
+                                                                       :start (+ i 7))))
+                                               (and close (char= (char text close) #\})
+                                                    (find-if (lambda (name)
+                                                               (string= name text :start2 (+ i 7) :end2 close))
+                                                             *latex-verbatim-environments*))))))
                           (setf i (if verbatim (past (format nil "\\end{~a}" verbatim) i) (+ i 2)))))
                        ((char= c #\%)
                         (loop while (and (< i n) (char/= (char out i) #\Newline))
@@ -120,16 +136,35 @@ ENDS), ENDS a table of where each group opening at a position ends. Each
 import has its own (LATEX-IMPORT), so that two read at once on two threads
 never share it.")
 
+(defun latex-environment-named-at (text at)
+  "The name in the braces after AT in TEXT, the end of a \\begin or an \\end, and where
+it ends, past the }; NIL for none."
+  (let* ((open (latex-skip-space text at))
+         (end (and (< open (length text)) (char= (char text open) #\{)
+                   (position-if (lambda (c) (find c "{}\\")) text :start (1+ open)))))
+    (when (and end (char= (char text end) #\}))
+      (values (subseq text (1+ open) end) (1+ end)))))
+
 (defun latex-group-ends (text)
-  "A table of where each group of TEXT ends, by the position it opens at: for
+  "A table of where each group of TEXT ends, by the position it opens at, and each
+environment, by that of its content made negative, (CLOSE . END) of its \\end: for
 a { the position after its closing }, braces within counted; for a [ after the
 first ] outside the braces opened after it; an escaped bracket none. A group
-that never ends is not in it. TEXT is read once."
-  (let ((ends (make-hash-table)) (braces '()) (squares (make-hash-table)) (depth 0) (i 0) (n (length text)))
+or an environment that never ends is not in it. TEXT is read once."
+  (let ((ends (make-hash-table)) (braces '()) (squares (make-hash-table)) (depth 0) (i 0) (n (length text))
+        (begun (make-hash-table :test 'equal)))
     (loop while (< i n)
           do (let ((c (char text i)))
                (case c
-                 (#\\ (incf i))
+                 (#\\
+                  (cond ((string-at-p "\\begin" text i)
+                         (multiple-value-bind (name start) (latex-environment-named-at text (+ i 6))
+                           (when name (push start (gethash name begun)))))
+                        ((string-at-p "\\end" text i)
+                         (multiple-value-bind (name end) (latex-environment-named-at text (+ i 4))
+                           (when (and name (gethash name begun))
+                             (setf (gethash (- (pop (gethash name begun))) ends) (cons i end))))))
+                  (incf i))
                  (#\{ (push i braces) (incf depth))
                  (#\} (when braces (setf (gethash (pop braces) ends) (1+ i))) (decf depth))
                  (#\[ (push i (gethash depth squares)))
@@ -138,15 +173,19 @@ that never ends is not in it. TEXT is read once."
           (incf i))
     ends))
 
-(defun latex-group-end (text start)
-  "Where the group TEXT opens at START ({ or [) ends: the position after its
-closing } or ], braces within counted, an escaped one not; NIL when it never
-ends. The ends of all of TEXT's groups are found once (LATEX-GROUP-ENDS)."
+(defun latex-ends (text)
+  "The table of LATEX-GROUP-ENDS of TEXT, made once and kept (*LATEX-GROUP-ENDS*)."
   (let ((kept *latex-group-ends*))
     (unless (eq (car kept) text)
       (setf kept (cons text (latex-group-ends text))
             *latex-group-ends* kept))
-    (values (gethash start (cdr kept)))))
+    (cdr kept)))
+
+(defun latex-group-end (text start)
+  "Where the group TEXT opens at START ({ or [) ends: the position after its
+closing } or ], braces within counted, an escaped one not; NIL when it never
+ends. The ends of all of TEXT's groups are found once (LATEX-GROUP-ENDS)."
+  (values (gethash start (latex-ends text))))
 
 (defun latex-skip-space (text i &optional (end (length text)))
   "The first position from I in TEXT that is no space, tab or single line end."
@@ -195,23 +234,14 @@ they end."
   "The Nth mandatory group of ARGUMENTS (LATEX-ARGUMENTS), (START . END), or NIL."
   (cdr (nth n (remove :optional arguments :key #'first))))
 
-(defun latex-environment-end (text name start end)
-  "Where \\end{NAME} closes the environment NAME whose content begins at START
-in TEXT, as two values: where the \\end begins and where it ends; nested
-ones of the same name counted. NIL when it is not closed before END.
-Complexity: O(END - START), each \\begin and \\end looked for once."
-  (let ((open (format nil "\\begin{~a}" name)) (close (format nil "\\end{~a}" name)) (depth 1) (i start) (c nil))
-    (loop
-     (tuatara.runtime:job-check-stop)
-     ;; the \end found stays the next one while a \begin before it is passed
-     (unless (and c (<= i c))
-       (setf c (search close text :start2 i :end2 end)))
-     (let ((o (and c (search open text :start2 i :end2 c))))
-       (cond ((null c) (return nil))
-             (o (incf depth) (setf i (+ o (length open))))
-             (t (decf depth)
-                (when (zerop depth) (return (values c (+ c (length close)))))
-                (setf i (+ c (length close)))))))))
+(defun latex-environment-end (text start end)
+  "Where the \\end of the environment whose content begins at START in TEXT, past the
+name of its \\begin, begins and where it ends, as two values, nested ones of the same
+name counted; NIL when it is not closed before END. The ends of all of TEXT's
+environments are found once (LATEX-GROUP-ENDS)."
+  (destructuring-bind (&optional close . close-end) (gethash (- start) (latex-ends text))
+    (when (and close (<= close-end end))
+      (values close close-end))))
 
 (defun latex-find-command (text names start end)
   "Where TEXT first has one of the commands NAMES (without backslash) from
@@ -224,6 +254,137 @@ START below END, as two values: its start and its name; NIL when it has none."
          (when (member name names :test #'string=)
            (return (values b name)))
          (setf i (max after (1+ b))))))))
+
+;;; What a note has not
+
+(defun latex-org-leave-out (kind &optional (name "") (count 1))
+  "Count COUNT more of what the note made of the LaTeX document being read has not:
+KIND :COMMENTS, :COMMANDS, those called NAME, left out with their words, :LOOKS,
+commands that hold none, :BRACKETS, what a command called NAME has in square ones,
+or :FORMULAS, those kept as words."
+  (when *latex-org-left-out*
+    (incf (gethash (cons kind name) *latex-org-left-out* 0) count)))
+
+(defun latex-comment-count (start end)
+  "How many comments with a word in them the LaTeX document being read has from START below END."
+  (let ((count 0) (i start))
+    (loop
+      (let ((at (position #\% *latex-org-source* :start i :end end)))
+        (unless at (return count))
+        (if (char= (char *latex-org-text* at) #\%)
+            (setf i (1+ at))
+            (let ((line-end (min end (string-line-end *latex-org-source* at))))
+              (when (find-if #'alphanumericp *latex-org-source* :start at :end line-end) (incf count))
+              (setf i line-end)))))))
+
+(defparameter *latex-org-named-most* 20
+  "How many commands an import names of those a note has not, those met most first.")
+
+(defun latex-org-left-out-notes ()
+  "What the note made of the LaTeX document being read has not, a list of sentences with counts."
+  (flet ((count-of (kind) (gethash (cons kind "") *latex-org-left-out* 0))
+         (named (kind)
+           (let* ((all (sort (loop for (this . name) being the hash-keys of *latex-org-left-out*
+                                     using (hash-value count)
+                                   when (eq this kind) collect (cons name count))
+                             (lambda (a b) (or (> (cdr a) (cdr b))
+                                               (and (= (cdr a) (cdr b)) (string< (car a) (car b)))))))
+                  (more (- (length all) *latex-org-named-most*)))
+             (and all (format nil "~{~a (~d)~^, ~}~@[ and ~d more~]"
+                              (loop for (name . count) in all
+                                    repeat *latex-org-named-most*
+                                    collect (org-safe-line (tuatara.display:shorten-string name 40)) collect count)
+                              (and (plusp more) more))))))
+    (let ((comments (count-of :comments)) (looks (count-of :looks)) (formulas (count-of :formulas))
+          (commands (named :commands)) (brackets (named :brackets)))
+      (remove nil (list (and (plusp comments) (format nil "~d comment~:p left out of the note" comments))
+                        (and commands (format nil "commands left out of the note with their words: ~a" commands))
+                        (and (plusp looks) (format nil "~d command~:p of looks and places left out of the note" looks))
+                        (and brackets (format nil "what stands in square brackets after these left out of the note: ~a"
+                                              brackets))
+                        (and (plusp formulas)
+                             (format nil "~d formula~:p kept as words: each holds what Org reads as a link or a mark ~
+                                          of its own"
+                                     formulas)))))))
+
+(defparameter *latex-org-marks-scanner*
+  (cl-ppcre:create-scanner
+   (concatenate 'string "\\[\\[[^\\]]|\\[fn:|\\[(?i:cite)[/:]|\\{\\{\\{[A-Za-z][-\\w]*(?:\\(|\\}\\}\\})"
+                "|<<[^<>]+>>|@@[-\\w]+:|" (format nil "[<\\[](?:~a)" *org-date-mark*)))
+  "Matches what Org reads as more than words, a link, a macro call or a date, wherever its
+own rules do not take what is around it for a formula or for code.")
+
+(defparameter *latex-org-address-scanner*
+  (cl-ppcre:create-scanner (format nil "(?<![^\\W_])(~{~a~^|~}):(?=\\S)" *org-link-types*) :case-insensitive-mode t)
+  "Matches the kind of link an address begins with, and its colon, where Org reads
+the address in a line as a link with no brackets around it.")
+
+(defun latex-org-marks-p (start stop)
+  "True when what the LaTeX document being read has from START below STOP holds what
+Org reads as more than words (*LATEX-ORG-MARKS-SCANNER*, *LATEX-ORG-ADDRESS-SCANNER*),
+or as code to run (src_sh{...}, call_name(...)). Complexity: O(its length)."
+  (let ((text *latex-org-source*))
+    (or (cl-ppcre:scan *latex-org-marks-scanner* text :start start :end stop)
+        (cl-ppcre:scan *latex-org-address-scanner* text :start start :end stop)
+        ;; a run with no bracket after it is passed over whole, the ones that begin in it with it
+        (cl-ppcre:do-scans (from to begins ends "\\b(?i:call|src)_[^\\s({\\[]+([({\\[])?" text nil
+                                 :start start :end stop)
+          (when (aref begins 0) (return t))))))
+
+(defun latex-org-kept (written start stop &key kind words-p)
+  "WRITTEN, how a note has what the LaTeX document being read has from START below
+STOP, a formula or words shown as they are. It is all of it words instead, counted
+as KIND (LATEX-ORG-LEAVE-OUT) when that is given, with WORDS-P true or when it holds
+what Org reads as a link or another mark of its own (LATEX-ORG-MARKS-P): one of
+emphasis beside it can keep Org from reading the formula or the code, and the link
+would be one. An address in it has a zero-width space before its colon, and is none."
+  (cond ((or words-p (latex-org-marks-p start stop))
+         (when kind (latex-org-leave-out kind))
+         (cl-ppcre:regex-replace-all
+          *latex-org-address-scanner*
+          (org-guarded-lines (org-escaped-next-words (subseq *latex-org-source* start stop) :line t))
+          (format nil "\\1~a:" *org-zero-width-space*)))
+        (t written)))
+
+(defun latex-org-other-marks-p (written next)
+  "True when Org reads marks of its own in WRITTEN, a formula, before the character
+NEXT or NIL: it is none to Org with a blank inside its dollar signs, or a letter
+after them, and one over several lines ends where a line of it begins something else."
+  (let ((text (format nil "a ~a~@[~a~]" written next)))
+    (org-find-in-tree (if (find #\Newline written) (org-parse text) (org-parse-line text))
+                      (lambda (node)
+                        (not (member (org-node-type node) '(latex-fragment paragraph section org-data)))))))
+
+(defun latex-org-environment-lines (source env)
+  "SOURCE, an environment ENV of a LaTeX document from its \\begin to its \\end, with
+each of the two on a line of its own, where Org looks for them; what follows the
+\\begin on its line stays there when it is an option, a group or a comment."
+  (let* ((begin (+ (length "\\begin{}") (length env)))
+         (end (- (length source) (length "\\end{}") (length env)))
+         (inside (if (<= begin end) (subseq source begin end) ""))
+         (first (find-if-not #'space-or-tab-char-p inside))
+         (last (find-if-not #'space-or-tab-char-p inside :from-end t)))
+    (format nil "~a~:[~%~;~]~a~:[~%~;~]~a"
+            (subseq source 0 begin) (or (null first) (find first '(#\Newline #\[ #\{ #\%)))
+            inside (eql last #\Newline) (subseq source (max begin end)))))
+
+(defun latex-org-environment-read-p (written)
+  "True when Org reads all of WRITTEN, the lines of a formula's environment, as one
+LaTeX environment where it is to stand, in a list's item when one is being read
+\(*LATEX-ORG-LISTED*): a line in it that ends another of its name, or begins an item
+there, would leave the rest to be read as the note's own text. Never of one with a
+date in it, which an agenda may find in any text."
+  (let* ((text (if *latex-org-listed*
+                   (format nil "- a~%~a~%  b" (cl-ppcre:regex-replace-all "(?m)^(?=.)" written "  "))
+                   (format nil "a~%~a~%b" written)))
+         (kinds '()))
+    (org-walk-tree (org-parse text) (lambda (node) (push (org-node-type node) kinds)))
+    (and (not (cl-ppcre:scan (load-time-value (cl-ppcre:create-scanner (format nil "[<\\[](?:~a)" *org-date-mark*)))
+                             written))
+         (= 1 (count 'latex-environment kinds))
+         (= 2 (count 'paragraph kinds))
+         (<= (count 'item kinds) 1)
+         (null (set-difference kinds '(latex-environment paragraph section org-data plain-list item))))))
 
 ;;; LaTeX as Org
 
@@ -245,15 +406,19 @@ neither, where a group that follows is the document's own text.")
 (defun latex-org-past-dropped (name after end)
   "Where the command NAME of the LaTeX document being read, its name ending at
 AFTER, ends with its own groups, below END, when an Org note does not keep it
-\(*LATEX-ORG-DROPPED*); NIL for another command."
+\(*LATEX-ORG-DROPPED*), which is counted (LATEX-ORG-LEAVE-OUT); NIL for another
+command."
   (let ((row (find-if (lambda (row) (member name (rest row) :test #'string=)) *latex-org-dropped*)))
     (cond ((null row) nil)
-          ((null (first row)) after)
+          ((null (first row)) (latex-org-leave-out :looks) after)
           (t (let* ((text *latex-org-text*)
                     ;; the trimming of a \cmidrule(lr){2-3}
                     (trim (and (string= name "cmidrule") (< after end) (char= (char text after) #\()
-                               (position #\) text :start after :end end))))
-               (nth-value 1 (latex-arguments text (if trim (1+ trim) after) (first row) end)))))))
+                               ;; a few letters and widths, looked for no further
+                               (position #\) text :start after :end (min end (+ after 60))))))
+               (multiple-value-bind (args stop) (latex-arguments text (if trim (1+ trim) after) (first row) end)
+                 (if (latex-mandatory args) (latex-org-leave-out :commands name) (latex-org-leave-out :looks))
+                 stop))))))
 
 (defparameter *latex-org-environment-groups*
   '((0 "figure" "figure*" "table" "table*" "tcolorbox" "Verbatim" "lstlisting")
@@ -295,7 +460,13 @@ how many {..} ones; an optional [..] before them goes with them.")
 LATEX-ORG-WORDS finds them.")
 
 (defparameter *latex-line-start-scanner* (cl-ppcre:create-scanner "\\n[ \\t]*")
-  "A line end and the blanks after it, as LATEX-ORG-WORDS finds them.")
+  "A line end and the blanks after it, as LATEX-ORG-INDENTED finds them.")
+
+(defun latex-org-indented (text)
+  "TEXT with its lines after the first begun with *LATEX-ORG-INDENT*."
+  (cl-ppcre:regex-replace-all *latex-line-start-scanner* text
+                              (lambda (match) (declare (ignore match)) (format nil "~%~a" *latex-org-indent*))
+                              :simple-calls t))
 
 (defun latex-org-words (text)
   "Plain TEXT of a LaTeX document as an Org note's words (ORG-ESCAPED-WORDS),
@@ -307,17 +478,22 @@ quotes and dashes the characters they make, a tie a space."
                                                    ((string= match "``") "“") ((string= match "''") "”")
                                                    (t " ")))
                                            :simple-calls t))
-         (text (org-guarded-lines (org-escaped-words text))))
-    (cl-ppcre:regex-replace-all *latex-line-start-scanner* text
-                                (lambda (match) (declare (ignore match)) (format nil "~%~a" *latex-org-indent*))
-                                :simple-calls t)))
+         (text (org-guarded-lines (org-escaped-next-words text :line t))))
+    (latex-org-indented text)))
 
 (defun latex-org-string (start end)
   "The text from START below END of the document being read, as Org, on one line."
-  (string-trim " " (cl-ppcre:regex-replace-all "\\s*\\n\\s*"
-                                               (let ((*latex-org-indent* ""))
+  (string-trim " " (cl-ppcre:regex-replace-all "(?<!\\s)\\s*\\n\\s*"
+                                               (let ((*latex-org-indent* "") (*latex-org-on-one-line* t))
                                                  (with-output-to-string (s) (latex-org start end s)))
                                                " ")))
+
+(defun latex-org-brackets-left-out (name arguments &optional (words "[^\\W\\d_]"))
+  "Count what the command or environment NAME has in square brackets, of ARGUMENTS
+\(LATEX-ARGUMENTS), left out of the note when WORDS, a regular expression, matches it."
+  (loop for (kind start . end) in arguments
+        when (and (eq kind :optional) (cl-ppcre:scan words *latex-org-text* :start start :end end))
+          do (latex-org-leave-out :brackets name)))
 
 (defun latex-org-picture (name)
   "The Org link to the picture NAME a LaTeX document shows, saved with the
@@ -359,14 +535,14 @@ the first row."
   (let ((rows '()) (rule-after-first nil) (row-start start) (cells '()) (cell-start start) (depth 0) (i start))
     (flet ((cell (from to) (push (cons from to) cells))
            (rule-follows (from)
-             (cl-ppcre:scan "^\\s*(?:\\[[^\\]]*\\])?\\s*\\\\(?:hline|midrule|toprule|cmidrule)" text :start from
+             (cl-ppcre:scan "^(?>\\s*)(?:\\[[^\\]]*\\]\\s*)?\\\\(?:hline|midrule|toprule|cmidrule)" text :start from
                             :end end)))
       (loop while (< i end)
             do (let ((c (char text i)))
                  (cond ((and (char= c #\\) (< (1+ i) end) (char= (char text (1+ i)) #\\) (zerop depth))
                         (cell cell-start i)
                         (push (nreverse cells) rows)
-                        (when (and (= (length rows) 1) (rule-follows (+ i 2))) (setf rule-after-first t))
+                        (when (and (null (rest rows)) (rule-follows (+ i 2))) (setf rule-after-first t))
                         (setf cells '() i (+ i 2))
                         (let ((j (latex-skip-space text i end)))
                           (when (and (< j end) (char= (char text j) #\[))
@@ -409,8 +585,7 @@ START below END to OUT as an Org list, nested lists within indented."
              (let ((inner (latex-mandatory args)))
                (setf i
                      (or (and inner
-                              (nth-value 1 (latex-environment-end text (subseq text (car inner) (cdr inner))
-                                                                  after end)))
+                              (nth-value 1 (latex-environment-end text after end)))
                          after)))))))
     (setf items (nreverse items))
     (loop for (at next) on items
@@ -423,11 +598,14 @@ START below END to OUT as an Org list, nested lists within indented."
                                     (term (format nil "- ~a " (latex-org-string (cadr term) (cddr term))))
                                     (t "- "))))
                  (format out "~%~a~a" *latex-org-indent* bullet)
-                 (let ((*latex-org-indent* (concatenate 'string
-                                                        *latex-org-indent*
-                                                        (spaces (length bullet)))))
-                   (write-string (string-trim '(#\Space #\Newline)
-                                              (with-output-to-string (s) (latex-org after (or next end) s))) out)))))
+                 (let* ((*latex-org-listed* t)
+                        (*latex-org-indent* (concatenate 'string *latex-org-indent* (spaces (length bullet))))
+                        (content (string-trim '(#\Space #\Newline)
+                                              (with-output-to-string (s) (latex-org after (or next end) s)))))
+                   ;; an environment and a block begin a line; words that look like one have a zero-width space
+                   (when (or (uiop:string-prefix-p "\\begin{" content) (uiop:string-prefix-p "#+begin_" content))
+                     (format out "~%~a" *latex-org-indent*))
+                   (write-string content out)))))
     (format out "~%")))
 
 (defun latex-org-heading (name arguments out)
@@ -438,6 +616,7 @@ ARGUMENTS to OUT as an Org heading, unnumbered when starred, tagged
          (base (string-right-trim "*" name))
          (level (1+ (or (position base *latex-org-levels* :test #'string=) 0)))
          (title (let ((m (latex-mandatory arguments))) (if m (latex-org-string (car m) (cdr m)) ""))))
+    (latex-org-brackets-left-out base arguments)
     (format out "~%~%~a ~a~:[~; :appendix:~]~%" (make-string level :initial-element #\*) title
             (and *latex-org-appendix* (= level 1)))
     (when starred
@@ -459,7 +638,7 @@ case as a source block has it; NIL when it names none."
     (let ((name (if (string= env "minted")
                     (words (latex-mandatory arguments))
                     (cl-ppcre:register-groups-bind (name)
-                        ("\\blanguage\\s*=\\s*\\{?(?:\\[[^\\]]*\\])?\\s*([^\\s,}]+)"
+                        ("\\blanguage\\s*=(?>\\s*)\\{?(?:\\[[^\\[\\]]*\\])?(?>\\s*)([^\\s,}]+)"
                          (or (words (cdr (assoc :optional arguments))) ""))
                       name))))
       (and name (cl-ppcre:scan "^[A-Za-z][\\w+#-]*$" name) (string-downcase name)))))
@@ -479,10 +658,22 @@ CLOSE-END. Returns CLOSE-END."
         (groups (find-if (lambda (row) (member env (rest row) :test #'string=)) *latex-org-environment-groups*))
         (arguments '()))
     (when (and groups (not (member env *latex-org-raw-environments* :test #'string=)))
-      (multiple-value-setq (arguments stop) (latex-arguments text stop (first groups) close)))
+      (multiple-value-setq (arguments stop) (latex-arguments text stop (first groups) close))
+      (latex-org-brackets-left-out env arguments "\\b(?:caption|title)\\b"))
     (cond
+      ;; where Org reads no block and no environment, what holds a mark of its own is words
+      ((and *latex-org-on-one-line*
+            (or (member env *latex-org-raw-environments* :test #'string=)
+                (member env *latex-verbatim-environments* :test #'string=))
+            (latex-org-marks-p start close-end))
+       (write-string (latex-org-kept "" start close-end) out))
       ((member env *latex-org-raw-environments* :test #'string=)
-       (latex-org-block out (org-guarded-lines (subseq *latex-org-source* start close-end))))
+       (latex-org-leave-out :comments "" (- (latex-comment-count start close-end)))
+       (let ((written (org-guarded-lines
+                       (latex-org-environment-lines (subseq *latex-org-source* start close-end) env))))
+         (latex-org-block out (if (latex-org-environment-read-p written)
+                                  written
+                                  (latex-org-kept written start close-end :kind :formulas :words-p t)))))
       ((member env *latex-verbatim-environments* :test #'string=)
        (let ((language (latex-code-language env arguments)))
          (latex-org-block out (format nil "#+begin_~a~%~a~&#+end_~a"
@@ -503,6 +694,16 @@ CLOSE-END. Returns CLOSE-END."
       (t (latex-org stop close out)))
     close-end))
 
+(defun latex-org-write-formula (start stop out)
+  "Write the formula the LaTeX document being read has from START below STOP to
+OUT as it is written, or as words (LATEX-ORG-KEPT); a comment in it is kept."
+  (latex-org-leave-out :comments "" (- (latex-comment-count start stop)))
+  (let ((written (org-guarded-lines (subseq *latex-org-source* start stop)))
+        (next (and (< stop (length *latex-org-source*)) (char *latex-org-source* stop))))
+    (write-string (latex-org-indented
+                   (latex-org-kept written start stop :kind :formulas :words-p (latex-org-other-marks-p written next)))
+                  out)))
+
 (defun latex-org-character-command (name start after end out plain)
   "Write the command NAME of the LaTeX document being read when it stands for
 characters, a break or a mark of its own (an escaped character, an accent,
@@ -511,14 +712,13 @@ ending at AFTER, below END, to OUT as Org, its plain words to PLAIN for
 LATEX-ORG-FLUSH. Returns the position after it; NIL for a command of
 another kind."
   (let ((text *latex-org-text*))
-    (flet ((flush () (latex-org-flush plain out))
-           (raw (from to) (org-guarded-lines (subseq *latex-org-source* from to))))
+    (flet ((flush () (latex-org-flush plain out)))
       (cond
         ((member name '("(" "[") :test #'string=)
          (let* ((close (search (if (string= name "(") "\\)" "\\]") text :start2 after :end2 end))
                 (stop (if close (+ close 2) end)))
            (flush)
-           (write-string (raw start stop) out)
+           (latex-org-write-formula start stop out)
            stop))
         ((string= name "\\")
          (flush)
@@ -555,7 +755,11 @@ another kind."
          (let* ((delimiter (and (< after end) (char text after)))
                 (close (and delimiter (position delimiter text :start (1+ after) :end end))))
            (flush)
-           (cond (close (format out "=~a=" (raw (1+ after) close)) (1+ close))
+           (cond (close (write-string (latex-org-kept (format nil "=~a=" (org-guarded-lines
+                                                                          (subseq *latex-org-source* (1+ after) close)))
+                                                      (1+ after) close)
+                                      out)
+                        (1+ close))
                  (t end))))))))
 
 (defun latex-org-mark-spaces (start stop end)
@@ -619,6 +823,7 @@ its plain words to PLAIN for LATEX-ORG-FLUSH. Returns the position after it."
          ((string= name "includegraphics")
           (group 1 0 (lambda (m) (write-string (latex-org-picture (raw (car m) (cdr m))) out))))
          ((string= name "caption")
+          (latex-org-brackets-left-out name (latex-arguments text after 1 end))
           (group 1 0 (lambda (m)
                        (format out
                                "~%~a#+caption: ~a~%~a"
@@ -627,23 +832,28 @@ its plain words to PLAIN for LATEX-ORG-FLUSH. Returns the position after it."
                                *latex-org-indent*))))
          ((member name '("textcolor" "colorbox") :test #'string=)
           (group 2 1 (lambda (m) (latex-org (car m) (cdr m) out))))
+         ((member name '("multicolumn" "multirow") :test #'string=)
+          (group 3 2 (lambda (m) (latex-org (car m) (cdr m) out))))
          ((string= name "begin")
           (multiple-value-bind (args stop) (latex-arguments text after 1 end)
             (let* ((m (latex-mandatory args))
                    (env (and m (subseq text (car m) (cdr m)))))
               (flush)
-              (multiple-value-bind (close close-end) (and env (latex-environment-end text env stop end))
+              (multiple-value-bind (close close-end) (and env (latex-environment-end text stop end))
                 (if close
                     (latex-org-environment env start stop close close-end out)
                     stop)))))
          ((latex-org-past-dropped name after end))
          (t
-          ;; another command: its one group's words kept, several groups left out
+          ;; another command: its one group's words kept, several groups left out, and said to be
           (multiple-value-bind (args stop) (latex-arguments text after 3 end)
             (let ((mandatory (remove :optional args :key #'first)))
               (flush)
-              (when (= (length mandatory) 1)
-                (latex-org (cadr (first mandatory)) (cddr (first mandatory)) out))
+              (latex-org-brackets-left-out name args)
+              (case (length mandatory)
+                (0 (latex-org-leave-out :commands name))
+                (1 (latex-org (cadr (first mandatory)) (cddr (first mandatory)) out))
+                (t (latex-org-leave-out :commands name)))
               stop))))))))
 
 (defun latex-org (start end out)
@@ -665,14 +875,15 @@ past *LATEX-ORG-DEPTH-LIMIT* groups deep, as it is written."
                     (latex-org-flush plain out)
                     (if close
                         (let ((stop (+ close (if double 2 1))))
-                          (write-string (org-guarded-lines (subseq *latex-org-source* i stop)) out)
+                          (latex-org-write-formula i stop out)
                           (setf i stop))
                         (progn (write-string "\\dollar{}" out) (incf i)))))
                  ((char= c #\{)
-                  (let ((e (or (latex-group-end text i) end)))
+                  ;; one never closed goes on to the end
+                  (let ((e (latex-group-end text i)))
                     (latex-org-flush plain out)
-                    (latex-org (1+ i) (min (max (1+ i) (1- e)) end) out)
-                    (setf i (min e end))))
+                    (latex-org (1+ i) (if e (min (max (1+ i) (1- e)) end) end) out)
+                    (setf i (if e (min e end) end))))
                  ((char= c #\}) (incf i))
                  ((char= c #\&) (write-char #\Space plain) (incf i))
                  ((char= c #\\)
@@ -685,8 +896,9 @@ past *LATEX-ORG-DEPTH-LIMIT* groups deep, as it is written."
   "The text of the LaTeX document being read from START below END as an Org
 note's: its blank lines at most one, its footnotes at the end."
   (let* ((*latex-org-footnotes* '())
+         (*org-words-before* (list ""))
          (text (with-output-to-string (s) (latex-org start end s)))
-         (text (cl-ppcre:regex-replace-all "(?m)[ \\t]+$" text ""))
+         (text (cl-ppcre:regex-replace-all "(?m)(?<![ \\t])[ \\t]+$" text ""))
          (text (cl-ppcre:regex-replace-all "\\n{3,}" text (format nil "~%~%")))
          (text (string-trim '(#\Newline #\Space) text)))
     (if *latex-org-footnotes*
@@ -814,7 +1026,7 @@ then placeholder text ([Enter name], «Name», <Version>)."
                 (env (and m (subseq text (car m) (cdr m))))
                 (from (nth-value 1 (latex-arguments text stop (if (equal env "tabular") 1 2) end)))
                 (close nil) (close-end nil))
-           (when env (setf (values close close-end) (latex-environment-end text env stop end)))
+           (when env (setf (values close close-end) (latex-environment-end text stop end)))
            (unless close (return))
            (dolist (row (latex-tabular-rows text from close))
              (loop for ((label-from . label-to) (value-from . value-to)) on row
@@ -823,7 +1035,7 @@ then placeholder text ([Enter name], «Name», <Version>)."
                             (value (subseq text value-from value-to)))
                         (when (and (cl-ppcre:scan "^[A-Za-z][A-Za-z0-9 /'.()-]{0,40}:$" words)
                                    (not (search "{{{" value))
-                                   (cl-ppcre:scan "^\\s*(?:\\\\text(?:bf|it|tt)\\{)?[^\\\\{}]*\\}?\\s*$" value))
+                                   (cl-ppcre:scan "^(?>\\s*)(?:\\\\text(?:bf|it|tt)\\{)?(?>[^\\\\{}]*)\\}?\\s*$" value))
                           (let* ((inner (cl-ppcre:scan-to-strings "\\S(?:.*\\S)?" value))
                                  (vs (if inner (search inner text :start2 value-from :end2 value-to) value-from))
                                  (ve (if inner (+ vs (length inner)) value-from)))
@@ -832,7 +1044,7 @@ then placeholder text ([Enter name], «Name», <Version>)."
     ;; lines labelled Label: value
     (cl-ppcre:do-scans (ms me rs
                            re #.(concatenate 'string "(?m)^[ \\t]*(?:\\\\textbf\\{)?([A-Za-z][A-Za-z /'-]{0,"
-                                             "30}):\\}?[ \\t]+([^\\\\{}%&\\n]*[^\\\\{}%&\\s])[ "
+                                             "30}):\\}?(?>[ \\t]+)([^\\\\{}%&\\s](?:[^\\\\{}%&\\n]*[^\\\\{}%&\\s])?)[ "
                                              "\\t]*(?:\\\\\\\\.*)?$") text nil :start start :end end)
       (setf edits (latex-import-value-edit edits (aref rs 1) (aref re 1) (subseq text (aref rs 0) (aref re 0)))))
     ;; placeholder text, never a command's optional group
@@ -861,32 +1073,93 @@ then placeholder text ([Enter name], «Name», <Version>)."
 
 ;;; The whole
 
-(defparameter *latex-file-commands*
-  #.(concatenate 'string "\\\\(?:includegraphics|includepdf|includesvg|input|include|InputIfFileExists|IfFileExists|"
-                 "lstinputlisting|verbatiminput|inputminted|import|subimport|openin|usepackage|documentclass|"
-                 "bibliography|addbibresource|pgfplotstableread)(?![A-Za-z@])\\*?[ \\t]*(?:\\[[^\\]\\n]*\\][ "
-                 "\\t]*){0,1000}(?:(?:\\\\[A-Za-z@]+|[0-9]+)[ \\t]*=?[ \\t]*)?(?:(?<=import)\\{[^}\\n]*\\}[ "
-                 "\\t]*)?(?:\\{[ \\t\"]*(?:[~/]|[^}\\n]*?\\.\\.[/\\\\])[^}\\n]*\\}|\"?(?:[~/]|"
-                 "[^\\s{}%\"]*?\\.\\.[/\\\\])[^\\s%]*)")
-  "A LaTeX command taking in a file named from the root, from a home directory
-or from a directory above the document's, in braces or not:
-\\includegraphics{~/photo.png}, \\input{/etc/name}, \\input /etc/name,
-\\input{../../name}, \\openin\\stream=/etc/name, \\IfFileExists{/etc/name}.")
+(defparameter *latex-file-commands-scanner*
+  (cl-ppcre:create-scanner
+   (concatenate 'string "\\\\(?:includegraphics|includepdf|includesvg|input|include|InputIfFileExists|IfFileExists|"
+                "lstinputlisting|verbatiminput|inputminted|import|subimport|openin|usepackage|documentclass|"
+                "bibliography|addbibresource|pgfplotstableread)(?![A-Za-z@])\\*?"))
+  "Matches the name of a LaTeX command that takes in a file.")
+
+(defun latex-line-marks (text start end)
+  "A function of a kind of mark and a position of the line TEXT has from START below
+END: where the first of them from there on stands, or END. The kinds: :SQUARE, a ];
+:BRACE, a }; :UP, a ../ or ..\\; :STOP, what no file's name without braces has; :END,
+what ends one. Complexity: O(the line), then O(log of it) for each call."
+  (flet ((places (test) (coerce (loop for i from start below end when (funcall test i) collect i) 'simple-vector))
+         (one-of (chars) (lambda (i) (find (char text i) chars))))
+    (let ((blanks (coerce *blank-characters* 'string)))
+      (let ((marks (list :square (places (one-of "]")) :brace (places (one-of "}"))
+                         :up (places (lambda (i) (or (string-at-p "../" text i end) (string-at-p "..\\" text i end))))
+                         :stop (places (one-of (concatenate 'string blanks "{}%\"")))
+                         :end (places (one-of (concatenate 'string blanks "%"))))))
+        (lambda (kind from)
+          (let* ((places (getf marks kind)) (low 0) (high (length places)))
+            (loop while (< low high)
+                  do (let ((middle (floor (+ low high) 2)))
+                       (if (< (svref places middle) from) (setf low (1+ middle)) (setf high middle))))
+            (if (< low (length places)) (svref places low) end)))))))
+
+(defun latex-outside-file-end (text after end next import-p)
+  "Where the groups of a command that takes in a file, its name ending at AFTER in
+TEXT, end when that file is named from the root, from a home directory or from a
+directory above the document's, in braces or not; NIL for another file. END is that
+of the line, NEXT what LATEX-LINE-MARKS gives of it, and IMPORT-P true for a command
+that takes a directory first."
+  (labels ((at-p (i chars) (and (< i end) (find (char text i) chars)))
+           (past (i chars) (loop while (at-p i chars) do (incf i)) i)
+           (blanks (i) (past i '(#\Space #\Tab)))
+           ;; a name at FROM that ends by STOP
+           (outside-p (from stop) (or (at-p from "~/") (< (funcall next :up from) stop)))
+           (file-end (i)
+             (if (at-p i "{")
+                 (let ((close (funcall next :brace i)))
+                   (and (< close end) (outside-p (past i '(#\{ #\Space #\Tab #\")) close) (1+ close)))
+                 (let ((from (if (at-p i "\"") (1+ i) i)))
+                   (and (outside-p from (funcall next :stop from)) (funcall next :end from))))))
+    (let ((i (blanks after)))
+      (loop repeat 1000
+            for close = (and (at-p i "[") (funcall next :square i))
+            while (and close (< close end))
+            do (setf i (blanks (1+ close))))
+      ;; \openin\stream=, \openin 3
+      (let ((stream (cond ((at-p i "\\") (or (position-if-not (lambda (c) (or (alpha-char-p c) (char= c #\@))) text
+                                                              :start (1+ i) :end end)
+                                             end))
+                          (t (or (position-if-not #'digit-char-p text :start i :end end) end)))))
+        (when (> stream i)
+          (setf i (blanks stream))
+          (when (at-p i "=") (setf i (blanks (1+ i))))))
+      (or (and import-p (at-p i "{")
+               (let ((close (funcall next :brace i))) (and (< close end) (file-end (blanks (1+ close))))))
+          (file-end i)
+          ;; what stands in square brackets may be the name itself
+          (file-end (blanks after))))))
 
 (defun latex-import-without-outside-files (template)
   "TEMPLATE, a LaTeX document being made a template, with each command taking
 in a file named from the root, a home directory or a directory above it
-\(*LATEX-FILE-COMMANDS*) made a comment of its own line, and that noted. The
+\(LATEX-OUTSIDE-FILE-END: \\input{~/name}, \\input /etc/name, \\openin\\stream=../name)
+made a comment of its own line, and that noted. Complexity: O(TEMPLATE). The
 list is a courtesy, not a barrier: LaTeX can name a file in ways no list
 foresees (\\csname input\\endcsname, a path put together by \\def). What keeps
 a document given to you from putting files of yours into a report is the
 sandbox the export runs LaTeX in; without one the import says the template is
 unchecked."
-  (let ((count 0))
-    (prog1 (cl-ppcre:regex-replace-all *latex-file-commands* template
-                                       (lambda (match) (incf count)
-                                         (format nil "%~a (left out on import: a file outside the template)~%" match))
-                                       :simple-calls t)
+  (let ((count 0) (done 0) (line-end -1) (next nil))
+    (prog1 (with-output-to-string (s)
+             (cl-ppcre:do-scans (start after begins ends *latex-file-commands-scanner* template)
+               (when (>= start done)
+                 (when (> after line-end)
+                   (setf line-end (or (position #\Newline template :start after) (length template))
+                         next (latex-line-marks template start line-end)))
+                 (let ((end (latex-outside-file-end template after line-end next
+                                                    (search "import" template :start2 start :end2 after))))
+                   (when end
+                     (incf count)
+                     (write-string template s :start done :end start)
+                     (format s "%~a (left out on import: a file outside the template)~%" (subseq template start end))
+                     (setf done end)))))
+             (write-string template s :start done))
       (when (plusp count)
         (template-import-note
          (format nil "~d command~:p taking in files outside it (~~/..., /... or ../...) made comments" count)))
@@ -899,9 +1172,9 @@ unchecked."
   "Make of the LaTeX document at PATH the template NAME, TEX, and its note
 template NOTE, as this file's header says, its pictures in the directory
 NAME-media beside NOTE. Returns the note template's path, and as a second
-value what to say of it, a list of sentences. Signals an error when it
-cannot be read; writes over nothing that exists."
-  (let* ((source (read-file-text path))
+value what to say of it, a list of sentences. Both have their lines ended by
+a newline alone, however PATH's are. Signals an error when it cannot be read; writes over nothing that exists."
+  (let* ((source (lf-newlines (read-file-text path)))
          (text (latex-blank-comments source))
          (media (template-import-media note name))
          (*template-import* (make-template-import))
@@ -940,7 +1213,10 @@ cannot be read; writes over nothing that exists."
             (setf edits (latex-import-front-fields text (+ begin (length "\\begin{document}")) body-start edits))
             (push (list body-start finish (format nil "{{{body}}}~%")) edits)
             (push (list begin begin *latex-import-packages*) edits)
-            (setf body (latex-org-note-text body-start finish))
+            (let ((*latex-org-left-out* (make-hash-table :test 'equal)))
+              (latex-org-leave-out :comments "" (latex-comment-count body-start finish))
+              (setf body (latex-org-note-text body-start finish))
+              (mapc #'template-import-note (latex-org-left-out-notes)))
             (setf template (format nil (concatenate 'string
                                                     "% Made the Tuatara template ~a from ~a by "
                                                     "export-template-from-latex: each field a~%"

@@ -247,6 +247,23 @@ unset, each in it set to its value there."
                "~a reached the system" (car route))))
     (false (probe-file elsewhere))))
 
+(define-test (tools real-home-held-only-on-the-way)
+  ;; a directory above the tests' own places may be held to be examined, as the check of what is evidence does;
+  ;; opened in any other way it is refused, and so is holding what is beside that way
+  (let ((above (sb-ext:native-namestring (uiop:pathname-parent-directory-pathname
+                                          (uiop:ensure-directory-pathname (first *real-home-allowed*)))))
+        (holding (logior tuatara.io::+o-path+ sb-posix:o-directory)))
+    (is string= "open" (opening-word holding))
+    (let ((*held-to-examine* t))
+      (is string= "hold" (opening-word holding))
+      (is string= "open" (opening-word sb-posix:o-directory))
+      (is string= "write" (opening-word (logior holding sb-posix:o-creat))))
+    (let ((*real-home-names* (list above)))
+      (false (real-home-path-p above "hold"))
+      (true (real-home-path-p above "open"))
+      (true (real-home-path-p above "write"))
+      (true (real-home-path-p (concatenate 'string above "beside-the-way/") "hold")))))
+
 (define-test (tools large-test-files-read-only)
   ;; the large test files may be read, never written: an opening to write or make, a rename and a delete in
   ;; their directory are refused and noted, each tried on a name that is not there, so that nothing there

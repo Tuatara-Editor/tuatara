@@ -1718,6 +1718,12 @@ entry file of a package of a source nothing names, kept in it."
       (true said)
       (true (probe-file gone)))))
 
+(define-test (packages unused-sources-nil-source-entry-passed-over)
+  ;; a nil in *package-sources*, which the setting takes, stops no sweep
+  (with-unused-source (top gone)
+    (setf tuatara.defaults::*package-sources* (list nil))
+    (is = 1 (length (tuatara.packages::unused-package-directories)))))
+
 (define-test (packages unused-sources-parent-link-left)
   ;; a source's directory swapped for a link before the deleting: what the link leads to stays
   (with-test-directory (dir)

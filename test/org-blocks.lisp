@@ -748,3 +748,56 @@
     (is equal nil (after "```words``` in a line"))
     (is equal nil (after "    ```"))
     (is equal "~~~" (tuatara.defaults::markdown-fence-after "      ~~~" nil :most-spaces nil))))
+
+(define-test (org formatted-blocks-inserted)
+  ;; the four commands that ask for what a new block holds: its #+BEGIN: line, its text as C-c C-c makes it,
+  ;; the answers that make none, and a buffer that takes none
+  (with-test-directory (dir)
+    (dolist (note (uiop:directory-files (formatted-notes-directory)))
+      (uiop:copy-file note (merge-pathnames (file-namestring note) dir)))
+    (let ((tuatara-user:*org-tags-column* 0)
+          (tuatara.defaults::*modal-editing* nil)
+          (tuatara.defaults::*formatted-file-directory* (tuatara.io:native dir))
+          (org "M-x o r g - m o d e RET"))
+      (unwind-protect
+           (progn
+             (loop for (command name sort) in '(("insert-formatted-missing-links-block" "formatted-missing-links" nil)
+                                                ("insert-formatted-files-block" "formatted-files" "title")
+                                                ("insert-formatted-files-as-headings-block"
+                                                 "formatted-files-as-headings" "title"))
+                   do (let* ((text (session-text
+                                    (nth-value 1 (run-keys-in-turns
+                                                  (list (format nil "~a ~a ~a RET~@[ ~a RET~]" org
+                                                                (command-keys command) (typed-keys "_alpha")
+                                                                (and sort (typed-keys sort))))))))
+                             (begin (subseq text 0 (or (position #\Newline text) 0))))
+                        (true (uiop:string-prefix-p (format nil "#+BEGIN: ~a :regexp \"_alpha\"" name) begin)
+                              "~a: ~a" command begin)
+                        (when sort
+                          (true (search ":sort-by-component title" begin) "~a" begin))
+                        (is string= (org-text-after "C-c C-c" (format nil "~a~%#+END:~%" begin)) text "~a" command)
+                        (true (< (+ (length begin) 20) (length text)) "~a made nothing" command)))
+             ;; backlinks are of the file at hand
+             (let* ((note (find "beta-child" (uiop:directory-files dir) :key #'namestring
+                                                                        :test (lambda (w n) (search w n))))
+                    (text (session-text
+                           (nth-value 1 (run-keys (format nil "M-> ~a" (command-keys "insert-formatted-backlinks-block"))
+                                                  :file (namestring note) :width 100 :height 20)))))
+               (true (search (format nil "~%#+BEGIN: formatted-backlinks") text) "~a" text)
+               (true (search "[[denote:" text :start2 (or (search "#+BEGIN: formatted-backlinks" text) 0)) "~a" text))
+             (forget-file-buffers)
+             ;; no answer, C-g, and a read-only buffer: nothing put in
+             (let ((links (command-keys "insert-formatted-missing-links-block")))
+               (loop for (keys said) in (list (list (format nil "~a RET" links) "No regular expression given")
+                                              (list (format nil "~a C-g" links) nil)
+                                              (list (format nil "C-x C-q ~a ~a RET" links (typed-keys "_alpha")) nil))
+                     do (multiple-value-bind (f editor) (run-keys (format nil "~a ~a" org keys) :width 100)
+                          (is string= "" (session-text editor) "~a" keys)
+                          (when said (is equal said (echo-text f))))))
+             (multiple-value-bind (f editor)
+                 (run-keys (format nil "~a ~a RET" (command-keys "insert-formatted-missing-links-block")
+                                   (typed-keys "_alpha"))
+                           :width 100)
+               (is string= "" (session-text editor))
+               (true (tuatara.frontend.fake:fake-frame-showing f "Dynamic blocks are Org's"))))
+        (forget-file-buffers)))))

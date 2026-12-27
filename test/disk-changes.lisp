@@ -52,68 +52,6 @@ whose state changed, and those whose file changed again."
           (is equal (list b) (wait-for-looks))
           (is eq :deleted (tuatara.io:file-disk-state b)))))))
 
-(defmacro with-directory-changes ((changes directory) &body body)
-  "Run BODY with CHANGES, a new DIRECTORY-CHANGES, and DIRECTORY, a new directory's native name ending in /."
-  (let ((dir (gensym "DIR")))
-    `(with-test-directory (,dir)
-       (let ((,directory (namestring ,dir)) (,changes (tuatara.io:make-directory-changes)))
-         (unwind-protect (progn ,@body) (tuatara.io:directory-changes-close ,changes))))))
-
-(define-test (files-changed-on-disk link-of-a-name-not-utf-8-told)
-  ;; a link whose name is not UTF-8, beside a regular file its name would be taken for: the directory has changed
-  (with-directory-changes (changes dir)
-    (put-file (sb-ext:parse-native-namestring (concatenate 'string dir "a?")) "")
-    (tuatara.io:directory-changes-note changes dir :owner)
-    (let ((link (concatenate 'string dir "a" (string (code-char #xDCFF)))))
-      (sb-posix:symlink "/etc" link)
-      (is equal (list (string-right-trim "/" dir)) (tuatara.io:directory-changes-take changes :owner))
-      ;; the clearing up after a test cannot read its name
-      (sb-posix:unlink link))))
-
-(define-test (files-changed-on-disk moved-directory-s-watch-ended)
-  ;; a directory watched, then moved: told, and the system's watch of it ended with the table's
-  (with-directory-changes (changes dir)
-    (let ((in (concatenate 'string dir "in")))
-      (sb-posix:mkdir in #o700)
-      (tuatara.io:directory-changes-note changes in :owner)
-      (flet ((watches ()
-               (count-if (lambda (line) (search "inotify wd" line))
-                         (uiop:read-file-lines (format nil "/proc/self/fdinfo/~d"
-                                                       (tuatara.io::directory-changes-fd changes))))))
-        (is = 1 (watches))
-        (sb-posix:rename in (concatenate 'string dir "moved"))
-        (is equal (list in) (tuatara.io:directory-changes-take changes :owner))
-        (is = 0 (watches))))))
-
-(define-test (files-changed-on-disk watched-directory-noted-again-at-the-limit)
-  ;; a directory watched stays so when noted again with no room for more, and dropped leaves no watch
-  (with-directory-changes (changes dir)
-    (let ((most tuatara.io::*directory-changes-most*))
-      (unwind-protect
-           (progn
-             (setf tuatara.io::*directory-changes-most* 1)
-             (dotimes (n 2)
-               (tuatara.io:directory-changes-note changes dir :owner)
-               (false (tuatara.io:directory-changes-polled-p changes :owner)))
-             ;; no watch to be had for it any more: told by its stamp, the watch before not kept
-             (with-functions-replaced ((tuatara.io::inotify-watch (constantly nil)))
-               (tuatara.io:directory-changes-note changes dir :owner))
-             (true (tuatara.io:directory-changes-polled-p changes :owner))
-             (is = 0 (hash-table-count (tuatara.io::directory-changes-wds changes)))
-             (tuatara.io:directory-changes-note changes dir :owner)
-             (tuatara.io:directory-changes-drop changes :owner)
-             (is = 0 (hash-table-count (tuatara.io::directory-changes-wds changes))))
-        (setf tuatara.io::*directory-changes-most* most)))))
-
-(define-test (files-changed-on-disk every-entry-asked-for-after-places)
-  ;; a directory noted for its directories and links, then for every entry: a regular file made there is told, and
-  ;; still once noted for the places again
-  (with-directory-changes (changes dir)
-    (dolist (what '(:places :any :places))
-      (tuatara.io:directory-changes-note changes dir :owner :what what))
-    (put-file (concatenate 'string dir "plain.txt") "")
-    (is equal (list (string-right-trim "/" dir)) (tuatara.io:directory-changes-take changes :owner))))
-
 (define-test (files-changed-on-disk looked-at-twice-is-one-change)
   ;; buffers whose files changed, looked at twice before that is taken in, are changed, not grown as well
   (with-test-directory (dir)

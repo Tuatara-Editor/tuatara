@@ -62,6 +62,7 @@ batches, versions and anchors.")
    #:octets-line-end-position-backward #:octets-line-ends
    #:rope-line-start #:rope-line-end #:rope-line-pieces #:map-rope-line-pieces
    #:blank-line-octet-p #:*blank-line-octets* #:space-or-tab-char-p
+   #:*separating-octets* #:separating-octet-p
    #:space-or-tab-octet-p #:blank-text-p #:joined-text #:edit-distance
    #:name-near-p #:names-near #:utf-8-mark-length #:indentation-end
    #:rope-pieces #:rope-slice #:splice-rope

@@ -33,15 +33,16 @@ ENTRIES, its files and directories in the order listed, each (NAME KIND
 STAMP), KIND :REGULAR or :DIRECTORY, hidden names, backups, symbolic links
 and the other kinds left out; RULES, those of its own .gitignore
 \(GITIGNORE-RULES); PASSED, how many of its entries were left out as hidden,
-as backups and as symbolic links, a list of three counts; STAMP, its own as
-its listing began, or NIL when it could not be read."
+as backups and as symbolic links, and 1 when it could not be read, else 0, a
+list of four counts; STAMP, its own as its listing began, or NIL when it could
+not be read."
   (path nil :documentation "The native name of the directory of INDEX-DIRECTORY, ending in /.")
   (entries nil
            :documentation "The files and directories of INDEX-DIRECTORY in the order listed, each (NAME KIND STAMP).")
   (rules nil :documentation "The rules of the .gitignore file of INDEX-DIRECTORY, or NIL.")
-  (passed '(0 0 0)
+  (passed '(0 0 0 0)
           :documentation "How many entries of INDEX-DIRECTORY were left out as hidden, as backups and as symbolic
-links.")
+links, and 1 when it could not be read, else 0.")
   (stamp nil :documentation "The stamp INDEX-DIRECTORY's directory had as its listing began, or NIL."))
 
 (defun list-index-directory (path &key (rules t) hidden)
@@ -50,13 +51,15 @@ links.")
 \(TUATARA.IO:DIRECTORY-ENTRIES). Left out are hidden names (but with HIDDEN),
 backups, named pipes, sockets and devices, and symbolic links of every kind:
 a link in the directory to a file elsewhere is never read as one of its files.
-How many were left out as hidden, as backups and as links is counted. With
+How many were left out as hidden, as backups and as links is counted, and a
+directory that cannot be read, which has no entries then, is told as such. With
 RULES, those of its .gitignore are read, when that is a file."
   (let* ((stamp nil)
+         (unread 1)
          (all (ignoring-errors-reported ("listing ~a" path)
                 (multiple-value-bind (entries reason read-at) (tuatara.io:directory-entries path :stamps t)
-                  (declare (ignore reason))
-                  (setf stamp read-at)
+                  (setf stamp read-at
+                        unread (if reason 1 0))
                   entries)))
          (hiddens 0) (backups 0) (links 0)
          (entries (loop for (name kind nil own stamp) in all
@@ -70,7 +73,7 @@ RULES, those of its .gitignore are read, when that is a file."
          (rules (and rules
                      (find-if (lambda (e) (and (string= (first e) ".gitignore") (eq (fourth e) :regular))) all)
                      (gitignore-rules (concatenate 'string path ".gitignore") path))))
-    (make-index-directory (compact-name path) entries rules (list hiddens backups links) stamp)))
+    (make-index-directory (compact-name path) entries rules (list hiddens backups links unread) stamp)))
 
 (defvar *directory-listing-functions* '()
   "Functions of a directory's native name ending in /, each giving that

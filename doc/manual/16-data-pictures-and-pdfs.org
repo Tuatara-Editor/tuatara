@@ -269,7 +269,8 @@ is a selection. The header always stays. Each is one step for ~C-x u~ (modal:
 ~u~) to undo, and nothing reaches the file until you save.
 
 When you are not sure of a pattern, try it with ~C-x / f~ first. You see what
-would be kept, and nothing is lost if you got it wrong.
+would be kept, and nothing is lost if you got it wrong. Where a match runs on
+from one record into the next, both keys ask before they delete.
 
 The same keys work in other files that hold one record on each line, such as a
 log, which ~M-x log-mode~ turns on for a file the ending =.log= does not
@@ -803,17 +804,63 @@ Ann=. What the file does not say is said to be missing: =Inserted by an unnamed
 author, no time given=. One of a kind not known here is listed by its name in
 the file. The tracked changes of an OpenDocument spreadsheet are listed too,
 each with its cell and what the cell held before, a movement with both its
-sheets. A part of a Word document that holds words and is not shown, whatever it
-is called, is named at the top, under Parts with words not shown here, and one
-that cannot be read under Parts that could not be read. When two parts of an
-Office file have one name, that is said too, and for a Word document each is
-read once. An equation is one line, =[equation: (a+b)^{2}]=, with its brackets,
-limits and signs. Ruby text stands as the base words with the reading in
-brackets. What the pages of a sheet are printed with at top and bottom is listed
-under an Excel sheet, and with the headers and footers of an OpenDocument file.
-A heading's words stay words: a heading that begins =TODO=, a keyword of your
-own or =COMMENT=, even after a space, or ends =:noexport:= is not a task or left
-out of an export.
+sheets. When two parts of an Office file have one name, that is said too, and
+for a Word document each is read once. An equation is one line,
+=[equation: (a+b)^{2}]=, with its brackets, limits and signs. Ruby text stands
+as the base words with the reading in brackets. What the pages of a sheet are
+printed with at top and bottom is listed under an Excel sheet, and with the
+headers and footers of an OpenDocument file. A heading's words stay words: a
+heading that begins =TODO=, a keyword of your own or =COMMENT=, even after a
+space, or ends =:noexport:= is not a task or left out of an export.
+
+Words that a page does not show are there too. The title and description of a
+picture or a drawing stand as =[picture ...]= and =[a drawing: ...]=, words
+drawn as a shape, such as a watermark, as =[drawn words: ...]=, and the words of
+a cell that a merged cell covers in a spreadsheet as =[hidden: ...]=. Footnotes,
+endnotes and comments of a Word document that nothing in its text points to are
+listed under Notes nothing in the text refers to, and so is a second one with
+the number of another. A slide's speaker notes are read with everything else on
+their page.
+
+What a Word document says only when asked stands where it belongs, in brackets.
+The tip of a link is =[tip: ...]=. A field of a form is =[form field: ...]= with
+its name, its help, its choices, whether its box is checked and the macros it
+names. A content control is =[control: ...]= and the title and description of a
+table =[table: ...]=. Words that only a program too old for a drawing would
+show, when they differ from the drawing's own, are =[for other programs: ...]=.
+In a file with more of them than can be compared in good time, the note says
+how many paragraphs were not, before the words: =[for other programs, 2
+paragraphs not compared with what is shown: ...]=; for a workbook or a
+presentation the top counts the drawings not compared. The document's variables are listed at the top, and so are
+the fields that number or refer when they have words of their own, an entry of
+the contents such as =TC "Costs"= among them. None of these is run or followed.
+
+Words a note does not show are told of at the top, under Parts with words not
+shown here. A part that is not read is named, whatever it is called: a pivot
+table's kept values, a table's name, a slide's master or layout. A part that is
+read is named with how many of each kind of words were left out of it, and of
+pieces of text that stand where the reader takes none, such as
+=xl/worksheets/sheet1.xml (2 link tips, 1 validation prompt)=. Formulas, places
+of cells and other values a program keeps for itself are not counted, as long as
+they look like such. Of more than three parts in one directory the directory is
+named, =ppt/slideLayouts/ (11 parts)=. An OpenDocument file is read the same
+way: the buttons and fields of its forms, the words of its index marks, the
+titles of its links, and the cells whose value is not what they show are
+counted. A number may be rounded, or shown as a percentage, a fraction or a
+time. A date and a truth value are not compared with what the cell shows. A part
+that cannot be read is under Parts that could not be read. Words a slide gives
+in two forms, for newer programs and for older ones, are shown once, the newer,
+and what only the other says is counted there.
+
+An Excel file keeps the words of its cells in one list, and words can stay in it
+after the cell that held them was changed or emptied. Those no cell uses are
+counted at the top and listed at the end, under Strings no cell uses. Two cells
+that both claim one place are shown together, as =kea / weka=.
+
+When part of a file is cut short or damaged, Tuatara reads what it can and says
+so first, under Damaged: words may be missing, and each part that is not whole
+is named with what is wrong with it. A file whose list of parts is damaged, or
+holds more than it says, is not opened, and the echo area says why.
 
 Two settings keep a document read as text within bounds. A small Office file
 can stand for a great deal of text. Reading stops at =*office-note-size-limit*=

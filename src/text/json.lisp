@@ -199,7 +199,7 @@ without READ) and how many there were."
     (let ((value 0) (start i))
       (loop for d = (json-digit-at scan)
             while d
-            do (when (> (- i from) *json-longest-number*) (json-fail scan "a number too long"))
+            do (when (>= (- i from) *json-longest-number*) (json-fail scan "a number too long"))
                (when read (setf value (+ (* value 10) d)))
                (incf i))
       (values value (- i start)))))

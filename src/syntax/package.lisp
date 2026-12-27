@@ -24,6 +24,8 @@ background, colouring and moving by syntax.")
            #:map-literal-matches #:collect-matches #:join-pieces #:bracket-end #:quoted-end
            #:pattern-refused #:pattern-refused-words
            #:pattern-group-count #:pattern-goes-on-p
+           #:compile-look-alikes #:matches-collector #:look-alike-places #:look-alike-differences
+           #:look-alike-pattern-as-written
            ;; tree-sitter: grammars, parsing, queries
            #:find-grammar #:grammar-pending-p #:grammar #:grammar-p #:grammar-name #:grammar-symbols
            #:syntax-helper-program

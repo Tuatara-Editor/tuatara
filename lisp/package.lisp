@@ -71,5 +71,6 @@ Defined here, before any file of the defaults refers to it.")
 (declaim (special *virtual-cursor-keymap* *tuatara-list-keymap* *tuatara-calendar-keymap*
                   *rimu-quick-edit-normal-keymap* *rimu-quick-edit-keymap* *rewrite-threshold* *last-search*
                   *init-file-outcome* *image-formats* *enter-dwim-functions* *cursor-run-keymap* *cursor-keymap*
+                  tuatara-user:*evidence-directories*
                   tuatara-user:*rimu-preview* tuatara-user:*gui-font* tuatara-user:*package-check-signatures*
                   *org-repeat-counts*))

@@ -116,7 +116,7 @@ and how many there are."
                                ends))))))
     (values (and keep (nreverse out)) total)))
 
-(defun join-pieces (count start-of join)
+(defun join-pieces (count start-of join &optional (reach -1))
   "Go through COUNT pieces of a text cut for work in parallel, in order, as one
 scan from the first piece's start goes on, so that a match is never cut at a
 piece's start. JOIN is a function of a piece's index and FROM. It takes that
@@ -124,9 +124,9 @@ piece's part and returns where the last match it took ends, or NIL when it
 took none. FROM is NIL, or, when a match of the pieces before runs past the
 piece's start (START-OF, a function of the index, gives it), where that match
 ends. The piece's matches are then those one scan finds from there, past its
-end too when the match runs past it."
-  (let ((reach -1))
-    (declare (type fixnum reach))
-    (dotimes (k count)
-      (let ((ends (funcall join k (and (> reach (funcall start-of k)) reach))))
-        (when ends (setf reach (max reach ends)))))))
+end too when the match runs past it. REACH is where the last match before the
+first piece ends, when others went before. Returns that of the last piece."
+  (declare (type fixnum reach))
+  (dotimes (k count reach)
+    (let ((ends (funcall join k (and (> reach (funcall start-of k)) reach))))
+      (when ends (setf reach (max reach ends))))))

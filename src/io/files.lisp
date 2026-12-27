@@ -150,6 +150,13 @@ a reason that would have kept it in counts then.")
     (declare (ignore path stamp usual))
     nil))
 
+(defgeneric host-check-visiting (host path)
+  (:documentation "Signal an error saying why when the file at PATH is not to be visited at all,
+safely or not, before anything on the way there is looked at but by its name.")
+  (:method ((host tuatara.runtime:host) path)
+    (declare (ignore path))
+    nil))
+
 (defun decision-on-file (fd path stamp usual)
   "Why the file open as file descriptor (FD) is to open safely, by where it
 really is and its STAMP (HOST-VISIT-SAFELY-REASON, USUAL as there), else by
@@ -425,6 +432,13 @@ examined, words; NIL when it was, or leads nowhere."))
 (setf (documentation 'make-listed 'function) "Return a LISTED entry with the given fields."
       (documentation 'listed-p 'function) "True when OBJECT is a LISTED entry.")
 
+(defun stamp-when-settled (stamp)
+  "STAMP, a directory's just taken or NIL, when it can tell later whether
+anything in the directory was made, taken away or renamed since; NIL when it
+changed within the last tenth of a second: a change within the same tick of
+its file system's clock would not show."
+  (and stamp (< (stamp-ctime stamp) (- (now-nanoseconds) 100000000)) stamp))
+
 (defun list-directory (directory &key labels (links t) keep-times)
   "The entries of DIRECTORY, those whose names start with a dot among them and
 . and .. too, as LISTED entries in the order the system gives them, with
@@ -473,8 +487,8 @@ to be read, to tell later by whether one was made, deleted or renamed since
 UTF-8 as its raw byte's character); only those whose octets KEEP, a
 predicate, takes, and with LIMIT the first LIMIT of those, nothing read after
 them. Nothing in it is examined, so that a large directory, or one on a slow
-drive, is read in one pass over its names. NIL, and the reason as a second
-value, when it cannot be read."
+drive, is read in one pass over its names. NIL, and the reason and the errno as
+a second and third value, when it cannot be read."
   (handler-case
       (let ((fd (open-for-reading directory t :accept '(:directory) :wanted "a directory"))
             (names '()) (count 0))
@@ -488,7 +502,7 @@ value, when it cannot be read."
                                  fd directory))
           (sb-posix:close fd))
         (nreverse names))
-    (file-system-error (e) (values nil (file-system-error-reason e)))))
+    (file-system-error (e) (values nil (file-system-error-reason e) (file-system-error-errno e)))))
 
 (defun directory-entries (directory &key stamps (order #'string<) (links t) keep-times)
   "The entries of DIRECTORY, hidden ones included, sorted by name with ORDER
@@ -808,37 +822,39 @@ is all the same when HOST-VISIT-SAFELY-REASON gives one, kept for
 SAFE-VISIT-REASON. Returns the buffer, and true as a second value when a
 buffer visited the file already (it comes as it is). When the visit fails or
 is stopped, no buffer of it is left."
+  (host-check-visiting tuatara.runtime:*host* path)
   (let* ((path (visited-path path))
          (existing (buffer-for-file path :safe safe)))
     (if existing
         (values existing t)
-        (let* ((name (tuatara.buffer:unique-buffer-name (native-file-name path)))
-               (buffer nil)
-               (why nil)
-               (there (path-stamp path)))
-          (when (and safe (null there))
-            (error 'file-system-error :operation "open" :path path :reason "there is no such file"))
-          (forgetting-visit-unless-done (buffer)
-            (flet ((make (&rest text)
-                     ;; read-only and safe from the moment it can be found, before anything else is done with it
-                     (sb-sys:without-interrupts
-                       (setf buffer (apply #'tuatara.buffer:make-buffer name :file path text))
-                       (when safe
-                         (setf (tuatara.buffer:buffer-read-only-p buffer) t
-                               (safe-visit-p buffer) (or why t))))))
-              (if there
-                  (let ((opened (open-file-text path :safe safe)))
-                    (setf why (opened-file-why opened)
-                          safe (or safe (and why t)))
-                    (taking-opened-file (opened buffer)
-                      (make :text (opened-file-rope opened))
-                      (take-opened-file buffer opened)))
-                  (make)))
-            (unless safe
-              (unless (file-writable-p path)
-                (setf (tuatara.buffer:buffer-read-only-p buffer) t))
-              (tuatara.runtime:run-hook tuatara.buffer:*find-file-functions* buffer)))
-          (values buffer nil)))))
+        (with-places-looked-at-once ()
+          (let* ((name (tuatara.buffer:unique-buffer-name (native-file-name path)))
+                 (buffer nil)
+                 (why nil)
+                 (there (path-stamp path)))
+            (when (and safe (null there))
+              (error 'file-system-error :operation "open" :path path :reason "there is no such file"))
+            (forgetting-visit-unless-done (buffer)
+              (flet ((make (&rest text)
+                       ;; read-only and safe from the moment it can be found, before anything else is done with it
+                       (sb-sys:without-interrupts
+                         (setf buffer (apply #'tuatara.buffer:make-buffer name :file path text))
+                         (when safe
+                           (setf (tuatara.buffer:buffer-read-only-p buffer) t
+                                 (safe-visit-p buffer) (or why t))))))
+                (if there
+                    (let ((opened (open-file-text path :safe safe)))
+                      (setf why (opened-file-why opened)
+                            safe (or safe (and why t)))
+                      (taking-opened-file (opened buffer)
+                        (make :text (opened-file-rope opened))
+                        (take-opened-file buffer opened)))
+                    (make)))
+              (unless safe
+                (unless (file-writable-p path)
+                  (setf (tuatara.buffer:buffer-read-only-p buffer) t))
+                (tuatara.runtime:run-hook tuatara.buffer:*find-file-functions* buffer)))
+            (values buffer nil))))))
 
 (defconstant +tail-sample+ 4096
   "Octets of the end of a file kept when it is read or saved, to recognise it
@@ -871,7 +887,8 @@ with its kind too (SAFE-VISIT-KIND); as usual when it is NIL."
   "The kind of reason BUFFER visits its file safely for although that was not
 asked for, a keyword the host gave with it (HOST-VISIT-SAFELY-REASON): the
 defaults give :EVIDENCE for a file in an evidence directory, :SECOND-NAME for
-one with another name that may be in one, :UNTRUSTED and :BINARY; and
+one with another name that may be in one, :HELD for one that cannot be told to be
+in none, :UNTRUSTED and :BINARY; and
 :CHECK-FAILED when the check could not be made. NIL when there is none, or
 none was given."
   (let ((safe (tuatara.buffer:buffer-local buffer :safe-visit)))

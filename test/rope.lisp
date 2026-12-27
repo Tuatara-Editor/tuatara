@@ -821,6 +821,10 @@ cd")
   ;; the sets of octets every part of the editor goes by, each written once
   (is equal '(32 9 13) (remove-if-not #'tuatara.text:blank-line-octet-p '(32 9 10 13 65 12)))
   (is equal '(32 9 13) tuatara.text:*blank-line-octets*)
+  ;; the same blanks whether asked of characters or octets; the form feed separates, yet makes no line blank
+  (is equal '(9 10 12 13 32) (loop for o below 256 when (tuatara.text:separating-octet-p o) collect o))
+  (is equal '(9 10 12 13 32) (loop for o below 256 when (tuatara.text:blank-char-p (code-char o)) collect o))
+  (is equal '(9 10 12 13 32) (loop for o below 256 when (tuatara.defaults::org-space-p (code-char o)) collect o))
   (is = (- 256 (length tuatara.text:*blank-octets*)) (length tuatara.text:*text-octets*))
   (true (notany (lambda (o) (member o tuatara.text:*blank-octets*)) tuatara.text:*text-octets*))
   (is equal '(40 91 123 41 93 125) tuatara.text:*bracket-octets*)

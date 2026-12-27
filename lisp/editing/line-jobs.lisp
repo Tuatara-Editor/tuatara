@@ -331,7 +331,7 @@ true, :SLOW when one call of a pattern takes long or goes too deep."
         (refuse "Could not change the lines: ~a" (tuatara.runtime:failure-words why :said t))))))
 
 (defun change-lines-fitting (buffer from to make-per-line
-                             &rest job &key prepare doing (here *rewrite-threshold*) lines ends goes-on
+                             &rest job &key prepare doing (here *rewrite-threshold*) lines ends goes-on ask
                              &allow-other-keys)
   "Change the lines of BUFFER from the one holding FROM to the one holding TO
 as START-LINE-JOB does, JOB its other arguments, where it fits: at once on this
@@ -350,10 +350,16 @@ as they were. One change to undo either way. With ENDS true (RECORD-ENDS), the
 lines are those of whole records, told from the text's start (RECORDS-TOLD), in
 the background when that takes long; with GOES-ON PER-LINE is given each record
 whole (START-LINE-JOB). From a record that is not told on, nothing is changed.
+ASK, when given, is called on the editor's thread once it is known what changes
+and before it is changed, when anything is: a function of a function of none that
+answers true when the text is no longer the one looked at. It returns NIL for the
+change to be made, or words saying why it is not, which are said; \\`C-g' in a
+question of its own leaves the lines as they are.
 Returns :DONE once done at once, the job, :QUEUED (QUEUE-IF-BUSY), or NIL when
 refused or stopped, which is said. With :DONE, where a record that is not told
 begins, or NIL, is the second value (REWRITE-LINES-HERE)."
-  (let* ((rope (tuatara.buffer:buffer-text buffer))
+  (let* ((version (tuatara.buffer:buffer-version buffer))
+         (rope (tuatara.text:version-rope version))
          (in-memory (tuatara.io:buffer-plaintext-p buffer))
          (scratch (tuatara.io:buffer-scratch-directory buffer))
          (known (list nil))
@@ -378,8 +384,11 @@ begins, or NIL, is the second value (REWRITE-LINES-HERE)."
              (worked (and fits
                           (rewritten-edits-waiting rope low high (buffer-crlf-p buffer)
                                                    (funcall make-per-line rope from to)
-                                                   goes-on prepare ends (and scratch t)))))
-        (cond ((consp worked)
+                                                   goes-on prepare ends (and scratch t))))
+             (why (and ask (consp worked) (plusp (length (first worked)))
+                       (funcall ask (lambda () (not (text-unchanged-since version buffer)))))))
+        (cond (why (message "~a" why) nil)
+              ((consp worked)
                (values :done (rewrite-lines-here buffer (first worked) (or (second worked) (third told)))))
               ((and fits (not (eq worked :slow))) nil)
               ((not scratch)
@@ -395,13 +404,13 @@ begins, or NIL, is the second value (REWRITE-LINES-HERE)."
                                                  (rewrite-ends job))))
                         (alexandria:remove-from-plist job :here :lines))))))))
 
-(defun change-lines (buffer start end words per-line report &key prepare lines ends goes-on)
+(defun change-lines (buffer start end words per-line report &key prepare lines ends goes-on ask)
   "Change the lines of BUFFER from START below END, octets at line starts, as
 PER-LINE says (START-LINE-JOB), as every command changing lines does
 \(CHANGE-LINES-FITTING): at once up to *REWRITE-THRESHOLD* octets, else in the
 background on all but two cores, waited for *SORT-WAIT* seconds so that quick
 work looks done at once, edits made to the lines meanwhile kept. PREPARE,
-LINES, ENDS and GOES-ON are as there. One step to undo either way. REPORT gives
+LINES, ENDS, GOES-ON and ASK are as there. One step to undo either way. REPORT gives
 what is said once done: a function of the words saying how long the job took,
 NIL when done at once, and how many of the changes were kept as the lines were
 edited meanwhile. WORDS names the work (\"Filtering\"). Returns the job, :QUEUED
@@ -415,7 +424,7 @@ edited meanwhile. WORDS names the work (\"Filtering\"). Returns the job, :QUEUED
       ;; TO is on the last line: END is that line's end, or the next one's start
       (multiple-value-bind (job untold)
           (change-lines-fitting buffer start (1- end) (constantly per-line)
-                                :prepare prepare :lines lines :ends ends :goes-on goes-on
+                                :prepare prepare :lines lines :ends ends :goes-on goes-on :ask ask
                                 :doing words :what what
                                 :verb "change the lines" :leaves "the lines are as they were"
                                 :report (lambda (job status changes seconds kept)
@@ -428,7 +437,7 @@ edited meanwhile. WORDS names the work (\"Filtering\"). Returns the job, :QUEUED
                     (funcall report nil 0))
            nil)
           ((nil :queued) job)
-          (t (take-in-soon job *sort-wait* what) job))))))
+          (t (await-line-job job what) job))))))
 
 (defun rewrite-lines (buffer start end words fate report &key ends)
   "Give each line of BUFFER from START below END, octets at line starts, what

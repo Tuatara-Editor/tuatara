@@ -11,7 +11,7 @@
                 #:refuse #:define-setting)
   (:import-from #:tuatara.defaults #:point
                 #:address-scheme #:centred-text #:choose-display #:current-column #:decode-picture #:display-fill-column
-                #:evidence-path-p #:evidence-visit-reason #:current-line #:kill-ring-save #:line-numbers #:modal-sync
+                #:evidence-reason #:current-line #:kill-ring-save #:line-numbers #:modal-sync
                 #:mouse-set-point #:move-made-spans #:open-address #:picture-cell-pixels #:pieces-text
                 #:regex-search-backward #:regex-search-forward #:say-or-insert #:set-made-text #:set-modal-state
                 #:soft-wrap #:special-mode #:spellcheck #:remote-link-agreed-p #:remote-name-p #:take-in-clipboard

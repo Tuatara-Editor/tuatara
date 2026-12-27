@@ -353,6 +353,29 @@ once set, is there (many ARM processors have none)."
       (true (tuatara.io:delete-tree top))
       (false (tuatara.io:path-stamp top)))))
 
+;; a directory shown a second time inside a tree (mount --bind) has the tree's own device number
+(define-test (core-edges directory-shown-twice-left-alone)
+  ;; nothing in it is deleted with the tree, or by the place it is shown at; a tree with evidence shown in it, or
+  ;; part of some, or what holds some, or what is shown elsewhere as evidence, is refused before anything of it is
+  ;; deleted; of two directories mounted at one place the last is written, and one hidden by a later mount above it
+  ;; is not; a move to another drive copies nothing then; what a pattern marks is told where its drive is mounted a
+  ;; second time too
+  (let ((own '("unshare" "--user" "--map-root-user" "--mount")))
+    (if (zerop (nth-value 2 (uiop:run-program (append own '("true")) :ignore-error-status t)))
+        (surviving (shown "all" :script "test/core-edges/bind-mounts.lisp" :within own)
+          (loop for (tried outcome) in '((:shown-in-tree :failed) (:shown-itself :failed)
+                                         (:mounted-late :failed) (:put-there-late :failed)
+                                         (:hidden-by-a-later-mount :refused) (:source-of-evidence-in-tree :refused)
+                                         (:evidence-in-tree :refused) (:part-of-evidence-in-tree :refused)
+                                         (:above-evidence-in-tree :refused) (:last-of-two-mounts :refused)
+                                         (:pattern-in-tree :refused)
+                                         (:marked-by-a-pattern :refused) (:inside-what-a-pattern-marks :refused)
+                                         (:no-evidence-beside-it nil))
+                do (is equal (list outcome t) (getf shown tried) "~a" tried))
+          (dolist (tried '(:moved-to-another-drive :file-moved-to-another-drive))
+            (is equal '(:failed t nil) (getf shown tried) "~a" tried)))
+        (skip "this system gives no mount namespace to a program of yours" (true t)))))
+
 (define-test (core-edges parent-path-parts-as-the-system-does)
   ;; the directory a name is in, a / at its end not counted; a name with no / is in the directory at hand
   (loop for (path parent) in '(("/" "/") ("/a" "/") ("/a/" "/") ("/a/b" "/a/") ("/a/b//" "/a/") ("a/b" "a/")

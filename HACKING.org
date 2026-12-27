@@ -68,6 +68,11 @@ a checkout of its commit with nothing changed, and only when what it compiles
 hashes as =syntax/grammar-inputs.sha256= records; once the difference is read,
 =tools/grammars.sh --record NAME= records the new hash. A grammar whose parser
 is generated again runs its =grammar.js= in bubblewrap, with no network.
+A grammar that is not on GitHub is fetched from [[https://github.com/Tuatara-Editor/tuatara-grammar-mirror][tuatara-grammar-mirror]], the
+project's copies of such grammars, and from its own repository only when the
+pinned commit is not there, so a host that does not answer stops no build. The
+mirror adds what is new by itself once a week; =tools/check-updates.sh= says
+when it has not for three weeks.
 The manifest's fourth column is the SPDX expression of what the grammar's
 licence files grant (=MIT OR Apache-2.0=, =AGPL-3.0-or-later AND ISC=), and
 =tools/grammars.sh= stops on one that names other licences than the files
@@ -625,12 +630,16 @@ package most often needs:
   =write-private-copy= makes a private copy of a file in the cache.
   =copy-file-checked= copies a file and checks the copy's SHA-256
   against the original's.
-- Evidence :: =evidence-path-p= says whether a file is in an evidence
-  directory (=*evidence-directories*=) and by which entry; =writing-refusal=
-  gives, in Tuatara's words, why nothing may be written in a directory, or
-  NIL. Tuatara's own writes refuse such directories by themselves
-  (=writing-refused=, a =file-system-error=); a package asks first only
-  to say so before it begins.
+- Evidence :: =evidence-place= says whether a file is in an evidence
+  directory (=*evidence-directories*=) and by which entry; =buffer-evidence=
+  says the same of a buffer's file, cheaply enough for the mode line
+  (=*mode-line-name-functions*=). =writing-refusal= gives, in Tuatara's words,
+  why nothing may be written in a directory, or NIL. Tuatara's own writes
+  refuse such directories by themselves (=writing-refused=, a
+  =file-system-error=); a package asks first only to say so before it begins.
+  =link-in-evidence= gives the first link in evidence on the way to a path,
+  which is not to be followed. =with-places-looked-at-once= has several questions
+  answered by one look at the disk.
 - Paths :: =native=, =expand-path=, =parent-path=, =path-join=,
   =slash-ended=, =path-within-p= (inside a directory, =..= taken into
   account), =native-file-name=, =native-file-stem=, =native-file-type=.

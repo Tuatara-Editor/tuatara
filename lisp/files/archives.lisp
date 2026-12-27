@@ -21,7 +21,10 @@
 ;;;; anything, its links last; a link that leads out, or to evidence, is not
 ;;;; made. So an archive from elsewhere, whatever names and links it holds,
 ;;;; reads nothing beside it, changes nothing outside what it adds and leaves
-;;;; no way out of it. A password goes to the program on its standard input,
+;;;; no way out of it. A tar archive that ends without its end mark, as one cut
+;;;; short between two files does, is never taken for a whole one: what it held
+;;;; stays, and that files may be missing is said. A password goes to the
+;;;; program on its standard input,
 ;;;; never among its arguments, which other programs can read.
 
 (in-package #:tuatara.defaults)
@@ -312,6 +315,37 @@ returned); an ARCHIVE-PROGRAM-FAILED saying why when it does not end well
                                        :outcome outcome :locked locked)))
     (and output-limit output-kept (tuatara.text:octets-string output))))
 
+(defparameter +archive-cut-words+
+  "it has no whole end mark (two blocks of zeros), so it may be cut short and files may be missing"
+  "What is said of a tar archive that ends without its end mark (TAR-END-MISSING-P).")
+
+(defun tar-end-missing-p (printed kind copy)
+  "True when tar, which PRINTED this reading all of COPY, the sealed copy of an
+archive of KIND (*ARCHIVE-KINDS*), with the number of each block
+\(ARCHIVE-ARGUMENTS), came to its end without the end mark, two blocks of zeros:
+an archive cut short between two files, or within what describes the next, is
+read as if whole. What follows the mark, padding or another archive, does not
+matter. In a compressed archive one block of zeros counts as the mark, as tar
+takes it: looking for the second would take unpacking it all once more.
+Complexity: O(the last line of PRINTED)."
+  (let* ((start (1+ (or (position #\Newline printed :from-end t :end (max 0 (1- (length printed)))) -1)))
+         (zeros (nth-value 1 (cl-ppcre:scan-to-strings "^block (\\d+): \\*\\* Block of NULs \\*\\*$" printed
+                                                       :start start))))
+    (not (and zeros
+              (or (getf (rest kind) :option)
+                  (let ((second (make-array 512 :element-type '(unsigned-byte 8))))
+                    (and (= 512 (tuatara.io:read-fd-at copy second (* 512 (1+ (parse-integer (aref zeros 0))))))
+                         (every #'zerop second))))))))
+
+(defun tar-list-lines (lines)
+  "LINES, tar's list of an archive with the number of its block before each
+\(ARCHIVE-ARGUMENTS), without those numbers and the line that says how the
+archive ends."
+  (loop for line in lines
+        for text = (subseq line (or (nth-value 1 (cl-ppcre:scan "^block \\d+: " line)) 0))
+        unless (member text '("** Block of NULs **" "** End of File **") :test #'string=)
+          collect text))
+
 (defun check-compressor (kind)
   "An error when the program compressing archives of KIND, an entry of
 *ARCHIVE-KINDS*, is not installed where tar finds it shut in."
@@ -345,7 +379,9 @@ really is, read as its copy at *ARCHIVE-SEEN-PATH*. :CREATE makes it of
 NAMES, relative to the directory the program starts in, directories with all
 in them and links as links: 7-Zip is given them after --, taken as they are,
 no * or ? matched; tar and bsdtar read them from NAMES-FILE, each ended by a
-null character. LOCKED, it asks for a password on its standard input and
+null character. Reading, tar is asked for the number of each block, so that it
+says how the archive ends (TAR-END-MISSING-P). LOCKED, it asks for a password
+on its standard input and
 locks the archive with it: zip with AES-256, 7z with its names locked too.
 :LIST gives its contents, a line each (7-Zip's as its technical list,
 SEVEN-ZIP-LISTING reads it; bsdtar's ending with the format it read).
@@ -366,9 +402,11 @@ program compressing it is not there."
        (ecase action
          (:create (append (list "--create" "--file" file) (and option (list option))
                           (list "--null" "--verbatim-files-from" "--files-from" names-file)))
-         (:list (append (list "--list" "--verbose" "--full-time" "--file" file) (and option (list option))))
+         (:list (append (list "--list" "--verbose" "--full-time" "--file" file) (and option (list option))
+                        (list "--block-number")))
          (:extract (append (list "--extract" "--file" file) (and option (list option))
-                           (list "--directory" directory "--no-same-owner" "--no-same-permissions" "--skip-old-files"
+                           (list "--block-number" "--directory" directory "--no-same-owner"
+                                 "--no-same-permissions" "--skip-old-files"
                                  "--delay-directory-restore")))))
       (:bsdtar
        (ecase action
@@ -523,53 +561,62 @@ path below the deepest directory all of them are in. With PASSWORD a zip or
 its standard input. The program sees PATHS alone (ARCHIVE-SHOWN) and
 writes the archive in a new directory of its own beside ARCHIVE; it is given
 ARCHIVE's name once whole, what is there already moved to the trash first
-with REPLACE; nothing is left when it fails or CANCEL's car turns true. An
+with REPLACE, and put back when the new one cannot have the name, or said to be
+in the trash, and as what, when that fails too; nothing is left of the new one
+when it fails or CANCEL's car turns true. An
 error saying why when it does not work, the program to install among it
 when there is none, before anything is written. A link lying directly in your
 home directory is recorded with the time it is packed, not its own, and one
 whose name or text is no UTF-8 is refused there."
-  (let* ((kind (or (archive-kind-of-name archive :made t)
-                   (refuse "~a is not named as an archive made here is (~a)" (tuatara.io:native-file-name archive)
-                           (archive-made-endings))))
-         (refusal (and password (archive-password-refusal kind password)))
-         (program (if refusal (refuse "~a" refusal) (archive-program kind :making t :locked (and password t))))
-         (paths (paths-outermost paths))
-         (root (paths-common-directory paths))
-         (shown (multiple-value-list (archive-shown paths)))
-         (passing (tuatara.io:slash-ended
-                   (tuatara.io:path-join (tuatara.io:parent-path archive)
-                                         (tuatara.io:part-name (tuatara.io:native-file-name archive)
-                                                               (tuatara.io:random-name)))))
-         (made (tuatara.io:path-join passing (tuatara.io:native-file-name archive)))
-         ;; a name no file packed from /tmp has
-         (names-file (format nil "/tmp/.names-~a" (tuatara.io:random-name)))
-         (names (mapcar (lambda (path) (subseq (string-right-trim "/" path) (length root))) paths)))
-    (when (and (eq program :7zz)
-               (> (reduce #'+ names :key (lambda (name) (1+ (length (tuatara.text:string-octets name)))))
-                  *archive-names-limit*))
-      (refuse "~:d names are too many to give 7-Zip at once: mark the directories that hold them" (length names)))
-    (tuatara.io:make-directory passing #o700)
-    (unwind-protect
-         (progn
-           (run-archive-program program kind (archive-arguments program kind :create made :names names
-                                                                :locked (and password t) :names-file names-file)
-                                :cancel cancel
-                                :start (tuatara.io:real-place root)
-                                :directories (first shown)
-                                :links (second shown)
-                                :writable (list passing)
-                                :files (list (cons names-file (format nil "~{~a~c~}"
-                                                                      (loop for name in names
-                                                                            collect name collect (code-char 0)))))
-                                :password password)
-           (when (and cancel (car cancel))
-             (refuse "stopped"))
-           (when (and replace (tuatara.io:path-stamp archive :follow nil))
-             (tuatara.io:trash-path archive))
-           (tuatara.io:rename-path made archive))
-      (ignoring-errors-reported ("taking away ~a" passing)
-        (tuatara.io:delete-tree passing)))
-    archive))
+  (tuatara.io:with-places-looked-at-once ()
+    (let* ((kind (or (archive-kind-of-name archive :made t)
+                     (refuse "~a is not named as an archive made here is (~a)" (tuatara.io:native-file-name archive)
+                             (archive-made-endings))))
+           (refusal (and password (archive-password-refusal kind password)))
+           (program (if refusal (refuse "~a" refusal) (archive-program kind :making t :locked (and password t))))
+           (paths (paths-outermost paths))
+           (root (paths-common-directory paths))
+           (shown (multiple-value-list (archive-shown paths)))
+           (passing (tuatara.io:slash-ended
+                     (tuatara.io:path-join (tuatara.io:parent-path archive)
+                                           (tuatara.io:part-name (tuatara.io:native-file-name archive)
+                                                                 (tuatara.io:random-name)))))
+           (made (tuatara.io:path-join passing (tuatara.io:native-file-name archive)))
+           ;; a name no file packed from /tmp has
+           (names-file (format nil "/tmp/.names-~a" (tuatara.io:random-name)))
+           (names (mapcar (lambda (path) (subseq (string-right-trim "/" path) (length root))) paths)))
+      (when (and (eq program :7zz)
+                 (> (reduce #'+ names :key (lambda (name) (1+ (length (tuatara.text:string-octets name)))))
+                    *archive-names-limit*))
+        (refuse "~:d names are too many to give 7-Zip at once: mark the directories that hold them" (length names)))
+      (tuatara.io:make-directory passing #o700)
+      (unwind-protect
+           (progn
+             (run-archive-program program kind (archive-arguments program kind :create made :names names
+                                                                  :locked (and password t) :names-file names-file)
+                                  :cancel cancel
+                                  :start (tuatara.io:real-place root)
+                                  :directories (first shown)
+                                  :links (second shown)
+                                  :writable (list passing)
+                                  :files (list (cons names-file (format nil "~{~a~c~}"
+                                                                        (loop for name in names
+                                                                              collect name collect (code-char 0)))))
+                                  :password password)
+             (when (and cancel (car cancel))
+               (refuse "stopped"))
+             (let ((old (and replace (tuatara.io:path-stamp archive :follow nil) (tuatara.io:trash-path archive))))
+               (handler-case (tuatara.io:rename-path made archive)
+                 (error (e)
+                   (when old
+                     (handler-case (tuatara.io:put-back-from-trash old archive)
+                       (error (why)
+                         (refuse "~a; the old one could not be put back (~a): it is in the trash, as ~a"
+                                 e why (abbreviated-path old)))))
+                   (error e)))))
+        (ignoring-errors-reported ("taking away ~a" passing)
+          (tuatara.io:delete-tree passing)))
+      archive)))
 
 (defun archive-shown (paths)
   "What a program packing PATHS, files and directories, is shown of them, shut
@@ -616,76 +663,82 @@ stays untrusted wherever it is unpacked. Stopped when CANCEL's car
 turns true, or before the drive has less than *ARCHIVE-FREE-RESERVE* free
 or room for too few more files (ARCHIVE-FILES-LEFT), said so. An error
 saying why when it does not work; what was unpacked before stays, but for
-such links. The
+such links. A tar archive without its end mark (TAR-END-MISSING-P) is such an
+error too, everything that came out of it kept. The
 programs read a sealed copy of ARCHIVE (CALL-WITH-ARCHIVE-COPY)."
   (call-with-archive-copy archive (lambda (copy) (extract-archive-copy archive copy directory cancel password))))
 
 (defun extract-archive-copy (archive copy directory cancel password)
   "Unpack the archive ARCHIVE, read from COPY, its sealed copy, into DIRECTORY,
 as EXTRACT-ARCHIVE says, with CANCEL and PASSWORD as it has them."
-  (let* ((*secret-at-hand* (or *secret-at-hand* (and password t)))
-         (kind (archive-kind archive copy))
-         (program (archive-program kind))
-         (directory (tuatara.io:slash-ended directory))
-         (made (not (tuatara.io:path-stamp directory :follow nil)))
-         (origin (and (source-untrusted-p archive) archive))
-         (passing nil) (left '()) (out '()))
-    (when (and (null password) (archive-locked-p archive kind program copy))
-      (error 'archive-locked :path archive))
-    (when (eq program :bsdtar)
-      (bsdtar-format-checked kind (run-archive-program program kind (archive-arguments program kind :list archive)
-                                                       :cancel cancel :copy copy
-                                                       :output-limit *archive-listing-limit*)))
-    (when password
-      ;; what it unpacks to is held to the room unpacking would have
-      (let ((room (max 0 (archive-room-left (tuatara.io:real-path-or-parent directory)))))
-        (handler-case (run-archive-program program kind (archive-arguments program kind :test archive)
-                                           :cancel cancel :copy copy
-                                           :password password :seconds *archive-test-seconds*
-                                           :output-limit room :output-kept nil)
-          (archive-program-failed (e)
-            (if (eq (archive-program-outcome e) :too-much)
-                (refuse-archive-full directory)
-                (error e))))))
-    (tuatara.io:ensure-directories directory)
-    (remove-unpacking-left directory)
-    (setf passing (tuatara.io:slash-ended (tuatara.io:path-join directory (format nil ".unpacking.~a.~a.part"
-                                                                                  (unpacking-run)
-                                                                                  (tuatara.io:random-name)))))
-    (tuatara.io:make-directory passing #o700)
-    ;; each step after it is taken whatever the others do; the first error is the one said, a later one
-    ;; goes to the debug log
-    (let ((failure nil) (unpacked nil) (unpack-error nil))
-      (flet ((attempt (function)
-               (handler-case (funcall function)
-                 (error (e)
-                   (if (or failure (not unpacked))
-                       (tuatara.runtime:debug-report :error "cleaning up after unpacking ~a: ~a" archive e)
-                       (setf failure e))))))
-        (unwind-protect (handler-case (progn (unpack-archive program kind archive copy passing cancel password)
-                                             (setf unpacked t))
-                          (error (e) (setf unpack-error e)))
-          (attempt (lambda () (make-extracted-writable passing)))
-          ;; the links are made last, each judged where it is made, so that none is there before it is judged
-          (attempt (lambda ()
-                     (let ((links (take-out-links passing))
-                           (unpacking-names (take-out-unpacking-names passing)))
-                       (setf left (append unpacking-names (move-into-place passing directory origin)))
-                       (multiple-value-bind (taken not-made) (place-links links directory passing origin)
-                         (setf left (append left taken) out not-made)))))
-          (attempt (lambda () (tuatara.io:delete-tree passing)))
-          ;; a directory made for it that nothing went into is taken away again
-          (when made
-            (handler-case (sb-posix:rmdir (string-right-trim "/" directory))
-              (sb-posix:syscall-error () nil))
-            (when origin (attempt (lambda () (mark-from-outside directory origin)))))))
-      ;; what it did not make is said when it failed too
-      (cond ((and unpack-error out)
-             (refuse "~a; links not made, as they lead out of ~a or to evidence: ~{~a~^, ~}"
-                     unpack-error (abbreviated-path directory) out))
-            (unpack-error (error unpack-error))
-            (failure (error failure))))
-    (values directory left out)))
+  (tuatara.io:with-places-looked-at-once ()
+    (let* ((*secret-at-hand* (or *secret-at-hand* (and password t)))
+           (kind (archive-kind archive copy))
+           (program (archive-program kind))
+           (directory (tuatara.io:slash-ended directory))
+           (made (not (tuatara.io:path-stamp directory :follow nil)))
+           (origin (and (source-untrusted-p archive) archive))
+           (passing nil) (left '()) (out '()))
+      (when (and (null password) (archive-locked-p archive kind program copy))
+        (error 'archive-locked :path archive))
+      (when (eq program :bsdtar)
+        (bsdtar-format-checked kind (run-archive-program program kind (archive-arguments program kind :list archive)
+                                                         :cancel cancel :copy copy
+                                                         :output-limit *archive-listing-limit*)))
+      (when password
+        ;; what it unpacks to is held to the room unpacking would have
+        (let ((room (max 0 (archive-room-left (tuatara.io:real-path-or-parent directory)))))
+          (handler-case (run-archive-program program kind (archive-arguments program kind :test archive)
+                                             :cancel cancel :copy copy
+                                             :password password :seconds *archive-test-seconds*
+                                             :output-limit room :output-kept nil)
+            (archive-program-failed (e)
+              (if (eq (archive-program-outcome e) :too-much)
+                  (refuse-archive-full directory)
+                  (error e))))))
+      (tuatara.io:ensure-directories directory)
+      (remove-unpacking-left directory)
+      (setf passing (tuatara.io:slash-ended (tuatara.io:path-join directory (format nil ".unpacking.~a.~a.part"
+                                                                                    (unpacking-run)
+                                                                                    (tuatara.io:random-name)))))
+      (tuatara.io:make-directory passing #o700)
+      ;; each step after it is taken whatever the others do; the first error is the one said, a later one
+      ;; goes to the debug log
+      (let ((failure nil) (unpacked nil) (unpack-error nil) (cut nil))
+        (flet ((attempt (function)
+                 (handler-case (funcall function)
+                   (error (e)
+                     (if (or failure (not unpacked))
+                         (tuatara.runtime:debug-report :error "cleaning up after unpacking ~a: ~a" archive e)
+                         (setf failure e))))))
+          (unwind-protect (handler-case (setf cut (unpack-archive program kind archive copy passing cancel password)
+                                                unpacked t)
+                            (error (e) (setf unpack-error e)))
+            (attempt (lambda () (make-extracted-writable passing)))
+            ;; the links are made last, each judged where it is made, so that none is there before it is judged
+            (attempt (lambda ()
+                       (let ((links (take-out-links passing))
+                             (unpacking-names (take-out-unpacking-names passing)))
+                         (setf left (append unpacking-names (move-into-place passing directory origin)))
+                         (multiple-value-bind (taken not-made) (place-links links directory passing origin)
+                           (setf left (append left taken) out not-made)))))
+            (attempt (lambda () (tuatara.io:delete-tree passing)))
+            ;; a directory made for it that nothing went into is taken away again
+            (when made
+              (handler-case (sb-posix:rmdir (string-right-trim "/" directory))
+                (sb-posix:syscall-error () nil))
+              (when origin (attempt (lambda () (mark-from-outside directory origin)))))))
+        ;; what it did not make is said when it failed too
+        (cond ((and unpack-error out)
+               (refuse "~a; links not made, as they lead out of ~a or to evidence: ~{~a~^, ~}"
+                       unpack-error (abbreviated-path directory) out))
+              (unpack-error (error unpack-error))
+              (cut (refuse "~a~@[; ~a~]; what came out of it stays~@[; left alone, as their names are ~
+                            taken: ~{~a~^, ~}~]~
+                            ~@[; links not made, as they lead out of it or to evidence: ~{~a~^, ~}~]"
+                           +archive-cut-words+ failure left out))
+              (failure (error failure))))
+      (values directory left out))))
 
 (sb-ext:defglobal **unpacking-run** nil
   "This run of the editor as the names of its unpacking directories record it
@@ -1006,7 +1059,8 @@ what is left: how much is free, and how much is kept when a reserve is
 into DIRECTORY, a new empty directory, by PROGRAM (ARCHIVE-PROGRAM), with
 PASSWORD, as EXTRACT-ARCHIVE says: stopped when CANCEL's car turns true, or
 before the drive has less than *ARCHIVE-FREE-RESERVE* free or room for too
-few more files (ARCHIVE-FILES-LEFT), said so."
+few more files (ARCHIVE-FILES-LEFT), said so. True when it is a tar archive
+that ends without its end mark (TAR-END-MISSING-P)."
   (flet ((room-left () (archive-room-left directory))
          (files-left () (or (archive-files-left directory) most-positive-fixnum))
          (full () (refuse-archive-full directory))
@@ -1029,13 +1083,17 @@ few more files (ARCHIVE-FILES-LEFT), said so."
                               (sleep 0.2)))
                    :name "tuatara archive room")))
       (unwind-protect
-           (handler-case (run-archive-program program kind
-                                              (archive-arguments program kind :extract archive
-                                                                 :directory (tuatara.io:real-place directory))
-                                              :cancel stop :copy copy
-                                              :writable (list directory)
-                                              :file-limit (room-left) :least-free *archive-free-reserve*
-                                              :password password)
+           (handler-case (let ((printed
+                             (run-archive-program program kind
+                                                  (archive-arguments program kind :extract archive
+                                                                     :directory (tuatara.io:real-place directory))
+                                                  :cancel stop :copy copy
+                                                  :writable (list directory)
+                                                  :file-limit (room-left) :least-free *archive-free-reserve*
+                                                  ;; unpacking, tar prints how the archive ends and no more
+                                                  :output-limit (and (eq program :tar) 65536)
+                                                  :password password)))
+                           (and (eq program :tar) (tar-end-missing-p printed kind copy)))
              (error (e)
                (cond ((or filled
                           (and (typep e 'archive-program-failed) (eq (archive-program-outcome e) :full))
@@ -1061,21 +1119,24 @@ written as its code. Nothing is unpacked; the program, shut in, sees only a
 sealed copy of the archive (CALL-WITH-ARCHIVE-COPY). Stopped when CANCEL's
 car turns true; an error saying why when it cannot be read, is locked with a
 password 7-Zip needs, is read as another format than it is, or the list is
-longer than *ARCHIVE-LISTING-LIMIT*."
+longer than *ARCHIVE-LISTING-LIMIT*. The list of a tar archive that ends
+without its end mark (TAR-END-MISSING-P) begins by saying so."
   (call-with-archive-copy
    archive
    (lambda (copy)
      (let* ((kind (archive-kind archive copy))
             (program (archive-program kind))
+            (tar (eq program :tar))
             (text (run-archive-program program kind (archive-arguments program kind :list archive)
-                                       :cancel cancel :copy copy :output-limit *archive-listing-limit*)))
-       (format nil "~{~a~%~}"
-               (mapcar #'escape-controls
-                       (tuatara.text:split-words (case program
-                                                   (:7zz (seven-zip-listing text))
-                                                   (:bsdtar (bsdtar-format-checked kind text))
-                                                   (t text))
-                                                 '(#\Newline))))))))
+                                       :cancel cancel :copy copy :output-limit *archive-listing-limit*))
+            (lines (tuatara.text:split-words (case program
+                                               (:7zz (seven-zip-listing text))
+                                               (:bsdtar (bsdtar-format-checked kind text))
+                                               (t text))
+                                             '(#\Newline))))
+       (format nil "~@[Not known to be whole: ~a.~%~%~]~{~a~%~}"
+               (and tar (tar-end-missing-p text kind copy) +archive-cut-words+)
+               (mapcar #'escape-controls (if tar (tar-list-lines lines) lines)))))))
 
 ;;; Shown in a buffer
 
@@ -1112,7 +1173,9 @@ each: kind and permissions, owner and group, size, time, name, and where a link
 leads; times to the second for tar archives and for those 7-Zip reads (zip, 7z
 and rar, where it is installed), to the minute for those bsdtar reads, which
 also says the format it read. A character that would hide another or turn a
-line's direction is written as its code. Nothing is unpacked: tar, 7-Zip or
+line's direction is written as its code. The list of a tar archive that ends
+without its end mark, as one cut short may, begins by saying that files may be
+missing. Nothing is unpacked: tar, 7-Zip or
 bsdtar reads it in the background, shut in the sandbox."
   (let* ((path (shown-file-argument "List archive: " :copy t))
          (stamp (tuatara.io:path-stamp path)))

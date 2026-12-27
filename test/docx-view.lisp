@@ -868,7 +868,9 @@ macros besides."
          out))
       (let ((note (tuatara.defaults::docx-read-note path)))
         (true (search (format nil "Words [~afn:1] and [~afn:c1] here[fn:fc1]" z z) note) "~a" note)
-        (false (search "Never referred to" note) "~a" note)
+        ;; the words [fn:1] are no reference: the note 1 is one of those referred to nowhere
+        (false (search "[fn:1] Never" note) "~a" note)
+        (true (search "- Footnote 1: Never referred to." note) "~a" note)
         (true (search "[fn:fc1] A footnote." note) "~a" note)
         (true (search "/and/or/ on *12/03*" note) "~a" note)
         (is string= "[fn:1]" (tuatara.defaults::org-safe-line-words (tuatara.defaults::org-safe-line "[fn:1]")))))))

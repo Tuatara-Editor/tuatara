@@ -80,6 +80,8 @@ are open behind it. It tells what happened, whether your evidence directories
 are known, the reason of each failure with its line and form, and what you can
 do: the command that gives you leave to read the file, the place of what is not
 UTF-8, the line on which an open form begins. Nothing of it is run for you.
+When more than fifty things went wrong, the buffer lists the first fifty and
+says how many more failed; =*Messages*= has every one.
 
 1. Press ~RET~ on the file's name, or on a line's number, to open the file
    there. ~TAB~ goes from one to the next.
@@ -382,10 +384,16 @@ whole number, 0 or more: it keeps 8=.
 
 An init file may set a package's setting before the package has loaded. The
 value is looked at when the package defines the setting: one it does not take
-is replaced by the standard value, and a message says so. A setting whose
-values are described only in words takes any value. A list changed where it
-stands, as by =(setf (first *gui-padding*) 4)=, is not looked at, since the
-setting still holds the same list: give the setting a new list instead.
+is replaced by the standard value, and a message says so.
+
+In a list whose entries have a shape of their own, such as
+=*language-servers*= or =*org-agenda-custom-commands*=, an entry of the wrong
+shape is left out and the others work. =(setf *language-servers* '((python
+"pyright") "pylsp"))= keeps the entry for Python, and the message says that
+the entry ="pylsp"= of =*language-servers*= is left out and how an entry is
+written. A list changed where it stands, as by
+=(setf (first *gui-padding*) 4)=, is not looked at, since the setting still
+holds the same list: give the setting a new list instead.
 ~M-x self-check~ lists any setting that holds a value it does not take.
 
 Chapter 21 lists every setting and what it is as standard.

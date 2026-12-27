@@ -922,6 +922,78 @@ int main(void) {
            (true (tuatara.syntax:buffer-helper-soon buffer)))
       (tuatara.buffer:kill-buffer buffer))))
 
+(define-test (syntax program-that-parses-looked-for-once)
+  ;; with no program that parses, or one of another protocol, showing text looks for it once, however many buffers and
+  ;; looks there are, and starts no thread; it is looked for again once its directories are others, a grammar is
+  ;; turned on, or the program of another protocol is written anew
+  (tuatara.io:sandbox-status)
+  (let ((buffers (loop for name in '("*no-program-1*" "*no-program-2*" "*no-program-3*")
+                       collect (tuatara.buffer:make-buffer name :text "fn main() {}")))
+        (there (tuatara.syntax:grammar-directories))
+        (before tuatara.syntax::**stale-helper-programs**)
+        (looks 0) (threads 0))
+    (with-test-directory (empty)
+      (flet ((look-often (waits)
+               (setf looks 0 threads 0)
+               (dolist (trusted '(nil t))
+                 (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-trusted-text-p (constantly trusted)
+                                                                    'tuatara.syntax:host-must-not-wait-p
+                                                                    (if waits (constantly nil) (this-thread-only)))))
+                   (false (loop repeat 50
+                                thereis (some #'tuatara.syntax:buffer-helper-soon buffers))))))
+             (own-helper-p (buffer)
+               (tuatara.runtime:wait-until (lambda () (tuatara.syntax:buffer-helper-soon buffer)) 20)))
+        (sb-int:encapsulate 'tuatara.syntax:syntax-helper-program 'counted
+                            (lambda (function &rest arguments) (incf looks) (apply function arguments)))
+        (sb-int:encapsulate 'tuatara.syntax::start-in-background 'counted
+                            (lambda (function &rest arguments) (incf threads) (apply function arguments)))
+        (unwind-protect
+             (let ((tuatara.syntax:*grammar-directories* (list empty)))
+               (setf tuatara.syntax::**no-helper-program** nil)
+               ;; whether the sandbox is known yet or not
+               (dolist (unknown '(nil t))
+                 (setf tuatara.syntax::**no-helper-program** nil)
+                 (when unknown (sb-int:encapsulate 'tuatara.io:sandbox-status-now 'unknown (constantly :unknown)))
+                 (unwind-protect (look-often nil)
+                   (when unknown (sb-int:unencapsulate 'tuatara.io:sandbox-status-now 'unknown)))
+                 (is = 1 looks "unknown ~a" unknown)
+                 (is = 0 threads "unknown ~a" unknown))
+               (look-often t)
+               (is = 0 looks)
+               ;; no memory for a look that knows there is none
+               (let ((start (bytes-consed)))
+                 (loop repeat 100000 do (tuatara.syntax::helper-program-missing-p))
+                 (let ((made (- (bytes-consed) start)))
+                   (true (< made 100000) "~d octets" made)))
+               ;; a grammar turned on: once more
+               (tuatara.defaults::grammars-changed)
+               (look-often nil)
+               (is = 1 looks)
+               ;; one of another protocol, then written anew
+               (let ((program (merge-pathnames tuatara.syntax::*helper-program* empty)))
+                 (put-file program "")
+                 (tuatara.syntax::note-stale-helper program 0)
+                 (tuatara.syntax:grammar-directories :fresh t)
+                 (look-often nil)
+                 (is = 1 looks)
+                 (is = 0 threads)
+                 (true (tuatara.syntax::helper-program-missing-p))
+                 (sb-posix:utimes program 1000000000 1000000000)
+                 (false (tuatara.syntax::helper-program-missing-p))
+                 (sb-posix:unlink program))
+               (tuatara.syntax:grammar-directories :fresh t)
+               (look-often nil)
+               ;; the directories changed to those that have it
+               (setf tuatara.syntax:*grammar-directories* there)
+               (false (tuatara.syntax::helper-program-missing-p))
+               (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only))))
+                 (true (own-helper-p (first buffers)))))
+          (sb-int:unencapsulate 'tuatara.syntax:syntax-helper-program 'counted)
+          (sb-int:unencapsulate 'tuatara.syntax::start-in-background 'counted)
+          (setf tuatara.syntax::**stale-helper-programs** before
+                tuatara.syntax::**no-helper-program** nil)
+          (mapc #'tuatara.buffer:kill-buffer buffers))))))
+
 (define-test (syntax buffer-killed-while-its-helper-starts)
   ;; a buffer killed while its helper starts leaves none behind
   (let ((buffer (tuatara.buffer:make-buffer "*killed-starting*" :text "fn main() {}")))

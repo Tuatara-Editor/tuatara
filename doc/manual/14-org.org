@@ -133,6 +133,11 @@ made of nothing but nesting cannot bring the editor to a stop. No real note
 comes near it. A lower number such as =(setf *org-depth-limit* 50)= is for
 someone who opens files from strangers and wants the parser held tighter.
 
+Every export keeps those words. They are written as the note has them, stars,
+comment lines and tags included, even under a heading tagged =:noexport:=, and
+the export says so when it is done. What stands between =@@= and =@@= for
+another kind of export, =@@comment:...@@= too, is left out however deep it lies.
+
 #+table: commands org-mode org-indent-mode
 
 #+table: settings *org-startup-indented* *org-bullets* *org-hide-leading-stars* *org-depth-limit*
@@ -3209,7 +3214,8 @@ built-in templates to your directory and opens it for you to change. If someone
 gives you a Word or LaTeX document and asks for reports that look like it, ~M-x
 export-template-from-docx~ and ~M-x export-template-from-latex~ make a template
 from that document, and ~M-x export-template-from-odt~ does the same with an
-OpenDocument text.
+OpenDocument text. A LaTeX document may end its lines as Windows does; the
+template and its note end theirs with a newline.
 
 A template is given to other people, so what the import does not know to name
 nobody is taken out. The words of the document, its layout, styles, lists
@@ -3237,6 +3243,22 @@ be. A long number, such as a telephone number or a case number, counts as a name
 there. The echo area names what was taken out and says how many of these there
 are; =*Messages*= lists each of them. Look through that list, and through the
 words of the template, before you pass it on.
+
+What the note of a LaTeX document does not have is said there too, with counts:
+its comments, the commands left out with their words, those that only set the
+look, and what stood in square brackets. A formula that holds what Org would
+read as a link, a macro, a date or other markup of its own is kept as words, and
+so is what =\verb= shows when it holds any, so that no link hides there. An
+address in a formula kept so or in =\verb= has an invisible space (a zero-width
+space) before its colon, which goes with it when you copy it from the note: take
+it out before you use the address. An address in the ordinary words of the
+document is still shown as a link, as any address in a note is. Nothing follows
+it until you do.
+
+A date a document writes as Org writes one, =<2026-01-01 Thu>=, has an invisible
+space after its bracket in the note, so that it never enters your agenda. The
+notes of Word, Excel, PowerPoint and OpenDocument files keep such a date the
+same way.
 
 Its pictures are kept when they are PNG, JPEG, GIF, BMP, TIFF or WebP; a drawing
 (SVG, EMF, WMF) is left out, and so is anything that only has a picture's name.

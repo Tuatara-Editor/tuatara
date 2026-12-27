@@ -1693,6 +1693,7 @@ the buffer the list was opened from, instead of the directory above. A
 directory on another machine (/ssh:HOST:/directory/) is listed through SFTP
 \(REMOTE-RIMU-LIST), whether it is one found once it is read. Returns the
 list, or NIL (said) when PATH is no directory."
+  (check-no-link-in-evidence path)
   (let* ((remote (remote-name-p path))
          (directory (rimu-directory-name path))
          (stamp (and (not remote) (tuatara.io:path-stamp directory :failure nil))))
@@ -1730,6 +1731,7 @@ it takes them), but with *RIMU-REUSE-LISTS*, when no list lists it yet, in the
 list of its project used last (RIMU-LIST-OF-PROJECT), moved there; with SAFE
 in a list of its own, opened safely. Returns the list, or NIL (said) when
 DIRECTORY is no directory."
+  (check-no-link-in-evidence directory)
   (let* ((directory (directory-name directory :clean t))
          (reused (and *rimu-reuse-lists* (not safe)
                       (eq :directory (tuatara.io:path-kind directory))
@@ -1781,7 +1783,9 @@ another directory being listed whole. A DIRECTORY of another project
 or on another machine, is listed in another list instead
 \(RIMU-ENTER-ELSEWHERE): a list stays in its project and on its machine. So is
 any directory entered from a list of files given with some on other machines,
-which stays as it is."
+which stays as it is. One reached by a link in evidence is refused
+\(CHECK-NO-LINK-IN-EVIDENCE)."
+  (check-no-link-in-evidence directory)
   (let ((leaving (rimu-list-directory buffer)))
     (flet ((machine (name)
              (and (remote-name-p name) (remote-name-host name))))

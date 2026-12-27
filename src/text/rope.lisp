@@ -1826,7 +1826,12 @@ Complexity: O(log n + distance scanned)."
 
 (defparameter *blank-octets* '(32 9 10 13)
   "The octets of the blanks between words and lines: a space, a tab, a newline
-and a carriage return.")
+and a carriage return. A form feed is not one: it marks a page, and a line that
+holds one is not blank (*SEPARATING-OCTETS* has it too).")
+
+(defparameter *separating-octets* (append *blank-octets* '(12))
+  "The octets that separate words and expressions: the blanks (*BLANK-OCTETS*)
+and the form feed.")
 
 (defparameter *text-octets* (loop for octet below 256 unless (member octet *blank-octets*) collect octet)
   "The octets that make a line more than blank: all but the blanks (*BLANK-OCTETS*).")
@@ -1846,16 +1851,29 @@ of them, or BOUND (0). Complexity: O(log n + distance moved)."
 (defparameter *blank-line-octets* (remove 10 *blank-octets*)
   "The octets a blank line may hold: the blanks (*BLANK-OCTETS*) but the newline.")
 
-(sb-ext:define-load-time-global **blank-line-octets**
-    (let ((table (make-array 256 :element-type 'bit :initial-element 0)))
-      (dolist (octet *blank-line-octets* table)
-        (setf (sbit table octet) 1)))
+(defun octet-bits (octets)
+  "A bit for each of the 256 octets, 1 for those in OCTETS, a list: a set asked
+of many octets in a row."
+  (let ((table (make-array 256 :element-type 'bit :initial-element 0)))
+    (dolist (octet octets table)
+      (setf (sbit table octet) 1))))
+
+(sb-ext:define-load-time-global **blank-line-octets** (octet-bits *blank-line-octets*)
   "One bit for each octet, 1 for those a blank line may hold (*BLANK-LINE-OCTETS*).")
 
 (declaim (inline blank-line-octet-p))
 (defun blank-line-octet-p (octet)
   "True for an octet a blank line may hold (*BLANK-LINE-OCTETS*)."
   (= 1 (sbit (the simple-bit-vector **blank-line-octets**) octet)))
+
+(sb-ext:define-load-time-global **separating-octets** (octet-bits *separating-octets*)
+  "One bit for each octet, 1 for those that separate words and expressions (*SEPARATING-OCTETS*).")
+
+(declaim (inline separating-octet-p))
+(defun separating-octet-p (octet)
+  "True for an octet that separates words and expressions: a space, a tab, a
+newline, a carriage return or a form feed (*SEPARATING-OCTETS*)."
+  (= 1 (sbit (the simple-bit-vector **separating-octets**) octet)))
 
 (declaim (inline fill-block))
 (defun fill-block (rope block at size)

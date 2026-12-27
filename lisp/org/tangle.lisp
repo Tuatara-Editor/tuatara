@@ -226,18 +226,21 @@ file its links lead to, or its own path."
   "Find out what writing FILE would do: STATE :new, :changed or :same, or :cannot with REASON."
   (let* ((path (code-file-path file))
          (directory (tuatara.io:parent-path path))
+         (refused (tuatara.io:writing-refusal path))
          ;; where writing it lands: a link in its path, the file's own or a directory's, followed
-         (real (or (ignoring-errors-reported ("finding where ~a leads" path) (tuatara.io:real-path path))
-                   (let* ((resolved (or (ignoring-errors-reported ("finding where ~a leads" path)
-                                          (tuatara.io:native (tuatara.io:resolve-links path)))
-                                        path))
-                          (place (ignoring-errors-reported ("finding where ~a leads" resolved)
-                                   (tuatara.io:real-path (tuatara.io:parent-path resolved)))))
-                     (and place (tuatara.io:path-join place (tuatara.io:native-file-name resolved))))))
+         (real (and (not refused)
+                    (or (ignoring-errors-reported ("finding where ~a leads" path) (tuatara.io:real-path path))
+                        (let* ((resolved (or (ignoring-errors-reported ("finding where ~a leads" path)
+                                               (tuatara.io:native (tuatara.io:resolve-links path)))
+                                             path))
+                               (place (ignoring-errors-reported ("finding where ~a leads" resolved)
+                                        (tuatara.io:real-path (tuatara.io:parent-path resolved)))))
+                          (and place (tuatara.io:path-join place (tuatara.io:native-file-name resolved)))))))
          (stamp (progn (setf (code-file-real file) (and real (string/= real path) real))
                        (tuatara.io:path-stamp (code-file-place file) :follow nil :failure nil))))
     (setf (code-file-stamp file) stamp)
-    (cond ((and stamp (not (eq (tuatara.io:stamp-kind stamp) :regular)))
+    (cond (refused (setf (code-file-state file) :cannot (code-file-reason file) refused))
+          ((and stamp (not (eq (tuatara.io:stamp-kind stamp) :regular)))
            (setf (code-file-state file) :cannot
                  (code-file-reason file) (format nil "it is ~a" (tuatara.io:kind-words (tuatara.io:stamp-kind stamp)))))
           (stamp
@@ -387,9 +390,11 @@ true when FILES is the one file of the block at point (tangle-this-code-block)."
           (show-buffer listing)
           (unwind-protect
                (if (null to-write)
-                   (message "Nothing to write: ~:[every file is as it would be written~;~
-                             the files listed cannot be written~]"
-                            (find :cannot files :key #'code-file-state))
+                   (message "Nothing to write: ~a"
+                            (cond ((notany (lambda (file) (eq :cannot (code-file-state file))) files)
+                                   "every file is as it would be written")
+                                  ((rest files) "the files listed cannot be written")
+                                  (t (code-file-reason (first files)))))
                    (if (yes-or-no-p* (format nil "Write ~d file~:p~@[ (~d outside the Org file's directory)~]?"
                                              (length to-write)
                                              (let* ((home (and org-file (tuatara.io:parent-path org-file)))

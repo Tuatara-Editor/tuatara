@@ -98,6 +98,11 @@ buffer is set to show them, each is shown in its text as its code, <FEFF>
 for the byte-order mark, so that none can hide, or make two names that
 differ look alike.")
 
+(defun mark-code-p (code)
+  "True when the character of CODE is a mark that combines with the character
+before it (an accent, a vowel sign)."
+  (and (>= code #x300) (member (sb-unicode:general-category (code-char code)) '(:mn :me)) t))
+
 (defun hiding-code-p (code)
   "True when the character of CODE is one that could hide, reorder or move to
 another row what a name from elsewhere says: one that draws nothing

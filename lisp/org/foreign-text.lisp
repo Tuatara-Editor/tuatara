@@ -13,6 +13,10 @@
 
 (in-package #:tuatara.defaults)
 
+(defparameter *org-date-mark* "\\d{4}-\\d\\d-\\d\\d|%%\\("
+  "What makes a date of the note of the < or [ before it, as a pattern: a day, or a
+rule for days.")
+
 (defun org-escaped-words (text)
   "TEXT, words a file given to you holds, written so that the note made from
 it reads them as those words and never as markup that writes into an export as
@@ -20,21 +24,78 @@ it is, or is left out of one. A zero-width space goes after each backslash (no
 LaTeX command, \\=\\(\\=\\) or \\=\\[ \\=\\] formula, \\begin{...} environment) and between the
 @s of @@ (no @@latex:...@@ snippet), the [s of [[ (no link), the first two {s of
 {{{ (no macro call) and the <s of << (no target), after the [ of [fn: (no
-footnote reference) and of [cite (no citation), and before the _ of call_ and
-src_ (no call of a block or code in a line). One goes too where a zero-width
-space follows already, so that ORG-SAFE-LINE-WORDS gives back the words' own.
+footnote reference) and of [cite (no citation), after the < or [ of a date (no
+entry of an agenda), and before the _ of call_ and src_ (no call of a block or code
+in a line). One goes too where a zero-width space follows already, so that
+ORG-SAFE-LINE-WORDS gives back the words' own.
 Each $ as \\dollar{}, which shows as $ (no $...$ formula)."
   (cl-ppcre:regex-replace-all (load-time-value
                                (cl-ppcre:create-scanner
-                                (format nil "\\\\|\\$|@(?=@|~a)|\\[(?=\\[|fn:|(?i:cite)|~:*~a)|\\{(?=\\{\\{|~:*~a)~
-                                             |<(?=<|~:*~a)|\\b(?i:call|src)(?=~:*~a*_)"
-                                        *org-zero-width-space*)))
+                                (let ((space *org-zero-width-space*) (date *org-date-mark*))
+                                  (format nil "\\\\|\\$|@(?=@|~a)|\\[(?=\\[|fn:|(?i:cite)|~a|~a)|\\{(?=\\{\\{|~a)~
+                                               |<(?=<|~a|~a)|\\b(?i:call|src)(?=~a*_)"
+                                          space date space space date space space))))
                               text
                               (lambda (match)
                                 (if (string= match "$")
                                     "\\dollar{}"
                                     (concatenate 'string match *org-zero-width-space*)))
                               :simple-calls t))
+
+(defvar *org-words-before* nil
+  "While the words of a paragraph of a file given to you are written piece by
+piece (ORG-ESCAPED-NEXT-WORDS), a list of one string, the end of the line
+written so far; NIL otherwise.")
+
+(defparameter *org-words-before-most* 100
+  "How many characters of the words before a piece are looked at with it.")
+
+(defparameter *org-split-words-scanner*
+  (cl-ppcre:create-scanner (format nil "(?=(@@|\\[(?:\\[|fn:|(?i:cite))|\\{\\{\\{|<<|[<\\[](?:~a)|\\b(?i:call|src)_))"
+                                   *org-date-mark*))
+  "Matches at what Org reads as the beginning of markup inside a line, which a file
+may write in two pieces.")
+
+(defparameter *org-split-line-scanner*
+  (cl-ppcre:create-scanner (concatenate 'string "(?=(^[ \\t]*(?:\\*+\\s|#[+ \\t]|:[-\\w]*:|-{5}|\\[fn:|%%\\(|"
+                                        "(?i:CLOCK:)|(?:SCHEDULED|DEADLINE|CLOSED):)))"))
+  "Matches at the beginning of a line that Org reads as more than words, which a file
+may write in two pieces.")
+
+(defun org-escaped-next-words (text &key line)
+  "TEXT, the next piece of a paragraph a file given to you holds, as
+ORG-ESCAPED-WORDS writes it, with a zero-width space first when the end of the
+piece before (*ORG-WORDS-BEFORE*) and its beginning make the beginning of markup
+between them: a run ending with { before one of {{name}}} makes no macro call.
+With LINE true, the beginning of a line that Org reads as more than words, #
+before +include:, is kept from it too."
+  (let ((escaped (org-escaped-words text)))
+    (when (and *org-words-before* (plusp (length text)))
+      (let* ((before (first *org-words-before*)) (seam (length before)) (most *org-words-before-most*)
+             (joined (concatenate 'string before (if (> (length text) most) (subseq text 0 most) text))))
+        (flet ((split-p (scanner)
+                 (cl-ppcre:do-scans (start end begins stops scanner joined nil)
+                   (when (< start seam (aref stops 0)) (return t)))))
+          (when (and (plusp seam) (or (split-p *org-split-words-scanner*)
+                                      (and line (split-p *org-split-line-scanner*))))
+            (setf escaped (concatenate 'string *org-zero-width-space* escaped))))
+        ;; the end of the line being written, of this piece and the one before
+        (let* ((all (if (> (length text) most) text joined)) (newline (position #\Newline all :from-end t)))
+          (setf (first *org-words-before*)
+                (subseq all (max (if newline (1+ newline) 0) (- (length all) most)))))))
+    escaped))
+
+(defun org-own-next-words (text)
+  "TEXT, Org text a reader makes itself ([fn:1], [tab]), to be written after the
+words of a paragraph before it (*ORG-WORDS-BEFORE*): a zero-width space first when
+it begins with [ and they end with one, which together would begin a link."
+  (if (or (null *org-words-before*) (string= text ""))
+      text
+      (let ((before (first *org-words-before*)) (last (char text (1- (length text)))))
+        (setf (first *org-words-before*) (if (char= last #\Newline) "" (string last)))
+        (if (and (char= (char text 0) #\[) (plusp (length before)) (char= #\[ (char before (1- (length before)))))
+            (concatenate 'string *org-zero-width-space* text)
+            text))))
 
 (defun org-safe-line (text &key escaped)
   "TEXT, words a document holds, on one line: its line ends (and any run of
@@ -85,9 +146,11 @@ space), a horizontal rule (five dashes or more), a footnote, a diary entry, a
 clock or the dates of a task (CLOCK:, SCHEDULED:, DEADLINE:, CLOSED:).
 Text a file holds stays text in the note, whatever it says, and reads as it
 did."
-  (cl-ppcre:regex-replace-all (concatenate 'string "(?m)^([ \\t]*)(\\*+\\s|#\\+|#(?=[ \\t]|$)|\\||:[-\\w]*:|"
-                                           ":(?=[ \\t]|$)|-{5,}(?=[ \\t]*$)|\\[fn:|%%\\(|"
-                                           "(?i:CLOCK:)|(?:SCHEDULED|DEADLINE|CLOSED):)")
+  (cl-ppcre:regex-replace-all (load-time-value
+                               (cl-ppcre:create-scanner
+                                (concatenate 'string "(?m)^([ \\t]*)(\\*+\\s|#\\+|#(?=[ \\t]|$)|\\||:[-\\w]*:|"
+                                             ":(?=[ \\t]|$)|-{5,}(?=[ \\t]*$)|\\[fn:|%%\\(|"
+                                             "(?i:CLOCK:)|(?:SCHEDULED|DEADLINE|CLOSED):)")))
                               text
                               (format nil "\\1~a\\2" *org-zero-width-space*)))
 
@@ -123,13 +186,23 @@ by them."
 (defun org-safe-link (target words)
   "A link to TARGET, an address a file given to you holds, showing WORDS, Org
 text, as a note writes it, on one line: the brackets and control characters of
-TARGET, and its backslashes, written as %5B, %5D, %5C, %0A and so on, and the
-brackets of WORDS left out, so that neither can end the link or the line."
+TARGET, its backslashes and the < of a date, written as %5B, %5D, %5C, %0A, %3C and
+so on, and the brackets of WORDS left out, so that neither can end the link or the line, and
+what stood on both sides of one makes no markup."
   (format nil "[[~a][~a]]"
-          (cl-ppcre:regex-replace-all "[\\[\\]\\\\\\x00-\\x1F\\x7F]" target
+          (cl-ppcre:regex-replace-all (load-time-value
+                                       (cl-ppcre:create-scanner
+                                        (format nil "[\\[\\]\\\\\\x00-\\x1F\\x7F]|<(?=~a)" *org-date-mark*)))
+                                      target
                                       (lambda (match) (format nil "%~2,'0X" (char-code (char match 0))))
                                       :simple-calls t)
-          (org-safe-line (remove #\] (remove #\[ words)) :escaped t)))
+          (cl-ppcre:regex-replace-all (load-time-value
+                                       (cl-ppcre:create-scanner
+                                        (format nil "@(?=@)|<(?=<|~a)|\\{(?=\\{\\{)|\\b(?i:call|src)(?=_)"
+                                                *org-date-mark*)))
+                                      (org-safe-line (remove #\] (remove #\[ words)) :escaped t)
+                                      (lambda (match) (concatenate 'string match *org-zero-width-space*))
+                                      :simple-calls t)))
 
 (defun safe-part-name-p (name &key link)
   "True when NAME, the name of a part of a document or of a file in it, may be

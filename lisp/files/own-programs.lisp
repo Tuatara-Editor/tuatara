@@ -71,6 +71,22 @@ is not known to have made the directory (CACHE-TOP-KNOWN-MADE-P)."
                         (eq :directory (tuatara.io:path-kind (string-right-trim "/" directory) :follow nil))))
             do (ignoring-errors-reported ("deleting ~a" directory) (clear-cache-path directory)))))
 
+(defun move-part-unpacked-away (directory top)
+  "Move DIRECTORY, where an AppImage was unpacked only in part, aside into TOP,
+the directory of them all, and delete it there. Where no locks are kept another
+session may do the same meanwhile: one it has moved away already is no error,
+and one it has made whole is put back."
+  (let ((bare (string-right-trim "/" directory))
+        (gone (concatenate 'string top +gone-prefix+ (tuatara.io:random-name))))
+    (when (handler-case (progn (tuatara.io:rename-path bare gone) t)
+            (tuatara.io:file-system-error (condition)
+              (when (and (tuatara.io:path-kind directory :follow nil) (not (appimage-unpacked-p directory)))
+                (error condition))))
+      (ignoring-errors-reported ("deleting ~a" gone)
+        (if (appimage-unpacked-p (concatenate 'string gone "/"))
+            (tuatara.io:rename-path gone bare)
+            (tuatara.io:delete-tree gone :locked-too t))))))
+
 (defun unpacked-appimage (program cancel)
   "The directory, ending in /, where the AppImage PROGRAM is unpacked, unpacking
 it the first time: run with --appimage-extract, outside the sandbox, as it is
@@ -116,13 +132,7 @@ unpacking is done."
                         (tuatara.io:write-private-file (concatenate 'string new "unpacked") "")
                         ;; one of that version not whole is no one's work: no unpacking is done under that name
                         (when (and (tuatara.io:path-kind directory :follow nil) (not (appimage-unpacked-p directory)))
-                          (let ((gone (concatenate 'string top +gone-prefix+ (tuatara.io:random-name))))
-                            (tuatara.io:rename-path (string-right-trim "/" directory) gone)
-                            (ignoring-errors-reported ("deleting ~a" gone)
-                              ;; made whole by another session meanwhile, where no locks are kept: put back
-                              (if (appimage-unpacked-p (concatenate 'string gone "/"))
-                                  (tuatara.io:rename-path gone (string-right-trim "/" directory))
-                                  (tuatara.io:delete-tree gone :locked-too t)))))
+                          (move-part-unpacked-away directory top))
                         (handler-case (progn (tuatara.io:rename-path (string-right-trim "/" new)
                                                                      (string-right-trim "/" directory))
                                              (setf named t))

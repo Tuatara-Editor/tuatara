@@ -6,6 +6,9 @@
 #   - tree-sitter and each grammar of syntax/grammars.tsv: the pinned commit
 #     against the repository's newest commit and newest version tag, and the
 #     tree-sitter program's release against the newest;
+#   - the mirror of the grammars that are not on GitHub (grammar_mirror in
+#     tools/grammar-build.sh): that its weekly update has succeeded within
+#     three weeks;
 #   - Ghostty and Zig of lisp/terminal/library.pin, and Ghostty's security
 #     advisories published since the pinned commit whose fix it does not
 #     hold (asked of GitHub's API, by gh or without a token);
@@ -330,7 +333,21 @@ awk 'FNR == 1 { above = "" }
     fi
   done > "$work/actions"
 
+# the day the mirror of the grammars last brought in what is new, told of when it is three weeks past
+if ! mirror_date="$(github_api \
+       "repos/Tuatara-Editor/tuatara-grammar-mirror/actions/workflows/update.yml/runs?status=success&per_page=1" |
+       python3 -I -c 'import json,re,sys
+runs = json.load(sys.stdin)["workflow_runs"]
+day = runs[0]["updated_at"][:10] if runs else "never"
+assert day == "never" or re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", day)
+print(day)' 2>/dev/null)"; then
+  printf '%s\t%s\t%s\n' "grammar mirror" "weekly update" "(not reachable)"
+elif [ "$mirror_date" = never ] || [[ "$mirror_date" < "$(date -u -d '21 days ago' +%Y-%m-%d)" ]]; then
+  printf '%s\t%s\t%s\n' "grammar mirror" "last updated: $mirror_date" "its weekly update has stopped"
+fi > "$work/mirror"
+
 {
+  cat "$work/mirror"
   version_line "tree-sitter program" "$cli_pinned" "$cli_newest"
   cat "$work/ghostty"
   version_line zig "$zig_pinned" "$zig_newest"

@@ -680,6 +680,42 @@ and zooms kept for the next time."
              (false (tuatara.io:path-within-p offered (namestring dir)) "~a" offered))
         (setf tuatara-user:*evidence-directories* evidence)))))
 
+(define-test (pdf-view attachment-of-evidence-lands-where-the-setting-says)
+  ;; a PDF's directory named as evidence while its view is open: RET at the question for its embedded file writes it
+  ;; in the directory *copy-out-directory* names, whatever the setting no longer used says, and the PDF is as it was
+  (with-test-directory (dir)
+    (let* ((case (ensure-directories-exist (merge-pathnames "case/" dir)))
+           (chosen (ensure-directories-exist (merge-pathnames "chosen place/" dir)))
+           (unused (ensure-directories-exist (merge-pathnames "unused/" dir)))
+           (file (namestring (merge-pathnames "report.pdf" case)))
+           (octets (pdf-octets '("Hello") :attachment '("note.txt" "secret inside")))
+           (saved (merge-pathnames "note.txt" chosen))
+           (settings (list tuatara-user:*evidence-directories* tuatara-user:*copy-out-directory*
+                           tuatara-user:*copy-out-evidence-directory*))
+           (before nil))
+      (alexandria:write-byte-vector-into-file octets file)
+      (unwind-protect
+           (progn
+             (setf tuatara-user:*copy-out-directory* (namestring chosen)
+                   tuatara-user:*copy-out-evidence-directory* (namestring unused))
+             (pdf-forget)
+             (pdf-session file "a"
+                          (list (lambda ()
+                                  (setf before (tuatara.io:path-stamp file)
+                                        tuatara-user:*evidence-directories* (list (namestring case))))
+                                "C-x o s RET")
+                          :cell-pixels '(10 20) :width 160)
+             (true (wait-until (lambda () (probe-file saved)) 10) "no copy in ~a" chosen)
+             (is string= "secret inside" (file-text saved))
+             (is equal '() (uiop:directory-files unused))
+             (is equalp (list (uiop:ensure-pathname file)) (uiop:directory-files case))
+             (is equalp before (tuatara.io:path-stamp file))
+             (is equalp octets (alexandria:read-file-into-byte-vector file)))
+        (setf (values tuatara-user:*evidence-directories* tuatara-user:*copy-out-directory*
+                      tuatara-user:*copy-out-evidence-directory*)
+              (values-list settings))
+        (pdf-forget)))))
+
 (define-test (pdf-view embedded-files-narrowed)
   (with-test-directory (dir)
     (let ((file (merge-pathnames "report.pdf" dir)))

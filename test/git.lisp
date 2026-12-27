@@ -969,12 +969,14 @@ beside it."
 (define-test (git worktree-menu)
   ;; Z makes a worktree for a new branch, shows its status, and deletes it, asked
   (with-test-directory (dir)
-    (let ((repo (merge-pathnames "repo/" dir))
-          (tree (native-in dir "wt")))
+    ;; both in a directory whose name holds the worktree's: part of its name would choose the main one
+    (let ((repo (merge-pathnames "a-wt-b/repo/" dir))
+          (tree (native-in dir "a-wt-b/wt")))
       (ensure-directories-exist repo)
       (scratch-repository repo)
       (with-untrusted-directories ('())
-      (let ((tuatara.defaults::*modal-editing* nil))
+      (let ((tuatara.defaults::*modal-editing* nil)
+            (typed-tree (format nil "~a RET" (rimu-typed (tuatara.defaults::abbreviated-path tree)))))
         (let ((f (auto-save-session
                   (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed (native-in repo "a.txt")))
                         "C-x g" (list :until #'git-state-here)
@@ -982,9 +984,9 @@ beside it."
                         (list :until (asking "Start work at")) "RET"
                         (list :until (asking "Worktree for work at:")) (format nil "C-a C-k ~a RET" (rimu-typed tree))
                         (list :until (lambda () (search "[work]" (git-output repo "worktree" "list"))))
-                        "Z g" (list :until (asking "Status of worktree:")) "w t RET"
+                        "Z g" (list :until (asking "Status of worktree:")) typed-tree
                         (list :until (lambda () (tuatara.buffer:find-buffer "*git: wt*")))
-                        "Z d" (list :until (asking "Delete worktree:")) "w t RET"
+                        "Z d" (list :until (asking "Delete worktree:")) typed-tree
                         (list :until (asking "Delete the worktree")) "y e s RET"
                         (list :until (lambda () (not (search "[work]" (git-output repo "worktree" "list"))))))
                   :width 120 :height 30)))

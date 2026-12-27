@@ -1641,11 +1641,14 @@ regex-search-forward.
 
 (define-command literal-search-forward (:cursors :once)
   "Search forward as you type for literal text: keys and the cursors let go as
-in regex-search-forward, nothing typed special. \\[query-replace] replaces literal text."
+in regex-search-forward, nothing typed special. The key again goes to the next
+match, as \\<search>\\[search-repeat-forward] does, in any search, which stays of its kind.
+\\[query-replace] replaces literal text."
   (search-start t nil))
 
 (define-command literal-search-backward (:cursors :once)
-  "Search backward as you type for literal text; see literal-search-forward."
+  "Search backward as you type for literal text; see literal-search-forward. The
+key again goes to the match before."
   (search-start nil nil))
 
 (define-command search-repeat-forward ()
@@ -1806,6 +1809,8 @@ typed goes, the list shown as the filters kept leave it."
   "Bind the keys of the search's question and a search filter's, and those that go on through the matches
 of a search just ended (*SEARCH-REPEAT-MAP*)."
   (define-keys *search-keymap* '(("C-s" search-repeat-forward) ("C-r" search-repeat-backward)
+                                 ;; the keys that begin a search for literal text go on in one as well
+                                 ("C-M-s" search-repeat-forward) ("C-M-r" search-repeat-backward)
                                  ("<down>" minibuffer-next-history) ("<up>" minibuffer-previous-history)
                                  ("M-r" search-toggle-regex) ("M-." search-insert-symbol)
                                  ("RET" search-exit) ("C-g" search-abort) ("ESC" search-abort)))

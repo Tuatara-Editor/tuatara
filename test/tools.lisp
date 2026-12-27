@@ -1195,6 +1195,33 @@ fetch_commit \"$PWD/g\" 'file://~a' \"$commit\" && echo fetched
       (true (search "failed-first" out) "~a" out)
       (true (search "fetched" out) "~a" out))))
 
+(define-test (tools grammar-fetched-from-the-mirror-first)
+  ;; a grammar's own repository gone or silent stops nothing when the mirror holds the commit; one the mirror
+  ;; lacks comes from its own repository; one neither has is not fetched; GitHub's grammars have no mirror
+  (with-test-directory (directory)
+    (let ((out (grammar-build-output
+                (format nil "set -e
+export GIT_ALLOW_PROTOCOL=file FETCH_PAUSES=
+cd '~a'
+for repo in own mirror; do
+  git init -q $repo
+  git -C $repo -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m $repo
+done
+own=$(git -C own rev-parse HEAD) copied=$(git -C mirror rev-parse HEAD)
+git -C mirror update-ref refs/grammars/g/$copied HEAD
+https_git() { GIT_TERMINAL_PROMPT=0 git \"$@\"; }
+fetch_commit \"$PWD/g\" \"file://$PWD/gone\" $copied \"file://$PWD/mirror\" && echo from-the-mirror
+fetch_commit \"$PWD/h\" \"file://$PWD/own\" $own \"file://$PWD/mirror\" && echo from-its-own
+fetch_commit \"$PWD/i\" \"file://$PWD/gone\" $own \"file://$PWD/mirror\" || echo from-neither
+echo \"github:$(grammar_mirror https://github.com/a/b):\"
+echo \"other:$(grammar_mirror https://codeberg.org/a/b):\""
+                        (uiop:native-namestring directory))
+                directory)))
+      (dolist (said '("from-the-mirror" "from-its-own" "from-neither" "github::"
+                      "other:https://github.com/Tuatara-Editor/tuatara-grammar-mirror:"))
+        (true (search said out) "~a: ~a" said out))))
+  (true (search "\"$(grammar_mirror \"$url\")\"" (tools-text "grammars-inside.sh"))))
+
 (define-test (tools grammar-source-check-stops-on-a-pin-off-branches)
   ;; the check before a bump stops on a pin on no branch or tag of its
   ;; repository, and passes one on a branch

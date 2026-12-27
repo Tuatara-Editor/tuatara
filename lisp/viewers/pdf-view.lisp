@@ -1551,10 +1551,10 @@ PDF made of it holds none of its files."
 (define-command pdf-view-attachment-save ()
   "Save the embedded file on the current line where you say, a new file, or
 one there after asking: taken out of the PDF in the sandbox, as its program
-reads it, and written as it is, never opened. Offered beside the PDF, or in
-your download directory when the PDF's directory is evidence
-\(*EVIDENCE-DIRECTORIES*). Up to 64 MB. In a list narrowed by search filters,
-the file on the line among those they leave."
+reads it, and written as it is, never opened. Offered beside the PDF, or,
+when the PDF is evidence (*EVIDENCE-DIRECTORIES*) or nothing may be written
+beside it, where *COPY-OUT-DIRECTORY* says. Up to 64 MB. In a list narrowed by
+search filters, the file on the line among those they leave."
   (visit-entry-at nil))
 
 (defmethod visit-entry ((mode pdf-attachments-mode) list entry other)

@@ -45,6 +45,39 @@ keeps them; :ONLY and :EXCEPT may come more than once."
                        :roots (getf plist :roots)
                        :language-id (getf plist :language-id)))))
 
+(defun language-entry-p (entry rest-p)
+  "True when ENTRY can be an entry of a list that says what is chosen for each
+language: nil, which names no language, or (LANGUAGE . REST), LANGUAGE a
+symbol or a string and REST a list that REST-P is true of."
+  (or (null entry)
+      (and (consp entry) (typep (car entry) '(or symbol string)) (alexandria:proper-list-p (cdr entry))
+           (funcall rest-p (cdr entry)))))
+
+(defun language-servers-entry-p (entry)
+  "True when ENTRY can be an entry of *LANGUAGE-SERVERS*: (LANGUAGE SERVER...),
+each SERVER a known server's name or a list of a program and its arguments."
+  (language-entry-p entry (lambda (servers)
+                            (every (lambda (server)
+                                     (or (null server) (stringp server)
+                                         (and (alexandria:proper-list-p server) (every #'stringp server))))
+                                   servers))))
+
+(defun language-formatters-entry-p (entry)
+  "True when ENTRY can be an entry of *LANGUAGE-FORMATTERS*: (LANGUAGE PROGRAM
+ARGUMENT...), or (LANGUAGE) alone."
+  (language-entry-p entry (lambda (command)
+                            (or (null command)
+                                (and (typep (first command) '(or null string))
+                                     ;; a symbol is a function that gives the argument (FORMATTER-ARGUMENTS)
+                                     (every (lambda (argument)
+                                              (typep argument '(or string (and symbol (not null) (not keyword)))))
+                                            (rest command)))))))
+
+(defun lsp-language-entry-p (entry)
+  "True when ENTRY can be an entry of *LSP-LANGUAGES*: a language's name, or
+:not."
+  (typep entry '(or symbol string)))
+
 (define-setting *language-servers* '()
   "The language servers of languages you choose yourself, in place of the
 language's usual ones. All those installed run together, each for what it
@@ -54,7 +87,7 @@ can do.
   its arguments ((\"my-server\" \"--stdio\")).
 - (LANGUAGE) alone: no server for that language.
 - nil: every language keeps its usual servers, as standard."
-  :values (list-of "(LANGUAGE SERVER...)"))
+  :values (list-of (such "(LANGUAGE SERVER...)" language-servers-entry-p)))
 
 (define-setting *language-formatters* '()
   "The formatters of languages you choose yourself, in place of the language's
@@ -65,7 +98,7 @@ from its standard output.
 - (LANGUAGE) alone: no formatter for that language, the language server or
   Tuatara's own indentation laying it out instead.
 - nil: every language keeps its usual formatter, as standard."
-  :values (list-of "(LANGUAGE PROGRAM ARGUMENT...)"))
+  :values (list-of (such "(LANGUAGE PROGRAM ARGUMENT...)" language-formatters-entry-p)))
 
 (defun language-tools (language)
   "What is known of LANGUAGE's tools (a language, or a symbol or string naming
@@ -85,7 +118,7 @@ server, its buffers and its source blocks in notes none, \\[lsp] saying so.
 - t: every language with a server installed, as standard.
 - a list of languages, '(rust go python): those alone.
 - :not and languages, '(:not markdown latex): every one but those."
-  :values (or (member t) (list-of "a language's name, or :not first")))
+  :values (or (member t) (list-of (such "a language's name, or :not first" lsp-language-entry-p))))
 
 (define-setting *lsp-largest-document* (* 8 1024 1024)
   "The largest document, in octets, given to a language server or a

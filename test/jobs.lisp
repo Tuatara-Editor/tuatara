@@ -50,6 +50,27 @@ the jobs and drops those marked.")
         (true (tuatara.frontend.fake:fake-frame-showing f "TUATARA[" " PD [-] other"))
         (false (processing-shown f "TUATARA[" "other"))))))
 
+(tuatara.runtime:define-record (job-ending-another (:include tuatara.runtime:job) (:copier nil))
+  "A job whose result, taken in, comes as another job ends."
+  (other nil :documentation "The job that ends then, or NIL."))
+
+(defmethod tuatara.runtime:job-take-in ((job job-ending-another))
+  (when (job-ending-another-other job)
+    (setf (tuatara.runtime:job-status (job-ending-another-other job)) :done)))
+
+(define-test (jobs one-ending-during-a-tick-is-waited-for)
+  ;; a job that ends while a tick takes in the others has a result to come: the tick says there is work, the next
+  ;; takes it in, and only then is there none
+  (let* ((late (make-job-ending-another))
+         (ended (make-job-ending-another :other late))
+         (tuatara.runtime:*jobs* (list late ended)))
+    (setf (tuatara.runtime:job-status late) :running
+          (tuatara.runtime:job-status ended) :done)
+    (true (tuatara.defaults::jobs-tick nil))
+    (is equal (list late) tuatara.runtime:*jobs*)
+    (false (tuatara.defaults::jobs-tick nil))
+    (is equal '() tuatara.runtime:*jobs*)))
+
 (define-test (jobs dropped-and-stopped-said)
   ;; what is said after jobs were dropped or stopped, each part a sentence's
   (is string= "Dropped 1 waiting job" (tuatara.defaults::jobs-ended-words 1 0))

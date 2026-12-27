@@ -238,6 +238,8 @@ turns true once the candidates are no longer wanted, stops the reading of a
 directory on another machine."
   (when (remote-name-p expanded)
     (return-from directory-candidates (remote-candidates expanded cancel)))
+  ;; none for a directory reached by a link in evidence, which is not followed
+  (when (link-in-evidence expanded) (return-from directory-candidates '()))
   (let* ((native (tuatara.io:native expanded))
          (time (let ((stamp (tuatara.io:path-stamp expanded :failure nil))) (and stamp (tuatara.io:stamp-mtime stamp))))
          (kept *file-candidates-kept*))
@@ -934,7 +936,10 @@ A file on another machine, /ssh:HOST:/path, is read from there first
 \(VISIT-REMOTE)."
   (if (remote-name-p path)
       (visit-remote path safe show)
-      (tuatara.io:call-with-file-heads (lambda () (visit-path-once path safe show)))))
+      (tuatara.io:call-with-file-heads (lambda ()
+                                         (tuatara.io:with-places-looked-at-once ()
+                                           (check-no-link-in-evidence path)
+                                           (visit-path-once path safe show))))))
 
 (defvar *shown-again-functions* '()
   "Functions called with a buffer of a file open already, just shown by a
@@ -1304,7 +1309,7 @@ read found (REMOTE-FILE-EVIDENCE), whatever the reason's words."
           ((and (not remote) (evidence-kind-p (tuatara.io:safe-visit-kind buffer))) why)
           ((and read path (not (tuatara.io:same-stamped-file-p read (tuatara.io:path-stamp path :failure nil))))
            "its name no longer leads to the file it read")
-          ((and path (evidence-visit-reason path)))
+          ((and path (values (evidence-reason path))))
           ((evidence-elsewhere-p buffer)
            "it has more than one name, and one may be in an evidence directory"))))
 

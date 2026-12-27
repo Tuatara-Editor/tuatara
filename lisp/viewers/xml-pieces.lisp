@@ -32,13 +32,16 @@ gives it, without the marks around it, its entities read where it has any."
       (:declaration (within 2 1))
       ((:tag :end-tag) (within 1 1)))))
 
+(defparameter *xml-blanks* '(#\Space #\Tab #\Newline #\Return)
+  "The characters XML takes as white space: a space, a tab, a newline and a carriage return, no other.")
+
 (defun xml-blank-p (text)
   "True when TEXT is empty or blanks alone."
-  (every (lambda (c) (member c '(#\Space #\Tab #\Newline #\Return))) text))
+  (every (lambda (c) (member c *xml-blanks*)) text))
 
 (defun xml-trimmed (text)
   "TEXT without the blanks around it, its first 2,001 characters: what of a text two of them are compared by."
-  (let ((text (string-trim '(#\Space #\Tab #\Newline #\Return) text)))
+  (let ((text (string-trim *xml-blanks* text)))
     (if (> (length text) 2001) (subseq text 0 2001) text)))
 
 (defparameter *xml-most-attributes* 10000
@@ -49,7 +52,7 @@ gives it, without the marks around it, its entities read where it has any."
 \(NAME . VALUE) with the entities read, *XML-MOST-ATTRIBUTES* at most, and what in
 it is neither, a string."
   (let* ((inside (string-right-trim "/" (xml-piece-text text :tag start end)))
-         (space (or (position-if (lambda (c) (member c '(#\Space #\Tab #\Newline #\Return))) inside) (length inside)))
+         (space (or (position-if (lambda (c) (member c *xml-blanks*)) inside) (length inside)))
          (attributes '()) (at space) (count 0)
          (rest (with-output-to-string (rest)
                  (cl-ppcre:do-scans (from to starts ends "([^\\s=\"']+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')" inside
@@ -62,7 +65,7 @@ it is neither, a string."
                            attributes))
                    (setf at to))
                  (write-string inside rest :start at))))
-    (values (subseq inside 0 space) (nreverse attributes) (string-trim '(#\Space #\Tab #\Newline #\Return) rest))))
+    (values (subseq inside 0 space) (nreverse attributes) (string-trim *xml-blanks* rest))))
 
 (defparameter *xml-most-left* 10000
   "The most pieces of one XML told of each on its own: those after them are told as one stretch.")
@@ -146,7 +149,7 @@ attribute and its value, true for what the format needs and that says nothing."
 (defun leave-words (start end name words)
   "Tell of the octets from START below END of the part being read, NAME in words,
 that the report does not show them, and how WORDS, what they say, begin."
-  (let ((words (and words (string-trim '(#\Space #\Tab #\Newline #\Return) words))))
+  (let ((words (and words (string-trim *xml-blanks* words))))
     (account-for start end :text
                  (format nil "~a~@[, ~s~]" name
                          (and words (subseq words 0 (min 60 (length words))))))))

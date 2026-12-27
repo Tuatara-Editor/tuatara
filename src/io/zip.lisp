@@ -219,8 +219,9 @@ first). NIL when TAIL holds no end of a central directory."
 (defun zip-entries (octets)
   "The entries of the zip archive OCTETS, from its central directory: each a
 plist (:NAME :METHOD :CRC :PACKED :SIZE :DATA), DATA where its packed octets
-begin. Signals ZIP-ERROR for what is no zip archive, or one in parts, locked
-or zip64, which are not read."
+begin. Signals ZIP-ERROR for what is no zip archive, one whose directory holds
+more entries than it says, or one in parts, locked or zip64, which are not
+read."
   (let ((n (length octets)))
     (multiple-value-bind (count at length zip64 parts)
         (zip-directory octets n (lambda (at count) (subseq octets at (min n (+ at count)))))
@@ -229,7 +230,10 @@ or zip64, which are not read."
       (when parts (zip-fail "an archive in parts, which is not read: its other parts are separate files"))
       (when zip64 (zip-fail "a zip64 archive, which is not read"))
       (let ((entries '()))
-        (dotimes (i count (nreverse entries))
+        (dotimes (i count (if (and (<= (+ at 4) n) (= (octets-integer octets at 4) #x02014b50))
+                              (zip-fail "a damaged zip archive: its directory holds more entries than the ~:d it says"
+                                        count)
+                              (nreverse entries)))
           (unless (and (<= (+ at 46) n) (= (octets-integer octets at 4) #x02014b50))
             (zip-fail "a damaged zip archive: its directory's entry ~d" (1+ i)))
           (let* ((flags (octets-integer octets (+ at 8) 2))

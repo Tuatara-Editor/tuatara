@@ -65,15 +65,16 @@ path.")
     plain-list property-drawer quote-block special-block table)
   "The elements made of other elements.")
 
+(defparameter *org-nesting-elements*
+  '(headline center-block dynamic-block plain-list quote-block special-block)
+  "The elements of *ORG-GREATER-ELEMENTS* that text nested without end is made of:
+between one of the others and the next stands one of these.")
+
 ;;; Reading the text
 
 (defparameter *org-blanks* '(#\Space #\Tab)
   "The blanks Org's lines and fields are trimmed of: spaces and tabs. A line
 of them alone is blank (ORG-BLANK-LINE-P).")
-
-(defparameter *org-white-space* '(#\Space #\Tab #\Newline #\Return #\Page)
-  "The characters Org takes as white space around markup in a line, as
-before and after *bold* (ORG-SPACE-P): the blanks, line ends and page breaks.")
 
 (defparameter *org-zero-width-space* (string (code-char #x200B))
   "The zero-width space set into words from a file where Org would otherwise
@@ -92,8 +93,9 @@ what begins there, nothing before it seen.")
 
 (define-setting *org-depth-limit* 200
   "The most elements and objects of Org text the parser reads one within another.
-What lies deeper is read as plain text, so that a file made of nothing but
-nesting cannot exhaust the parser."
+What lies deeper is read as plain text, its markup, comment lines and tags words
+like the rest, so that a file made of nothing but nesting cannot exhaust the
+parser. An export writes it so, and says it did."
   :values (integer 1 *))
 
 (defvar *org-depth* 0
@@ -798,15 +800,18 @@ whatever it begins with (A. Writer stays A. Writer)."
          (*org-parse-scanners* (make-hash-table :test 'eq :size 8))
          (paragraph (make-org-node 'paragraph :begin 0 :end (length text) :contents-begin 0 :contents-end (length text)
                                               :post-affiliated 0)))
-    (org-adopt paragraph (org-parse-objects 0 (length text) *org-standard-objects*))))
+    (org-adopt-objects paragraph 0 (length text) *org-standard-objects*)))
 
 (defun org-parse-elements (begin end mode)
   "The elements from BEGIN below END, in order, the first read as MODE says
 (:first-section, :section, :planning, :item, :node-property, :table-row...),
-each with its contents parsed."
-  (let ((elements '()) (position begin))
+each with its contents parsed; one whose contents would lie deeper than
+*ORG-DEPTH-LIMIT* a paragraph of its text (ORG-FLATTENED)."
+  (let ((elements '()) (position begin) (last-p (>= *org-depth* *org-depth-limit*)))
     (loop while (< position end)
           do (let ((element (org-current-element position end mode)))
+               (when (and last-p (member (org-node-type element) *org-nesting-elements*))
+                 (setf element (org-flattened element)))
                (org-parse-contents element)
                (push element elements)
                (setf position (org-node-end element)
@@ -833,24 +838,35 @@ each with its contents parsed."
     (table :table-row)
     (t nil)))
 
+(defun org-flattened (element)
+  "ELEMENT, too deep for its contents to be parsed, as a paragraph of all its
+text as written, its property :FLATTENED true."
+  (let* ((begin (org-node-begin element))
+         (contents-end (org-end-of-content (org-node-end element) begin)))
+    (org-finish (make-org-node 'paragraph :begin begin :contents-begin begin :contents-end contents-end
+                                          :post-affiliated begin :properties (list :flattened t))
+                contents-end (org-node-end element))))
+
 (defun org-parse-contents (element)
   "Parse ELEMENT's contents, when it has any: the elements of a greater
-element, the objects of one that holds text; none deeper than *ORG-DEPTH-LIMIT*."
+element, the objects of one that holds text. ORG-PARSE-ELEMENTS and
+ORG-PARSE-OBJECTS go no deeper than *ORG-DEPTH-LIMIT*."
   (let ((type (org-node-type element))
         (begin (org-node-contents-begin element))
         (end (org-node-contents-end element))
         (*org-depth* (1+ *org-depth*)))
-    (cond ((> *org-depth* *org-depth-limit*))
-          ((and (member type *org-greater-elements*) begin end (< begin end) (not (eq type 'table)))
+    (cond ((and (member type *org-greater-elements*) begin end (< begin end) (not (eq type 'table)))
            (org-adopt element (org-parse-elements begin end (org-child-mode type))))
           ((and (eq type 'table) (eq (org-property element :type) 'org) begin end)
            (org-adopt element (org-parse-elements begin end :table-row)))
           ((and (member type '(paragraph verse-block table-row)) begin end (< begin end))
-           (org-adopt element (org-parse-objects begin end (org-object-types type)))))
+           (org-adopt-objects element begin end (org-object-types type))))
     ;; a headline's title's objects are kept apart, as a secondary string, whether it has contents or not
     (when (and (eq type 'headline) (org-property element :title-begin))
-      (let ((title (org-parse-objects (org-property element :title-begin) (org-property element :title-end)
-                                      (org-object-types 'headline))))
+      (multiple-value-bind (title cut-p)
+          (org-parse-objects (org-property element :title-begin) (org-property element :title-end)
+                             (org-object-types 'headline))
+        (when cut-p (setf (getf (org-node-properties element) :flattened) t))
         (dolist (object title) (setf (org-node-parent object) element))
         (setf (getf (org-node-properties element) :title) title)))
     element))
@@ -865,7 +881,9 @@ element, the objects of one that holds text; none deeper than *ORG-DEPTH-LIMIT*.
      (org-headline-parser position limit))
     ((member mode '(:section :first-section))
      (org-section-parser position (or (org-next-headline position limit) limit)))
-    ((org-looking-at "[ \\t]*#(?: |$)" position) (org-comment-parser position limit))
+    ;; words after an item's bullet or a footnote's label are a paragraph, whatever they begin with
+    ((and (= position (org-line-start position)) (org-looking-at "[ \\t]*#(?: |$)" position))
+     (org-comment-parser position limit))
     ((and (eq mode :planning) (plusp position) (eql #\* (org-char (org-line-start (1- position))))
           (org-looking-at *org-planning-re* position))
      (org-planning-parser position limit))
@@ -1507,14 +1525,29 @@ far on, make one pass through the stretch."
               (push (list* needle start found) *org-closes-seen*))
           found))))
 
+(defparameter *org-objects-without-depth* '(code verbatim export-snippet macro latex-fragment)
+  "The objects that hold no others and that text past *ORG-DEPTH-LIMIT* is still
+read for: what a snippet leaves out of an export and a macro hides stays so.")
+
+(defun org-adopt-objects (node begin end types)
+  "Make the objects from BEGIN below END that TYPES allow (ORG-PARSE-OBJECTS)
+NODE's, its property :FLATTENED true when some lay too deep. Returns NODE."
+  (multiple-value-bind (objects cut-p) (org-parse-objects begin end types)
+    (when cut-p (setf (getf (org-node-properties node) :flattened) t))
+    (org-adopt node objects)))
+
 (defun org-parse-objects (begin end types)
   "The objects from BEGIN below END that TYPES allow, in order, each with its
-contents parsed; none deeper than *ORG-DEPTH-LIMIT*."
+contents parsed. Deeper than *ORG-DEPTH-LIMIT* only *ORG-OBJECTS-WITHOUT-DEPTH* are
+read, the rest text, and a second value is true when there was any; a row's cells
+and a citation's references are read there too, their own contents so."
   (let ((objects '()) (p begin) (*org-object-begin* begin) (*org-object-limit* end)
         (*org-emphasis-misses* '()) (*org-closes-seen* '()) (*org-balances-seen* '()) (*org-depth* (1+ *org-depth*))
-        (*org-line-found* (or *org-line-found* (list* nil -1 -1))))
-    (when (> *org-depth* *org-depth-limit*)
-      (return-from org-parse-objects '()))
+        (*org-line-found* (or *org-line-found* (list* nil -1 -1)))
+        (cut-p nil))
+    (when (and (> *org-depth* *org-depth-limit*) (not (member (first types) '(table-cell citation-reference))))
+      (setf cut-p (and (org-next-object begin end (set-difference types *org-objects-without-depth*)) t)
+            types (intersection types *org-objects-without-depth*)))
     (loop
       (multiple-value-bind (object) (org-next-object p end types)
         (unless object (return))
@@ -1523,10 +1556,10 @@ contents parsed; none deeper than *ORG-DEPTH-LIMIT*."
               (to (org-node-contents-end object)))
           ;; a citation's references are its own; an empty cell holds nothing
           (when (and from to (not (eq type 'citation-reference)) (or (not (eq type 'table-cell)) (< from to)))
-            (org-adopt object (org-parse-objects from to (org-object-types type)))))
+            (org-adopt-objects object from to (org-object-types type))))
         (push object objects)
         (setf p (org-node-end object))))
-    (nreverse objects)))
+    (values (nreverse objects) cut-p)))
 
 (defparameter *org-link-types*
   '("shell" "news" "mailto" "https" "http" "ftp" "help" "file" "elisp" "doi" "id" "info" "irc" "attachment" "docview")
@@ -1557,10 +1590,15 @@ a plain link begins.")
 bit 1 an object of its own, 2 call_ or src_, 4 a link's type; every other
 character begins none.")
 
+(defun org-word-start-p (position)
+  "True when no letter, digit or _ stands before POSITION, where call_ and src_ are words of their own."
+  (or (zerop position)
+      (let ((before (schar *org-text* (1- position)))) (not (or (alphanumericp before) (char= before #\_))))))
+
 (defun org-object-candidate (start end)
   "The first place from START below END where an object may begin: one of
-_^*/~=+@{$<\\=\\[, call_ or src_, or a link's type and its colon at a word's
-start; NIL when there is none. Many places are false: each object's parser
+_^*/~=+@{$<\\=\\[, or at a word's start call_, src_ or a link's type and its
+colon; NIL when there is none. Many places are false: each object's parser
 tells."
   (let ((text *org-text*) (initials *org-object-initials*))
     (declare (type simple-string text) (type fixnum start end) (type (simple-array (unsigned-byte 8) (128)) initials))
@@ -1573,6 +1611,7 @@ tells."
                         (and (logtest kind 2)
                              (< (1+ i) end)
                              (char-equal (schar text (1+ i)) (if (char-equal c #\c) #\a #\r))
+                             (org-word-start-p i)
                              (org-looking-at "(?i)call_|src_" i (min end (+ i 5))))
                         (and (logtest kind 4)
                              (or (= i 0) (not (alphanumericp (schar text (1- i)))))
@@ -1609,9 +1648,9 @@ tells."
              (let ((type (cdr (assoc c *org-emphasis-types*))))
                (and (member type types) (org-emphasis-parser p c type)))))
       (cond
-        ((org-looking-at "(?i)call_" p (min (length *org-text*) (+ p 5)))
+        ((and (org-word-start-p p) (org-looking-at "(?i)call_" p (min (length *org-text*) (+ p 5))))
          (try 'inline-babel-call #'org-inline-babel-call-parser))
-        ((org-looking-at "(?i)src_" p (min (length *org-text*) (+ p 4)))
+        ((and (org-word-start-p p) (org-looking-at "(?i)src_" p (min (length *org-text*) (+ p 4))))
          (try 'inline-src-block #'org-inline-src-block-parser))
         (t
          (case c
@@ -1646,8 +1685,9 @@ tells."
     node))
 
 (defun org-space-p (c)
-  "True when C is white space around markup (*ORG-WHITE-SPACE*)."
-  (member c *org-white-space*))
+  "True when C is a character Org takes as white space around markup in a line,
+as before and after *bold*: a blank, a line end or a page break (BLANK-CHAR-P)."
+  (blank-char-p c))
 
 (defun org-emphasis-space-p (c)
   "True when C is a space beside a mark of emphasis: white space (ORG-SPACE-P),
@@ -2293,7 +2333,7 @@ written, marks and all. Linear in TEXT's length."
          (line-end -1)
          (copied 0)
          (out nil))
-    (labels ((space-p (c) (find c '(#\Space #\Tab #\Linefeed #\Return #\Page)))
+    (labels ((space-p (c) (org-space-p c))
              (edge-p (k)
                (or (< k 0) (>= k n)
                    (let ((c (char text k)))

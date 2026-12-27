@@ -650,13 +650,13 @@ TUATARA.IO:CHECK-TREE-WRITING does here. A directory holding evidence is not
 deleted, moved or renamed as a whole, nor one whose directories cannot all be
 looked through (a listing cut short, more than *REMOTE-TREE-DEPTH* levels).
 Looks within only while *EVIDENCE-DIRECTORIES* names some directory."
-  (when (evidence-rules)
+  (when (kept-places-now)
     (multiple-value-bind (host path) (remote-name-parts name)
       (labels ((check (names)
-                 (multiple-value-bind (directory entry) (remote-evidence host names)
-                   (when directory
+                 (let ((mark (remote-evidence host names)))
+                   (when mark
                      (error 'tuatara.io:writing-refused :operation operation :path name
-                            :reason (evidence-words directory entry)))))
+                            :reason (place-mark-words mark)))))
                (directories (path)
                  ;; the names of the directories within, the rest of the listing let go of
                  (multiple-value-bind (entries cut) (remote-listing host path)

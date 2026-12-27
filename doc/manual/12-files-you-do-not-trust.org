@@ -304,12 +304,13 @@ evidence directory is evidence, so a note kept there could not be saved.
 
 *** Naming the directories
 
-The setting is a list. Each entry is written in one of three ways, and the list
-may mix them.
+The setting is a list, and each entry names directories, in one of these forms.
+The list may mix them.
 
 | Entry                                                                | What it names                                                                                                                              |
 |----------------------------------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------|
-| ="~/cases/*/evidence/"=                                              | A path. =*= stands for the name of any one directory, =**= for any directories at all, none too.                                           |
+| ="~/cases/*/evidence/"=                                              | A path. =*= stands for the name of any one directory.                                                                                      |
+| ="~/cases/**/evidence/"=                                             | A path where =**= stands for any directories at all, none too.                                                                             |
 | =(:name "evidence" :within "~/cases/")=                              | Every directory called =evidence= inside =~/cases/=. Without =:within=, anywhere.                                                          |
 | =(:regex "^[0-9]{4}-[0-9]{4}$" :within "~/cases/" :then "evidence")= | In every directory of =~/cases/= whose whole name matches, the directory named by =:then=. Without =:then=, the matching directory itself. |
 
@@ -319,69 +320,71 @@ For the layout in Figure 12.1, the first entry is enough:
 (setf *evidence-directories* '("~/cases/*/evidence/"))
 #+end_src
 
-Capital letters do not count in the comparison. A file is evidence by where it
-really is, with every link followed. A link in your work directory that leads
+The setting alone protects the directories it names. The package =evidence=
+(chapter 19) adds the word =Evidence= to the mode line and two commands; nothing
+in the protection waits for it.
+
+A directory's name may hold =[=, =?= or a backslash. An entry with one of them in
+it names the directory of just that name. In the setting, which is Lisp, a
+backslash is written twice: ="~/cases/C:\\Users/evidence/"=. As in a glob the
+entry names others too: =?= stands for any one character, =[abc]= for one of
+those, and a backslash for nothing, so that the entry above names =C:Users= as
+well. So
+="~/cases/[2024] Smith/evidence/"= names the directory written so, and also
+=~/cases/2 Smith/evidence/=.
+
+Give every =:name= and =:regex= entry a =:within=, and begin a path with =**=
+in it with as much of the path as you can. Without such a beginning Tuatara
+cannot tell where the directories may be, and no file with several names (hard
+links) is written anywhere.
+
+Capital letters do not count in the comparison. (When an entry gives a name in
+full and two directories differ from each other in capitals alone, or in how an
+accent is written, links in the other one are not followed, nor are second names
+of its files looked for.) A file is evidence by where it really is, with every
+link followed. A link in your work directory that leads
 into evidence does not make a loophole: the file behind the link is evidence.
 The other way round holds too: when =~/cases/2026-0001= is a link to a drive,
-the drive's =evidence= directory is evidence under its own path as well, and
-~M-x self-check~ lists it. Links and cases made after the editor started are
-followed as well, and so is a second name (a hard link) given to a file of
-evidence. Tuatara is told of them by the system the moment they are made. While
-a link made a moment ago is still being looked at, a write waits for the look.
-The same holds just after the setting is read, until the links its entries
-match have all been looked for: over 200,000 directories that took nine seconds
-here, and the look keeps about 1 KB of memory for each directory. On a network
-drive, past the 100,000th directory, and where other programs have used up what
-the system can watch, Tuatara cannot be told. Before each write it then
-examines all those directories in the background, and the write waits for that.
-A save goes on in the background as always. A command that makes, renames or
-deletes something waits as well, the echo area saying so, and ~C-g~ gives the
-command up. So does ending Tuatara: ~C-x C-c~, a closed window or the logout of
-your desktop is heard at once, and what waited is not written. Nothing is
-written when the look fails or is not over after ten minutes, and the message
-says why. A file you open meanwhile can be edited: whether it may be written is
-asked again as you save it. A directory a link leads to stays evidence when
-another program renames it.
+the drive's =evidence= directory is evidence under its own path as well. A drive
+or directory mounted in a second place is evidence under both.
 
-Two things are written without waiting for such a look, so that your changes
-are always copied: the auto-saved copies, wherever they go, and what Tuatara
-keeps for itself in =~/.local/state/tuatara/= and =~/.cache/tuatara/=. So do not
-make a link inside evidence that leads to one of them: Tuatara may still write
-there just after the link is made. An entry that names one of them itself still
-keeps everything out of it. Everything else waits, also in a directory that
-=*auto-save-directory*=, =*state-directory*= or =*cache-directory*= names.
+Nothing watches your directories. Tuatara looks at the disk at each write, so a
+link or a case directory made a moment ago counts at once. An open file that
+becomes evidence turns read-only when the setting changes, when a drive is
+mounted or when Tuatara meets the link; a write is refused in any case. What you
+had typed there and not saved is kept in its auto-saved copy. A
+directory once found to be evidence stays so until the setting changes, also
+when it is renamed or the link to it is taken away.
 
-As Tuatara starts, it writes nothing in those two directories before your init
-file has been read to its end, as any line of it, a package's settings or a file
-it loads may name evidence. What is to go there until then is kept in memory,
-the log and newly compiled packages too, and put in its place after, also when
-the init file could not be read, or only in part (chapter 20). When the cache
-directory is itself evidence, it stays in memory: packages are compiled again
-each time, and the log is written on the terminal as Tuatara ends. With no room
-in memory a package is loaded without being compiled first. What Tuatara keeps
-in memory goes as it ends, or, if it was killed, at the next start.
-
-When the state directory is evidence, no auto-saved copy is written there. Name
-a directory of yours in =*auto-save-directory*=, or what you have not saved is
-lost if Tuatara is told to end, as when you log out; it says so in the log.
+A link that a plain path or =*= matches is followed by itself. A link matched by
+=**=, =:name= or =:regex= counts only once a path has gone through it. From then
+on, where it leads is evidence until the setting changes or Tuatara ends. When a
+drive is reached only by such a link, name the drive's directory by its own path
+too.
 
 A link inside evidence that leads out of it does not make where it leads
 evidence: writing there never changes the link kept in the evidence, and disk
 images of a system are full of such links (=/etc/alternatives/= to
 =/usr/bin/=). A link to =/= inside evidence stops no write elsewhere. What is
-refused is any write, rename or delete by a path inside evidence, through a
-link or not. Where an entry may match at any depth (=:name=, or =**=), a link
-in its tree that leads out of it, say to a drive, is not followed: what it
-leads to is evidence by its path through the link only.
+refused is any write, rename or delete by a path inside evidence, through a link
+or not. A path that goes by a link in evidence is not opened, listed or saved
+to, wherever it leads, as following the link changes its access time. Open the
+file by its own path instead. A case directory, or an evidence directory, that is
+itself a link to a drive is no such link: open files by it as usual.
 
-An entry that ends in =/**= names the directory before it too. An
-entry that cannot be read, such as a typo or a broken pattern, is reported in
-=*Messages*= and by ~M-x self-check~. Until you mend it, every file counts as
-evidence but those of Tuatara's own configuration directory,
-=~/.config/tuatara/=: each opens safely and nothing is written, and the mode
-line says =Evidence: setting unread=. A mistyped entry can never let evidence be
-written, and you mend it in your init file as usual. When Tuatara starts with
-such an entry, the buffer =*Init file*= opens and says so.
+An entry that ends in =/**= names the directory before it. Some entries cannot
+be read: a typo or a broken pattern, a path on another account's home
+(=~NAME/=), a =:within= that is not a directory of this machine, a =:name= or
+=:then= with =*=, =?=, =.= or =..= for a name, a =:name= with a =/=, or an empty
+=:regex=, or =..= anywhere in a path. Such an entry is reported in =*Messages*= and by ~M-x self-check~.
+Until you mend it, every file counts as evidence but Tuatara's own: each opens
+safely and nothing is written, and the mode line says =Evidence: setting
+unread=. A mistyped entry can never let evidence be written, and you mend it in
+your init file as usual. When Tuatara starts with such an entry, the buffer
+=*Init file*= opens and says so.
+
+~M-x self-check~ says for each entry which directories on disk it marks, or why
+it is not in force.
 
 When the init file itself could not be read, or the line that sets
 =*evidence-directories*= failed, Tuatara does not know which directories hold
@@ -392,17 +395,50 @@ closed: directories named as evidence further down are not treated as evidence.
 Mend the init file and start again before you open evidence; if you cannot
 wait, open the file with ~C-u C-x C-f~, which shows it read-only.
 
-Give =:name= and =:regex= entries a =:within=. Without it, Tuatara cannot tell
-from the setting alone which repositories hold evidence and has to search for
-it, and a link made later to a directory elsewhere counts only once it has been
-used.
+*** Drives that do not answer
+
+An entry may lead through a drive that another machine or a program serves, and
+a link on that drive may lead back to where you are writing. When such a drive
+does not answer, the first save elsewhere asks =Write NAME with a drive of
+evidence not answering?=. ~y~ writes, and holds for that entry and drive for the
+rest of the session. ~n~ writes nothing. A job never asks and is refused. The
+auto-saved copy of your changes is written all the same, and so is what Tuatara
+keeps in its state and cache directories.
+
+*** As Tuatara starts, and its own directories
+
+As Tuatara starts, it writes nothing in its state and cache directories
+(=~/.local/state/tuatara/= and =~/.cache/tuatara/=) before your init file has
+been read to its end, as any line of it, a package's settings or a file it loads
+may name evidence. What is to go there until then is kept in memory, the log and
+newly compiled packages too, and put in its place after, also when the init file
+could not be read, or only in part (chapter 20). When the cache directory is
+itself evidence, it stays in memory: packages are compiled again each time, and
+the log is written on the terminal as Tuatara ends. With no room in memory a
+package is loaded without being compiled first. What Tuatara keeps in memory
+goes as it ends, or, if it was killed, at the next start.
+
+When the state directory is evidence, no auto-saved copy is written there. Name
+a directory of yours in =*auto-save-directory*=, or what you have not saved is
+lost if Tuatara is told to end, as when you log out; it says so in the log. A
+directory of Tuatara's own that is evidence keeps its permissions too, also when
+others may read it.
 
 *** What happens to a file of evidence
 
 A file in an evidence directory is opened safely whatever way you open it,
 whether by ~C-x C-f~, from a directory list, from a link, or on the command
-line. The mode line adds the word =Evidence= before =Safe=, lit in the colour of
-errors, so that you see at once where you are. ~M-x end-safe-visit~ refuses.
+line. The mode line says =Safe=. With the =evidence= package loaded it adds the
+word =Evidence= before that, lit in the colour of errors, so that you see at
+once where you are. ~M-x end-safe-visit~ refuses.
+
+Two other signs stand in the same place and colour. They say that Tuatara is
+holding back writes without knowing that the file is evidence.
+
+| Sign                            | Meaning                                                     |
+|---------------------------------+-------------------------------------------------------------|
+| =Evidence: setting unread=      | An entry of =*evidence-directories*= cannot be read.        |
+| =Evidence: not known=           | It could not be told whether the file is evidence.          |
 
 Nothing is written there. This covers saving, ~C-x C-w~, an export to PDF or
 Word, and Tuatara's own backup, auto-save and lock files. It also covers making,
@@ -412,6 +448,23 @@ says what could not be done, and ends with the directory and the entry of
 write, such as ~C-x C-w~ or where to export to, does not start in an evidence
 directory, nor in a link that leads to one. It starts in the last directory you
 chose that is not one, or in your home directory.
+
+A directory that holds evidence is not moved or deleted either. Tuatara looks
+through it first, and at what is mounted in it. It refuses when the directory
+holds evidence, a second name of a file of evidence, a link that an entry
+matches, or a drive of another machine mounted inside it. A directory that shows
+evidence in a second place, as =mount --bind= makes one, counts as holding it,
+and so does one with a part that is shown elsewhere as evidence. It also refuses
+when it cannot look, because a directory may not be read, the system does not
+tell which drives are mounted or the tree has more than 200,000 directories, and
+says why. Evidence or not, nothing is deleted through a mount: the delete stops
+there and leaves what is mounted as it was. (Linux before 5.8 does not tell a
+directory mounted a second time on its own drive.) Unmount it first if you mean
+to delete the directory around it.
+
+When Tuatara is told to end, as at logout, while it is still looking through
+evidence, it gives the look up. The save is not made, and the auto-saved copy
+keeps your changes.
 
 A terminal that you open from a file of evidence starts in your home directory.
 Then the shell's prompt and helpers do not read what the directory holds, such
@@ -428,26 +481,22 @@ to be as it was fetched, and no second copy is made.
 
 *** Asking, and copying out
 
-~M-x describe-evidence~ tells you whether the file or directory here is
-evidence. It looks at the entry on the line of a directory list, at a path
-written at the cursor, or at the file of the buffer. It names the entry of the
-setting that made it so. A link is evidence when what it leads to is. For a file
-with another name that may be in an evidence directory, it says maybe. With the
-setting empty, it says that no directory is named.
+The package =evidence= adds the word =Evidence= to the mode line and has two
+commands. Put this in your init file to have it:
 
-To work on a file, copy it out. ~M-x copy-from-evidence~ asks for a directory,
-which must exist and may not be evidence, and copies the files marked in a
-directory list, or the one on the line, or the file at the cursor, or the file
-of the buffer. It works in the background. Whether a file is evidence is decided
-again by the file it opens to copy, so a link changed in the meantime to lead
-out of evidence copies nothing. Each copy is checked against its original by its
-SHA-256 sum (a number worked out from the contents, so that a single changed
-byte shows). A copy that differs is taken away. Nothing is written over a file
-that is already there. Next to the copies is a log,
-=copied-from-evidence-DATE-TIME.log=, readable by you alone. It says for each
-file what it was, where it came from, its size, both sums and the time. A
-control character in a name is written as =^J= and the like, so that each file
-keeps one line. A directory is not copied: mark the files in it.
+#+begin_src lisp
+(load-package "evidence"
+              :source "https://github.com/Tuatara-Editor/tuatara-evidence")
+#+end_src
+
+Its README, in its repository, says how each of them behaves.
+
+~M-x describe-evidence~ tells you whether the file or directory here is
+evidence, and by which entry of the setting.
+
+To work on a file, copy it out. ~M-x copy-from-evidence~ copies files out of
+evidence to a directory you name, checks each copy against its original and
+writes a log beside them.
 
 A file made from one you have open, such as a file saved out of a PDF or the
 colours of a CSV file's lines, is offered a place to go: beside the file
@@ -468,28 +517,29 @@ the state directory, kept for you alone, is offered. The older setting
 
 Saving a file of evidence under a new name in your work directory with ~C-x C-w~
 is also a copy, and nothing is asked. The buffer then visits the copy. It is
-still opened safely, because it holds the evidence's own bytes, but the word
-=Evidence= is gone, you can edit it, and ~C-x C-s~ saves the copy. Use
+still opened safely, because it holds the evidence's own bytes, but it is no
+longer evidence, you can edit it, and ~C-x C-s~ saves the copy. Use
 ~M-x end-safe-visit~ when you decide it is safe to open as usual.
 
 *** What the guard does not cover
 
 The guard is Tuatara's own. Be clear about its edges.
 
-- A file with several names (a hard link) may have another name in an evidence
-  directory. While evidence directories are named, Tuatara does not write such a
-  file in place. It saves a new file and says so, and the other names keep what
-  they held. Their link count and change time do change. If saving a new file is
-  not possible, the save is refused. Such a file opens safely, ~M-x
-  end-safe-visit~ refuses, ~M-x open-externally~ asks first and hands the
-  desktop's program a copy, and ~M-x describe-evidence~ says maybe, but the mode
-  line does not show =Evidence=. Tuatara finds such files by going through the
-  evidence directories, on drives mounted below where an entry starts too. It
-  goes through only those it can read without changing their access time: your
-  own, or another's on a drive mounted read-only or with =noatime=. Where it
-  cannot, as for a directory another owns on an ordinary drive, it does not read
-  it; every file of more than one name then opens safely as such, and ~M-x
-  self-check~ names the directory left unread.
+- A file outside evidence may have a second name (a hard link) inside it.
+  Changing the file would change the evidence too, so Tuatara refuses to save,
+  delete, rename or change it in any way; save it as another file with
+  ~C-x C-w~. One whose names are all elsewhere is written as usual. Such a file
+  opens safely, ~M-x end-safe-visit~ refuses, ~M-x open-externally~ asks first
+  and hands the desktop's program a copy, and ~M-x describe-evidence~ says why
+  it is not written, but the mode line does not show =Evidence=. A backup of
+  evidence made with hard links cannot be cleared away from Tuatara.
+- Tuatara finds those second names by going through the evidence directories
+  when a file of several names is to be written. A file of several names is
+  refused too when that cannot be done in full: a directory of evidence belongs
+  to another account and reading it would change its access time (it can be read
+  on a drive mounted read-only or with =noatime=), a directory cannot be read or
+  is no longer where it was, evidence holds more than 100,000 directories, or an
+  entry has no front. The refusal says which.
 - The access time of a file that is not yours cannot be kept (see Opening one
   file safely). Git itself sets the access time of directories it reads, so ~C-x
   g~ in a repository of evidence can change those. Mount evidence read-only if
@@ -502,6 +552,23 @@ The guard is Tuatara's own. Be clear about its edges.
   section).
 - Tuatara looks at where a directory really is just before it writes. A link or
   a drive changed in that moment is not seen until the next look.
+- A file is evidence through a link on another machine's drive once that drive has
+  answered. Tuatara asks it in the background as it starts, so a file opened
+  before that is opened as usual, and turns read-only when the answer comes. A
+  drive that does not answer then is asked again at the next write, or when a
+  drive is mounted.
+- While an entry cannot be read, your init file is still written, also when it is
+  a second name of a file in evidence.
+- An expression after =:regex= with many repeats, such as =.*-.*-.*-.*x=, can take
+  very long over a long name. It is given up after a quarter of a second, and
+  the place is then refused as not known. While a directory of such a name holds
+  files of several names, no file of several names is written anywhere.
+- On another machine (=/ssh:=), links are followed up to the first =*= of an
+  entry. Where a link past it leads is not told: name that directory by its own
+  path too.
+- Some other ways to the same files are not told: an overlay written through its
+  merged directory, a FUSE mirror, and a directory inside evidence that is
+  served over NFS to another place.
 - Programs you run yourself write wherever they like. ~M-x compile~ and a shell
   in a terminal are not guarded.
 - A file opened in a background daemon (chapter 18) stays open there for as long
@@ -516,9 +583,10 @@ with =chmod -R a-w evidence/=. Tuatara's guard does not replace it.
 1. In a terminal, make a case:
    =mkdir -p ~/cases/2026-0001/evidence ~/cases/2026-0001/work/more= and
    =printf 'The report, as it was given.\n' > ~/cases/2026-0001/evidence/report.txt=.
-2. Open your init file with ~C-x C-f ~/.config/tuatara/init.lisp RET~ and add
-   =(setf *evidence-directories* '("~/cases/*/evidence/"))=. Save, and start
-   Tuatara again.
+2. Open your init file with ~C-x C-f ~/.config/tuatara/init.lisp RET~. Add
+   =(setf *evidence-directories* '("~/cases/*/evidence/"))=, and the
+   =load-package= line for =evidence= (see Asking, and copying out). Save, start Tuatara again and
+   answer ~y~ when it asks about loading the package.
 3. Open =~/cases/2026-0001/evidence/report.txt= with ~C-x C-f~, not the safe
    way. The mode line shows =Evidence= and =Safe=.
 4. Press ~M-x describe-evidence~ and ~RET~. It says yes, and names the entry.
@@ -534,8 +602,6 @@ with =chmod -R a-w evidence/=. Tuatara's guard does not replace it.
 #+end_try
 
 *** Commands, settings and faces
-
-#+table: commands describe-evidence copy-from-evidence
 
 #+table: settings *evidence-directories* *copy-out-directory*
 

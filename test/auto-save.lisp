@@ -810,31 +810,30 @@ a semaphore bound here, is signalled, as on a drive that has gone."
 
 (define-test (auto-save directory-made-before-the-first-copy)
   ;; the directory of the copies is made as the editor starts and as a setting names it; a copy written while it is
-  ;; not there, a look for links to evidence never over, is written at once or given up in the time leaving gives it
+  ;; not there, a drive that may lead to evidence not answering, is written at once or given up in time as one leaves
   (with-test-directory (dir)
     (with-changed-buffer (b dir)
       (let ((tuatara-user:*auto-save-directory* (namestring (merge-pathnames "a/b/copies/" dir)))
             (tuatara-user:*auto-save-idle* 1000) (tuatara-user:*auto-save-interval* 1000))
         (tuatara.defaults::auto-save-tick nil)
         (true (wait-until (lambda () (uiop:directory-exists-p tuatara-user:*auto-save-directory*)) 10)))
-      (let ((tuatara.defaults::*auto-save-wait* 1))
-        (sb-int:encapsulate 'tuatara.io:check-writing 'looking
-                            (lambda (function path operation &rest more &key (wait t) &allow-other-keys)
-                              ;; what waits for a look waits as long as it may
-                              (when (eq t (tuatara.io::writing-wait (tuatara.io:native path) wait))
-                                (sleep tuatara.defaults::*evidence-writing-wait*)
-                                (error 'tuatara.io:writing-refused :operation operation :path (tuatara.io:native path)
-                                                                   :reason "still looking"))
-                              (apply function path operation more)))
-        (unwind-protect
-             (progn
-               (is equal (list 1 (list b)) (multiple-value-list
-                                            (taking-less-than 5 (tuatara.defaults::auto-save-every-change :seconds 3))))
-               (let ((tuatara-user:*auto-save-directory* (namestring (merge-pathnames "c/d/copies/" dir))))
-                 (tuatara.buffer:buffer-insert b 0 "again ")
-                 (taking-less-than 5 (tuatara.defaults::auto-save-every-change :seconds 3))
-                 (false (tuatara.buffer:buffer-local b 'tuatara.defaults::auto-save-job))))
-          (sb-int:unencapsulate 'tuatara.io:check-writing 'looking))))))
+      (sb-int:encapsulate 'tuatara.io:check-writing 'looking
+                          (lambda (function path operation &rest more &key (wait t) &allow-other-keys)
+                            ;; what may be refused for the drive is given up once it has been waited for
+                            (when (eq t (tuatara.io::writing-wait (tuatara.io:native path) wait))
+                              (sleep 1)
+                              (error 'tuatara.io:writing-refused :operation operation :path (tuatara.io:native path)
+                                                                 :reason "still looking"))
+                            (apply function path operation more)))
+      (unwind-protect
+           (progn
+             (is equal (list 1 (list b)) (multiple-value-list
+                                          (taking-less-than 5 (tuatara.defaults::auto-save-every-change :seconds 3))))
+             (let ((tuatara-user:*auto-save-directory* (namestring (merge-pathnames "c/d/copies/" dir))))
+               (tuatara.buffer:buffer-insert b 0 "again ")
+               (taking-less-than 5 (tuatara.defaults::auto-save-every-change :seconds 3))
+               (false (tuatara.buffer:buffer-local b 'tuatara.defaults::auto-save-job))))
+        (sb-int:unencapsulate 'tuatara.io:check-writing 'looking)))))
 
 (define-test (auto-save newer-copy-said-later-on-a-slow-drive)
   ;; a file with a newer copy on a drive slow to answer: the file is there at once, and the copy said once known

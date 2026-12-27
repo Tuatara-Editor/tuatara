@@ -361,7 +361,7 @@ files; at the end wait for the saves to end."
         do (tuatara.runtime:job-check-stop)
            (destructuring-bind (given . lines) (pop (write-back-job-files job))
              (let* ((path (or (ignoring-errors-reported ("following the links of ~a" given)
-                                     (tuatara.io:resolve-links given))
+                                     (tuatara.io:resolve-links given :writing "save"))
                                    given))
                     (why (path-write-refusal job path)))
                (if why
@@ -574,8 +574,10 @@ text is written once."
           (t (let ((changes (results-changes buffer)))
                (if (null changes)
                    (progn (end-results-editing buffer) (message "No line changed"))
-                   (tuatara.runtime:start-job-thread (make-write-back-job buffer (changes-by-file changes))
-                                                     #'write-back-thread :name "tuatara writing lines found")))))))
+                   (let ((by-file (changes-by-file changes)))
+                     (tuatara.io:ask-before-writing (car (first by-file)) "write lines in")
+                     (tuatara.runtime:start-job-thread (make-write-back-job buffer by-file)
+                                                       #'write-back-thread :name "tuatara writing lines found"))))))))
 
 (defun install-search-results ()
   "Give the lines found their keys, keep the text of the lines changeable apart

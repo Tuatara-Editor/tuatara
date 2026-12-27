@@ -115,6 +115,24 @@ file of test/org/, the same nodes, positions and properties as tools/org-oracle.
             "~:d characters took ~,2f s" (length text)
             (- (monotonic-seconds) start)))))
 
+(define-test (org words-begin-comments-and-calls-only-where-org-reads-them)
+  ;; # after a bullet or a footnote's label is a word of the paragraph; src_ and call_ begin a word of their own
+  (flet ((kinds (text)
+           (let ((found '()))
+             (tuatara.defaults::org-find-in-tree
+              (tuatara.defaults::org-parse text)
+              (lambda (node)
+                (let ((type (find (symbol-name (tuatara.defaults::org-node-type node))
+                                  '("COMMENT" "INLINE-SRC-BLOCK" "INLINE-BABEL-CALL") :test #'string=)))
+                  (when type (push type found))
+                  nil)))
+             (nreverse found))))
+    (dolist (text (list (format nil "- # kea~%") (format nil "1. # kea~%") (format nil "[fn:1] # kea~%")
+                        "7src_sh{ls}" "asrc_sh{ls}" "_src_sh{ls}" "recall_kea()"))
+      (is equal '() (kinds text) "~s" text))
+    (is equal '("COMMENT") (kinds (format nil "- a~%  # kea~%")))
+    (is equal '("INLINE-SRC-BLOCK" "INLINE-BABEL-CALL") (kinds "(src_sh{ls}) call_kea()"))))
+
 (define-test (org deep-nesting-read-as-text)
   ;; text made of nesting alone: parsed at once, what lies too deep read as plain text, the stack never exhausted
   (dolist (text (list (format nil "~{~a~}a~{~a~}"
@@ -922,3 +940,19 @@ the background, its colours then drawn (SESSION-AWAITED)."
                (true changed)
                (is string= (tuatara.buffer:buffer-string buffer) (tuatara.defaults::org-parse-text parse)))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (org repeat-said)
+  ;; a repeating task marked done says what it was done for, the next day of its rule, what it is again, and
+  ;; what was cleared and opened again with it; the state goes TODO, WAIT, DONE
+  (flet ((said (text)
+           (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 9 26 10 2026)))
+             (echo-text (run-keys "M-x o r g - m o d e RET C-c C-t C-c C-t" :text text :width 160)))))
+    (is string= "Done for 2026-11-02 Mon 10:00; next 2026-12-07 Mon: TODO"
+        (said (format nil "* TODO Team meeting~%SCHEDULED: <%%(diary-float t 1 1) 10:00>~%")))
+    (is string= "Entry repeats: TODO" (said (format nil "* TODO Water~%SCHEDULED: <2026-10-26 Mon +1w>~%")))
+    (is string= "Entry repeats: TODO, its checkboxes cleared"
+        (said (format nil "* TODO Water~%SCHEDULED: <2026-10-26 Mon +1w>~%- [X] ferns~%")))
+    (is string= "Entry repeats: TODO, 1 sub-task opened again"
+        (said (format nil "* TODO Water~%SCHEDULED: <2026-10-26 Mon +1w>~%** DONE ferns~%")))
+    (is string= "Entry repeats: TODO, 2 sub-tasks opened again"
+        (said (format nil "* TODO Water~%SCHEDULED: <2026-10-26 Mon +1w>~%** DONE ferns~%** DONE moss~%")))))

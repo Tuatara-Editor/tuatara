@@ -1709,7 +1709,10 @@
   ;; Evidence directories: their files always open safely, and nothing is ever
   ;; written in them. * is any one directory, ** any directories; (:name ...) a
   ;; directory's name, (:regex ...) case directories with :then the evidence in
-  ;; each. Not set: none, nothing checked.
+  ;; each. The package evidence adds the word Evidence to the mode line and
+  ;; copying out with a log. Not set: none, nothing checked.
+  ;; (load-package "evidence"
+  ;;               :source "https://github.com/Tuatara-Editor/tuatara-evidence")
   ;; (setf *evidence-directories*
   ;;       '("~/cases/*/evidence/"
   ;;         (:regex "^[0-9]{4}-[0-9]{4}$" :within "~/cases/"

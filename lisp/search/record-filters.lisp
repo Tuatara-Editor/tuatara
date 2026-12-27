@@ -206,12 +206,15 @@ REACH, so a stretch starting at FROM has its lines matched up to there and its
 scan goes on from there, as a stretch starting where the one before it ends has
 a match of that one carried into it. Nothing is decoded but where a regular
 expression is tried. A fourth value, the CARRY for the text after: when the last
-stretch's last match runs past its end, (END . REACH)."
+stretch's last match runs past its end, (END . REACH). A fifth, the matches that
+run over a line's or record's end into the next, as (COUNT . FIRST), FIRST where
+the first of them starts, or NIL for none; one carried into the text is not
+counted again."
   (let ((total (tuatara.text:rope-octet-length rope))
         (runs (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0))
         (walk (and ends (make-record-walk rope ends crlf)))
-        (count 0) (looked 0) (onward nil) (cut nil))
-    (declare (type fixnum total count looked))
+        (count 0) (looked 0) (onward nil) (cut nil) (over 0) (over-first 0))
+    (declare (type fixnum total count looked over over-first))
     (block finding
       (loop for i from 0 below (length ranges) by 2
             when (< (aref ranges i) (aref ranges (1+ i)))
@@ -221,8 +224,10 @@ stretch's last match runs past its end, (END . REACH)."
                       ;; no line below KNOWN is left to look at, nor one below MARKED
                       (known low) (matched 0) (told low) (reach 0) (floor 0) (bound total)
                       ;; no line or record starting at LIMIT or after is looked for
-                      (limit high))
-                 (declare (type fixnum low high first marked known matched told reach floor bound limit))
+                      (limit high)
+                      ;; where the line or record a match starts on ends, -1 until known
+                      (edge -1))
+                 (declare (type fixnum low high first marked known matched told reach floor bound limit edge))
                  (when within
                    (multiple-value-setq (floor bound) (run-holding within low))
                    (setf bound (max bound high)))
@@ -230,6 +235,7 @@ stretch's last match runs past its end, (END . REACH)."
                             (if walk (record-walk-holding walk s from) (line-holding rope s from crlf)))
                           (take (start text-end after)
                             (declare (ignore text-end) (type fixnum start after))
+                            (when (minusp edge) (setf edge after))
                             (add-run runs (max start low) (min after high)
                                      ;; the runs of a stretch to be turned round are its own
                                      (if hide first 0))
@@ -240,8 +246,13 @@ stretch's last match runs past its end, (END . REACH)."
                                 (return-from finding))))
                           (try (s e m g)
                             (declare (ignore m g) (type fixnum s e))
-                            (setf reach (max reach e)
+                            ;; one starting before MARKED starts on the line or record given last
+                            (setf edge (if (< s marked) marked -1)
+                                  reach (max reach e)
                                   marked (map-match-units #'take #'unit-holding s e marked limit))
+                            (when (< -1 edge e)
+                              (when (zerop over) (setf over-first s))
+                              (incf over))
                             (when (and progress (> (- s told) 262144))
                               (sb-ext:atomic-incf (car progress) (- s told))
                               (setf told s))
@@ -252,7 +263,7 @@ stretch's last match runs past its end, (END . REACH)."
                    (let ((from marked) (before (if (and onward (= low (car onward))) onward carry)))
                      (when (and before (= low (car before)) (> (cdr before) low))
                        ;; a match of the text before, or of the stretch just before, runs into this one
-                       (try low (cdr before) nil nil)
+                       (let ((counted over)) (try low (cdr before) nil nil) (setf over counted))
                        (setf from (cdr before)))
                      (when (< from high) (scan from high bound)))
                    (when (and walk (not cut))
@@ -273,7 +284,15 @@ stretch's last match runs past its end, (END . REACH)."
                            (t (incf count matched))))
                    (setf onward (and (not cut) (> reach high) (cons high reach)))
                    (when (or cut (and halt (funcall halt))) (return-from finding))))))
-    (values (coerce runs '(simple-array fixnum (*))) count looked onward)))
+    (values (coerce runs '(simple-array fixnum (*))) count looked onward
+            (and (plusp over) (cons over over-first)))))
+
+(defun overs-together (a b)
+  "What A and B, matches that run over a line's end as LINES-FOUND gives them,
+are together."
+  (cond ((null a) b)
+        ((null b) a)
+        (t (cons (+ (car a) (car b)) (min (cdr a) (cdr b))))))
 
 (defun records-passed (walk rope low high)
   "How many records start from LOW below HIGH: those WALK, begun at LOW, went
@@ -346,8 +365,8 @@ nothing for a line that does not match."
 
 (defun filter-lines-of (filter rope ranges crlf &key progress halt most ends carry within)
   "LINES-MATCHING for FILTER alone: found as a search finds its pattern
-\(LINES-FOUND, CARRY and WITHIN as it takes them, and the carry onward as a
-fourth value), each line decoded for a filter that tries it in its own way
+\(LINES-FOUND, CARRY and WITHIN as it takes them, and its fourth and fifth
+values), each line decoded for a filter that tries it in its own way
 \(LINES-DECODED), or the records chosen by hand (LINES-CHOSEN)."
   (cond
     ((search-filter-chosen filter)
@@ -387,19 +406,22 @@ lines are those of records that may hold line breaks. A record over several
 lines is matched whole, its lines left or not with it, and counted once.
 CARRIES, one for each filter or NIL, and a fourth value, the same for the text
 after RANGES, carry a match running past the end of one part of the text into
-the next. LINES-FOUND takes and gives them."
+the next. LINES-FOUND takes and gives them. A fifth value, without MOST: the
+matches that run over a line's or record's end, of all FILTERS together, as
+LINES-FOUND gives them."
   (flet ((through (ranges most carries)
            ;; every filter in turn, each on what the one before left, or with APART each on RANGES
-           (let ((count 0) (looked nil) (onward '()) (kept nil))
+           (let ((count 0) (looked nil) (onward '()) (kept nil) (over nil))
              (loop for (filter . more) on filters
                    for first = t then nil
                    for carry = (pop carries)
-                   do (multiple-value-bind (runs left seen reach)
+                   do (multiple-value-bind (runs left seen reach run-over)
                           (filter-lines-of filter rope ranges crlf :progress progress :halt halt
                                                                    :most (and (null more) (not apart) most)
                                                                    :ends ends :carry carry
                                                                    :within (cond (apart nil) (first within) (t ranges)))
                         (push reach onward)
+                        (setf over (overs-together over run-over))
                         (setf looked (or looked seen))
                         (if apart
                             (setf kept (if kept (runs-in-both kept runs) runs) count left)
@@ -407,7 +429,7 @@ the next. LINES-FOUND takes and gives them."
              (when apart
                (setf ranges kept)
                (when (cdr filters) (setf count (records-in-runs rope kept ends))))
-             (values ranges count (or looked 0) (nreverse onward)))))
+             (values ranges count (or looked 0) (nreverse onward) over))))
     (cond ((null most) (through ranges nil carries))
           ((and (rest filters) (not apart))
            (lines-matching-in-turn filters rope ranges crlf most :progress progress :halt halt :ends ends
@@ -600,7 +622,7 @@ nothing is left of goes. PIECES as they are when ENDS is NIL."
 (defun lines-matching-everywhere (filter rope ranges crlf progress halt hook &optional ends within)
   "LINES-MATCHING for FILTER over RANGES of ROPE, WITHIN as it takes it, cut
 into pieces of *FILTER-PIECE* octets matched on all but two cores at once, the runs put
-together in order: the same three values, the same as one scan finds them;
+together in order: the same five values, the same as one scan finds them;
 a piece into which a match of the pieces before runs is matched again from
 where that match ends; lines tried on their start alone are counted in
 *LINES-CUT* as it is here. Each piece begins by calling HOOK, when given
@@ -638,7 +660,9 @@ nothing found when that is before matching began."
       (setf carry (first (fourth (svref results k)))))
     (values (join-runs (map 'list #'first results))
             (reduce #'+ results :key #'second)
-            (reduce #'+ results :key #'third))))
+            (reduce #'+ results :key #'third)
+            (list carry)
+            (reduce #'overs-together results :key #'fifth :initial-value nil))))
 
 (defun stretch-count (buffer stretches filter &key every ends stop)
   "How many matches FILTER's pattern has in STRETCHES of BUFFER, (START .

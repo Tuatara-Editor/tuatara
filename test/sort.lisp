@@ -691,3 +691,30 @@ are rewritten at once."
   ;; as sorting lines ignores case, the case of ASCII letters alone, the others by their codes
   (is string= "a B É é" (tuatara.defaults::sort-regexp-text "é É B a" "\\S+" "\\&" nil t))
   (is string= "É é" (tuatara.defaults::sort-regexp-text "é É" "\\S+" "\\&" nil t)))
+
+(define-test (sorting pages-in-the-order-of-their-text)
+  ;; a page ends with a form feed that starts a line, and moves with it; the line ends between pages stay
+  (flet ((pages (&rest parts) (format nil (apply #'concatenate 'string parts) (code-char 12))))
+    (loop for (text ascending descending)
+            in (list
+                (list (pages "b~%2~%~0@*~c~%a~%1~%~0@*~c~%c~%~0@*~c~%")
+                      (pages "a~%1~%~0@*~c~%b~%2~%~0@*~c~%c~%~0@*~c~%")
+                      (pages "c~%~0@*~c~%b~%2~%~0@*~c~%a~%1~%~0@*~c~%"))
+                ;; the last page with no form feed and no newline at the end, moved to the front
+                (list (pages "c~%~0@*~c~%b~%~0@*~c~%a")
+                      (pages "a~%b~%~0@*~c~%c~%~0@*~c")
+                      (pages "c~%~0@*~c~%b~%~0@*~c~%a"))
+                ;; wide characters and tabs, one page alone, and nothing
+                (list (pages "é~%~0@*~c~%中~%~0@*~c~% z~%~0@*~c~%")
+                      (pages " z~%~0@*~c~%é~%~0@*~c~%中~%~0@*~c~%")
+                      (pages "中~%~0@*~c~%é~%~0@*~c~% z~%~0@*~c~%"))
+                (list "one" "one" "one")
+                (list "" "" ""))
+          do (flet ((sorted (keys) (sorted-text keys text)))
+               (is string= ascending (sorted "M-x s o r t - p a g e s RET") "~s" text)
+               (is string= descending (sorted "M-x s o r t - p a g e s - r e v e r s e RET") "~s" text)
+               (is string= descending (sorted "C-u M-x s o r t - p a g e s RET") "~s" text)))
+    ;; nothing selected, and read-only, leave it as it is
+    (let ((text (pages "b~%~0@*~c~%a~%")))
+      (is string= text (session-text (nth-value 1 (run-keys "M-x s o r t - p a g e s RET" :text text))))
+      (is string= text (sorted-text "C-x C-q M-x s o r t - p a g e s RET" text)))))

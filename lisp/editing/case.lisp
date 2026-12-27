@@ -21,19 +21,25 @@ apostrophe between two letters is part of the word (don't, it’s, o'clock)."
 
 (defun change-case (buffer start end how)
   "Put BUFFER's text from START below END in HOW's case (see CASE-CHANGED), one
-change; point stays by the character it was at. Returns where the text changed
-ends now: a letter's other case may take more or fewer octets."
+change; point and the mark stay by the characters they were at. Returns where
+the text changed ends now: a letter's other case may take more or fewer
+octets."
   (let* ((text (tuatara.buffer:buffer-string buffer :start start :end end))
          (new (case-changed text how)))
     (if (string= text new)
         end
-        (let* ((p (tuatara.buffer:buffer-point buffer))
-               (offset (and (<= start p end) (length (tuatara.buffer:buffer-string buffer :start start :end p)))))
-          (tuatara.buffer:buffer-replace buffer start end new)
-          (when offset
-            (setf (tuatara.buffer:buffer-point buffer)
-                  (+ start (tuatara.text:string-octet-length new :end (min offset (length new))))))
-          (+ start (tuatara.text:string-octet-length new))))))
+        (flet ((offset (position)
+                 (and position
+                      (<= start position end)
+                      (length (tuatara.buffer:buffer-string buffer :start start :end position))))
+               (at (offset)
+                 (+ start (tuatara.text:string-octet-length new :end (min offset (length new))))))
+          (let ((point (offset (tuatara.buffer:buffer-point buffer)))
+                (mark (offset (tuatara.buffer:buffer-mark buffer))))
+            (tuatara.buffer:buffer-replace buffer start end new)
+            (when point (setf (tuatara.buffer:buffer-point buffer) (at point)))
+            (when mark (setf (tuatara.buffer:buffer-mark buffer) (at mark)))
+            (+ start (tuatara.text:string-octet-length new)))))))
 
 (defun word-case (how)
   "Change the case of the count's words after point and move over them; with

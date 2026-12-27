@@ -1340,7 +1340,8 @@ SIGNED-BLOCK-CHECKs. Runs gpg: for a thread of its own."
                                                                                                      :end after))
                     (declare (ignore output))
                     (make-signed-block-check
-                     from (max from (1- (line-at after)))
+                     ;; the line its last octet is on, whether a line end follows it or not
+                     from (max from (line-at (1- after)))
                      (format nil "~a~@[~a~]" (signature-words statuses said ok) (unsigned-words statuses))
                      (signature-state statuses ok) (signature-troubles statuses ok)
                      (signature-signers statuses)))))))))
@@ -1700,5 +1701,7 @@ Have \\[keyboard-quit] stop what gpg only looks at (STOP-GPG-LOOKS)."
   (pushnew 'stop-gpg-looks *keyboard-quit-functions*)
   (entry-list-keys 'gpg-keys-mode "the list of GnuPG keys (\\[gpg-keys-manager])")
   (define-key (mode-keymap 'gpg-keys-mode) "d" :undefined)
+  ;; they take the keys of the list's lines, which no other list has
+  (commands-for-mode 'gpg-keys-mode "the list of GnuPG keys (\\[gpg-keys-manager])" 'gpg-keys-export 'gpg-keys-insert)
   (define-keys *gpg-keys-keymap* '(("i" gpg-keys-import) ("x" gpg-keys-export)
                                    ("I" gpg-keys-insert) ("D" list-delete-marked))))

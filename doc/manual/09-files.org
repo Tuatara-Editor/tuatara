@@ -183,9 +183,12 @@ changed behind its back.
 A few files cannot be replaced by a new file without losing something. These
 are files with more than one name (hard links), files whose owner or group your
 account cannot give to a new file, and a few special files that the system
-makes up. Tuatara writes these in place, after copying the old text to a spare
+makes up. (A file with another name in an evidence directory is not written at
+all; chapter 12.) Tuatara writes these in place, after copying the old text to a spare
 copy of its own. If the write fails, the spare copy is kept and its name is
-said.
+said. On the few file systems that take no renamed file, a new file is written in
+place too. If the disk fills up part of the way, the part is taken away again, or
+the message says that a part of the text may be left.
 
 *** When a save asks first
 
@@ -1144,7 +1147,8 @@ a section. ~M-x gpg-keys-import~ and
 ~M-x gpg-keys-import-region~ add keys from a file or from selected text.
 ~M-x gpg-keys-export~ writes the public part of marked keys to a file, and
 ~M-x gpg-keys-insert~ puts it at the cursor in the buffer the list was opened
-from. The directory list (chapter 10) has keys for the same jobs on files.
+from. Both work in the list of keys alone, and say so elsewhere. The directory
+list (chapter 10) has keys for the same jobs on files.
 
 #+begin_try Try it, with an encrypted note
 1. In a terminal, make a note:

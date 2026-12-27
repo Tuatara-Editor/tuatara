@@ -19,7 +19,7 @@ BUFFER. CHAIN is the filters it works out, FILTERING's at the start, for SOURCE,
 its whole list or the version of its text. DONE of TOTAL entries are looked at
 so far, or for records the octets looked at in PROGRESS's car of those in its
 cdr, on filter PASS of PASSES. RESULTS is what each filter worked out leaves,
-latest first, each (FILTER KEPT COUNT LOOKED CUT ALONE OWN) as KEEP-WORKED-OUT
+latest first, each (FILTER KEPT COUNT LOOKED CUT ALONE OWN SHORT OVER) as KEEP-WORKED-OUT
 keeps them, LOOKED the records looked at (NIL for a list), kept in the filters
 when the job is taken in while they are still the list's. WHOLE is true when
 the first of them looked at every record, so that its LOOKED is how many there
@@ -78,8 +78,8 @@ failed."
     (when (and current (live-buffer-p buffer) (eq (list-filtering-source filtering) source))
       (cond ((eq (tuatara.runtime:job-status job) :done)
              (let ((results (reverse (search-filter-job-results job))))
-               (loop for (filter kept count nil cut alone own short) in results
-                     do (keep-worked-out filter source kept count alone own (or cut 0) short))
+               (loop for (filter kept count nil cut alone own short over) in results
+                     do (keep-worked-out filter source kept count alone own (or cut 0) short over))
                (when (and (search-filter-job-whole job) results)
                  (setf (list-filtering-total filtering) (fourth (first results))))))
             (t (setf (list-filtering-filters filtering)
@@ -92,7 +92,11 @@ failed."
                  (setf (list-filtering-failed filtering) (tuatara.runtime:job-error job))
                  (message "~a; ~a" (tuatara.runtime:job-ending-words job) (tuatara.runtime:job-left-words job)))))
       (shown-as-last-filter filtering)
-      (show-filtered buffer))))
+      (show-filtered buffer)
+      ;; a filter kept while it was worked out: what its message could not say yet
+      (when (and (eq (tuatara.runtime:job-status job) :done) (null (list-filtering-typing filtering)))
+        (let ((over (filters-over-words buffer filtering)))
+          (when over (message "Filtered: ~a" over)))))))
 
 (defun filtering-slowly-p (buffer)
   "True while filters of BUFFER, a list or a file of records, are worked out in
@@ -164,14 +168,15 @@ in it (KEEP-WORKED-OUT), and returned."
              (tuatara.syntax:*scan-cut-short* (list nil))
              (ends (record-ends buffer)) (apart (list-filtering-apart filtering))
              (all (or (null previous) apart)))
-        (multiple-value-bind (runs count looked)
+        (multiple-value-bind (runs count looked carry over)
             (lines-matching (list filter) rope
                             (if all (all-records rope (list-filtering-lines filtering) ends) previous)
                             (buffer-crlf-p buffer) :ends ends :within (and (not all) previous))
+          (declare (ignore carry))
           (when all (setf (list-filtering-total filtering) looked))
           (multiple-value-bind (runs count alone) (records-left rope runs previous apart ends count)
             (keep-worked-out filter source runs count alone nil (car *lines-cut*)
-                             (car tuatara.syntax:*scan-cut-short*)))))
+                             (car tuatara.syntax:*scan-cut-short*) over))))
       (multiple-value-call #'keep-worked-out filter source (work-out-filter filtering filter source previous))))
 
 (defvar *filter-as-typed* nil
@@ -238,14 +243,15 @@ drawn again (FILTERS-HELD-FOR): carried over to the list now
                      (let ((ranges (if (or apart (null left-before)) (all-records rope header ends) left-before))
                            (*lines-cut* (list 0)) (tuatara.syntax:*scan-cut-short* (list nil)))
                        (setf (search-filter-job-progress job) (cons 0 (max 1 (runs-octets ranges))))
-                       (multiple-value-bind (runs count looked)
+                       (multiple-value-bind (runs count looked carry over)
                            (lines-matching-everywhere filter rope ranges crlf (search-filter-job-progress job)
                                                       (lambda () (car cancel)) hook ends
                                                       (and (not apart) left-before))
+                         (declare (ignore carry))
                          (tuatara.runtime:job-check-stop)
                          (multiple-value-bind (runs count alone) (records-left rope runs left-before apart ends count)
                            (push (list filter runs count looked (car *lines-cut*) alone nil
-                                       (car tuatara.syntax:*scan-cut-short*))
+                                       (car tuatara.syntax:*scan-cut-short*) over)
                                  (search-filter-job-results job))
                            (incf (search-filter-job-pass job))
                            (setf left-before runs)))))))
@@ -262,15 +268,16 @@ drawn again (FILTERS-HELD-FOR): carried over to the list now
            job (lambda (job)
                  (let ((bits previous)
                        (carried (and from (carried-filters filtering (car from) source (cdr from)))))
-                   (loop for (filter kept count alone own) in carried
-                         do (push (list filter kept count nil 0 alone own) (search-filter-job-results job)))
+                   (loop for (filter kept count alone own cut short over) in carried
+                         do (push (list filter kept count nil cut alone own short over)
+                                  (search-filter-job-results job)))
                    (dolist (filter (if carried '() left))
-                     (multiple-value-bind (kept count alone own)
+                     (multiple-value-bind (kept count alone own cut short over)
                          (work-out-filter filtering filter source bits
                                           (lambda ()
                                             (when (zerop (mod (incf (search-filter-job-done job)) 64))
                                               (tuatara.runtime:job-check-stop))))
-                       (push (list filter kept count nil 0 alone own) (search-filter-job-results job))
+                       (push (list filter kept count nil cut alone own short over) (search-filter-job-results job))
                        (setf bits kept)))))
            :name "tuatara list filter")))))
 
@@ -292,8 +299,8 @@ bound."
   (let ((carried (and (<= (length (list-source-entries source)) *filters-carried-at-once*)
                       (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
                         (carried-filters filtering (car from) source (cdr from))))))
-    (loop for (filter kept count alone own) in carried
-          do (keep-worked-out filter source kept count alone own))
+    (loop for (filter . worked-out) in carried
+          do (apply #'keep-worked-out filter source worked-out))
     (and carried t)))
 
 (defun work-out-filters (buffer filtering &optional from)

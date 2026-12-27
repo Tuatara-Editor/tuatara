@@ -20,6 +20,8 @@
 ;; snippets: the capture and snippets tests bind their own.
 (setf tuatara-user:*capture-template-directories* (list "/nonexistent/tuatara-test-capture-templates/"))
 (setf tuatara-user:*snippet-directories* (list "/nonexistent/tuatara-test-snippets/"))
+;; Nor open anything on their desktop: the tests of opening files elsewhere bind a stand-in.
+(setf tuatara-user:*open-externally-program* "tuatara-test-no-opener")
 ;; The tests' own files lie in the temporary directory, which is untrusted as standard: none is, so they open as
 ;; the developer's files do; the tests of trust bind their own.
 (setf tuatara-user:*untrusted-directories* '())
@@ -265,7 +267,8 @@ system would follow them. In a place the tests may only read
 When WHAT is
 \"examine\", a directory on the way to one of those places is not, nor what is
 in such a directory, as making or finding one examines each directory above it
-and what a project's root is told by there."
+and what a project's root is told by there. When WHAT is \"hold\", a directory
+on the way to one of those places is not, but what is beside that way is."
   (let* ((name (if (pathnamep path) (ignore-errors (sb-ext:native-namestring path)) path))
          (name (and (stringp name) (plusp (length name))
                     (let ((whole (if (char= #\/ (char name 0)) name (concatenate 'string (sb-posix:getcwd) "/" name))))
@@ -282,7 +285,9 @@ and what a project's root is told by there."
                    (let ((above (subseq directory 0 (1+ (position #\/ directory :end (1- (length directory))
                                                                                :from-end t)))))
                      (flet ((under-p (place) (uiop:string-prefix-p above place)))
-                       (or (some #'under-p *real-home-allowed*) (some #'under-p *real-home-read-only*)))))))))
+                       (or (some #'under-p *real-home-allowed*) (some #'under-p *real-home-read-only*))))))
+         (not (and (equal what "hold")
+                   (some (lambda (place) (uiop:string-prefix-p directory place)) *real-home-allowed*))))))
 
 (defun note-real-home (what path)
   "Add PATH to *REAL-HOME-REACHED* as WHAT (\"list\", \"open\", \"write\" for
@@ -312,12 +317,24 @@ the word, for an opening whose flags say whether it writes (OPENING-WORD)."
                                 (funcall refused name reached)
                                 (apply real arguments)))))))
 
+(defvar *held-to-examine* nil
+  "True while the editor opens a directory only to examine it, as the check of
+what is evidence does (TUATARA.IO:CALL-WITH-DIRECTORY-HELD).")
+
 (defun opening-word (flags)
   "\"write\" when FLAGS, an opening's, may write or make a file (O_WRONLY,
-O_RDWR, O_CREAT or O_TRUNC), else \"open\"."
-  (if (logtest flags (logior sb-posix:o-wronly sb-posix:o-rdwr sb-posix:o-creat sb-posix:o-trunc))
-      "write"
-      "open"))
+O_RDWR, O_CREAT or O_TRUNC); \"hold\" for an opening that reads nothing (O_PATH)
+of a directory held to be examined (*HELD-TO-EXAMINE*); else \"open\"."
+  (cond ((logtest flags (logior sb-posix:o-wronly sb-posix:o-rdwr sb-posix:o-creat sb-posix:o-trunc)) "write")
+        ((and *held-to-examine* (logtest flags tuatara.io::+o-path+)) "hold")
+        (t "open")))
+
+;; what is done with the directory once held is watched as anything else
+(sb-int:encapsulate 'tuatara.io:call-with-directory-held 'real-home
+                    (lambda (real path function)
+                      (let ((*held-to-examine* t))
+                        (funcall real path (lambda (fd)
+                                             (let ((*held-to-examine* nil)) (funcall function fd)))))))
 
 (defun at-name (dirfd name)
   "As a list, the name NAME (a string, or octets) taken relative to the

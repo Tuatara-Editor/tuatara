@@ -25,6 +25,15 @@
 - nil: today."
   :values (or (member nil) (integer 0 7)))
 
+(defun org-agenda-time-grid-p (grid)
+  "True when GRID can be *ORG-AGENDA-TIME-GRID*, (WHEN TIMES AFTER-TIME LINE), its
+last parts left out or not."
+  (and (alexandria:proper-list-p grid) (<= (length grid) 4)
+       (destructuring-bind (&optional when times after line) grid
+         (declare (ignore after))
+         (and (alexandria:proper-list-p when) (alexandria:proper-list-p times) (every #'realp times)
+              (typep line '(or null string))))))
+
 (define-setting *org-agenda-time-grid*
   '((:daily :today :require-timed) (800 1000 1200 1400 1600 1800 2000) " ┄┄┄┄┄ " "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄")
   "Today's time grid in the agenda, lines at set times of the day.
@@ -35,7 +44,7 @@
   entry at a time of day. TIMES are the times of the grid's lines (800 for
   8:00). AFTER-TIME is what follows a time, on the grid's lines and the
   entries' alike. LINE is the grid's line."
-  :values (or (member nil) list))
+  :values (or (member nil) (such "a grid, (WHEN TIMES AFTER-TIME LINE)" org-agenda-time-grid-p)))
 
 (define-setting *org-agenda-category-width* 12
   "How wide the agenda's first column is, in columns.
@@ -113,6 +122,18 @@ the time now moving past another line.
 - nil: only at midnight, when a file changes and when a line does."
   :values (or (member nil) (minutes 1 *)))
 
+(defun org-agenda-custom-command-p (entry)
+  "True when ENTRY can be an entry of *ORG-AGENDA-CUSTOM-COMMANDS*, (KEY
+DESCRIPTION TYPE MATCH :header HEADER)."
+  (and (alexandria:proper-list-p entry)
+       (handler-case (destructuring-bind (key description type match &key header) entry
+                       (declare (ignore description header))
+                       (and key (typep key '(or string character symbol))
+                            (member type '(:tags-todo :tags :todo))
+                            (typep match '(or string symbol))
+                            t))
+         (error () nil))))
+
 (define-setting *org-agenda-custom-commands*
   '(("u" "Untagged tasks" :tags-todo "-{.*}" :header "Untagged tasks"))
   "Views of your own that \\[org-agenda] offers beside its own.
@@ -123,7 +144,7 @@ Each is (KEY DESCRIPTION TYPE MATCH :header HEADER). TYPE is one of these:
 
 HEADER, when given, is the line above them. The standard one is u, the tasks
 with no tag: -{.*}."
-  :values (list-of "(KEY DESCRIPTION TYPE MATCH :header HEADER)"))
+  :values (list-of (such "(KEY DESCRIPTION TYPE MATCH :header HEADER)" org-agenda-custom-command-p)))
 
 (define-major-mode org-agenda-mode special-mode
   "The agenda: the days of a span with their entries, the TODO list, or the
@@ -972,8 +993,7 @@ entries whose dates look wrong (\\[org-agenda-check-dates]), read from
          (custom (find key *org-agenda-custom-commands* :key #'first)))
     (setf (editor-message *editor*) nil)
     (cond (view (funcall (third view)))
-          (custom (unless (and (<= 4 (length custom)) (evenp (length (cddddr custom)))
-                               (member (third custom) '(:tags-todo :tags :todo)))
+          (custom (unless (org-agenda-custom-command-p custom)
                     (refuse "The view ~a of *org-agenda-custom-commands* is written (KEY DESCRIPTION TYPE MATCH), ~
                              TYPE one of :tags-todo, :tags and :todo" key))
                   (destructuring-bind (key description type match &key header) custom

@@ -26,7 +26,7 @@ while IFS=$'\t' read -r name url commit licence subpath; do
   echo "  $name ($licence) at ${commit:0:12}" >&2
   case "$name" in
     tree-sitter-cli) [ "${url##*-linux-}" != "$cli_processor.gz" ] || get_cli "$url" "${commit#sha256:}" ;;
-    *) fetch_commit "$sources/$name" "$url" "$commit" || exit 1 ;;
+    *) fetch_commit "$sources/$name" "$url" "$commit" "$(grammar_mirror "$url")" || exit 1 ;;
   esac
 done < <(grammar_manifest)
 # then the licences, to go with the release: the licence files of the grammar

@@ -982,3 +982,16 @@ mark and how many; and the text of all that is written, unpacked. The words of i
              (is eq :made (part 0 5))
              (is eq :made (part 8 40))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (org-redactions text-nested-too-deep-hides-what-it-marks)
+  ;; written as words, a call of redact would print its text: the export is refused, or the text is hidden
+  (dolist (way '(:lists :headings :blocks :looks))
+    (loop for i from 1 to 8
+          for note = (cl-ppcre:regex-replace (format nil "kea~dx" i) (nested-org-text way 8) "{{{redact(Zaphod)}}}")
+          do (dolist (limit '(2 4 200))
+               (let ((tuatara-user:*org-depth-limit* limit))
+                 (loop for (type . export) in *redaction-exports*
+                       do (multiple-value-bind (made refused) (redaction-outcome note nil export)
+                            (false (and made (search "Zaphod" made)) "~a, level ~d to ~d in ~a" way i limit type)
+                            (true (or made (search "not exported" refused)) "~a, level ~d to ~d in ~a: ~a"
+                                  way i limit type refused))))))))

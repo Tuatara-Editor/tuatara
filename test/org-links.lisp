@@ -773,3 +773,20 @@
                                                      "https://x.org/a_(b)#c%20d" "w")
                    1))))
         (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (org link-display-toggled)
+  ;; C-c C-x L shows links as written and then as their labels again, the text unchanged; outside Org it says
+  ;; so
+  (let ((text (format nil "See [[https://example.org/kea][the kea]].~%"))
+        (tuatara.defaults::*modal-editing* nil))
+    (flet ((seen (keys)
+             (multiple-value-bind (f editor) (run-keys (format nil "M-x o r g - m o d e RET ~a" keys)
+                                                       :text text :width 100)
+               (is string= text (session-text editor))
+               (string-right-trim " " (tuatara.frontend.fake:fake-screen-line f 0)))))
+      (is string= "See the kea." (seen "C-e"))
+      (is string= "See [[https://example.org/kea][the kea]]." (seen "C-c C-x L C-e"))
+      (is string= "See the kea." (seen "C-c C-x L C-c C-x L C-e")))
+    (multiple-value-bind (f editor) (run-keys (command-keys "org-toggle-link-display") :text text :width 100)
+      (declare (ignore editor))
+      (is string= "Only Org buffers show links as their labels" (echo-text f)))))

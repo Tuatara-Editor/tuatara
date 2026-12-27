@@ -20,7 +20,7 @@
 (defun values-kind (description)
   "The kind of DESCRIPTION, a description of a setting's values, as a keyword:
 :PHRASE for words, else the name of the symbol or of the list's first symbol
-\(:BOOLEAN, :MEMBER, :INTEGER, :LIST-OF ...). Symbols count by their names, so
+\(:BOOLEAN, :MEMBER, :INTEGER, :LIST-OF, :SUCH ...). Symbols count by their names, so
 a description reads the same in any Lisp package."
   (cond ((stringp description) :phrase)
         ((and description (symbolp description)) (intern (symbol-name description) :keyword))
@@ -36,7 +36,8 @@ LIST, FILE, DIRECTORY or FUNCTION; (MEMBER VALUE ...); (INTEGER LOW HIGH),
 \(NUMBER LOW HIGH) or (OCTETS LOW HIGH), either end a number or * for open;
 \(SECONDS LOW HIGH) or (MINUTES LOW HIGH), with :WHOLE after them for whole
 numbers alone; (STRING LENGTH); (CONS DESCRIPTION DESCRIPTION); (LIST-OF
-DESCRIPTION); (OR DESCRIPTION ...)."
+DESCRIPTION); (SUCH WORDS PREDICATE), words and the name of a function that
+tells whether a value is one; (OR DESCRIPTION ...)."
   (flet ((bad () (error "~s describes no values a setting takes" description))
          (ends-p (ends) (every (lambda (end) (or (eq end '*) (realp end))) ends)))
     (let ((kind (values-kind description)))
@@ -56,6 +57,9 @@ DESCRIPTION); (OR DESCRIPTION ...)."
             (:string (unless (and (= (length description) 2) (typep (second description) '(integer 1))) (bad)))
             (:cons (if (= (length description) 3) (mapc #'check-values-description (rest description)) (bad)))
             (:list-of (if (= (length description) 2) (check-values-description (second description)) (bad)))
+            (:such (unless (and (= (length description) 3) (stringp (second description))
+                                (symbolp (third description)))
+                     (bad)))
             (:or (if (rest description) (mapc #'check-values-description (rest description)) (bad)))
             (t (bad))))))
   description)
@@ -107,6 +111,7 @@ end a number or * for none."
   (let ((*print-case* :downcase) (*print-pretty* nil) (*package* (find-package '#:tuatara-user)))
     (ecase (values-kind description)
       (:phrase description)
+      (:such (second description))
       (:boolean "t, nil")
       (:string (if (atom description) "text" (format nil "text of exactly ~r character~:p" (second description))))
       (:character "a character")
@@ -151,6 +156,7 @@ that a setting may be checked each time it is given a value."
          (whole-list-p (value) (and (listp value) (handler-case (list-length value) (type-error () nil)))))
     (ecase (values-kind description)
       (:phrase :unknown)
+      (:such (yes-if (funcall (third description) value)))
       (:boolean (yes-if (member value '(t nil))))
       (:string (yes-if (and (stringp value) (or (atom description) (= (length value) (second description))))))
       (:character (yes-if (characterp value)))
@@ -312,6 +318,48 @@ NIL when its definition does not say."
          (text (prin1-to-string value)))
     (if (> (length text) 60) (format nil "~a..." (subseq text 0 60)) text)))
 
+(defun entry-description (description)
+  "The (SUCH WORDS PREDICATE) that each entry of a list must be by
+DESCRIPTION, a setting's, as (LIST-OF (SUCH ...)) or an OR holding that; NIL
+when it says none."
+  (case (values-kind description)
+    (:list-of (let ((each (second description)))
+                (and (consp each) (eq :such (values-kind each)) each)))
+    (:or (some #'entry-description (rest description)))))
+
+(defun wrong-entries (setting value)
+  "The entries of VALUE, a list SETTING holds or would, that are not what each
+of its entries must be (ENTRY-DESCRIPTION), and as a second value that
+description; NIL when there are none, or SETTING says nothing of its entries.
+Makes nothing when every entry is right."
+  (let* ((description (setting-values setting))
+         (each (and description (entry-description description))))
+    (when (and each (consp value) (proper-list-p value)
+               (notevery (third each) value))
+      (values (remove-if (third each) value) each))))
+
+(defparameter *wrong-entries-named* 5
+  "The most entries of a list setting named in one message; the rest are counted.")
+
+(defun entries-words (entries)
+  "ENTRIES, of a list setting, in words: \"the entry 42\", or \"the entries
+(a), \"b\" and 3 more\"."
+  (let ((named (subseq entries 0 (min (length entries) *wrong-entries-named*))))
+    (format nil "~:[the entries~;the entry~] ~{~a~^, ~}~[~:;~:* and ~d more~]"
+            (null (rest entries)) (mapcar #'shown-value named) (- (length entries) (length named)))))
+
+(defun leave-out-wrong-entries (setting)
+  "Take out of the list SETTING, a symbol, holds each entry that is not what
+its entries must be (WRONG-ENTRIES), the others kept as they are. Words naming
+the setting and the entries left out, or NIL when none was. Complexity: O(size
+of the value)."
+  (let ((value (setting-value-now setting)))
+    (multiple-value-bind (wrong each) (wrong-entries setting value)
+      (when wrong
+        (setf (symbol-value setting) (remove-if-not (third each) value))
+        (format nil "~(~a~): ~a ~:[are~;is~] left out, as each entry is to be ~a"
+                (symbol-name setting) (entries-words wrong) (null (rest wrong)) (values-words each))))))
+
 (defun setting-value-fault (setting &optional (value (setting-value-now setting)))
   "What is wrong with VALUE, the value SETTING, a symbol, holds unless another
 is given, in words naming the setting, the value and the values it takes; NIL
@@ -319,8 +367,12 @@ when the value is one of those its definition declares, or when they are given
 in words, which are not checked."
   (let ((description (setting-values setting)))
     (when (and description (not (eq value **no-value**)) (eq :no (value-fits value description)))
-      (format nil "~(~a~) is ~a, but it takes ~a"
-              (symbol-name setting) (shown-value value) (values-words description)))))
+      (multiple-value-bind (wrong each) (wrong-entries setting value)
+        (if wrong
+            (format nil "~(~a~) holds ~a, but each entry is to be ~a"
+                    (symbol-name setting) (entries-words wrong) (values-words each))
+            (format nil "~(~a~) is ~a, but it takes ~a"
+                    (symbol-name setting) (shown-value value) (values-words description)))))))
 
 (defun setting-obsolete (setting)
   "The version until which SETTING, a symbol, is kept though no longer used,
@@ -364,17 +416,21 @@ before it was a setting, by an init file that names a package's setting
 before the package loads, is kept when it is one the setting takes, a size
 or a time in words turned into its number (CONVERT-SETTING); else
 the standard value is given in its place, and that said
-\(HOST-SAY-PROBLEM)."
+\(HOST-SAY-PROBLEM). Of a list whose entries are checked, those that are wrong
+are left out and said, and the others kept (LEAVE-OUT-WRONG-ENTRIES)."
   (setf (get name 'setting-standard) standard)
   (unless (get name 'setting-index)
     (setf (get name 'setting-index) (vector-push-extend name *settings*)))
   (convert-setting name)
-  (let ((fault (setting-value-fault name)))
-    (when fault
-      (setf (symbol-value name) (funcall standard))
-      (let ((words (format nil "~a: it is given its standard value, ~a" fault (shown-value (symbol-value name)))))
-        (debug-report :error "~a" words)
-        (host-say-problem *host* words))))
+  (flet ((say (words)
+           (debug-report :error "~a" words)
+           (host-say-problem *host* words)))
+    (let ((left-out (leave-out-wrong-entries name)))
+      (when left-out (say left-out)))
+    (let ((fault (setting-value-fault name)))
+      (when fault
+        (setf (symbol-value name) (funcall standard))
+        (say (format nil "~a: it is given its standard value, ~a" fault (shown-value (symbol-value name)))))))
   name)
 
 (defmacro define-setting (name value documentation &key values obsolete)
@@ -406,10 +462,14 @@ standard value. Reading it costs nothing more. The descriptions:
   file, directory        the name of a file or of a directory
   function               a function, or the name of one
   (list-of DESCRIPTION)  a list, each element as DESCRIPTION says
+  (such \"(NAME . WHERE)\" PREDICATE)  what the function PREDICATE, of a value, is
+                         true of, said in those words. As (list-of (such ...))
+                         a wrong entry is left out of a list an init file
+                         gives, and said, the others kept
   (or DESCRIPTION ...)   any of them, as (or (member nil) string)
   \"a list of (NAME . PATTERN)\"  words, for anything else; never checked
 Words are best kept within a description, as (list-of \"(NAME . PATTERN)\"),
-so that the rest of it is checked. A setting without VALUES, or with words
+so that the rest of it is checked, and better still given a PREDICATE. A setting without VALUES, or with words
 alone, takes any value. Its name is exported from TUATARA-USER, where an init
 file names it. OBSOLETE, a version string as \"1.0\", marks a setting no
 longer used, kept until that version so that an init file setting it still
@@ -472,7 +532,8 @@ last look. Complexity: O(settings)."
 SNAPSHOT (SETTINGS-SNAPSHOT) was made: to the value it had then, or for a
 setting defined since, its standard value. A list of what was put back, in
 words naming the setting, the value refused, what it takes and the value it
-keeps. A size or a time given in words is first turned into the number it
+keeps. Of a list whose entries are checked, only the wrong ones are taken out
+\(LEAVE-OUT-WRONG-ENTRIES), and said. A size or a time given in words is first turned into the number it
 gives (CONVERT-SETTING). Only the settings given another value are looked at
 closely, so that it costs next to nothing when none was; a value is another
 when it is not the same object (EQ), so a list changed where it stands is not
@@ -482,7 +543,9 @@ looked at. Complexity: O(settings)."
           for setting = (aref *settings* i)
           for value = (setting-value-now setting)
           unless (and (< i (length snapshot)) (eq value (svref snapshot i)))
-            do (let ((fault (setting-value-fault setting (convert-setting setting))))
+            do (let ((left-out (leave-out-wrong-entries setting)))
+                 (when left-out (push left-out said)))
+               (let ((fault (setting-value-fault setting (convert-setting setting))))
                  (when fault
                    (let ((was (if (< i (length snapshot)) (svref snapshot i) (setting-standard-value setting))))
                      (if (eq was **no-value**) (makunbound setting) (setf (symbol-value setting) was))

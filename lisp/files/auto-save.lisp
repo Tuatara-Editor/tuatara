@@ -105,14 +105,15 @@ own name then kept beside it in NAME.path."
 
 (defun auto-save-wanted-p (buffer)
   "True when BUFFER's changes not saved may be auto-saved: it visits a file,
-was not opened safely, is not an encrypted file's text, can change, is no
+was not opened safely, is not an encrypted file's text, can change or was
+changed before it could no more (a file that became evidence meanwhile), is no
 larger than *AUTO-SAVE-SIZE-LIMIT*, and is not one of the system's made-up
 files."
   (and *auto-save*
        (tuatara.buffer:buffer-file buffer)
        (not (tuatara.io:safe-visit-p buffer))
        (not (tuatara.io:buffer-plaintext-p buffer))
-       (not (buffer-read-only-p buffer))
+       (or (not (buffer-read-only-p buffer)) (tuatara.buffer:buffer-modified-p buffer))
        (not (eq (tuatara.buffer:buffer-local buffer :file-class) :pseudo))
        (<= (tuatara.buffer:buffer-size buffer) *auto-save-size-limit*)))
 
@@ -224,20 +225,17 @@ its native name.")
 
 (defun delete-unwanted-copy (kept)
   "Delete the copy of KEPT, a KEPT-COPY, unless a new one is to be written there,
-told last thing: true when it was there and is gone. What is to be looked at
-before anything is deleted is waited for while a new copy may still be
-written. On a thread of its own."
+told last thing: true when it was there and is gone. On a thread of its own."
   (let ((path (kept-copy-path kept)))
     (flet ((attempt ()
-             ;; :KEPT, :NONE, :DELETED, or :REFUSED when it may not be deleted, or there is something to look at first
+             ;; :KEPT, :NONE, :DELETED, or :REFUSED when it may not be deleted
              (sb-thread:with-mutex ((kept-copy-lock kept))
                (sb-ext:compare-and-swap (kept-copy-deletion kept) :waiting :deleting)
-               (let* ((*evidence-writing-wait* 1/10)
-                      (outcome (cond ((kept-copy-newest kept) :kept)
-                                     ((not (tuatara.io:path-stamp path :follow nil :failure nil)) :none)
-                                     ((tuatara.io:writing-refusal path :follow nil) :refused)
-                                     ((delete-auto-save-files path) :deleted)
-                                     (t :refused))))
+               (let ((outcome (cond ((kept-copy-newest kept) :kept)
+                                    ((not (tuatara.io:path-stamp path :follow nil :failure nil)) :none)
+                                    ((tuatara.io:writing-refusal path :follow nil) :refused)
+                                    ((delete-auto-save-files path) :deleted)
+                                    (t :refused))))
                  (sb-ext:compare-and-swap (kept-copy-deletion kept) :deleting (and (eq outcome :refused) :waiting))
                  outcome))))
       (loop repeat 5
@@ -249,9 +247,9 @@ written. On a thread of its own."
   "Delete those of COPIES, auto-saved copies, that are there, and the names kept
 beside them (DELETE-AUTO-SAVE-FILES), their changes to be copied again where a
 buffer still holds them (FORGET-COPY-WRITTEN), and have an open list of the
-copies shown again. It goes on in the background when their drive is slow, or
-links to evidence are looked for first (ONCE-COPIES-ANSWER); one written anew
-meanwhile is not deleted (DELETE-UNWANTED-COPY)."
+copies shown again. It goes on in the background when their drive is slow
+\(ONCE-COPIES-ANSWER); one written anew meanwhile is not deleted
+\(DELETE-UNWANTED-COPY)."
   (mapc #'forget-copy-written copies)
   (let ((going (loop for path in copies
                      for kept = (kept-copy path)
@@ -341,8 +339,8 @@ auto-saved copy at COPY in the background, a job."
 (defun write-auto-save (rope file copy)
   "Write ROPE, the text of a buffer visiting the native FILE, to COPY, its
 auto-saved copy (AUTO-SAVE-PATH), for you alone, and FILE's name beside it
-when COPY's name cannot hold it: these two files without waiting for a look for
-links to evidence directories (TUATARA.IO:WITH-FILE-AT-ONCE)."
+when COPY's name cannot hold it: these two files whether or not every drive that
+may lead to evidence answers (TUATARA.IO:WITH-FILE-AT-ONCE)."
   (tuatara.io:with-file-at-once (copy)
     (tuatara.io:write-text-file rope copy :expected :any :follow-links nil :mode (constantly #o600)))
   (when (nth-value 1 (tuatara.io:path-file-name file))
@@ -352,8 +350,7 @@ links to evidence directories (TUATARA.IO:WITH-FILE-AT-ONCE)."
 
 (defparameter *auto-save-wait* 30
   "The most seconds the auto-saved copies are waited for as the editor is left
-\(AUTO-SAVE-EVERY-CHANGE), and that writing one waits for a look for links to
-evidence directories.")
+\(AUTO-SAVE-EVERY-CHANGE).")
 
 (defun start-auto-save (buffer)
   "Write BUFFER's text as it is now to its auto-saved copy, a job in the
@@ -363,7 +360,7 @@ time it would be written (KEPT-COPY-NEWEST)."
          (file (tuatara.io:native (tuatara.buffer:buffer-file buffer)))
          (directory (auto-save-directory))
          (copy (auto-save-path file directory))
-         (kept (kept-copy copy)) (seconds *auto-save-wait*)
+         (kept (kept-copy copy))
          (job (make-auto-save-job buffer (tuatara.buffer:buffer-content-number buffer) copy)))
     (setf (tuatara.buffer:buffer-local buffer 'auto-save-job) job
           (tuatara.buffer:buffer-local buffer 'auto-save-seen) nil)
@@ -373,8 +370,7 @@ time it would be written (KEPT-COPY-NEWEST)."
      job
      (lambda (job)
        ;; there already as a rule (MAKE-AUTO-SAVE-DIRECTORY); made for this one file otherwise
-       (let ((*evidence-writing-wait* seconds))
-         (tuatara.io:with-file-at-once (copy) (tuatara.io:ensure-private-directory directory)))
+       (tuatara.io:with-file-at-once (copy) (tuatara.io:ensure-private-directory directory))
        (sb-thread:with-mutex ((kept-copy-lock kept))
          (when (eq job (kept-copy-newest kept)) (write-auto-save rope file copy))))
      :name "tuatara auto-save")))

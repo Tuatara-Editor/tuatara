@@ -263,6 +263,22 @@ directories too: a line each, its path, inode, size and time, in order."
                    (declare (ignore text))
                    (is equal before after "~a" words)
                    (true (search "the terminal, process" (file-text (funcall place "chosen/stderr.log"))) "~a" words)))
+            (try "evidence by an entry with a *"
+                 (lambda (place) (format nil evidence (funcall place "st*te/") (funcall place "c[a]che/")))
+                 (lambda (words place before after text)
+                   (declare (ignore place text))
+                   (is equal before after "~a" words)))
+            (try "evidence a link leads to"
+                 (lambda (place)
+                   (ensure-directories-exist (funcall place "cases/1/"))
+                   (sb-posix:symlink (funcall place "state") (funcall place "cases/1/state"))
+                   (sb-posix:symlink (funcall place "cache") (funcall place "cases/1/cache"))
+                   (format nil evidence (funcall place "cases/*/state/") (funcall place "cases/*/cache/")))
+                 (lambda (words place before after text)
+                   (declare (ignore place))
+                   (is equal before after "~a" words)
+                   ;; the text no copy may keep is said to be lost, once
+                   (is = 1 (cl-ppcre:count-matches "(?m)^Tuatara stopped.*they are lost" text) "~a: ~a" words text)))
             (try "no evidence"
                  (lambda (place) (declare (ignore place)) (format nil "(print 1 *error-output*)~%"))
                  (lambda (words place before after text)
@@ -271,6 +287,68 @@ directories too: a line each, its path, inode, size and time, in order."
                      (true (search "the terminal, process" log) "~a: ~a" words log)
                      (true (search "Tuatara stopped with no one to ask" log) "~a: ~a" words log))
                    (is equal "of old" (file-text (funcall place "cache/tuatara/stderr.log.1")) "~a" words)))))))))
+
+(define-test (ending ended-while-evidence-is-looked-for)
+  ;; SIGTERM as a save looks for the file's other names in evidence, as a directory is looked through before it is
+  ;; deleted, in a job too, and as a silent drive is asked about: the editor ends in time, the changes in the copy, the
+  ;; file and the directory as they were
+  (with-test-directory (dir)
+    (let ((image (make-editor-image dir)) (count 0) (save (format nil "~c~c" (code-char 24) (code-char 19))))
+      (when (true (and image t) "the image made")
+        (flet ((try (words shown keys &key link entry far forms)
+                 (let* ((place (namestring (ensure-directories-exist
+                                            (merge-pathnames (format nil "l~d/" (incf count)) dir))))
+                        (table (concatenate 'string place "mounts")))
+                   (flet ((place (name) (concatenate 'string place name)))
+                     (dotimes (i 60)
+                       (ensure-directories-exist (place (format nil "ev/~d/" i)))
+                       (ensure-directories-exist (place (format nil "gone/~d/" i))))
+                     (ensure-directories-exist (place "far/1/evidence/"))
+                     (put-file (place "kept.txt") "kept")
+                     (when link (sb-posix:link (place "kept.txt") (place "second.txt")))
+                     (mounts-with-far (and far (list (list (place "far/")))) table)
+                     (let ((editor (apply #'start-editor-in-terminal
+                                          image place
+                                          `(setf tuatara-user:*evidence-directories* (list ,(place entry))
+                                                 tuatara.defaults::*mounts-info-file* ,table)
+                                          '(sb-int:encapsulate 'tuatara.defaults::path-answers-p 'silent
+                                            (lambda (function path) (declare (ignore function path)) nil))
+                                          ;; once the text is typed each directory takes its time, as on a slow drive
+                                          '(sb-int:encapsulate 'tuatara.io:directory-entries 'slow
+                                            (lambda (function directory &rest more)
+                                              (when (and (some #'tuatara.buffer:buffer-modified-p
+                                                               tuatara.buffer:*buffers*)
+                                                         (or (search "/ev/" directory) (search "/gone/" directory)))
+                                                (sleep 1))
+                                              (apply function directory more)))
+                                          (funcall forms #'place))))
+                       (when editor
+                         (type-in-terminal editor "itext ")
+                         (true (wait-until (lambda () (search "text" (editor-text editor))) 10) "~a: typed" words)
+                         (sleep 3/2)
+                         (type-in-terminal editor keys)
+                         (when shown
+                           (true (wait-until (lambda () (search shown (editor-text editor))) 15) "~a: shown, not ~a" words
+                                 (editor-text editor)))
+                         (sleep 1/2)
+                         (let ((start (get-internal-real-time)))
+                           (multiple-value-bind (code copy text) (ended-by editor sb-unix:sigterm)
+                             (true (< (tuatara.runtime:seconds-since start) 15) "~a: in time" words)
+                             (is eql 0 code "~a: ~a" words text)
+                             (is equal "text kept" copy "~a" words)))
+                         (is string= "kept" (file-text (place "kept.txt")) "~a" words)
+                         (is = 60 (length (uiop:subdirectories (place "gone/"))) "~a" words)))))))
+          (try "a save" nil save :link t :entry "e*/" :forms (constantly '()))
+          (try "a deletion" "Looking through" "" :entry "e*/"
+               :forms (lambda (place)
+                        (list (changes-shown-form `(tuatara.io:delete-tree ,(funcall place "gone"))))))
+          (try "a job" nil "" :entry "e*/"
+               :forms (lambda (place)
+                        (list (changes-shown-form
+                               `(tuatara.defaults::work-later nil "deleting"
+                                                              (lambda () (tuatara.io:delete-tree ,(funcall place "gone")))
+                                                              #'identity :at-exit :stop)))))
+          (try "a question" "not answering?" save :entry "far/*/evidence/" :far t :forms (constantly '())))))))
 
 (define-test (ending ends-at-once-with-no-copy-kept)
   ;; the state directory in evidence, named by a setting or the standard one with nothing made in it, and an error
@@ -519,7 +597,7 @@ written as the init file is read."
 (define-test (ending writing-begins-however-the-init-file-ends)
   ;; the init file read, none there, a line failed, not closed, not readable and given up with C-g: what waited is
   ;; written, nothing is locked, and *Init file* tells what went wrong, a package compiled meanwhile not among it. With
-  ;; an entry of *evidence-directories* that cannot be read nothing is written
+  ;; an entry of *evidence-directories* that cannot be read the file is locked, and only Tuatara's own files are written
   (with-test-directory (dir)
     (let ((image (make-editor-image dir)) (count 0))
       (when (true (and image t) "the image made")
@@ -538,18 +616,17 @@ written as the init file is read."
                      (sb-posix:chmod (concatenate 'string place name) #o700))
                    (dolist (name '("state" "cache"))
                      (sb-posix:chmod (concatenate 'string place name) #o700))
-                   (let* ((before (files-as-they-are place '("state" "cache")))
-                          (editor (start-client-in-terminal
-                                   image place '()
-                                   `((setf tuatara.defaults:*config-file* ,init
-                                           tuatara-user:*package-ask-before-loading* nil)
-                                     (push (lambda (editor)
-                                             (declare (ignore editor))
-                                             (with-open-file (out ,told :direction :output :if-exists :supersede)
-                                               (write-string (or (tuatara.defaults::init-file-report-text) "") out))
-                                             nil)
-                                           tuatara.command:*tick-functions*))
-                                   :meanwhile meanwhile)))
+                   (let ((editor (start-client-in-terminal
+                                  image place '()
+                                  `((setf tuatara.defaults:*config-file* ,init
+                                          tuatara-user:*package-ask-before-loading* nil)
+                                    (push (lambda (editor)
+                                            (declare (ignore editor))
+                                            (with-open-file (out ,told :direction :output :if-exists :supersede)
+                                              (write-string (or (tuatara.defaults::init-file-report-text) "") out))
+                                            nil)
+                                          tuatara.command:*tick-functions*))
+                                  :meanwhile meanwhile)))
                      (when editor
                        (sleep 1)
                        (let ((said (substitute #\Space #\Newline (file-text told))))
@@ -564,18 +641,13 @@ written as the init file is read."
                        (unless locked (type-in-terminal editor "itext ") (sleep 1))
                        (multiple-value-bind (code copy text) (ended-by editor sb-unix:sigterm)
                          (is eql 0 code "~a: ~a" words text)
-                         (unless locked (is equal "text kept" copy "~a: not locked" words)))
+                         (is equal (if locked nil "text kept") copy "~a: ~:[not ~;~]locked" words locked))
                        (when package
                          (true (probe-file (concatenate 'string place "loaded")) "~a: the package loaded" words))
-                       (if locked
-                           (is equal before (files-as-they-are place '("state" "cache")) "~a" words)
-                           (progn
-                             (true (probe-file (concatenate 'string place "cache/tuatara/stderr.log"))
-                                   "~a: the log" words)
-                             (is eql (if package 1 0)
-                                 (count-if (lambda (line) (search ".fasl " line))
-                                           (files-as-they-are place '("cache")))
-                                 "~a: in the cache" words))))))))
+                       (true (probe-file (concatenate 'string place "cache/tuatara/stderr.log")) "~a: the log" words)
+                       (is eql (if package 1 0)
+                           (count-if (lambda (line) (search ".fasl " line)) (files-as-they-are place '("cache")))
+                           "~a: in the cache" words))))))
           (try "read" "" nil)
           (try "none there" nil nil :package nil)
           (try "a line failed" "(car 1)" "line 3 failed. The rest of it holds.")

@@ -103,7 +103,7 @@
     ("C-M-s" literal-search-forward)
     ("C-M-r" literal-search-backward)
     ("M-%" query-replace)
-    ("M-s g" search-in-files) ("M-q" fill-paragraph) ("C-M-\\" indent-region)
+    ("M-s g" search-in-files) ("M-s l" search-look-alikes) ("M-q" fill-paragraph) ("C-M-\\" indent-region)
     ("C-x f" set-fill-column) ("C-x i" insert-formatted-note-template)
     ("M-u" upcase-word) ("M-l" downcase-word) ("M-c" capitalize-word)
     ("C-x C-u" upcase-region) ("C-x C-l" downcase-region)
@@ -200,7 +200,8 @@ on, so that a setting written wrong never stops the editor starting."
     ("C-x 4" "other window")
     ("C-x 5" "other frame")
     ("C-x RET" "input method")
-    ("C-x /" "filters"))
+    ("C-x /" "filters")
+    ("M-s" "search"))
   "What the key hints call the prefixes of the standard keys.")
 
 ;;; C-c in every mode
@@ -322,6 +323,7 @@ the mode line."
   (install-next-place)
   (tuatara.compile:install-compile)
   (install-search-results)
+  (install-look-alikes)
   (install-state-lists)
   (install-indexes)
   ;; here, after the recorded keys' part of the mode line, for the same reason

@@ -281,6 +281,20 @@ descriptor and path, or NIL when CANCEL's car turned true first."
         (tuatara.runtime:ignoring-errors-reported ("taking away the backup ~a" path) (sb-posix:unlink path))))
     (and done (values fd path))))
 
+(defun take-away-part-written (fd path)
+  "Take away the file at PATH, which a write that failed made, open as file
+descriptor (FD), when PATH still names that very file. NIL when no part of the
+text is left anywhere, else that there is one, as words."
+  (let ((made (tuatara.runtime:ignoring-errors-reported ("examining ~a" path) (fd-stamp fd path))))
+    (unless (and made
+                 (or (zerop (stamp-nlink made))
+                     (and (same-stamped-file-p made (path-stamp path :follow nil :failure nil))
+                          (= 1 (stamp-nlink made))
+                          (tuatara.runtime:ignoring-errors-reported ("taking away ~a" path)
+                            (sb-posix:unlink (native path))
+                            t))))
+      "the file made for it could not be taken away and may hold a part of the text")))
+
 (defun write-in-place (rope target existing &key mappings (backup t) (sync t) whole cancel progress nofollow mode
                                                 (guard t))
   "Overwrite TARGET with ROPE where it is, for a file that must keep its inode
@@ -290,7 +304,9 @@ file no longer the one EXISTING describes is refused just before it is opened
 \(CHECK-UNCHANGED). With BACKUP, a copy of the old content is made first and
 MAPPINGS still reading TARGET's octets move onto it, so that nothing reads the
 file while it is rewritten; the copy is removed once the new content is on
-disk, and kept, with its name in the error, when the write fails. WHOLE writes
+disk, and kept, with its name in the error, when the write fails. A file that
+was not there is taken away again when the write fails, that very file alone, or
+the error says that a part of the text may be left in it. WHOLE writes
 the text with one call, as the files of pseudo file systems want. CANCEL is
 heeded until the file itself is touched. Returns :DONE, or :STOPPED."
   (when existing
@@ -334,8 +350,7 @@ heeded until the file itself is touched. Returns :DONE, or :STOPPED."
                     ;; nothing was written: the backup is not needed
                     (drop-backup)
                     (fail "open for writing" target (sb-posix:syscall-errno e)))))
-             (made (and (not existing) (tuatara.runtime:ignoring-errors-reported ("examining ~a" target)
-                                         (fd-stamp fd target)))))
+             (written nil) (left nil))
         (tuatara.runtime:handling-errors-reported ("writing ~a" target)
             (unwind-protect
                  (progn
@@ -351,23 +366,20 @@ heeded until the file itself is touched. Returns :DONE, or :STOPPED."
                      (give-mode fd mode target))
                    (when sync (flush-fd fd target))
                    (when progress
-                     (funcall progress (tuatara.text:rope-octet-length rope) (tuatara.text:rope-octet-length rope))))
+                     (funcall progress (tuatara.text:rope-octet-length rope) (tuatara.text:rope-octet-length rope)))
+                   (setf written t))
+              (unless (or existing written)
+                (setf left (take-away-part-written fd target)))
               (sb-posix:close fd))
           (writing-refused (e)
             (drop-backup)
-            ;; the file made here for this write, empty, is not left behind: that very file alone
-            (unless existing
-              (let ((there (path-stamp target :follow nil :failure nil)))
-                (when (and made (same-stamped-file-p made there))
-                  (tuatara.runtime:ignoring-errors-reported ("taking away ~a" target)
-                                                            (sb-posix:unlink (native target))))))
             (error e))
           (error (e)
             (when backup-fd (tuatara.runtime:close-fd-quietly backup-fd "the backup of ~a" target))
             (error 'file-system-error :operation "write" :path target
-                   :reason (format nil "~a~@[; the old content is kept in ~a~]"
+                   :reason (format nil "~a~@[; the old content is kept in ~a~]~@[; ~a~]"
                                    (if (typep e 'file-system-error) (file-system-error-reason e) e)
-                                   backup-path)))))
+                                   backup-path left)))))
       (drop-backup)
       :done)))
 
@@ -391,7 +403,7 @@ when it is not there, and its FILE-SYSTEM-CLASS, once it is seen that it can be 
 \(CHECK-SAVE-TARGET, EXPECTED as WRITE-TEXT-FILE has it). A save in place of it cut short
 is put right first, so that it is the file last read. Refused (WRITING-REFUSED) where
 nothing may be written."
-  (let ((target (if follow-links (resolve-links path) (expand-path path))))
+  (let ((target (if follow-links (resolve-links path :writing "save") (expand-path path))))
     (check-writing target "save")
     (let* ((stamp (path-stamp target :follow follow-links))
            (existing (or (recover-before-saving target stamp) stamp))
@@ -414,65 +426,46 @@ target), and true when only the changes were written, in place
 \(WRITE-CHANGES-IN-PLACE), MAPPINGS still reading the file where it is
 unchanged; or :STOPPED when CANCEL stopped it with the file untouched. Refused
 \(WRITING-REFUSED) where nothing may be written, looked at again on the file
-opened when it is written in place. While some place is refused
-\(WRITING-REFUSED-ANYWHERE-P), a file with other names is never written in
-place, for one of them may be in such a place: it is saved as a file of its
-own, its other names keeping what they held, and that is told (TELL-WRITING)."
-  (multiple-value-bind (target existing class) (save-target-found path expected follow-links)
-    (let* ((directory (parent-path target))
-           (in-place nil)
-           (names (and existing (stamp-nlink existing)))
-           ;; another name of it may be evidence: written as a file of its own, never in place
-           (apart (and names (> names 1) (not (eq class :pseudo)) (writing-refused-anywhere-p)))
-           (result
-             (cond ((eq class :pseudo)
-                    (write-in-place rope target existing :backup nil :sync nil :whole t :guard nil
-                                                         :nofollow (not follow-links) :mode mode))
-                   ((and (not apart)
-                         (or (and names (> names 1))
-                             (and existing (not (can-give-owner-p existing)))
-                             (not (writable-p directory))))
-                    (write-in-place rope target existing :mappings mappings :cancel cancel :progress progress
-                                                         :nofollow (not follow-links) :mode mode))
-                   (t (when (and apart (not (writable-p directory)))
-                        (error 'file-system-error :operation "save" :path target
-                                                  :reason (format nil "it has ~d names, so it is saved as a file of ~
-                                                                       its own beside them, and ~a may not be written ~
-                                                                       in"
-                                                                  names (native directory))))
-                      (let* ((plan (and *ext4-save-in-place* mappings existing (not apart) (not mode)
-                                        (eq class :local)
-                                        (not (shares-blocks-p directory))
-                                        (in-place-plan rope existing mappings)))
-                             (r (or (and plan
-                                         (setf in-place (write-changes-in-place rope target existing plan
-                                                                                :mappings mappings :cancel cancel
-                                                                                :progress progress)))
-                                    (write-by-rename rope target existing :cancel cancel :progress progress
-                                                                          :nofollow (not follow-links) :mode mode))))
-                        (cond ((and (eq r :refused) apart)
-                               (error 'writing-refused :operation "save" :path target
-                                                       :reason (format nil "it has ~d names, one may be in an ~
-                                                                            evidence directory, and it cannot be ~
-                                                                            saved as a file of its own here" names)))
-                              ((eq r :refused)
-                               (write-in-place rope target existing :mappings mappings :cancel cancel :progress progress
-                                                                    :nofollow (not follow-links) :mode mode))
-                              (t (when (and apart (eq r :done))
-                                   (tell-writing (format nil "~a had ~d names: saved as a file of its own, the others ~
-                                                              keep what they held, as one of them may be evidence"
-                                                         (native target) names)))
-                                 r)))))))
-      (if (eq result :stopped)
-          :stopped
-          (values (path-stamp target :follow follow-links) target (eq in-place :done))))))
+opened when it is written in place, and for a file another name of which is in
+such a place."
+  (with-places-looked-at-once ()
+    (multiple-value-bind (target existing class) (save-target-found path expected follow-links)
+      (let* ((directory (parent-path target))
+             (in-place nil)
+             (names (and existing (stamp-nlink existing)))
+             (result
+               (cond ((eq class :pseudo)
+                      (write-in-place rope target existing :backup nil :sync nil :whole t :guard nil
+                                                           :nofollow (not follow-links) :mode mode))
+                     ((or (and names (> names 1))
+                          (and existing (not (can-give-owner-p existing)))
+                          (not (writable-p directory)))
+                      (write-in-place rope target existing :mappings mappings :cancel cancel :progress progress
+                                                           :nofollow (not follow-links) :mode mode))
+                     (t (let* ((plan (and *ext4-save-in-place* mappings existing (not mode)
+                                          (eq class :local)
+                                          (not (shares-blocks-p directory))
+                                          (in-place-plan rope existing mappings)))
+                               (r (or (and plan
+                                           (setf in-place (write-changes-in-place rope target existing plan
+                                                                                  :mappings mappings :cancel cancel
+                                                                                  :progress progress)))
+                                      (write-by-rename rope target existing :cancel cancel :progress progress
+                                                                            :nofollow (not follow-links) :mode mode))))
+                          (if (eq r :refused)
+                              (write-in-place rope target existing :mappings mappings :cancel cancel :progress progress
+                                                                   :nofollow (not follow-links) :mode mode)
+                              r))))))
+        (if (eq result :stopped)
+            :stopped
+            (values (path-stamp target :follow follow-links) target (eq in-place :done)))))))
 
 ;;; Files written together
 
 (defun new-copy-refusal (path)
   "Why no new file can be written beside the file a save as PATH writes and take its place,
 in words, or NIL when one can."
-  (let* ((target (resolve-links path)) (existing (path-stamp target)) (directory (parent-path target)))
+  (let* ((target (resolve-links path :writing "save")) (existing (path-stamp target)) (directory (parent-path target)))
     (cond ((eq (directory-class directory) :pseudo) "it is one of the system's own files")
           ((null existing) (and (not (writable-p directory)) "nothing can be made in its directory"))
           ((> (stamp-nlink existing) 1) "the file has a second name (a hard link)")
@@ -573,34 +566,35 @@ a list, for each a list of its new stamp and the file written, or, when one coul
 its place after others had, of NIL, why, in words, and the file its new text is in. Returns :STOPPED when CANCEL
 stopped it, and signals what went wrong, with every file as it was. PROGRESS is called with
 the path, the octets written and their total."
-  (let ((copies (loop for (path expected) in files
-                      collect (multiple-value-bind (target existing) (save-target-found path expected t)
-                                (let ((why (new-copy-refusal target)))
-                                  (when why (error 'file-system-error :operation "save" :path target :reason why)))
-                                (make-new-copy target existing))))
-        (placed nil))
-    (unless (= (length copies) (length (remove-duplicates copies :key #'new-copy-target :test #'equal)))
-      (refuse "Two of the texts to save together are of one file"))
-    (flet ((stopped-p () (and cancel (car cancel))))
-      (unwind-protect
-           (progn
-             (loop for copy in copies
-                   for (nil nil text) in files
-                   do (when (stopped-p) (return-from write-text-files :stopped))
-                      (setf (new-copy-text copy) (funcall text)))
-             (loop for copy in copies
-                   for (path) in files
-                   do (unless (write-beside copy cancel
-                                            (let ((path path))
-                                              (and progress
-                                                   (lambda (done total) (funcall progress path done total)))))
-                        (return-from write-text-files :stopped)))
-             (setf placed (put-copies-in-place copies #'stopped-p))
-             (if placed (mapcar #'new-copy-result copies) :stopped))
-        ;; once one has taken its place, the others' new texts may be all there is of what went from it
-        (unless (or placed (some #'new-copy-placed copies))
-          (dolist (copy copies)
-            (when (new-copy-temp copy) (take-away-new-copy (new-copy-temp copy)))))))))
+  (with-places-looked-at-once ()
+    (let ((copies (loop for (path expected) in files
+                        collect (multiple-value-bind (target existing) (save-target-found path expected t)
+                                  (let ((why (new-copy-refusal target)))
+                                    (when why (error 'file-system-error :operation "save" :path target :reason why)))
+                                  (make-new-copy target existing))))
+          (placed nil))
+      (unless (= (length copies) (length (remove-duplicates copies :key #'new-copy-target :test #'equal)))
+        (refuse "Two of the texts to save together are of one file"))
+      (flet ((stopped-p () (and cancel (car cancel))))
+        (unwind-protect
+             (progn
+               (loop for copy in copies
+                     for (nil nil text) in files
+                     do (when (stopped-p) (return-from write-text-files :stopped))
+                        (setf (new-copy-text copy) (funcall text)))
+               (loop for copy in copies
+                     for (path) in files
+                     do (unless (write-beside copy cancel
+                                              (let ((path path))
+                                                (and progress
+                                                     (lambda (done total) (funcall progress path done total)))))
+                          (return-from write-text-files :stopped)))
+               (setf placed (put-copies-in-place copies #'stopped-p))
+               (if placed (mapcar #'new-copy-result copies) :stopped))
+          ;; once one has taken its place, the others' new texts may be all there is of what went from it
+          (unless (or placed (some #'new-copy-placed copies))
+            (dolist (copy copies)
+              (when (new-copy-temp copy) (take-away-new-copy (new-copy-temp copy))))))))))
 
 (defun protected-mappings (buffer)
   "The mappings of BUFFER that read its file's own octets, which a write in place must move first."
@@ -761,18 +755,18 @@ taken its place: BUFFER is saved now."
       (take-away-new-copy left))))
 
 (defun begin-save (buffer path force)
-  "Begin a save of BUFFER as PATH, on the editor's thread, as every save
-begins: refused when BUFFER cannot be saved there (CHECK-SAVABLE) or is being
-saved already, and with FILE-CHANGED-ON-DISK when the file there is not as the
-buffer last read or saved it, unless FORCE; a file with the journal of a save
-in place cut short beside it is put right first and checked then, as it is
-written (WRITE-TEXT-FILE). The transform may ask something first, BUFFER's text
-changing while the answer is waited for: what is saved is the text as it is
-once it was answered. It is refused when the buffer's file has another name by
-then, renamed or saved elsewhere meanwhile. Six values: PATH in full, the stamp
-the file is expected to have (SAVE-EXPECTED), BUFFER's version and its content
-number, the transform of its text (HOST-SAVE-TRANSFORM) and the mappings the
-writing must leave whole."
+  "Begin a save of BUFFER as PATH, on the editor's thread, as every save begins:
+refused when BUFFER cannot be saved there (CHECK-SAVABLE) or is being saved
+already, and with FILE-CHANGED-ON-DISK when the file there is not as the buffer
+last read or saved it, unless FORCE; a file with the journal of a save in place
+cut short beside it is put right first and checked then, as it is written
+\(WRITE-TEXT-FILE). A question may be asked first, of a drive not answering
+\(ASK-BEFORE-WRITING) or by the transform, BUFFER's text changing while the
+answer is waited for: what is saved is the text as it is once it was answered.
+It is refused when the buffer's file has another name by then, renamed or saved
+elsewhere meanwhile. Six values: PATH in full, the stamp the file is expected to
+have (SAVE-EXPECTED), BUFFER's version and its content number, the transform of
+its text (HOST-SAVE-TRANSFORM) and the mappings the writing must leave whole."
   (flet ((check (listed)
            ;; one never listed, as a program may save, counts as there
            (when (and listed (not (tuatara.buffer:live-buffer-p buffer)))
@@ -785,11 +779,12 @@ writing must leave whole."
            (own (equal path (tuatara.buffer:buffer-file buffer)))
            (expected (save-expected buffer path force)))
       (unless (or (eq expected :any) (eq (tuatara.buffer:buffer-local buffer :file-class) :pseudo))
-        (let* ((target (resolve-links path))
+        (let* ((target (resolve-links path :writing "save"))
                (existing (tuatara.runtime:ignoring-errors-reported ("examining ~a" path)
                            (path-stamp target))))
           (unless (or (null existing) (and expected (same-content-p expected existing)) (journal-there-p target))
             (error 'file-changed-on-disk :path path))))
+      (ask-before-writing path "save")
       (let* ((listed (tuatara.buffer:live-buffer-p buffer)) (begun nil)
              (transform (host-save-transform tuatara.runtime:*host* buffer path)))
         ;; looked at again, for another save, a revert or a kill may have come while a question waited

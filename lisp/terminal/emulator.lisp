@@ -459,7 +459,8 @@ drawn. Returns the EMULATOR; an error when the library cannot be loaded."
            ;; a cell's pixels, by which the library sizes pictures not given a size in cells
            (when (and (plusp cell-width) (plusp cell-height))
              (resize-library emulator columns rows cell-width cell-height))
-           (set-size-option terminal (vt :opt-scrollback-max-bytes) scrollback-bytes)
+           ;; the line limit is kept a page of lines at a time: none at all only by a limit of no octets
+           (set-size-option terminal (vt :opt-scrollback-max-bytes) (if (zerop scrollback-lines) 0 scrollback-bytes))
            (%ghostty-terminal-set terminal (vt :opt-userdata) (sb-sys:int-sap id))
            (%ghostty-terminal-set terminal (vt :opt-write-pty)
                                   (sb-alien:alien-sap (sb-alien:alien-callable-function 'tuatara-terminal-write-pty)))

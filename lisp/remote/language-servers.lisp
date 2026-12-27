@@ -262,7 +262,7 @@ there would not use what is in it."
 (defun refuse-on-evidence (host)
   "Refuse when the directory language servers are kept in on HOST is evidence
 \(REMOTE-EVIDENCE-WORDS), named from the root there, as it may not exist yet."
-  (when (evidence-rules)
+  (when (kept-places-now)
     (let ((why (remote-evidence-words host (concatenate 'string (string-right-trim "/" (remote-real-path host "")) "/"
                                                         tuatara.lsp:*brought-language-servers-directory*))))
       (when why (refuse "~a" why)))))

@@ -43,6 +43,12 @@ words, or NIL (USER-GRAMMAR-STORE).")
 (sb-ext:defglobal **directories-found** nil
   "What GRAMMAR-DIRECTORIES last found, (WHAT-IT-DEPENDS-ON . DIRECTORIES).")
 
+(sb-ext:defglobal **no-helper-program** nil
+  "What was found of the program that parses when it was last looked for and none
+could be used: (STALE . SETTINGS), STALE the path of one of another protocol or
+NIL when there was none, SETTINGS the values of what says where it is looked for,
+as they were (HELPER-PROGRAM-MISSING-P); NIL when one was found, or none looked for.")
+
 (defun store-refused-why ()
   "Why the directory of grammars you added and turned on cannot be used, in
 words, as USER-GRAMMAR-STORE last found; NIL when it can."
@@ -89,10 +95,12 @@ source tree's build/grammars/."
   "The directories searched, in order, for the program that parses and the
 grammars: Tuatara's own (OWN-GRAMMAR-DIRECTORIES), then the copies of the
 grammars you added and turned on (USER-GRAMMAR-STORE), never taken in place
-of one of Tuatara's. Looked for again with FRESH, as a helper is started, or
+of one of Tuatara's. Looked for again with FRESH, which has the program that
+parses looked for again too, as a helper is started or a grammar turned on, or
 when the settings and environment variables they come from change, or the
 store is made; else the same list as before, found without touching the
 file system."
+  (when fresh (setf **no-helper-program** nil))
   (let ((found **directories-found**)
         (depends (list *grammar-directories* tuatara-user:*state-directory* tuatara.runtime:*source-tree*
                        (tuatara.runtime:own-variable "XDG_STATE_HOME") (tuatara.runtime:own-variable "HOME"))))
@@ -805,6 +813,32 @@ protocol, and has not been written since."
   (let ((entry (assoc (uiop:native-namestring program) **stale-helper-programs** :test #'string=)))
     (and entry (eql (cdr entry) (ignore-errors (file-write-date program))))))
 
+(defun usable-helper-program (directories)
+  "The program that parses in DIRECTORIES (SYNTAX-HELPER-PROGRAM), or NIL when
+there is none or it gives another protocol (STALE-HELPER-PROGRAM-P): that is
+remembered, so that it is not looked for again each time text is shown
+\(HELPER-PROGRAM-MISSING-P). Complexity: a few looks at the file system for each
+of DIRECTORIES."
+  (let* ((program (syntax-helper-program directories)) (stale (and program (stale-helper-program-p program))))
+    (setf **no-helper-program** (and (or (null program) stale)
+                                     (list program *grammar-directories* tuatara-user:*state-directory*
+                                           tuatara.runtime:*source-tree* *helper-program*)))
+    (and (not stale) program)))
+
+(defun helper-program-missing-p ()
+  "True when no program that parses could be used as it was last looked for
+\(USABLE-HELPER-PROGRAM), and nothing changed since that could bring one: the
+settings that say where it is looked for are the same, no grammar was turned on
+or off since, and one of another protocol has not been written anew. Costs a few
+comparisons, no look at the file system and no memory; for a program of another
+protocol, one look at when it was written."
+  (let ((found **no-helper-program**))
+    (and found
+         (destructuring-bind (stale directories state tree name) found
+           (and (eq directories *grammar-directories*) (eq state tuatara-user:*state-directory*)
+                (eq tree tuatara.runtime:*source-tree*) (eq name *helper-program*)
+                (or (null stale) (stale-helper-program-p stale)))))))
+
 (defun note-stale-helper (program protocol)
   "Note that the helper program PROGRAM (its path, or NIL) gave PROTOCOL (a
 number, or NIL for none) and not +HELPER-PROTOCOL+: said in the debug log,
@@ -856,8 +890,8 @@ and another only when *SYNTAX-HELPER-UNCONFINED* says so, a process of its own
 not shut in. AT-ONCE, when another start is under way, or this one takes more
 than a moment, gives :BUSY (TUATARA.IO:IN-STARTER), which HELD says the caller
 holds already."
-  (let ((program (syntax-helper-program directories)))
-    (when (and program (not (stale-helper-program-p program)))
+  (let ((program (usable-helper-program directories)))
+    (when program
       (multiple-value-bind (mine theirs) (socket-pair)
         (let* ((places (mapcar #'uiop:native-namestring (remove-if-not #'uiop:directory-exists-p directories)))
                (memory *syntax-helper-memory*)
@@ -1080,7 +1114,10 @@ own); on the core's own host, on none.")
 directories there are now, started when there is none, one at a time, those
 kept for other directories ended; NIL when it cannot be. On a thread that
 must not wait (WAITING-ALLOWED-P), NIL while it is not running, and it is
-started in the background, the editor woken once it is."
+started in the background, the editor woken once it is; not started, nor looked
+for again, while there is no program for it (HELPER-PROGRAM-MISSING-P)."
+  (when (helper-program-missing-p)
+    (return-from kept-helper nil))
   (let ((key (cons kind (grammar-directories))))
     (when (helpers-refused-p kind)
       (return-from kept-helper (refuse-unconfined t)))
@@ -1101,7 +1138,8 @@ started in the background, the editor woken once it is."
                         (mapc #'stop-helper old)))
                     helper)))
             (let ((cell (assoc kind **kept-starting**)))
-              (unless (shiftf (cdr cell) t)
+              (unless (or (cdr cell) (null (usable-helper-program (cdr key))))
+                (setf (cdr cell) t)
                 (start-in-background (lambda () (kept-helper kind))
                                      (lambda () (setf (cdr cell) nil))))
               nil)))))
@@ -1137,13 +1175,15 @@ killed buffer's helper is ended without it (FORGET-BUFFER-HELPER).")
   "Start a helper of its own (:OWN), room made for it first; KEPT when it is
 never to be ended for room, BUFFER the one whose text it parses. When BUFFER
 has a helper running by then, started meanwhile by another thread, that one;
-NIL when none can be had, or BUFFER is killed, before or while it starts.
+NIL when none can be had (HELPER-PROGRAM-MISSING-P), or BUFFER is killed, before or while it starts.
 AT-ONCE, for a thread that must not wait: :BUSY at once when another start
 or making room is under way, room made only once the start is had, helpers
 ended for room not waited for, and the start given up on (:BUSY) when it
 takes more than a moment."
   (when (helpers-refused-p :own)
     (return-from start-own-helper (refuse-unconfined nil)))
+  (when (helper-program-missing-p)
+    (return-from start-own-helper nil))
   (unless (sb-thread:grab-mutex **room-lock** :waitp (not at-once))
     (return-from start-own-helper :busy))
   (unwind-protect
@@ -1203,7 +1243,9 @@ On one that may not, as the editor's own, it is one set going now when the
 sandbox is known and no other start holds it up. That waits for nothing, the
 program's readiness waited for by the first parse in the background. Else NIL,
 and it is started in the background, the editor woken (HOST-WAKE) once it is,
-the text shown uncoloured meanwhile."
+the text shown uncoloured meanwhile. Where there is no program that parses, it is
+looked for once, here, and nothing is started until something changed that could
+bring one (HELPER-PROGRAM-MISSING-P)."
   (let ((own (tuatara.buffer:buffer-local buffer :syntax-helper)))
     (cond ((and own (helper-alive own) (not (buffer-text-trusted-p buffer))) own)
           ((waiting-allowed-p) (buffer-helper buffer))
@@ -1212,12 +1254,15 @@ the text shown uncoloured meanwhile."
            (when own (forget-buffer-helper buffer))
            (kept-helper :shared))
           ((helpers-refused-p :own) (refuse-unconfined nil))
+          ((helper-program-missing-p) nil)
           ;; the sandbox known and no other start under way: set going now,
           ;; which takes no waiting for the program to be ready
           ((and (not (eq :unknown (tuatara.io:sandbox-status-now)))
                 (let ((started (start-own-helper :buffer buffer :at-once t)))
                   (and (helper-p started) started))))
-          (t (unless (tuatara.buffer:buffer-local buffer :syntax-helper-starting)
+          (t (unless (or (tuatara.buffer:buffer-local buffer :syntax-helper-starting)
+                         (helper-program-missing-p)
+                         (null (usable-helper-program (grammar-directories))))
                (setf (tuatara.buffer:buffer-local buffer :syntax-helper-starting) t)
                (start-in-background
                 (lambda () (buffer-helper buffer))

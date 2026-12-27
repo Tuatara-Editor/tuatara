@@ -76,9 +76,10 @@
 
 (define-test (stamps said-on-another-thread)
   ;; a message from another thread has the time it was said, not the time it was taken in
-  (fresh-log "*Messages*")
   (multiple-value-bind (f editor) (run-keys "" :text "")
     (declare (ignore f))
+    ;; begun once the session is over: what an editor says as it starts, the first of a process more, is not counted
+    (fresh-log "*Messages*")
     (setf tuatara.command::*running-editor* (cons editor sb-thread:*current-thread*))
     (unwind-protect
          (progn

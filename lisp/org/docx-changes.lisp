@@ -286,34 +286,27 @@ words moved are not listed."
 whatever prefix it writes its names with.")
 
 (defun docx-text-parts ()
-  "The parts of the Word document being read that are XML, the main one first, each
-a list of its name and what its text holds: :CHANGES, tracked ones, :FIELDS, :WORDS,
-or :UNREAD alone for one that cannot be read. What a part is called, what type it is
-given and how relations lead to it say nothing of it (OFFICE-PART-XML-P); the
-relations and the content types themselves are left out. Each text is looked through
-once. Complexity: O(the parts)."
+  "The parts of the Word document being read that are XML (OFFICE-XML-PART-NAMES),
+the main one first, each a list of its name and what its text holds: :CHANGES,
+tracked ones, :FIELDS, :DATA, that of fields, :WORDS, or :UNREAD alone for one
+that cannot be read. Each text is looked through once. Complexity: O(the parts)."
   (let ((kept (office-reading-parts *office-reading*)) (main (office-main-part)))
     (or (gethash :texts kept)
         (setf (gethash :texts kept)
-              (loop for name in (cons main (remove main (mapcar (lambda (entry) (getf entry :name))
-                                                                (office-reading-entries *office-reading*))
-                                                   :test #'string-equal))
-                    when (and (not (cl-ppcre:scan (concatenate 'string "(?i)/\\z|_rels/[^/]*\\.rels\\z|"
-                                                               "\\A(?:\\(\\S+\\) )?\\[Content_Types\\]\\.xml\\z")
-                                                  name))
-                              (office-part-xml-p name))
-                      collect (cons name
-                                    (handler-case
-                                        (let ((text (or (office-reading-text name :keep nil) "")))
-                                          (office-check-stop)
-                                          (loop for (what scanner) in `((:changes ,*docx-change-scanner*)
-                                                                        (:fields "[<:](?:fldSimple|instrText)[\\s/>]")
-                                                                        (:words "(?:>|<!\\[CDATA\\[)[^<>\\w]*\\w"))
-                                                when (cl-ppcre:scan scanner text) collect what))
-                                      (error (condition)
-                                        ;; without its main part there is nothing to show
-                                        (when (string-equal name main) (error condition))
-                                        '(:unread)))))))))
+              (loop for name in (office-xml-part-names main)
+                    collect (cons name
+                                  (handler-case
+                                      (let ((text (or (office-reading-text name :keep nil) "")))
+                                        (office-check-stop)
+                                        (loop for (what scanner) in `((:changes ,*docx-change-scanner*)
+                                                                      (:fields "[<:](?:fldSimple|instrText)[\\s/>]")
+                                                                      (:data "[<:]fldData[\\s/>]")
+                                                                      (:words "(?:>|<!\\[CDATA\\[)[^<>\\w]*\\w"))
+                                              when (cl-ppcre:scan scanner text) collect what))
+                                    (error (condition)
+                                      ;; without its main part there is nothing to show
+                                      (when (string-equal name main) (error condition))
+                                      '(:unread)))))))))
 
 (defun docx-changes-listed ()
   "The tracked changes of the Word document being read, wherever they stand in its

@@ -1676,6 +1676,10 @@ PDF and the Word export alike."
   (org-export-read-options *org-export*)
   (let ((levels '()))
     (org-walk-tree tree (lambda (n)
+                          (when (org-property n :flattened)
+                            (export-note "Text nested deeper than *org-depth-limit* (~d) is written as the note has ~
+                                          it, its markup, comment lines and :noexport: headings too"
+                                         *org-depth-limit*))
                           (case (org-node-type n)
                             (headline (push (org-property n :level) levels))
                             (footnote-definition (setf (gethash (org-property n :label)

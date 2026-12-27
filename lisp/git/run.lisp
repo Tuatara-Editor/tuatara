@@ -241,29 +241,41 @@ be left out (RUN-GIT-PROGRAM). Nothing is looked at while no place is refused."
                             :path (tuatara.io:file-system-error-path e)
                             :reason (tuatara.io:file-system-error-reason e))))))
 
+(defparameter *git-pathspecs-read-only*
+  '("log" "diff" "show" "blame" "grep" "ls-files" "ls-tree" "status" "check-attr" "check-ignore" "hash-object"
+    "update-index" "diff-tree" "diff-index" "diff-files" "cat-file" "rev-list" "shortlog" "describe")
+  "The git commands whose words after a standalone -- are paths of the
+working files, only read, files of evidence among them. Named one by one:
+for others (push, fetch, remote) the words after -- are repositories and
+what to take or give them.")
+
 (defun check-git-places (directory arguments environment)
   "CHECK-GIT-WRITING's looks, refusing in the words of a write refused."
-  (let* ((words (git-command-words arguments))
-         (doing (format nil "run git ~a in" (or (first words) ""))))
-    (multiple-value-bind (here git-dir work-tree others) (git-places directory arguments environment)
-      (let ((top (or work-tree (ignoring-errors-reported ("finding the repository of ~a" here)
-                                 (repository-top here)))))
-        (dolist (place (remove nil (list git-dir top)))
-          (tuatara.io:check-writing place doing))
-        (dolist (place others)
-          (tuatara.io:check-tree-writing place doing))
-        (dolist (path (git-output-paths words))
-          (when (and path (plusp (length path)))
-            (tuatara.io:check-tree-writing (if (uiop:string-prefix-p "/" path) path (tuatara.io:path-join here path))
-                                           (format nil "have git ~a write" (first words)))))
-        (check-git-arguments here arguments (format nil "have git ~a write" (first words)))
-        (when top
-          ;; asked of the tree as it stands now: git writes there, or runs the repository's hooks
-          (let* ((writes (git-writes-work-tree-p arguments))
-                 (holding (directory-holds-evidence-p top :anew t)))
-            (when (and holding writes)
-              (error 'tuatara.io:writing-refused :operation doing :path top :reason holding))
-            holding))))))
+  (tuatara.io:with-places-looked-at-once ()
+    (let* ((words (git-command-words arguments))
+           (doing (format nil "run git ~a in" (or (first words) ""))))
+      (multiple-value-bind (here git-dir work-tree others) (git-places directory arguments environment)
+        (let ((top (or work-tree (ignoring-errors-reported ("finding the repository of ~a" here)
+                                   (repository-top here)))))
+          (dolist (place (remove nil (list git-dir top)))
+            (tuatara.io:check-writing place doing))
+          (dolist (place others)
+            (tuatara.io:check-tree-writing place doing))
+          (dolist (path (git-output-paths words))
+            (when (and path (plusp (length path)))
+              (tuatara.io:check-tree-writing (if (uiop:string-prefix-p "/" path) path (tuatara.io:path-join here path))
+                                             (format nil "have git ~a write" (first words)))))
+          (check-git-arguments here arguments (format nil "have git ~a write" (first words)))
+          (when top
+            (if (git-writes-work-tree-p arguments)
+                ;; asked of the tree as it stands now
+                (let ((holding (tuatara.io:host-tree-writing-refusal tuatara.runtime:*host* top)))
+                  (when holding
+                    (error 'tuatara.io:writing-refused :operation doing :path top :reason holding)))
+                ;; a command that may run the repository's hooks goes by the tree as it stands now too; one that only
+                ;; reads, given often, by what was found some seconds ago
+                (values (directory-holds-evidence-p
+                         top :anew (not (member (first words) *git-pathspecs-read-only* :test #'equal)))))))))))
 
 (defun git-argument-places (word)
   "The paths a word given to git may name: the word itself, what follows its
@@ -273,14 +285,6 @@ first =, and what follows a short option stuck to it (-fPATH)."
                      (let ((equals (position #\= word))) (and equals (list (subseq word (1+ equals)))))
                      (and (> (length word) 2) (char= (char word 0) #\-) (alpha-char-p (char word 1))
                           (list (subseq word 2))))))
-
-(defparameter *git-pathspecs-read-only*
-  '("log" "diff" "show" "blame" "grep" "ls-files" "ls-tree" "status" "check-attr" "check-ignore" "hash-object"
-    "update-index" "diff-tree" "diff-index" "diff-files" "cat-file" "rev-list" "shortlog" "describe")
-  "The git commands whose words after a standalone -- are paths of the
-working files, only read, files of evidence among them. Named one by one:
-for others (push, fetch, remote) the words after -- are repositories and
-what to take or give them.")
 
 (defun git-words-checked (arguments)
   "The words of ARGUMENTS that CHECK-GIT-ARGUMENTS looks at: all of them, but

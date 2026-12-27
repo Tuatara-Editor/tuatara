@@ -317,6 +317,132 @@ that follow: typed ahead, they would find the list as it was."
         (true (find-if (lambda (l) (and (uiop:string-prefix-p "  " l) (search "a.txt" l))) lines))
         (true (find-if (lambda (l) (and (uiop:string-prefix-p "  " l) (search "b.txt" l))) lines))))))
 
+(define-test (rimu-operations taken-out-stay-out)
+  ;; lines taken out of the list stay out when more are, until it is read again
+  (with-operations-tree (dir)
+    (flet ((shown (keys)
+             (let ((lines (rimu-lines (nth-value 1 (ops-session dir keys)))))
+               (loop for name in '("a.txt" "b.txt" "sub")
+                     collect (and (find-if (lambda (l) (search name l)) lines) t)))))
+      (is equal '(nil nil t) (shown (list "g f a . t x t RET K" (laid-out-again) "g f b . t x t RET K"
+                                          (laid-out-again))))
+      (is equal '(t t t) (shown (list "g f a . t x t RET K" (laid-out-again) "g f b . t x t RET K" (laid-out-again) "r"
+                                      (laid-out-again)))))))
+
+(define-test (rimu-operations deleting-for-good-as-set)
+  ;; with *RIMU-DELETE-TO-TRASH* NIL, D and x say that it is for good and ask twice: n to either keeps everything, yes
+  ;; to both takes the files marked and no other, and nothing goes to the trash
+  (let ((tuatara-user:*rimu-delete-to-trash* nil))
+    (loop for (marks key) in '(("m m" "D") ("d d" "x"))
+          do (loop for (answers . left) in '(("n RET" "a.txt" "b.txt") ("y RET n RET" "a.txt" "b.txt") ("y RET y RET"))
+                   do (with-operations-tree (dir)
+                        (let ((f (ops-session dir (format nil "g f a . t x t RET ~a ~a ~a" marks key answers))))
+                          (true (tuatara.frontend.fake:fake-frame-showing f "Delete 2 files for good?"))
+                          (false (tuatara.frontend.fake:fake-frame-showing f "to the trash?"))
+                          (is eq (and (search "y RET" answers) t)
+                              (and (tuatara.frontend.fake:fake-frame-showing f "Really delete 2 files for good?")
+                                   (tuatara.frontend.fake:fake-frame-showing f "It cannot be put back.")
+                                   t))
+                          (is equal (append left '("link" "sub")) (remove "data" (directory-names dir) :test #'string=)
+                              "~a ~a" key answers)
+                          (is string= "gamma" (file-text (here dir "sub/c.txt")))
+                          (false (probe-file (here dir "data/Trash/files/")))))))))
+
+(define-test (rimu-operations trash-that-takes-nothing)
+  ;; a trash whose files/ may not be written in: what was to go there is kept, by D, by a copy and a move over it and by
+  ;; an archive made over it, and that is said
+  (with-operations-tree (dir)
+    (let ((there (namestring (ensure-directories-exist (here dir "there/")))) (files (here dir "data/Trash/files/")))
+      (put-file (here there "a.txt") "old alpha")
+      (put-file (here there "b.tar") "old archive")
+      (ensure-directories-exist (here dir "data/Trash/info/"))
+      (ensure-directories-exist files)
+      (sb-posix:chmod (namestring files) #o500)
+      (unwind-protect
+           (progn
+             (let ((f (ops-session dir "g f a . t x t RET D y" :width 300)))
+               (true (tuatara.frontend.fake:fake-frame-showing f "Moved to the trash 0 files; not done: a.txt")))
+             (loop for (key words) in '(("C" "Copied 0 files") ("M" "Moved 0 files"))
+                   do (let ((f (ops-session dir (asked-then (format nil "g f a . t x t RET ~a C-a C-k ~a C-j" key
+                                                                    (rimu-typed there))
+                                                            "y RET")
+                                            :width 300)))
+                        (true (tuatara.frontend.fake:fake-frame-showing f words "not done: a.txt") "~a" key)
+                        (is string= "alpha" (file-text (here dir "a.txt")))
+                        (is string= "old alpha" (file-text (here there "a.txt")))))
+             (fail (tuatara.defaults::write-archive (list (namestring (here dir "a.txt")))
+                                                    (namestring (here there "b.tar")) :replace t)
+                 tuatara.io:file-system-error)
+             (is string= "old archive" (file-text (here there "b.tar")))
+             (is equal '("a.txt" "b.tar") (directory-names there))
+             (is equal '() (directory-names (here dir "data/Trash/info/"))))
+        (sb-posix:chmod (namestring files) #o700)))))
+
+(define-test (rimu-operations archive-replaced-put-back)
+  ;; an archive made over another whose name the new one then cannot have: the old one is put back and nothing of it
+  ;; stays in the trash; when that fails too, or another file has the name by then, the trash and its name there are said
+  (loop for (failing taken) in '((1 nil) (2 nil) (1 t))
+        do (with-operations-tree (dir)
+             (let* ((archive (namestring (here dir "sub/old.tar"))) (calls 0) (rename (fdefinition 'tuatara.io:rename-path)))
+               (put-file archive "old archive")
+               ;; one of the name in the trash already, so that the new name there is another
+               (put-file (ensure-directories-exist (here dir "data/Trash/files/old.tar")) "older")
+               (let ((said (with-functions-replaced
+                               ((tuatara.io:rename-path
+                                 (lambda (from to &rest keys)
+                                   (when (and (string= to archive) (<= (incf calls) failing))
+                                     (when taken (put-file archive "another's"))
+                                     (tuatara.io::fail "rename" from sb-posix:eacces))
+                                   (apply rename from to keys))))
+                             (handler-case (progn (tuatara.defaults::write-archive (list (namestring (here dir "a.txt")))
+                                                                                   archive :replace t)
+                                                  nil)
+                               (error (e) (princ-to-string e))))))
+                 (true said)
+                 ;; nothing else left beside it
+                 (is equal (if (= failing 2) '("c.txt") '("c.txt" "old.tar")) (directory-names (here dir "sub/"))
+                     "~a ~a" failing taken)
+                 (if (and (= failing 1) (not taken))
+                     (progn (is string= "old archive" (file-text archive))
+                            (is equal '() (directory-names (here dir "data/Trash/info/")))
+                            (is equal '("old.tar") (directory-names (here dir "data/Trash/files/")))
+                            (false (search "trash" said) "~a" said))
+                     (progn (true (search "it is in the trash, as " said) "~a" said)
+                            (true (search "Trash/files/old.tar.2" said) "~a" said)
+                            (is string= "old archive" (file-text (here dir "data/Trash/files/old.tar.2")))
+                            (is equal '("old.tar.2.trashinfo") (directory-names (here dir "data/Trash/info/")))
+                            (when taken (is string= "another's" (file-text archive))))))))))
+
+(define-test (rimu-operations stopped-half-way-told-rightly)
+  ;; an operation stopped once the first of three files is done: that one is said to be done and is, the others are as
+  ;; they were
+  (dolist (verb '(:copy :move :trash :delete))
+    (with-operations-tree (dir)
+      (let ((names '("one" "two" "three")) (there (ensure-directories-exist (here dir "there/"))) (job nil))
+        (dolist (name names) (put-file (here dir name) name))
+        (sb-int:encapsulate 'tuatara.defaults::rimu-work 'stopped-after-one
+                            (lambda (function verb pair cancel &rest keys)
+                              (multiple-value-prog1 (apply function verb pair cancel keys)
+                                (setf (car cancel) t))))
+        (with-messages-said (said)
+          (unwind-protect
+               (setf job (tuatara.defaults::rimu-start-operation
+                          verb (loop for name in names
+                                     collect (cons (namestring (here dir name))
+                                                   (and (member verb '(:copy :move)) (namestring (here there name)))))
+                          nil))
+            (when job (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 20))
+            (sb-int:unencapsulate 'tuatara.defaults::rimu-work 'stopped-after-one))
+          (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*))
+          (tuatara.runtime:job-take-in job)
+          (let ((words (string-downcase (tuatara.defaults::rimu-verb-words verb :done))))
+            (true (search (format nil "Stopped: ~a 1 file" words) (said)) "~a: ~a" verb (said))
+            (false (search (format nil "~a 3 files" words) (said)))))
+        (is equal (if (eq verb :copy) '("one" "two" "three") '("two" "three"))
+            (remove-if-not (lambda (name) (probe-file (here dir name))) names))
+        (is equal (if (member verb '(:copy :move)) '("one") '()) (directory-names there))
+        (is eq (eq verb :trash) (and (probe-file (here dir "data/Trash/files/one")) t))))))
+
 (define-test (rimu-operations copy-and-move)
   (with-operations-tree (dir)
     (let ((there (namestring (merge-pathnames "there/" dir))))
@@ -444,7 +570,7 @@ that follow: typed ahead, they would find the list as it was."
 
 (define-test (rimu-operations trash-info-read-safely)
   ;; a trash on a drive not to be trusted: a .trashinfo that is a named pipe, a link to an endless
-  ;; device, or very large, is left out without holding the list up or filling memory; a line end
+  ;; device, or very large, is not read, without holding the list up or filling memory; a line end
   ;; in where a thing was is shown as ?, one line for each thing
   (with-operations-tree (dir)
     (let ((info (here dir "data/Trash/info/"))
@@ -470,17 +596,99 @@ that follow: typed ahead, they would find the list as it was."
           (ignore-errors (sb-posix:close (sb-posix:open fifo (logior sb-posix:o-wronly sb-posix:o-nonblock))))
           (sb-thread:join-thread reader :default nil :timeout 5))
         (false (eq things :hung))
-        (is = 1 (length things))
+        (is = 4 (length things))
+        (is equal '("big" "pipe" "zero") (sort (loop for thing in things
+                                                     unless (tuatara.defaults::trashed-path thing)
+                                                       collect (tuatara.defaults::trashed-name thing))
+                                               #'string<))
         (is string= (format nil "~aline~%break.txt" (namestring dir)) (tuatara.defaults::trashed-path (first things))))
       (ops-session dir "M-x t r a s h - m a n a g e r RET")
       (let ((list (tuatara.buffer:find-buffer "*Trash*")))
         (true list)
         (let ((text (tuatara.buffer:buffer-string list)))
-          ;; the titles, the dashes, the section's heading, the one line of the thing, an empty
+          ;; the titles, the dashes, the section's heading, a line for each thing, an empty
           ;; line and the count
-          (is = 6 (count #\Newline text))
+          (is = 9 (count #\Newline text))
           (true (search "line^Jbreak.txt" text)))
         (tuatara.buffer:kill-buffer list)))))
+
+(defun put-in-trash (name note)
+  "Put a file NAME, which holds its name, in your trash by hand, its .trashinfo made of NOTE: a text, or a function of
+the .trashinfo's path. A .trashinfo there already is left as it is."
+  (let* ((trash (tuatara.io:home-trash)) (info (format nil "~ainfo/~a.trashinfo" trash name)))
+    (put-file (ensure-directories-exist (format nil "~afiles/~a" trash name)) name)
+    (ensure-directories-exist info)
+    (cond ((tuatara.io:path-stamp info :follow nil))
+          ((functionp note) (funcall note info))
+          (t (put-file info note)))))
+
+(define-test (rimu-operations trash-records-that-cannot-be-read)
+  ;; a thing in the trash whose .trashinfo is too large, closed, a directory, empty, missing, or gives no path is in
+  ;; the list under its name there; put back, where to is asked for, and none is given it; deleting it and emptying the trash
+  ;; take it and its .trashinfo
+  (with-operations-tree (dir)
+    (let ((names '("closed" "directory" "empty" "large" "noteless" "nowhere"))
+          (files (here dir "data/Trash/files/")) (infos (here dir "data/Trash/info/")))
+      (flet ((fill-trash ()
+               (put-in-trash "closed" (lambda (info)
+                                        (put-file info (format nil "[Trash Info]~%Path=/x/closed~%"))
+                                        (sb-posix:chmod info 0)))
+               (put-in-trash "directory" (lambda (info) (put-file (ensure-directories-exist (format nil "~a/in" info)) "x")))
+               (put-in-trash "empty" "")
+               (put-in-trash "noteless" #'identity)
+               (put-in-trash "large" (format nil "[Trash Info]~%Path=/x/large~%~a"
+                                             (make-string tuatara.defaults::*trash-info-limit* :initial-element #\x)))
+               (put-in-trash "nowhere" (format nil "[Trash Info]~%Path=~%DeletionDate=2026-10-07T10:00:00~%")))
+             (trash (&optional name (keys ""))
+               ;; KEYS typed in the list of the trash with point on the thing NAME
+               (ops-session dir (list "g t"
+                                      (lambda ()
+                                        (when name
+                                          (let ((list (tuatara.buffer:find-buffer "*Trash*")))
+                                            (tuatara.defaults::list-goto-entry
+                                             list (find-if (lambda (entry)
+                                                             (let ((thing (tuatara.defaults::entry-member entry)))
+                                                               (and thing (string= name (tuatara.defaults::trashed-name
+                                                                                         thing)))))
+                                                           (tuatara.buffer:buffer-local list
+                                                                                        'tuatara.defaults::list-entries))))))
+                                      keys)
+                            :width 200 :height 40)))
+        (fill-trash)
+        (let ((things (tuatara.defaults::trash-contents)))
+          (is equal names (sort (mapcar #'tuatara.defaults::trashed-name things) #'string<))
+          (is eq nil (find-if #'tuatara.defaults::trashed-path things)))
+        (let ((f (trash)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "6 things in the trash"))
+          (dolist (name names)
+            (true (loop for line in (uiop:split-string (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Trash*"))
+                                                       :separator '(#\Newline))
+                          thereis (and (search name line) (search "record cannot be read" line)))
+                  "~a" name)))
+        ;; put back: where to asked, a name or a directory; nothing given, or a name taken: it stays
+        (let ((place (namestring (here dir "back/large.txt"))))
+          (let ((f (trash "large" (format nil "R y C-a C-k ~a C-j" (rimu-typed place)))))
+            (true (tuatara.frontend.fake:fake-frame-showing f "Put large back as:")))
+          (is string= "large" (file-text place))
+          (false (probe-file (format nil "~alarge.trashinfo" (namestring infos)))))
+        (trash "empty" (format nil "R y C-a C-k ~a C-j" (rimu-typed (namestring (here dir "sub/")))))
+        (is string= "empty" (file-text (here dir "sub/empty")))
+        (trash "nowhere" (format nil "R y C-a C-k ~a C-j" (rimu-typed (namestring (here dir "a.txt")))))
+        (is string= "alpha" (file-text (here dir "a.txt")))
+        (is equal '("closed" "directory" "noteless" "nowhere") (directory-names files))
+        (trash "nowhere" "R y C-g")
+        (is equal '("closed" "directory" "noteless" "nowhere") (directory-names files))
+        ;; deleted, the question saying that the record cannot be read
+        (let ((f (trash "nowhere" "D y RET")))
+          (true (tuatara.frontend.fake:fake-frame-showing f "The record of 1 of them cannot be read")))
+        (is equal '("closed" "directory" "noteless") (directory-names files))
+        (is equal '("closed.trashinfo" "directory.trashinfo") (directory-names infos))
+        ;; emptied: nothing stays
+        (fill-trash)
+        (let ((f (trash nil "X y RET y RET")))
+          (true (tuatara.frontend.fake:fake-frame-showing f "The record of 6 of them cannot be read")))
+        (is equal '() (directory-names files))
+        (is equal '() (directory-names infos))))))
 
 (define-test (rimu-operations make-directory)
   (with-operations-tree (dir)
@@ -1217,6 +1425,87 @@ it did."
       (true (assoc "XZ_DEFAULTS" environment :test #'string=)))
     (is string= "a: b" (tuatara.defaults::archive-said-words
                         (format nil "tar: Removing leading `../' from member names~%a: b~%tar: Exiting with failure status due to previous errors")))))
+
+;;; Tar archives without their end mark
+
+(defun tar-cut (tar end compressor)
+  "The name of a new file beside TAR, a tar archive, holding its first END
+octets, or all of it with END NIL, compressed by COMPRESSOR, a program's name,
+or with NIL as they are."
+  (let ((cut (write-test-octets-file (format nil "~a-~a" (namestring tar) end)
+                                     (subseq (alexandria:read-file-into-byte-vector tar) 0 end))))
+    (if compressor
+        (let ((small (format nil "~a-~a" cut compressor)))
+          (uiop:run-program (list compressor "-c" cut) :output (pathname small))
+          small)
+        cut)))
+
+(define-test (rimu-operations tar-archives-without-their-end-mark)
+  ;; a tar archive cut at every block, and within the next, is never unpacked or listed as whole, however compressed,
+  ;; while what came out of it stays; one that is whole is not accused, padded or not, another archive after it or not
+  (with-operations-tree (dir)
+    (let ((tar (here dir "whole.tar")) (round 0) (words "it has no whole end mark")
+          (compressors (remove-if-not #'tuatara.io:sandbox-find-program '("gzip" "bzip2" "xz" "zstd"))))
+      (flet ((outcome (cut)
+               ;; what unpacking says, what the list says first, and the names that came out
+               (let ((out (here dir (format nil "out-~d/" (incf round)))))
+                 (list (extract-failure cut out)
+                       (handler-case (tuatara.defaults::archive-listing cut) (error (e) (princ-to-string e)))
+                       (loop for name in '("a.txt" "b.txt" "sub/c.txt")
+                             when (probe-file (here out name)) collect name)))))
+        (uiop:run-program (list "tar" "-C" (namestring dir) "-cf" (namestring tar) "a.txt" "b.txt" "sub/c.txt"))
+        ;; a header and a block for each of the three files, then the mark, of blocks 6 and 7
+        (loop for end from 512 below (* 8 512) by 256
+              do (destructuring-bind (said list names) (outcome (tar-cut tar end nil))
+                   (true said "~d" end)
+                   (false (and (search "sub/c.txt" list) (not (search words list)) (< end (* 6 512))) "~d" end)
+                   (when (zerop (mod end 1024))
+                     (true (search words said) "~d: ~a" end said)
+                     (is eql 0 (search (format nil "Not known to be whole: ~a" words) list) "~d: ~a" end list)
+                     (false (search "block" (subseq list (search "-rw" list))) "~a" list)
+                     (is = (min 3 (floor end 1024)) (length names) "~d" end))))
+        (dolist (compressor compressors)
+          (dolist (end '(1024 1300 2048 3072))
+            (destructuring-bind (said list names) (outcome (tar-cut tar end compressor))
+              (true (search words (or said "")) "~a ~d: ~a" compressor end said)
+              (true (search words list) "~a ~d" compressor end)
+              (is = (floor end 1024) (length names) "~a ~d" compressor end))))
+        ;; whole
+        (flet ((whole (what archive)
+                 (destructuring-bind (said list names) (outcome (namestring archive))
+                   (false said "~a: ~a" what said)
+                   (is eql 0 (search "-rw" list) "~a: ~a" what list)
+                   (is = 3 (count #\Newline list) "~a: ~a" what list)
+                   (is = 3 (length names) "~a" what))))
+          (whole "padded" tar)
+          (whole "not padded" (tar-cut tar (* 8 512) nil))
+          (dolist (compressor compressors) (whole compressor (tar-cut tar nil compressor)))
+          (let ((octets (alexandria:read-file-into-byte-vector tar)))
+            (whole "another after it" (write-test-octets-file (here dir "two.tar") (concatenate 'vector octets octets)))
+            ;; one block of zeros alone, more after it: tar reads no further, so it is not known to be whole
+            (let ((said (extract-failure (write-test-octets-file
+                                          (here dir "lone.tar")
+                                          (concatenate 'vector (subseq octets 0 (* 7 512)) octets))
+                                         (here dir "lone/"))))
+              (true (search words (or said "")) "~a" said)))
+          (dolist (format '("pax" "ustar" "gnutar"))
+            (apply #'bsdtar-make (here dir "bsd.tar") format (list "-C" (namestring dir) "a.txt" "b.txt" "sub/c.txt"))
+            (whole format (here dir "bsd.tar")))
+          (dolist (ending '("tar" "tar.gz" "tar.xz"))
+            (let ((made (namestring (here dir (format nil "own.~a" ending)))))
+              (tuatara.defaults::write-archive (loop for name in '("a.txt" "b.txt" "sub/c.txt")
+                                                     collect (namestring (here dir name)))
+                                               made)
+              (whole ending made)))))
+      ;; as a person sees it: not done, said why, and what came out is there
+      (let ((cut (tar-cut tar 2048 nil)))
+        (let ((f (ops-session dir (format nil "g f ~a RET Z C-a C-k ~a C-j"
+                                          (rimu-typed (tuatara.io:native-file-name cut))
+                                          (rimu-typed (namestring (here dir "seen/"))))
+                              :width 300)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "Extracted 0 archives"))
+          (true (tuatara.frontend.fake:fake-frame-showing f words))
+          (is equal '("a.txt" "b.txt") (directory-names (here dir "seen/"))))))))
 
 ;;; Archives of the kinds bsdtar reads
 
@@ -2015,10 +2304,8 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
                (true (probe-file (concatenate 'string top "out/sub/c.txt")) "the tree copied")
                (false (kept-p deep) "a size kept under the tree written")
                (true (kept-p beside) "a size kept beside it")
-               (let ((copy (tuatara.defaults::make-evidence-copy '() work)))
-                 (setf (tuatara.runtime:job-status copy) :stopped)
-                 (tuatara.runtime:job-take-in copy))
-               (false (kept-p copied) "a size kept under the directory copied to out of evidence")
+               (tuatara.defaults::rimu-refresh-lists (list work) :below t)
+               (false (kept-p copied) "a size kept under a directory a package copied to")
                (true (kept-p beside)))
           (dolist (directory (list deep beside copied))
             (remhash directory tuatara.defaults::*rimu-sizes*)))))))

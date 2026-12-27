@@ -504,6 +504,11 @@ those that read in the sandbox too when SANDBOXED."
       (asked "notes.txt" "e RET")
       (is equal (list (tuatara.io:real-path (namestring (merge-pathnames "notes.txt" dir)))) (opened-names record)))))
 
+;; a test that binds no stand-in must not reach the desktop's own program
+(define-test (external no-test-opens-on-the-desktop)
+  (false (tuatara.defaults::external-opener "image/png"))
+  (false (tuatara.defaults::external-opener "text/plain")))
+
 (define-test (external refused)
   (with-rimu-tree (dir)
     (with-stand-in-opener (record dir)

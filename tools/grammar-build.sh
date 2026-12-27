@@ -83,6 +83,17 @@ grammar_manifest() {
   grep -v '^#' "$grammar_root/syntax/grammars.tsv" | grep -v '^[[:space:]]*$'
 }
 
+# grammar_mirror URL: the project's repository of copies of the grammars that
+# live elsewhere than on GitHub, for a grammar at URL, or nothing for one on
+# GitHub. It is asked before URL, which may not answer; it adds what is new by
+# itself once a week, and only the commit the manifest pins is ever taken.
+grammar_mirror() {
+  case "$1" in
+    https://github.com/*) ;;
+    *) echo https://github.com/Tuatara-Editor/tuatara-grammar-mirror ;;
+  esac
+}
+
 # grammar_listed NAME: true when NAME is a row of the manifest, the name taken
 # as it is written (a dot in it is a dot)
 grammar_listed() {

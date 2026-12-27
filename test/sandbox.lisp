@@ -1418,10 +1418,18 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
                         (lambda (function pieces) (push pieces gathered) (funcall function pieces)))
     (unwind-protect
          (multiple-value-bind (read write) (sb-posix:pipe)
-           (tuatara.io:write-octets write text :path "test")
-           (sb-posix:close write)
-           (is equalp text (first (tuatara.io::read-outputs (list read) '(nil) '(nil) :wipe t)))
-           (sb-posix:close read))
+           ;; written as it is read, as a program writes: a pipe may hold as little as one page (F_SETPIPE_SZ
+           ;; here, the system for an account with many pipes open), less than the text
+           (tuatara.io::%fcntl write 1031 4096)
+           (let ((writer (sb-thread:make-thread
+                          (lambda ()
+                            (unwind-protect (ignore-errors (tuatara.io:write-octets write text :path "test"))
+                              (sb-posix:close write))))))
+             (unwind-protect
+                  (is equalp text (first (tuatara.io::read-outputs (list read) '(nil) '(nil) :wipe t)))
+               ;; closed first: a writer still waiting then gives up
+               (sb-posix:close read)
+               (sb-thread:join-thread writer :default nil))))
       (sb-int:unencapsulate 'tuatara.io::read-fd-into 'one)
       (sb-int:unencapsulate 'tuatara.io::wipe-octet-pieces 'kept))
     (let ((vectors (mapcar #'first (tuatara.io::octet-pieces-pieces (first gathered)))))

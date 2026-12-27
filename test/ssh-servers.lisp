@@ -675,3 +675,117 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
         (is eql 1 code)
         (true (search "not kept" said) "~a" said)
         (false (probe-file (merge-pathnames "Dropped/broken.txt" dir)))))))
+
+(defun gpg-working-p ()
+  "True while gpg, or the search for a block before it, is at work in the background."
+  (some (lambda (job) (or (tuatara.defaults::gpg-job-p job) (tuatara.defaults::decoding-job-p job)))
+        tuatara.runtime:*jobs*))
+
+(defun call-with-one-key-gpg (function)
+  "Call FUNCTION with a gpg that has one key, Kea Taranaki's, which it lists and
+exports, and does nothing else: no keyring and no agent."
+  (with-test-directory (dir)
+    (let ((program (namestring (merge-pathnames "gpg" dir)))
+          (before tuatara.defaults::*gpg-program*))
+      (put-program program (format nil "#!/bin/sh~%for a; do case $a in~%~
+                                        --list-secret-keys) echo 'sec:u:255:22:AABBCCDDEEFF0011:1::::::scESC:'; exit 0;;~%~
+                                        --list-keys) printf '%s\\n' 'pub:u:255:22:AABBCCDDEEFF0011:1::::::escaESCA:' ~
+                                        'fpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:' ~
+                                        'uid:u::::1::X::Kea Taranaki <kea@example.org>:'; exit 0;;~%~
+                                        --export) printf '%s\\n' '-----BEGIN PGP PUBLIC KEY BLOCK-----' kea ~
+                                        '-----END PGP PUBLIC KEY BLOCK-----'; exit 0;;~%esac; done~%exit 2~%"))
+      ;; set, not bound, for the jobs' threads to see it
+      (setf tuatara.defaults::*gpg-program* program)
+      (unwind-protect (funcall function)
+        (setf tuatara.defaults::*gpg-program* before)))))
+
+(defun keys-listed ()
+  "True once the list of keys shows the one key, gpg done with it."
+  (let ((list (tuatara.buffer:find-buffer "*GnuPG keys*")))
+    (and list (search "Kea Taranaki" (tuatara.buffer:buffer-string list)) (not (gpg-working-p)))))
+
+(defun keys-session (&rest keys)
+  "Run a session that lists the keys and then types KEYS, gpg waited for at each
+end; what was said last."
+  (let ((said nil)
+        (tuatara-user:*modal-editing* nil))
+    (auto-save-session (append (list (typed-command "gpg-keys-manager") (list :until #'keys-listed))
+                               keys
+                               (list (list :wait 0.2)
+                                     (list :until (lambda () (not (gpg-working-p))))
+                                     (list :until (lambda ()
+                                                    (setf said (tuatara.command:editor-message
+                                                                tuatara.command::*editor*))
+                                                    t))))
+                       :width 140 :height 24)
+    (let ((list (tuatara.buffer:find-buffer "*GnuPG keys*")))
+      (when list (tuatara.buffer:kill-buffer list)))
+    said))
+
+(define-test (daemon keys-inserted-at-point)
+  ;; I in the list of keys puts the key's public part, armoured, at point in the buffer the list was opened
+  ;; from; on a line with no key, and from a read-only buffer, nothing is put in
+  (call-with-one-key-gpg
+   (lambda ()
+     (flet ((inserted (before &rest keys)
+              ;; the text of the buffer the list is opened from once KEYS are typed in the list, and what is said
+              (let ((b (tuatara.buffer:find-buffer "keys-wanted")))
+                (when b (tuatara.buffer:kill-buffer b)))
+              (let ((b (tuatara.buffer:make-buffer "keys-wanted" :text "ab"))
+                    (said nil)
+                    (tuatara-user:*modal-editing* nil))
+                (auto-save-session (append (list (format nil "C-x b k e y s - w a n t e d RET C-f~@[ ~a~]" before)
+                                                 (typed-command "gpg-keys-manager")
+                                                 (list :until #'keys-listed))
+                                           keys
+                                           (list (list :wait 0.2)
+                                                 (list :until (lambda () (not (gpg-working-p))))
+                                                 (list :until (lambda ()
+                                                                (setf said (tuatara.command:editor-message
+                                                                            tuatara.command::*editor*))
+                                                                t))))
+                                   :width 140 :height 24)
+                (let ((list (tuatara.buffer:find-buffer "*GnuPG keys*")))
+                  (when list (tuatara.buffer:kill-buffer list)))
+                (multiple-value-prog1 (values (tuatara.buffer:buffer-string b) said)
+                  (tuatara.buffer:kill-buffer b)))))
+       (multiple-value-bind (text said) (inserted nil "I")
+         (is string= (format nil "a-----BEGIN PGP PUBLIC KEY BLOCK-----~%kea~%~
+                                  -----END PGP PUBLIC KEY BLOCK-----~%b")
+             text)
+         (is equal "1 key inserted" said))
+       (multiple-value-bind (text said) (inserted nil "M-<" "I")
+         (is string= "ab" text)
+         (is equal "No key on this line" said))
+       (is string= "ab" (inserted "C-x C-q" "I"))))))
+
+(define-test (daemon public-keys-go-to-the-server-chosen)
+  ;; server-copy-keys gives the key on the line to the host chosen among those trusted and to no other; with
+  ;; none trusted, on a line with no key, and at C-g, nothing is sent
+  (when (tuatara.io:find-program "python3")
+    (call-with-one-key-gpg
+     (lambda ()
+       (with-stand-in-ssh (dir log bin)
+         (put-program (merge-pathnames "gpg" bin)
+                      (format nil "#!/bin/sh~%cat > '~aimported'~%~
+                                   echo '[GNUPG:] IMPORT_RES 1 0 1 0 0 0 0 0 0 0 0 0 0 0'~%" bin))
+         ;; the export and the import run on threads of their own, which see the global value alone
+         (let ((before (sb-ext:symbol-global-value 'tuatara.defaults::*ssh-program*)))
+           (setf (sb-ext:symbol-global-value 'tuatara.defaults::*ssh-program*) tuatara.defaults::*ssh-program*)
+           (unwind-protect
+                (with-fresh-state
+                  (let ((copy (typed-command "server-copy-keys")))
+                    (true (search "No server is trusted" (keys-session copy)))
+                    (trust-server "kea.example")
+                    (trust-server "tui.example")
+                    (is equal "No key on this line" (keys-session "M-<" copy))
+                    (keys-session copy "C-g")
+                    (is string= "" (file-text-or-empty log))
+                    (is equal "On kea.example: Keys imported: 1 new, 0 unchanged"
+                        (keys-session copy (typed-keys "kea.example") "RET"))
+                    (true (search (format nil "--~%kea.example~%gpg~%") (file-text-or-empty log)))
+                    (false (search "tui.example" (file-text-or-empty log)))
+                    (is string= (format nil "-----BEGIN PGP PUBLIC KEY BLOCK-----~%kea~%~
+                                             -----END PGP PUBLIC KEY BLOCK-----~%")
+                        (uiop:read-file-string (merge-pathnames "imported" bin)))))
+             (setf (sb-ext:symbol-global-value 'tuatara.defaults::*ssh-program*) before))))))))

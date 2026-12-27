@@ -1474,6 +1474,107 @@ what it said) without running gpg."
      (unwind-protect (progn ,@body)
        (sb-int:unencapsulate 'tuatara.defaults::gpg-run 'given))))
 
+(define-test (encrypted asked-again-once-the-key-listing-failed)
+  ;; a key listing that fails, or is stopped, leaves the buffer free to be asked about again
+  (with-test-directory (dir)
+    (let ((tuatara-user:*gpg-passphrase-from* :minibuffer)
+          (buffer (tuatara.buffer:make-buffer "*keys asked again test*"))
+          (given-up 0))
+      (unwind-protect
+           (loop for (does stopped) in '(("echo 'gpg: no keyring' >&2; exit 2" nil) ("exec sleep 20" t)
+                                         ("echo 'gpg: no keyring' >&2; exit 2" nil))
+                 for times from 1
+                 ;; run on a thread of its own, which sees only the global value
+                 do (with-global (tuatara.defaults::*gpg-program*
+                                  (put-program (merge-pathnames (format nil "gpg-~d" times) dir)
+                                               (format nil "#!/bin/sh~%[ \"$1\" = --dump-options ] && exit 0~%~a~%"
+                                                       does)))
+                      (tuatara.defaults::choose-encryption "it" '() #'identity :buffer buffer
+                                                           :given-up (lambda () (incf given-up)))
+                      (true (tuatara.defaults::choosing-encryption-p buffer))
+                      (let ((job (find buffer tuatara.runtime:*jobs* :key #'tuatara.runtime:job-buffer)))
+                        (true job "asked ~:r time" times)
+                        (when job
+                          (when stopped (tuatara.runtime:job-stop job))
+                          (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 20)
+                          (is eq (if stopped :stopped :failed) (tuatara.runtime:job-status job))
+                          (tuatara.runtime:take-in-jobs (lambda (other) (eq other job)))))
+                      (false (tuatara.defaults::choosing-encryption-p buffer))
+                      (is = times given-up)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (encrypted plain-octets-and-passphrase-wiped-once-encrypted)
+  ;; the octets and the passphrase given to gpg are overwritten once it has them, whether it encrypts, fails or errs
+  (dolist (how '(:done :failed :error))
+    (let ((passphrase (copy-seq "a passphrase")) (plain nil))
+      (with-functions-replaced ((tuatara.defaults::gpg-run
+                                 (lambda (arguments &key input &allow-other-keys)
+                                   (declare (ignore arguments))
+                                   (setf plain input)
+                                   (is string= "secret words" (tuatara.text:octets-string (copy-seq input)))
+                                   (is string= "a passphrase" passphrase)
+                                   (ecase how
+                                     (:done (values (octets-of "cipher") (list "END_ENCRYPTION") t ""))
+                                     (:failed (values (octets-of "") '() nil "no"))
+                                     (:error (error "gpg cannot be run"))))))
+        (let ((output (handler-case (tuatara.defaults::encrypt-octets (tuatara.text:string->rope "secret words")
+                                                                      '(:symmetric t) "it" :passphrase passphrase
+                                                                                           :asker :minibuffer)
+                        (error () nil))))
+          (is eq (eq how :done) (and output t))))
+      (true (and plain (every #'zerop plain)) "~a" how)
+      (false (find-if #'alpha-char-p passphrase) "~a" how))))
+
+(define-test (encrypted lines-of-a-signed-message-named)
+  ;; the lines a check is said to be of are the first and the last of the message, the lines around it left out
+  (let ((message (format nil "-----BEGIN PGP SIGNED MESSAGE-----~%Hash: SHA512~%~%one~%two~%~
+                              -----BEGIN PGP SIGNATURE-----~%~%iQ~%-----END PGP SIGNATURE-----")))
+    (with-gpg-run-giving ((octets-of "") (list "GOODSIG 0 Kea") t "")
+      ;; the lines before it and after it, whether its last line ends, then its first and its last, from 0
+      (loop for (before after ended first last) in '((0 0 nil 0 8) (0 0 t 0 8) (3 2 t 3 11) (1 0 nil 1 9))
+            do (let* ((rope (tuatara.text:string->rope
+                             (format nil "~{~a~%~}~a~:[~;~%~]~{~a~%~}" (make-list before :initial-element "x")
+                                     message ended (make-list after :initial-element "y"))))
+                      (blocks (tuatara.defaults::armoured-blocks rope "SIGNED MESSAGE" 0
+                                                                 (tuatara.text:rope-octet-length rope)
+                                                                 (constantly nil)))
+                      (found (first (tuatara.defaults::check-signed-blocks rope blocks (list nil)))))
+                 (is equal (list first last)
+                     (list (tuatara.defaults::signed-block-check-from found)
+                           (tuatara.defaults::signed-block-check-to found))))))))
+
+(define-test (encrypted packed-data-looked-at-is-wiped)
+  ;; both the copy of the packed data and what was unpacked of it are overwritten once looked at
+  (let* ((packet (raw-packet 11 "b xxxxPAY")) (size (length packet)) (taken '())
+         ;; ZIP: one deflated block, stored as it is
+         (packed (concatenate '(simple-array (unsigned-byte 8) (*))
+                              (list 1 1 size 0 (- 255 size) 255) packet))
+         (rope (tuatara.text:make-rope (joined-octets "ab" packed "z"))))
+    (sb-int:encapsulate 'tuatara.io:inflate 'taken
+                        (lambda (function octets &rest keys)
+                          (multiple-value-bind (text end) (apply function octets keys)
+                            (setf taken (list octets text))
+                            (true (equalp packed octets))
+                            (true (equalp packet text))
+                            (values text end))))
+    (unwind-protect
+         (is eq (tuatara.defaults::openpgp-packets-extent (tuatara.text:make-rope packet) :content t)
+             (tuatara.defaults::openpgp-unpacked-extent rope (list (cons 2 (+ 2 (length packed)))) :content))
+      (sb-int:unencapsulate 'tuatara.io:inflate 'taken))
+    (is = 2 (length taken))
+    (dolist (octets taken) (true (every #'zerop octets)))))
+
+(define-test (encrypted armour-line-at-the-longest-gpg-reads)
+  ;; a line as long as gpg reads of one is read, one an octet longer is not, and the next is found after either
+  (let ((most tuatara.defaults::*signed-line-reach*))
+    (loop for (length read) in (list (list (1- most) t) (list most t) (list (1+ most) nil))
+          do (let ((line (make-string length :initial-element #\a)))
+               (multiple-value-bind (text next)
+                   (tuatara.defaults::openpgp-armour-line
+                    (tuatara.text:string->rope (format nil "x~%~a~%next~%" line)) 2)
+                 (is eq read (equal line text))
+                 (is = (+ 3 length) next))))))
+
 (define-test (encrypted failed-decryption-wiped)
   ;; what gpg gave before it failed may be part of the plaintext: it is wiped, not left for the collector
   (let ((given (tuatara.text:string-octets "half of the secret")))
@@ -3216,7 +3317,8 @@ of WANTED, holds the others and none of UNWANTED."
             (check-said-of-region comment '("C-x h") '("NOT all signed. Good signature"))
             ;; nothing selected: the lines the words are about
             (check-said-of-region (format nil "before~%~aafter~%" good) '("C-n C-n")
-                                  '("Lines 2 to " "alone: Good signature"))
+                                  (list (format nil "Lines 2 to ~d alone: Good signature"
+                                                (1+ (count #\Newline good)))))
             ;; another kind of message is said to be one
             (check-said-of-region (format nil "-----BEGIN PGP MESSAGE-----~%~%x~%-----END PGP MESSAGE-----~%")
                                   '("C-x h")

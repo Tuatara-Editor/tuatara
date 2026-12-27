@@ -67,7 +67,7 @@ text left out."
   "The shared strings of the workbook being read, a vector, from the part its
 RELATIONS name (xl/sharedStrings.xml as standard)."
   (let* ((related (office-related relations "/sharedStrings"))
-         (tree (office-reading-part (if related (getf related :target) "xl/sharedStrings.xml"))))
+         (tree (ooxml-read-part (if related (getf related :target) "xl/sharedStrings.xml") "sst")))
     (coerce (mapcar #'sheet-string-text (and tree (xml-find-all tree "si" :local t))) 'vector)))
 
 (defun sheet-format-kind (code)
@@ -78,7 +78,7 @@ otherwise, and for an elapsed time ([h]:mm). Quoted text and colours are
 passed over."
   (let ((plain (cl-ppcre:regex-replace-all "\"[^\"]*\"|\\\\.|_.|\\*." code "")))
     (unless (cl-ppcre:scan "(?i)\\[(h+|m+|s+)\\]" plain)
-      (let ((plain (cl-ppcre:regex-replace-all "\\[[^\\]]*\\]" plain "")))
+      (let ((plain (cl-ppcre:regex-replace-all "\\[[^\\[\\]]*\\]" plain "")))
         (cond ((cl-ppcre:scan "(?i)[dy]" plain) :date)
               ;; an m beside hours or seconds is minutes, alone a month
               ((cl-ppcre:scan "(?i)[hs]" plain) :time)
@@ -95,7 +95,7 @@ or NIL, as SHEET-FORMAT-KIND says."
 number format shows a number as (SHEET-FORMAT-KIND), a vector; from the part
 its RELATIONS name (xl/styles.xml as standard)."
   (let* ((related (office-related relations "/styles"))
-         (tree (office-reading-part (if related (getf related :target) "xl/styles.xml")))
+         (tree (ooxml-read-part (if related (getf related :target) "xl/styles.xml") "styleSheet"))
          (codes (make-hash-table)))
     (dolist (format (and tree (xml-find-all tree "numFmt" :local t)))
       (let ((id (foreign-whole-number (xml-attribute format "numFmtId"))))
@@ -157,7 +157,8 @@ there)."
              (if (and i (< -1 i (length strings)))
                  (aref strings i)
                  (format nil "[string ~a, which the workbook does not hold]" value))))
-          ((equal type "b") (if (equal (string-trim " " value) "1") "TRUE" "FALSE"))
+          ((equal type "b")
+           (if (member (string-trim *blank-characters* value) '("1" "true") :test #'string=) "TRUE" "FALSE"))
           ((member type '("str" "e" "d") :test #'equal) value)
           (t (let* ((style (foreign-whole-number (or (xml-attribute cell "s") "")))
                     (kind (and style (< -1 style (length styles)) (aref styles style))))
@@ -260,7 +261,7 @@ relations name for comments and for threaded comments, with who wrote each
 \(PERSONS, a table of the names of the people of threaded comments by id)."
   (loop for relation in (office-related-all (office-part-relations part) "/threadedComment" "/comments")
         for threaded = (uiop:string-suffix-p (getf relation :type) "/threadedComment")
-        append (let* ((tree (office-reading-part (getf relation :target)))
+        append (let* ((tree (ooxml-read-part (getf relation :target) (if threaded "ThreadedComments" "comments")))
                       (authors (and tree (map 'vector #'xml-all-text (xml-find-all tree "author" :local t))))
                       (comments (and tree (xml-find-all tree (if threaded "threadedComment" "comment") :local t))))
                  (loop for comment in comments
@@ -269,7 +270,10 @@ relations name for comments and for threaded comments, with who wrote each
                                         (gethash (or (xml-attribute comment "personId") "") persons)
                                         (let ((n (foreign-whole-number (or (xml-attribute comment "authorId") ""))))
                                           (and n (< -1 n (length authors)) (aref authors n))))
-                       for words = (string-trim " " (if text (sheet-string-text text) ""))
+                       for words = (string-trim " " (cond ((null text) "")
+                                                             ;; a threaded one's words stand in it with no runs
+                                                             (threaded (xml-all-text text))
+                                                             (t (sheet-string-text text))))
                        collect (cons (office-line (or (xml-attribute comment "ref") "?"))
                                      (format nil "~@[by ~a: ~]~a"
                                              (and (plusp (length author)) (office-line author))
@@ -352,13 +356,14 @@ said, or NIL."
                 (cons (cons "" (mapcar #'column-words columns))
                       (loop for (number hidden cells) in rows
                             collect (cons (row-words number hidden)
-                                          ;; the row's cells in the order of the columns, each place once
+                                          ;; the row's cells in the order of the columns, those at one place together
                                           (let ((sorted (stable-sort (copy-list cells) #'< :key #'car)))
                                             (loop for c in columns
-                                                  collect (progn (loop while (and sorted (< (caar sorted) c))
-                                                                       do (pop sorted))
-                                                                 (if (and sorted (= (caar sorted) c))
-                                                                     (cdr (pop sorted)) "")))))))
+                                                  collect (format nil "~{~a~^ / ~}"
+                                                                  (remove-duplicates
+                                                                   (loop while (and sorted (= (caar sorted) c))
+                                                                         collect (cdr (pop sorted)))
+                                                                   :test #'equal :from-end t)))))))
                 out))))
     (when formulas
       (format out "Formulas, as written; the values above are their results as last saved, none worked out here:~%")
@@ -382,7 +387,7 @@ read show, as a slide's shapes are written (SLIDE-WRITE-SHAPES): the words of
 its text boxes and shapes, its charts' and diagrams' words, its pictures."
   (dolist (relation (office-related-all (office-part-relations part) "/drawing"))
     (let* ((drawing (getf relation :target))
-           (tree (office-reading-part drawing)))
+           (tree (ooxml-read-part drawing "wsDr")))
       (when tree
         (sheet-drawn-write (lambda (s) (slide-write-shapes tree s :relations (office-part-relations drawing))) out)))))
 
@@ -428,8 +433,9 @@ at printing in brackets (*SHEET-HEADER-FIELDS*), and what sets its look (&B,
 
 (defun sheet-headers-write (tree out)
   "Write to OUT the headers and footers the pages of TREE, a workbook's sheet,
-are printed with (SHEET-HEADER-WORDS), when it has any."
-  (let ((lines (loop for element in (xml-children (first (xml-find-all tree "headerFooter" :local t)))
+are printed with (SHEET-HEADER-WORDS), when it has any; not those of somebody's
+view of it."
+  (let ((lines (loop for element in (xml-children (first (xml-local-children (xml-root tree) "headerFooter")))
                      for kind = (cdr (assoc (xml-local-name element) *sheet-header-elements* :test #'equal))
                      for words = (if kind (sheet-header-words (xml-all-text element *office-value-length-limit*)) "")
                      when (plusp (length words)) collect (format nil "- ~a :: ~a~%" kind (office-line words)))))
@@ -443,6 +449,15 @@ of macros or a dialogue sheet, else the empty string."
         ((uiop:string-suffix-p type "/dialogsheet") (format nil "A dialogue sheet.~%~%"))
         (t "")))
 
+(defun xlsx-sheet-tree (part)
+  "PART of the workbook being read, or NIL, read as a sheet of any kind (OOXML-READ-PART), as an XML tree or NIL."
+  (ooxml-read-part part "worksheet" "chartsheet" "dialogsheet" "macrosheet"))
+
+(defun xlsx-rows-p (part)
+  "True when PART of the workbook being read, or NIL, has a row of cells: one said to
+be a chart that has any is read as the sheet it is."
+  (let ((tree (and part (office-reading-part part)))) (and tree (xml-find-all tree "row" :local t) t)))
+
 (defun xlsx-defined-names (workbook)
   "The names WORKBOOK, an Excel workbook's main part, defines, as two lists:
 each as the note lists it (NAME = WHAT IT STANDS FOR, marked hidden when it
@@ -452,9 +467,14 @@ the first section lists it (OFFICE-LISTED)."
   (let ((names '()) (events '()))
     (dolist (defined (xml-find-all workbook "definedName" :local t))
       (let ((name (or (xml-attribute defined "name") "")))
-        (push (format nil "~a = ~a~:[~; (hidden)~]" name (xml-all-text defined *office-value-length-limit*)
-                      (xml-flag-p defined "hidden"))
-              names)
+        ;; each cut by itself, so that the mark of a hidden one is never cut away
+        (flet ((shortened (text most) (tuatara.display:shorten-string text (max 1 most))))
+          (let* ((mark (if (xml-flag-p defined "hidden") " (hidden)" ""))
+                 (room (- *office-value-length-limit* (length mark) 3))
+                 (shown (shortened name (floor room 2))))
+            (push (format nil "~a = ~a~a" shown
+                          (shortened (xml-all-text defined *office-value-length-limit*) (- room (length shown))) mark)
+                  names)))
         (when (cl-ppcre:scan "(?i)^(?:_xlnm\\.)?auto_(?:open|close|activate|deactivate)" name)
           (push name events))))
     (values (nreverse names) (nreverse events))))
@@ -464,12 +484,13 @@ the first section lists it (OFFICE-LISTED)."
 part's RELATIONS name: each connection's name (xl/connections.xml), each
 DDE link's program and topic and each OLE link's program
 \(xl/externalLinks/); none is made."
-  (flet ((related (kind) (mapcar (lambda (r) (office-reading-part (getf r :target)))
-                                  (office-related-all relations kind))))
-    (append (loop for tree in (or (related "/connections") (list (office-reading-part "xl/connections.xml")))
+  (flet ((related (kind root) (mapcar (lambda (r) (ooxml-read-part (getf r :target) root))
+                                      (office-related-all relations kind))))
+    (append (loop for tree in (or (related "/connections" "connections")
+                                  (list (ooxml-read-part "xl/connections.xml" "connections")))
                   append (mapcar (lambda (c) (or (xml-attribute c "name") "unnamed"))
                                  (and tree (xml-find-all tree "connection" :local t))))
-            (loop for tree in (related "/externalLink")
+            (loop for tree in (related "/externalLink" "externalLink")
                   append (append (mapcar (lambda (link)
                                            (format nil "DDE ~a ~a" (or (xml-attribute link "ddeService") "")
                                                    (or (xml-attribute link "ddeTopic") "")))
@@ -477,13 +498,14 @@ DDE link's program and topic and each OLE link's program
                                  (mapcar (lambda (link) (format nil "OLE ~a" (or (xml-attribute link "progId") "")))
                                          (and tree (xml-find-all tree "oleLink" :local t))))))))
 
-(defun office-names-by-id (relations kinds elements name)
+(defun office-names-by-id (relations kinds roots elements name)
   "A table of names by id from the parts of the file being read that
-RELATIONS name by a type ending in one of KINDS: of each element whose local
+RELATIONS name by a type ending in one of KINDS, the first element of each one of
+ROOTS (OOXML-READ-PART): of each element whose local
 name is one of ELEMENTS, in turn, its id attribute to its NAME attribute."
   (let ((table (make-hash-table :test 'equal)))
     (dolist (relation (apply #'office-related-all relations kinds) table)
-      (let ((tree (office-reading-part (getf relation :target))))
+      (let ((tree (apply #'ooxml-read-part (getf relation :target) roots)))
         (dolist (element elements)
           (dolist (named (and tree (xml-find-all tree element :local t)))
             (setf (gethash (or (xml-attribute named "id") "") table) (or (xml-attribute named name) ""))))))))
@@ -501,6 +523,68 @@ those last saved."
     (write-string (office-connections-line connections) s)
     (format s "- Values :: as last saved with the file; no formula is worked out here~%")))
 
+(defun xlsx-unused-strings (strings parts)
+  "The words of STRINGS, a workbook's shared strings, that no cell of PARTS, the
+names of its sheets' parts, uses and none shows in another string, each once, in
+order: what a cell held may be left there. As a second value true when a sheet is
+missing, damaged or cannot be read, so that one of its cells may use them.
+Complexity: O(the sheets and STRINGS)."
+  (let ((used (make-array (length strings) :element-type 'bit :initial-element 0))
+        (told (make-hash-table :test 'equal)) (doubtful nil) (walked 0))
+    (dolist (part parts)
+      (let ((tree (and part (handler-case (office-reading-part part) (error () nil)))))
+        (when (or (null tree) (assoc part (office-reading-faults *office-reading*) :test #'equal))
+          (setf doubtful t))
+        ;; the cells SHEET-WRITE takes, those past the most it reads too
+        (dolist (row (and tree (xml-find-all tree "row" :local t)))
+          (dolist (cell (xml-local-children row "c"))
+            (when (zerop (mod (incf walked) 4096)) (office-check-stop))
+            (when (equal (xml-attribute cell "t") "s")
+              (let* ((value (first (xml-local-children cell "v")))
+                     (i (and value (foreign-whole-number (xml-all-text value)))))
+                (when (and i (< -1 i (length strings))) (setf (sbit used i) 1))))))))
+    (loop for string across strings
+          for bit across used
+          when (= bit 1) do (setf (gethash string told) t))
+    (values (loop for string across strings
+                  unless (or (blank-text-p string) (gethash string told))
+                    collect (setf (gethash string told) string))
+            doubtful)))
+
+(defun xlsx-unused-strings-section (strings doubtful)
+  "The section of a workbook's note listing STRINGS, those no cell uses
+\(XLSX-UNUSED-STRINGS), at most *OFFICE-MOST-LISTED*, and with DOUBTFUL that a
+sheet not read may use them; the empty string for none."
+  (if strings
+      (office-written-text
+       (lambda (s)
+         (format s "* Strings no cell uses~%Kept among the workbook's shared strings; a cell may have held them ~
+                    once.~:[~; A sheet of it is not whole, and may use them.~]~%~%"
+                 doubtful)
+         (office-write-lines s strings
+                             (lambda (string)
+                               (format nil "- ~a~%" (metadata-line (tuatara.display:shorten-string
+                                                                    string *office-value-length-limit*)))))
+         (terpri s)))
+      ""))
+
+(defun xlsx-note (path about body strings parts)
+  "The note of the Excel workbook being read from PATH, once its sheets are: ABOUT,
+its first section, with what is known only then (OFFICE-ABOUT-CHANGES), BODY, that
+of its sheets, and those of its shared STRINGS no cell uses; PARTS, the names of the
+parts its list of sheets names."
+  (let ((sheets (append parts (office-unlisted-parts "xl/worksheets/" parts)
+                        (office-unlisted-parts "xl/macrosheets/" parts))))
+    (multiple-value-bind (unused doubtful) (xlsx-unused-strings strings sheets)
+      (multiple-value-bind (hidden unread) (ooxml-parts-not-shown (office-main-part "xl/workbook.xml"))
+        (office-note path
+                     (office-about-changes
+                      about 0 :hidden hidden :unread unread
+                              :more (and unused (format nil "- Strings no cell uses :: ~:d (listed at the end)~%"
+                                                        (length unused))))
+                     body
+                     (xlsx-unused-strings-section unused doubtful))))))
+
 (defun xlsx-read-note (path &key octets cancel)
   "The Excel workbook at PATH as an Org note, from its OCTETS when they are
 given: what the file says of itself, then each sheet in its order, a section
@@ -511,19 +595,19 @@ are those last saved with the file, no formula worked out; a number is shown as
 written, or as the day or time it stands for when its cell's format shows a date
 or a time; at most *SHEET-MOST-CELLS* cells, the note no larger than
 *OFFICE-NOTE-SIZE-LIMIT* characters. Sheets the file holds that its list of
-sheets does not name are read at the end. CANCEL, a cons, stops the reading when
+sheets does not name are read at the end, and the shared strings no cell uses
+listed after them (XLSX-UNUSED-STRINGS). CANCEL, a cons, stops the reading when
 its car turns true. Signals ZIP-ERROR or an error when it cannot be read."
   (let* ((*office-reading* (office-reading-of path :octets octets :cancel cancel))
          (workbook (office-main-tree path "xl/workbook.xml" "workbook" "Excel workbook"))
-         (main (office-main-part "xl/workbook.xml"))
-         (relations (office-part-relations main))
+         (relations (office-part-relations (office-main-part "xl/workbook.xml")))
          (strings (sheet-shared-strings relations))
          (styles (sheet-date-styles relations))
          (date1904 (let ((settings (first (xml-find-all workbook "workbookPr" :local t))))
                      (and settings (xml-flag-p settings "date1904"))))
          (sheets (xml-find-all workbook "sheet" :local t))
          ;; the people who wrote threaded comments (xl/persons/person.xml)
-         (persons (office-names-by-id relations '("/person") '("person") "displayName"))
+         (persons (office-names-by-id relations '("/person") '("personList") '("person") "displayName"))
          (about (multiple-value-bind (names events) (xlsx-defined-names workbook)
                   (flet ((states (state) (count state sheets :key (lambda (sheet) (xml-attribute sheet "state"))
                                                              :test #'equal)))
@@ -535,7 +619,7 @@ its car turns true. Signals ZIP-ERROR or an error when it cannot be read."
          (listed '())
          (written (make-hash-table :test 'equal)))
     (flet ((read-sheet (part out)
-             (let ((tree (and part (office-reading-part part))))
+             (let ((tree (xlsx-sheet-tree part)))
                (cond ((null tree)
                       (format out "Its part~@[ ~a~] is not in the file.~%~%" (and part (office-line part))))
                      ((<= left 0)
@@ -565,10 +649,10 @@ its car turns true. Signals ZIP-ERROR or an error when it cannot be read."
                                 (cond ((and part (gethash part written))
                                        (format s "Sheet ~d again (~a)~%~%" (gethash part written)
                                                (office-line part)))
-                                      ((uiop:string-suffix-p type "/chartsheet")
+                                      ((and (uiop:string-suffix-p type "/chartsheet") (not (xlsx-rows-p part)))
                                        (when part (setf (gethash part written) n))
                                        (format s "A chart, no cells.~%~%")
-                                       (let ((tree (and part (office-reading-part part))))
+                                       (let ((tree (xlsx-sheet-tree part)))
                                          (when tree
                                            (sheet-drawings-write part s)
                                            (sheet-headers-write tree s))))
@@ -579,32 +663,57 @@ its car turns true. Signals ZIP-ERROR or an error when it cannot be read."
                                            (office-unlisted-parts "xl/macrosheets/" listed)))
                        (format s "* Sheet part ~a (in the file, named by no list of sheets)~%" (office-line part))
                        (read-sheet part s))))))
-        (office-note path about body)))))
+        (xlsx-note path about body strings
+                   (mapcar (lambda (sheet) (office-relation-target relations (xml-attribute sheet "r:id"))) sheets))))))
 
 ;;; PowerPoint presentations
 
 (defun slide-paragraph-text (paragraph)
   "The text of PARAGRAPH, a paragraph of a slide, on one line: its runs' and
-fields' text joined, a line break a space."
+fields' text joined, a line break a space; of what is given more than one way the
+one shown (OFFICE-ALTERNATE-SHOWN)."
   (with-output-to-string (s)
     (labels ((walk (node)
                (let ((local (xml-local-name node)))
                  (cond ((null local))
                        ((equal local "t") (write-string (xml-all-text node) s))
                        ((equal local "br") (write-char #\Space s))
+                       ((equal local "AlternateContent") (walk (office-alternate-shown node)))
                        (t (mapc #'walk (xml-children node)))))))
       (mapc #'walk (xml-children paragraph)))))
+
+(defun slide-shown (node name)
+  "The elements called NAME, whatever their prefix, that NODE of a slide holds in what
+the note has of it (OFFICE-ELEMENTS-READ, OFFICE-ALTERNATE-SHOWN), none of one within
+another."
+  (office-elements-read node name #'office-alternate-shown :outermost t))
+
+(defparameter *slide-shapes* '("sp" "grpSp" "graphicFrame" "pic" "cxnSp" "contentPart")
+  "The elements of a slide that are drawn, their names without a prefix.")
+
+(defun slide-shape-own (shape name)
+  "The first element called NAME, whatever its prefix, that SHAPE of a slide
+\(*SLIDE-SHAPES*) holds in what the note has of it (OFFICE-ALTERNATE-SHOWN), those of
+a shape within it left out; NIL for none."
+  (labels ((walk (node)
+             (let ((local (xml-local-name node)))
+               (cond ((null local) nil)
+                     ((string= local name) node)
+                     ((member local *slide-shapes* :test #'string=) nil)
+                     ((string= local "AlternateContent") (walk (office-alternate-shown node)))
+                     (t (some #'walk (xml-children node)))))))
+    (some #'walk (xml-children shape))))
 
 (defun slide-cell-text (cell)
   "The text of CELL, a cell of a table on a slide, on one line as an Org table
 holds it, its length taken from the room left for the note (OFFICE-VALUE)."
   (office-line (format nil "~{~a~^ ~}" (mapcar (lambda (p) (string-trim " " (slide-paragraph-text p)))
-                                               (xml-find-all cell "p" :local t)))))
+                                               (slide-shown cell "p")))))
 
 (defun slide-placeholder (shape)
   "The kind of placeholder SHAPE of a slide is (title, ctrTitle, body), or NIL
 for a shape of its own; a placeholder of no kind given is body."
-  (let ((placeholder (first (xml-find-all (first (xml-local-children shape "nvSpPr")) "ph" :local t))))
+  (let ((placeholder (first (xml-find-all (slide-shape-own shape "nvSpPr") "ph" :local t))))
     (and placeholder (or (xml-attribute placeholder "type") "body"))))
 
 (defun slide-title-p (shape)
@@ -645,49 +754,65 @@ when it writes anything; then COMMENTS, the reviewers' comments on it, each
                                     (office-line text))))))
   (terpri out))
 
-(defun slide-write-shapes (tree out &key only relations)
+(defun slide-described (names)
+  "The title and the words that describe a shape or a picture of a slide, of NAMES,
+its cNvPr or NIL; NIL for none."
+  (and names (office-described (xml-attribute names "title") (xml-attribute names "descr"))))
+
+(defun slide-write-shapes (tree out &key notes relations)
   "Write to OUT the text of the shapes of TREE, a slide or its notes, in
 their order, as Org text, each paragraph an item of a list, indented by its
 level; a table an Org table; a picture [picture: its description]; a chart or
 a diagram an item [chart] or [diagram] with the words of the part one of
-RELATIONS names for it under it (OFFICE-GRAPHIC-WORDS); the title left out (it
-is the heading). With ONLY, a placeholder kind, the text of those shapes alone
-\(body, a notes page's notes)."
+RELATIONS names for it under it (OFFICE-GRAPHIC-WORDS); what describes a shape an
+item [a drawing: WORDS]; the title left out (it is the heading). With NOTES, TREE
+is a notes page, whose number is left out and which has no title."
   (labels ((paragraphs (shape)
-             (dolist (paragraph (xml-find-all shape "p" :local t))
+             (dolist (paragraph (slide-shown shape "p"))
                (let ((look (first (xml-local-children paragraph "pPr"))))
                  (slide-item out (string-trim " " (slide-paragraph-text paragraph))
                              (or (foreign-whole-number (xml-attribute look "lvl")) 0)))))
+           (described (names)
+             (let ((words (slide-described names)))
+               (when words (format out "- ~a~%" (office-drawing-words words)))))
+           (described-within (shape own)
+             ;; of the shapes within one that is not gone through for them
+             (dolist (names (slide-shown shape "cNvPr")) (unless (eq names own) (described names))))
            (walk (node)
              (let ((local (xml-local-name node)))
                (cond ((null local))
                      ((equal local "sp")
-                      (when (if only (equal (slide-placeholder node) only) (not (slide-title-p node)))
-                        (paragraphs node)))
-                     (only (mapc #'walk (xml-children node)))
+                      (unless (if notes (equal (slide-placeholder node) "sldNum") (slide-title-p node))
+                        (paragraphs node))
+                      (described-within node nil))
                      ((equal local "tbl")
                       (fresh-line out)
                       (org-write-table-rows (loop for row in (xml-local-children node "tr")
                                                   collect (mapcar #'slide-cell-text (xml-local-children row "tc")))
                                             out))
                      ((equal local "graphicFrame")
+                      (described (slide-shape-own node "cNvPr"))
                       (multiple-value-bind (graphic words more) (office-graphic-words node relations)
                         (if graphic
                             (progn (slide-item out (format nil "[~(~a~)]" graphic) 0)
                                    (dolist (word words) (slide-item out word 1))
                                    (when (plusp more)
-                                     (slide-item out (format nil "And ~:d more (*office-most-listed*)" more) 1)))
+                                     (slide-item out (format nil "And ~:d more (*office-most-listed*)" more) 1))
+                                   (described-within node (slide-shape-own node "cNvPr")))
                             (mapc #'walk (xml-children node)))))
                      ((equal local "pic")
-                      (let* ((names (first (xml-find-all node "cNvPr" :local t)))
-                             (words (and names (find-if (lambda (w) (and w (plusp (length w))))
-                                                        (list (xml-attribute names "descr")
-                                                              (xml-attribute names "name"))))))
-                        (format out "- ~a~%" (office-picture-words nil words))))
+                      (let ((names (slide-shape-own node "cNvPr")))
+                        (format out "- ~a~%"
+                                (office-picture-words nil (or (slide-described names)
+                                                              (and names (xml-attribute names "name")))))
+                        (described-within node names)))
                      ;; the same content more than one way: the first, what a program that reads it shows
                      ((equal local "AlternateContent")
-                      (let ((choice (first (xml-local-children node "Choice")))) (when choice (walk choice))))
-                     (t (mapc #'walk (xml-children node)))))))
+                      (let ((choice (office-alternate-shown node)))
+                        (when choice (mapc #'walk (xml-children choice)))))
+                     (t (when (member local '("grpSp" "cxnSp") :test #'equal)
+                          (described (slide-shape-own node "cNvPr")))
+                        (mapc #'walk (xml-children node)))))))
     (walk tree)))
 
 (defun slide-comments (part authors)
@@ -696,7 +821,7 @@ each (AUTHOR DATE TEXT), in order, from the parts its relations name for them,
 older comments and newer ones alike; AUTHORS, a table of the authors' names
 by id."
   (loop for relation in (office-related-all (office-part-relations part) "/comments")
-        append (let ((tree (office-reading-part (getf relation :target))))
+        append (let ((tree (ooxml-read-part (getf relation :target) "cmLst")))
                  (loop for comment in (and tree (xml-find-all tree "cm" :local t))
                        for text = (first (xml-local-children comment "text"))
                        collect (list (gethash (or (xml-attribute comment "authorId") "") authors "")
@@ -705,23 +830,23 @@ by id."
                                                           (xml-all-text text)
                                                           (format nil "~{~a~^ ~}"
                                                                   (mapcar #'slide-paragraph-text
-                                                                          (xml-find-all comment "p" :local t))))))))))
+                                                                          (slide-shown comment "p"))))))))))
 
 (defun slide-write (part number hidden out authors)
   "Write to OUT the slide PART of the presentation being read, its NUMBER in
 order, HIDDEN when it is hidden: a heading with its title, its text
 \(SLIDE-WRITE-SHAPES), its speaker notes and its reviewers' comments
 \(SLIDE-COMMENTS, AUTHORS as there) under headings of their own."
-  (let* ((tree (office-reading-part part))
+  (let* ((tree (ooxml-read-part part "sld"))
          (title (and tree (format nil "~{~a~^ ~}"
-                                  (loop for shape in (xml-find-all tree "sp" :local t)
+                                  (loop for shape in (slide-shown tree "sp")
                                         when (slide-title-p shape)
-                                        append (loop for p in (xml-find-all shape "p" :local t)
+                                        append (loop for p in (slide-shown shape "p")
                                                      for text = (string-trim " " (slide-paragraph-text p))
                                                      when (plusp (length text)) collect text)))))
          (hidden (or hidden (and tree (member (xml-attribute (xml-root tree) "show") '("0" "false") :test #'equal))))
          (notes (and tree (office-related (office-part-relations part) "/notesSlide")))
-         (notes-tree (and notes (office-reading-part (getf notes :target)))))
+         (notes-tree (and notes (ooxml-read-part (getf notes :target) "notes"))))
     (slide-write-as-note out
                          (if number
                              (format nil "Slide ~d" number)
@@ -731,7 +856,7 @@ order, HIDDEN when it is hidden: a heading with its title, its text
                          (if tree
                              (lambda (s) (slide-write-shapes tree s :relations (office-part-relations part)))
                              (lambda (s) (format s "Its part is not in the file.~%")))
-                         (and notes-tree (lambda (s) (slide-write-shapes notes-tree s :only "body")))
+                         (and notes-tree (lambda (s) (slide-write-shapes notes-tree s :notes t)))
                          (and tree (slide-comments part authors)))))
 
 (defun pptx-read-note (path &key octets cancel)
@@ -749,7 +874,8 @@ car turns true. Signals ZIP-ERROR or an error when it cannot be read."
          (main (office-main-part "ppt/presentation.xml"))
          (relations (office-part-relations main))
          ;; the authors of comments, older and newer (ppt/commentAuthors.xml, ppt/authors.xml)
-         (authors (office-names-by-id relations '("/commentAuthors" "/authors") '("cmAuthor" "author") "name"))
+         (authors (office-names-by-id relations '("/commentAuthors" "/authors") '("cmAuthorLst" "authorLst")
+                                      '("cmAuthor" "author") "name"))
          (about (office-package-about path :what "presentation" :program "PowerPoint" :usual "ppt/presentation.xml"))
          (listed (make-hash-table :test 'equal))
          (body (office-written-text
@@ -766,4 +892,6 @@ car turns true. Signals ZIP-ERROR or an error when it cannot be read."
                   (dolist (part (office-unlisted-parts "ppt/slides/"
                                                        (loop for part being the hash-keys of listed collect part)))
                     (slide-write part nil nil s authors))))))
-    (office-note path about body)))
+    (office-note path (multiple-value-bind (hidden unread) (ooxml-parts-not-shown main)
+                        (office-about-changes about 0 :hidden hidden :unread unread))
+                 body)))

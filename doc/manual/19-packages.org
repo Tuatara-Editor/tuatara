@@ -749,6 +749,15 @@ the strongest first. In the report, its other commands are a letter after
 Its manual is at
 [[https://tuatara-editor.github.io/tuatara-palimpsest/][tuatara-editor.github.io/tuatara-palimpsest]].
 
+*** evidence
+
+Tuatara itself writes nothing in the directories of
+=*evidence-directories*= (chapter 12) and opens their files safely. evidence adds
+what helps in working with them. In the mode line it says =Evidence= for a file
+in evidence. ~M-x describe-evidence~ says why a file is evidence, and ~M-x
+copy-from-evidence~ copies files out, checked, with a log. Its README, in its
+repository, says more.
+
 *** csvdt
 
 csvdt is a separate program that converts the times and durations in CSV

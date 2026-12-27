@@ -4,11 +4,13 @@
 ;;;; The trash rimu puts files in is the desktop's (freedesktop.org's): your
 ;;;; own, and that of each drive mounted that has one for you. Its list shows
 ;;;; each thing in it, when it went there and where it was, as its .trashinfo
-;;;; says; it is read in the background, when the list is made, on r, and when
-;;;; rimu has changed the trash while a window shows it. One put back goes
-;;;; where it was (another name asked for when that is taken, the directories
-;;;; above it made again when gone), one deleted goes for good, in the
-;;;; background, and the whole trash can be emptied, asked twice.
+;;;; says; one whose .trashinfo is missing or cannot be read is shown too, by its
+;;;; name in the trash, and putting it back asks where to. It is read in the
+;;;; background, when the list is made, on r, and when rimu has changed the trash
+;;;; while a window shows it. One put back goes where it was (another name asked
+;;;; for when that is taken, the directories above it made again when gone), one
+;;;; deleted goes for good, in the background, and the whole trash can be emptied,
+;;;; asked twice.
 
 (in-package #:tuatara.defaults)
 
@@ -29,6 +31,8 @@ unmarked. \\[rimu-trash-restore] puts the marked things (the one on the line
 when none is) back where they were, after asking, \\[list-delete-marked]
 deletes them for good, after asking, \\[list-execute] those marked for
 deletion. \\[rimu-trash-empty] empties the trash (asked twice).
+A thing whose record of where it was (its .trashinfo) is missing or cannot be
+read is shown by its name in the trash; putting it back asks where to.
 \\[revert-buffer] lists it again, marks kept."
   :lighter "Trash" :interactive nil)
 
@@ -38,12 +42,13 @@ deletion. \\[rimu-trash-empty] empties the trash (asked twice).
 (define-record (trashed (:constructor make-trashed (trash name top path date directory)) (:copier nil))
   "A thing in the trash: TRASH, the trash directory it is in; NAME, its name
 there; TOP, the top of the drive TRASH is on (NIL for your own trash); PATH,
-where it was, whole; DATE, when it went there, as its .trashinfo has it;
+where it was, whole, NIL when its .trashinfo cannot be read; DATE, when it went
+there, as its .trashinfo has it;
 DIRECTORY, true when it is a directory."
   (trash nil :documentation "The trash directory TRASHED is in.")
   (name nil :documentation "The name of TRASHED in its trash directory.")
   (top nil :documentation "The top of the drive the trash of TRASHED is on, NIL for your own trash.")
-  (path nil :documentation "Where TRASHED was before, the whole path.")
+  (path nil :documentation "Where TRASHED was before, the whole path; NIL when its .trashinfo cannot be read.")
   (date nil :documentation "When TRASHED went into the trash, as its .trashinfo has it.")
   (directory nil :documentation "True when TRASHED is a directory."))
 
@@ -54,6 +59,19 @@ DIRECTORY, true when it is a directory."
 (defun trashed-info-path (thing)
   "THING's .trashinfo."
   (tuatara.io:path-join (trashed-trash thing) (format nil "info/~a.trashinfo" (trashed-name thing))))
+
+(defun trashed-shown-name (thing)
+  "The name THING, in the trash, had where it was, or when its .trashinfo cannot
+be read the one it has in the trash."
+  (if (trashed-path thing) (tuatara.io:native-file-name (trashed-path thing)) (trashed-name thing)))
+
+(defun trash-unread-words (things)
+  "How many of THINGS have a .trashinfo that cannot be read, as a line for the
+details of a question, or NIL when none has."
+  (let ((count (count nil things :key #'trashed-path)))
+    (and (plusp count)
+         (format nil "The record of ~:d of them cannot be read: where ~:*~[~;it was~:;they were~] is not known."
+                 count))))
 
 (defparameter +trash-unsound-words+ "the trash on that drive has links in it or is not yours"
   "Why a thing in a drive's trash is left alone there (TRASH-SOUND-THINGS).")
@@ -103,48 +121,61 @@ as a list of \(DIRECTORY . TOP)."
                  (nreverse found)))))
 
 (defparameter *trash-info-limit* 65536
-  "The most octets of a .trashinfo read; a larger one is left out, as one
-that cannot be read.")
+  "The most octets of a .trashinfo read; a larger one counts as one that cannot
+be read.")
 
 (defun trash-contents ()
   "What is in the trashes (TRASH-DIRECTORIES), a list of TRASHED, the last to
-go there first; those whose .trashinfo cannot be read left out. It reads
-the disk, so it is a job's work (RIMU-TRASH-READ). A .trashinfo
-is read as any file is read safely (TUATARA.IO:FILE-TEXT): only a regular
+go there first; those whose .trashinfo is missing, cannot be read or says no
+place, at the end, with no path (TRASHED-PATH). It reads the disk, so it is a
+job's work (RIMU-TRASH-READ). A .trashinfo is read as any file is read safely (TUATARA.IO:FILE-TEXT): only a regular
 file, a link followed, never a named pipe or a device, at most
 *TRASH-INFO-LIMIT* octets, its access time kept where the system allows."
   (let ((things '()))
     (loop for (trash . top) in (trash-directories)
+          for noted = (make-hash-table :test 'equal)
           do (dolist (entry (ignoring-errors-reported ("reading the trash ~a" trash)
                               (tuatara.io:directory-entries (tuatara.io:path-join trash "info/"))))
                (let ((info (first entry)))
                  (when (and (> (length info) 10) (string= ".trashinfo" info :start2 (- (length info) 10))
                             (tuatara.io:entry-name-p (subseq info 0 (- (length info) 10))))
-                   (let* ((text (ignoring-errors-reported ("reading ~a in the trash ~a" info trash)
-                                  (tuatara.io:file-text (tuatara.io:path-join trash (format nil "info/~a" info))
-                                                        :limit *trash-info-limit* :too-large (constantly nil))))
+                   (setf (gethash (subseq info 0 (- (length info) 10)) noted) t)
+                   (let* ((at (tuatara.io:path-join trash (format nil "info/~a" info)))
+                          (text (ignoring-errors-reported ("reading ~a in the trash ~a" info trash)
+                                  (tuatara.io:file-text at :limit *trash-info-limit* :too-large (constantly nil))))
                           (lines (and text (uiop:split-string text :separator '(#\Newline))))
                           (path (loop for line in lines
-                                      when (uiop:string-prefix-p "Path=" line)
+                                      when (and (uiop:string-prefix-p "Path=" line) (> (length line) 5))
                                       return (tuatara.io:percent-decoded (subseq line 5))))
                           (date (loop for line in lines
                                       when (uiop:string-prefix-p "DeletionDate=" line) return (subseq line 13))))
-                     (when path
+                     ;; one gone since the names were read is no longer in the trash
+                     (when (or path (tuatara.io:path-stamp at :follow nil :failure nil))
                        (let ((name (subseq info 0 (- (length info) 10))))
                          (push (make-trashed trash name top
-                                             (if (and top (not (uiop:string-prefix-p "/" path)))
+                                             (if (and path top (not (uiop:string-prefix-p "/" path)))
                                                  (tuatara.io:path-join top path)
                                                  path)
-                                             (or date "")
+                                             (or (and path date) "")
                                              (eq :directory (tuatara.io:path-kind
                                                              (tuatara.io:path-join trash
                                                                                    (format nil "files/~a" name)))))
-                               things))))))))
+                               things)))))))
+             ;; a .trashinfo is made before its thing comes and goes after it: one with none now never had one
+             (dolist (entry (ignoring-errors-reported ("reading the trash ~a" trash)
+                              (tuatara.io:directory-entries (tuatara.io:path-join trash "files/"))))
+               (let ((name (first entry)))
+                 (unless (gethash name noted)
+                   (let ((thing (make-trashed trash name top nil "" (eq :directory (second entry)))))
+                     (when (and (null (tuatara.io:path-stamp (trashed-info-path thing) :follow nil :failure nil))
+                                (tuatara.io:path-stamp (trashed-files-path thing) :follow nil :failure nil))
+                       (push thing things)))))))
     (sort things #'string> :key #'trashed-date)))
 
 (defparameter *trash-columns* '((" M" :width 2) ("Name" :width 28) ("Deleted" :width 19) ("Where it was"))
   "The columns of the list of the trash, as TABLE-HEADING-PIECES takes them:
-the mark (> or D), the thing's name, when it went there and the directory it was in.")
+the mark (> or D), the thing's name, when it went there and the directory it was
+in, or that its record cannot be read.")
 
 (defun trashed-key (thing)
   "What a mark on THING in the list of the trash is kept by: its trash and its
@@ -165,10 +196,12 @@ top directory (GROUP-SECTIONS)."
   "The cells of THING's line, marked MARK, in the list of the trash."
   (let ((directory (trashed-directory thing)))
     (list (list-mark-sign mark)
-          (cons (format nil "~a~:[~;/~]" (tuatara.io:native-file-name (trashed-path thing)) directory)
+          (cons (format nil "~a~:[~;/~]" (trashed-shown-name thing) directory)
                 (or (list-mark-face mark) (and directory :list-directory)))
           (substitute #\Space #\T (trashed-date thing))
-          (abbreviated-path (tuatara.io:parent-path (trashed-path thing))))))
+          (if (trashed-path thing)
+              (abbreviated-path (tuatara.io:parent-path (trashed-path thing)))
+              "record cannot be read"))))
 
 ;;; Read in the background, drawn from what was read
 
@@ -292,13 +325,15 @@ empties the trash."
 
 (defun trash-restore-refusal (thing)
   "Why THING is not put back where its .trashinfo says it was, in a few words,
-or NIL when it may be: that place must be a whole path in your own trash, and
+or NIL when it may be, or when that cannot be read, so that where to is asked for:
+that place must be a whole path in your own trash, and
 within its drive in a drive's (the directories on the way as they really are,
 links followed); it may not climb with .. anywhere, nor hold a control
 character (a null (NUL) among them)."
   (let ((path (trashed-path thing))
         (top (trashed-top thing)))
-    (cond ((find-if (lambda (c) (or (char< c #\Space) (char= c #\Rubout))) path)
+    (cond ((null path) nil)
+          ((find-if (lambda (c) (or (char< c #\Space) (char= c #\Rubout))) path)
            "its .trashinfo's path holds a control character")
           ((member ".." (uiop:split-string path :separator "/") :test #'string=)
            "its .trashinfo's path climbs with ..")
@@ -311,12 +346,21 @@ character (a null (NUL) among them)."
 
 (defun trash-restore-target (thing)
   "Where THING is to be put back: where it was, or, that name being taken,
-another name asked for; NIL when none is given."
+another name asked for, as it is when its .trashinfo cannot be read, a directory
+given then standing for its name there; NIL when none is given."
   (let ((target (trashed-path thing)))
-    (if (tuatara.io:path-stamp target :follow nil)
-        (read-native-path (format nil "~a is taken; put it back as: " (abbreviated-path target))
-                          :initial (abbreviated-path target) :writing t)
-        target)))
+    (cond ((null target)
+           (let ((given (read-native-path
+                         (format nil "Put ~a back as: " (escape-controls (trashed-name thing)))
+                         :writing t
+                         :details "Its record in the trash cannot be read, so where it was is not known.")))
+             (if (and given (eq :directory (tuatara.io:path-kind given)))
+                 (tuatara.io:path-join (tuatara.io:slash-ended given) (trashed-name thing))
+                 given)))
+          ((tuatara.io:path-stamp target :follow nil)
+           (read-native-path (format nil "~a is taken; put it back as: " (abbreviated-path target))
+                             :initial (abbreviated-path target) :writing t))
+          (t target))))
 
 (defun trash-restore-question (things refused)
   "Ask whether to put THINGS back, answered by one key (Y-OR-N-P*), true for
@@ -324,25 +368,30 @@ yes. Its details say where they go and REFUSED, each (THING . WHY), those
 left in the trash (TRASH-RESTORE-REFUSAL), their paths' control and invisible
 characters written out (ESCAPE-CONTROLS)."
   (let ((directories (remove-duplicates (mapcar (lambda (thing)
-                                              (escape-controls
-                                               (abbreviated-path (tuatara.io:parent-path (trashed-path thing)))))
+                                              (if (trashed-path thing)
+                                                  (escape-controls
+                                                   (abbreviated-path (tuatara.io:parent-path (trashed-path thing))))
+                                                  "a place asked for next, as its record cannot be read"))
                                             things)
                                     :test #'string= :from-end t)))
     (ask-list-question (y-or-n-p*)
       (list-question "Put back" "thing" things
-                     :name-of (lambda (thing) (escape-controls (abbreviated-path (trashed-path thing))))
+                     :name-of (lambda (thing)
+                                (escape-controls (if (trashed-path thing)
+                                                     (abbreviated-path (trashed-path thing))
+                                                     (trashed-name thing))))
                      :details (format nil "Put back to:~%~{  ~a~%~}~@[~%Left in the trash:~%~{  ~a~%~}~]"
                                       directories (and refused (trash-refused-words refused)))))))
 
 (defun trash-refused-words (refused)
   "Each of REFUSED, (THING . WHY), as its name and why, or NIL for none."
   (mapcar (lambda (pair)
-            (format nil "~a: ~a" (escape-controls (tuatara.io:native-file-name (trashed-path (car pair)))) (cdr pair)))
+            (format nil "~a: ~a" (escape-controls (trashed-shown-name (car pair))) (cdr pair)))
           refused))
 
 (defun trash-restore-marked (list keys)
   "Put the things KEYS mark in LIST back where they were, after asking, another
-name asked for each whose name is taken (TRASH-RESTORE-TARGET), in the
+name asked for each whose name is taken or not known (TRASH-RESTORE-TARGET), in the
 background (RIMU-START-OPERATION), each with its .trashinfo taken away; those
 whose .trashinfo names no place they may go (TRASH-RESTORE-REFUSAL) left in
 the trash, and why said; LIST read again after."
@@ -393,16 +442,15 @@ background (TRASH-DELETE-THINGS); they cannot be put back."
            (message "Not deleted: ~a" +trash-unsound-words+))
           ((ask-list-question (yes-or-no-p* :end " for good?")
              (list-question "Delete" "thing" things
-                            :name-of (lambda (thing)
-                                       (escape-controls (tuatara.io:native-file-name (trashed-path thing))))
-                            :details +cannot-be-put-back+))
+                            :name-of (lambda (thing) (escape-controls (trashed-shown-name thing)))
+                            :details (format nil "~@[~a~%~]~a" (trash-unread-words things) +cannot-be-put-back+)))
            (trash-delete-things things list)))))
 
 (define-command rimu-trash-restore (:cursors :once)
   "Put the marked things (>), or with none marked the one on the current line,
 back where they were, after asking, where they go said; another name asked
-for when one's is taken, the directories above it made again when they are
-gone. One whose .trashinfo gives no whole path, climbs with .., or, in a
+for when one's is taken, or when its .trashinfo cannot be read, the directories
+above it made again when they are gone. One whose .trashinfo gives no whole path, climbs with .., or, in a
 drive's trash, leads out of the drive, is left in the trash, and why said.
 Lists of their directories show them."
   (act-on-list (current-buffer) #'trash-restore-marked "thing"))
@@ -441,7 +489,8 @@ to have links in it, or not to be yours, stays, and that is said."
                               :details (and (plusp left)
                                             (format nil "~d thing~:p left as ~:*~[~;it is~:;they are~]: ~a"
                                                     left +trash-unsound-words+)))
-                (yes-or-no-p* "Really empty the trash for good?" :details +cannot-be-put-back+))
+                (yes-or-no-p* "Really empty the trash for good?"
+                              :details (format nil "~@[~a~%~]~a" (trash-unread-words things) +cannot-be-put-back+)))
            (trash-delete-things things list)))))
 
 (defun install-rimu-trash ()

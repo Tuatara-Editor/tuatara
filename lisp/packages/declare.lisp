@@ -39,11 +39,16 @@ yours.
 - nil: packages load without asking."
   :values boolean)
 
+(defun package-source-entry-p (entry)
+  "True when ENTRY can be an entry of *PACKAGE-SOURCES*: (NAME . WHERE), or nil."
+  (or (null entry)
+      (and (consp entry) (typep (car entry) '(or string symbol character)) (stringp (cdr entry)))))
+
 (define-setting *package-sources* '()
   "The places packages come from (PACKAGE-SOURCE sets them).
 - a list of (NAME . WHERE): WHERE a git repository's address or a directory of
   your disk."
-  :values (list-of "(NAME . WHERE)"))
+  :values (list-of (such "(NAME . WHERE)" package-source-entry-p)))
 
 (defvar *packages-kept* 500
   "How many fetched packages' versions are remembered.")

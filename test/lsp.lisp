@@ -4407,3 +4407,137 @@ language SHADOW when given, in a session of an editor, nothing untrusted; the bu
             (sb-int:unencapsulate 'tuatara.lsp::buffer-language 'python)
             (sb-int:unencapsulate 'tuatara.lsp::installed-program 'none)
             (sb-int:unencapsulate 'tuatara.lsp::lsp-request 'kept)))))))
+
+(defun call-with-stand-in-file (name text steps function)
+  "Call FUNCTION with the frontend, the editor and the log of a session that
+opens a file NAME holding TEXT under the stand-in language server, waits until
+the server has been told of it, and takes STEPS (AUTO-SAVE-SESSION), which is
+a function of the log."
+  (with-test-directory (dir)
+    (ensure-directories-exist (merge-pathnames ".git/" dir))
+    (let* ((log (merge-pathnames "told.log" dir))
+           (file (namestring (merge-pathnames name dir)))
+           (tuatara.defaults::*modal-editing* nil)
+           (tuatara-user:*language-servers* (stand-in-server-setting log))
+           (tuatara-user:*untrusted-directories* '())
+           (tuatara-user:*typing-pause* 0.05))
+      (alexandria:write-string-into-file text file)
+      (unwind-protect
+           (multiple-value-bind (f editor)
+               (auto-save-session (list* (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
+                                         (list :until (lambda () (find "textDocument/didOpen" (told log)
+                                                                       :test #'string=)))
+                                         (list :wait 0.2)
+                                         (funcall steps log))
+                                  :width 120)
+             (funcall function f editor log))
+        (tuatara.lsp::lsp-stop-all)))))
+
+(define-test (lsp format-region-changes-the-selection-alone)
+  ;; the server is asked to lay out the lines selected, the selection made forward or backwards, and only they
+  ;; change; the change is one to undo
+  (let ((text (format nil "中  =  '中  中'~%y  =  2~%z  =  3~%")))
+    (loop for (select expected)
+            in (list (list "C-n C-SPC C-e" (format nil "中  =  '中  中'~%y = 2~%z  =  3~%"))
+                     (list "C-n C-e C-SPC C-a" (format nil "中  =  '中  中'~%y = 2~%z  =  3~%"))
+                     (list "C-SPC C-e" (format nil "中 = '中 中'~%y  =  2~%z  =  3~%"))
+                     (list "C-n C-n C-SPC M->" (format nil "中  =  '中  中'~%y  =  2~%z = 3~%")))
+          do (let ((got nil) (undone nil))
+               (call-with-stand-in-file
+                "r.py" text
+                (lambda (log)
+                  (declare (ignore log))
+                  (list (format nil "~a M-x f o r m a t - r e g i o n RET" select)
+                        (list :until (lambda ()
+                                       (string/= text (tuatara.buffer:buffer-string
+                                                       (tuatara.buffer:find-buffer "r.py")))))
+                        (list :until (lambda () (setf got (tuatara.buffer:buffer-string
+                                                           (tuatara.buffer:find-buffer "r.py")))))
+                        "C-x u"
+                        (list :until (lambda () (setf undone (tuatara.buffer:buffer-string
+                                                              (tuatara.buffer:find-buffer "r.py")))))))
+                (lambda (f editor log)
+                  (declare (ignore f editor))
+                  (is = 1 (count "textDocument/rangeFormatting" (told log) :test #'string=) "~a" select)
+                  (false (find "textDocument/formatting" (told log) :test #'string=))))
+               (is string= expected got "~a" select)
+               (is string= text undone "~a" select))))
+  ;; with no selection nothing is asked, and with no server the lines selected are indented
+  (call-with-stand-in-file
+   "n.py" (format nil "y  =  2~%")
+   (lambda (log)
+     (declare (ignore log))
+     (list "M-x f o r m a t - r e g i o n RET" (list :wait 0.2)))
+   (lambda (f editor log)
+     (declare (ignore editor))
+     (true (tuatara.frontend.fake:fake-frame-showing f "No selection: format-region was not run"))
+     (false (find "textDocument/rangeFormatting" (told log) :test #'string=))))
+  (let ((tuatara-user:*language-servers* '())
+        (tuatara.defaults::*modal-editing* nil))
+    (multiple-value-bind (f editor)
+        (session-in 'tuatara.defaults::lisp-mode (format nil "(a~%b~%c)~%") "C-SPC C-n C-n M-x f o r m a t - r e g i o n RET")
+      (declare (ignore f))
+      (is string= (format nil "(a~% b~%c)~%") (session-text editor)))))
+
+(define-test (lsp what-is-turned-off-is-cleared-and-not-asked-again)
+  ;; inlay hints, code lenses and the server's colours turned off are gone at once, and the text typed
+  ;; afterwards is not asked about
+  (loop for (name setting command on method shown)
+          in (list (list "inlay hints" 'tuatara-user:*lsp-inlay-hints* "lsp-inlay-hints-mode" t
+                         "textDocument/inlayHint"
+                         (lambda (b) (buffer-hints b)))
+                   (list "code lenses" 'tuatara-user:*lsp-code-lenses* "lsp-code-lenses-mode" nil
+                         "textDocument/codeLens"
+                         (lambda (b) (tuatara.buffer:buffer-local b 'tuatara.lsp::lsp-lenses)))
+                   (list "colours" 'tuatara-user:*lsp-semantic-tokens* "lsp-semantic-tokens-mode" nil
+                         "textDocument/semanticTokens/full"
+                         (lambda (b) (tuatara.buffer:buffer-local b 'tuatara.lsp::lsp-tokens))))
+        do (let ((keys (format nil "M-x ~a RET" (key-string command)))
+                 (asked nil) (after nil) (changes nil) (cleared :not))
+             (progv (list setting) (list on)
+               (flet ((buffer () (tuatara.buffer:find-buffer "o.py")))
+                 (call-with-stand-in-file
+                  "o.py" (format nil "def f():~%    pass~%x = 1~%")
+                  (lambda (log)
+                    (append
+                     (unless on (list keys))
+                     (list (list :until (lambda () (funcall shown (buffer))))
+                           (list :wait 0.3)
+                           keys
+                           (list :until (lambda ()
+                                          (setf cleared (funcall shown (buffer))
+                                                asked (count method (told log) :test #'string=)
+                                                changes (count "textDocument/didChange" (told log)
+                                                               :test #'string=))
+                                          t))
+                           "M-> z SPC = SPC 2"
+                           (list :until (lambda ()
+                                          (< changes (count "textDocument/didChange" (told log) :test #'string=))))
+                           (list :wait 0.3))))
+                  (lambda (f editor log)
+                    (declare (ignore f editor))
+                    (setf after (count method (told log) :test #'string=))))))
+             (false cleared "~a still shown" name)
+             (true (and asked (plusp asked)) "~a never asked for" name)
+             (is eql asked after "~a asked for again" name))))
+
+(define-test (lsp shutdown-ends-the-servers-of-the-buffer)
+  ;; the server is told to end, the buffer is open in none, and lsp-shutdown says so then
+  (let ((left :not) (said '()))
+    (flet ((note () (push (tuatara.command:editor-message tuatara.command::*editor*) said)))
+      (call-with-stand-in-file
+       "s.py" (format nil "x = 1~%")
+       (lambda (log)
+         (list "M-x l s p - s h u t d o w n RET"
+               (list :until (lambda () (find "exit" (told log) :test #'string=)))
+               (list :until (lambda ()
+                              (setf left (tuatara.lsp::buffer-servers (tuatara.buffer:find-buffer "s.py")))
+                              (note)
+                              t))
+               "M-x l s p - s h u t d o w n RET"
+               (list :until (lambda () (note) t))))
+       (lambda (f editor log)
+         (declare (ignore f editor))
+         (is = 1 (count "shutdown" (told log) :test #'string=)))))
+    (false left)
+    (is equal (list "s.py is open in no language server" "Ended python3") said)))

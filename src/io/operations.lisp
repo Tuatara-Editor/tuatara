@@ -90,8 +90,10 @@ TO is on another file system."
                 (let ((errno (sb-alien:get-errno)))
                   (unless (member errno (list sb-posix:eperm sb-posix:eopnotsupp sb-posix:emlink))
                     (fail "rename" path errno)))))
-          (when (statx-octets to-dirfd to +at-symlink-nofollow+)
-            (fail "rename" path sb-posix:eexist))
+          ;; one there that cannot be examined is there all the same
+          (let ((errno (nth-value 3 (statx-octets to-dirfd to +at-symlink-nofollow+))))
+            (unless (and errno (errno-missing-p errno))
+              (fail "rename" path (or errno sb-posix:eexist))))
           (multiple-value-bind (result errno) (rename-entry from-dirfd old-sap to-dirfd new-sap 0)
             (unless (zerop result) (fail "rename" path errno))))))))
 
@@ -103,11 +105,12 @@ already, unless REPLACE, or when it is on another file system. With REPLACE
 looking finds neither; a FILE-SYSTEM-ERROR where the file system cannot. Refused
 \(WRITING-REFUSED) where nothing may be written: FROM, anything within it,
 or TO, and anything within TO when the two are swapped (CHECK-TREE-WRITING)."
-  (check-tree-writing from "rename" :follow nil)
-  (if (eq replace :exchange)
-      (check-tree-writing to "rename" :follow nil)
-      (check-writing to "rename" :follow nil))
-  (rename-checked from to :replace replace))
+  (with-places-looked-at-once ()
+    (check-tree-writing from "rename" :follow nil)
+    (if (eq replace :exchange)
+        (check-tree-writing to "rename" :follow nil)
+        (check-writing to "rename" :follow nil))
+    (rename-checked from to :replace replace)))
 
 (defun rename-checked (from to &key replace)
   "RENAME-PATH's work, once where it writes has been looked at: by the
@@ -129,17 +132,34 @@ leads nothing elsewhere."
             (rename-without-replacing from-dirfd from-name to-dirfd to-name from)))
       :writing "rename"))
    :writing "rename")
+  (when (member (path-kind to :follow nil) '(:directory :symlink)) (forget-places-looked))
   to)
+
+(defun make-directory-levels (name mode)
+  "Make each directory of NAME, a native name, up to its last /, that is not there,
+with MODE (MAKE-DIRECTORY), so that each is told where nothing may be written by
+where it really is made; a FILE-SYSTEM-ERROR when one cannot be made."
+  (loop for slash = (position #\/ name :start (min 1 (length name))) then (position #\/ name :start (1+ slash))
+        while slash
+        do (let ((level (subseq name 0 (1+ slash))))
+             (unless (path-stamp level)
+               (handler-case (make-directory level mode)
+                 ;; made meanwhile by another session: what counts is that it is there now
+                 (file-system-error (e) (unless (path-stamp level) (error e))))))))
 
 (defun ensure-directories (path)
   "Make the directories PATH needs, the one it names when it ends in /, else
-the one it is in, as ENSURE-DIRECTORIES-EXIST does, but with its name taken as
-it is: a [ or * in it is only a character. Refused (WRITING-REFUSED) where
+the one it is in, with your umask's mode; its name is taken as it is: a [ or *
+in it is only a character. Refused (WRITING-REFUSED) where
 nothing may be written, whether they are there or not: what they are made
 for is written there next."
   (check-writing (if (uiop:string-suffix-p (native path) "/") (string-right-trim "/" (native path)) (parent-path path))
                  "make the directory")
-  (ensure-directories-exist (uiop:parse-native-namestring (native path))))
+  (let* ((name (native path)) (directory (subseq name 0 (1+ (or (position #\/ name :from-end t) -1)))))
+    (make-directory-levels name #o777)
+    (unless (or (string= directory "") (eq :directory (path-kind directory)))
+      (error 'file-system-error :operation "make the directory" :path directory :reason "something else is there")))
+  path)
 
 (defun make-directory (path &optional (mode #o777))
   "Make the directory PATH, with MODE as your umask allows; a
@@ -153,18 +173,13 @@ in, held open."
   "Make the directory PATH, and each directory above it that is not there,
 for you alone (mode 700) from the moment it is made; those above it there
 already are left as they are. PATH itself, when it is there already, is made
-yours alone (700) when it is yours and others may use it; a symbolic link
+yours alone (700) when it is yours and others may use it, refused
+\(WRITING-REFUSED) where nothing may be written; a symbolic link
 there is followed, but what it leads to is left as it is. Returns PATH's
 native name, ending in /. A FILE-SYSTEM-ERROR when one cannot be made, when
 something not a directory is in the way, or when PATH is someone else's."
   (let ((name (slash-ended (native path))))
-    (loop for slash = (position #\/ name :start 1) then (position #\/ name :start (1+ slash))
-          while slash
-          do (let ((level (subseq name 0 (1+ slash))))
-               (unless (path-stamp level)
-                 (handler-case (make-directory level #o700)
-                   ;; made meanwhile by another session: what counts is that it is there now
-                   (file-system-error (e) (unless (path-stamp level) (error e)))))))
+    (make-directory-levels name #o700)
     (let ((stamp (path-stamp name)))
       (unless (and stamp (eq (stamp-kind stamp) :directory))
         (error 'file-system-error :operation "make the directory" :path name :reason "something else is there"))
@@ -174,6 +189,7 @@ something not a directory is in the way, or when PATH is someone else's."
     (let* ((itself (string-right-trim "/" name))
            (own (path-stamp itself :follow nil)))
       (when (and own (eq (stamp-kind own) :directory) (logtest (stamp-mode own) #o077))
+        (check-writing itself "make private" :follow nil)
         (unless (set-path-mode itself (logand (stamp-mode own) #o700))
           (fail "make private" itself))))
     name))
@@ -196,17 +212,10 @@ signal as REMOVE-FILE's do."
   "Set the access and modification times of the file or directory at PATH to
 now; a symbolic link's own times, not those of where it leads. Refused
 \(WRITING-REFUSED) where nothing may be written, told by the directory it is in,
-held open, and while some place is, for a file with other names, one of
-which may be there."
+held open, and by the file's other names."
   (call-with-parent
    path
    (lambda (dirfd name)
-     (let ((stamp (and (writing-refused-anywhere-p) (values (statx-octets dirfd name +at-symlink-nofollow+)))))
-       (when (and stamp (eq (stamp-kind stamp) :regular) (> (stamp-nlink stamp) 1))
-         (error 'writing-refused :operation "touch" :path (native path)
-                                 :reason (format nil
-                                                 "it has ~d names, and one may be in an evidence directory"
-                                                 (stamp-nlink stamp)))))
      (with-octets-sap (sap (terminated-octets name))
        (check-call (%utimensat dirfd sap (sb-sys:int-sap 0) +at-symlink-nofollow+)
                    "touch" path)))
@@ -219,7 +228,8 @@ may be written, told by the directory it is made in, held open."
   (call-with-parent
    path
    (lambda (dirfd name)
-     (symbolic-link-at (tuatara.text:string-octets (native target)) dirfd name path))
+     (symbolic-link-at (tuatara.text:string-octets (native target)) dirfd name path)
+     (forget-places-looked))
    :writing "make the link"))
 
 (defun symbolic-link-at (target dirfd name path)
@@ -237,15 +247,16 @@ FILE-SYSTEM-ERROR when PATH is taken, FROM is a directory or the two are on
 different drives; WRITING-REFUSED where nothing may be written, at PATH, told
 by the directory it is made in, held open, or at FROM, whose file a second name
 changes (its count of names, its time of change)."
-  (check-writing from "give another name to" :follow nil)
-  (call-with-parent
-   path
-   (lambda (dirfd name)
-     (with-path-sap (old from)
-       (with-octets-sap (sap (terminated-octets name))
-         (check-call (%linkat +at-fdcwd+ old dirfd sap 0)
-                     "make the link" path))))
-   :writing "make the link"))
+  (with-places-looked-at-once ()
+    (check-writing from "give another name to" :follow nil)
+    (call-with-parent
+     path
+     (lambda (dirfd name)
+       (with-path-sap (old from)
+         (with-octets-sap (sap (terminated-octets name))
+           (check-call (%linkat +at-fdcwd+ old dirfd sap 0)
+                       "make the link" path))))
+     :writing "make the link")))
 
 (defun slash-ended-p (name)
   "True when NAME, a string, ends in a /, as a directory's name written to put
@@ -312,6 +323,16 @@ by where the directory opened really is."
         (unwind-protect (progn (when writing (check-writing path writing :dirfd dirfd))
                                (funcall function dirfd own))
           (sb-posix:close dirfd))))))
+
+(defun call-with-directory-held (path function)
+  "What FUNCTION gives, called with a descriptor that only holds the directory at
+PATH, as the system finds it, nothing of it read (O_PATH); NIL when there is
+none, or it cannot be reached."
+  (let ((fd (handler-case (sb-posix:open (native path) (logior +o-path+ +o-directory+ +o-cloexec+))
+              (sb-posix:syscall-error (e)
+                (let ((errno (sb-posix:syscall-errno e)))
+                  (unless (or (errno-missing-p errno) (eql errno sb-posix:eacces)) (fail "open" path errno)))))))
+    (and fd (unwind-protect (funcall function fd) (sb-posix:close fd)))))
 
 (defun fd-entry-names (fd path)
   "The names (octets) of what is in the directory open as file descriptor
@@ -496,16 +517,16 @@ by CALL-WITH-FREE-FILE, never over one there."
                    (values nil (format nil "~a: nothing ~a" refusal verb))
                    (values directory name)))))))
 
-(defun call-with-free-file (directory name function)
+(defun call-with-free-file (directory name function &key (mode #o600))
   "Make a new file in DIRECTORY called NAME, or where that is taken NAME with
 \(2), (3) and so on before its ending, as COPY-TO-FREE-NAME names its copies
-\(CREATE-FREE-FILE: never over anything there, readable by you alone), and
+\(CREATE-FREE-FILE: never over anything there, with MODE, for you alone), and
 call FUNCTION with a file descriptor (FD) writing it and its path, the
 descriptor closed after however FUNCTION ends. When FUNCTION does not return,
 stopped or failing, the file is taken away again (REMOVE-OWN-PARTIAL-COPY),
 so that nothing cut short is left under the name. Returns what FUNCTION
 returns."
-  (multiple-value-bind (out path) (create-free-file directory (lambda (n) (numbered-name name n)))
+  (multiple-value-bind (out path) (create-free-file directory (lambda (n) (numbered-name name n)) :mode mode)
     (let ((done nil))
       (unwind-protect (multiple-value-prog1 (funcall function out path)
                         (setf done t))
@@ -583,40 +604,74 @@ once done, so that nothing is ever under TO with part of what it should hold:
 a copy stopped, failed or cut short leaves nothing there, and what a crash
 leaves is a hidden .tuatara-copy-... name. Refused at once when FROM is a
 directory and TO would be in it, links followed (REALLY-WITHIN-P)."
-  (when (and cancel (car cancel)) (return-from copy-path-tree nil))
-  (when (and (eq :directory (path-kind from :follow nil)) (really-within-p (native to) (native from)))
-    (error 'file-system-error :operation "copy" :path (native from) :reason "it cannot be copied into itself"))
-  (let ((scratch (scratch-name (parent-path to) "copy")) (named nil))
-    (unwind-protect
-         (let ((whole (call-with-parent from
-                        (lambda (from-dirfd from-name)
-                          (call-with-parent scratch
-                            (lambda (to-dirfd to-name)
-                              (copy-entry-at from-dirfd from-name to-dirfd to-name (native from) scratch
-                                             cancel progress skipped))
-                            :writing "copy")))))
-           (unless (and cancel (car cancel))
-             (check-writing to "copy" :follow nil)
-             (rename-checked scratch to)
-             (setf named t))
-           (and named whole))
-      (unless named (tuatara.runtime:ignoring-errors-reported ("taking away the unfinished copy ~a" scratch)
-                      (delete-tree scratch))))))
+  (with-places-looked-at-once ()
+    (when (and cancel (car cancel)) (return-from copy-path-tree nil))
+    (when (and (eq :directory (path-kind from :follow nil)) (really-within-p (native to) (native from)))
+      (error 'file-system-error :operation "copy" :path (native from) :reason "it cannot be copied into itself"))
+    (let ((scratch (scratch-name (parent-path to) "copy")) (named nil))
+      (unwind-protect
+           (let ((whole (call-with-parent from
+                          (lambda (from-dirfd from-name)
+                            (call-with-parent scratch
+                              (lambda (to-dirfd to-name)
+                                (copy-entry-at from-dirfd from-name to-dirfd to-name (native from) scratch
+                                               cancel progress skipped))
+                              :writing "copy")))))
+             (unless (and cancel (car cancel))
+               (check-writing to "copy" :follow nil)
+               (rename-checked scratch to)
+               (setf named t))
+             (and named whole))
+        (unless named (tuatara.runtime:ignoring-errors-reported ("taking away the unfinished copy ~a" scratch)
+                        (delete-tree scratch)))))))
+
+(defun fail-as-mounted (operation path)
+  "Signal the FILE-SYSTEM-ERROR of OPERATION stopped at PATH, where something is
+mounted."
+  (error 'file-system-error :operation operation :path path
+                            :reason "a drive or another directory is mounted there, which is left as it is"))
+
+(defun check-nothing-mounted-within (directory operation &optional cancel)
+  "Signal a FILE-SYSTEM-ERROR for OPERATION when a drive, a directory or a file is
+mounted at DIRECTORY (a native name) or in it (MOUNT-ROOT-AT-P), or a directory
+in it cannot be read; CANCEL, a cons, ends the look when its car turns true. Complexity: one listing for each
+directory in it, and one examination of each entry."
+  (let* ((directory (string-right-trim "/" directory))
+         (device (stamp-dev (path-stamp directory :follow nil))))
+    (when (mount-root-at-p +at-fdcwd+ directory) (fail-as-mounted operation directory))
+    (walk-directory (slash-ended directory)
+                    (lambda (directory relative entry)
+                      (declare (ignore relative))
+                      (when entry
+                        (destructuring-bind (name kind size own stamp) entry
+                          (declare (ignore kind size))
+                          (let ((path (concatenate 'string directory name)))
+                            (when (or (and stamp (not (eq own :symlink)) (/= device (stamp-dev stamp)))
+                                      (mount-root-at-p +at-fdcwd+ path))
+                              (fail-as-mounted operation path)))))
+                      t)
+                    :list (lambda (directory)
+                            (multiple-value-bind (entries why) (directory-entries directory :stamps t :links nil)
+                              (when why
+                                (error 'file-system-error :operation operation :path directory :reason why))
+                              entries))
+                    :cancel cancel)))
 
 (defun delete-entry-at (dirfd name path cancel &key device (depth 0) locked-too)
   "DELETE-TREE for the entry NAME (octets) of the directory open as DIRFD, PATH
 its path, DEPTH directories down the tree (CHECK-TREE-DEPTH), DEVICE the one
 the tree's top is on (NIL for the top itself). True when the entry is gone;
 NIL when CANCEL stopped it first. An empty directory that cannot be read is
-removed all the same. A directory on another device, a drive mounted inside
-the tree, is not gone into: a FILE-SYSTEM-ERROR, nothing on it touched. With
-LOCKED-TOO, a directory whose permissions keep you from deleting in it is given
-those it takes first."
+removed all the same. A directory on another device, or where something is
+mounted, the tree's top too (MOUNT-ROOT-AT-P), is not gone into: a
+FILE-SYSTEM-ERROR, nothing in it touched, also when it was mounted, or another
+directory put there, just before the directory was opened. With LOCKED-TOO, a directory whose permissions keep
+you from deleting in it is given those it takes first."
   (when (and cancel (car cancel)) (return-from delete-entry-at nil))
   (let ((stamp (entry-stamp dirfd name path)))
-    (when (and device (eq (stamp-kind stamp) :directory) (/= (stamp-dev stamp) device))
-      (error 'file-system-error :operation "delete" :path path
-                                :reason "another drive is mounted there, which is left as it is"))
+    (when (and (eq (stamp-kind stamp) :directory)
+               (or (and device (/= (stamp-dev stamp) device)) (mount-root-at-p dirfd name)))
+      (fail-as-mounted "delete" path))
     (setf device (or device (stamp-dev stamp)))
     (if (eq (stamp-kind stamp) :directory)
         (let ((fd (handler-case
@@ -634,6 +689,12 @@ those it takes first."
                         (file-system-error () (error condition)))))))
           (and (unwind-protect
                     (progn
+                      (let ((opened (fd-stamp fd path)))
+                        (when (or (/= (stamp-dev opened) device) (mount-root-at-p fd))
+                          (fail-as-mounted "delete" path))
+                        (unless (= (stamp-ino opened) (stamp-ino stamp))
+                          (error 'file-system-error :operation "delete" :path path
+                                                    :reason "another directory was put there meanwhile")))
                       (check-tree-depth depth path)
                       (when (and locked-too (/= #o700 (logand #o700 (stamp-mode stamp))))
                         (check-call (%fchmod fd (logior #o700 (logand #o777 (stamp-mode stamp))))
@@ -653,16 +714,17 @@ directory with all in it. CANCEL, a cons, stops it between files when its car
 turns true. True when all of PATH is gone; NIL when it was stopped, part of it
 perhaps left. Nothing in it is followed when it is a symbolic link, even one
 put there while the deleting goes on: only what is in PATH is deleted. A drive
-mounted inside it is not gone into: the deleting stops there with a
-FILE-SYSTEM-ERROR. It stops so too at a directory in it that may be read but not
-written in, unless LOCKED-TOO, for a tree a program made that is yours to clear,
-says to delete what such directories, and those that may not be read, hold as
-well."
-  (when (and cancel (car cancel)) (return-from delete-tree nil))
-  (check-tree-writing path "delete" :follow nil)
-  (call-with-parent path
-                    (lambda (dirfd name) (delete-entry-at dirfd name (native path) cancel :locked-too locked-too))
-                    :writing "delete"))
+or another directory mounted at PATH or inside it is not gone into: the
+deleting stops there with a FILE-SYSTEM-ERROR. It stops so too at a directory
+in it that may be read but not written in, unless LOCKED-TOO, for a tree a
+program made that is yours to clear, says to delete what such directories, and
+those that may not be read, hold as well."
+  (with-places-looked-at-once ()
+    (when (and cancel (car cancel)) (return-from delete-tree nil))
+    (check-tree-writing path "delete" :follow nil)
+    (call-with-parent path
+                      (lambda (dirfd name) (delete-entry-at dirfd name (native path) cancel :locked-too locked-too))
+                      :writing "delete")))
 
 (defun remove-special-entries (directory &key cancel limit)
   "Take away from DIRECTORY, and from every directory under it, everything
@@ -821,17 +883,28 @@ directories whether the sum is still wanted: NIL is given when it says no."
   "Why nothing may be written in some directory within DIRECTORY (a native
 name), or DIRECTORY itself (WRITING-REFUSAL, each told by where it really is),
 in words, or NIL: found by opening every directory of the tree, links not
-followed."
-  (labels ((walk (dirfd name path depth)
+followed. One that cannot be opened, or an entry that cannot be examined, may
+hold such a place, and is refused; one gone meanwhile is not."
+  (labels ((refuse-unless-gone (path errno reason)
+             (unless (errno-missing-p errno)
+               (return-from refused-place-within
+                 (format nil "~a cannot be looked through for places nothing is written in: ~a" path reason))))
+           (walk (dirfd name path depth)
              (let ((fd (handler-case (open-directory-entry dirfd name path)
-                         (file-system-error () nil))))
+                         (file-system-error (condition)
+                           (refuse-unless-gone path (file-system-error-errno condition)
+                                               (file-system-error-reason condition))))))
                (when fd
                  (unwind-protect
                       (or (writing-refusal path :fd fd)
                           (progn
                             (check-tree-depth depth path)
                             (dolist (entry (fd-entry-names fd path))
-                              (let ((stamp (statx-octets fd entry +at-symlink-nofollow+)))
+                              (multiple-value-bind (stamp taken numbers errno)
+                                  (statx-octets fd entry +at-symlink-nofollow+)
+                                (declare (ignore taken numbers))
+                                (unless stamp
+                                  (refuse-unless-gone (entry-path path entry) errno (errno-reason errno)))
                                 (when (and stamp (eq :directory (stamp-kind stamp)))
                                   (let ((why (walk fd entry (entry-path path entry) (1+ depth))))
                                     (when why (return why))))))))
@@ -865,25 +938,30 @@ what takes it away or renames it."
 copy, FROM deleted only once all of it is copied. When the copy stopped or
 left something out (a named pipe, a socket, a device), FROM is left as it was,
 nothing of it under TO, and a FILE-SYSTEM-ERROR says so; SKIPPED as
-COPY-PATH-TREE has it."
-  (check-tree-writing from "move" :follow nil)
-  (check-writing to "move" :follow nil)
-  (handler-case (rename-checked from to)
-    (file-system-error (e)
-      (if (and (path-stamp from :follow nil)
-               (not (path-stamp to :follow nil))
-               (eql (file-system-error-errno e) sb-posix:exdev))  ; another file system
-          (if (copy-path-tree from to :cancel cancel :progress progress :skipped skipped)
-              (delete-tree from)
-              (progn
-                ;; what was copied of it taken away again: it stays where it was, whole
-                (when (path-stamp to :follow nil)
-                  (tuatara.runtime:ignoring-errors-reported ("taking away what was copied to ~a" to) (delete-tree to)))
-                (error 'file-system-error :operation "move" :path from
-                                          :reason (format nil "not all of it could be copied to ~a; it is left where ~
-                                                               it was" to))))
-          (error e))))
-  to)
+COPY-PATH-TREE has it. With a drive or another directory mounted in FROM, which
+could not be deleted after, nothing is copied: a FILE-SYSTEM-ERROR."
+  (with-places-looked-at-once ()
+    (check-tree-writing from "move" :follow nil)
+    (check-writing to "move" :follow nil)
+    (handler-case (rename-checked from to)
+      (file-system-error (e)
+        (if (and (path-stamp from :follow nil)
+                 (not (path-stamp to :follow nil))
+                 (eql (file-system-error-errno e) sb-posix:exdev))  ; another file system
+            (if (progn (when (eq :directory (path-kind from :follow nil))
+                         (check-nothing-mounted-within (native from) "move" cancel))
+                       (copy-path-tree from to :cancel cancel :progress progress :skipped skipped))
+                (delete-tree from)
+                (progn
+                  ;; what was copied of it taken away again: it stays where it was, whole
+                  (when (path-stamp to :follow nil)
+                    (tuatara.runtime:ignoring-errors-reported ("taking away what was copied to ~a" to)
+                      (delete-tree to)))
+                  (error 'file-system-error :operation "move" :path from
+                                            :reason (format nil "not all of it could be copied to ~a; it is left where ~
+                                                                 it was" to))))
+            (error e))))
+    to))
 
 ;;; The trash (freedesktop.org's Trash specification)
 
@@ -1157,27 +1235,46 @@ would be longer than a file's name may be (255 octets)."
   "Move the file or directory PATH to the trash (TRASH-FOR), by a rename, with
 a .trashinfo saying where it was and when, so that the desktop's file managers
 can put it back. Returns where it went; a FILE-SYSTEM-ERROR when there is no
-trash for it."
-  (let* ((path (string-right-trim "/" (native path)))
-         (base (native-file-name path)))
-    (check-tree-writing path "put in the trash" :follow nil)
-    (multiple-value-bind (trash top) (trash-for path)
-      (flet ((target (n) (path-join trash (format nil "files/~a" (trash-name base n)))))
-        ;; the .trashinfo made first keeps the name for this file alone; a name taken
-        ;; in files/ with no .trashinfo of its own (left by another program) passed over too
-        (multiple-value-bind (fd info n)
-            (create-free-file (path-join trash "info/") (lambda (n) (format nil "~a.trashinfo" (trash-name base n)))
-                              :usable (lambda (n) (null (path-stamp (target n) :follow nil))))
-          (unwind-protect
-               (write-octets fd (tuatara.text:string-octets
-                                 (format nil "[Trash Info]~%Path=~a~%DeletionDate=~a~%"
-                                         (url-path (trash-info-path path top))
-                                         (local-time-stamp time)))
-                             :path info)
-            (sb-posix:close fd))
-          (handler-case (rename-checked path (target n))
-            (error (e) (tuatara.runtime:ignoring-errors-reported ("taking away ~a" info) (remove-file info)) (error e)))
-          (target n))))))
+trash for it or it cannot be moved there, no .trashinfo then left behind."
+  (with-places-looked-at-once ()
+    (let* ((path (string-right-trim "/" (native path)))
+           (base (native-file-name path)))
+      (check-tree-writing path "put in the trash" :follow nil)
+      (multiple-value-bind (trash top) (trash-for path)
+        (flet ((target (n) (path-join trash (format nil "files/~a" (trash-name base n)))))
+          ;; the .trashinfo made first keeps the name for this file alone; a name taken
+          ;; in files/ with no .trashinfo of its own (left by another program) passed over too
+          (multiple-value-bind (fd info n)
+              (create-free-file (path-join trash "info/") (lambda (n) (format nil "~a.trashinfo" (trash-name base n)))
+                                :usable (lambda (n) (null (path-stamp (target n) :follow nil))))
+            (let ((moved nil))
+              (unwind-protect
+                   (progn
+                     (unwind-protect
+                          (write-octets fd (tuatara.text:string-octets
+                                            (format nil "[Trash Info]~%Path=~a~%DeletionDate=~a~%"
+                                                    (url-path (trash-info-path path top))
+                                                    (local-time-stamp time)))
+                                        :path info)
+                       (sb-posix:close fd))
+                     (rename-checked path (target n))
+                     (setf moved t)
+                     (target n))
+                ;; no .trashinfo is left for a file that did not come
+                (unless moved
+                  (tuatara.runtime:ignoring-errors-reported ("taking away ~a" info) (remove-file info)))))))))))
+
+(defun put-back-from-trash (trashed path)
+  "Give what was put in the trash from PATH and is now TRASHED, as TRASH-PATH
+returned it, its name back, and take its .trashinfo away. A FILE-SYSTEM-ERROR,
+all of it left in the trash, when it cannot be: a name taken meanwhile is never
+replaced."
+  (with-places-looked-at-once ()
+    (rename-path trashed (string-right-trim "/" (native path)))
+    (let ((info (path-join (parent-path (parent-path trashed))
+                           (format nil "info/~a.trashinfo" (native-file-name trashed)))))
+      (tuatara.runtime:ignoring-errors-reported ("taking away ~a" info) (remove-file info)))
+    path))
 
 ;;; New names
 
@@ -1237,13 +1334,76 @@ system uses them again.")
 elsewhere (*COPY-ON-WRITE-FILE-SYSTEMS*), where overwriting it leaves its old contents on disk."
   (and (member (path-file-system path :follow nil) *copy-on-write-file-systems*) t))
 
+(defparameter *wipe-growing-most* 20
+  "How many times a file still being added to once its passes are done has what
+was added overwritten, before wiping it is given up (OVERWRITE-AND-EMPTY).")
+
+(defun overwrite-and-empty (fd path passes &key cancel progress)
+  "Overwrite the contents of the file open to write as file descriptor (FD),
+PATH's, PASSES times with random octets, each pass put on disk, then empty it: T
+once it is empty, or :STOPPED when CANCEL's car turned true first. Its size is
+looked at before every piece written. What another program adds meanwhile is
+overwritten too, as many times. A FILE-SYSTEM-ERROR says why, the file left
+there, when not every octet it held was overwritten: it goes on being added to
+\(*WIPE-GROWING-MOST*), or it was cut short before what was cut off was
+overwritten and on disk, where its old blocks can no longer be reached. What
+another program writes over octets already overwritten is not seen. PROGRESS is
+called with the octets overwritten so far. Complexity: O(PASSES times the size),
+in pieces of 64 KB."
+  (let ((buffer (make-array 65536 :element-type '(unsigned-byte 8)))
+        (random (sb-posix:open "/dev/urandom" (logior sb-posix:o-rdonly +o-cloexec+)))
+        (largest 0)                     ; the size last seen
+        (covered 0)                     ; the octets from the start that are overwritten and on disk
+        (written 0))
+    (labels ((give-up (reason) (error 'file-system-error :operation "wipe" :path path :reason reason))
+             (size-now ()
+               (let ((size (stamp-size (fd-stamp fd path))))
+                 (when (< size largest)
+                   (when (< covered largest)
+                     (give-up "another program cut it short meanwhile: what was cut off may still be on the disk"))
+                   (setf covered (min covered size)))
+                 (setf largest size)))
+             (overwrite (start end)
+               (sb-posix:lseek fd start sb-posix:seek-set)
+               (let ((at start))
+                 (loop for to = (min end (size-now))
+                       while (< at to)
+                       do (when (and cancel (car cancel)) (return-from overwrite-and-empty :stopped))
+                          (let ((n (min (length buffer) (- to at))))
+                            (read-fd-at random buffer 0 :end n :path "/dev/urandom")
+                            (write-octets fd buffer :end n :path path)
+                            (incf at n)
+                            (incf written n)
+                            (when progress (funcall progress written))))
+                 (sb-posix:fsync fd)
+                 (setf covered (max covered (min at largest))))))
+      (unwind-protect
+           (progn
+             (loop repeat passes do (overwrite 0 (size-now)))
+             (loop for more from 0
+                   for size = (size-now)
+                   while (< covered size)
+                   do (when (= more *wipe-growing-most*)
+                        (give-up "another program goes on adding to it: what was added last is not overwritten"))
+                      (let ((from covered))
+                        (loop repeat passes do (overwrite from size))))
+             (sb-posix:ftruncate fd 0)
+             (sb-posix:fsync fd)
+             (unless (zerop (stamp-size (fd-stamp fd path)))
+               (give-up "another program goes on writing to it: what it wrote last is not overwritten"))
+             t)
+        (sb-posix:close random)
+        (fill buffer 0)))))
+
 (defun wipe-file (path &key cancel progress (passes 1) check)
   "Wipe the file at PATH: its contents overwritten PASSES times with random
-octets, each pass put on disk, then the file emptied, renamed to a random
-name, deleted, and its directory's change put on disk; so that its contents and
-name are not found again where the disk writes in place. A link, what is no
-regular file, and a file with other names too (whose contents they keep) are
-refused with a FILE-SYSTEM-ERROR. The renaming and deleting go by its directory,
+octets, each pass put on disk, then the file emptied (OVERWRITE-AND-EMPTY),
+renamed to a random name, deleted, and its directory's change put on disk; so
+that its contents and name are not found again where the disk writes in place. A
+link, what is no regular file, and a file with other names too (whose contents
+they keep) are refused with a FILE-SYSTEM-ERROR, and so is one that another
+program goes on adding to, or cuts short, so that not all it held is
+overwritten: that is left there. The renaming and deleting go by its directory,
 held open, and only while the name still leads to the very file overwritten.
 CANCEL, a cons, stops it between pieces when its car turns true (:STOPPED
 returned, the file then partly overwritten); PROGRESS is called with the
@@ -1257,13 +1417,9 @@ gone."
      native
      (lambda (dirfd own)
        (let ((fd (open-examined dirfd own (logior (if check sb-posix:o-rdwr sb-posix:o-wronly) +o-nofollow+) native
-                                :operation "wipe" :wanted "a file"))
-             (random nil)
-             (buffer (make-array 65536 :element-type '(unsigned-byte 8))))
+                                :operation "wipe" :wanted "a file")))
          (unwind-protect
-              (let* ((stamp (fd-stamp fd native))
-                     (size (stamp-size stamp)))
-                (setf random (sb-posix:open "/dev/urandom" (logior sb-posix:o-rdonly +o-cloexec+)))
+              (let ((stamp (fd-stamp fd native)))
                 (when (> (stamp-nlink stamp) 1)
                   (error 'file-system-error :operation "wipe" :path native
                                             :reason (format nil
@@ -1271,19 +1427,8 @@ gone."
                                                             (stamp-nlink stamp))))
                 (let ((words (and check (funcall check fd stamp))))
                   (when words (return-from wipe-file (values :refused words))))
-                (dotimes (pass passes)
-                  (sb-posix:lseek fd 0 sb-posix:seek-set)
-                  (let ((done 0))
-                    (loop while (< done size)
-                          do (when (and cancel (car cancel)) (return-from wipe-file :stopped))
-                             (let ((n (min (length buffer) (- size done))))
-                               (read-fd-at random buffer 0 :end n :path "/dev/urandom")
-                               (write-octets fd buffer :end n :path native)
-                               (incf done n)
-                               (when progress (funcall progress (+ (* pass size) done))))))
-                  (sb-posix:fsync fd))
-                (sb-posix:ftruncate fd 0)
-                (sb-posix:fsync fd)
+                (when (eq :stopped (overwrite-and-empty fd native passes :cancel cancel :progress progress))
+                  (return-from wipe-file :stopped))
                 ;; its name too: renamed to one that says nothing, then gone, the file still the one overwritten
                 (let ((hidden (tuatara.text:string-octets (concatenate 'string "." (random-name)))))
                   (flet ((same-file-p (name) (same-stamped-file-p (entry-stamp dirfd name native) stamp))
@@ -1296,8 +1441,6 @@ gone."
                         (remove-entry-at dirfd hidden native nil)
                         (taken))))
                 (sync-directory (parent-path native)))
-           (sb-posix:close fd)
-           (when random (sb-posix:close random))
-           (fill buffer 0))))
+           (sb-posix:close fd))))
      :writing "wipe")
     t))

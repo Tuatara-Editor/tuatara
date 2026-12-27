@@ -201,12 +201,15 @@ text stays as it was asked about.")
 (defun jobs-tick (editor)
   "Tick function: take in the jobs in the background that have ended, the
 oldest first (TUATARA.RUNTIME:TAKE-IN-JOBS), but for those of a buffer whose
-edit is being asked about; true while some still run."
+edit is being asked about; true while some still run, or ended too late to
+be taken in now."
   (declare (ignore editor))
-  (if *edit-asked-about*
-      (tuatara.runtime:take-in-jobs (lambda (job) (not (eq (tuatara.runtime:job-buffer job) *edit-asked-about*))))
-      (tuatara.runtime:take-in-jobs))
-  (and (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*) t))
+  (let ((ended (remove-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)))
+    (if *edit-asked-about*
+        (tuatara.runtime:take-in-jobs (lambda (job) (not (eq (tuatara.runtime:job-buffer job) *edit-asked-about*))))
+        (tuatara.runtime:take-in-jobs))
+    ;; one left that had not ended before runs on, or has ended since and waits for the next tick
+    (notevery (lambda (job) (member job ended)) tuatara.runtime:*jobs*)))
 
 (defun queued-in (buffer)
   "The jobs waiting their turn in BUFFER, the first first."

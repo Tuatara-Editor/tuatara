@@ -587,7 +587,8 @@
   "The colours of BUFFER's text in PARTS, by default the whole of it, its
 SYNTAX's, by the rules of the language NAME in the rich style, worked out as
 the editor's thread does in one frame (on a thread that must not wait); true
-as a second value while work on them is under way in the background."
+as a second value while work on them, a parse included, is under way in the
+background."
   (let* ((language (language-named name))
          (query (tuatara.defaults::language-compiled-query language :colouring))
          (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only))))
@@ -602,7 +603,9 @@ as a second value while work on them is under way in the background."
                                                                      (tuatara.buffer:buffer-text buffer)))))
                                                   injections locals))
               (let ((kept (tuatara.buffer:buffer-local buffer :injections-kept)))
-                (and kept (tuatara.syntax::injections-kept-job kept) t))))))
+                ;; a parse the colouring itself started and did not wait out leaves the old tree's colours
+                (or (and (tuatara.syntax::syntax-job syntax) t)
+                    (and kept (tuatara.syntax::injections-kept-job kept) t)))))))
 
 (defun buffer-parsed-as (text name)
   "A buffer holding TEXT, parsed whole by the grammar of the language NAME,

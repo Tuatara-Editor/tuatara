@@ -176,6 +176,37 @@ place where one may be longer than TUATARA.SYNTAX:*REGEX-LONGEST-MATCH*.
 O(filters)."
   (some #'search-filter-short (search-filter-chain filtering)))
 
+(defun filters-over (filtering)
+  "The matches of FILTERING's filters that run from one entry or record into the
+next (SEARCH-FILTER-OVER), together, or NIL. O(filters)."
+  (let ((overs (remove nil (mapcar #'search-filter-over (search-filter-chain filtering)))))
+    (and overs (cons (reduce #'+ overs :key #'car)
+                     (and (list-filtering-lines filtering) (reduce #'min overs :key #'cdr))))))
+
+(defun filters-noun (filtering)
+  "What one of the things FILTERING narrows is called: a record or an entry."
+  (if (list-filtering-lines filtering) "record" "entry"))
+
+(defun over-ends-words (over noun)
+  "Words saying how many matches OVER, a cons whose car is their number
+\(LINES-FOUND), run over a NOUN's end, a line's or a record's: 3 matches run over
+a line's end."
+  (format nil "~:d match~:*~[es run~; runs~:;es run~] over ~:[a~;an~] ~a's end"
+          (car over) (find (char noun 0) "aeiou") noun))
+
+(defun filters-over-words (buffer filtering)
+  "What is said of the matches of BUFFER's filters, FILTERING's, that run over
+the end of a record or entry, both of which they take; NIL when none does. For a
+file of records the line the first starts on is named."
+  (let ((over (filters-over filtering)))
+    (and over
+         (format nil "~a~@[, the first on line ~:d~]" (over-ends-words over (filters-noun filtering))
+                 ;; the text the filters were worked out for, whose lines are counted by now
+                 (and (cdr over) (tuatara.buffer:buffer-indexed-p buffer)
+                      (text-unchanged-since (list-filtering-source filtering) buffer)
+                      (user-count-number (tuatara.text:byte->line (tuatara.buffer:buffer-text buffer) (cdr over))
+                                         :line))))))
+
 (defun filter-count-words (filtering total)
   "What FILTERING's filters leave of TOTAL entries or records (NIL while not
 known), for a list's first line and a file's mode line, as in Filtered by kiwi,
@@ -183,18 +214,22 @@ nz: 12 of 1,000 records. While they are being worked out in the background, it
 reads Filtered by kiwi: ... of 1,000 records (counting). Records a column was
 tried on the start of alone, being too long (LINES-DECODED), are counted after
 it: 2 lines longer than 16.0 MiB tried on their start. So is it said when longer
-matches there may be were not looked for (FILTERS-STOP-SHORT-P)."
+matches there may be were not looked for (FILTERS-STOP-SHORT-P), and when
+matches run from one record or entry into the next, taking both: 2 matches run
+over a record's end."
   (let* ((chain (search-filter-chain filtering))
          (patterns (mapcar #'search-filter-words chain))
          (nouns (list-filtering-nouns filtering))
          (left (filter-left filtering total))
-         (cut (and left (reduce #'+ chain :key #'search-filter-cut))))
+         (cut (and left (reduce #'+ chain :key #'search-filter-cut)))
+         (over (and left (filters-over filtering))))
     (if left
         (format nil "Filtered by ~{~a~^, ~}: ~:d of ~:d ~a~@[; ~{~:d line~:p longer than ~a tried on their start~}~]~
-                     ~@[; ~a~]"
+                     ~@[; ~a~]~@[; ~a~]"
                 patterns left (or total 0) nouns
                 (and (plusp cut) (list cut (tuatara.text:octets-words *rewrite-line-limit* :binary t)))
-                (longest-match-words (filters-stop-short-p filtering)))
+                (longest-match-words (filters-stop-short-p filtering))
+                (and over (over-ends-words over (filters-noun filtering))))
         (format nil "Filtered by ~{~a~^, ~}: …~@[ of ~:d~] ~a (counting)" patterns total nouns))))
 
 (defun filter-count-figures (buffer)

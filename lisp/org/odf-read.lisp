@@ -24,6 +24,9 @@
 (defparameter *odf-list-items* '("text:list-item" "text:list-header")
   "The elements of an OpenDocument list that hold an item.")
 
+(defparameter *odf-paragraphs* '("text:p" "text:h")
+  "The elements of an OpenDocument file that are a paragraph.")
+
 (defparameter *odf-table-cells* '("table:table-cell" "table:covered-table-cell")
   "The elements of an OpenDocument table's row that stand for a cell.")
 
@@ -259,11 +262,29 @@ are, a note's words and a picture in brackets."
   "The text of PARAGRAPH, a paragraph or heading of the file being read, as Org
 text (ODF-READ-INLINE), the blanks around it left out; [hidden: ...] when its
 style hides it. A tracked insertion going on past its end has that end in its words."
-  (let ((words (string-trim '(#\Space #\Tab) (with-output-to-string (s) (odf-read-inline paragraph s)))))
+  (let ((words (string-trim '(#\Space #\Tab)
+                            (let ((*org-words-before* (list "")))
+                              (with-output-to-string (s) (odf-read-inline paragraph s))))))
     (odf-note-inserted #.(string #\Page))
     (office-marked-text words (and (member :hidden (odf-style-look "paragraph"
                                                                    (xml-attribute paragraph "text:style-name")))
                                    '(:hidden)))))
+
+(defun odf-hidden-section-p (element)
+  "True when ELEMENT of an OpenDocument text is a section it does not show, or shows on a condition."
+  (and (equal (xml-name element) "text:section")
+       (member (xml-attribute element "text:display") '("none" "condition") :test #'equal)))
+
+(defun odf-hidden-section-marks (section)
+  "What the note says before and after the words of SECTION, one hidden
+\(ODF-HIDDEN-SECTION-P), its name in both, as a list of two."
+  (let ((name (office-line (or (xml-attribute section "text:name") "")))
+        (condition (xml-attribute section "text:condition")))
+    ;; its name is written twice
+    (office-spend (length name))
+    (list (format nil "[hidden section ~a~:[~;, shown when ~a~]:]" name
+                  (equal (xml-attribute section "text:display") "condition") (office-line (or condition "")))
+          (format nil "[end of hidden section ~a]" name))))
 
 (defun odf-line-words (holder)
   "The words of HOLDER (a table's cell, a text box, a shape, a footnote) on one
@@ -281,6 +302,11 @@ characters."
                               (member name *odf-shapes* :test #'string=))
                           (add (with-output-to-string (s) (odf-read-inline-element child name s))))
                          ((member name '("svg:title" "svg:desc") :test #'string=))
+                         ((odf-hidden-section-p child)
+                          (destructuring-bind (before after) (odf-hidden-section-marks child)
+                            (add before)
+                            (walk child)
+                            (add after)))
                          (t (walk child))))))
              (add (words)
                (when (plusp (length words)) (push words pieces))))
@@ -288,35 +314,48 @@ characters."
     (tuatara.display:shorten-string (org-safe-line (format nil "~{~a~^ ~}" (nreverse pieces)) :escaped t)
                                     *office-value-length-limit*)))
 
+(defun odf-described (shape)
+  "The title of SHAPE, a frame or a shape of an OpenDocument file, and the words that describe it; NIL for none."
+  (apply #'office-described (loop for name in '("svg:title" "svg:desc")
+                                  for element = (xml-child shape name)
+                                  when element collect (xml-all-text element))))
+
 (defun odf-drawn-words (frame)
   "What FRAME, a frame or a shape of the file being read, shows besides words:
 [picture FILE: DESCRIPTION], [an embedded object: ITS PART] or [a drawing:
 DESCRIPTION], its name where it has no description."
   (let* ((image (xml-child frame "draw:image"))
          (object (or (xml-child frame "draw:object-ole") (xml-child frame "draw:object")))
-         (alt (find-if (lambda (w) (and w (plusp (length w))))
-                       (list (let ((desc (xml-child frame "svg:desc"))) (and desc (xml-all-text desc)))
-                             (let ((title (xml-child frame "svg:title"))) (and title (xml-all-text title)))
-                             (xml-attribute frame "draw:name")))))
+         (alt (or (odf-described frame) (office-described (xml-attribute frame "draw:name")))))
     (cond (image (let ((part (xml-attribute image "xlink:href")))
                    (or (office-saved-picture part) (office-picture-words part alt))))
           (object (let ((href (xml-attribute object "xlink:href")))
                     (format nil "[an embedded object~@[: ~a~]]" (and href (plusp (length href)) (office-line href)))))
-          (t (format nil "[a drawing~@[: ~a~]]" (and alt (office-line alt)))))))
+          (t (office-drawing-words alt)))))
 
 (defun odf-frame-words (frame)
   "What FRAME, a frame or a shape (*ODF-SHAPES*) of a text, shows, in brackets:
 the words in its text box or written on the shape itself as [text box: WORDS],
 a picture or an object, or that it is a drawing (ODF-DRAWN-WORDS); of a group,
-what each shape in it does, in order. The words take room in the note
-\(OFFICE-SPEND)."
+what describes it and what each shape in it shows, in order. The words take room
+in the note (OFFICE-SPEND)."
   (if (string= (xml-name frame) "draw:g")
-      (format nil "~{~a~^ ~}" (mapcar #'odf-frame-words
-                                      (mapcan (lambda (child) (xml-outermost child *odf-shapes*))
-                                              (xml-children frame))))
+      (let ((pieces '()))
+        ;; those of a group within it among them, so that no words are copied for each group around them
+        (labels ((walk (group)
+                   (let ((described (and (not *office-read-writing*) (odf-described group))))
+                     (when described (push (office-drawing-words described) pieces)))
+                   (dolist (child (xml-children group))
+                     (dolist (shape (xml-outermost child *odf-shapes*))
+                       (if (string= (xml-name shape) "draw:g")
+                           (walk shape)
+                           (push (odf-frame-words shape) pieces))))))
+          (walk frame))
+        (format nil "~{~a~^ ~}" (nreverse pieces)))
       (let* ((words (odf-line-words frame))
              (box (and (plusp (length words)) (format nil (if *office-read-writing* "~a" "[text box: ~a]") words)))
-             (drawn (and (or (null box) (xml-child frame "draw:image") (xml-child frame "draw:object")
+             (drawn (and (or (null box) (and (odf-described frame) (not *office-read-writing*))
+                             (xml-child frame "draw:image") (xml-child frame "draw:object")
                              (xml-child frame "draw:object-ole"))
                          (odf-drawn-words frame))))
         (office-spend (length words))
@@ -329,7 +368,7 @@ one line."
   (flet ((of (name) (let ((e (xml-child annotation name))) (and e (xml-all-text e)))))
     (list (of "dc:creator") (of "dc:date")
           (format nil "~{~a~^ ~}" (mapcar (lambda (p) (string-trim " " (odf-plain-text p)))
-                                          (xml-local-children annotation "p"))))))
+                                          (xml-outermost annotation *odf-paragraphs*))))))
 
 (defun odf-write-condition (element control out)
   "Write to OUT what CONTROL, a format control, makes of the condition of
@@ -391,7 +430,7 @@ text is written to OUT struck through."
           ((eq (odf-change-kind change) :deleted)
            (let ((text (string-trim *blank-characters* (substitute #\Space #\Page (odf-change-text change)))))
              (when (string/= text "")
-               (write-string (office-marked-text (org-escaped-words text) '(:strike)) out)))))))
+               (write-string (office-marked-text (org-escaped-next-words text) '(:strike)) out)))))))
 
 (defun odf-change-words (change)
   "The words of CHANGE, a tracked change of the text read, as the list of changes
@@ -415,11 +454,13 @@ are marked as one."
     (dolist (child (xml-children node))
       (cond ((stringp child)
              (let ((words (cl-ppcre:regex-replace-all "\\s+" child " ")))
-               (marked-run runs (org-escaped-words words) '())
+               (marked-run runs (org-escaped-next-words words) '())
                (odf-note-inserted words)))
             ((string= (xml-name child) "text:span")
-             (marked-run runs (with-output-to-string (s) (odf-read-inline child s))
-                         (odf-style-look "text" (xml-attribute child "text:style-name"))))
+             (let ((look (odf-style-look "text" (xml-attribute child "text:style-name"))))
+               (marked-run runs (with-words-of-look (look)
+                                  (with-output-to-string (s) (odf-read-inline child s)))
+                           look)))
             (t (marked-runs-end runs)
                (odf-read-inline-element child (xml-name child) out))))
     (marked-runs-end runs)))
@@ -451,7 +492,7 @@ span, to OUT as ODF-READ-INLINE does."
        (office-spend (length words))
        (push (cons label words) *odf-notes*)
        (odf-note-inserted "[footnote]")
-       (format out "[fn:~a]" label)))
+       (write-string (org-own-next-words (format nil "[fn:~a]" label)) out)))
     ((string= name "office:annotation")
      (let ((label (format nil "c~d" (incf (getf *odf-note-numbers* :comment 0)))))
        (destructuring-bind (author date words) (odf-comment child)
@@ -461,11 +502,13 @@ span, to OUT as ODF-READ-INLINE does."
                                    (office-line words)))
                *odf-notes*))
        (odf-note-inserted "[comment]")
-       (format out "[fn:~a]" label)))
+       (write-string (org-own-next-words (format nil "[fn:~a]" label)) out)))
     ((member name *odf-change-marks* :test #'string=) (odf-change-mark child name out))
     ((string= name "text:ruby-text") (format out "(~a)" (with-output-to-string (s) (odf-read-inline child s))))
     ((string= name "text:hidden-text")
-     (format out "[hidden: ~a]" (office-line (or (xml-attribute child "text:string-value") ""))))
+     (write-string (org-own-next-words
+                    (format nil "[hidden: ~a]" (office-line (or (xml-attribute child "text:string-value") ""))))
+                   out))
     ((string= name "text:conditional-text")
      (odf-read-inline child out)
      (odf-write-condition child " [conditional text, when ~a: ~a; else: ~a]" out))
@@ -574,18 +617,22 @@ empty one too, and so each row; header rows and groups of rows taken in."
   "Write TABLE, a table of OpenDocument text or a slide, to OUT as an Org
 table, a rule under its first row, what is in each cell as CELL-WORDS, a
 function of the cell, gives it, on one line of Org text (ODF-LINE-WORDS); a
-cell joined over others written with empty ones after it, so that the columns
-line up."
+cell joined over others written with those after it, so that the columns line
+up, the words of such a one as hidden."
   (let* ((texts (make-hash-table :test 'eq))
          (rows (loop for row in (odf-table-rows table)
                      collect (loop for cell in row
-                                   collect (if (equal (xml-name cell) "table:covered-table-cell")
-                                               ""
-                                               ;; a cell repeated is read once
-                                               (let ((text (or (gethash cell texts)
-                                                               (setf (gethash cell texts) (funcall cell-words cell)))))
-                                                 (office-spend (length text))
-                                                 text))))))
+                                   collect
+                                   ;; a cell repeated is read once
+                                   (let ((text (or (gethash cell texts)
+                                                   (setf (gethash cell texts)
+                                                         ;; one another is joined over does not show its words
+                                                         (office-marked-text
+                                                          (funcall cell-words cell)
+                                                          (and (equal (xml-name cell) "table:covered-table-cell")
+                                                               '(:hidden)))))))
+                                     (office-spend (length text))
+                                     text)))))
     ;; rows of empty cells at the end, as a table's last rows repeated often are, left out
     (setf rows (reverse (member-if-not (lambda (row) (every (lambda (c) (zerop (length c))) row)) (reverse rows))))
     (when rows (org-write-table-rows rows out))))
@@ -619,17 +666,11 @@ text, a section, a cell, a header) to OUT as Org text."
                (when id (setf (gethash id *odf-list-counts*) counts))))
            (terpri out))
           ((string= name "table:table") (odf-read-table child out #'odf-line-words))
-          ((and (string= name "text:section") (member (xml-attribute child "text:display") '("none" "condition")
-                                                       :test #'equal))
-           (let ((section (office-line (or (xml-attribute child "text:name") "")))
-                 (condition (xml-attribute child "text:condition")))
-             ;; its name is written twice, before and after
-             (office-spend (length section))
-             (format out "[hidden section ~a~:[~;, shown when ~a~]:]~%~%" section
-                     (equal (xml-attribute child "text:display") "condition")
-                     (office-line (or condition "")))
+          ((odf-hidden-section-p child)
+           (destructuring-bind (before after) (odf-hidden-section-marks child)
+             (format out "~a~%~%" before)
              (odf-read-block child out)
-             (format out "[end of hidden section ~a]~%~%" section)))
+             (format out "~a~%~%" after)))
           ;; a tracked change of whole paragraphs or tables is marked between them
           ((or (member name *odf-shapes* :test #'string=) (member name *odf-change-marks* :test #'string=))
            (let ((text (with-output-to-string (s) (odf-read-inline-element child name s))))
@@ -796,7 +837,8 @@ style does not show says so."
 last saved (a formula's last result, never worked out here); its value as
 written when it shows none."
   (let ((shown (format nil "~{~a~^ ~}" (mapcar (lambda (p) (string-trim " " (odf-plain-text p)))
-                                               (xml-local-children cell "p")))))
+                                               (xml-outermost cell *odf-paragraphs*
+                                                              :except (cons "office:annotation" *odf-shapes*))))))
     (if (plusp (length shown))
         shown
         (or (find-if (lambda (v) (and v (plusp (length v))))
@@ -910,10 +952,19 @@ those of its notes and comments left out."
   "Write to OUT the text of the shapes of NODE, a slide, its notes or what is
 drawn over a sheet, in their order, as Org text: each paragraph an item of a
 list, whatever kind of shape holds it, indented by its list's level; a table an
-Org table; a picture by its description; a footer, a header, a date or a page
-number after a word saying which it is; the title left out (it is the heading). With NOTES, the notes' text alone."
+Org table; a picture by its description; what describes another shape or a group an
+item [a drawing: WORDS]; a footer, a header, a date or a page number after a word
+saying which it is; the title left out (it is the heading). With NOTES, the notes'
+text alone."
   (labels ((walk-all (nodes level) (dolist (n nodes) (walk n level)))
+           (picture-p (n)
+             (and (string= (xml-name n) "draw:frame")
+                  (not (xml-child n "draw:text-box")) (not (xml-child n "table:table"))
+                  (or (xml-child n "draw:image") (xml-child n "draw:object") (xml-child n "draw:object-ole"))))
            (walk (n level)
+             (when (and (member (xml-name n) *odf-shapes* :test #'equal) (odf-described n)
+                        (or (not (picture-p n)) (xml-attribute n "presentation:class")))
+               (format out "- ~a~%" (office-drawing-words (odf-described n))))
              (let ((name (xml-name n)) (class (and (consp n) (xml-attribute n "presentation:class"))))
                (cond ((or (null name) (member name '("presentation:notes" "office:annotation") :test #'string=)))
                      ((member class '("title" "page") :test #'equal))
@@ -935,15 +986,10 @@ number after a word saying which it is; the title left out (it is the heading). 
                      ;; a table beside the picture of it drawn for programs that cannot read tables: the table
                      ((and (string= name "draw:frame") (xml-child n "table:table"))
                       (walk (xml-child n "table:table") level))
-                     (t (when (and (string= name "draw:frame") (not (xml-child n "draw:text-box"))
-                                   (or (xml-child n "draw:image") (xml-child n "draw:object")
-                                       (xml-child n "draw:object-ole")))
+                     (t (when (picture-p n)
                           (format out "- ~a~%" (odf-drawn-words n)))
                         (walk-all (xml-children n) level))))))
-    (if notes
-        (dolist (frame (xml-find-all notes "draw:frame"))
-          (when (equal (xml-attribute frame "presentation:class") "notes") (walk-all (xml-children frame) 0)))
-        (walk-all (xml-children node) 0))))
+    (walk-all (xml-children (or notes node)) 0)))
 
 (defun odf-slide-write (page number out)
   "Write to OUT the slide PAGE of the presentation being read, its NUMBER in
@@ -1058,6 +1104,11 @@ macros, embedded files or links outside it."
                 (cons "Pages, words" (and statistic
                                           (office-pages-words (xml-attribute statistic "meta:page-count")
                                                               (xml-attribute statistic "meta:word-count")))))
+          (office-other-facts (and meta (first (xml-find-all meta "office:meta")))
+                              '("dc:title" "dc:subject" "meta:initial-creator" "dc:creator" "meta:creation-date"
+                                "dc:date" "meta:printed-by" "meta:print-date" "meta:editing-cycles" "meta:keyword"
+                                "dc:description" "meta:generator" "meta:template" "meta:editing-duration"
+                                "meta:document-statistic" "meta:user-defined"))
           (let ((fields (and meta (xml-find-all meta "meta:user-defined"))))
             (append (loop for field in fields
                           for n below *office-most-listed*
@@ -1108,6 +1159,156 @@ made."
                                     (xml-child entry "manifest:encryption-data")))
                (xml-find-all manifest "manifest:file-entry")))))
 
+;;; What the note leaves out
+
+(defun decimal-digits (text places)
+  "The digits of the number TEXT (-12.50, 1.2E3) rounded to its first PLACES, the
+zeros at both ends left out: 125 for 12.5. NIL when TEXT is no such number, or has
+more than 400 digits."
+  (cl-ppcre:register-groups-bind (whole part)
+      ("\\A[-+]?(\\d{0,200})(?:\\.(\\d{0,200}))?(?:[eE][-+]?\\d{1,6})?\\z" (string-trim *blank-characters* text))
+    (let* ((digits (string-left-trim "0" (concatenate 'string whole part))) (over (- (length digits) places)))
+      (string-right-trim "0" (cond ((string= digits "") "")
+                                   ((<= over 0) digits)
+                                   (t (format nil "~d" (floor (+ (parse-integer digits) (* 5 (expt 10 (1- over))))
+                                                              (expt 10 over)))))))))
+
+(defun decimal-value (text)
+  "The number TEXT (-12.50, 1.2E-3) as a fraction, its sign left out; NIL for no such
+number, one of more than 60 digits or one with a power of ten past the 60th."
+  (cl-ppcre:register-groups-bind (whole part (#'parse-integer power))
+      ("\\A[-+]?(\\d{1,30})(?:\\.(\\d{0,30}))?(?:[eE]([-+]?\\d{1,2}))?\\z" (string-trim *blank-characters* text))
+    (when (<= (abs (or power 0)) 60)
+      (* (/ (parse-integer (concatenate 'string whole part)) (expt 10 (length part))) (expt 10 (or power 0))))))
+
+(defun odf-fraction-shown-p (value shown)
+  "Whether SHOWN, the text of a cell, is the number VALUE as a fraction (1 1/2 for
+1.5), and as a second value true when it is a fraction at all."
+  (cl-ppcre:register-groups-bind ((#'parse-integer whole over under))
+      ("\\A[^\\d/]*(?:(\\d{1,9})\\s{1,9})?(\\d{1,9})\\s?/\\s?(\\d{1,9})[^\\d/]*\\z" shown)
+    (let ((number (decimal-value value)))
+      (values (and number (plusp under) (<= (abs (- number (or whole 0) (/ over under))) (/ under))) t))))
+
+(defun odf-time-shown-p (value shown)
+  "Whether SHOWN, the text of a cell, is the number VALUE, in days, as a time of day
+or how long something took (12:30, 90:15), within a minute, and as a second value
+true when it is a time at all."
+  (cl-ppcre:register-groups-bind ((#'parse-integer first second third))
+      ("\\A[^\\d:]*(\\d{1,9}):(\\d{1,2})(?::(\\d{1,2}))?(?:[.,]\\d{1,9})?[^\\d:]*\\z" shown)
+    (let ((days (decimal-value value)))
+      (flet ((this-p (seconds)
+               ;; of twelve hours as of twenty-four
+               (let ((off (mod (- (* 86400 days) seconds) 43200))) (or (<= off 60) (>= off 43140)))))
+        (values (and days (or (this-p (+ (* 3600 first) (* 60 second) (or third 0)))
+                              (and (null third) (this-p (+ (* 60 first) second)))))
+                t)))))
+
+(defun odf-number-shown-p (value shown)
+  "True when SHOWN, the text of a cell, can be the number VALUE as a cell's format
+writes it: its digits, rounded, its point anywhere (12 % is 0.12, 3 thousand 3000),
+a fraction or a time. Complexity: O(both lengths)."
+  (dolist (test '(odf-fraction-shown-p odf-time-shown-p))
+    (multiple-value-bind (same-p such-p) (funcall test value shown)
+      (when such-p (return-from odf-number-shown-p same-p))))
+  (let* ((plain (cl-ppcre:regex-replace-all "(?<![^\\W\\d_])(?>[^\\W\\d_]+)\\d+|[eE][-+]?\\d+" shown ""))
+         (digits (remove-if-not #'digit-char-p plain))
+         (counted (string-left-trim "0" digits)) (places (length counted)))
+    (cond ((null (decimal-digits value 1)) (not (find-if #'alphanumericp value)))
+          ((string= digits "") (string= (decimal-digits value 1) ""))
+          ;; nothing but zeros: a number too small to be shown
+          ((zerop places)
+           (cl-ppcre:scan "\\A[-+]?0*(?:\\.|\\z)|[eE]-" (string-trim *blank-characters* value)))
+          ;; 999.6 shown as 1000 has a digit more than it was rounded to
+          (t (let ((ending (string-right-trim "0" counted)))
+               (or (string= ending (decimal-digits value places))
+                   (and (> places 1) (string= ending (decimal-digits value (1- places))))))))))
+
+(defparameter *odf-value-shapes*
+  '(("office:date-value" . "\\A-?\\d{4,9}-\\d\\d-\\d\\d(?:T[\\d:.]{1,30}(?:Z|[-+]\\d\\d:\\d\\d)?)?\\z")
+    ("office:time-value" . "\\A-?P[\\dYMDTHS.,]{1,60}\\z")
+    ("office:boolean-value" . "\\A(?:true|false)\\z"))
+  "How a date, a time and a truth value of an OpenDocument cell are written, by the
+attribute that holds one. What the cell shows is not compared with them.")
+
+(defun odf-cell-shows-another-p (cell)
+  "True when CELL, a cell of an OpenDocument file, has a value that is not what it
+shows, the text the note has: other words, another number, or words where a date, a
+time or a truth value belongs, or only a table within it."
+  (let ((words (xml-attribute cell "office:string-value")) (number (xml-attribute cell "office:value"))
+        (odd-p (loop for (attribute . shape) in *odf-value-shapes*
+                     for value = (xml-attribute cell attribute)
+                     thereis (and value (not (cl-ppcre:scan shape value))))))
+    (when (or words number odd-p)
+      ;; the cells of a table within it show their own, so that no text is read for each cell around it
+      (let ((shown (format nil "~{~a~^ ~}"
+                           (mapcar #'odf-plain-text
+                                   (xml-outermost cell *odf-paragraphs*
+                                                  :except (list* "office:annotation" "table:table" *odf-shapes*))))))
+        (flet ((plain (text) (string-trim " " (cl-ppcre:regex-replace-all "\\s+" text " "))))
+          (if (blank-text-p shown)
+              ;; the value is in the note, but for a table's words in its place
+              (and (xml-outermost cell '("table:table")) t)
+              (or odd-p
+                  (and words (string/= (plain words) (plain shown)))
+                  (and number (not (odf-number-shown-p number shown))))))))))
+
+(defparameter *odf-kinds-not-shown*
+  (let ((mark '(("text:string-value" "text:key1" "text:key2" "text:string-value-phonetic") "index mark" "index marks"))
+        (tip '(("office:title" "office:name" "xlink:title") "link's title or name" "links' titles or names"))
+        (cell '(odf-cell-shows-another-p
+                "cell whose value is not what it shows" "cells whose values are not what they show"))
+        (control '(("form:label" "form:value" "form:current-value" "form:title" :text) "form control" "form controls")))
+    (office-kinds-table
+     `(,@(loop for name in '("button" "checkbox" "radio" "text" "textarea" "password" "file" "formatted-text" "number"
+                             "date" "time" "fixed-text" "combobox" "image" "hidden" "generic-control" "frame"
+                             "image-frame" "value-range" "column" "listbox")
+               collect `(,(format nil "form:~a" name) ,@control))
+       ("form:option" ("form:label" "form:value") "choice of a form" "choices of a form")
+       ("form:item" ("form:label") "choice of a form" "choices of a form")
+       ("text:alphabetical-index-mark" ,@mark) ("text:alphabetical-index-mark-start" ,@mark)
+       ("text:toc-mark" ,@mark) ("text:toc-mark-start" ,@mark)
+       ("text:user-index-mark" ,@mark) ("text:user-index-mark-start" ,@mark)
+       ("text:a" ,@tip) ("draw:a" ,@tip)
+       ("table:help-message" ("table:title" :text) "validation prompt" "validation prompts")
+       ("table:error-message" ("table:title" :text) "validation prompt" "validation prompts")
+       ("table:content-validation" ,(lambda (rule)
+                                      (cl-ppcre:scan "\"[^\"]*[^\\W_]" (or (xml-attribute rule "table:condition") "")))
+                                   "validation list" "validation lists")
+       ("table:title" (:text) "table's title or description" "tables' titles or descriptions")
+       ("table:desc" (:text) "table's title or description" "tables' titles or descriptions")
+       ("table:named-range" ("table:name") "defined name" "defined names")
+       ("table:named-expression" ("table:name") "defined name" "defined names")
+       ("table:database-range" ,(lambda (range)
+                                  (let ((name (xml-attribute range "table:name")))
+                                    (and (office-words-p name) (not (uiop:string-prefix-p "__Anonymous" name)))))
+                               "database range's name" "database ranges' names")
+       ("table:data-pilot-table" ("table:name") "pivot table" "pivot tables")
+       ("table:scenario" ("table:comment") "scenario" "scenarios")
+       ("text:user-field-decl" ("text:name" "office:string-value") "field of its own" "fields of its own")
+       ("text:placeholder" ("text:description") "placeholder's description" "placeholders' descriptions")
+       ("presentation:show" ("presentation:name") "custom show's name" "custom shows' names")
+       ("draw:page" ,(lambda (page) (office-named-by-hand-p (xml-attribute page "draw:name")))
+                    "slide's own name" "slides' own names")
+       ("table:table-cell" ,@cell) ("table:covered-table-cell" ,@cell))))
+  "The kinds of words an OpenDocument file holds in its content and its styles and
+that the note leaves out (OFFICE-KINDS-TABLE).")
+
+(defparameter *odf-master-kinds*
+  (office-kinds-table '(("style:master-page" (:text) "master with words" "masters with words")))
+  "What the styles of an OpenDocument presentation hold besides, whose masters the note does not read.")
+
+(defun odf-about-changes (about changes &key masters)
+  "ABOUT, the first section of the note of the OpenDocument file being read, with
+how many tracked CHANGES it has and what its content and styles hold that the note
+leaves out, their MASTERS too when true (OFFICE-ABOUT-CHANGES)."
+  (office-about-changes
+   about changes
+   :hidden (loop for part in '("content.xml" "styles.xml")
+                 for tree = (office-reading-part part)
+                 for kinds = (and tree (append (office-not-shown-in tree *odf-kinds-not-shown*)
+                                               (and masters (office-not-shown-in tree *odf-master-kinds*))))
+                 when kinds collect (cons part kinds))))
+
 (defun odf-read-text-note (path body)
   "The note of the OpenDocument text whose BODY (office:text) is being read from PATH."
   (let ((about (odf-read-about path "document" (office-connections-line (odf-data-connections body)))))
@@ -1118,7 +1319,7 @@ made."
               (changes (odf-list-changes *odf-changes*))
               (notes (reverse *odf-notes*)))
          (concatenate 'string
-                      (office-about-changes about (length changes))
+                      (odf-about-changes about (length changes))
                       headers
                       (office-text-section text)
                       (office-changes-section changes)
@@ -1242,21 +1443,21 @@ no formula is worked out here~%"))))
                             (decf left (odf-sheet-write sheet s left))))))))
     (let ((headers (odf-call-reading-text (lambda () (office-written-text #'odf-read-headers))))
           (changes (odf-sheet-changes body)))
-      (concatenate 'string (office-about-changes about (length changes)) headers text
+      (concatenate 'string (odf-about-changes about (length changes)) headers text
                    (office-changes-section changes)))))
 
 (defun odf-read-presentation-note (path body)
   "The note of the OpenDocument presentation (or drawing) whose BODY is being read from PATH."
   (let* ((pages (xml-local-children body "page"))
          (hidden (count-if (lambda (page) (odf-style "drawing-page" (xml-attribute page "draw:style-name") :hidden))
-                           pages)))
-    (concatenate 'string
-                 (odf-read-about path "presentation"
-                                 (format nil "- Slides :: ~d~@[, ~d hidden~]~%~a" (length pages)
-                                         (and (plusp hidden) hidden)
-                                         (office-connections-line (odf-data-connections body))))
-                 (office-written-text
-                  (lambda (s) (loop for page in pages for n from 1 do (odf-slide-write page n s)))))))
+                           pages))
+         (about (odf-read-about path "presentation"
+                                (format nil "- Slides :: ~d~@[, ~d hidden~]~%~a" (length pages)
+                                        (and (plusp hidden) hidden)
+                                        (office-connections-line (odf-data-connections body)))))
+         (text (office-written-text
+                (lambda (s) (loop for page in pages for n from 1 do (odf-slide-write page n s))))))
+    (concatenate 'string (odf-about-changes about 0 :masters t) text)))
 
 (defun odf-read-note (path &key octets cancel)
   "The OpenDocument file at PATH (text, a spreadsheet or a presentation, by

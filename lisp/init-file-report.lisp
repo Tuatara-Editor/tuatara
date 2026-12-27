@@ -37,9 +37,9 @@ means for the session."
     (append
      (cond (unread
             (list (format nil "An entry of *evidence-directories* cannot be read. Until it is mended EVERY file counts ~
-                               as evidence and is read-only, but for those of Tuatara's own configuration directory, ~
-                               so that the init file can be mended.~:[ Other evidence directories the file sets may ~
-                               not be known. Proceed with caution.~;~]"
+                               as evidence and is read-only, but for Tuatara's own (its configuration, where the init ~
+                               file is mended, state, cache and packages).~:[ Other evidence directories the file ~
+                               sets may not be known. Proceed with caution.~;~]"
                           evidence)))
            (evidence
             (list (format nil "Your evidence directories are known: ~:[the init file names none~;~:*~d entr~:@p of ~
@@ -140,8 +140,8 @@ paragraphs, and lists of commands, a line each. Nothing is run."
                         or for one that belongs to a package loaded further down or not at all."
                    (line-said (init-file-failure-line failure)))))
     (:value
-     (list (format nil "A setting on line ~d was given a value it does not take, and has the one it had before. ~
-                        \\[describe-variable] tells which values it takes."
+     (list (format nil "A setting on line ~d was given a value it does not take, or a list with an entry of the wrong ~
+                        shape: the value is not taken, the entry left out. \\[describe-variable] tells which it takes."
                    (line-said (init-file-failure-line failure)))))
     (:setting
      (list (format nil "Line ~d gives a value to a name no setting has, and nothing reads it: look for a misspelt ~
@@ -153,7 +153,10 @@ paragraphs, and lists of commands, a line each. Nothing is run."
                         something it waits for."
                    (line-said (init-file-failure-line failure)))))
     (:package
-     (list (format nil "The package on line ~d was not loaded: look at its :source. \\[package-manager] says more."
+     (list (format nil "The package on line ~d was not loaded, so its commands, keys and settings are missing; the ~
+                        rest of Tuatara works without it. When its directory is not there, or is another one, mend ~
+                        its :source. When it could not be fetched, look at the network. \\[package-manager] lists it ~
+                        with what went wrong, and loads it again there without a new start."
                    (line-said (init-file-failure-line failure)))))
     ((nil)
      (list (if (eq :unread (init-file-failure-how failure))
@@ -163,17 +166,22 @@ paragraphs, and lists of commands, a line each. Nothing is run."
 
 (defun init-file-happened-words (failures)
   "What the report says first, going on from the init file's name: that it was
-not read, or how far, and which lines failed, by FAILURES, in the order of their lines."
+not read, or how far, and which lines failed, by FAILURES, in the order of their lines,
+with how many more failed that are not among them (*INIT-FILE-FAILURES-NOT-KEPT*)."
   (let ((lines (remove-duplicates (loop for failure in failures
                                         when (eq :error (init-file-failure-how failure))
-                                          collect (line-said (init-file-failure-line failure))))))
+                                          collect (line-said (init-file-failure-line failure)))))
+        (more (and (plusp *init-file-failures-not-kept*) *init-file-failures-not-kept*)))
     (flet ((failed (lines)
-             (format nil "line~p ~{~d~^, ~} failed" (length lines) lines)))
+             (format nil "line~p ~{~d~^, ~} failed~@[, and there were ~d more failure~:p after those~]"
+                     (length lines) lines more)))
       (case (and (consp *init-file-outcome*) (car *init-file-outcome*))
         (:unread "exists but could not be read. None of what it sets holds.")
         (:stopped (format nil "exists but was read only to line ~d: nothing from there on holds.~@[ Before that, ~a.~]"
                           (init-file-line) (and lines (failed lines))))
-        (:error (format nil "was read, but ~a. The rest of it holds." (failed lines)))
+        (:error (format nil "was read, but ~a. ~:[The rest of it holds.~;What else does not hold is not known ~
+                             from this list.~]"
+                        (failed lines) more))
         (t "was read, but an entry of *evidence-directories* in it cannot be read.")))))
 
 (defun init-file-report ()
@@ -223,6 +231,11 @@ name and each line are buttons that open it there."
                  (when (init-file-failure-form failure)
                    (put (format nil "~%~{    ~a~%~}" (form-shown (init-file-failure-form failure)))))
                  (when more (put (format nil "~%"))))
+        (when (plusp *init-file-failures-not-kept*)
+          (put (format nil "~%"))
+          (filled (format nil "~d more failure~:p ~:*~[~;is~:;are~] not listed here. \\[view-echo-area-messages] ~
+                               shows *Messages*, which has every one."
+                          *init-file-failures-not-kept*)))
         (heading "What to do")
         (let ((advised (remove-duplicates failures :from-end t
                                                    :key (lambda (f) (cons (init-file-failure-kind f)

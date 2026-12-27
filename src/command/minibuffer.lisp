@@ -710,13 +710,15 @@ keys typed until PROMPT is shown are thrown away (DISCARD-TYPED-AHEAD), and
 the question is out of any recording of keys: keys being played do not
 answer it, the key pressed is not recorded, and \\`C-g' there leaves the
 recording going; it is for a question no key typed ahead may answer, asked by
-Tuatara of itself. Signals QUIT when the frontend has nothing more to
-deliver. PROMPT leaves the echo area once the key is pressed, unless the
-key said something in its place."
-  (multiple-value-bind (replayed found) (if fresh (values nil nil) (replayed-answer :key prompt))
+Tuatara of itself. With FRESH :TYPED, for a question of a command you gave that
+no key typed ahead may answer, those keys are thrown away alike, but keys being
+played answer it and the key pressed is recorded. Signals QUIT when the
+frontend has nothing more to deliver. PROMPT leaves the echo area once the key
+is pressed, unless the key said something in its place."
+  (multiple-value-bind (replayed found) (if (eq fresh t) (values nil nil) (replayed-answer :key prompt))
     (if found
         replayed
-        (let ((editor *editor*) (*key-question* t) (shown nil))
+        (let ((editor *editor*) (*key-question* t) (shown nil) (typed (eq fresh :typed)) (fresh (eq fresh t)))
           (when (editor-this-command editor)
             (pushnew (editor-this-command editor) *commands-reading-keys*))
           (flet ((answer ()
@@ -731,6 +733,7 @@ key said something in its place."
                        (call-asked-unasked prompt #'answer)
                        (progn (echo "~a" prompt)
                               (redisplay-or-say editor)
+                              (when (and typed (not (editor-keys-playing editor))) (discard-typed-ahead editor))
                               (answer)))
               ;; the question goes once it is answered, unless the answer said something else
               (when (eq (editor-message editor) shown)
@@ -773,7 +776,8 @@ which keys answer and asks again; \\`C-g' signals QUIT. With FRESH, for a
 question Tuatara asks of itself rather than one a command you gave asks, the
 key is one pressed once the question is shown (READ-KEY with FRESH): keys
 typed before are thrown away, keys being recorded or played have no part in
-it, and \\`C-g' leaves a recording of keys going on."
+it, and \\`C-g' leaves a recording of keys going on. With FRESH :TYPED only the
+keys typed before are thrown away."
   (let* ((keys (mapcar (lambda (choice) (string (car choice))) choices))
          (question (format nil "~a (~a) " prompt (answer-keys-words keys)))
          (width (reduce #'max keys :key #'length :initial-value 0))
@@ -782,7 +786,7 @@ it, and \\`C-g' leaves a recording of keys going on."
     (asking-with-details ((if lines (details-with-words details (format nil "~{~a~^~%~}" lines)) details))
       (loop for asked = question then (format nil "Answer ~a. ~a" (answer-keys-words keys) question)
             do (let ((key (read-key asked :fresh fresh)))
-                 (when (quit-key-p key) (quit-asking fresh))
+                 (when (quit-key-p key) (quit-asking (eq fresh t)))
                  (let* ((described (tuatara.frontend:key-description (tuatara.frontend:key-spec key)))
                         (typed (if (and fold-case (= 1 (length described))) (string-downcase described) described))
                         (typed (or (cdr (assoc typed aliases :test #'string=)) typed))
@@ -795,9 +799,9 @@ key, y or n, no RET (READ-KEY-CHOICE): true for y, false for n, in either
 case; any other key says which keys answer and asks again; \\`C-g' signals
 QUIT. With FRESH, for a question that comes without a command of yours asking
 it (a language server's, one while you type), only a key pressed once it is
-shown answers it (READ-KEY-CHOICE's FRESH). A question whose yes destroys or
-writes over what cannot be had back asks for a typed answer instead
-\(YES-OR-NO-P*). DETAILS are shown beside it while it is asked
+shown answers it (READ-KEY-CHOICE's FRESH, and its :TYPED). A question whose
+yes destroys or writes over what cannot be had back asks for a typed answer
+instead (YES-OR-NO-P*). DETAILS are shown beside it while it is asked
 \(CALL-WITH-QUESTION-DETAILS)."
   (equal "y" (read-key-choice prompt '(("y") ("n")) :fresh fresh :fold-case t :details details)))
 

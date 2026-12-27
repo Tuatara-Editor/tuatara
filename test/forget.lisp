@@ -749,6 +749,8 @@ entries go by themselves when their directories are not there."
   (with-forget-answer (t)
     (let ((free (concatenate 'string (tuatara.defaults::private-state-directory "kea/") "free")))
       (put-file free "x")
+      ;; what an earlier test said would end the wait below before anything was forgotten
+      (fresh-log "*Messages*")
       (auto-save-session
        (list (list :until (lambda ()
                             (tuatara:forget-kept-files "what kea keeps"
@@ -1100,6 +1102,28 @@ entries go by themselves when their directories are not there."
         (false (find-if #'tuatara.defaults::leftover-name-p
                         (tuatara.io:directory-entries (tuatara.defaults::private-cache-directory "appimages/"))
                         :key #'first))))))
+
+(define-test (forget a-part-unpacked-moved-away-by-another-session)
+  ;; what an unpacking cut short left, moved away by another session just before this one does, stops nothing;
+  ;; one that cannot be moved away and is still there is an error
+  (with-test-directory (dir)
+    (let* ((top (tuatara.io:native dir)) (left (concatenate 'string top "left/")) (taken t))
+      (flet ((move ()
+               (tuatara.io:ensure-private-directory left)
+               (sb-int:encapsulate 'tuatara.io:rename-path 'another-session
+                                   (lambda (f from to &rest more)
+                                     (when taken (sb-posix:rmdir from))
+                                     (if taken
+                                         (apply f from to more)
+                                         (error 'tuatara.io:file-system-error :operation "rename" :path from
+                                                                              :reason "refused"))))
+               (unwind-protect (tuatara.defaults::move-part-unpacked-away left top)
+                 (sb-int:unencapsulate 'tuatara.io:rename-path 'another-session))))
+        (finish (move))
+        (false (tuatara.io:path-kind left))
+        (setf taken nil)
+        (fail (move) tuatara.io:file-system-error)
+        (is eq :directory (tuatara.io:path-kind left))))))
 
 (define-test (forget a-program-held-by-landlock-stays)
   ;; the home of a program running shut in outside a process shut in is in use until it is taken away

@@ -112,12 +112,6 @@ each octet that is not UTF-8 as \\xNN, in the four columns it takes."
 digits, four at least, and the two angle brackets."
   (+ 2 (max 4 (ceiling (integer-length code) 4))))
 
-(defun mark-code-p (code)
-  "True when the character of CODE is a mark that combines with the character
-before it (an accent, a vowel sign), one shown on *MARK-BASE* where nothing
-comes before it."
-  (and (>= code #x300) (member (sb-unicode:general-category (code-char code)) '(:mn :me)) t))
-
 (defun zero-width-code-p (code)
   "True when the character of CODE takes no column of its own: a mark that
 combines with the character before it (an accent, a vowel sign), or one of

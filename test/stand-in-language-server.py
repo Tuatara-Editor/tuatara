@@ -171,6 +171,14 @@ def layout(params):
     return [] if new == text else [{'range': {'start': {'line': 0, 'character': 0},
                                               'end': {'line': end + 1, 'character': 0}}, 'newText': new}]
 
+def range_layout(params):
+    """The range asked, its runs of spaces made one, as LAYOUT makes a whole text's: an edit of that range."""
+    data = TEXTS[params['textDocument']['uri']].encode()
+    given = params['range']
+    part = data[offset(data, given['start']):offset(data, given['end'])]
+    new = re.sub(rb'(?<=\S) {2,}', b' ', part)
+    return [] if new == part else [{'range': given, 'newText': new.decode()}]
+
 def call_sites(uri, word):
     """Each place WORD is called in URI: (line, column, the function it stands in)."""
     found, inside = [], None
@@ -414,6 +422,7 @@ ANSWERS = {
                                                                               for r in places(p['textDocument']['uri'],
                                                                                               word_at(p) or '')]}},
     'textDocument/formatting': layout,
+    'textDocument/rangeFormatting': range_layout,
     'textDocument/codeAction': code_actions,
     'textDocument/inlayHint': lambda p: [{'position': {'line': n, 'character': m.end(1)}, 'label': ': int'}
                                          for n, line in enumerate(lines(p['textDocument']['uri']))

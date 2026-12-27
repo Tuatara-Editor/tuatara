@@ -2073,3 +2073,29 @@ than holding the run."
       (true (tuatara.frontend.fake:fake-frame-showing f "The symbol at point runs past"))
       (false (tuatara.frontend.fake:fake-frame-showing f "No symbol at point"))))
   (true (tuatara.frontend.fake:fake-frame-showing (run-keys "C-s M-." :text "  " :width 120) "No symbol at point")))
+
+(define-test (incremental-search literal-backward)
+  ;; C-M-r searches back as you type for the text as it stands, no character of it a pattern
+  (flet ((point (keys text)
+           (let ((tuatara.defaults::*modal-editing* nil))
+             (session-point (nth-value 1 (run-keys keys :text text :width 80))))))
+    (let ((text "a.b axb a.b end"))
+      (is = 8 (point "M-> C-M-r a . b RET" text))
+      (is = 0 (point "M-> C-M-r a . b C-r RET" text))
+      ;; the key again goes to the match before, C-M-s forward, in every kind of search, which stays of its kind
+      (is = 0 (point "M-> C-M-r a . b C-M-r RET" text))
+      (is = 11 (point "C-M-s a . b C-M-s RET" text))
+      (is = 11 (point "C-M-s a . b C-s RET" text))
+      (is = 0 (point "C-M-s a . b C-M-s C-M-r C-M-r RET" text))
+      (is = 4 (point "M-> C-r a . b C-M-r RET" text))
+      (is = 7 (point "C-s a . b C-M-s RET" text))
+      ;; from the start of the text there is nothing behind, and C-g goes back
+      (is = 0 (point "C-M-r a . b RET" text))
+      (is = 15 (point "M-> C-M-r a . b C-g" text)))
+    (is = 0 (point "M-> C-M-r RET" ""))
+    ;; wide characters and tabs, and brackets that no regular expression would read so
+    (is = 4 (point "M-> C-M-r ( 中 RET" (format nil "中~c(中 (x" #\Tab)))
+    ;; a capital heeds case, small letters do not
+    (is = 4 (point "M-> C-M-r a b RET" "ab  Ab"))
+    (is = 0 (point "M-> C-M-r a b C-r RET" "ab  Ab"))
+    (is = 4 (point "M-> C-M-r A b RET" "ab  Ab"))))

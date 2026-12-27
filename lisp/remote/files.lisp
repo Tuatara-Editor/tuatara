@@ -217,18 +217,25 @@ signalled."
       (sftp-refusal (condition)
         (if (remote-missing-p condition) nil (error condition))))))
 
-(defun remote-machine-entries (rules host)
-  "The entries of RULES naming directories on the machine HOST reaches
-\(/ssh:OTHER:/directory/, OTHER any name ssh takes for it, SSH-MACHINE)."
-  (let ((machine nil))
+(defun remote-machine-entries (host)
+  "The entries of *EVIDENCE-DIRECTORIES*, each a KEPT-ENTRY, naming directories on the
+machine HOST reaches (/ssh:OTHER:/directory/, OTHER any name ssh takes for it,
+SSH-MACHINE)."
+  (let ((kept (kept-places-now)) (machine nil))
     (remove-if-not (lambda (entry)
-                     (let ((given (evidence-entry-given entry)))
-                       (and (eq (evidence-entry-kind entry) :glob) (remote-name-p given)
-                            ;; any name written there, refused or not, is compared
-                            (let ((other (remote-name-host given)))
-                              (or (string-equal other host)
-                                  (string= (ssh-machine other) (or machine (setf machine (ssh-machine host)))))))))
-                   (evidence-rules-entries rules))))
+                     (and (eq :remote (kept-entry-kind entry))
+                          ;; any name written there, refused or not, is compared
+                          (let ((other (remote-name-host (kept-entry-name entry))))
+                            (or (string-equal other host)
+                                (string= (ssh-machine other) (or machine (setf machine (ssh-machine host))))))))
+                   (and kept (kept-places-entries kept)))))
+
+(defun marks-anywhere-p ()
+  "True when an entry of *EVIDENCE-DIRECTORIES* may mark a directory anywhere, on any
+machine: a pattern without a front."
+  (let ((kept (kept-places-now)))
+    (and kept (some (lambda (entry) (and (eq :pattern (kept-entry-kind entry)) (null (kept-entry-parts entry))))
+                    (kept-places-entries kept)))))
 
 (defun remote-place-names (host path)
   "PATH, a place on HOST, and where it really is there
@@ -238,66 +245,56 @@ entry of *EVIDENCE-DIRECTORIES* names a directory on that machine, as it could n
 then be told whether the place is evidence."
   (handler-case (list path (remote-place-real-path host path))
     (tuatara.io:file-system-error (condition)
-      (let ((rules (evidence-rules)))
-        (when (and rules (remote-machine-entries rules host))
-          (refuse "it could not be told whether ~a is evidence: ~a" (remote-name host path) condition))
-        (list path)))))
+      (when (remote-machine-entries host)
+        (refuse "it could not be told whether ~a is evidence: ~a" (remote-name host path) condition))
+      (list path))))
 
-(defun remote-evidence-entries (rules host)
-  "The entries of RULES naming directories on the machine HOST reaches
-\(/ssh:OTHER:/directory/, OTHER any name ssh takes for it, SSH-MACHINE), each
-made an entry naming them under HOST, as written and with their fixed
-directories at the front where those really are there (REMOTE-KEPT-REAL-PATH)."
-  (loop for entry in (remote-machine-entries rules host)
-        for given = (evidence-entry-given entry)
-        collect (let* ((written (first (evidence-entry-pattern entry)))
-                       (glob (subseq written (remote-prefix-length written)))
-                       (end (glob-fixed-end glob))
-                       (real (and (plusp end) (remote-kept-real-path host (subseq glob 0 end)))))
-                  (make-evidence-entry given :glob (remove-duplicates
-                                                    (list (remote-name host glob)
-                                                          (remote-name host (if real
-                                                                                (concatenate
-                                                                                 'string (string-right-trim "/" real)
-                                                                                 (subseq glob end))
-                                                                                glob)))
-                                                    :test #'string=)
-                                       nil nil))))
+(defun remote-evidence-entries (host)
+  "The entries of *EVIDENCE-DIRECTORIES* naming directories on the machine HOST reaches
+\(REMOTE-MACHINE-ENTRIES), each (PATH . ENTRY) with its path named under HOST, as
+written and with the fixed directories at its front where those really are there
+\(REMOTE-KEPT-REAL-PATH)."
+  (loop for entry in (remote-machine-entries host)
+        append (let* ((written (kept-entry-name entry))
+                      (glob (subseq written (remote-prefix-length written)))
+                      (end (glob-fixed-end glob))
+                      (real (and (plusp end) (remote-kept-real-path host (subseq glob 0 end)))))
+                 (flet ((named (glob) (cons (nfc-name (remote-name host glob)) entry)))
+                   (list* (named glob)
+                          (and real
+                               (list (named (concatenate 'string (string-right-trim "/" real)
+                                                         (subseq glob end))))))))))
 
 (defun remote-evidence (host names)
-  "The evidence directory a place on HOST is, or is in, by *EVIDENCE-DIRECTORIES*,
-and the entry making it one as written, two values; NIL when it is none.
-NAMES are the place's paths there from the root, as written and where it
-really is: each is matched against every entry by its words, and against
-the entries naming directories on the machine HOST reaches under any name of it,
+  "The PLACE-MARK that keeps a place on HOST as evidence by *EVIDENCE-DIRECTORIES*, or
+NIL when none does. NAMES are the place's paths there from the root, as written
+and where it really is: each is told by its words (REMOTE-NAME-MARK), against the
+entries naming directories on the machine HOST reaches under any name of it too,
 as written and where they really are there (REMOTE-EVIDENCE-ENTRIES). May ask
 the server and run ssh -G: for work in the background."
-  (let ((rules (evidence-rules)))
-    (when rules
-      (let ((entries (append (evidence-rules-entries rules) (remote-evidence-entries rules host))))
-        (dolist (name (remove-duplicates (remove nil names) :test #'string=))
-          (let ((match (written-evidence-match rules (remote-name host name) entries)))
-            (when match
-              (return (values (tuatara.io:slash-ended (car match)) (evidence-entry-given (cdr match)))))))))))
+  (when (kept-places-now)
+    (let ((also (remote-evidence-entries host)))
+      (some (lambda (name) (remote-name-mark (remote-name host name) also))
+            (remove-duplicates (remove nil names) :test #'string=)))))
 
 (defun remote-evidence-words (host path &rest reals)
-  "Why PATH on HOST is evidence, in words (EVIDENCE-WORDS), or NIL: told by
+  "Why PATH on HOST is evidence, in words (PLACE-MARK-WORDS), or NIL: told by
 PATH as written, by where it really is there (REMOTE-PLACE-REAL-PATH), and
 by REALS, other paths there that lead to it (REMOTE-EVIDENCE). When an
 entry names a directory on that machine and where the place, or that directory,
 really is cannot be found, words saying it could not be told, so that it is
 kept as evidence is. Asks the server only while *EVIDENCE-DIRECTORIES* names
 some directory; for work in the background."
-  (when (evidence-rules)
+  (when (kept-places-now)
     (handler-case
-        (multiple-value-bind (directory entry) (remote-evidence host (append (remote-place-names host path) reals))
-          (and directory (evidence-words directory entry)))
+        (let ((mark (remote-evidence host (append (remote-place-names host path) reals))))
+          (and mark (place-mark-words mark)))
       ((or tuatara.io:file-system-error tuatara.runtime:refusal) (condition)
-        (if (remote-machine-entries (evidence-rules) host)
+        (if (remote-machine-entries host)
             (format nil "it could not be told whether ~a is evidence (~a), so nothing is written there"
                     (remote-name host path) condition)
-            (multiple-value-bind (directory entry) (remote-evidence host (list path))
-              (and directory (evidence-words directory entry))))))))
+            (let ((mark (remote-evidence host (list path))))
+              (and mark (place-mark-words mark))))))))
 
 (defun remote-directory-evidence-words (host directory)
   "Why DIRECTORY on HOST, ending in / or \"\" for the home directory there, is
@@ -316,7 +313,7 @@ it. Asks the server: for work in the background."
 machine in a directory that is evidence (REMOTE-DIRECTORY-EVIDENCE-WORDS),
 each directory asked of once, and when that could not be told. Asks no server
 while *EVIDENCE-DIRECTORIES* names no directory; for work in the background."
-  (and (evidence-rules)
+  (and (kept-places-now)
        (let ((seen (make-hash-table :test 'equal)))
          (loop for name in names
                  thereis (and (remote-name-p name)
@@ -1492,9 +1489,8 @@ may be in it. The sum of what was sent is taken likewise."
                                       :expected (lambda (attributes)
                                                   (and (not whole) (remote-changed-words remote attributes)))
                                       :like then
-                                      :linked-refusal (let ((rules (evidence-rules)))
-                                                        (and rules (remote-machine-entries rules host)
-                                                             "one of them may be in an evidence directory"))
+                                      :linked-refusal (and (or (remote-machine-entries host) (marks-anywhere-p))
+                                                           "one of them may be in an evidence directory")
                                       :partly partly))
                (when (car partly) (setf (remote-write-job-partly job) t)))
              (when (<= size +remote-hash-most+)

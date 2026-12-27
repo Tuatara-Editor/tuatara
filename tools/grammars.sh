@@ -2,7 +2,8 @@
 # tools/grammars.sh --- Fetch and compile the tree-sitter library and grammars.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # The grammars are those syntax/grammars.tsv lists, each fetched at its pinned
-# commit and compiled (in the toolbox when there is one; a scanner written in
+# commit (one that is not on GitHub from the project's mirror of such grammars,
+# else from its own repository) and compiled (in the toolbox when there is one; a scanner written in
 # C++ with the C++ compiler, the grammar linked with its library) into
 # build/grammars/: tuatara-syntax-helper (tree-sitter with syntax/syntax.c and
 # syntax/helper.c, the program that runs the grammars for the editor) and one

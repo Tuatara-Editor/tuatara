@@ -36,14 +36,6 @@ quote mark, a comma, a semicolon or a double quote."
     ((32 9 10 12 13 34 39 40 41 44 59 96) nil)
     (t t)))
 
-(declaim (inline lisp-blank-octet-p))
-(defun lisp-blank-octet-p (octet)
-  "True when OCTET is a blank between Lisp expressions: a space, a tab, a line
-feed, a form feed or a carriage return."
-  (case octet
-    ((32 9 10 12 13) t)
-    (t nil)))
-
 (defun lisp-name-part-p (char)
   "True when CHAR can be part of a Lisp name as it is written
 \(LISP-SYMBOL-OCTET-P), and is not a bar: the name of |a b| is a b."
@@ -237,7 +229,7 @@ for it. On the editor's thread only."
         (tuatara.text:rope-copy-into rope start position octets)
         (let ((open (first (nth-value 1 (lisp-elements octets :elements nil :end n)))))
           (when (and open (= (aref octets open) 40))
-            (let* ((from (position-if-not #'lisp-blank-octet-p octets :start (1+ open) :end n))
+            (let* ((from (position-if-not #'tuatara.text:separating-octet-p octets :start (1+ open) :end n))
                    (to (and from (position-if-not #'lisp-symbol-octet-p octets :start from :end n))))
               (when (and from (not (member (aref octets from) '(40 41 34 59 39 96 35 44))))
                 (tuatara.text:octets-string octets :start from :end (or to n))))))))))

@@ -259,6 +259,27 @@ keep only the last frame painted (MAKE-FAKE-FRONTEND)."
                                                   :buffer (tuatara.buffer:find-buffer "*scratch*")))))
       (values f editor))))
 
+(defvar *question-details* '()
+  "What was shown below the questions WITH-QUESTIONS answered, the first first.")
+
+(defmacro with-questions ((prompts &optional answer) &body body)
+  "Run BODY with every yes-or-no question, typed or of one key, answered
+ANSWER (NIL by default) at once, and PROMPTS bound to the list of the
+questions asked, the first first; what would be shown below them is kept in
+*QUESTION-DETAILS* instead."
+  `(let ((,prompts '()) (*question-details* '()))
+     (dolist (asking '(tuatara.command:yes-or-no-p* tuatara.command:y-or-n-p*))
+       (sb-int:encapsulate asking 'job-runner
+                           (lambda (f prompt &rest how)
+                             (declare (ignore f))
+                             (setf ,prompts (append ,prompts (list prompt)))
+                             (when (getf how :details)
+                               (setf *question-details* (append *question-details* (list (getf how :details)))))
+                             ,answer)))
+     (unwind-protect (progn ,@body)
+       (dolist (asking '(tuatara.command:yes-or-no-p* tuatara.command:y-or-n-p*))
+         (sb-int:unencapsulate asking 'job-runner)))))
+
 (defmacro with-editor-session ((editor &rest keys) &body body)
   "Run BODY with EDITOR, a session run through KEYS (as RUN-KEYS takes them),
 the editor TUATARA.COMMAND:*EDITOR* is bound to."
@@ -2760,3 +2781,27 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
   ;; the minibuffer's and menus' commands are named as strings; a name that is no command is an error, not NIL
   (is equal '(tuatara.command::minibuffer-finish) (tuatara.defaults::core-commands "MINIBUFFER-FINISH"))
   (fail (tuatara.defaults::core-commands "MINIBUFFER-NO-SUCH-COMMAND")))
+
+(define-test (command input-methods-on-off-and-described)
+  ;; digraph-input-mode turns the rfc1345 method on and off, deactivate-input-method turns off any, and
+  ;; describe-input-method lists a method's rules
+  (flet ((session (keys)
+           (let ((tuatara.defaults::*modal-editing* nil))
+             (multiple-value-bind (f editor) (run-keys keys :width 100 :height 16)
+               (values (session-text editor) (echo-text f) f)))))
+    (let ((on (command-keys "digraph-input-mode"))
+          (off (command-keys "deactivate-input-method")))
+      (is string= "é" (session (format nil "~a & e '" on)))
+      ;; keys that make no digraph stay as typed
+      (is string= "&qj x" (session (format nil "~a & q j SPC x" on)))
+      (is string= "é&e'" (session (format nil "~a & e ' ~a & e '" on on)))
+      (is string= "é&e'" (session (format nil "~a & e ' ~a & e '" on off)))
+      (is equal "rfc1345 off" (nth-value 1 (session (format nil "~a ~a" on off))))
+      (is equal "No input method is on" (nth-value 1 (session off)))
+      (let ((f (nth-value 2 (session (format nil "~a ~a RET" on (command-keys "describe-input-method"))))))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Input method: rfc1345")))
+      ;; with none on, one is asked for, and C-g shows nothing
+      (session (format nil "~a C-g" (command-keys "describe-input-method")))
+      (session (format nil "~a ~a RET" (command-keys "describe-input-method") (typed-keys "swedish-postfix")))
+      (let ((help (tuatara.buffer:find-buffer "*Help*")))
+        (true (and help (search "Input method: swedish-postfix" (tuatara.buffer:buffer-string help))))))))

@@ -241,6 +241,23 @@ echo commented
     (is string= (format nil "f  end 1 << 2 >> 3~%") (written "strip-tangle" "f <<a>> end<<b()>> 1 << 2 >> 3"))
     (is string= (format nil "f <<a>> end~%") (written "no" "f <<a>> end"))))
 
+(define-test (org code-files-directories-made-as-set)
+  ;; *CODE-FILES-MAKE-DIRECTORIES*: NIL, only a block with :mkdirp yes has its directory made; T, every block but one
+  ;; with :mkdirp no
+  (loop for (setting . made) in '((nil "yes") (t "plain" "yes"))
+        do (with-test-directory (dir)
+             (let ((org (merge-pathnames "dirs.org" dir)))
+               (put-file org (format nil "~:{#+begin_src sh :tangle ~a/x.sh~a~%echo~%#+end_src~%~}"
+                                     '(("plain" "") ("yes" " :mkdirp yes") ("no" " :mkdirp no"))))
+               ;; looked at on a thread of its own, which sees only the setting's global value
+               (with-global (tuatara-user:*code-files-make-directories* setting)
+                 (let ((f (run-keys (format nil "C-x C-f C-a C-k ~a RET C-c C-v t y RET" (rimu-typed (namestring org)))
+                                    :width 120 :height 20)))
+                   (true (tuatara.frontend.fake:fake-frame-showing f "cannot" "no/x.sh"))))
+               (is equal made (loop for name in '("plain" "yes" "no")
+                                    when (probe-file (merge-pathnames (format nil "~a/x.sh" name) dir)) collect name))
+               (is equal (sort (cons "dirs.org" (copy-list made)) #'string<) (directory-names dir))))))
+
 (define-test (org tangle-all-code-blocks)
   (with-test-directory (dir)
     (let ((org (merge-pathnames "t.org" dir)))

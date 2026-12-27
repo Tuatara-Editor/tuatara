@@ -57,8 +57,8 @@ next narrows what it leaves."
           (message "Filter ~a kept; the ~:[list narrows~;records narrow~] once searched" (search-filter-words typing)
                    (list-filtering-lines filtering))
           (multiple-value-bind (shown total) (filtered-counts buffer)
-            (message "~:d of ~:d ~a left; \\[search-filter-list] lists the filters"
-                     shown (or total 0) (list-filtering-nouns filtering)))))))
+            (message "~:d of ~:d ~a left~@[; ~a~]; \\[search-filter-list] lists the filters"
+                     shown (or total 0) (list-filtering-nouns filtering) (filters-over-words buffer filtering)))))))
 
 (defun drop-typed-filter (buffer)
   "Let the filter being typed on BUFFER, a list, go: the list shows what the
@@ -113,7 +113,8 @@ line, or an entry's line in a list, is matched when any part of a match lies
 on it. That runs from the line holding the match's first character through the
 line holding its last, its line end counted with it. So 1\\ny keeps the line
 ending in 1 and the line starting with y, and a block wrapped over several
-lines keeps all of them. The lines left out are hidden, never deleted, a CSV's
+lines keeps all of them; where matches run over a record's end like this, the
+message and the mode line say how many do. The lines left out are hidden, never deleted, a CSV's
 header line always shown, and the mode line says how many are left. Saving
 writes the whole file; editing the lines shown is allowed, and a line edited
 so that it no longer matches stays in sight until the filters are worked out
@@ -366,8 +367,10 @@ them and \\[search-filter-remove-all] takes them all away.
 
 (define-command search-filter-hide-records (:cursors :once)
   "Hide the records whose line a regular expression matches, showing the
-others, deleting nothing: asked for as \\[search-filter-show-records] asks, kept with
-the other filters. \\[list-delete-records] deletes them instead."
+others, deleting nothing: asked for as \\[search-filter-show-records] asks, kept
+with the other filters. A match that runs over a record's end hides every record
+it lies on, and the message says how many matches do.
+\\[list-delete-records] deletes them instead."
   (filter-records-by 'search-filter-hide-records t))
 
 (define-command selected-filter-hide-records (:cursors :once)

@@ -127,21 +127,13 @@ such node, or no answer from the tree's helper within +QUICK-ANSWER-WAIT+."
   "True when NODE is a literal token with no letter or digit in it."
   (and (not (tree-node-named node)) (notany #'alphanumericp (tree-node-name node))))
 
-(defparameter *separating-octets* '(32 9 10 13 12)
-  "The octets that separate expressions: a space, a tab, a newline, a carriage
-return and a form feed.")
-
-(defun whitespace-octet-p (octet)
-  "True for an octet that separates expressions (*SEPARATING-OCTETS*)."
-  (member octet *separating-octets*))
-
 (defun compact-text-p (rope start end)
   "True when the octets of ROPE from START below END are few and hold no blank,
 bracket or quote mark: text that reads as part of one expression."
   (and (<= (- end start) 256)
        (loop for i from start below end
              for o = (tuatara.text:rope-octet rope i)
-             never (or (whitespace-octet-p o) (member o tuatara.text:*bracket-octets*) (= o 34)))))
+             never (or (tuatara.text:separating-octet-p o) (member o tuatara.text:*bracket-octets*) (= o 34)))))
 
 (defun prefix-text-p (rope start end)
   "True when the octets of ROPE from START below END are a few marks put before
@@ -150,7 +142,7 @@ digit."
   (and (< start end) (<= (- end start) 8)
        (loop for i from start below end
              for o = (tuatara.text:rope-octet rope i)
-             never (or (whitespace-octet-p o) (member o tuatara.text:*bracket-octets*) (= o 34)
+             never (or (tuatara.text:separating-octet-p o) (member o tuatara.text:*bracket-octets*) (= o 34)
                        (<= 48 o 57) (<= 65 o 90) (<= 97 o 122) (= o 95)))))
 
 ;;; Expressions
@@ -181,7 +173,7 @@ asked about, where it has got to."
          (comments-to -1)
          (asks 0))
     (loop
-      (setf p (tuatara.text:rope-skip-octets rope p *separating-octets*))
+      (setf p (tuatara.text:rope-skip-octets rope p tuatara.text:*separating-octets*))
       (when (>= p size) (return size))
       (loop while (and comments (<= (cdr (first comments)) p)) do (pop comments))
       (if (and comments (= (car (first comments)) p))
@@ -240,7 +232,7 @@ octets back), and marks put before an expression (a quote) go with it; after
          (asks 0))
     (loop
       (let ((from p))
-        (setf p (tuatara.text:rope-skip-octets rope p *separating-octets* :backward t))
+        (setf p (tuatara.text:rope-skip-octets rope p tuatara.text:*separating-octets* :backward t))
         (when (<= p 0) (return 0))
         (loop while (and comments (>= (car (first comments)) p)) do (pop comments))
         (if (and comments (= (cdr (first comments)) p))

@@ -87,7 +87,8 @@ program that asks (a shell then runs none of its lines until you press RET).
 (define-setting tuatara-user:*terminal-scrollback* 100000
   "How many lines a terminal (\\[terminal]) keeps that have gone up off its
 screen.
-- a whole number: that many lines, 100000 as standard."
+- a whole number: about that many lines, 100000 as standard. They are let go
+  a block at a time, so a small number keeps more; 0 keeps none."
   :values (integer 0 *))
 
 (define-major-mode terminal-mode special-mode
@@ -906,7 +907,7 @@ are the theme's (*TERMINAL-PALETTE-ROLES*)."
          (careful (cond ((tuatara.io:safe-visit-p (current-buffer))
                          (format nil "~a is opened safely" (tuatara.buffer:buffer-name (current-buffer))))
                         ((remote-name-p here) (format nil "~a is on another machine" here))
-                        ((evidence-path-p here) (evidence-visit-reason here))
+                        ((values (evidence-reason here)))
                         ((let ((why (untrusted-reason here)))
                            (and why (format nil "~a is untrusted: ~a" here why))))))
          (directory (if careful (tuatara.io:home-directory) here))

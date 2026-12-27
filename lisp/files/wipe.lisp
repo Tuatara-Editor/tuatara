@@ -126,6 +126,7 @@ SAME-AS, octets, or READ, the stamp of a file, the one path only once the file
 opened to be wiped is seen to hold those octets, and to be as it was when the
 stamp was taken (WIPING-REFUSAL), none wiped else, and SAME-AS overwritten with
 zeros after."
+  (when paths (tuatara.io:ask-before-writing (first paths) "wipe"))
   (tuatara.runtime:start-job-thread
    (make-wipe-job (current-buffer) paths same-as)
    (let ((passes *wipe-passes*)
@@ -208,7 +209,9 @@ in place, and the auto-saved copy of its changes, if any, the same way. Where it
 does not, the old blocks stay until reused, and only the disk's own encryption
 keeps them from being read: a copy-on-write file system (btrfs, zfs) keeps old
 copies, and a solid-state drive may, which the question says. A link, a
-directory, and a file with other names are refused."
+directory, and a file with other names are refused. What another program adds to
+the file meanwhile is overwritten too; when it goes on adding to it, or cuts it
+short, the file is said not to be wiped and stays there."
   (let ((path (shown-file-argument "Wipe file: ")))
     (when (confirm-wipe (list path))
       (start-wiping (list path)))))

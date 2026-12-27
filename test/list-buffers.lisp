@@ -312,7 +312,8 @@ is filled again only when the jobs have changed.")
 
 (define-test (list-buffers job-ending-while-listed)
   ;; a job that ends just as *Jobs* is filled does not stay listed: the list is made again
-  (let* ((job (tuatara.defaults::%make-hash-job :what "a sum"))
+  (let* ((taken nil)
+         (job (tuatara.defaults::%make-hash-job :what "a sum" :then (lambda (job) (setf taken job))))
          (tuatara.runtime:*jobs* (list job))
          (ended nil))
     (sb-int:encapsulate 'tuatara.defaults::jobs-entries 'ends-the-job
@@ -322,11 +323,15 @@ is filled again only when the jobs have changed.")
                               (setf ended t
                                     (tuatara.runtime:job-status job) :done)))))
     (unwind-protect
-         (multiple-value-bind (f editor)
-             (run-keys (list "M-x j o b s - m a n a g e r RET" :tick :tick) :text "x" :width 100 :height 12)
-           (declare (ignore f))
-           (is string= "*Jobs*" (current-name editor))
-           (true (search "No jobs in the background" (session-text editor))))
+         (with-messages-said (said)
+           (multiple-value-bind (f editor)
+               (run-keys (list "M-x j o b s - m a n a g e r RET" :tick :tick) :text "x" :width 100 :height 12)
+             (declare (ignore f))
+             (is string= "*Jobs*" (current-name editor))
+             (true (search "No jobs in the background" (session-text editor))))
+           ;; the job made here is taken in as one of the program's is, with nothing wrong said
+           (is eq job taken)
+           (false (search "Error in" (said)) "~a" (said)))
       (sb-int:unencapsulate 'tuatara.defaults::jobs-entries 'ends-the-job)
       (tuatara.runtime:forget-job job))))
 
@@ -535,3 +540,72 @@ is filled again only when the jobs have changed.")
              (unwind-protect (true (tuatara.defaults::entry-preview-list-p list))
                (remove-method #'tuatara.defaults::preview-entry method))))
       (tuatara.buffer:kill-buffer list))))
+
+(defparameter *list-keymaps*
+  '("*BUFFERS-KEYMAP*" "*BOOKMARKS-KEYMAP*" "*AUTO-SAVES-KEYMAP*" "*GPG-KEYS-KEYMAP*" "*PACKAGES-KEYMAP*"
+    "*SERVERS-KEYMAP*" "*RIMU-KEYMAP*" "*RIMU-TRASH-KEYMAP*" "*ORG-AGENDA-KEYMAP*" "*PDF-VIEW-KEYMAP*"
+    "*PDF-ATTACHMENTS-KEYMAP*" "*IMAGE-VIEW-KEYMAP*")
+  "The names of the keymaps of lists and views whose commands work on what is shown there.")
+
+(defun list-keymap-commands ()
+  "The names of the commands the keys of *LIST-KEYMAPS* run, git's menus aside, sorted."
+  (let ((found '()))
+    (dolist (name *list-keymaps*)
+      (let ((maps (loop for package in (list-all-packages)
+                        for symbol = (find-symbol name package)
+                        when (and symbol (boundp symbol)) collect (symbol-value symbol))))
+        (true maps "no keymap ~a" name)
+        (tuatara.command::map-keymap-bindings
+         (lambda (keys command)
+           (declare (ignore keys))
+           (unless (search "-MENU" (symbol-name command))
+             (pushnew (string-downcase (symbol-name command)) found :test #'string=)))
+         (list (first maps)))))
+    (sort found #'string<)))
+
+(define-test (list-buffers commands-of-other-lists-say-where-they-work)
+  ;; a command made for one list, asked for by name in another where entries are marked, says where it works, says
+  ;; so of its own, or does its work there: never an error of the program's own
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "one.txt" dir))
+          (tuatara-user:*open-externally-program* "tuatara-no-such-opener")
+          (tuatara.defaults::*modal-editing* nil)
+          (ran "")
+          (errors '()))
+      (put-file file "text")
+      ;; the commands are listed once an editor has bound its keys
+      (auto-save-session '())
+      (let ((names (list-keymap-commands)))
+        (true (member "gpg-keys-export" names :test #'string=) "~a" names)
+        (sb-int:encapsulate 'tuatara.runtime:failure-words 'other-lists
+                            (lambda (next condition &rest arguments)
+                              (unless (typep condition '(or tuatara.runtime:refusal tuatara.io:file-system-error))
+                                (push (list ran (princ-to-string (type-of condition))) errors))
+                              (apply next condition arguments)))
+        ;; a file asked for is answered with a new one in the test's directory, so that the command goes on to
+        ;; what it does with the entries
+        (sb-int:encapsulate 'tuatara.defaults::read-native-path 'other-lists
+                            (lambda (next &rest arguments)
+                              (declare (ignore next arguments))
+                              (tuatara.io:native (merge-pathnames "out" dir))))
+        (unwind-protect
+             (loop for (list . shown)
+                     in (list (list "M-x b u f f e r - m a n a g e r RET C-n C-n m m"
+                                    "M-x b u f f e r - m a n a g e r RET")
+                              (let ((directory (format nil "C-x d C-a C-k ~a RET" (rimu-typed (namestring dir)))))
+                                (list (format nil "~a M-> C-p m" directory) (format nil "~a M-> C-p" directory))))
+                   do (setf errors '())
+                      (auto-save-session
+                       (list* (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed (namestring file)))
+                              list
+                              (loop for name in names
+                                    collect (let ((name name))
+                                              (list :until (lambda () (setf ran name))))
+                                    collect (format nil "M-x ~a RET" (rimu-typed name))
+                                    ;; whatever else is asked is given up, and the list shown again
+                                    collect (list :wait 0.05)
+                                    collect "C-g C-g"
+                                    append shown)))
+                      (is equal '() (remove-duplicates errors :test #'equal) "from ~a" list))
+          (sb-int:unencapsulate 'tuatara.defaults::read-native-path 'other-lists)
+          (sb-int:unencapsulate 'tuatara.runtime:failure-words 'other-lists))))))

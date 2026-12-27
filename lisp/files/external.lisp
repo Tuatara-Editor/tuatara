@@ -25,6 +25,20 @@ It is looked for on the PATH. A kind given its own program in
 - a program's name: xdg-open as standard."
   :values string)
 
+(defun opener-words (given)
+  "The program and its arguments that GIVEN, the PROGRAM of an entry of
+*OPEN-EXTERNALLY-PROGRAMS*, names, a list of strings; NIL when it is not a
+program's name, or a list of a name and its arguments."
+  (let ((words (if (listp given) given (list given))))
+    (and words (alexandria:proper-list-p words) (every #'stringp words) (plusp (length (first words))) words)))
+
+(defun opener-entry-p (entry)
+  "True when ENTRY can be an entry of *OPEN-EXTERNALLY-PROGRAMS*: (TYPE . PROGRAM),
+or nil, which names nothing."
+  (or (null entry)
+      (and (consp entry) (typep (car entry) '(or string symbol character))
+           (opener-words (cdr entry)) t)))
+
 (define-setting *open-externally-programs* '()
   "Programs to open files and addresses in instead of the one the desktop would
 choose (xdg-open), by Multipurpose Internet Mail Extensions (MIME) type as
@@ -39,7 +53,7 @@ example: '((\"application/pdf\" . \"zathura\") (\"video/*\" \"mpv\" \"--fs\")).
   \"x-scheme-handler/https\" or \"x-scheme-handler/mailto\". PROGRAM is a
   program's name, looked for on the PATH, or its full path, or a list of it and
   the arguments to give before the file's name."
-  :values (list-of "(TYPE . PROGRAM)"))
+  :values (list-of (such "(TYPE . PROGRAM)" opener-entry-p)))
 
 (defparameter *kind-mime-types*
   '((:png "image/png") (:jpeg "image/jpeg") (:gif "image/gif") (:webp "image/webp") (:bmp "image/bmp")
@@ -106,8 +120,8 @@ before the name, and the program as given; NIL when it gives none."
            (entry (or (assoc type *open-externally-programs* :test #'string-equal)
                       (assoc group *open-externally-programs* :test #'string-equal))))
       (when entry
-        (let ((words (if (listp (cdr entry)) (cdr entry) (list (cdr entry)))))
-          (unless (and words (every #'stringp words) (plusp (length (first words))))
+        (let ((words (opener-words (cdr entry))))
+          (unless words
             (refuse "*open-externally-programs*: the program for ~a is not a name, ~
                     or a list of a name and its arguments"
                    (car entry)))

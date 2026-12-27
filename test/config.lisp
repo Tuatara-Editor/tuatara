@@ -373,7 +373,7 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
            ;; the first start without an init file writes one there and says so
            (sb-posix:setenv "XDG_CONFIG_HOME" (namestring home) 1)
            (let ((tuatara.defaults:*config-file* nil))
-             (multiple-value-bind (f editor) (run-keys "" :text "abc" :width 140)
+             (multiple-value-bind (f editor) (run-keys "" :text "abc" :width 200)
                (declare (ignore editor))
                (true (tuatara.frontend.fake:fake-frame-showing f "Wrote a starter init file" "tuatara/init.lisp"))))
            ;; and reads it at once: Makefiles have their tabs from the first start
@@ -1360,7 +1360,7 @@ directories, inside the starter's block of settings, in place of the comment."
     (put-file init "(list 1)")
     (let ((cache tuatara-user:*cache-directory*) (tuatara.defaults:*config-file* init))
       (unwind-protect
-           (with-evidence-directories ('((:regex "(")))
+           (with-evidence-directories ('("seized/evidence/"))
              (setf tuatara-user:*cache-directory* (ensure-directories-exist (merge-pathnames "chosen-cache/" home)))
              (fail (tuatara.io:cache-directory) 'tuatara.io:writing-refused)
              (false (tuatara.defaults::untrusted-cache-p init))
@@ -1485,7 +1485,7 @@ FILES are opened, \\`C-g' typed QUITS times."
                    " failed" *not-known-words* "NO-SUCH-FUNCTION" "config of tuatara"
                    "(setf *evidence-directories* (list (no-such-function)))" "What to do")
       (report-says ((shown "(load-package \"no-such-pack\" :source \"/no-such-directory/\")"))
-                   "evidence directories are known" "is not there" "was not loaded: look at its :source")
+                   "evidence directories are known" "is not there" "its commands, keys and settings are missing" "mend its :source" "lists it with what went wrong")
       ;; one set before another failed: it holds, and no more is claimed
       (let ((old tuatara-user:*evidence-directories*))
         (unwind-protect
@@ -1577,9 +1577,9 @@ FILES are opened, \\`C-g' typed QUITS times."
   (with-init-home (home init)
     (let ((old tuatara-user:*evidence-directories*))
       (unwind-protect
-           (let ((text (init-report-after home init "(setf *evidence-directories* '((:regex \"(\")))")))
+           (let ((text (init-report-after home init "(setf *evidence-directories* '(\"seized/evidence/\"))")))
              (report-says (text) "was read, but an entry of *evidence-directories* in it cannot be read"
-                          "EVERY file counts as evidence" "cannot be read:" "Mend the entry")
+                          "EVERY file counts as evidence" "is not a path from the root" "Mend the entry")
              (false (search "NOTHING" text)))
         (setf tuatara-user:*evidence-directories* old)))))
 
@@ -1593,7 +1593,7 @@ FILES are opened, \\`C-g' typed QUITS times."
                  (search "Evidence: setting unread"
                          (or (first (tuatara.defaults::evidence-mode-line nil buffer)) "")))))
         (unwind-protect
-             (progn (true (sign-p "(setf *evidence-directories* '((:regex \"(\")))"))
+             (progn (true (sign-p "(setf *evidence-directories* '(\"seized/evidence/\"))"))
                     (false (sign-p "(setf *evidence-directories* '()) (car 1)")))
           (setf tuatara-user:*evidence-directories* old))))))
 

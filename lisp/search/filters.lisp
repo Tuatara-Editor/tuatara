@@ -37,6 +37,7 @@ leaves on its own of the whole list, and OWN, for a list, which they are, a bit
 each. CUT is how many records TEST was tried on the start of alone, being longer
 than *REWRITE-LINE-LIMIT* octets. SHORT is true when it may leave too few or too
 many for a match longer than is looked for (TUATARA.SYNTAX:*SCAN-CUT-SHORT*).
+OVER is the matches that run from one entry into the next, all of which it takes.
 CHOSEN, in a filter of
 records chosen by hand (\\[selected-filter-hide-records]), holds them, a
 CHOSEN-RECORDS; such a filter has no pattern."
@@ -66,6 +67,9 @@ judged apart; NIL when they narrow in turn, and for a file of records.")
   (short nil
          :documentation "True when a search filter came on a place where a match may be longer than
 TUATARA.SYNTAX:*REGEX-LONGEST-MATCH*, which is not found.")
+  (over nil
+        :documentation "The matches of a search filter that run over the end of a record or entry into the next, a
+cons: how many, and where the first starts in a file of records (LINES-FOUND). NIL for none.")
   (chosen nil
           :documentation "The records a filter of records chosen by hand holds, a CHOSEN-RECORDS; NIL for a
 pattern."))
@@ -402,14 +406,15 @@ show the entry line INDEX shows: the next entry's first line."
         (or (position-if-not (lambda (other) (eq other entry)) entries :start (1+ index)) (length entries))
         (1+ index))))
 
-(defun list-lines-matched (filter lines low high candidate-p)
+(defun list-lines-matched (filter lines low high candidate-p &optional run-over)
   "Which of LINES, the lines of a list (strings), from LOW below HIGH, FILTER's
 pattern matches, as bits from LOW. Each run of lines in a row for which
 CANDIDATE-P, a function of a line's index, is true, is searched as one text, a
 line after another. A line is matched when any part of a match lies on it, from
 the line holding the match's first character through the line holding its last,
 or when an empty match is in it. The lines of a file of records are matched the
-same way (LINES-MATCHING with PIPED)."
+same way (LINES-MATCHING with PIPED). RUN-OVER, when given, is called with the
+indices of the first and last line of each match that lies on several."
   (let ((bits (make-array (- high low) :element-type 'bit :initial-element 0))
         (scanner (search-filter-scanner filter))
         (k low))
@@ -438,32 +443,43 @@ same way (LINES-MATCHING with PIPED)."
                        (tuatara.runtime:stoppable
                         (cl-ppcre:do-scans (s e rs re scanner text)
                           (when (< s size)
+                            (when (and run-over (> e s))
+                              (let ((first (line-at s)) (last (line-at (1- e))))
+                                (when (< first last) (funcall run-over (+ k first) (+ k last)))))
                             (setf marked (map-match-units #'take #'unit-of s e marked size)))))))
                    (setf k end))))
     bits))
 
 (defun work-out-filter (filtering filter source previous &optional progress)
   "Which entries of SOURCE, a LIST-SOURCE, FILTER leaves of those PREVIOUS
-leaves (bits, or NIL for all), as four values: their bits, how many they are,
-and when FILTERING's filters are APART how many entries of the whole list FILTER
-leaves on its own and their bits (NIL and NIL when they narrow in turn). The
-lines of the entries left are matched together (LIST-LINES-MATCHED), or every
-entry's line when FILTERING's filters are APART, a match running over several
-lines matching each of them; an entry shown on several lines in a row is matched
-by any of them, and left or not as a whole. PROGRESS, a function of no
-arguments, is called for each entry looked at. Headings are left for
-LIST-SHOWN-LINES. O(entries) matches."
+leaves (bits, or NIL for all), as seven values, those KEEP-WORKED-OUT takes:
+their bits, how many they are, and when FILTERING's filters are APART how many
+entries of the whole list FILTER leaves on its own and their bits (NIL and NIL
+when they narrow in turn); then 0 and NIL, no entry being cut, and the matches
+that run from one entry into the next, (COUNT) or NIL. The lines of the entries
+left are matched together (LIST-LINES-MATCHED), or every entry's line when
+FILTERING's filters are APART, a match running over several lines matching each
+of them; an entry shown on several lines in a row is matched by any of them, and
+left or not as a whole. PROGRESS, a function of no arguments, is called for each
+entry looked at. Headings are left for LIST-SHOWN-LINES. O(entries) matches."
   (let* ((entries (list-source-entries source))
          (lines (list-source-entry-lines source))
          (total (length entries))
          (apart (list-filtering-apart filtering))
          (bits (make-array total :element-type 'bit :initial-element 0))
          (own (and apart (make-array total :element-type 'bit :initial-element 0)))
+         (over 0)
          (matched (and (null (search-filter-where filter))
                        (list-lines-matched filter lines 0 total
                                            (lambda (k)
                                              (and (or apart (null previous) (= 1 (sbit previous k)))
-                                                  (not (heading-entry-p filtering (svref entries k))))))))
+                                                  (not (heading-entry-p filtering (svref entries k)))))
+                                           (lambda (first last)
+                                             ;; within an entry shown on several lines it runs into no other
+                                             (unless (and (svref entries first)
+                                                          (loop for k from (1+ first) to last
+                                                                always (eq (svref entries k) (svref entries first))))
+                                               (incf over))))))
          (count 0) (alone 0) (i 0))
     (loop while (< i total)
           do (let ((entry (svref entries i))
@@ -479,7 +495,7 @@ LIST-SHOWN-LINES. O(entries) matches."
                      (fill bits 1 :start i :end end)
                      (incf count))))
                (setf i end)))
-    (values bits count (and apart alone) own)))
+    (values bits count (and apart alone) own 0 nil (and (plusp over) (list over)))))
 
 (defun forget-worked-out (filters)
   "Have each of FILTERS worked out again: what it leaves, and the list or
@@ -487,28 +503,30 @@ text it was worked out for, are forgotten."
   (dolist (filter filters)
     (setf (search-filter-source filter) nil (search-filter-kept filter) nil)))
 
-(defun keep-worked-out (filter source bits count &optional alone own (cut 0) short)
+(defun keep-worked-out (filter source bits count &optional alone own (cut 0) short over)
   "Keep in FILTER that it leaves the entries BITS, COUNT of them, of SOURCE,
 the whole list, ALONE on its own when the filters are judged apart (else NIL),
 in a list the entries OWN (bits, or NIL), CUT records tried on their start
-alone (LINES-DECODED), SHORT true when a longer match may have been missed.
-Returns BITS."
+alone (LINES-DECODED), SHORT true when a longer match may have been missed, OVER
+the matches that run into the next entry. Returns BITS."
   (setf (search-filter-kept filter) bits
         (search-filter-count filter) count
         (search-filter-alone filter) alone
         (search-filter-own filter) own
         (search-filter-cut filter) cut
         (search-filter-short filter) short
+        (search-filter-over filter) over
         (search-filter-source filter) source)
   bits)
 
 (defun filters-held-for (filtering old)
   "What the filters of FILTERING leave of OLD, a list's source, as (OLD .
-HELD), HELD a list of (FILTER KEPT OWN) as they hold it, for CARRIED-FILTERS;
+HELD), HELD a list of (FILTER KEPT OWN OVER) as they hold it, for CARRIED-FILTERS;
 NIL when one is not worked out for OLD. O(filters)."
   (let ((chain (search-filter-chain filtering)))
     (when (and old chain (every (lambda (filter) (eq (search-filter-source filter) old)) chain))
-      (cons old (mapcar (lambda (filter) (list filter (search-filter-kept filter) (search-filter-own filter)))
+      (cons old (mapcar (lambda (filter) (list filter (search-filter-kept filter) (search-filter-own filter)
+                                                    (search-filter-over filter)))
                         chain)))))
 
 (defun list-line-same-p (old new)
@@ -578,8 +596,9 @@ as it was and as it is. O(size of the text)."
   "What HELD, the filters of FILTERING as they left OLD, a list's source
 \(FILTERS-HELD-FOR), leave of NEW, the list drawn again with entries OLD had, as
 when an entry is marked or a section folded: nothing matched again. A list of
-\(FILTER KEPT COUNT ALONE OWN), KEPT and OWN NEW's bits and COUNT and ALONE how
-many entries they leave (ALONE and OWN NIL unless the filters are judged apart).
+\(FILTER . VALUES), VALUES those WORK-OUT-FILTER gives of NEW: KEPT and OWN its
+bits and COUNT and ALONE how many entries they leave (ALONE and OWN NIL unless
+the filters are judged apart).
 NIL when an entry is new or its line says something else now
 \(ENTRIES-IN-LIST-BEFORE), or a filter may judge an entry another way now
 \(FILTER-CARRIES-P), so that the filters are to be worked out again. It changes
@@ -600,10 +619,11 @@ O(size of the text)."
                             (when (and (entry-start-p entries i) (not (heading-entry-p filtering entry)))
                               (incf count)))
                  (values bits count))))
-        (loop for (filter kept own) in held
+        (loop for (filter kept own over) in held
               collect (multiple-value-bind (bits count) (carried kept)
                         (multiple-value-bind (own-bits alone) (and own (carried own))
-                          (list filter bits count alone own-bits))))))))
+                          ;; a pattern that may run over a line's end is carried only while every line is as it was
+                          (list filter bits count alone own-bits 0 nil over))))))))
 
 (defun filters-to-work-out (filtering)
   "The filters of FILTERING's chain whose entries are not yet worked out for

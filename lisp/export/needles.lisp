@@ -58,7 +58,7 @@ identifier, 2 for a capital after a small letter, 4 for a capital.")
 (defun needle-blank-p (c)
   "True when C is a blank between two words: a tab, a line end, a space or one of
 Unicode's other spaces."
-  (or (find c '(#\Tab #\Newline #\Return #\Space #\Page))
+  (or (tuatara.text:blank-char-p c)
       (and (>= (char-code c) 128) (eq (sb-unicode:general-category c) :zs))))
 
 (defun token-read (text start)

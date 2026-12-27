@@ -208,10 +208,15 @@ is asked for.")
 says what each line becomes, its lines ending in carriage return and line feed
 when CRLF. PREPARE, when not NIL, a function of the job, runs on the job's
 thread before the pieces are rewritten, to learn what their rewriting needs to
-know of the whole scope."
+know of the whole scope. ASK, when not NIL, is called once the job has ended and
+before anything is changed (CHANGE-LINES-FITTING); such a job is taken in only
+between commands, but while the command that began it waits for it (AWAITED)."
   (per-line nil :documentation "The function of JOB saying what a line becomes, as START-LINE-JOB takes it.")
   (crlf nil :documentation "True when the lines JOB changes end in a carriage return and a line feed.")
-  (prepare nil :documentation "A function of JOB run on its thread before the pieces are rewritten, NIL when none."))
+  (prepare nil :documentation "A function of JOB run on its thread before the pieces are rewritten, NIL when none.")
+  (ask nil :documentation "The function asked whether the change JOB worked out is to be made, as
+CHANGE-LINES-FITTING takes it, or NIL.")
+  (awaited nil :documentation "True while the command that began JOB waits for it to end."))
 
 (defun given-octets (text groups)
   "Return GROUPS, TEXT ignored: the octets of a change made by a job whose
@@ -1188,6 +1193,13 @@ edited meanwhile as they are now, unless the buffer may no longer take it
   "Every rewrite, whatever it changes: a replacement, the lines, a rectangle's rows."
   'rewrite)
 
+(defun stop-noting-edits (job)
+  "Follow the edits made to JOB's buffer no longer."
+  (let ((buffer (rewrite-buffer job)))
+    (when (rewrite-tracker-function job)
+      (setf (tuatara.buffer:buffer-change-functions buffer)
+            (remove (rewrite-tracker-function job) (tuatara.buffer:buffer-change-functions buffer))))))
+
 (defmethod tuatara.runtime:job-take-in ((job rewrite))
   "Take in a replacement or count that has ended, on the editor's thread: its
 result, its count, or why it stopped. One asked to stop before it is taken in
@@ -1196,9 +1208,7 @@ out."
   (let ((buffer (rewrite-buffer job)))
     (when (and (eq (rewrite-status job) :done) (car (rewrite-cancel job)))
       (tuatara.runtime:publish (rewrite-status job) :stopped))
-    (when (rewrite-tracker-function job)
-      (setf (tuatara.buffer:buffer-change-functions buffer)
-            (remove (rewrite-tracker-function job) (tuatara.buffer:buffer-change-functions buffer))))
+    (stop-noting-edits job)
     (when (live-buffer-p buffer)
       (ecase (rewrite-status job)
         (:done (cond ((and (rewrite-count-only job) (rewrite-report job))
@@ -1217,6 +1227,30 @@ out."
                                    (stopped-halfway-words (rewrite-standing job)
                                                           (or (tuatara.runtime:job-error job) "it ended unexpectedly"))
                                    (tuatara.runtime:job-ending-words job))))))))
+
+(defmethod tuatara.runtime:job-between-commands-p ((job line-rewrite))
+  "True for JOB when it may ask a question as it is taken in."
+  (and (line-rewrite-ask job) (not (line-rewrite-awaited job))))
+
+(defmethod tuatara.runtime:job-take-in ((job line-rewrite))
+  "Take JOB in as any rewrite, once what it asks, when it asks anything
+\(LINE-REWRITE-ASK), lets it go on: else nothing is changed, and why is said."
+  (let* ((buffer (rewrite-buffer job))
+         (ask (and (line-rewrite-ask job)
+                   (live-buffer-p buffer)
+                   (eq (rewrite-status job) :done)
+                   (not (car (rewrite-cancel job)))
+                   (not (eq (rewrite-tracker job) :all))
+                   (plusp (rewrite-totals job))
+                   (line-rewrite-ask job)))
+         (why (and ask
+                   (handler-case (funcall ask (lambda ()
+                                                (or (rewrite-tracker job)
+                                                    (not (text-unchanged-since (rewrite-base job) buffer)))))
+                     (quit () "Quit: nothing was changed")))))
+    (cond (why (stop-noting-edits job)
+               (message "~a" why))
+          (t (call-next-method)))))
 
 (defun job-edited-p (job)
   "True when JOB's buffer's text is no longer the text JOB reads: edited since
@@ -1409,7 +1443,7 @@ told, which the job leaves with all after it (EDITED-RECORDS)."
         (finish-piece piece writer changes lines)))))
 
 (defun start-line-job (buffer from to make-per-line &key doing what verb leaves report announce prepare goal
-                                                ends goes-on)
+                                                ends goes-on ask)
   "Rewrite the lines of BUFFER from the one holding FROM to the one holding
 TO, in the background on all but two cores, a line at a time, as the function
 MAKE-PER-LINE gives says. MAKE-PER-LINE is called as the job begins with the
@@ -1432,7 +1466,8 @@ taken whole, told on the job's thread (TELL-RECORDS), and a record edited
 meanwhile stay whole. With GOES-ON (RECORD-GOES-ON) as well, PER-LINE is called
 for each record and not each line, SLICE then giving the record's start and
 where its last line ends. From one whose end is not told on, nothing is changed,
-and its line is said. One change for undo, edits made meanwhile kept,
+and its line is said. ASK is asked before the change is made, as
+CHANGE-LINES-FITTING says. One change for undo, edits made meanwhile kept,
 \\[stop-job] stops it. Returns the job, or :QUEUED when another job runs or waits
 in BUFFER, or its lines are still being counted: it then waits its turn, FROM
 and TO followed meanwhile."
@@ -1441,7 +1476,7 @@ and TO followed meanwhile."
                          (start-line-job buffer from to make-per-line :doing doing :what what :verb verb :leaves leaves
                                                                  :report report :announce announce
                                                                  :prepare prepare :goal goal
-                                                                 :ends ends :goes-on goes-on))
+                                                                 :ends ends :goes-on goes-on :ask ask))
                        :counted t)
     (return-from start-line-job :queued))
   (tuatara.buffer:ensure-indexed buffer)
@@ -1457,7 +1492,7 @@ and TO followed meanwhile."
                    :low from :high high :words "the lines" :what what :doing doing
                    :verb verb :leaves leaves :report report
                    :goal (and goal (funcall goal from)) :point (tuatara.buffer:buffer-point buffer)
-                   :per-line per-line :crlf crlf :ends ends :goes-on goes-on
+                   :per-line per-line :crlf crlf :ends ends :goes-on goes-on :ask ask
                    :prepare (if tells
                                 (lambda (job)
                                   (tell-records job from high tells known)
@@ -1482,6 +1517,14 @@ and TO followed meanwhile."
         (launch-rewrite job "tuatara lines" (format nil "octets ~:d to ~:d" from high) :since since :made made)
         (when announce (say-in-background announce))
         job))))
+
+(defun await-line-job (job what)
+  "Wait *SORT-WAIT* seconds for JOB, just started by a command (START-LINE-JOB),
+and take it in when it has ended, what it asks asked inside the command, else
+say that WHAT goes on in the background (TAKE-IN-SOON)."
+  (setf (line-rewrite-awaited job) t)
+  (unwind-protect (take-in-soon job *sort-wait* what)
+    (setf (line-rewrite-awaited job) nil)))
 
 (defun rewrite-doing-word (job)
   "What JOB is doing, in a word: Replacing, Counting, or its own DOING."

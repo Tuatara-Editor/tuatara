@@ -29,7 +29,7 @@ STYLES the inside of its styles.xml."
                             "<draw:g><draw:frame><draw:text-box><text:p>first box</text:p></draw:text-box></draw:frame><draw:g><draw:frame><draw:text-box><text:p>second box</text:p></draw:text-box></draw:frame></draw:g><draw:frame draw:name='Kea'><draw:image xlink:href='Pictures/kea.png'/></draw:frame></draw:g>"
                             "<text:p><draw:frame><draw:text-box><text:p><draw:frame><draw:image xlink:href='Pictures/kaka.png'/><svg:desc>A kaka</svg:desc></draw:frame>Figure 2</text:p></draw:text-box></draw:frame></text:p>"
                             "<text:p>Rule <draw:line draw:name='Line 3'/></text:p>"))))
-    (note-holds note "Map [text box: north ridge] end" "[text box: nest site]"
+    (note-holds note "Map [a drawing: Arrow] [text box: north ridge] end" "[text box: nest site]"
                 "[text box: first box] [text box: second box] [picture Pictures/kea.png: Kea]"
                 "[text box: [picture Pictures/kaka.png: A kaka]Figure 2]" "Rule [a drawing: Line 3]")))
 

@@ -101,6 +101,13 @@ to that time's; a second value is true when it was emptied."
   "The face called NAME, or NIL."
   (gethash name *faces*))
 
+(defun faces-named-p (faces)
+  "True when FACES can say which face text is shown in: a face's name (a symbol),
+a list of names, or nil for none. Whether such a face is defined is not looked at."
+  (if (listp faces)
+      (and (alexandria:proper-list-p faces) (every #'symbolp faces))
+      (symbolp faces)))
+
 (defun face-height-from (height)
   "The height a face is given for HEIGHT (FACE): a real more than 1 as a
 fraction, at most 3, to the nearest 64th when its denominator would be more

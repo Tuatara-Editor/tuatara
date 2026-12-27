@@ -97,14 +97,16 @@ question passes through your home there."
   "The longest a process of SURVIVES-IN-CHILD may take before it is ended and its
 test fails.")
 
-(defun survives-in-child (case &key (script "test/emulator/survives.lisp") (heap "2GB") address-space directory)
+(defun survives-in-child (case &key (script "test/emulator/survives.lisp") (heap "2GB") address-space directory
+                                 within)
   "Run SCRIPT, a file of this repository run with sbcl --script and given CASE,
 a file to write to and DIRECTORY (by default one of the test's own). It runs
 in a process of its own, so that what could end that process fails a test
 rather than ending the tests. By default it is the script that shows the
 output CASE names in a terminal (test/emulator/survives.lisp). HEAP is SBCL's dynamic
 space; ADDRESS-SPACE, when given, holds the process to that many octets of
-address space (ulimit -v).
+address space (ulimit -v). WITHIN, a command as a list of strings, is what starts
+it when given (unshare, for a namespace of its own).
 Returns what the script wrote to the file, read as Lisp (for the terminal,
 what it showed after, a property list); the process's exit code, or
 :TIMEOUT when it was ended after *SURVIVAL-SECONDS*; and what it printed,
@@ -112,10 +114,11 @@ its errors among it."
   (with-test-directory (dir)
     (let* ((out (merge-pathnames "shown" dir))
            (printed (merge-pathnames "printed" dir))
-           (sbcl (list (namestring sb-ext:*runtime-pathname*) "--dynamic-space-size" heap "--noinform" "--disable-ldb"
-                       "--end-runtime-options" "--script"
-                       (namestring (asdf:system-relative-pathname :tuatara script))
-                       case (namestring out) (namestring (or directory dir))))
+           (sbcl (append within
+                         (list (namestring sb-ext:*runtime-pathname*) "--dynamic-space-size" heap "--noinform"
+                               "--disable-ldb" "--end-runtime-options" "--script"
+                               (namestring (asdf:system-relative-pathname :tuatara script))
+                               case (namestring out) (namestring (or directory dir)))))
            (process (sb-ext:run-program "/bin/sh"
                                         (if address-space
                                             (list* "-c" "ulimit -v \"$1\" && shift && exec \"$@\"" "sh"
@@ -1117,6 +1120,34 @@ function doing it, and the file's name."
           (true (search "of one file" (saved)))
           (is string= "old" (alexandria:read-file-into-string a))
           (is equal '() (left)))))))
+
+(define-test (visiting-and-saving files-written-together-one-refused)
+  ;; of three files saved together the first cannot take its place: none is written; a later one cannot: the others are,
+  ;; it keeps its old text, and where its new one is is said
+  (loop for refused in '("a" "b" "c")
+        for texts in '(("old" "old" "old") ("new" "old" "new") ("new" "new" "old"))
+        do (with-test-directory (dir)
+             (flet ((path (name) (namestring (merge-pathnames name dir))))
+               (dolist (name '("a" "b" "c")) (put-file (path name) "old"))
+               (let ((results (with-renames ((lambda (rename target)
+                                               (unless (string= target (path refused)) (funcall rename))))
+                                (handler-case
+                                    (tuatara.io:write-text-files
+                                     (loop for name in '("a" "b" "c")
+                                           collect (list (path name) :any
+                                                         (lambda () (tuatara.text:string->rope "new")))))
+                                  (tuatara.io:file-system-error (e) (princ-to-string e)))))
+                     (left (tuatara.io:new-text-left (path refused))))
+                 (is equal texts (mapcar (lambda (name) (file-text (path name))) '("a" "b" "c")) "~a refused" refused)
+                 (cond ((string= refused "a")
+                        (true (stringp results))
+                        (is equal '("a" "b" "c") (directory-names dir)))
+                       (t (is equal (list refused)
+                              (loop for (stamp) in results
+                                    for name in '("a" "b" "c") unless stamp collect name))
+                          (true (search left (second (find nil results :key #'first))))
+                          (is string= "new" (file-text left))
+                          (is = 4 (length (directory-names dir))))))))))
 
 (define-test (visiting-and-saving files-written-together-looked-at-again)
   ;; one killed, or its file given another name, while a question about the other is waited for: none is written
@@ -2472,6 +2503,30 @@ serves it alone."
              (is = 4 refused))
         (sb-int:unencapsulate 'tuatara.io::rename-entry 'no-noreplace))))))
 
+(define-test (visiting-and-saving renamed-over-nothing-that-cannot-be-examined)
+  ;; where a rename "never over another" is not to be had in one step, what has the name and cannot be examined is taken
+  ;; to be there, not to be nothing
+  (with-test-directory (dir)
+    (let ((from (namestring (ensure-directories-exist (merge-pathnames "from/" dir))))
+          (to (namestring (ensure-directories-exist (merge-pathnames "to/" dir))))
+          (entry (fdefinition 'tuatara.io::rename-entry)) (examine (fdefinition 'tuatara.io::statx-fields)))
+      (put-file (concatenate 'string from "x") "x")
+      (with-functions-replaced ((tuatara.io::rename-entry
+                                 (lambda (from-dirfd old to-dirfd new flags)
+                                   (if (logtest flags 1)
+                                       (values -1 sb-posix:einval)
+                                       (funcall entry from-dirfd old to-dirfd new flags))))
+                                (tuatara.io::statx-fields
+                                 (lambda (dirfd name &rest more)
+                                   (if (equalp name (octets-of "to"))
+                                       (values nil sb-posix:eio)
+                                       (apply examine dirfd name more)))))
+        (is eql sb-posix:eio
+            (handler-case (progn (tuatara.io:rename-path from to) nil)
+              (tuatara.io:file-system-error (e) (tuatara.io:file-system-error-errno e)))))
+      (is equal '("from" "to") (directory-names dir))
+      (is string= "x" (file-text (concatenate 'string from "x"))))))
+
 (define-test (visiting-and-saving files-read-into-memory-once)
   ;; a file read into memory is read into one vector of its size: what one more
   ;; octet of it makes is about one octet (four before: grown, then copied)
@@ -3396,6 +3451,19 @@ said of writing meanwhile."
       (is equal '(nil "it is damaged") (header-read 4096 8192 '((0 4096) (4096 8192)) :length 8192))
       (is equal '(nil "it is damaged") (header-read 4096 8192 '((4096 8192) (0 4096))))
       (is equal '(nil "it is damaged") (header-read 4096 8192 '((0 12288)))))))
+
+(define-test (visiting-and-saving journal-marks-with-no-thread)
+  ;; with no thread to be had the journal is marked once, and stopping the marks is no error
+  (with-test-directory (dir)
+    (let* ((path (namestring (put-file (merge-pathnames "journal" dir) "x")))
+           (fd (sb-posix:open path sb-posix:o-wronly)))
+      (sb-posix:utimes path 1000 1000)
+      (unwind-protect
+           (with-functions-replaced ((tuatara.runtime:make-guarded-thread (constantly nil)))
+             (let ((stop (tuatara.io::start-heartbeat fd path)))
+               (true (> (sb-posix:stat-mtime (sb-posix:stat path)) 1000))
+               (false (funcall stop))))
+        (sb-posix:close fd)))))
 
 (define-test (visiting-and-saving journal-marked-while-the-save-writes)
   (with-test-directory (dir)

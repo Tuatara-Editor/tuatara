@@ -229,7 +229,7 @@ machine's), so that it, all it holds and every copy of it Tuatara makes stay
 untrusted (UNTRUSTED-PATH-P) wherever they are moved. PATH is remembered in
 *FROM-OUTSIDE* in place of the mark, every one kept, where the file system
 keeps no extended attributes, where PATH is a link, and where PATH is evidence
-\(EVIDENCE-VISIT-REASON) or EVIDENCE is true (PATH is the evidence file ORIGIN
+\(EVIDENCE-PATH-P) or EVIDENCE is true (PATH is the evidence file ORIGIN
 itself, moved). While evidence directories are set that is so for every file
 with more than one name too, whatever is known of its other names: evidence is
 never written on, its times left as they are. Nothing is done for PATH on
@@ -238,8 +238,8 @@ another machine or not there."
     (let* ((path (string-right-trim "/" (tuatara.io:native path)))
            (stamp (tuatara.io:path-stamp path :follow nil)))
       (unless (and (not evidence)
-                   (not (evidence-visit-reason path))
-                   (not (and stamp (several-names-p stamp) (evidence-rules)))
+                   (not (evidence-path-p path :follow t))
+                   (not (and stamp (several-names-p stamp) (kept-places-now)))
                    (ignoring-errors-reported ("marking ~a as come from outside" path)
                      (tuatara.io:set-path-xattr path *origin-mark*
                                                 (if (remote-name-p origin) origin (path-uri origin)))))
@@ -262,7 +262,7 @@ leaves that directory as it was."
   "Call FUNCTION, which makes TO from FROM, as KEEPING-UNTRUSTED runs its body."
   (let* ((origin (and (source-untrusted-p from) from))
          (here (and origin (not (remote-name-p origin))))
-         (evidence (and here (evidence-visit-reason origin) (tuatara.io:path-stamp origin :follow nil)))
+         (evidence (and here (evidence-path-p origin :follow t) (tuatara.io:path-stamp origin :follow nil)))
          (before (and origin (not (remote-name-p to)) (tuatara.io:path-stamp to :follow nil :failure nil)))
          (done nil))
     (unwind-protect (multiple-value-prog1 (funcall function) (setf done t))
@@ -300,41 +300,11 @@ place it had stays remembered too."
 
 (pushnew 'from-outside-renamed *files-renamed-functions*)
 
-(defparameter *in-evidence-words* "it is in the evidence directory "
-  "How the reason a file in an evidence directory opens safely begins
-\(EVIDENCE-VISIT-REASON).")
-
-(defparameter *second-name-words*
-  "it has more than one name, and one may be in an evidence directory (*evidence-directories*)"
-  "The reason a file with another name that may be in an evidence directory
-opens safely (EVIDENCE-REASON).")
-
-(defun evidence-reason (path &optional stamp look)
-  "Why the file at PATH, a full native name, is evidence, a phrase, or NIL, and
-as a second value the kind of reason (TUATARA.IO:SAFE-VISIT-KIND): :EVIDENCE
-when it is in an evidence directory (EVIDENCE-VISIT-REASON, links followed),
-or :SECOND-NAME when, by its STAMP, it has another name that may be in one
-\(EVIDENCE-INODE-P). With LOOK and no STAMP, its stamp is looked at, while
-evidence directories are set, only once its path has shown it is in none:
-looking reads the links on the way, which changes their access times."
-  (let ((words (evidence-visit-reason path)))
-    (cond (words (values words :evidence))
-          ((let ((stamp (or stamp (and look (evidence-rules) (tuatara.io:path-stamp path :failure nil)))))
-             (and stamp (evidence-inode-p stamp)))
-           (values *second-name-words* :second-name)))))
-
-(defun evidence-kind-p (kind)
-  "True when KIND, the kind of reason a file opened safely for
-\(TUATARA.IO:SAFE-VISIT-KIND), is one EVIDENCE-REASON gives: the file was
-evidence, or had another name that might be, when it opened."
-  (and (member kind '(:evidence :second-name)) t))
-
 (defun untrusted-reason (path &optional stamp)
   "Why the file or directory at PATH came from outside and is not trusted, a
-phrase, or NIL when it is trusted: it is evidence (EVIDENCE-VISIT-REASON,
-links followed), or has another name that may be in an evidence directory
-\(EVIDENCE-INODE-P), told by its STAMP, which is looked at when not given
-\(EVIDENCE-REASON); it is in one of *UNTRUSTED-DIRECTORIES*
+phrase, or NIL when it is trusted: it is or may be evidence (EVIDENCE-REASON,
+links followed), or has another name that may be, told by its STAMP, which is
+looked at when not given; it is in one of *UNTRUSTED-DIRECTORIES*
 \(UNTRUSTED-DIRECTORY-OF), in the cache's copies of outside files
 \(UNTRUSTED-CACHE-P), or it or a directory holding it is marked as come from
 outside (ORIGIN-MARKED-PLACE). When *UNTRUSTED-DIRECTORIES* cannot be read,
@@ -517,13 +487,13 @@ answered look only."
 
 (defun project-evidence-words (root &key anew)
   "Why the project at ROOT can never be trusted, a phrase, or NIL: it is in
-an evidence directory (EVIDENCE-PATH-P), or is or holds one
+an evidence directory (EVIDENCE-MARK), or is or holds one
 \(DIRECTORY-HOLDS-EVIDENCE-P, asked as the tree stands now with ANEW), whose
 programs could write there. :PENDING as a second value while it is still being
 looked through for one."
-  (multiple-value-bind (in entry) (evidence-path-p root)
-    (if in
-        (evidence-words in entry)
+  (let ((mark (evidence-mark root)))
+    (if mark
+        (place-mark-words mark)
         (multiple-value-bind (words looking) (directory-holds-evidence-p root :anew anew)
           (values words (and looking :pending))))))
 

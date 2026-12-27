@@ -19,7 +19,7 @@ scratch) and anything that is not a directory of its own (a symbolic link)."
          (named (loop for (name source) in (append *declared-packages* *left-out-packages*)
                       when source collect (list name source)))
          (whole (loop for (nil . where) in *package-sources*
-                      unless (local-source-p where) collect (package-source-name where)))
+                      unless (or (null where) (local-source-p where)) collect (package-source-name where)))
          (pairs (loop for (name source) in named
                       for where = (package-where source)
                       unless (local-source-p where)

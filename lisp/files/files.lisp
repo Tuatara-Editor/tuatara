@@ -280,6 +280,12 @@ message; NIL when nothing refuses it. See SAVE-BUFFER-WITH-CARE."
       ((and (null existing) (unencryptable-name-p (tuatara.io:native-file-name file)))
        (list "~a is not saved: only .gpg files can be encrypted, and its text would be there to read" called)))))
 
+(defun save-lands (file)
+  "The file a save to FILE writes, its links followed; or NIL and why not, in words,
+when a link on the way is where nothing may be written, which is then not read."
+  (handler-case (tuatara.io:resolve-links file :writing "save")
+    (tuatara.io:writing-refused (e) (values nil (princ-to-string e)))))
+
 (defun save-agreed-p (buffer file target existing other quiet)
   "True when every question a save of BUFFER to FILE asks is answered yes
 \(TARGET, EXISTING and OTHER as for SAVE-REFUSAL): to kill OTHER, to write over
@@ -399,9 +405,12 @@ BUFFERS are being saved, or will be."
                (not-saved "~a are not saved, as ~a was not" names (tuatara.buffer:buffer-name buffer)))
              (look-at (buffer)
                (let* ((file (save-target buffer nil))
-                      (target (tuatara.io:resolve-links file))
-                      (existing (tuatara.io:path-stamp target))
-                      (refusal (save-refusal buffer nil file target existing nil)))
+                      (landing (multiple-value-list (save-lands file)))
+                      (target (first landing))
+                      (existing (and target (tuatara.io:path-stamp target)))
+                      (refusal (if target
+                                   (save-refusal buffer nil file target existing nil)
+                                   (list "~a" (second landing)))))
                  (when refusal
                    (apply #'message refusal)
                    (stopped-by buffer))
@@ -527,8 +536,8 @@ places, nor one opened safely, even once made editable, other than as another
 file, its copy (COPY-KIND, TAKE-IN-COPY). The file a buffer opened safely, or
 an Office document read as text, was read from is never written by it, under
 any name, a link to it or a second name of it (ORIGINAL-FILE-P). Saved as a
-file in an evidence directory, or a link leading to one, it is refused before
-anything is asked. Saved as a file another buffer visits, that buffer is killed
+file in an evidence directory, or a link in one or leading to one, it is refused
+before anything is asked. Saved as a file another buffer visits, that buffer is killed
 after asking, just before the save starts, or the save is refused when it has
 changes not saved. A function of *BEFORE-SAVE-FUNCTIONS* that returns :LATER
 \(formatting first) has the save wait: it saves the buffer itself once ready.
@@ -550,10 +559,13 @@ error or \\`C-g', those waiting for it are told (SAVE-GIVEN-UP)."
   "Do what SAVE-BUFFER-WITH-CARE says, but for what follows when BUFFER is not saved. True
 when it is saved, or being saved."
   (let* ((file (save-target buffer path))
-         (target (tuatara.io:resolve-links file))
-         (existing (tuatara.io:path-stamp target))
+         (landing (multiple-value-list (save-lands file)))
+         (target (first landing))
+         (existing (and target (tuatara.io:path-stamp target)))
          (other (and path (save-as-p buffer file) (buffer-visiting file :except buffer)))
-         (refusal (save-refusal buffer path file target existing other)))
+         (refusal (if target
+                      (save-refusal buffer path file target existing other)
+                      (list "~a" (second landing)))))
     (cond (refusal (apply #'message refusal) nil)
           ((and (not (save-as-p buffer file)) existing (not (tuatara.buffer:buffer-modified-p buffer))
                 (null (tuatara.io:check-file buffer)))

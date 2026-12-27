@@ -235,7 +235,8 @@ next day."
     tuatara.runtime:user-count-number tuatara.runtime:user-count-index
     ;; hooks, each a list a package adds its function to
     *post-self-insert-functions* tuatara.buffer:*kill-buffer-functions* *kill-buffer-query-functions*
-    tuatara.command:*mode-line-functions* *self-check-decoder-functions* *preview-text-functions*
+    tuatara.command:*mode-line-functions*
+    tuatara.command:*mode-line-name-functions* *self-check-decoder-functions* *preview-text-functions*
     *file-local-setting-functions* *file-local-taken-functions* *file-views* *org-agenda-file-functions*
     tuatara.command:*tick-functions* *after-save-functions*
     ;; showing a file a way of its own
@@ -263,7 +264,9 @@ next day."
     state-journal-or-beside
     copy-out-later copy-out-directory copy-out-directory-later file-octets-shown-p
     ;; evidence, and the places nothing is written in
-    tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked tuatara.io:percent-decoded-octets file-kind
+    tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked evidence-place
+    buffer-evidence link-in-evidence
+    tuatara.io:with-places-looked-at-once tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+
     tuatara.io:jpeg-frame-marker-p map-png-chunks
     tuatara.io:*compound-file-signature*
@@ -349,7 +352,7 @@ next day."
     ;; rimu, the file manager
     rimu-mode *rimu-keymap* rimu-paths-marked-apart *rimu-master-mark* rimu-mark-master rimu-unmark-paths
     rimu-take-out rimu-each-line rimu-show-paths rimu-show-file rimu-list-p rimu-list-directory rimu-path
-    rimu-set-column
+    rimu-set-column rimu-chosen-paths rimu-refresh-lists
     ;; the modes of an HTML file and of a PDF's view
     html-mode pdf-view-mode
     ;; delimited data, regular expressions, and lines changed all at once

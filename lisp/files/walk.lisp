@@ -24,7 +24,7 @@ or #name#."
   "The most links followed on the way along one path, as the system follows no
 more.")
 
-(defun map-path-places (path function &key follow nowhere)
+(defun map-path-places (path function &key follow nowhere stop onward)
   "Go along PATH, a native name from the root, one name at a time, calling
 FUNCTION with each place reached (a path from the root, \"/\" for the root
 itself) and its stamp, a link's own (NIL when nothing is there), before a link
@@ -34,20 +34,33 @@ target's names put before the rest, from the root again for a target from the
 root, *LINKS-FOLLOWED-MOST* at most. Its last name is followed too with
 FOLLOW. A link that cannot be read, or one past the most, calls NOWHERE, when
 given, with its place, and its value is returned; else the link is taken as
-the place it is. A name past the last that is there is taken as written."
+the place it is. A name past the last that is there is taken as written. STOP,
+when given, is called with each place and the names still to come before
+anything there is looked at; its first true value ends the way and is returned.
+ONWARD, when given, is called with the whole way as it reads at the start and
+again after each link and .. on it, the names still to come put after the place
+come to, up to the first .. among them; its first true value ends the way too."
   (let ((names (glob-components path))
         (directory "")
-        (links 0))
+        (links 0)
+        (turned t))
     (if (null names)
         (funcall function "/" (tuatara.io:path-stamp "/" :follow nil :failure nil))
         (loop while names
-              do (let ((name (pop names)))
+              do (when (and (shiftf turned nil) onward)
+                   (let* ((ahead (subseq names 0 (position ".." names :test #'string=)))
+                          (ended (funcall onward (format nil "~a~{/~a~}" directory
+                                                         (remove "." ahead :test #'string=)))))
+                     (when ended (return ended))))
+                 (let ((name (pop names)))
                    (cond ((string= name "."))
                          ((string= name "..")
-                          (setf directory (subseq directory 0 (or (position #\/ directory :from-end t) 0))))
+                          (setf turned t
+                                directory (subseq directory 0 (or (position #\/ directory :from-end t) 0))))
                          (t (let* ((place (concatenate 'string directory "/" name))
-                                   (stamp (tuatara.io:path-stamp place :follow nil :failure nil))
-                                   (found (funcall function place stamp)))
+                                   (stopped (and stop (funcall stop place names)))
+                                   (stamp (and (not stopped) (tuatara.io:path-stamp place :follow nil :failure nil)))
+                                   (found (or stopped (funcall function place stamp))))
                               (cond (found (return found))
                                     ((and stamp (eq (tuatara.io:stamp-kind stamp) :symlink) (or names follow))
                                      (let ((target (and (< links *links-followed-most*)
@@ -55,6 +68,7 @@ the place it is. A name past the last that is there is taken as written."
                                                           (tuatara.io:symlink-target place)))))
                                        (cond ((and target (plusp (length target)))
                                               (incf links)
+                                              (setf turned t)
                                               (setf names (append (glob-components target) names))
                                               (when (char= (char target 0) #\/) (setf directory "")))
                                              (nowhere (return (funcall nowhere place)))
@@ -126,7 +140,7 @@ entries out (LEFT-OUT-ROW)."
              (passed (directory)
                ;; what the listing of DIRECTORY left out, and how many of its entries .gitignore files do
                (let ((relative (subseq directory (length root))))
-                 (or (gethash relative rows) (setf (gethash relative rows) (cons '(0 0 0) 0)))))
+                 (or (gethash relative rows) (setf (gethash relative rows) (cons '(0 0 0 0) 0)))))
              (listing (directory)
                (let ((listed (directory-listing directory :rules gitignore :hidden hidden)))
                  (when rows
@@ -163,19 +177,19 @@ entries out (LEFT-OUT-ROW)."
 
 (defun left-out-row (relative passed ignored)
   "The row of what a walk of files left out of the directory RELATIVE, its
-path from where the walk began: (RELATIVE HIDDEN BACKUPS LINKS IGNORED), the
-entries left out as hidden, as backups, as symbolic links (PASSED, those three
-as INDEX-DIRECTORY-PASSED gives them) and as .gitignore files say (IGNORED);
-NIL when none was."
+path from where the walk began: (RELATIVE HIDDEN BACKUPS LINKS UNREAD IGNORED),
+the entries left out as hidden, as backups, as symbolic links, 1 when it could
+not be read (PASSED, those four as INDEX-DIRECTORY-PASSED gives them) and as
+.gitignore files say (IGNORED); NIL when none was."
   (and (or (plusp ignored) (notevery #'zerop passed))
        (cons relative (append passed (list ignored)))))
 
 (defun left-out-under (rows inside)
   "How many entries ROWS, rows of what walks left out (LEFT-OUT-ROW), say were
 left out of the directory INSIDE and those under it (\"\" for all): a list of
-four counts, hidden, backups, symbolic links and those .gitignore files leave
-out."
-  (let ((sums (list 0 0 0 0)))
+five counts, hidden, backups, symbolic links, directories that could not be
+read and those .gitignore files leave out."
+  (let ((sums (list 0 0 0 0 0)))
     (dolist (row rows sums)
       (when (uiop:string-prefix-p inside (first row))
         (setf sums (mapcar #'+ sums (rest row)))))))

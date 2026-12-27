@@ -256,7 +256,7 @@ octal), made the character of that code."
                                 (string (code-char (parse-integer code :radix radix))))
                               :simple-calls t))
 
-(defparameter *blank-characters* '(#\Space #\Tab #\Newline #\Return #\Page)
+(defparameter *blank-characters* (mapcar #'code-char *separating-octets*)
   "The characters that are blanks between words in text: space, tab, newline,
 return and form feed; a list STRING-TRIM takes.")
 

@@ -76,7 +76,7 @@ decrypted in it (TUATARA.IO:BUFFER-PLAINTEXT-P), :EVIDENCE for a file in an
 evidence directory, :SAFE for another file opened safely, NIL for any other
 text."
   (cond ((tuatara.io:buffer-plaintext-p buffer) :encrypted)
-        ((buffer-evidence buffer) :evidence)
+        ((buffer-evidence-mark buffer) :evidence)
         ((tuatara.io:safe-visit-p buffer) :safe)))
 
 (defun word-completion-found (word prefix)

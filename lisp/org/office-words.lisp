@@ -261,7 +261,7 @@ made up: Heading 1, Table Contents, P12, Table3.A1. One with a long number
 \(*OFFICE-LONG-NUMBER*) and no such beginning may be a person's."
   (or (cl-ppcre:scan
        (concatenate 'string "\\A(?!.*\\d{6})(?:P|T|L|N|M?fr|M?gr|M?P|M?T|pr|ce|co|ro|ta|dp|MPL|Mpm|Mdp|Table|Tabl|Sect|"
-                    "RTF_Num|WW8Num|WWNum|List|Style|Graphics)[\\d_]+(?:\\.[A-Z]{0,2}\\d*|z\\d+)?(?:P\\d+)*\\z")
+                    "RTF_Num|WW8Num|WWNum|List|Style|Graphics)[\\d_]+(?:\\.[A-Z]{0,2}\\d*|z\\d+)?(?:P\\d+){0,20}\\z")
        name)
       (and (not (cl-ppcre:scan *office-long-number* name))
            (every (lambda (word) (gethash (string-downcase word) *office-style-words*))

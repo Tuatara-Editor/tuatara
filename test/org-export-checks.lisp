@@ -180,3 +180,89 @@
 (define-test (latex-export docx-style-settings-in-the-order-of-the-schema)
   ;; a paragraph's spacing comes before its alignment, as strict readers ask
   (false (cl-ppcre:scan "<w:jc [^>]*/><w:(?:spacing|ind)" (tuatara.defaults::docx-styles '(nil nil nil)))))
+
+;;; Text nested deeper than is parsed
+
+(define-test nested-org
+  :description "Org text nested deeper than *org-depth-limit* is parsed as plain text, and every export writes all its
+words, once and in order, and says so; however deep it goes, it ends well.")
+
+(defun marker-words-exported (kind text)
+  "The marker words (kea1x, kea2x...) in the document of KIND (:html, :latex,
+:docx or :odt) made from TEXT, an Org document, in the order they stand."
+  (cl-ppcre:all-matches-as-strings
+   "kea\\d+x"
+   ;; words alone, not the addresses of headings
+   (cl-ppcre:regex-replace-all "<[^>]*>" (ecase kind
+                                           (:html (html-body-of text))
+                                           (:latex (org-latex-of text))
+                                           (:docx (docx-part-of (tuatara.defaults::org-docx-document text)
+                                                                "word/document.xml"))
+                                           (:odt (odt-content-of "~a" text)))
+                               " ")))
+
+(defun nested-org-text (way levels)
+  "An Org text nested LEVELS deep in the WAY said, a marker word or more on each level, in order."
+  (with-output-to-string (out)
+    (loop for i from 1 to levels
+          for in = (if (member way '(:lists :lists-of-everything)) (tuatara.defaults::spaces (* 3 (1- i))) "")
+          do (ecase way
+               (:lists (format out "~a- kea~dx~%" in i))
+               (:lists-of-everything
+                (format out "~a1. kea~dx~%~a   | kea~dx | *kea~dx* |~%~a   #+begin_example~%~a   kea~dx~%~a   #+end_example~%"
+                        in (- (* 4 i) 3) in (- (* 4 i) 2) (- (* 4 i) 1) in in (* 4 i) in))
+               (:headings (format out "~a kea~dx~%~%" (make-string i :initial-element #\*) i))
+               (:blocks (format out "#+begin_a~d~%kea~dx~%" i i))
+               (:looks (format out "~akea~dx " (char "*/_+" (mod i 4)) i))))
+    (loop for i from levels downto 1
+          do (case way
+               (:blocks (format out "#+end_a~d~%" i))
+               (:looks (write-char (char "*/_+" (mod i 4)) out))))
+    (terpri out)))
+
+(define-test (nested-org nested-text-loses-no-words)
+  ;; what lies deeper than *org-depth-limit* is written as plain words by every export: all of them, once, in order
+  (dolist (way '(:lists :lists-of-everything :headings :blocks :looks))
+    (let* ((text (format nil "#+options: toc:nil~%~a" (nested-org-text way 8)))
+           (words (loop for i from 1 to (if (eq way :lists-of-everything) 32 8) collect (format nil "kea~dx" i))))
+      (dolist (limit '(1 2 3 4 5 6 7 200))
+        (let ((tuatara-user:*org-depth-limit* limit))
+          (dolist (kind '(:html :latex :docx :odt))
+            (is equal words (marker-words-exported kind text) "~a in ~a, to ~d" way kind limit)))))))
+
+(define-test (nested-org nested-text-written-as-words-is-said)
+  (flet ((notes (limit)
+           (let ((tuatara-user:*org-depth-limit* limit))
+             (remove "Text nested deeper" (nth-value 1 (html-of (nested-org-text :lists 8)))
+                     :test-not #'uiop:string-prefix-p))))
+    (is = 1 (length (notes 5)))
+    (is equal '() (notes 200))))
+
+(define-test (nested-org snippets-nested-too-deep-stay-out)
+  ;; what a snippet keeps out of an export stays out however deep it lies, and code is code; the rest is said
+  (loop for (limits . text) in '(((1 2 3 4 5 6) . "- a~%  - b @@comment:SECRET@@ c~%    - d @@comment:SECRET@@ e")
+                                 ((1 2 3 4 5 6) . "*a /b _c @@comment:SECRET@@ d_ e/ f*")
+                                 ((1 2 3) . "* a *b /c @@comment:SECRET@@/*~%x"))
+        do (dolist (limit limits)
+             (let ((tuatara-user:*org-depth-limit* limit))
+               (dolist (kind '(:html :latex :docx :odt))
+                 (let ((made (ecase kind
+                               (:html (html-body-of (format nil text)))
+                               (:latex (org-latex-of (format nil text)))
+                               (:docx (docx-part-of (tuatara.defaults::org-docx-document (format nil text)) "word/document.xml"))
+                               (:odt (odt-content-of "~a" (format nil text))))))
+                   (false (search "SECRET" made) "~a to ~d: ~a" kind limit made))))))
+  (let ((tuatara-user:*org-depth-limit* 3))
+    (true (find "Text nested deeper" (nth-value 1 (html-of "a *b /c _d_/*")) :test #'uiop:string-prefix-p))
+    (false (find "Text nested deeper" (nth-value 1 (html-of "a *b =c=*")) :test #'uiop:string-prefix-p))))
+
+(define-test (nested-org nested-without-end-exports-well)
+  ;; the limit guards the stack: a hundred thousand levels are written, the innermost word with them
+  (loop for (way levels . kinds) in '((:blocks 100000 :html) (:looks 100000 :html) (:blocks 1000 :latex :docx :odt)
+                                      (:looks 1000 :latex :docx :odt) (:headings 300 :html :latex :docx :odt)
+                                      (:lists 220 :html :docx))
+        for text = (format nil "#+options: toc:nil~%~a" (nested-org-text way levels))
+        do (dolist (kind kinds)
+             (let ((words (marker-words-exported kind text)))
+               (is string= (format nil "kea~dx" levels) (first (last words)) "~a in ~a" way kind)
+               (is = levels (length words) "~a in ~a" way kind)))))

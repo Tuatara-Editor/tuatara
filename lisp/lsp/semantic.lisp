@@ -21,6 +21,11 @@ face *LSP-SEMANTIC-FACES* gives its kind, over the mode's colours.
 (defvar *lsp-most-tokens* 200000
   "The most semantic tokens kept for one buffer.")
 
+(defun semantic-face-entry-p (entry)
+  "True when ENTRY can be an entry of *LSP-SEMANTIC-FACES*: (KIND . FACE), or nil."
+  (or (null entry)
+      (and (consp entry) (stringp (car entry)) (tuatara.display:faces-named-p (cdr entry)))))
+
 (define-setting *lsp-semantic-faces*
   '(("namespace" . :namespace) ("type" . :type) ("class" . :type) ("enum" . :type) ("interface" . :type)
     ("struct" . :type) ("typeParameter" . :type) ("builtinType" . :type) ("typeAlias" . :type)
@@ -37,7 +42,7 @@ face *LSP-SEMANTIC-FACES* gives its kind, over the mode's colours.
 kind not listed keeps the mode's colour.
 - a list of (KIND . FACE): KIND as the server names it (\"function\"), FACE
   the face's name (:function)."
-  :values (list-of "(KIND . FACE)"))
+  :values (list-of (such "(KIND . FACE)" semantic-face-entry-p)))
 
 (defun lsp-token-kinds ()
   "The kinds of name a server is told the editor colours (*LSP-SEMANTIC-FACES*), as a vector."
