@@ -1079,11 +1079,13 @@ url=https://tuatara-editor.github.io/tuatara-repositories
 curl -fsSLo tuatara-repositories.asc $url/tuatara-repositories.asc
 gpg --armor --import-options import-export --import \
   < tuatara-repositories.asc > tuatara.asc
-[ "$(gpg --show-keys --with-colons tuatara.asc |
-     awk -F: '$1=="pub"||$1=="sec"{p=1;next} $1=="fpr"&&p{print $10;p=0}')" \
-    = 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C ] &&
-  sudo install -D -m 644 tuatara.asc /etc/pki/rpm-gpg/RPM-GPG-KEY-tuatara ||
-  echo "Not Tuatara's key: stop here"
+gpg --show-keys --with-colons tuatara.asc |
+  awk -F: '$1=="pub"||$1=="sec"{p=1;next} $1=="fpr"&&p{print $10;p=0}' \
+  > fingerprint.txt
+if [ "$(cat fingerprint.txt)" = 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C ]
+then sudo install -D -m 644 tuatara.asc /etc/pki/rpm-gpg/RPM-GPG-KEY-tuatara
+else echo "Not Tuatara's key: stop here"
+fi
 #+end_example
 
 If it says that this is not Tuatara's key, stop. Else go on:
@@ -1115,11 +1117,13 @@ sudo apt install gpg wget
 wget -qO tuatara-repositories.asc $url/tuatara-repositories.asc
 gpg --armor --import-options import-export --import \
   < tuatara-repositories.asc > tuatara.asc
-[ "$(gpg --show-keys --with-colons tuatara.asc |
-     awk -F: '$1=="pub"||$1=="sec"{p=1;next} $1=="fpr"&&p{print $10;p=0}')" \
-    = 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C ] &&
-  sudo install -D -m 644 tuatara.asc /etc/apt/keyrings/tuatara.asc ||
-  echo "Not Tuatara's key: stop here"
+gpg --show-keys --with-colons tuatara.asc |
+  awk -F: '$1=="pub"||$1=="sec"{p=1;next} $1=="fpr"&&p{print $10;p=0}' \
+  > fingerprint.txt
+if [ "$(cat fingerprint.txt)" = 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C ]
+then sudo install -D -m 644 tuatara.asc /etc/apt/keyrings/tuatara.asc
+else echo "Not Tuatara's key: stop here"
+fi
 #+end_example
 
 If it says that this is not Tuatara's key, stop. Else go on:
