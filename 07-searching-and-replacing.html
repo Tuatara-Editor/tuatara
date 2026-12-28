@@ -1,0 +1,824 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src  'self'; img-src 'self' file:; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Searching and replacing &ndash; Tuatara Manual</title>
+<link rel="icon" href="tuatara.png">
+<link rel="stylesheet" href="manual.css">
+<script src="manual.js" defer></script>
+</head>
+<body>
+<div class="site">
+<nav class="toc" id="contents" aria-label="Contents">
+<strong>Tuatara Manual</strong>
+<small>for version 0.90.78</small>
+<p class="tools"><a href="all.html">All on one page</a>
+<button type="button" class="theme" hidden>Dark</button></p>
+<input type="search" placeholder="Search the manual" aria-label="Search the manual">
+<ol class="chapters"><li id="nav-index"><a href="index.html">0 Contents</a></li><li id="nav-01-getting-started"><a href="01-getting-started.html">1 Getting started</a><ol><li><a href="01-getting-started.html#the-repositorys-key">1.1 The repository's key</a></li><li><a href="01-getting-started.html#fedora-with-dnf">1.2 Fedora, with dnf</a></li><li><a href="01-getting-started.html#arch-and-omarchy-with-pacman">1.3 Arch and Omarchy, with pacman</a></li><li><a href="01-getting-started.html#ubuntu-with-apt">1.4 Ubuntu, with apt</a></li><li><a href="01-getting-started.html#starting-tuatara">1.5 Starting Tuatara</a></li><li><a href="01-getting-started.html#keeping-tuatara-up-to-date">1.6 Keeping Tuatara up to date</a></li><li><a href="01-getting-started.html#removing-tuatara-and-the-repository">1.7 Removing Tuatara and the repository</a></li></ol></li><li id="nav-02-the-screen"><a href="02-the-screen.html">2 The screen</a><ol><li><a href="02-the-screen.html#keys-and-names">2.1 Keys and names</a></li><li><a href="02-the-screen.html#the-parts-of-the-screen">2.2 The parts of the screen</a></li><li><a href="02-the-screen.html#windows-and-buffers">2.3 Windows and buffers</a><ol><li><a href="02-the-screen.html#commands-for-windows">2.3.1 Commands for windows</a></li><li><a href="02-the-screen.html#moving-windows-and-changing-their-size">2.3.2 Moving windows and changing their size</a></li><li><a href="02-the-screen.html#scrolling-and-finding-out-where-buffers-go">2.3.3 Scrolling and finding out where buffers go</a></li><li><a href="02-the-screen.html#commands-for-buffers">2.3.4 Commands for buffers</a></li><li><a href="02-the-screen.html#settings">2.3.5 Settings</a></li></ol></li><li><a href="02-the-screen.html#frames-windows-of-their-own-and-terminals">2.4 Frames, windows of their own and terminals</a><ol><li><a href="02-the-screen.html#commands-for-frames-and-the-windows-font">2.4.1 Commands for frames and the window's font</a></li><li><a href="02-the-screen.html#settings-2">2.4.2 Settings</a></li></ol></li><li><a href="02-the-screen.html#the-mode-line">2.5 The mode line</a><ol><li><a href="02-the-screen.html#the-modal-state">2.5.1 The modal state</a></li><li><a href="02-the-screen.html#the-signs-p-u-s-and-d">2.5.2 The signs P, U, S and D</a></li><li><a href="02-the-screen.html#the-signs-l-and-t">2.5.3 The signs L and T</a></li><li><a href="02-the-screen.html#saved-or-not">2.5.4 Saved or not</a></li><li><a href="02-the-screen.html#words-about-the-buffer">2.5.5 Words about the buffer</a></li><li><a href="02-the-screen.html#the-name-the-line-and-the-column">2.5.6 The name, the line and the column</a></li><li><a href="02-the-screen.html#other-things-the-mode-line-says">2.5.7 Other things the mode line says</a></li><li><a href="02-the-screen.html#the-directory">2.5.8 The directory</a></li><li><a href="02-the-screen.html#commands">2.5.9 Commands</a></li><li><a href="02-the-screen.html#settings-3">2.5.10 Settings</a></li><li><a href="02-the-screen.html#faces">2.5.11 Faces</a></li></ol></li><li><a href="02-the-screen.html#the-echo-area-and-the-messages-log">2.6 The echo area and the messages log</a><ol><li><a href="02-the-screen.html#commands-2">2.6.1 Commands</a></li><li><a href="02-the-screen.html#settings-4">2.6.2 Settings</a></li></ol></li><li><a href="02-the-screen.html#the-minibuffer-and-its-prompt">2.7 The minibuffer and its prompt</a><ol><li><a href="02-the-screen.html#settings-5">2.7.1 Settings</a></li><li><a href="02-the-screen.html#faces-2">2.7.2 Faces</a></li></ol></li><li><a href="02-the-screen.html#the-choices-panel">2.8 The choices panel</a><ol><li><a href="02-the-screen.html#commands-3">2.8.1 Commands</a></li><li><a href="02-the-screen.html#settings-6">2.8.2 Settings</a></li></ol></li><li><a href="02-the-screen.html#key-hints">2.9 Key hints</a><ol><li><a href="02-the-screen.html#commands-4">2.9.1 Commands</a></li><li><a href="02-the-screen.html#settings-7">2.9.2 Settings</a></li></ol></li><li><a href="02-the-screen.html#the-cursor-the-gutter-and-header-lines">2.10 The cursor, the gutter and header lines</a><ol><li><a href="02-the-screen.html#commands-5">2.10.1 Commands</a></li><li><a href="02-the-screen.html#settings-8">2.10.2 Settings</a></li></ol></li></ol></li><li id="nav-03-moving-around"><a href="03-moving-around.html">3 Moving around</a><ol><li><a href="03-moving-around.html#two-sets-of-keys">3.1 Two sets of keys</a></li><li><a href="03-moving-around.html#by-character-and-by-line">3.2 By character and by line</a><ol><li><a href="03-moving-around.html#commands">3.2.1 Commands</a></li></ol></li><li><a href="03-moving-around.html#by-word">3.3 By word</a><ol><li><a href="03-moving-around.html#commands-2">3.3.1 Commands</a></li></ol></li><li><a href="03-moving-around.html#within-a-line">3.4 Within a line</a><ol><li><a href="03-moving-around.html#commands-3">3.4.1 Commands</a></li></ol></li><li><a href="03-moving-around.html#by-sentence-and-paragraph">3.5 By sentence and paragraph</a><ol><li><a href="03-moving-around.html#commands-4">3.5.1 Commands</a></li><li><a href="03-moving-around.html#settings">3.5.2 Settings</a></li></ol></li><li><a href="03-moving-around.html#to-the-start-or-the-end-of-the-text">3.6 To the start or the end of the text</a><ol><li><a href="03-moving-around.html#commands-5">3.6.1 Commands</a></li></ol></li><li><a href="03-moving-around.html#to-a-line">3.7 To a line</a><ol><li><a href="03-moving-around.html#commands-6">3.7.1 Commands</a></li></ol></li><li><a href="03-moving-around.html#scrolling-and-recentring">3.8 Scrolling and recentring</a></li><li><a href="03-moving-around.html#counts">3.9 Counts</a><ol><li><a href="03-moving-around.html#commands-7">3.9.1 Commands</a></li></ol></li><li><a href="03-moving-around.html#marks-and-going-back">3.10 Marks and going back</a><ol><li><a href="03-moving-around.html#commands-8">3.10.1 Commands</a></li><li><a href="03-moving-around.html#settings-2">3.10.2 Settings</a></li><li><a href="03-moving-around.html#faces">3.10.3 Faces</a></li></ol></li><li><a href="03-moving-around.html#going-to-the-next-place-in-a-list">3.11 Going to the next place in a list</a><ol><li><a href="03-moving-around.html#commands-9">3.11.1 Commands</a></li></ol></li><li><a href="03-moving-around.html#in-help-lists-and-other-read-only-buffers">3.12 In help, lists and other read-only buffers</a></li></ol></li><li id="nav-04-writing-and-changing-text"><a href="04-writing-and-changing-text.html">4 Writing and changing text</a><ol><li><a href="04-writing-and-changing-text.html#the-two-states">4.1 The two states</a><ol><li><a href="04-writing-and-changing-text.html#commands-for-starting-to-type">4.1.1 Commands for starting to type</a></li></ol></li><li><a href="04-writing-and-changing-text.html#typing">4.2 Typing</a><ol><li><a href="04-writing-and-changing-text.html#commands">4.2.1 Commands</a></li><li><a href="04-writing-and-changing-text.html#settings">4.2.2 Settings</a></li></ol></li><li><a href="04-writing-and-changing-text.html#deleting">4.3 Deleting</a><ol><li><a href="04-writing-and-changing-text.html#commands-2">4.3.1 Commands</a></li></ol></li><li><a href="04-writing-and-changing-text.html#changing-text">4.4 Changing text</a><ol><li><a href="04-writing-and-changing-text.html#commands-for-case">4.4.1 Commands for case</a></li><li><a href="04-writing-and-changing-text.html#commands-for-swapping-and-joining">4.4.2 Commands for swapping and joining</a></li></ol></li><li><a href="04-writing-and-changing-text.html#undo-redo-and-repeat">4.5 Undo, redo and repeat</a><ol><li><a href="04-writing-and-changing-text.html#commands-3">4.5.1 Commands</a></li><li><a href="04-writing-and-changing-text.html#settings-2">4.5.2 Settings</a></li></ol></li><li><a href="04-writing-and-changing-text.html#repeat-counts">4.6 Repeat counts</a></li><li><a href="04-writing-and-changing-text.html#special-characters">4.7 Special characters</a><ol><li><a href="04-writing-and-changing-text.html#commands-4">4.7.1 Commands</a></li><li><a href="04-writing-and-changing-text.html#settings-3">4.7.2 Settings</a></li></ol></li><li><a href="04-writing-and-changing-text.html#indentation-and-filling-in-plain-text">4.8 Indentation and filling in plain text</a><ol><li><a href="04-writing-and-changing-text.html#commands-5">4.8.1 Commands</a></li><li><a href="04-writing-and-changing-text.html#settings-4">4.8.2 Settings</a></li></ol></li><li><a href="04-writing-and-changing-text.html#spelling">4.9 Spelling</a><ol><li><a href="04-writing-and-changing-text.html#commands-6">4.9.1 Commands</a></li><li><a href="04-writing-and-changing-text.html#settings-5">4.9.2 Settings</a></li><li><a href="04-writing-and-changing-text.html#faces">4.9.3 Faces</a></li></ol></li><li><a href="04-writing-and-changing-text.html#sorting-and-tidying-lines">4.10 Sorting and tidying lines</a><ol><li><a href="04-writing-and-changing-text.html#commands-7">4.10.1 Commands</a></li><li><a href="04-writing-and-changing-text.html#settings-6">4.10.2 Settings</a></li></ol></li><li><a href="04-writing-and-changing-text.html#recording-keys">4.11 Recording keys</a><ol><li><a href="04-writing-and-changing-text.html#commands-8">4.11.1 Commands</a></li></ol></li></ol></li><li id="nav-05-cutting-and-pasting"><a href="05-cutting-and-pasting.html">5 Cutting and pasting</a><ol><li><a href="05-cutting-and-pasting.html#the-kill-ring">5.1 The kill ring</a></li><li><a href="05-cutting-and-pasting.html#cutting-copying-and-pasting-with-the-emacs-keys">5.2 Cutting, copying and pasting with the Emacs keys</a><ol><li><a href="05-cutting-and-pasting.html#commands">5.2.1 Commands</a></li></ol></li><li><a href="05-cutting-and-pasting.html#cutting-copying-and-pasting-in-normal-state">5.3 Cutting, copying and pasting in NORMAL state</a></li><li><a href="05-cutting-and-pasting.html#the-system-clipboard-and-the-primary-selection">5.4 The system clipboard and the primary selection</a><ol><li><a href="05-cutting-and-pasting.html#settings">5.4.1 Settings</a></li></ol></li><li><a href="05-cutting-and-pasting.html#registers">5.5 Registers</a></li><li><a href="05-cutting-and-pasting.html#banked-lines">5.6 Banked lines</a><ol><li><a href="05-cutting-and-pasting.html#faces">5.6.1 Faces</a></li></ol></li><li><a href="05-cutting-and-pasting.html#pasting-into-prompts">5.7 Pasting into prompts</a></li></ol></li><li id="nav-06-selecting-rectangles-and-many-cursors"><a href="06-selecting-rectangles-and-many-cursors.html">6 Selecting, rectangles and many cursors</a><ol><li><a href="06-selecting-rectangles-and-many-cursors.html#selections-and-the-mark">6.1 Selections and the mark</a><ol><li><a href="06-selecting-rectangles-and-many-cursors.html#keys-that-select">6.1.1 Keys that select</a></li></ol></li><li><a href="06-selecting-rectangles-and-many-cursors.html#text-objects-the-m-keys">6.2 Text objects, the m keys</a><ol><li><a href="06-selecting-rectangles-and-many-cursors.html#wrapping-a-selection">6.2.1 Wrapping a selection</a></li><li><a href="06-selecting-rectangles-and-many-cursors.html#the-emacs-keys-for-the-same">6.2.2 The Emacs keys for the same</a></li></ol></li><li><a href="06-selecting-rectangles-and-many-cursors.html#the-mark-run">6.3 The mark run</a></li><li><a href="06-selecting-rectangles-and-many-cursors.html#growing-a-selection-by-the-code">6.4 Growing a selection by the code</a></li><li><a href="06-selecting-rectangles-and-many-cursors.html#rectangles">6.5 Rectangles</a><ol><li><a href="06-selecting-rectangles-and-many-cursors.html#rectangles-in-normal-state">6.5.1 Rectangles in NORMAL state</a></li><li><a href="06-selecting-rectangles-and-many-cursors.html#rectangles-with-the-emacs-keys">6.5.2 Rectangles with the Emacs keys</a></li></ol></li><li><a href="06-selecting-rectangles-and-many-cursors.html#many-cursors">6.6 Many cursors</a><ol><li><a href="06-selecting-rectangles-and-many-cursors.html#what-each-key-does-at-the-cursors">6.6.1 What each key does at the cursors</a></li><li><a href="06-selecting-rectangles-and-many-cursors.html#cursors-a-motion-finds-nothing-at">6.6.2 Cursors a motion finds nothing at</a></li><li><a href="06-selecting-rectangles-and-many-cursors.html#limits">6.6.3 Limits</a></li><li><a href="06-selecting-rectangles-and-many-cursors.html#showing-the-cursors">6.6.4 Showing the cursors</a></li></ol></li><li><a href="06-selecting-rectangles-and-many-cursors.html#splitting-a-selection-on-what-matches">6.7 Splitting a selection on what matches</a></li><li><a href="06-selecting-rectangles-and-many-cursors.html#summary-of-the-normal-keys">6.8 Summary of the NORMAL keys</a></li></ol></li><li id="nav-07-searching-and-replacing" class="here"><a class="here" href="07-searching-and-replacing.html">7 Searching and replacing</a><ol><li><a href="07-searching-and-replacing.html#searching-a-buffer">7.1 Searching a buffer</a><ol><li><a href="07-searching-and-replacing.html#capital-letters">7.1.1 Capital letters</a></li><li><a href="07-searching-and-replacing.html#regular-expressions-and-plain-text">7.1.2 Regular expressions and plain text</a></li><li><a href="07-searching-and-replacing.html#starting-from-the-word-under-the-cursor">7.1.3 Starting from the word under the cursor</a></li><li><a href="07-searching-and-replacing.html#search-history">7.1.4 Search history</a></li><li><a href="07-searching-and-replacing.html#keeping-the-matches-lit">7.1.5 Keeping the matches lit</a></li><li><a href="07-searching-and-replacing.html#the-count-before-the-prompt">7.1.6 The count before the prompt</a></li><li><a href="07-searching-and-replacing.html#matches-that-cross-many-lines">7.1.7 Matches that cross many lines</a></li><li><a href="07-searching-and-replacing.html#text-that-only-looks-the-same">7.1.8 Text that only looks the same</a></li></ol></li><li><a href="07-searching-and-replacing.html#replacing">7.2 Replacing</a><ol><li><a href="07-searching-and-replacing.html#what-goes-in-the-new-text">7.2.1 What goes in the new text</a></li><li><a href="07-searching-and-replacing.html#replacing-with-questions">7.2.2 Replacing with questions</a></li><li><a href="07-searching-and-replacing.html#replacing-in-a-large-text">7.2.3 Replacing in a large text</a></li></ol></li><li><a href="07-searching-and-replacing.html#narrowing-a-list-to-its-matches">7.3 Narrowing a list to its matches</a></li><li><a href="07-searching-and-replacing.html#searching-many-files">7.4 Searching many files</a><ol><li><a href="07-searching-and-replacing.html#changing-the-lines-a-search-found">7.4.1 Changing the lines a search found</a></li><li><a href="07-searching-and-replacing.html#keeping-directories-read">7.4.2 Keeping directories read</a></li></ol></li><li><a href="07-searching-and-replacing.html#the-outline-of-a-buffer">7.5 The outline of a buffer</a></li></ol></li><li id="nav-08-buffers-and-sessions"><a href="08-buffers-and-sessions.html">8 Buffers and sessions</a><ol><li><a href="08-buffers-and-sessions.html#the-buffer-list">8.1 The buffer list</a><ol><li><a href="08-buffers-and-sessions.html#sections">8.1.1 Sections</a></li><li><a href="08-buffers-and-sessions.html#folding">8.1.2 Folding</a></li><li><a href="08-buffers-and-sessions.html#marks">8.1.3 Marks</a></li><li><a href="08-buffers-and-sessions.html#opening-and-keeping-the-list-current">8.1.4 Opening, and keeping the list current</a></li><li><a href="08-buffers-and-sessions.html#commands-for-the-buffer-list">8.1.5 Commands for the buffer list</a></li><li><a href="08-buffers-and-sessions.html#settings-and-faces">8.1.6 Settings and faces</a></li></ol></li><li><a href="08-buffers-and-sessions.html#scratch-buffers">8.2 Scratch buffers</a></li><li><a href="08-buffers-and-sessions.html#the-buffer-wheel">8.3 The buffer wheel</a></li><li><a href="08-buffers-and-sessions.html#saving-and-killing-buffers">8.4 Saving and killing buffers</a></li><li><a href="08-buffers-and-sessions.html#recent-files-and-places">8.5 Recent files and places</a></li><li><a href="08-buffers-and-sessions.html#bookmarks">8.6 Bookmarks</a></li><li><a href="08-buffers-and-sessions.html#registers">8.7 Registers</a></li><li><a href="08-buffers-and-sessions.html#the-session-kept">8.8 The session kept</a></li><li><a href="08-buffers-and-sessions.html#auto-save-and-getting-changes-back">8.9 Auto-save and getting changes back</a></li><li><a href="08-buffers-and-sessions.html#narrowing-to-a-part-of-a-buffer">8.10 Narrowing to a part of a buffer</a></li></ol></li><li id="nav-09-commands-keys-and-help"><a href="09-commands-keys-and-help.html">9 Commands, keys and help</a><ol><li><a href="09-commands-keys-and-help.html#running-a-command-by-name">9.1 Running a command by name</a><ol><li><a href="09-commands-keys-and-help.html#the-count-before-m-x">9.1.1 The count before M-x</a></li></ol></li><li><a href="09-commands-keys-and-help.html#counts">9.2 Counts</a></li><li><a href="09-commands-keys-and-help.html#giving-up">9.3 Giving up</a></li><li><a href="09-commands-keys-and-help.html#prefix-keys">9.4 Prefix keys</a></li><li><a href="09-commands-keys-and-help.html#altgr-and-meta">9.5 AltGr and Meta</a></li><li><a href="09-commands-keys-and-help.html#key-hints">9.6 Key hints</a></li><li><a href="09-commands-keys-and-help.html#menus">9.7 Menus</a></li><li><a href="09-commands-keys-and-help.html#asking-what-a-key-does">9.8 Asking what a key does</a></li><li><a href="09-commands-keys-and-help.html#asking-what-a-command-does">9.9 Asking what a command does</a></li><li><a href="09-commands-keys-and-help.html#finding-a-command-when-you-do-not-know-its-name">9.10 Finding a command when you do not know its name</a></li><li><a href="09-commands-keys-and-help.html#what-a-face-looks-like">9.11 What a face looks like</a></li><li><a href="09-commands-keys-and-help.html#messages-notifications-and-the-log-of-what-tuatara-says">9.12 Messages, notifications and the log of what Tuatara says</a></li><li><a href="09-commands-keys-and-help.html#the-tutor-and-manual-pages">9.13 The tutor and manual pages</a></li><li><a href="09-commands-keys-and-help.html#about-tuatara-and-what-is-there">9.14 About Tuatara and what is there</a></li><li><a href="09-commands-keys-and-help.html#checking-what-your-system-has">9.15 Checking what your system has</a></li><li><a href="09-commands-keys-and-help.html#lisp-in-the-running-editor">9.16 Lisp in the running editor</a></li><li><a href="09-commands-keys-and-help.html#binding-keys-yourself">9.17 Binding keys yourself</a></li></ol></li><li id="nav-10-files"><a href="10-files.html">10 Files</a><ol><li><a href="10-files.html#opening-a-file">10.1 Opening a file</a><ol><li><a href="10-files.html#other-places-to-open-a-file">10.1.1 Other places to open a file</a></li><li><a href="10-files.html#the-files-own-settings">10.1.2 The file's own settings</a></li><li><a href="10-files.html#seeing-a-file-before-you-choose-it">10.1.3 Seeing a file before you choose it</a></li></ol></li><li><a href="10-files.html#creating-a-file">10.2 Creating a file</a></li><li><a href="10-files.html#saving">10.3 Saving</a><ol><li><a href="10-files.html#what-a-save-does-with-your-file">10.3.1 What a save does with your file</a></li><li><a href="10-files.html#when-a-save-asks-first">10.3.2 When a save asks first</a></li></ol></li><li><a href="10-files.html#save-as-and-a-new-name">10.4 Save as, and a new name</a></li><li><a href="10-files.html#read-only-files-and-buffers">10.5 Read-only files and buffers</a></li><li><a href="10-files.html#the-file-changed-on-disk">10.6 The file changed on disk</a><ol><li><a href="10-files.html#reading-it-again">10.6.1 Reading it again</a></li><li><a href="10-files.html#keeping-up-by-itself">10.6.2 Keeping up by itself</a></li></ol></li><li><a href="10-files.html#line-endings-and-letters-from-other-languages">10.7 Line endings and letters from other languages</a><ol><li><a href="10-files.html#line-endings">10.7.1 Line endings</a></li><li><a href="10-files.html#letters-from-other-languages">10.7.2 Letters from other languages</a></li></ol></li><li><a href="10-files.html#files-with-formatted-names">10.8 Files with formatted names</a><ol><li><a href="10-files.html#making-and-finding">10.8.1 Making and finding</a></li><li><a href="10-files.html#renaming">10.8.2 Renaming</a></li><li><a href="10-files.html#settings-for-new-files">10.8.3 Settings for new files</a></li></ol></li><li><a href="10-files.html#files-on-another-machine">10.9 Files on another machine</a><ol><li><a href="10-files.html#saving-2">10.9.1 Saving</a></li><li><a href="10-files.html#the-first-time-you-meet-a-machine">10.9.2 The first time you meet a machine</a></li><li><a href="10-files.html#passwords">10.9.3 Passwords</a></li><li><a href="10-files.html#directories-and-previews-on-a-server">10.9.4 Directories and previews on a server</a></li><li><a href="10-files.html#the-cache">10.9.5 The cache</a></li></ol></li><li><a href="10-files.html#encrypted-files">10.10 Encrypted files</a><ol><li><a href="10-files.html#a-file-that-ends-in-gpg">10.10.1 A file that ends in .gpg</a></li><li><a href="10-files.html#the-passphrase-prompt">10.10.2 The passphrase prompt</a></li><li><a href="10-files.html#encrypting-and-decrypting">10.10.3 Encrypting and decrypting</a></li><li><a href="10-files.html#signing-and-checking">10.10.4 Signing and checking</a></li><li><a href="10-files.html#keys">10.10.5 Keys</a></li><li><a href="10-files.html#commands-and-settings">10.10.6 Commands and settings</a></li></ol></li><li><a href="10-files.html#opening-a-file-with-another-program">10.11 Opening a file with another program</a></li><li><a href="10-files.html#starting-tuatara-with-files">10.12 Starting Tuatara with files</a><ol><li><a href="10-files.html#options">10.12.1 Options</a></li></ol></li></ol></li><li id="nav-11-directories"><a href="11-directories.html">11 Directories</a><ol><li><a href="11-directories.html#opening-a-directory">11.1 Opening a directory</a><ol><li><a href="11-directories.html#commands-for-opening-a-directory">11.1.1 Commands for opening a directory</a></li></ol></li><li><a href="11-directories.html#moving-about">11.2 Moving about</a><ol><li><a href="11-directories.html#commands-for-moving">11.2.1 Commands for moving</a></li></ol></li><li><a href="11-directories.html#what-a-list-shows">11.3 What a list shows</a><ol><li><a href="11-directories.html#commands-for-what-a-list-shows">11.3.1 Commands for what a list shows</a></li><li><a href="11-directories.html#settings-for-what-a-list-shows">11.3.2 Settings for what a list shows</a></li></ol></li><li><a href="11-directories.html#the-preview-beside-the-list">11.4 The preview beside the list</a><ol><li><a href="11-directories.html#quick-edit">11.4.1 Quick edit</a></li><li><a href="11-directories.html#commands-for-the-preview">11.4.2 Commands for the preview</a></li><li><a href="11-directories.html#settings-for-the-preview">11.4.3 Settings for the preview</a></li></ol></li><li><a href="11-directories.html#marks">11.5 Marks</a><ol><li><a href="11-directories.html#filtering-a-list">11.5.1 Filtering a list</a></li><li><a href="11-directories.html#commands-for-marks-and-filters">11.5.2 Commands for marks and filters</a></li></ol></li><li><a href="11-directories.html#making-things">11.6 Making things</a><ol><li><a href="11-directories.html#commands-for-making-things">11.6.1 Commands for making things</a></li></ol></li><li><a href="11-directories.html#copying-moving-and-linking">11.7 Copying, moving and linking</a><ol><li><a href="11-directories.html#commands-for-copying-moving-and-linking">11.7.1 Commands for copying, moving and linking</a></li><li><a href="11-directories.html#settings-for-copying-and-moving">11.7.2 Settings for copying and moving</a></li></ol></li><li><a href="11-directories.html#renaming">11.8 Renaming</a><ol><li><a href="11-directories.html#commands-for-renaming">11.8.1 Commands for renaming</a></li></ol></li><li><a href="11-directories.html#deleting-the-trash-and-wiping">11.9 Deleting, the trash and wiping</a><ol><li><a href="11-directories.html#commands-for-deleting-and-the-trash">11.9.1 Commands for deleting and the trash</a></li><li><a href="11-directories.html#settings-for-deleting">11.9.2 Settings for deleting</a></li></ol></li><li><a href="11-directories.html#archives">11.10 Archives</a><ol><li><a href="11-directories.html#looking-inside">11.10.1 Looking inside</a></li><li><a href="11-directories.html#extracting">11.10.2 Extracting</a></li><li><a href="11-directories.html#locked-archives">11.10.3 Locked archives</a></li><li><a href="11-directories.html#making-an-archive">11.10.4 Making an archive</a></li><li><a href="11-directories.html#locking-an-archive-with-a-password">11.10.5 Locking an archive with a password</a></li><li><a href="11-directories.html#which-program-does-what">11.10.6 Which program does what</a></li><li><a href="11-directories.html#when-tuatara-refuses">11.10.7 When Tuatara refuses</a></li><li><a href="11-directories.html#commands-for-archives">11.10.8 Commands for archives</a></li><li><a href="11-directories.html#settings-for-archives">11.10.9 Settings for archives</a></li></ol></li><li><a href="11-directories.html#drives-and-the-directory-tree">11.11 Drives and the directory tree</a></li><li><a href="11-directories.html#finding-checking-and-encrypting">11.12 Finding, checking and encrypting</a><ol><li><a href="11-directories.html#commands-for-finding-checking-and-encrypting">11.12.1 Commands for finding, checking and encrypting</a></li></ol></li><li><a href="11-directories.html#colours-of-a-list">11.13 Colours of a list</a></li></ol></li><li id="nav-12-large-files-and-background-work"><a href="12-large-files-and-background-work.html">12 Large files and work in the background</a><ol><li><a href="12-large-files-and-background-work.html#opening-a-very-large-file">12.1 Opening a very large file</a><ol><li><a href="12-large-files-and-background-work.html#the-line-number-while-the-lines-are-counted">12.1.1 The line number while the lines are counted</a></li><li><a href="12-large-files-and-background-work.html#going-to-a-line">12.1.2 Going to a line</a></li><li><a href="12-large-files-and-background-work.html#line-numbers-in-the-gutter">12.1.3 Line numbers in the gutter</a></li></ol></li><li><a href="12-large-files-and-background-work.html#jobs-work-in-the-background">12.2 Jobs: work in the background</a><ol><li><a href="12-large-files-and-background-work.html#what-runs-as-a-job">12.2.1 What runs as a job</a></li><li><a href="12-large-files-and-background-work.html#the-sign-p">12.2.2 The sign P</a></li><li><a href="12-large-files-and-background-work.html#what-a-job-will-change-is-painted">12.2.3 What a job will change is painted</a></li><li><a href="12-large-files-and-background-work.html#jobs-take-turns">12.2.4 Jobs take turns</a></li><li><a href="12-large-files-and-background-work.html#typing-while-a-job-runs">12.2.5 Typing while a job runs</a></li><li><a href="12-large-files-and-background-work.html#undo-and-jobs">12.2.6 Undo and jobs</a></li></ol></li><li><a href="12-large-files-and-background-work.html#the-list-of-jobs">12.3 The list of jobs</a><ol><li><a href="12-large-files-and-background-work.html#stopping-a-job">12.3.1 Stopping a job</a></li></ol></li><li><a href="12-large-files-and-background-work.html#searching-a-large-file">12.4 Searching a large file</a></li><li><a href="12-large-files-and-background-work.html#saving-a-large-file">12.5 Saving a large file</a><ol><li><a href="12-large-files-and-background-work.html#saving-in-place">12.5.1 Saving in place</a></li></ol></li><li><a href="12-large-files-and-background-work.html#memory-and-pauses-you-might-notice">12.6 Memory, and pauses you might notice</a><ol><li><a href="12-large-files-and-background-work.html#a-file-larger-than-your-memory">12.6.1 A file larger than your memory</a></li><li><a href="12-large-files-and-background-work.html#colours-while-you-type-in-a-large-file">12.6.2 Colours while you type in a large file</a></li><li><a href="12-large-files-and-background-work.html#a-large-org-note">12.6.3 A large Org note</a></li><li><a href="12-large-files-and-background-work.html#auto-save-and-large-buffers">12.6.4 Auto-save and large buffers</a></li><li><a href="12-large-files-and-background-work.html#undo">12.6.5 Undo</a></li><li><a href="12-large-files-and-background-work.html#collecting-garbage">12.6.6 Collecting garbage</a></li></ol></li><li><a href="12-large-files-and-background-work.html#a-large-file-on-another-machine">12.7 A large file on another machine</a><ol><li><a href="12-large-files-and-background-work.html#what-you-see-while-it-arrives">12.7.1 What you see while it arrives</a></li><li><a href="12-large-files-and-background-work.html#a-large-file-that-is-not-text">12.7.2 A large file that is not text</a></li><li><a href="12-large-files-and-background-work.html#stopping-the-transfer-or-losing-the-connection">12.7.3 Stopping the transfer, or losing the connection</a></li></ol></li><li><a href="12-large-files-and-background-work.html#in-short">12.8 In short</a></li></ol></li><li id="nav-13-files-you-do-not-trust"><a href="13-files-you-do-not-trust.html">13 Files you do not trust</a><ol><li><a href="13-files-you-do-not-trust.html#your-files-and-files-from-outside">13.1 Your files and files from outside</a></li><li><a href="13-files-you-do-not-trust.html#opening-one-file-safely">13.2 Opening one file safely</a><ol><li><a href="13-files-you-do-not-trust.html#what-is-never-run">13.2.1 What is never run</a></li><li><a href="13-files-you-do-not-trust.html#why-a-files-own-settings-are-not-taken">13.2.2 Why a file's own settings are not taken</a></li><li><a href="13-files-you-do-not-trust.html#commands-for-opening-safely">13.2.3 Commands for opening safely</a></li><li><a href="13-files-you-do-not-trust.html#settings-and-faces">13.2.4 Settings and faces</a></li></ol></li><li><a href="13-files-you-do-not-trust.html#evidence-directories">13.3 Evidence directories</a><ol><li><a href="13-files-you-do-not-trust.html#naming-the-directories">13.3.1 Naming the directories</a></li><li><a href="13-files-you-do-not-trust.html#drives-that-do-not-answer">13.3.2 Drives that do not answer</a></li><li><a href="13-files-you-do-not-trust.html#as-tuatara-starts-and-its-own-directories">13.3.3 As Tuatara starts, and its own directories</a></li><li><a href="13-files-you-do-not-trust.html#what-happens-to-a-file-of-evidence">13.3.4 What happens to a file of evidence</a></li><li><a href="13-files-you-do-not-trust.html#asking-and-copying-out">13.3.5 Asking, and copying out</a></li><li><a href="13-files-you-do-not-trust.html#what-the-guard-does-not-cover">13.3.6 What the guard does not cover</a></li><li><a href="13-files-you-do-not-trust.html#commands-settings-and-faces">13.3.7 Commands, settings and faces</a></li></ol></li><li><a href="13-files-you-do-not-trust.html#the-sandbox-around-decoders">13.4 The sandbox around decoders</a><ol><li><a href="13-files-you-do-not-trust.html#commands-and-settings">13.4.1 Commands and settings</a></li></ol></li><li><a href="13-files-you-do-not-trust.html#repositories-you-only-look-at">13.5 Repositories you only look at</a><ol><li><a href="13-files-you-do-not-trust.html#command-and-faces">13.5.1 Command and faces</a></li></ol></li></ol></li><li id="nav-14-writing-code"><a href="14-writing-code.html">14 Writing code</a><ol><li><a href="14-writing-code.html#what-tuatara-knows-about-code">14.1 What Tuatara knows about code</a><ol><li><a href="14-writing-code.html#how-much-colour">14.1.1 How much colour</a></li><li><a href="14-writing-code.html#seeing-what-a-language-has">14.1.2 Seeing what a language has</a></li><li><a href="14-writing-code.html#commands-settings-and-faces">14.1.3 Commands, settings and faces</a></li></ol></li><li><a href="14-writing-code.html#indentation-and-tabs">14.2 Indentation and tabs</a><ol><li><a href="14-writing-code.html#tabs-and-spaces">14.2.1 Tabs and spaces</a></li><li><a href="14-writing-code.html#commands-and-settings">14.2.2 Commands and settings</a></li></ol></li><li><a href="14-writing-code.html#comments">14.3 Comments</a><ol><li><a href="14-writing-code.html#commands">14.3.1 Commands</a></li><li><a href="14-writing-code.html#settings">14.3.2 Settings</a></li></ol></li><li><a href="14-writing-code.html#brackets-and-pairs">14.4 Brackets and pairs</a><ol><li><a href="14-writing-code.html#commands-and-settings-2">14.4.1 Commands and settings</a></li></ol></li><li><a href="14-writing-code.html#moving-by-definitions-and-lists">14.5 Moving by definitions and lists</a><ol><li><a href="14-writing-code.html#selecting-by-the-code">14.5.1 Selecting by the code</a></li><li><a href="14-writing-code.html#an-outline-of-the-file">14.5.2 An outline of the file</a></li><li><a href="14-writing-code.html#commands-2">14.5.3 Commands</a></li></ol></li><li><a href="14-writing-code.html#finding-definitions">14.6 Finding definitions</a><ol><li><a href="14-writing-code.html#commands-3">14.6.1 Commands</a></li></ol></li><li><a href="14-writing-code.html#language-servers">14.7 Language servers</a><ol><li><a href="14-writing-code.html#starting-one-and-trust">14.7.1 Starting one, and trust</a></li><li><a href="14-writing-code.html#what-the-server-tells-you-as-you-type">14.7.2 What the server tells you as you type</a></li><li><a href="14-writing-code.html#completion">14.7.3 Completion</a></li><li><a href="14-writing-code.html#rename-fixes-and-tidying">14.7.4 Rename, fixes and tidying</a></li><li><a href="14-writing-code.html#formatting">14.7.5 Formatting</a></li><li><a href="14-writing-code.html#settings-of-your-own">14.7.6 Settings of your own</a></li><li><a href="14-writing-code.html#commands-4">14.7.7 Commands</a></li><li><a href="14-writing-code.html#settings-and-faces">14.7.8 Settings and faces</a></li></ol></li><li><a href="14-writing-code.html#snippets">14.8 Snippets</a><ol><li><a href="14-writing-code.html#commands-and-settings-3">14.8.1 Commands and settings</a></li></ol></li><li><a href="14-writing-code.html#running-a-build-or-the-tests">14.9 Running a build or the tests</a><ol><li><a href="14-writing-code.html#commands-and-settings-4">14.9.1 Commands and settings</a></li></ol></li><li><a href="14-writing-code.html#merge-conflicts">14.10 Merge conflicts</a><ol><li><a href="14-writing-code.html#commands-and-faces">14.10.1 Commands and faces</a></li></ol></li><li><a href="14-writing-code.html#lisp-development">14.11 Lisp development</a><ol><li><a href="14-writing-code.html#commands-5">14.11.1 Commands</a></li><li><a href="14-writing-code.html#settings-2">14.11.2 Settings</a></li></ol></li><li><a href="14-writing-code.html#latex">14.12 LaTeX</a></li><li><a href="14-writing-code.html#the-commands-of-each-language">14.13 The commands of each language</a></li></ol></li><li id="nav-15-org"><a href="15-org.html">15 Org</a><ol><li><a href="15-org.html#an-org-file">15.1 An Org file</a><ol><li><a href="15-org.html#how-a-note-is-shown">15.1.1 How a note is shown</a></li></ol></li><li><a href="15-org.html#headings-and-folding">15.2 Headings and folding</a><ol><li><a href="15-org.html#folding">15.2.1 Folding</a></li><li><a href="15-org.html#new-headings">15.2.2 New headings</a></li><li><a href="15-org.html#moving-and-changing-level">15.2.3 Moving and changing level</a></li></ol></li><li><a href="15-org.html#lists-and-checkboxes">15.3 Lists and checkboxes</a><ol><li><a href="15-org.html#checkboxes">15.3.1 Checkboxes</a></li></ol></li><li><a href="15-org.html#tasks">15.4 Tasks</a><ol><li><a href="15-org.html#tasks-with-parts">15.4.1 Tasks with parts</a></li><li><a href="15-org.html#notes-on-a-task">15.4.2 Notes on a task</a></li><li><a href="15-org.html#keywords-of-your-own">15.4.3 Keywords of your own</a></li><li><a href="15-org.html#priorities">15.4.4 Priorities</a></li></ol></li><li><a href="15-org.html#tags">15.5 Tags</a></li><li><a href="15-org.html#dates-and-scheduling">15.6 Dates and scheduling</a><ol><li><a href="15-org.html#answering-the-date-question">15.6.1 Answering the date question</a></li><li><a href="15-org.html#things-that-come-round-again">15.6.2 Things that come round again</a></li><li><a href="15-org.html#being-told-on-the-desktop">15.6.3 Being told on the desktop</a></li></ol></li><li><a href="15-org.html#the-agenda">15.7 The agenda</a><ol><li><a href="15-org.html#telling-tuatara-which-files-to-read">15.7.1 Telling Tuatara which files to read</a></li><li><a href="15-org.html#opening-it">15.7.2 Opening it</a></li><li><a href="15-org.html#what-the-agenda-shows">15.7.3 What the agenda shows</a></li><li><a href="15-org.html#moving-about">15.7.4 Moving about</a></li><li><a href="15-org.html#changing-tasks-from-the-agenda">15.7.5 Changing tasks from the agenda</a></li><li><a href="15-org.html#views-of-your-own">15.7.6 Views of your own</a></li><li><a href="15-org.html#reminders">15.7.7 Reminders</a></li></ol></li><li><a href="15-org.html#capture">15.8 Capture</a><ol><li><a href="15-org.html#templates-of-your-own">15.8.1 Templates of your own</a></li></ol></li><li><a href="15-org.html#moving-an-entry-to-another-place">15.9 Moving an entry to another place</a></li><li><a href="15-org.html#clocking">15.10 Clocking</a></li><li><a href="15-org.html#tables-and-formulas">15.11 Tables and formulas</a><ol><li><a href="15-org.html#making-a-table">15.11.1 Making a table</a></li><li><a href="15-org.html#formulas">15.11.2 Formulas</a></li></ol></li><li><a href="15-org.html#links">15.12 Links</a><ol><li><a href="15-org.html#making-and-following-links">15.12.1 Making and following links</a></li><li><a href="15-org.html#pictures-among-the-lines">15.12.2 Pictures among the lines</a></li><li><a href="15-org.html#adding-a-picture">15.12.3 Adding a picture</a></li><li><a href="15-org.html#formulas-as-pictures">15.12.4 Formulas as pictures</a></li></ol></li><li><a href="15-org.html#blocks-and-code">15.13 Blocks and code</a><ol><li><a href="15-org.html#writing-the-code-out-to-files">15.13.1 Writing the code out to files</a></li><li><a href="15-org.html#a-table-of-contents">15.13.2 A table of contents</a></li><li><a href="15-org.html#blocks-that-write-themselves">15.13.3 Blocks that write themselves</a></li></ol></li><li><a href="15-org.html#exporting">15.14 Exporting</a><ol><li><a href="15-org.html#what-goes-at-the-top-of-the-note">15.14.1 What goes at the top of the note</a></li><li><a href="15-org.html#making-a-pdf">15.14.2 Making a PDF</a></li><li><a href="15-org.html#bibliographies-and-indexes">15.14.3 Bibliographies and indexes</a></li><li><a href="15-org.html#what-the-pictures-say-of-themselves">15.14.4 What the pictures say of themselves</a></li><li><a href="15-org.html#making-a-word-document">15.14.5 Making a Word document</a></li><li><a href="15-org.html#making-an-opendocument-text">15.14.6 Making an OpenDocument text</a></li><li><a href="15-org.html#making-a-web-page">15.14.7 Making a web page</a></li><li><a href="15-org.html#two-kinds-of-export">15.14.8 Two kinds of export</a></li><li><a href="15-org.html#from-a-line-to-the-pdf-and-back">15.14.9 From a line to the PDF and back</a></li><li><a href="15-org.html#layout-in-plain-words">15.14.10 Layout in plain words</a></li><li><a href="15-org.html#your-own-look">15.14.11 Your own look</a></li><li><a href="15-org.html#hiding-names">15.14.12 Hiding names</a></li><li><a href="15-org.html#notes-from-other-people">15.14.13 Notes from other people</a></li></ol></li><li><a href="15-org.html#how-tuataras-org-differs-from-emacss">15.15 How Tuatara's Org differs from Emacs's</a><ol><li><a href="15-org.html#what-org-has-that-tuatara-has-not">15.15.1 What Org has that Tuatara has not</a></li><li><a href="15-org.html#what-tuatara-adds-to-org">15.15.2 What Tuatara adds to Org</a></li><li><a href="15-org.html#the-export-drawer">15.15.3 The :EXPORT: drawer</a></li><li><a href="15-org.html#hidden-text">15.15.4 Hidden text</a></li><li><a href="15-org.html#tags-that-choose-what-is-exported">15.15.5 Tags that choose what is exported</a></li><li><a href="15-org.html#where-both-read-a-line-but-not-alike">15.15.6 Where both read a line, but not alike</a></li><li><a href="15-org.html#a-note-for-both-programs">15.15.7 A note for both programs</a></li></ol></li><li><a href="15-org.html#where-to-go-from-here">15.16 Where to go from here</a></li></ol></li><li id="nav-16-git"><a href="16-git.html">16 Git</a><ol><li><a href="16-git.html#what-git-keeps">16.1 What git keeps</a></li><li><a href="16-git.html#the-status">16.2 The status</a><ol><li><a href="16-git.html#menus">16.2.1 Menus</a></li><li><a href="16-git.html#commands-settings-and-faces-of-the-status">16.2.2 Commands, settings and faces of the status</a></li></ol></li><li><a href="16-git.html#staging">16.3 Staging</a><ol><li><a href="16-git.html#hunks-and-single-lines">16.3.1 Hunks and single lines</a></li><li><a href="16-git.html#reversing-a-change">16.3.2 Reversing a change</a></li><li><a href="16-git.html#from-the-file-itself">16.3.3 From the file itself</a></li></ol></li><li><a href="16-git.html#committing">16.4 Committing</a><ol><li><a href="16-git.html#changing-the-last-commit">16.4.1 Changing the last commit</a></li><li><a href="16-git.html#signing-commits">16.4.2 Signing commits</a></li><li><a href="16-git.html#commands-and-settings-for-committing">16.4.3 Commands and settings for committing</a></li></ol></li><li><a href="16-git.html#the-log-and-diffs">16.5 The log and diffs</a><ol><li><a href="16-git.html#the-log">16.5.1 The log</a></li><li><a href="16-git.html#diffs">16.5.2 Diffs</a></li></ol></li><li><a href="16-git.html#branches-and-tags">16.6 Branches and tags</a><ol><li><a href="16-git.html#branches">16.6.1 Branches</a></li><li><a href="16-git.html#merging">16.6.2 Merging</a></li><li><a href="16-git.html#tags">16.6.3 Tags</a></li></ol></li><li><a href="16-git.html#the-stash">16.7 The stash</a></li><li><a href="16-git.html#merge-conflicts">16.8 Merge conflicts</a></li><li><a href="16-git.html#tuatara-as-gits-diff-and-merge-tool">16.9 Tuatara as git's diff and merge tool</a></li><li><a href="16-git.html#rebase-cherry-pick-revert-and-reset">16.10 Rebase, cherry-pick, revert and reset</a><ol><li><a href="16-git.html#rebase">16.10.1 Rebase</a></li><li><a href="16-git.html#cherry-pick">16.10.2 Cherry-pick</a></li><li><a href="16-git.html#revert">16.10.3 Revert</a></li><li><a href="16-git.html#reset">16.10.4 Reset</a></li></ol></li><li><a href="16-git.html#pulling-and-pushing">16.11 Pulling and pushing</a></li><li><a href="16-git.html#blame-and-the-file-menu">16.12 Blame and the file menu</a><ol><li><a href="16-git.html#who-changed-each-line">16.12.1 Who changed each line</a></li><li><a href="16-git.html#the-file-menu">16.12.2 The file menu</a></li></ol></li><li><a href="16-git.html#rewind-a-file-as-it-was">16.13 Rewind: a file as it was</a></li><li><a href="16-git.html#repositories-you-only-look-at">16.14 Repositories you only look at</a></li><li><a href="16-git.html#less-common-work">16.15 Less common work</a><ol><li><a href="16-git.html#worktrees">16.15.1 Worktrees</a></li><li><a href="16-git.html#bisect-finding-the-commit-that-broke-something">16.15.2 Bisect: finding the commit that broke something</a></li><li><a href="16-git.html#ignoring-files">16.15.3 Ignoring files</a></li><li><a href="16-git.html#notes-on-commits">16.15.4 Notes on commits</a></li><li><a href="16-git.html#patches-and-bundles">16.15.5 Patches and bundles</a></li><li><a href="16-git.html#repositories-inside-repositories">16.15.6 Repositories inside repositories</a></li><li><a href="16-git.html#any-git-command">16.15.7 Any git command</a></li></ol></li></ol></li><li id="nav-17-data-pictures-and-pdfs"><a href="17-data-pictures-and-pdfs.html">17 Data, pictures and PDFs</a><ol><li><a href="17-data-pictures-and-pdfs.html#delimited-data-csv-and-tsv">17.1 Delimited data: CSV and TSV</a><ol><li><a href="17-data-pictures-and-pdfs.html#columns-are-counted-from-1">17.1.1 Columns are counted from 1</a></li><li><a href="17-data-pictures-and-pdfs.html#moving-in-a-table">17.1.2 Moving in a table</a></li><li><a href="17-data-pictures-and-pdfs.html#the-separator">17.1.3 The separator</a></li><li><a href="17-data-pictures-and-pdfs.html#the-header">17.1.4 The header</a></li><li><a href="17-data-pictures-and-pdfs.html#columns-lined-up">17.1.5 Columns lined up</a></li><li><a href="17-data-pictures-and-pdfs.html#commands-settings-and-faces-for-tables">17.1.6 Commands, settings and faces for tables</a></li></ol></li><li><a href="17-data-pictures-and-pdfs.html#showing-only-some-records">17.2 Showing only some records</a><ol><li><a href="17-data-pictures-and-pdfs.html#deleting-records-for-good">17.2.1 Deleting records for good</a></li></ol></li><li><a href="17-data-pictures-and-pdfs.html#sorting-a-table">17.3 Sorting a table</a></li><li><a href="17-data-pictures-and-pdfs.html#the-hex-view">17.4 The hex view</a><ol><li><a href="17-data-pictures-and-pdfs.html#searching-for-octets">17.4.1 Searching for octets</a></li><li><a href="17-data-pictures-and-pdfs.html#changing-octets">17.4.2 Changing octets</a></li><li><a href="17-data-pictures-and-pdfs.html#files-that-open-in-hex-by-themselves">17.4.3 Files that open in hex by themselves</a></li></ol></li><li><a href="17-data-pictures-and-pdfs.html#pictures">17.5 Pictures</a><ol><li><a href="17-data-pictures-and-pdfs.html#pictures-inside-a-picture">17.5.1 Pictures inside a picture</a></li><li><a href="17-data-pictures-and-pdfs.html#pictures-in-a-terminal">17.5.2 Pictures in a terminal</a></li><li><a href="17-data-pictures-and-pdfs.html#very-large-pictures">17.5.3 Very large pictures</a></li></ol></li><li><a href="17-data-pictures-and-pdfs.html#pdfs">17.6 PDFs</a><ol><li><a href="17-data-pictures-and-pdfs.html#turning-pages">17.6.1 Turning pages</a></li><li><a href="17-data-pictures-and-pdfs.html#zoom">17.6.2 Zoom</a></li><li><a href="17-data-pictures-and-pdfs.html#searching-and-the-text-of-a-pdf">17.6.3 Searching, and the text of a PDF</a></li><li><a href="17-data-pictures-and-pdfs.html#what-the-pdf-says-of-itself-and-files-inside-it">17.6.4 What the PDF says of itself, and files inside it</a></li><li><a href="17-data-pictures-and-pdfs.html#the-latex-line-of-a-page">17.6.5 The LaTeX line of a page</a></li><li><a href="17-data-pictures-and-pdfs.html#commands-and-settings-for-pdfs">17.6.6 Commands and settings for PDFs</a></li></ol></li><li><a href="17-data-pictures-and-pdfs.html#office-documents">17.7 Office documents</a></li><li><a href="17-data-pictures-and-pdfs.html#what-a-file-says-of-itself">17.8 What a file says of itself</a></li><li><a href="17-data-pictures-and-pdfs.html#when-a-file-cannot-be-drawn">17.9 When a file cannot be drawn</a></li></ol></li><li id="nav-18-the-terminal"><a href="18-the-terminal.html">18 The terminal</a><ol><li><a href="18-the-terminal.html#opening-a-terminal">18.1 Opening a terminal</a><ol><li><a href="18-the-terminal.html#where-it-appears">18.1.1 Where it appears</a></li><li><a href="18-the-terminal.html#showing-and-hiding">18.1.2 Showing and hiding</a></li></ol></li><li><a href="18-the-terminal.html#typing-into-a-terminal">18.2 Typing into a terminal</a><ol><li><a href="18-the-terminal.html#sending-a-key-the-editor-keeps">18.2.1 Sending a key the editor keeps</a></li></ol></li><li><a href="18-the-terminal.html#the-history-view">18.3 The history view</a><ol><li><a href="18-the-terminal.html#searching-the-history">18.3.1 Searching the history</a></li></ol></li><li><a href="18-the-terminal.html#pasting">18.4 Pasting</a></li><li><a href="18-the-terminal.html#links">18.5 Links</a></li><li><a href="18-the-terminal.html#pictures-and-colours-from-programs">18.6 Pictures and colours from programs</a></li><li><a href="18-the-terminal.html#the-title">18.7 The title</a></li><li><a href="18-the-terminal.html#escape-nvim-and-the-shell">18.8 Escape, nvim and the shell</a></li><li><a href="18-the-terminal.html#the-terminal-library">18.9 The terminal library</a></li><li><a href="18-the-terminal.html#running-tuatara-inside-a-terminal">18.10 Running Tuatara inside a terminal</a><ol><li><a href="18-the-terminal.html#keys">18.10.1 Keys</a></li><li><a href="18-the-terminal.html#colours-and-pictures">18.10.2 Colours and pictures</a></li><li><a href="18-the-terminal.html#terminal-inside-the-terminal">18.10.3 Terminal inside the terminal</a></li></ol></li></ol></li><li id="nav-19-the-daemon-and-other-machines"><a href="19-the-daemon-and-other-machines.html">19 The daemon and other machines</a><ol><li><a href="19-the-daemon-and-other-machines.html#one-editor-in-the-background">19.1 One editor in the background</a><ol><li><a href="19-the-daemon-and-other-machines.html#the-commands-you-type-in-a-terminal">19.1.1 The commands you type in a terminal</a></li><li><a href="19-the-daemon-and-other-machines.html#names-for-several-daemons">19.1.2 Names for several daemons</a></li><li><a href="19-the-daemon-and-other-machines.html#closing-a-client">19.1.3 Closing a client</a></li><li><a href="19-the-daemon-and-other-machines.html#more-than-one-window-of-a-client">19.1.4 More than one window of a client</a></li><li><a href="19-the-daemon-and-other-machines.html#the-d-in-the-mode-line">19.1.5 The D in the mode line</a></li><li><a href="19-the-daemon-and-other-machines.html#commands-settings-and-faces-for-the-daemon">19.1.6 Commands, settings and faces for the daemon</a></li></ol></li><li><a href="19-the-daemon-and-other-machines.html#clients-in-the-buffer-list">19.2 Clients in the buffer list</a><ol><li><a href="19-the-daemon-and-other-machines.html#the-client-that-stays">19.2.1 The client that stays</a></li><li><a href="19-the-daemon-and-other-machines.html#commands-and-settings-for-clients">19.2.2 Commands and settings for clients</a></li></ol></li><li><a href="19-the-daemon-and-other-machines.html#stopping-the-daemon">19.3 Stopping the daemon</a></li><li><a href="19-the-daemon-and-other-machines.html#sessions-for-each-client">19.4 Sessions for each client</a></li><li><a href="19-the-daemon-and-other-machines.html#a-daemon-on-another-machine">19.5 A daemon on another machine</a><ol><li><a href="19-the-daemon-and-other-machines.html#starting-using-and-stopping">19.5.1 Starting, using and stopping</a></li><li><a href="19-the-daemon-and-other-machines.html#what-has-to-be-in-place">19.5.2 What has to be in place</a></li><li><a href="19-the-daemon-and-other-machines.html#keys-limited-with-command">19.5.3 Keys limited with command=</a></li><li><a href="19-the-daemon-and-other-machines.html#what-a-server-is-given">19.5.4 What a server is given</a></li></ol></li><li><a href="19-the-daemon-and-other-machines.html#the-trusted-servers">19.6 The trusted servers</a><ol><li><a href="19-the-daemon-and-other-machines.html#the-columns">19.6.1 The columns</a></li><li><a href="19-the-daemon-and-other-machines.html#the-keys-of-the-list">19.6.2 The keys of the list</a></li><li><a href="19-the-daemon-and-other-machines.html#the-ssh-agent">19.6.3 The ssh agent</a></li><li><a href="19-the-daemon-and-other-machines.html#the-gpg-agent">19.6.4 The gpg agent</a></li><li><a href="19-the-daemon-and-other-machines.html#the-clipboard-and-dropped-files">19.6.5 The clipboard and dropped files</a></li><li><a href="19-the-daemon-and-other-machines.html#a-language-server-for-a-server">19.6.6 A language server for a server</a></li><li><a href="19-the-daemon-and-other-machines.html#commands-for-the-trusted-servers">19.6.7 Commands for the trusted servers</a></li></ol></li></ol></li><li id="nav-20-packages"><a href="20-packages.html">20 Packages</a><ol><li><a href="20-packages.html#what-a-package-is">20.1 What a package is</a></li><li><a href="20-packages.html#naming-a-package-in-your-init-file">20.2 Naming a package in your init file</a><ol><li><a href="20-packages.html#the-keywords">20.2.1 The keywords</a></li><li><a href="20-packages.html#the-first-load">20.2.2 The first load</a></li></ol></li><li><a href="20-packages.html#the-package-manager">20.3 The package manager</a><ol><li><a href="20-packages.html#commands-of-the-package-manager">20.3.1 Commands of the package manager</a></li></ol></li><li><a href="20-packages.html#updating">20.4 Updating</a><ol><li><a href="20-packages.html#commands-for-updating">20.4.1 Commands for updating</a></li></ol></li><li><a href="20-packages.html#signatures-and-trust">20.5 Signatures and trust</a><ol><li><a href="20-packages.html#the-key-that-signs-the-tuatara-editor-packages">20.5.1 The key that signs the Tuatara-Editor packages</a></li><li><a href="20-packages.html#naming-the-signers-yourself">20.5.2 Naming the signers yourself</a></li><li><a href="20-packages.html#sources-that-are-not-encrypted">20.5.3 Sources that are not encrypted</a></li><li><a href="20-packages.html#settings">20.5.4 Settings</a></li></ol></li><li><a href="20-packages.html#unloading-and-removing">20.6 Unloading and removing</a><ol><li><a href="20-packages.html#commands-for-unloading-and-removing">20.6.1 Commands for unloading and removing</a></li><li><a href="20-packages.html#clearing-out-sources-no-longer-used">20.6.2 Clearing out sources no longer used</a></li><li><a href="20-packages.html#where-packages-are-kept">20.6.3 Where packages are kept</a></li><li><a href="20-packages.html#on-a-machine-without-internet">20.6.4 On a machine without internet</a></li></ol></li><li><a href="20-packages.html#what-a-package-needs-self-check">20.7 What a package needs: self-check</a></li><li><a href="20-packages.html#a-packages-program-package-fetch-program">20.8 A package's program: package-fetch-program</a><ol><li><a href="20-packages.html#choosing-which-program-is-used">20.8.1 Choosing which program is used</a></li><li><a href="20-packages.html#the-fetched-programs-in-a-terminal">20.8.2 The fetched programs in a terminal</a></li><li><a href="20-packages.html#when-nothing-is-offered">20.8.3 When nothing is offered</a></li></ol></li><li><a href="20-packages.html#the-packages-the-project-publishes">20.9 The packages the project publishes</a><ol><li><a href="20-packages.html#palimpsest">20.9.1 palimpsest</a></li><li><a href="20-packages.html#evidence">20.9.2 evidence</a></li><li><a href="20-packages.html#csvdt">20.9.3 csvdt</a></li><li><a href="20-packages.html#csv-columns">20.9.4 csv-columns</a></li><li><a href="20-packages.html#facematch">20.9.5 facematch</a></li><li><a href="20-packages.html#garamond">20.9.6 garamond</a></li><li><a href="20-packages.html#kitty">20.9.7 kitty</a></li><li><a href="20-packages.html#outlook">20.9.8 outlook</a></li><li><a href="20-packages.html#caldav">20.9.9 caldav</a></li><li><a href="20-packages.html#rowpaint">20.9.10 rowpaint</a></li><li><a href="20-packages.html#themes">20.9.11 themes</a></li></ol></li><li><a href="20-packages.html#writing-a-package-of-your-own">20.10 Writing a package of your own</a></li></ol></li><li id="nav-21-making-it-your-own"><a href="21-making-it-your-own.html">21 Making it your own</a><ol><li><a href="21-making-it-your-own.html#the-init-file">21.1 The init file</a></li><li><a href="21-making-it-your-own.html#where-tuatara-keeps-its-files">21.2 Where Tuatara keeps its files</a><ol><li><a href="21-making-it-your-own.html#forgetting-what-tuatara-keeps">21.2.1 Forgetting what Tuatara keeps</a></li><li><a href="21-making-it-your-own.html#what-to-copy-to-another-computer">21.2.2 What to copy to another computer</a></li><li><a href="21-making-it-your-own.html#settings-for-the-directories">21.2.3 Settings for the directories</a></li></ol></li><li><a href="21-making-it-your-own.html#changing-a-setting">21.3 Changing a setting</a><ol><li><a href="21-making-it-your-own.html#sizes-and-times-in-words">21.3.1 Sizes and times in words</a></li><li><a href="21-making-it-your-own.html#a-value-a-setting-does-not-take">21.3.2 A value a setting does not take</a></li></ol></li><li><a href="21-making-it-your-own.html#keys-of-your-own">21.4 Keys of your own</a></li><li><a href="21-making-it-your-own.html#a-leader-key-of-your-own">21.5 A leader key of your own</a></li><li><a href="21-making-it-your-own.html#modal-editing-and-turning-it-off">21.6 Modal editing, and turning it off</a></li><li><a href="21-making-it-your-own.html#themes-and-faces">21.7 Themes and faces</a><ol><li><a href="21-making-it-your-own.html#choosing-a-theme">21.7.1 Choosing a theme</a></li><li><a href="21-making-it-your-own.html#changing-one-face">21.7.2 Changing one face</a></li><li><a href="21-making-it-your-own.html#a-theme-of-your-own">21.7.3 A theme of your own</a></li><li><a href="21-making-it-your-own.html#the-desktop-and-the-windows-title-bar">21.7.4 The desktop and the window's title bar</a></li><li><a href="21-making-it-your-own.html#the-faces">21.7.5 The faces</a></li></ol></li><li><a href="21-making-it-your-own.html#fonts">21.8 Fonts</a><ol><li><a href="21-making-it-your-own.html#commands-and-faces-for-fonts-and-the-window">21.8.1 Commands and faces for fonts and the window</a></li></ol></li><li><a href="21-making-it-your-own.html#your-name">21.9 Your name</a></li><li><a href="21-making-it-your-own.html#snippets-of-your-own">21.10 Snippets of your own</a></li><li><a href="21-making-it-your-own.html#how-lines-are-shown">21.11 How lines are shown</a></li><li><a href="21-making-it-your-own.html#where-line-and-column-numbers-start">21.12 Where line and column numbers start</a></li><li><a href="21-making-it-your-own.html#the-calendar">21.13 The calendar</a><ol><li><a href="21-making-it-your-own.html#commands-settings-and-faces-for-the-calendar">21.13.1 Commands, settings and faces for the calendar</a></li></ol></li><li><a href="21-making-it-your-own.html#the-journal">21.14 The journal</a></li><li><a href="21-making-it-your-own.html#odds-and-ends">21.15 Odds and ends</a><ol><li><a href="21-making-it-your-own.html#changing-case-and-what-a-character-is">21.15.1 Changing case, and what a character is</a></li><li><a href="21-making-it-your-own.html#buttons-and-the-mouse">21.15.2 Buttons and the mouse</a></li><li><a href="21-making-it-your-own.html#modes-for-other-kinds-of-text">21.15.3 Modes for other kinds of text</a></li><li><a href="21-making-it-your-own.html#lists-and-the-cursors-popups">21.15.4 Lists and the cursor's popups</a></li><li><a href="21-making-it-your-own.html#limits-and-safety">21.15.5 Limits and safety</a></li><li><a href="21-making-it-your-own.html#about-the-tutor-and-lisp">21.15.6 About, the tutor and Lisp</a></li></ol></li></ol></li><li id="nav-22-every-setting"><a href="22-every-setting.html">22 Every setting</a></li><li id="nav-23-every-command"><a href="23-every-command.html">23 Every command</a><ol><li><a href="23-every-command.html#commands-that-switch-to-a-major-mode">23.1 Commands that switch to a major mode</a></li></ol></li></ol>
+</nav>
+<main>
+<article>
+<div class="node"><span>Previous: <a href="06-selecting-rectangles-and-many-cursors.html">Selecting, rectangles and many cursors</a></span><span>Next: <a href="08-buffers-and-sessions.html">Buffers and sessions</a></span><span>Up: <a href="index.html">Contents</a></span></div>
+<h1 id="searching-and-replacing">Searching and replacing</h1>
+<p class="lead">Finding text, changing it, and narrowing what you look at to the lines that
+matter.</p>
+<p>A search answers the question &quot;where is this?&quot;. A replacement answers &quot;change
+this everywhere&quot;. Both start from a pattern, a short description of the text
+you want. This chapter begins with the search you will use all day, then
+covers replacing, narrowing a list to its matches, searching a whole directory
+of files, and going to a heading. A table at the end of each section lists
+every command, setting and face that belongs to it.</p>
+<h2 id="searching-a-buffer"><span class="num">7.1</span> Searching a buffer</h2>
+<p>Press <kbd>C-s</kbd> and Tuatara asks <code>Regex search forward:</code> in the minibuffer, the
+same row where it asks for a file name. Type a few letters. The cursor jumps
+to the first match while you type, and the matches in sight are lit. <kbd>C-r</kbd>
+does the same going backward, towards the start of the buffer.</p>
+<p>You do not need to finish the word. Typing <code>kere</code> finds the first place that
+has those four letters, and typing <code>kereru</code> moves to the first place with all
+six. If you make a mistake, <kbd>DEL</kbd> takes a letter off the end and the cursor
+goes back to where the shorter pattern matched.</p>
+<p>Three keys end a search.</p>
+<ul>
+<li><kbd>RET</kbd> ends it at the match. The cursor stays there, and the place where you
+  began is saved as the mark, so <kbd>C-x C-x</kbd> takes you back.</li>
+<li><kbd>C-g</kbd> or <kbd>ESC</kbd> gives up. The cursor goes back to where you began.</li>
+<li><kbd>C-s</kbd> or <kbd>C-r</kbd> do not end it. They go to the next match, or the one before.
+  At the last match, <kbd>C-s</kbd> stops once, its count reading <code>0/2</code> where there are
+  two; the next <kbd>C-s</kbd> goes round to the first. <kbd>C-r</kbd> does the same at the first match. Typed
+  again before a slow search has come to its match, each goes one match further.</li>
+</ul>
+<p>Straight after <kbd>RET</kbd>, the keys <kbd>C-s</kbd> and <kbd>C-r</kbd> keep working: the echo area says
+<code>Repeat with C-s, C-r</code>, and each press moves to the next or previous match
+without asking again. Any other key ends that.</p>
+<p>Figure 7.1 shows the screen while a search is open.</p>
+<figure id="fig-search">
+<pre class="ex"> +----------------------------------------------------------------+
+ | kakapo                                                         |
+ | kea                                                            |
+ | [ki]wi        &lt;- the current match, in :search-current         |
+ | takahe                                                         |
+ | [ki]ngfisher  &lt;- other matches in sight, in :search-other      |
+ |                                                                |
+ +----------------------------------------------------------------+
+ | TUATARA[N] PD [-] birds.txt L3 C1                              |
+ +----------------------------------------------------------------+
+ | 1/2    Regex search forward: ki                                |
+ +----------------------------------------------------------------+
+    ^                           ^
+    |                           what you typed
+    place and number of matches
+</pre>
+<figcaption>Figure 7.1. A search for &quot;ki&quot; in a list of birds, at its first match.</figcaption>
+</figure>
+<p>The <code>1/2</code> before the prompt says the cursor is at the first of two matches.
+It is exact however large the buffer is. In a very large buffer the count may
+wait until you pause (see &quot;The count before the prompt&quot; below), and typing
+never waits for it.</p>
+<h3 id="capital-letters"><span class="num">7.1.1</span> Capital letters</h3>
+<p>A pattern that has no capital letters ignores case: <code>kiwi</code> finds Kiwi, KIWI and
+kiwi. As soon as the pattern has a capital, case counts: <code>Kiwi</code> finds only
+Kiwi. So you can search loosely most of the time, and type one capital when a
+word is too common.</p>
+<p>Ignoring case follows Unicode's simple case folding, in plain text and in a
+regex alike. A letter finds every character that folding makes one with it,
+also where that is more than a capital and a small letter: <code>s</code> finds the long
+s (ſ), <code>k</code> the Kelvin sign (K), <code>å</code> the Ångström sign (Å), and <code>σ</code> the final
+sigma (ς) as well as Σ. The Turkish capital İ and dotless ı fold with
+nothing, so <code>i</code> does not find them.</p>
+<h3 id="regular-expressions-and-plain-text"><span class="num">7.1.2</span> Regular expressions and plain text</h3>
+<p>What you type after <kbd>C-s</kbd> is a regular expression, called a regex for short. It
+is a pattern in which a few characters are special. A dot stands for any one
+character, a star means &quot;any number of the one before&quot;, and so on. That lets
+you search for &quot;a digit in brackets&quot; or &quot;a line that starts with a date&quot;. Table
+7.1 lists the forms you will use most.</p>
+<p>When the text you want is full of special characters, you do not want to
+escape each one. Press <kbd>M-r</kbd> in the middle of a search to switch to plain
+text. The prompt changes to <code>Literal search forward:</code> and every character
+stands for itself, so <code>(4)</code> finds the four characters ( 4 ). Press <kbd>M-r</kbd> again
+to switch back. <kbd>C-M-s</kbd> and <kbd>C-M-r</kbd> start a search that is plain text from the
+first key. Pressed again, they go to the next match and the one before, as <kbd>C-s</kbd>
+and <kbd>C-r</kbd> do. In any search the four keys only move: it stays a regex or plain
+text, as it was.</p>
+<p>A regex that is not finished, such as <code>kea(</code>, cannot be searched for. The
+prompt says why in brackets, for example <code>[incomplete]</code>, and <kbd>RET</kbd> waits until
+you mend it. Either fix it or press <kbd>M-r</kbd> to take it as plain text.</p>
+<div class="tablewrap"><table><caption>Table 7.1. The regex forms you will use most.</caption>
+<thead>
+<tr><th>Form</th><th>Finds</th><th>Example</th></tr>
+</thead>
+<tbody>
+<tr><td><code>.</code></td><td>Any one character</td><td><code>k.a</code> finds kea, kia, k-a</td></tr>
+<tr><td><code>\.</code></td><td>A real dot (a backslash makes a special character plain)</td><td><code>3\.5</code> finds 3.5</td></tr>
+<tr><td><code>\d</code></td><td>One digit</td><td><code>\d\d</code> finds 07, 42</td></tr>
+<tr><td><code>\w</code></td><td>One letter, digit or underscore</td><td><code>\w+</code> finds a whole word</td></tr>
+<tr><td><code>\s</code></td><td>One space or tab</td><td><code>\s+$</code> finds spaces at a line's end</td></tr>
+<tr><td><code>[abc]</code></td><td>One of the characters in brackets</td><td><code>gr[ae]y</code> finds gray, grey</td></tr>
+<tr><td><code>[^abc]</code></td><td>One character not in the brackets</td><td><code>[^0-9]</code> finds a non-digit</td></tr>
+<tr><td><code>*</code></td><td>The one before it, any number of times, even none</td><td><code>ka*</code> finds k, ka, kaaa</td></tr>
+<tr><td><code>+</code></td><td>The one before it, at least once</td><td><code>\d+</code> finds 7, 2026</td></tr>
+<tr><td><code>?</code></td><td>The one before it, once or not at all</td><td><code>colou?r</code> finds color, colour</td></tr>
+<tr><td><code>^</code>, <code>$</code></td><td>The start, the end of a line</td><td><code>^Dear</code> finds lines starting with Dear</td></tr>
+<tr><td><code>\b</code></td><td>The edge of a word</td><td><code>\bkea\b</code> does not find kearns</td></tr>
+<tr><td><code>\n</code></td><td>One line end of any kind (LF, CRLF or a lone CR)</td><td><code>kea\nTui</code> finds a line break</td></tr>
+<tr><td><code>(...)</code></td><td>A group; later it can be called <code>\1</code>, <code>\2</code></td><td><code>(\d+)-(\d+)</code></td></tr>
+</tbody></table></div>
+<p>A bar between two patterns finds either one: <code>tui|kea</code> finds tui and kea.</p>
+<p>Outside brackets, <code>\n</code> matches any one line end, as <code>$</code> stops before it, so a
+pattern for a line break works in a file with CRLF line ends. Inside brackets,
+<code>[\n]</code> is the line feed alone.</p>
+<p>A pattern that is only an edge, such as <code>^$</code> for an empty line, is a match too.
+Searching for it goes from one empty line to the next.</p>
+<p>A pattern you use often can be kept under a name. <kbd>M-x save-named-pattern</kbd>
+asks for the pattern, a regex or, after <kbd>M-r</kbd>, plain text, then a name of small
+letters and digits, then a few words on what it finds. From then on
+<code>[[:name:]]</code> stands for it in any regex you search for, in this session and
+the next, as Tuatara's own <code>[[:ipv4:]]</code> and <code>[[:date:]]</code> do. A pattern saved
+as plain text finds only those characters, its dots and brackets too.
+<kbd>M-x forget-named-pattern</kbd> takes one away again. The patterns are kept in
+the file <code>patterns</code> of your state directory; a pattern your init file names
+with <code>define-named-pattern</code> wins over one saved under the same name.</p>
+<h3 id="starting-from-the-word-under-the-cursor"><span class="num">7.1.3</span> Starting from the word under the cursor</h3>
+<p>Put the cursor on a word and press <kbd>C-s</kbd>, then <kbd>M-.</kbd>. The word is added to the
+pattern as a whole word, so that searching for <code>tui</code> never stops in the middle
+of <code>tuition</code>. In plain text mode (<kbd>M-r</kbd>) the word goes in as it is.</p>
+<h3 id="search-history"><span class="num">7.1.4</span> Search history</h3>
+<p>Every pattern you finish a search with is remembered while Tuatara runs. In
+the prompt, <kbd>M-p</kbd> or the up arrow brings back the one before, and <kbd>M-n</kbd> or the
+down arrow a later one. One history serves every question that asks for a
+pattern: searching, replacing, and the filters below. Press <kbd>C-s</kbd> with nothing
+typed and the last pattern is put in the prompt again, a regular expression
+or literal text as it was, and <kbd>RET</kbd> ends there. A replacement typed with
+nothing before the slash, as <code>/new</code>, replaces the last pattern; a regular
+expression is refused where literal text is read, as at <kbd>M-%</kbd>.</p>
+<h3 id="keeping-the-matches-lit"><span class="num">7.1.5</span> Keeping the matches lit</h3>
+<p>After a search ends, its matches stay lit as you move on, which is handy when
+you want to see how many there are and where. <kbd>C-g</kbd>, or <code>keyboard-quit</code>, puts
+them out. <kbd>C-x T s</kbd> lights them again, or takes them away if they are lit.</p>
+<h3 id="the-count-before-the-prompt"><span class="num">7.1.6</span> The count before the prompt</h3>
+<p>Before the question, Tuatara shows a count such as <code>3/12</code>. In a search it says
+the match the cursor is at and how many there are. In a question that offers
+choices, such as the list of files for <kbd>C-x C-f</kbd>, it says which choice is
+selected and how many there are. When nothing matches it says <code>0/0</code> and
+the search says <code>No match</code>. It always stands in the same six columns, so what
+you type does not move as you go from match to match.</p>
+<p>The total is what one pass over the text finds, matches never overlapping. A
+search begun inside a run, <code>aa</code> from the second a of <code>aaaaa</code>, can stand at a
+match that lies across two of those. It then shows the place of the one it
+begins in, so the first number is never larger than the second.</p>
+<p>Counting takes time in a large buffer, and Tuatara does it in the background so
+that typing never lags. A text of up to a megabyte is counted at every key. A
+larger one is counted at every key when Tuatara can go through it in about a
+hundredth of a second. Otherwise the count waits until you stop typing for
+<code>*typing-pause*</code> seconds, half a second as standard. While a new pattern is
+being counted, the old count stays in view. If you do not want the count, set
+<code>*show-completion-count*</code> to nil.</p>
+<p>The text may change while you search it, when a log you follow grows or a job
+ends. The match moves with the text around it, and is looked at again when text
+near it changes. It is kept while the pattern still matches there, even when
+another match has come before it. When it is a match no longer, the search goes
+on to the next one. A search that found nothing goes on by itself as soon as
+what you look for arrives.</p>
+<h3 id="matches-that-cross-many-lines"><span class="num">7.1.7</span> Matches that cross many lines</h3>
+<p>A regex search is fast because it looks only at the part of the text in view,
+plus what it needs. It will find a match of more than 4 KB that runs across
+lines only when the text after the match is already in view, or when no match
+of the pattern is shorter than that, as with a long text pasted in. For a block
+such as <code>BEGIN[\s\S]*?END</code> use a thorough command instead. It finds every match
+of up to a megabyte, at up to twice the time. The prompt says <code>thorough</code> when
+it is in use, and <kbd>C-s</kbd> after <kbd>RET</kbd> goes on as thoroughly. A replacement, and a
+count with the <code>n</code> flag, is always thorough: it finds every match of up to a
+megabyte, so none is left out for being long. The count shown before a search's
+prompt has the reach of the search itself, so the two agree. Where a longer
+match may have been passed over the count ends in an ellipsis, as in <code>3/12…</code>,
+and a replacement says <code>a match may be longer than the 1.0 MiB looked through</code>
+after what it did. A search that finds nothing says on <kbd>RET</kbd> that a long match
+may be missed, and which command finds it. Of the matches in sight, one longer
+than 64 KB is lit only when it is the match you are at.</p>
+<p>A lookahead that may run over any number of lines, such as
+<code>error(?</code>[\s§]*done)=, reads on from every place the pattern may start at, so
+that in a large file it reads the same text over and over: minutes for a
+megabyte, hours for several. A quick search and the count before a prompt let it
+read half a billion characters for each stretch of the file, and then leave the
+rest of that stretch: the count ends in an ellipsis, and the words are <code>part of
+the text not searched: the pattern looks too far ahead</code>. The same file gives the
+same answer each time. A thorough search, a filter, a replacement, a split,
+deleting lines and a search of your files read on to the end instead, and say
+that the pattern reads the rest of the text at each place. <kbd>C-x J</kbd> stops the
+work, or <kbd>C-g</kbd> where Tuatara waits for it or a question is open, and the text
+stays as it was.</p>
+<p>A pattern that repeats a group, such as <code>START\n(?:ERROR.*\n)+END</code>, needs memory
+for each round, and there is an end to it after some thousands of lines. Tuatara
+then says <code>the pattern is too deep for this text</code>, and shows no match, no count
+and no replacement. Say the same without the group if you can: a class such as
+<code>START[^#]*?END</code>, with a character the block does not hold, runs over any number
+of lines.</p>
+<div class="try">
+<h3>Try it, with a list of names</h3>
+<ol>
+<li>Press <kbd>C-x C-f</kbd>, type <code>~/birds.txt</code> and press <kbd>RET</kbd>. Press <kbd>i</kbd> and type these
+   six lines, <kbd>RET</kbd> after each: <code>Kereru</code>, <code>Tui at Akaroa</code>, <code>Kea (4)</code>,
+   <code>Fantail at Kaikoura</code>, <code>kiwi</code>, <code>Tui (2)</code>. Then <kbd>C-g</kbd> and <kbd>g g</kbd> to go to the
+   top.</li>
+<li>Press <kbd>C-s</kbd> and type <code>tui</code>. The cursor goes to the first Tui, because a
+   pattern with no capital ignores case. The prompt says <code>1/2</code>. Press <kbd>C-s</kbd> to
+   go to the second one and <kbd>RET</kbd> to stay.</li>
+<li>Press <kbd>g g</kbd> (non-modal: <kbd>M-&lt;</kbd>), then <kbd>C-s</kbd> and type <code>Kiwi</code> with the capital.
+   Nothing matches <code>Kiwi</code> here, because the list has only <code>kiwi</code>, and the prompt
+   says <code>0/0</code>. Delete the capital and type <code>k</code> instead: now it matches. Press
+   <kbd>C-g</kbd>.</li>
+<li>Press <kbd>C-s</kbd> and type <code>(2)</code>. In a regular expression the brackets only make
+   a group, so the search stops at the digit 2 alone. Press <kbd>M-r</kbd>: the prompt
+   now starts <code>Literal search forward:</code> and the match is the three characters
+   <code>(2)</code> on the last line. Press <kbd>C-g</kbd>.</li>
+<li>Press <kbd>g e</kbd> (non-modal: <kbd>M-&gt;</kbd>) to go to the end. Press <kbd>C-r</kbd> and type <code>k</code>.
+   The search goes backward and stops at <code>kiwi</code>. Press <kbd>C-g</kbd>, then <kbd>C-s</kbd> and
+   <kbd>M-p</kbd>: the pattern you used before comes back. Press <kbd>C-g</kbd>.</li>
+</ol>
+</div>
+<h3 id="text-that-only-looks-the-same"><span class="num">7.1.8</span> Text that only looks the same</h3>
+<p>A search is exact. <code>kiwi tree</code> does not find a <code>kiwi tree</code> with a no-break space
+in it, or with a Cyrillic letter that is drawn like the Latin i. Someone who
+wants a word not to be found can write it so, and text copied from a web page or
+a PDF often has such characters by accident. <kbd>M-s l</kbd> lists those places. It asks
+for a pattern as a search does, and lists each place that looks like it and that
+the search does not find, or finds only in part. Under each line stand the
+characters that differ, with their code points and names:</p>
+<pre class="ex">report.txt: 2 places like kiwi tree that a search for it does not find, or finds only in part
+
+12: the kiwi tree by the gate
+    U+00A0 NO-BREAK SPACE
+40: k&lt;AD&gt;iwi tree
+    U+00AD SOFT HYPHEN
+</pre>
+<p><kbd>RET</kbd> on a place goes to it, <kbd>o</kbd> shows it with the list still selected, and <kbd>q</kbd>
+closes the list. It looks past five kinds of difference:</p>
+<ul>
+<li>a no-break space or another odd space where you typed a space, or the other
+  way round</li>
+<li>invisible characters inside the text, such as a soft hyphen, a zero-width space
+  or a mark that sets the direction of the text</li>
+<li>a letter with an accent written as one character or as the letter and its
+  accent</li>
+<li>two letters written as one character, such as <code>ﬁ</code> for fi, <code>ß</code> for ss, <code>œ</code> and
+  <code>æ</code></li>
+<li>a letter drawn like another one: Cyrillic, Greek, full-width and mathematical
+  letters, and other hyphens, apostrophes and quotation marks</li>
+</ul>
+<p>The table of letters drawn alike is a small one, so a text can still hold
+others. Characters of a plain English keyboard are never taken for each other: a
+tab for a space, a capital O for a zero or a small l for a one is not listed.</p>
+<p>A regex works too. The dot, a set such as <code>[a-z]</code> or <code>[^,]</code>, <code>\S</code> and a count
+such as <code>.{4}</code> go by the characters you see, so <code>k.wi</code> lists a <code>kiwi</code> with a soft
+hyphen in it. For <code>\d</code> and <code>[0-9]</code>, a letter drawn like a digit counts where a
+real digit stands in the same place: <code>\d{4}</code> lists a 2026 written with a Cyrillic
+o, but not the words of a Russian text. How many places were left out for that
+is said above the list.</p>
+<p>A few things are taken as you wrote them: a back-reference, a lookbehind, a
+negative lookahead, a named pattern such as <code>[[:ipv4:]]</code> and a property such as
+<code>\p{L}</code>. When your pattern has one, a line above the list says so.</p>
+<p>A match that begins or ends inside a character for two letters is listed with the
+whole of it: <code>ile</code> lists <code>ﬁle</code>. Such a character is not looked for where a set, a
+group or a repeat stands between its letters, as in <code>f[a-z]le</code>. When the text has
+any, the line above the list says how many.</p>
+<p>Some patterns take very long on a long row without a break: <code>[0-9]+x</code> on
+thousands of digits with no x after them. After two seconds the line is passed
+over, or a part of it when it is very long. The line above the list says how many
+such stretches there were and on which line the first is.</p>
+<p>The whole buffer is searched, hidden records too, or the part it is narrowed to.
+In a large file the work goes on in the background. The first 2,000 places are
+listed and the rest are counted.</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td>none</td><td><kbd>C-s</kbd></td><td><code>regex-search-forward</code></td><td>Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: <code>[[:upper:]]</code>, <code>[[:lower:]]</code>, <code>\p{Lu}</code>, <code>\p{Ll}</code> and <code>\p{Lt}</code> heed it, as a capital letter does.</td></tr>
+<tr><td>none</td><td><kbd>C-r</kbd></td><td><code>regex-search-backward</code></td><td>Search backward as you type for a regular expression; keys, replacing, the limit on matches of more than 4 KB and the cursors let go as in regex-search-forward.</td></tr>
+<tr><td>none</td><td><kbd>C-M-s</kbd></td><td><code>literal-search-forward</code></td><td>Search forward as you type for literal text: keys and the cursors let go as in regex-search-forward, nothing typed special.</td></tr>
+<tr><td>none</td><td><kbd>C-M-r</kbd></td><td><code>literal-search-backward</code></td><td>Search backward as you type for literal text; see literal-search-forward.</td></tr>
+<tr><td>none</td><td><kbd>M-x search-repeat-forward</kbd></td><td><code>search-repeat-forward</code></td><td>During a search: the next match forward (with an empty string, the last search string).</td></tr>
+<tr><td>none</td><td><kbd>M-x search-repeat-backward</kbd></td><td><code>search-repeat-backward</code></td><td>During a search: the next match backward.</td></tr>
+<tr><td>none</td><td><kbd>M-x search-toggle-regex</kbd></td><td><code>search-toggle-regex</code></td><td>During a search, or a search of files (M-s g): switch between a regular expression and literal text.</td></tr>
+<tr><td>none</td><td><kbd>M-x search-insert-symbol</kbd></td><td><code>search-insert-symbol</code></td><td>During a search: add the symbol at point where the search began to the search string, in a regular expression as a whole symbol, never found inside a longer one.</td></tr>
+<tr><td>none</td><td><kbd>M-x search-exit</kbd></td><td><code>search-exit</code></td><td>End the search, leaving point at the match and the mark where the search began; when the string holds a replacement, carry it out; for a search filter, keep it on the list.</td></tr>
+<tr><td>none</td><td><kbd>M-x search-abort</kbd></td><td><code>search-abort</code></td><td>Cancel the search and return to where it began; a search filter being typed goes, the list shown as the filters kept leave it.</td></tr>
+<tr><td>none</td><td><kbd>M-x search-next-match</kbd></td><td><code>search-next-match</code></td><td>Go to the next match of the search just ended with RET, without its prompt: C-s right after the search does, again and again, the last match followed by the first.</td></tr>
+<tr><td>none</td><td><kbd>M-x search-previous-match</kbd></td><td><code>search-previous-match</code></td><td>Go to the previous match of the search just ended with RET, without its prompt: C-r right after the search does, again and again, the first match followed by the last.</td></tr>
+<tr><td>none</td><td><kbd>C-x T s</kbd></td><td><code>search-toggle-highlight</code></td><td>Light the matches of the last search that ended at a match again, in its buffer, or take them away when they are lit, as M-x keyboard-quit does.</td></tr>
+<tr><td>none</td><td><kbd>M-x regex-search-forward-thorough</kbd></td><td><code>regex-search-forward-thorough</code></td><td>Search forward as regex-search-forward does, finding every match of up to a megabyte (about a million characters of ASCII) whole however many lines it spans, where regex-search-forward may miss one of more than 4 KB that runs across lines and needs text further on (a block of lines matched by <code>BEGIN[\s\S]*?END</code>, say).</td></tr>
+<tr><td>none</td><td><kbd>M-x regex-search-backward-thorough</kbd></td><td><code>regex-search-backward-thorough</code></td><td>Search backward as regex-search-backward does, finding every match of up to a megabyte whole however many lines it spans, with the cost and the limit of regex-search-forward-thorough: a match of more than a megabyte is still cut short, or missed when it needs text further on.</td></tr>
+<tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that <code>[[:NAME:]]</code> stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
+<tr><td>none</td><td><kbd>M-x forget-named-pattern</kbd></td><td><code>forget-named-pattern</code></td><td>Take away a pattern saved under a name (M-x save-named-pattern), chosen from those saved: <code>[[:NAME:]]</code> stands for nothing after, in this session and the next.</td></tr>
+<tr><td>none</td><td><kbd>M-s l</kbd></td><td><code>search-look-alikes</code></td><td>List the places of the buffer that look like what is searched for and that a search for it does not find, or finds only in part, as C-s finds only what is written as the pattern is.</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>*show-completion-count*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a completing read shows the place of the selected candidate and how many there are, before the prompt.</td></tr>
+<tr><td><code>*typing-pause*</code></td><td><code>1/2</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds without a key typed before work over a text too large to go through at each key starts.</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Face</th><th>What it paints</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:match</code></td><td>A match found by search or replace.</td></tr>
+<tr><td><code>:search-current</code></td><td>The current match of an incremental search.</td></tr>
+<tr><td><code>:search-other</code></td><td>The other matches of the current search in view.</td></tr>
+<tr><td><code>:search-outside-scope</code></td><td>Text outside what a question acts on while its selection is hidden: a search or replacement limited to a line or the region, a split, a sort of the selection's records, a text for a rectangle; faded so that the scope stands out.</td></tr>
+<tr><td><code>:asked-scope-bar</code></td><td>The bar between the gutter and the text beside each row a question acts on while its selection is hidden (as :search-outside-scope fades the rest): in the colour of the selection's ground where the theme gives one, else bold.</td></tr>
+</tbody></table></div>
+<p>When a region is active, a search stays inside it, and the text outside is faded
+(<code>:search-outside-scope</code>) so that you can see the limit. A pattern sees nothing
+past the region's end: there <code>$</code>, <code>\b</code>, <code>\z</code> and a look ahead match as at the
+end of the text, even in the middle of a line. Everything you type at <kbd>C-s</kbd> is
+the pattern, a <code>/</code>, a <code>%</code> or a <code>-</code> at the start too, so a search for <code>-foo</code>
+finds <code>-foo</code>. A search from many cursors (chapter 6) lets the cursors go first,
+as <kbd>C-g C-g</kbd> does, and their selections too, and then searches from the real
+cursor.</p>
+<h2 id="replacing"><span class="num">7.2</span> Replacing</h2>
+<p>Replacing uses the same prompt as searching. In NORMAL state press <kbd>r r</kbd>
+(non-modal: <kbd>C-z r r</kbd>). The prompt reads <code>Regex replace on this line:</code>. Type the
+pattern, then <kbd>RET</kbd>, which types the <code>/</code> for you, then the new text, then <kbd>RET</kbd>.
+You can also type it all on one line as <code>pattern/new text</code>.</p>
+<p><kbd>r r</kbd> replaces every match in what is selected, a selection, the block of a
+rectangle or banked lines, or, with nothing selected, on the line at point.
+There is no prefix: a <code>-</code> or a <code>%</code> at the start of the pattern is text, so
+<code>-tui/kea</code> changes every <code>-tui</code>. To change the whole buffer, press <kbd>%</kbd> (select
+the whole buffer) first and then <kbd>r r</kbd>. So <code>tui/kea</code> changes every <code>tui</code> on the
+line, and the same after <kbd>%</kbd> every <code>tui</code> in the buffer. At cursors, it is every
+match in each cursor's selection, or on its line when it selects nothing. The
+line's line break counts as part of it, so <code>x\n/</code> joins the line to the next; so
+does each cursor's line when the cursors select nothing, an empty one too. A
+replacement is a single change, so one <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes the whole
+thing back, however many places it changed.</p>
+<p>While the question is open the selection's own colour is hidden, so Tuatara
+shows what the replacement acts on another way. The text outside it is faded
+(<code>:search-outside-scope</code>), to the character, a rectangle's columns too. Beside
+each row it touches, a bar <code>▍</code> (<code>:asked-scope-bar</code>) stands in the column
+between the gutter and the text, so the text does not move. With no gutter
+(line numbers off and nothing else there) there is no bar, only the fading. The
+same marks show while <kbd>s</kbd> and <kbd>f</kbd> ask for their pattern, while
+<code>sort-regexp-fields</code> asks for its patterns, and while <kbd>C-x r t</kbd> and
+<kbd>C-u C-x r N</kbd> ask about a rectangle.</p>
+<p>While you type, Tuatara shows what will happen. Each match that is going away
+is lit as <code>:replace-going</code>, and the new text stands beside it in
+<code>:replace-coming</code>, before you press <kbd>RET</kbd>. Look before you press it.
+Afterwards the echo area says how much was done, for instance <code>Replaced 3
+occurrences on 3 lines</code>.</p>
+<p><kbd>M-%</kbd> replaces plain text in the region, or in the whole buffer, and asks at
+each match: <kbd>y</kbd> replaces it, <kbd>n</kbd> leaves it, <kbd>!</kbd> replaces it and all the rest
+without asking again, <kbd>.</kbd> replaces it and stops, and <kbd>q</kbd> stops. Everything
+before the slash is the text, so <code>-a/b</code> replaces every <code>-a</code>. A slash in the
+text is written <code>\/</code> and a backslash <code>\\</code>, here and wherever plain text is
+asked for (<kbd>f</kbd> switched to plain text with <kbd>M-r</kbd> too); any other backslash
+stands for itself, so <code>a\b/c</code> replaces <code>a\b</code>. A plain-text pattern with a line
+break or a tab comes back from the history as it was meant. A word after a
+second slash there gives flags: <code>n</code> only counts what would be replaced, and <code>i</code>
+or <code>I</code> ignores or keeps case. A count changes nothing in a text of any size, so
+it also works in a read-only buffer and in a file opened safely.</p>
+<h3 id="what-goes-in-the-new-text"><span class="num">7.2.1</span> What goes in the new text</h3>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Write</th><th>To get</th></tr>
+</thead>
+<tbody>
+<tr><td><code>&amp;</code>, <code>\0</code></td><td>The whole text that matched</td></tr>
+<tr><td><code>\1</code> to <code>\9</code></td><td>What the matching bracket group found</td></tr>
+<tr><td><code>\n</code> or <code>\r</code>, <code>\t</code></td><td>A line break, a tab, in a literal replacement too</td></tr>
+<tr><td><code>\u</code>, <code>\l</code></td><td>The next letter in capitals, in small letters</td></tr>
+<tr><td><code>\U</code>, <code>\L</code></td><td>Everything up to <code>\E</code> in capitals, in small letters</td></tr>
+<tr><td><code>\/</code></td><td>A real slash (also in the pattern)</td></tr>
+</tbody></table></div>
+<p>If the pattern has no capital letters, the replacement follows the case of
+each match: a match in capitals is replaced in capitals, and one that starts
+with a capital gets a capital. So <code>tui/kokako</code> turns Tui into Kokako.</p>
+<h3 id="replacing-with-questions"><span class="num">7.2.2</span> Replacing with questions</h3>
+<p><kbd>r q</kbd> (non-modal: <kbd>C-z r q</kbd>) replaces a regular expression and asks about each
+match, with <code>Query replacing ... with ...:</code> and the keys <code>y n ! . q</code>. On the
+line it asks from point on: matches before point on the line are not asked
+about. In a selection, a rectangle, banked lines or at cursors it asks from the
+start of what is selected. As with <kbd>r r</kbd>, a <code>-</code> or a <code>%</code> at the start of the
+pattern is text, and <kbd>%</kbd> first takes the whole buffer. The number before the
+prompt says how many matches will be asked about.</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Modal</th><th>Non-modal</th><th>Does</th></tr>
+</thead>
+<tbody>
+<tr><td>none</td><td><kbd>y</kbd></td><td>Replace this one and go to the next</td></tr>
+<tr><td>none</td><td><kbd>n</kbd></td><td>Leave this one and go to the next</td></tr>
+<tr><td>none</td><td><kbd>!</kbd></td><td>Replace this one and all the rest</td></tr>
+<tr><td>none</td><td><kbd>.</kbd></td><td>Replace this one and stop</td></tr>
+<tr><td>none</td><td><kbd>q</kbd></td><td>Stop</td></tr>
+</tbody></table></div>
+<p><kbd>SPC</kbd> answers as <kbd>y</kbd> does, <kbd>DEL</kbd> as <kbd>n</kbd> and <kbd>RET</kbd> as <kbd>q</kbd>. The words for each
+key are shown below the question, and a long pattern or replacement is
+shortened on the question's line.</p>
+<p>The matches you are asked about are those of the text as it stood when the
+question began. What a replacement writes, or brings next to other text, is
+not asked about again. So <kbd>y</kbd> at every match leaves the same text as <kbd>r r</kbd>
+does, and so does <kbd>!</kbd> at the first.</p>
+<p><kbd>M-%</kbd> is the same for plain text, with no special characters to think about.
+<kbd>C-z r q</kbd> is the key for <kbd>r q</kbd> in every state.</p>
+<p>After <kbd>!</kbd> in a text too large to read at once, or with more matches left than
+memory holds, the rest is replaced in the background. The report counts every
+match replaced, the ones you answered too, and names no lines, as in
+<code>Replaced 599 occurrences in the block in 0.01 seconds</code>. One <kbd>u</kbd> takes the
+answers and the rest back together.</p>
+<p>In a rectangle, <kbd>r r</kbd> and <kbd>r q</kbd> replace in the block, or with <kbd>C-u</kbd> first in
+each row's whole line. A block too tall to read at once is replaced as a job
+in the background, as any large text is. A row that ends before the block's
+columns has no match in the block, an empty one neither, so <code>^</code>, <code>$</code>, <code>\b</code> and
+<code>o*</code> find nothing there; with <kbd>C-u</kbd> on a large block empty lines are left
+alone, as on a small one. While a replacement waits its turn in a large
+block, only the block's columns are shaded. <kbd>f</kbd> takes the same rows and
+columns, but never the rows' whole lines: <kbd>C-u</kbd> before <kbd>f</kbd> changes nothing
+(chapter 6).</p>
+<p>When you want to be sure of each change, use the question form. When a
+change is plain and mechanical, use <kbd>r r</kbd> and look at the preview.</p>
+<p>Text you replace may run over many lines. A replacement finds every match of
+up to a megabyte whole, as the thorough search described above does, at up to
+twice the time for a pattern that can cross lines. A longer match is cut
+short or missed. The old names <code>replace-regexp-thorough</code> and
+<code>query-replace-regexp-thorough</code> still run the plain commands until 1.0. While
+you type the replacement, the matches lit on screen and the preview beside
+them are found with the quicker reach whenever the thorough one would read
+more than 64 KB past the lines in view. That keeps typing quick in a large
+buffer. Only a match running more than 4 KB past the lines in view can be lit
+differently from what is replaced, and such a match never fits on the screen.</p>
+<h3 id="replacing-in-a-large-text"><span class="num">7.2.3</span> Replacing in a large text</h3>
+<p>A replacement over more than 32 MB runs in the background, and the echo area
+says so. <kbd>C-x J</kbd> stops it. When every match stays within one line, the lines
+you can see change at once and the rest follows. A pattern that can take a
+line's end, such as <code>\n</code> or <code>\s+</code>, is replaced by the background job alone,
+so that the result is what one pass from the start of the text gives. The
+matches still to change are shaded until it is done. Either way one undo
+takes the whole replacement back. If it is stopped or fails halfway, the echo
+area says how many stand replaced, that the rest was left, and why.</p>
+<div class="try">
+<h3>Try it, with a letter</h3>
+<ol>
+<li>Open <code>~/letter.txt</code> and type this text: <code>Dear Hana,</code>, a line break,
+   <code>We met the tui at Akaroa. The tui sings at dawn. Tui are rare.</code>, a line
+   break, <code>Yours, Aroha</code>. Press <kbd>C-g</kbd> and <kbd>g g</kbd>.</li>
+<li>Press <kbd>j</kbd> (non-modal: <kbd>C-n</kbd>) to move to the second line, then <kbd>r r</kbd> and type
+   <code>tui/kea</code>, then <kbd>RET</kbd>. Both tui on the line change, and Tui keeps its
+   capital. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to take it back.</li>
+<li>Press <kbd>%</kbd> to select the whole letter, then <kbd>r r</kbd> and type <code>tui/kea</code>, <kbd>RET</kbd>.
+   Every tui of the letter changes, and the third one keeps its capital:
+   <code>Kea are rare</code>. The echo area says <code>Replaced 3 occurrences on 1 line</code>.
+   Press <kbd>u</kbd>.</li>
+<li>Press <kbd>%</kbd>, then <kbd>r q</kbd> (non-modal: <kbd>C-z r q</kbd>), type <code>tui/kea</code>, <kbd>RET</kbd>. Press
+   <kbd>y</kbd> at the first, <kbd>n</kbd> at the second and <kbd>!</kbd> at the third. Only the first and
+   the last were changed. Press <kbd>u</kbd>.</li>
+<li>Press <kbd>%</kbd>, then <kbd>r r</kbd> and type <code>(\w+) at (\w+)/\2 at \1</code>, <kbd>RET</kbd>. Look at what
+   <code>\1</code> and <code>\2</code> did: the two words either side of &quot;at&quot; swap places, as in
+   <code>Akaroa at tui</code>. Press <kbd>u</kbd>.</li>
+</ol>
+</div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td><kbd>r r</kbd></td><td><kbd>C-z r r</kbd></td><td><code>replace-regexp</code></td><td>Replace a regular expression, as one edit: pattern/replacement, typed on one line or in two parts, as RET after the pattern types the / before the replacement.</td></tr>
+<tr><td>none</td><td><kbd>M-%</kbd></td><td><code>query-replace</code></td><td>Replace literal text, asking at each match: y replaces, n skips, ! replaces all the rest, .</td></tr>
+<tr><td><kbd>r q</kbd></td><td><kbd>C-z r q</kbd></td><td><code>query-replace-regexp</code></td><td>Replace a regular expression as C-z r r does, asking at each match: y replaces, n leaves it and goes to the next, ! replaces all the rest, .</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Face</th><th>What it paints</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:replace-coming</code></td><td>What a replacement being typed (r r, r q) puts in place of a match, shown beside the match before RET, as no text of the buffer: as a difference shows text added, on a ground of its own.</td></tr>
+<tr><td><code>:replace-going</code></td><td>A match a replacement being typed (r r, r q) takes away, shown before RET beside what takes its place: as a difference shows text taken away, on a ground of its own so that it reads the same over any mode's colours.</td></tr>
+</tbody></table></div>
+<h2 id="narrowing-a-list-to-its-matches"><span class="num">7.3</span> Narrowing a list to its matches</h2>
+<p>A list is any buffer made of lines you choose among: the buffer list from
+<kbd>C-x C-b</kbd>, the list of jobs, the packages, the keys. Each such list can be cut
+down to the lines that match a pattern, and each file of records, such as a
+log or a table of values, can be cut down in the same way. This is called a
+search filter. The filter hides lines. Nothing is deleted, and the file on
+disk does not change.</p>
+<p>Press <kbd>C-x / s</kbd> in a list and type a pattern. The list shrinks as you type, and
+the count before the prompt says how many lines are left, for example
+<code>1/5    Regex filter: dr</code>. <kbd>RET</kbd> keeps the filter. <kbd>C-g</kbd> drops the one you were
+typing and keeps the earlier ones. Press <kbd>C-x / s</kbd> again and a second filter
+narrows what the first left. Above the list a line (<code>:list-filters</code>) says by
+what it is narrowed and how many entries are left.</p>
+<p><kbd>C-x / l</kbd> lists your filters in a buffer of their own, each with the number of
+entries it leaves. There, <kbd>d</kbd> takes the filter on the line away, and <kbd>D</kbd>
+(non-modal: <kbd>C-k</kbd>) takes them all away. <kbd>C-x / r</kbd> takes them all away too, from
+the narrowed list itself, and the whole list is shown again.</p>
+<p>Filters narrow in turn, as <code>grep | grep</code> does: each looks only at what the
+ones before it left, so a pattern that runs across lines never reaches a line
+an earlier filter hid. Press <kbd>t</kbd> in the list of filters to judge them apart
+instead: each is matched against the whole list or file, and what all of them
+leave is shown, in whatever order they were added. The list of filters then
+gives each filter's number on its own: how many entries of the whole it
+leaves, not what it leaves of the ones before it. <kbd>t</kbd> again goes back. Apart
+costs a full pass over the text for each filter.</p>
+<p>A filter finds every match of up to a megabyte whole, however many lines it
+runs across, as a thorough search does. Where a match may be longer than that,
+over many lines or on one very long line, it is not found, and the count says
+so: <code>12…/1000</code> before the prompt, and <code>a match may be longer than the 1.0 MiB
+looked through</code> after the count in the mode line. A pattern too deep for the
+text (see above) is told in the question while you type it. If it was kept, the
+filter is taken away again, and what the filters before it leave is shown.</p>
+<p>The same filter works on files whose lines are records, such as a log or a
+CSV. The modes that count are named in <code>*line-record-modes*</code>. In these, the
+first line of a CSV is a header and is always shown. <kbd>C-x / f</kbd> shows only the
+records whose one column matches a pattern, and <kbd>C-x / h</kbd> hides them. These ask
+which column first. The lists and the data chapters describe columns in
+full. A list whose entries have named parts, as a mailbox's messages have
+headers, offers those parts in place of its columns: the filter then looks at
+that part of each entry alone, and an entry without it is no match.</p>
+<p><kbd>C-x / H</kbd> hides records with no pattern at all: the ones the selection takes,
+those of every cursor, the rows of a rectangle, or the record at point. With
+<kbd>C-u</kbd> first it keeps only those and hides the rest. The records are held by
+where they are, so they stay the ones hidden as you add or delete records
+around them. A record kept with <kbd>C-u</kbd> that you delete whole goes from the
+filter; undoing the deletion brings it back hidden. The list of filters names
+the filter by how many records it holds now, as <code>3 chosen records hidden</code>.
+Reading the file again or sorting it replaces the whole text, and then this
+filter goes, with a message.</p>
+<p>A match can run on from one record into the next: <code>[^,]*,,</code> takes in the line
+end before the two commas as well. Every record it lies on counts as matching.
+The filter keys only hide, so they do not ask, but the message and the mode line
+say it: <code>1 match runs over a record's end, the first on line 2</code>.</p>
+<p>Two keys delete instead of hide. <kbd>C-x / k</kbd> keeps the records that match and
+deletes the others. <kbd>C-x / d</kbd> deletes the ones that match. Where matches run
+over a record's end, both say how many, name the line of the first and ask
+before they delete anything. <kbd>n</kbd> or <kbd>C-g</kbd> deletes nothing. Neither deletes
+anything when a match may have been missed, and the echo area then says why. In
+a large file they work in the background while you go on. A record you edit
+meanwhile stays, all its lines, and so does one your edit joins to it. When an
+edit leaves a quoted field without its closing mark, so that it is not clear
+where the records end, nothing is deleted from there on, and the echo area says
+from which line. Both can be undone with <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>). <kbd>C-x / t</kbd>
+makes the first line of a file of records its header, or a record like the
+rest, and <kbd>C-x / L</kbd> keeps the header at the top of the window as the rest
+scrolls.</p>
+<p>You can still type in the lines you see. A change that would reach a hidden
+line is refused with a message, so a filter never changes what you cannot
+see. Press <kbd>C-x / r</kbd> to see everything again.</p>
+<p>In a CSV file the first line is the header, and a filter always shows it. Set
+<code>*csv-header*</code> to <code>nil</code> when your files have none, and the first line is
+filtered like the others (chapter 17).</p>
+<div class="try">
+<h3>Try it, with the buffer list</h3>
+<ol>
+<li>Press <kbd>C-x C-b</kbd> to list your buffers. If you did the earlier chapters it
+   holds <code>shopping.txt</code>, <code>pancakes.txt</code>, <code>birds.txt</code> and <code>letter.txt</code>.</li>
+<li>Press <kbd>C-x / s</kbd> and type <code>txt</code>. Lines that do not hold those letters go
+   away, such as the starred buffers. The count in front of the prompt
+   follows what you type. Press <kbd>RET</kbd>.</li>
+<li>Press <kbd>C-x / s</kbd> again, type <code>pan</code> and press <kbd>RET</kbd>. This narrows the list
+   to what the first filter left, so only <code>pancakes.txt</code> remains. Look at
+   the line above the list.</li>
+<li>Press <kbd>C-x / l</kbd>. The two filters are listed with how many entries each
+   leaves. Move to the first line, press <kbd>d</kbd> to take it away, then <kbd>q</kbd>.</li>
+<li>Press <kbd>C-x / r</kbd>. Every buffer is back.</li>
+</ol>
+</div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td>none</td><td><kbd>C-x / s</kbd></td><td><code>search-filter-regex</code></td><td>Narrow the list here to the entries a regular expression matches, as it is typed: those whose line matches, or what more the list holds of them (a mailbox the headers and contents of its messages).</td></tr>
+<tr><td>none</td><td><kbd>C-x / l</kbd></td><td><code>search-filter-list</code></td><td>List the search filters narrowing the list here (C-x / s) in a buffer of their own, each with how many entries it leaves; there d takes away the filter on the line and D all of them.</td></tr>
+<tr><td>none</td><td><kbd>d</kbd>, <kbd>C-c d</kbd></td><td><code>search-filter-remove</code></td><td>Take away the search filter on the current line of the list of filters (C-x / l): the list it narrowed widens, the filters after it narrowing again what those before it leave, in the background where that takes time.</td></tr>
+<tr><td>none</td><td><kbd>D</kbd>, <kbd>C-c D</kbd>, <kbd>C-x / r</kbd></td><td><code>search-filter-remove-all</code></td><td>Take away every search filter narrowing the list here, or the list the list of filters here is for: the whole list is shown again.</td></tr>
+<tr><td>none</td><td><kbd>t</kbd>, <kbd>C-c t</kbd></td><td><code>search-filter-toggle-apart</code></td><td>Switch the search filters narrowing the list here, or the list the list of filters here is for, between two ways of narrowing it.</td></tr>
+<tr><td>none</td><td><kbd>C-x / f</kbd></td><td><code>search-filter-show-records</code></td><td>Show only the records whose line a regular expression matches, hiding the others, as C-x / s does, deleting nothing.</td></tr>
+<tr><td>none</td><td><kbd>C-x / h</kbd></td><td><code>search-filter-hide-records</code></td><td>Hide the records whose line a regular expression matches, showing the others, deleting nothing: asked for as C-x / f asks, kept with the other filters.</td></tr>
+<tr><td>none</td><td><kbd>C-x / H</kbd></td><td><code>selected-filter-hide-records</code></td><td>Hide the records the selection takes, with no pattern: the region's, every cursor's, or each row of a rectangle's, or the record at point.</td></tr>
+<tr><td>none</td><td><kbd>C-x / k</kbd></td><td><code>list-keep-records</code></td><td>Keep the records whose line a regular expression matches and delete the rest, in a file of records, a line each: a CSV or TSV, a log, a JSON Lines file, todo.txt and the others <code>*line-record-modes*</code> names, the column asked for first as C-x / f asks.</td></tr>
+<tr><td>none</td><td><kbd>C-x / d</kbd></td><td><code>list-delete-records</code></td><td>Delete the records whose line a regular expression matches, keeping the rest: asked for as C-x / k asks, in the same files.</td></tr>
+<tr><td>none</td><td><kbd>C-x / t</kbd></td><td><code>list-toggle-header</code></td><td>Take the first line of a file of records as its header, or as a record like the rest; the same again switches back; with a count, a header when it is positive, a record when it is zero or less.</td></tr>
+<tr><td>none</td><td><kbd>C-x / L</kbd></td><td><code>list-toggle-header-lock</code></td><td>Keep the first line of a file of records, its header, at the top of the window as the rest scrolls under it, coloured as it is below; the same again lets it scroll away; with a count, kept when it is positive, let go when it is zero or less.</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>*line-record-modes*</code></td><td><code>(tuatara.defaults::log-mode tuatara.defa...</code></td><td>a list, each a symbol</td><td>The major modes whose files hold a record a line, as a log does.</td></tr>
+<tr><td><code>*csv-header*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the first line of the files CSV mode shows is their header, naming the columns.</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Face</th><th>What it paints</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:list-filters</code></td><td>The line above a list narrowed by search filters (C-x / s), saying by what and how many entries are left.</td></tr>
+</tbody></table></div>
+<h2 id="searching-many-files"><span class="num">7.4</span> Searching many files</h2>
+<p><kbd>M-s g</kbd> finds text in many files at once. It looks in the project that holds
+your file. A project is the directory above your file that holds a <code>.git</code> or
+<code>.project</code> entry (see <code>*project-root-markers*</code>). If there is no such directory,
+it looks in the directory of the file. In a directory listing it searches that
+directory, and with a prefix argument (<kbd>C-u</kbd> first) it asks for a directory.</p>
+<p>Type words and Tuatara lists every line that holds all of them, in any order,
+each as <code>path:line: text</code>. Nothing is listed before the third character
+(<code>*search-files-min-input*</code>). The files are read in the background while you
+type, and Tuatara skips hidden files, backups, symbolic links, binary files
+and whatever the project's <code>.gitignore</code> leaves out. A link to a file is never
+followed, so a link in the tree to a file elsewhere is not searched as part of
+it. Each word is a regex, as for <kbd>C-s</kbd>, and <kbd>M-r</kbd> switches to plain text, where
+the whole line you typed is found as it stands, spaces and all.</p>
+<p>Each file is searched as a text of its own, as if you had opened it and
+searched there. A match never runs from one file into the next. <code>\A</code> and <code>\z</code>
+match where a file begins and ends, a lookbehind sees nothing of the file
+before, and <code>foo\n</code> does not find a last line that has no line break after it.
+Matches of up to a megabyte are found whole. Where one may be longer the
+question says <code>[a match may be longer than the 1.0 MiB looked through]</code>, and so
+does the first line of the list. A file the pattern is too deep for is not
+searched through, the others are: the question names it, or says how many there
+are, and the first line of the list names each. A line longer than 200
+characters is listed by its start, with <code>…</code> after it.</p>
+<p>Files that are not text are not searched: binary files, UTF-16 text (it holds
+zero bytes), pictures, archives and encrypted files, and files you may not
+read. A text that only begins with the letters such a file begins with,
+<code>GIF89a</code> or <code>070701</code>, is text and is searched. The question counts them in
+brackets, as in <code>[3 files not searched]</code>, and so does the first line of the
+list. A directory you may not read is not searched either, nor what is in it, and
+is counted the same way: <code>[1 directory not searched]</code>. The question counts what
+it skipped too, as in <code>[12 left out]</code>, and the first line
+of the list says how many of each kind: hidden, backups, symbolic links and
+those <code>.gitignore</code> leaves out. A directory skipped counts as one. Text in
+another encoding than UTF-8, such as Latin-1, is searched as the bytes stored,
+so a letter outside ASCII is found only where it is written in UTF-8. At most
+<code>*search-files-lines-limit*</code> lines are listed. When the search stops there, the
+question says <code>[first 2,000 lines only]</code>, the first line of the list says so
+too, and <kbd>M-g n</kbd> says <code>Line 5 of the first 2,000 found</code>.</p>
+<p>Each key you type stops the search before it and starts a new one, even in
+the middle of a pattern that is slow on some line. A pattern that takes more
+than two seconds on one stretch of text, such as <code>^(a+)+$</code> on a long line it
+does not match, is given up, and the question says
+<code>[slow pattern: search stopped]</code>. The lines found until then stay listed. A
+pattern with a lookahead that may run over any number of lines is not given up:
+the question says <code>still searching</code> and why it takes long, and <kbd>C-g</kbd> ends it.</p>
+<p>Move down the list with <kbd>C-n</kbd> (modal: <kbd>j</kbd>) and <kbd>RET</kbd> opens the file at that
+line. With <code>*preview-file-search*</code> set to true, the file of the selected line is
+shown meanwhile in your window, so you can read around a match without leaving
+the search. After the search, <kbd>M-g n</kbd> and <kbd>M-g p</kbd> go to the next and previous
+place in the list, the way they go through the errors of a compile.</p>
+<p>A search of your files with formatted names, the ones that carry a date and
+keywords in their name, is <kbd>C-x n g</kbd> (<code>search-in-formatted</code>), and works the
+same way, with <code>*preview-formatted-search*</code> as its preview setting.</p>
+<h3 id="changing-the-lines-a-search-found"><span class="num">7.4.1</span> Changing the lines a search found</h3>
+<p>While the question is open, <kbd>C-c C-l</kbd> turns the lines found so far into a
+buffer of their own. <kbd>C-x C-q</kbd> there makes the text after <code>path:line:</code>
+changeable. You can edit the lines as in any text, but you cannot change a
+path or a line number or split a line. <kbd>C-c C-c</kbd> writes the changed lines back
+into their files. It runs in the background, and a line is written only when
+the file still has the text that was found. A file that is open in a buffer is
+changed there, as a step you can undo. Other files are saved and closed again,
+unless <code>*search-results-save-files*</code> is nil, in which case each stays changed
+and unsaved for you to look at. <kbd>C-c C-k</kbd> throws the changes away and leaves
+the files as they were.</p>
+<p>Files that you opened safely, files you may not write and read-only buffers are
+never written. The message log says why.</p>
+<h3 id="keeping-directories-read"><span class="num">7.4.2</span> Keeping directories read</h3>
+<p>A big directory takes a while to read. Name the directories you search often in
+<code>*indexed-directories*</code> in your init file, for example <code>(setf
+*indexed-directories* (list &quot;~/notes/&quot;))</code>. Tuatara then keeps their file names
+and text in memory. It reads them in the background when it starts, and again
+when something changes on disk. After that <kbd>M-s g</kbd> in them answers at once, and
+so does the search of your files with formatted names. A search you start in a
+hidden or ignored directory below one kept reads that directory itself. While a
+directory is being read the mode line shows <code>U</code> after the <code>P</code> sign, and while a
+kept directory is searched it shows <code>S</code>. They stand always in the same place
+and are faint when idle (<code>*indexing-indicator*</code>, <code>*searching-indicator*</code>).</p>
+<p>By default what was read is also kept on disk between sessions
+(<code>*indexes-kept-on-disk*</code>), so that at the next start only the files that
+changed are read again. A file counts as changed when its size, time or change
+time (ctime) moved, so a file written again and given its old time back is read
+again too. Text kept on disk that another program changed is not searched: the
+files it came from are read again. Set it to nil for a directory whose text must
+not be copied anywhere; a directory that is evidence, is in one or holds one is
+never kept on disk. <code>*search-files-limit*</code> is the most text Tuatara keeps for
+one search or one kept directory, 128 MB as standard, and <code>*indexed-files-most*</code>
+the most files whose text it keeps, 100,000 as standard. Files past either are
+searched from the disk, more slowly, so none is left out.</p>
+<div class="try">
+<h3>Try it, with a directory of notes</h3>
+<ol>
+<li>Make a directory called <code>notes</code> in your home directory, with your file
+   manager or with <code>mkdir ~/notes</code> in a terminal. Open <code>~/notes/akaroa.txt</code> with
+   <kbd>C-x C-f</kbd> and type <code>Tui and kereru near the harbour</code>. Save it with <kbd>C-x C-s</kbd>.
+   Make a second file, <code>~/notes/kaikoura.txt</code>, with
+   <code>Fantail and tui by the stream</code> and save it.</li>
+<li>With <code>kaikoura.txt</code> showing, press <kbd>M-s g</kbd> and type <code>tui</code>. Nothing is listed
+   before the third letter. Then both lines are, each as <code>path:line: text</code>.</li>
+<li>Press <kbd>RET</kbd>. <code>akaroa.txt</code> opens at its line. Press <kbd>M-g n</kbd> to go on to the
+   next match, in <code>kaikoura.txt</code>. (<kbd>C-n</kbd> before <kbd>RET</kbd> would take you to the
+   second line of the list instead.)</li>
+<li>Press <kbd>M-s g</kbd> and type <code>tui harbour</code>. Only the <code>akaroa.txt</code> line is listed,
+   because it holds both words. Press <kbd>C-c C-l</kbd> to put the lines in a buffer,
+   <kbd>C-x C-q</kbd> to change them, replace <code>harbour</code> with <code>bay</code> on the line, then
+   <kbd>C-c C-c</kbd> to write it back. Look at <code>akaroa.txt</code>: it says <code>bay</code>.</li>
+<li>To keep the directory read, add <code>(setf *indexed-directories* (list
+   &quot;~/notes/&quot;))</code> to your init file and restart. The <code>U</code> in the mode
+   line lights up while it is read, and is faint again when it is done.</li>
+</ol>
+</div>
+<p>In a buffer with no file, such as a list, the search goes through the directory
+<code>*no-file-directory*</code> names, your home directory as standard.</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td>none</td><td><kbd>M-s g</kbd></td><td><code>search-in-files</code></td><td>Find text in the files of the project the current buffer's file is in (see <code>*project-root-markers*</code>), or under its directory when it is in none, or under the directory it lists (C-x d), or <code>*no-file-directory*</code> for another buffer with no file; with a prefix argument, in a directory asked for.</td></tr>
+<tr><td>none</td><td><kbd>C-x n g</kbd></td><td><code>search-in-formatted</code></td><td>Find text in <code>*formatted-file-directory*</code>, where your files with formatted names are: every file under it, as search-in-files finds text in a directory; the lines with the words typed are listed as you type, the files read in the background meanwhile, M-r switching to literal text and back, and M-x minibuffer-finish visits one.</td></tr>
+<tr><td>none</td><td><kbd>M-x search-files-list</kbd></td><td><code>search-files-list</code></td><td>While searching files (M-s g), list the lines found so far in a buffer of their own, one each as path:line: text, to go through with RET or to change at once, with C-x C-q, and write back into their files.</td></tr>
+<tr><td>none</td><td><kbd>C-x C-q</kbd></td><td><code>search-results-edit</code></td><td>Make the text after the path and line number of the lines found changeable, with the keys that change text: the path and line number stay as they are, and a line is not split or joined.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>search-results-finish</code></td><td>Write the lines changed here into their files.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>search-results-cancel</code></td><td>Throw away the changes made to the lines found, and make them read-only again; the files are not touched.</td></tr>
+<tr><td>none</td><td><kbd>M-g n</kbd></td><td><code>next-place</code></td><td>Go to the next place of the list of places used last: the next line naming a file and line in a compile's output (M-x compile), the next line a search of files found (M-s g), the next place the language servers found something wrong in a buffer, or the next error of <strong>LaTeX errors</strong>.</td></tr>
+<tr><td>none</td><td><kbd>M-g p</kbd></td><td><code>previous-place</code></td><td>Go to the place before the one gone to last in the list of places used last: a compile's output (M-x compile), the lines a search of files found (M-s g), the places the language servers found something wrong in a buffer, or the errors of <strong>LaTeX errors</strong>, as M-g n goes to the next.</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>*project-root-markers*</code></td><td><code>(&quot;.git&quot; &quot;.project&quot;)</code></td><td>a list, each text</td><td>The names of the files or directories that mark the root of a project.</td></tr>
+<tr><td><code>*no-file-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>nil, or a directory's name</td><td>The directory of a buffer with no file (<strong>scratch</strong>, the lists).</td></tr>
+<tr><td><code>*search-files-min-input*</code></td><td><code>3</code></td><td>a whole number, 0 or more</td><td>How many characters search-in-files and search-in-formatted wait for before searching.</td></tr>
+<tr><td><code>*search-files-lines-limit*</code></td><td><code>2000</code></td><td>a whole number, 1 or more</td><td>The most matching lines search-in-files and search-in-formatted list.</td></tr>
+<tr><td><code>*search-files-limit*</code></td><td><code>134217728</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of text kept in memory for a search of many files.</td></tr>
+<tr><td><code>*indexed-files-most*</code></td><td><code>100000</code></td><td>a whole number, 1 or more</td><td>The most files of a directory whose text a search of it holds in memory, or a directory kept read keeps (<code>*indexed-directories*</code>).</td></tr>
+<tr><td><code>*search-results-save-files*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the files that lines found by M-x search-in-files are written back into are saved (M-x search-results-finish).</td></tr>
+<tr><td><code>*preview-file-search*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether searching the files of a project or a directory shows the line selected in the window you are in.</td></tr>
+<tr><td><code>*preview-formatted-search*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether searching your files with formatted names shows the line selected in the window you are in.</td></tr>
+<tr><td><code>*indexed-directories*</code></td><td><code>nil</code></td><td>a list, each a directory's name</td><td>The directories Tuatara keeps read in memory.</td></tr>
+<tr><td><code>*indexes-kept-on-disk*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether what is read of <code>*indexed-directories*</code> is kept on disk between sessions.</td></tr>
+<tr><td><code>*indexing-indicator*</code></td><td><code>&quot;U&quot;</code></td><td>nil, or text</td><td>What the mode line shows while directories are kept read (<code>*indexed-directories*</code>).</td></tr>
+<tr><td><code>*searching-indicator*</code></td><td><code>&quot;S&quot;</code></td><td>nil, or text</td><td>What the mode line shows after <code>*indexing-indicator*</code> while directories are kept read.</td></tr>
+</tbody></table></div>
+<h2 id="the-outline-of-a-buffer"><span class="num">7.5</span> The outline of a buffer</h2>
+<p><kbd>M-g o</kbd> lists the headings of the buffer you are in and goes to the one you
+choose. In an Org file they are the headings. In Lisp they are the comments
+that start with three semicolons and the top-level forms. In a language that
+Tuatara has a grammar for, they are its definitions, such as functions and
+types, and in Markdown its headings. Each is shown as its line, after the
+line's number, in the order of the text.</p>
+<p>Type a few letters of a name and the list narrows to the headings that hold
+them. The window behind follows the first one (<code>:outline-preview</code>), and <kbd>RET</kbd>
+goes there. <kbd>C-g</kbd> takes you back to where you were. Start with a digit and a
+space to see only the outer headings: =2 = then the words shows the headings
+two levels deep or less.</p>
+<p>When a language server is running for the file and <code>*lsp-outline*</code> is true,
+the list uses the names the server knows, including fields and methods inside
+types. Otherwise it uses the headings Tuatara finds itself.</p>
+<div class="try">
+<h3>Try it, with a long Org file</h3>
+<ol>
+<li>Open any Org file with several headings, for instance one you made in the
+   earlier chapters, or press <kbd>C-x C-f</kbd> and make <code>~/trip.org</code> with
+   <code>* Akaroa</code>, <code>** Harbour</code>, <code>* Kaikoura</code>, <code>** Whale watching</code> and
+   <code>** Crayfish</code> on separate lines.</li>
+<li>Press <kbd>M-g o</kbd>. Every heading is listed with its line number.</li>
+<li>Type <code>whale</code>. Only the matching heading is left, and the window behind
+   shows it. Press <kbd>RET</kbd> to go there.</li>
+<li>Press <kbd>M-g o</kbd> again, type =1 = and a space, and see only the top headings.
+   Press <kbd>C-g</kbd> to go back.</li>
+</ol>
+</div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td>none</td><td><kbd>M-g o</kbd></td><td><code>buffer-outline</code></td><td>Go to a heading of the current buffer, chosen from a list of them: Org's headings, Lisp's comments of three semicolons and top-level forms, and in a language parsed with tree-sitter its definitions and headings (a function, a type, a Markdown heading), each shown as its line after its number, in the order of the text.</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>*lsp-outline*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x buffer-outline lists a file's names as its language server knows them (functions, types, their fields and methods, nested), where it has one that does.</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Face</th><th>What it paints</th></tr>
+</thead>
+<tbody>
+<tr><td><code>:outline-preview</code></td><td>The line of the heading shown while one is chosen in M-g o.</td></tr>
+</tbody></table></div>
+<div class="node end"><span>Previous: <a href="06-selecting-rectangles-and-many-cursors.html">Selecting, rectangles and many cursors</a></span><span>Next: <a href="08-buffers-and-sessions.html">Buffers and sessions</a></span><span>Up: <a href="index.html">Contents</a></span></div>
+</article>
+</main>
+</div>
+</body>
+</html>
