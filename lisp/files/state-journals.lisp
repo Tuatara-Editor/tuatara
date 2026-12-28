@@ -23,46 +23,17 @@
 (defun map-state-journal-lines (function path)
   "Call FUNCTION with each line of the state journal at PATH, in the order they
 were written, without its line end, empty lines left out, each octet that is
-not UTF-8 read as ?. The file is read a piece at a time, so a journal of any
-size takes the memory of a piece and the line at hand, never its whole text:
-FUNCTION may keep what it needs of each line and let the rest go. True when
-there is such a file; NIL, FUNCTION never called, when there is none. Reads
-the file, so it is called in the background. Only what the file held when it
-was opened is read: lines added meanwhile, by FUNCTION's own work too, are
+not UTF-8 read as ?. The file is read a piece at a time (MAP-FILE-LINES), so a
+journal of any size takes the memory of a piece and the line at hand, never its
+whole text: FUNCTION may keep what it needs of each line and let the rest go.
+True when there is such a file; NIL, FUNCTION never called, when there is none.
+Reads the file, so it is called in the background. Only what the file held when
+it was opened is read: lines added meanwhile, by FUNCTION's own work too, are
 not. Complexity: O(the journal's size)."
-  (let ((opened nil))
-    (handler-bind ((tuatara.io:file-system-error
-                     (lambda (condition)
-                       (when (and (not opened)
-                                  (member (tuatara.io:file-system-error-errno condition)
-                                          (list sb-posix:enoent sb-posix:enotdir)))
-                         (return-from map-state-journal-lines nil)))))
-      (tuatara.io:call-with-file
-       path
-       (lambda (fd name size)
-         (setf opened t)
-         (let ((piece (make-array *state-journal-piece* :element-type '(unsigned-byte 8)))
-               (filled 0) (offset 0))
-           (flet ((give (start end)
-                    (when (< start end)
-                      (funcall function (tuatara.text:lenient-string piece :start start :end end)))))
-             (loop
-               (when (= filled (length piece))
-                 ;; a line longer than a piece: room for it
-                 (setf piece (replace (make-array (* 2 (length piece)) :element-type '(unsigned-byte 8)) piece)))
-               (let ((got (tuatara.io:read-fd-at fd piece offset :start filled :path name
-                                                 :end (min (length piece) (+ filled (- size offset))))))
-                 (incf offset got)
-                 (let ((end (+ filled got)) (start 0))
-                   (loop for newline = (position 10 piece :start filled :end end)
-                         while newline
-                         do (give start newline)
-                            (setf start (1+ newline) filled (1+ newline)))
-                   (when (zerop got)
-                     (give start end)
-                     (return t))
-                   (replace piece piece :start2 start :end2 end)
-                   (setf filled (- end start))))))))))))
+  (tuatara.io:map-file-lines (lambda (line ended)
+                               (declare (ignore ended))
+                               (unless (string= line "") (funcall function line)))
+                             path :missing t :replacement #\? :piece *state-journal-piece*))
 
 (defun state-journal-lines (path)
   "The lines of the state journal at PATH, in the order they were written,

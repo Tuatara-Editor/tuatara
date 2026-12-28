@@ -18,7 +18,8 @@ begins and ends a comment that has an end. Each is a list of two strings or
 NIL to inherit.
 LARGEST is the most octets a file opened in the mode may have (LARGEST-FILE).
 KNOWN-MODAL-CLASS is the modal class it gives its buffers once worked out
-along its inheritance, NIL until then."
+along its inheritance, NIL until then. INTERACTIVE is NIL for a mode only for
+the buffers other commands make."
   (name nil :read-only t :documentation "The mode's name, a symbol naming its class.")
   (parent nil :documentation "The parent mode's name, or NIL for the root.")
   (doc "" :documentation "What the mode is for.")
@@ -34,7 +35,9 @@ that have an end, as a list of two strings; NIL to inherit.")
   (largest nil :documentation "The most octets a file opened in the mode may
 have, a number or a variable holding one; NIL for no limit.")
   (known-modal-class nil :documentation "The modal class the mode gives its
-buffers once worked out, or NIL until then."))
+buffers once worked out, or NIL until then.")
+  (interactive t :documentation "True when a command switches a buffer to the
+mode; NIL for a mode only for the buffers other commands make."))
 
 (defvar *modes* (make-hash-table :test 'eq)
   "Every major mode's MODE-INFO, keyed by the mode's name.")
@@ -138,7 +141,7 @@ and the modes each is made from (MODE-PRECEDENCE)."
   (clrhash *mode-precedence*))
 
 (defun register-major-mode (name parent doc &key lighter modal-class comment block-comment extensions file-names
-                                                 interpreters patterns largest-file)
+                                                 interpreters patterns largest-file (interactive t))
   "Record major mode NAME with PARENT, DOC and the rest, creating its keymap
 on first registration (a re-registration keeps the keymap and its bindings) and
 replacing its auto-mode rules. The keymap of a mode with no PARENT, the root,
@@ -151,7 +154,8 @@ by DEFINE-MAJOR-MODE."
           (mode-info-modal-class info) modal-class
           (mode-info-comment info) (if (stringp comment) (list comment comment) comment)
           (mode-info-block-comment info) block-comment
-          (mode-info-largest info) largest-file)
+          (mode-info-largest info) largest-file
+          (mode-info-interactive info) interactive)
     (forget-mode-tree)
     (unless (mode-info-keymap info)
       (setf (mode-info-keymap info) (tuatara.command:make-keymap :name (string-downcase (symbol-name name)))))
@@ -180,7 +184,8 @@ LARGEST-FILE, a number of octets or a variable holding one, is the largest
 file opened in the mode by itself: a larger one opens in the nearest parent
 mode without that limit (MODE-FOR-SIZE). Also defines the command NAME, which
 switches the current buffer to the mode, unless INTERACTIVE is NIL: a mode
-only for the buffer a command of its own makes, as the list of jobs is."
+only for the buffer a command of its own makes, as the list of jobs is. The
+commands of other modes refuse in such a buffer (SWITCH-MAJOR-MODE)."
   (check-type doc string "a docstring; every mode documents itself")
   `(progn
      (defclass ,name ,(if parent (list parent) '()) ()
@@ -188,11 +193,12 @@ only for the buffer a command of its own makes, as the list of jobs is."
      (register-major-mode ',name ',parent ,doc :lighter ,lighter :modal-class ,modal-class
                           :comment ',comment :block-comment ',block-comment
                           :extensions ',extensions :file-names ',file-names
-                          :interpreters ',interpreters :patterns ',patterns :largest-file ',largest-file)
+                          :interpreters ',interpreters :patterns ',patterns :largest-file ',largest-file
+                          :interactive ,interactive)
      ,@(when interactive
          `((tuatara.command:define-command ,name (:cursors :once)
              ,(format nil "Switch the current buffer to ~(~a~). ~a" name (tuatara.command:first-sentence doc))
-             (set-major-mode (tuatara.command:current-buffer) ',name))))
+             (switch-major-mode (tuatara.command:current-buffer) ',name))))
      ',name))
 
 (define-major-mode fundamental-mode nil
@@ -409,6 +415,17 @@ the root's first. Returns the new mode instance."
         (dolist (hook (reverse (mode-info-hooks (find-mode ancestor))))
           (funcall hook buffer)))
       mode)))
+
+(defun switch-major-mode (buffer name)
+  "Switch BUFFER to major mode NAME as the mode's command does (SET-MAJOR-MODE),
+and return the new mode instance. Refuses, changing nothing, when BUFFER is in
+a mode only for the buffers other commands make (:INTERACTIVE NIL in
+DEFINE-MAJOR-MODE), as a directory list or a help text is: in another mode it
+would lose its keys."
+  (let ((info (find-mode (type-of (buffer-major-mode buffer)))))
+    (when (and info (not (mode-info-interactive info)))
+      (refuse "This buffer stays in ~a: ~(~a~) is for files and other text" (mode-info-lighter info) name)))
+  (set-major-mode buffer name))
 
 (defun find-or-make-buffer (name &key mode made)
   "The buffer called NAME; when there is none, a new one, in the major MODE

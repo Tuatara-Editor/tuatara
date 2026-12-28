@@ -104,14 +104,160 @@ for the environment a program is started with. Packages have uiop's getenv from 
    ("src/runtime/locks.lisp" "rotating the logs sessions share")
    ("frontends/tui/tui.lisp" "removing a picture's shared memory object")
    ("lisp/files/archives.lisp" "removing the directory an archive was opened into")
-   ("lisp/files/grammars.lisp" "replacing a downloaded grammar's library")
-   ("lisp/packages/compile-apart.lisp" "the compiled core and the request files of a compile")
-   ("lisp/packages/fetch.lisp" "moving a fetched package into its place")
-   ("lisp/packages/loading.lisp" "a package's compiled files")
-   ("lisp/packages/signing.lisp" "a file made to check a signature")
-   ("lisp/search/indexed.lisp" "the files of a search index")
    ("src/package.lisp" "names the removing calls only, to have them called and not copied in"))
   "A file is renamed or removed by the file layer (src/io), and in the few other files that clean up what they made.")
+
+(defparameter *writing-tokens*
+  '("*:mkdir" "*:rmdir" "*:rename" "*:unlink" "*:chmod" "*:fchmod" "*:chown" "*:lchown" "*:fchown" "*:mkfifo" "*:mknod"
+    "*:symlink" "*:link" "*:truncate" "*:utime" "*:utimes" "*:mkstemp" "*:mkdtemp" "*:mktemp"
+    "o-creat" "o-trunc" "o-append" "o-wronly" "o-rdwr"
+    "%mkdirat" "%linkat" "%linkat-named" "%symlinkat" "%unlinkat" "%renameat2" "%fchmodat" "%fchmod" "%utimensat"
+    "%futimens" "%lsetxattr" "%fsetxattr" "%bind"
+    "ensure-directories-exist" "ensure-all-directories-exist" "delete-file" "delete-file-if-exists"
+    "delete-directory-tree" "delete-empty-directory" "delete-directory" "*:unix-mkdir" "call-with-output-file"
+    "write-byte-vector-into-file" "rename-file" "rename-file-overwriting-target" "copy-file"
+    "write-string-into-file" "with-output-file" "with-temporary-file" "compile-file" "save-lisp-and-die")
+  "The names in a definition's text by which it makes, opens for writing, changes or takes away a file itself
+\(TOKEN-MATCHES-P has them), beside what WRITING-CALL-P sees.")
+
+(defparameter *writing-programs*
+  '("cp" "mv" "ln" "install" "tar" "touch" "rm" "mkdir" "rmdir" "dd" "tee" "truncate" "chmod" "chown" "rsync")
+  "Programs that write, by the names they are started by.")
+
+(defun writing-call-p (tokens)
+  "True when TOKENS, a definition's (DEFINITIONS-OF), open a file with a :direction other than :input or :probe, a
+form or a variable too, or start a program that writes (*WRITING-PROGRAMS*) or whose :output or :error is a file."
+  (flet ((any-p (names) (some (lambda (token) (some (lambda (name) (token-matches-p token name)) names)) tokens))
+         (given-p (keys harmless)
+           ;; a key after a key is that one's value
+           (loop for before = nil then one
+                 for (one next) on tokens
+                   thereis (and next (member one keys :test #'equal) (not (member before keys :test #'equal))
+                                (not (member next harmless :test #'equal))))))
+    (or (loop for (one next) on tokens
+                thereis (and (equal one ":direction") (member next '(":output" ":io") :test #'equal)))
+        (and (any-p '("open" "with-open-file")) (given-p '(":direction") '(":input" ":probe")))
+        (and (any-p '("run-program" "start-program" "launch-program"))
+             (or (some (lambda (token) (char= (char token 0) #\")) tokens)
+                 (given-p '(":output" ":error" ":error-output")
+                          '(":string" ":stream" ":lines" ":output" "nil" "t")))))))
+
+(defparameter *writing-questions*
+  '("check-writing" "check-tree-writing" "call-with-parent" "call-with-directory" "writing-refusal" "refusal-words")
+  "The names of what asks whether something may be written at a place, before it is.")
+
+;; What the test does not see: a name here lets by a definition of that name in any file; a definition that asks of one
+;; place and writes another; a call through a variable, or one a macro makes; numbers for the flags of open; a form with
+;; no name of its own, such as a let or a lambda put on a hook at the top of a file; and a program named elsewhere than
+;; in the definition that starts it.
+(defparameter *writers-that-do-not-ask*
+  '(;; given what is held open or named by a caller, who asks: each such caller is looked at in its turn
+    ("rename-entry" :given) ("rename-without-replacing" :given) ("symbolic-link-at" :given)
+    ("make-directory-at" :given) ("copy-open-file" :given) ("delete-entry-at" :given) ("remove-entry-at" :given)
+    ("unlink-entry-at" :given) ("open-unnamed-at" :given) ("open-new-entry" :given) ("call-with-new-entry" :given)
+    ("link-unnamed-at" :given) ("copy-xattrs" :given) ("give-mode" :given) ("take-over-file" :given)
+    ("rename-new-copy" :given) ("copy-entry-at" :given) ("copy-file-at" :given) ("copy-open-contents" :given)
+    ("set-fd-modification-time" :given)
+    ;; what it takes away it made itself, once that was asked
+    ("take-away-new-copy" "a new text not to be kept, made where that was asked")
+    ("take-away-part-written" "a file a write that failed has just made, and that very file alone")
+    ("close-named-pipe" "a pipe of OPEN-NAMED-PIPE's, which asked")
+    ("extract-archive-copy" "the empty directory ENSURE-DIRECTORIES, which asks, made for it")
+    ("backup-copy" "BACKUP-PATH asks for it")
+    ("copy-to-free-name" "CREATE-FREE-FILE asks for it")
+    ("put-back" "a file its two callers opened for writing, which asked")
+    ("start-heartbeat" "a journal it is given, made where that was asked")
+    ("start-program" "its caller names where the output goes, and is looked at by that")
+    ("call-with-program" "its caller names where the output goes, and is looked at by that")
+    ("start-sandbox" "the output goes to its caller, and the program is shut in")
+    ("start-helper" "the output goes to a socket")
+    ("sftp-start-ssh" "what ssh says goes into the link's own directory, made for it")
+    ("start-master" "what ssh says goes into the link's own directory, made for it")
+    ;; nothing on a disk is changed
+    ("open-named-pipe-to-write" "a pipe there already, which no octet reaches the disk by")
+    ("open-to-lock" "opened to lock it, never written, nor made")
+    ("daemon-output" "/dev/null, where there is no log")
+    ("open-terminal-device" "the terminal")
+    ("make-shared-picture" "a shared memory object, in /dev/shm")
+    ("ask-terminal" "a shared memory object, in /dev/shm")
+    ("forget-shared-pictures" "shared memory objects, in /dev/shm")
+    ;; below what can ask, by a path that was asked of where it was chosen
+    ("open-rotated-log" "OPEN-SESSION-LOG asks, and what sets *DEBUG-LOG-PATH*")
+    ("open-debug-log" "what sets *DEBUG-LOG-PATH* asks")
+    ;; no part of a session: run by who builds or measures Tuatara
+    ("write-man-pages" "into the build's directory") ("write-bash-completion" "into the build's directory")
+    ("measure-and-write-drawing" "a measurement asked for by its own argument")
+    ("drawing-sample" "a measurement asked for by its own argument"))
+  "The definitions that write without asking (*WRITING-QUESTIONS*) whether they may, each (NAME WHY): WHY a string,
+or :GIVEN for one its callers ask for, which counts among *WRITING-TOKENS* then.")
+
+(defun definitions-of (text)
+  "The top-level definitions of TEXT, a source file's, each (NAME . TOKENS), its docstrings and comments left out.
+The name of a program that writes (*WRITING-PROGRAMS*), a string by itself, is a token with its quotes on."
+  (let ((text (coerce text 'simple-string)))
+    (loop for (start end) in (top-level-forms text)
+          for (operator name) = (multiple-value-list (form-head text start))
+          when (and name (not (member (token-base operator) '("defpackage" "declaim" "in-package" "define-c-function")
+                                      :test #'string=)))
+            collect (cons name (append (cddr (text-tokens (subseq text start end)))
+                                       (loop for program in *writing-programs*
+                                             for quoted = (format nil "\"~a\"" program)
+                                             when (search quoted text :start2 start :end2 end) collect quoted))))))
+
+(defun unasked-writers (sources allowed)
+  "What of SOURCES, the core's files as (NAME . TEXT), writes without asking and is not among ALLOWED
+\(*WRITERS-THAT-DO-NOT-ASK*), and what is there for nothing, a line each."
+  (let* ((given (loop for (name why) in allowed when (eq why :given) collect name))
+         (writing (append given *writing-tokens*)) (found '()))
+    (labels ((any-p (names tokens)
+               (some (lambda (token) (some (lambda (name) (token-matches-p token name)) names)) tokens))
+             (writes-p (tokens)
+               (or (any-p writing tokens) (writing-call-p tokens))))
+      (append (loop for (file . text) in sources
+                    append (loop for (name . tokens) in (definitions-of text)
+                                 when (and (writes-p tokens) (not (any-p *writing-questions* tokens)))
+                                   do (push name found)
+                                   and unless (assoc name allowed :test #'string=)
+                                         collect (format nil "~a: ~a writes and does not ask whether it may"
+                                                          file name)))
+              (loop for (name) in allowed unless (member name found :test #'string=)
+                    collect (format nil "~a is let write without asking, and does not: remove it" name))))))
+
+(define-test (definitions writers-ask-first)
+  :description "Whatever makes, changes or removes a file asks first whether it may, but for those listed with a reason."
+  (let ((problems (unasked-writers (loop for file in (core-source-files)
+                                         collect (cons (tree-relative-name file)
+                                                       (uiop:read-file-string file :external-format :utf-8)))
+                                   *writers-that-do-not-ask*)))
+    (false problems "Ask with CHECK-WRITING or CALL-WITH-PARENT, or say why not in ~
+                     *WRITERS-THAT-DO-NOT-ASK*: ~{~%  ~a~}"
+           problems)))
+
+(define-test (definitions writers-that-do-not-ask-are-found)
+  (flet ((problems (text &rest allowed) (length (unasked-writers (list (cons "a.lisp" text)) allowed))))
+    ;; by a call of the system's, by a flag, and by one that leaves the question to it
+    (is = 1 (problems "(defun make (p) (sb-posix:mkdir p 7))"))
+    (is = 1 (problems "(defun make (p) (sb-posix:open p (logior sb-posix:o-creat 1)))"))
+    (is = 1 (problems "(defun low (fd) (sb-posix:fchmod fd 0)) (defun high (p) (low (sb-posix:open p 0)))"
+                      '("low" :given)))
+    (is = 0 (problems "(defun make (p) (check-writing p \"make\") (sb-posix:mkdir p 7))"))
+    (is = 0 (problems "(defun make (p) (sb-posix:mkdir p 7))" '("make" "a reason")))
+    (is = 1 (problems "(defun make (p) (with-open-file (o p :direction :output) (print 1 o)))"))
+    ;; by a direction told only as it runs, by a program that writes, and by one whose output is a file
+    (is = 1 (problems "(defun make (p new) (open p :direction (if new :output :input)))"))
+    (is = 1 (problems "(defun make (p way) (with-open-file (o p :direction way) o))"))
+    (is = 1 (problems "(defun make (p) (uiop:run-program (list \"cp\" p \"/x\")))"))
+    (is = 1 (problems "(defun make (p) (uiop:run-program '(\"ls\") :output p))"))
+    (is = 1 (problems "(defun make (p) (tuatara.io:start-program (list \"ls\") :output (path p)))"))
+    (is = 1 (problems "(defun make (p) (sb-ext:delete-directory p))"))
+    (is = 0 (problems "(defun look (p) (uiop:run-program (list \"ls\" p) :output :string :error-output nil))"))
+    (is = 0 (problems "(defun look (p) (uiop:launch-program p :output :stream :error :output :wait t))"))
+    (is = 0 (problems "(defun look (p) (list \"cp\" p))"))
+    ;; what only reads, speaks of it in words, or has a name like it
+    (is = 0 (problems (format nil "(defun look (p) \"A mkdir.\" (list (truncate p) (open p :direction :input) ~
+                                   (sb-posix:open p sb-posix:o-rdonly) link)) ; mkdir")))
+    ;; let do what it does not do
+    (is = 1 (problems "(defun look (p) p)" '("look" "a reason")))))
 
 (define-chokepoint pdf-values-paid-for
   (("pdf-indirect-held"))

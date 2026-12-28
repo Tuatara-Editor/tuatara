@@ -74,16 +74,17 @@ others may read or write is made yours alone."
       (return-from user-grammar-store nil))
     (unless stamp
       (setf **directories-found** nil)
-      (handler-case (sb-posix:mkdir name #o700) (sb-posix:syscall-error () nil))
+      (handler-case (tuatara.io:make-directory name #o700) (tuatara.io:file-system-error () nil))
       (setf stamp (tuatara.io:path-stamp name :follow nil :failure nil)))
     (let ((why (cond ((null stamp) "it cannot be made")
                      ((not (eq (tuatara.io:stamp-kind stamp) :directory)) "it is a link or no directory")
-                     ((/= (tuatara.io:stamp-uid stamp) (sb-posix:getuid)) "it is someone else's"))))
+                     ((/= (tuatara.io:stamp-uid stamp) (sb-posix:getuid)) "it is someone else's")
+                     ((not (or (= (logand (tuatara.io:stamp-mode stamp) #o777) #o700)
+                               (handler-case (tuatara.io:set-path-mode name #o700)
+                                 (tuatara.io:file-system-error () nil))))
+                      "it cannot be made yours alone"))))
       (setf **store-refused** (and why (format nil "~a: ~a" name why)))
-      (unless why
-        (when (/= (logand (tuatara.io:stamp-mode stamp) #o777) #o700)
-          (sb-posix:chmod name #o700))
-        directory))))
+      (and (not why) directory))))
 
 (defun own-grammar-directories ()
   "The directories of Tuatara's own grammars and the program that runs them:

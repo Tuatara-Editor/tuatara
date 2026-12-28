@@ -2215,6 +2215,32 @@ names_this_machine \"$1\" 2>/dev/null && echo yes || echo no" host (tools-script
       (true (search "names_this_machine" publish))
       (false (search "for word in" publish)))))
 
+(define-test (tools manual-old-addresses-lead-on)
+  ;; a chapter whose number has changed is reached at its old address too, one published twice under other
+  ;; numbers from both; a page still there is left as it is, and one whose title is gone is named
+  (with-test-directory (directory)
+    (dolist (page '("old/01-the-screen.html" "old/02-moving.html" "old/03-the-screen.html" "old/04-gone.html"
+                    "old/index.html"))
+      (write-test-file directory page "old"))
+    (dolist (page '("new/01-start.html" "new/02-the-screen.html" "new/02-moving.html" "new/index.html"))
+      (write-test-file directory page "new"))
+    (flet ((path (name) (uiop:native-namestring (merge-pathnames name directory)))
+           (text (name) (uiop:read-file-string (merge-pathnames name directory))))
+      (multiple-value-bind (out error code)
+          (uiop:run-program (list "bash" (tools-script "manual-moved.sh") (path "old") (path "new"))
+                            :output :string :error-output :string :ignore-error-status t)
+        (is = 0 code "~a" error)
+        (is string= (format nil "04-gone.html leads nowhere now~%") out))
+      (dolist (page '("new/01-the-screen.html" "new/03-the-screen.html"))
+        (true (search "location.replace(\"02-the-screen.html\" + location.hash)" (text page)) page)
+        (true (search "url=02-the-screen.html" (text page)) page))
+      (is string= "new" (text "new/02-moving.html"))
+      (is string= "new" (text "new/02-the-screen.html"))
+      (is string= "new" (text "new/index.html"))
+      (false (probe-file (merge-pathnames "new/04-gone.html" directory)))))
+  (let ((publish (tools-text "manual-publish.sh")))
+    (true (< (search "manual-moved.sh" publish) (search "rm -r -f" publish)) "the old pages are read before they go")))
+
 (define-test (tools lisp-archives-stop-without-quicklisp)
   ;; with no Quicklisp found the script stops, rather than going on in the current directory
   (with-test-directory (directory)

@@ -6,7 +6,7 @@
 Opening, saving and keeping track of the files on your disk and on other
 machines, and keeping private ones encrypted.
 
-Chapter 1 explained that Tuatara shows a file in a buffer: a copy of the text
+Chapter 2 explained that Tuatara shows a file in a buffer: a copy of the text
 that you change freely, kept apart from the file until you save. This chapter
 is about the file end of that. It shows how to open a file, how to make a new
 one, and what happens when you save. It explains what to do when the file has
@@ -17,9 +17,9 @@ machine, and files you keep encrypted so that nobody else can read them. It
 ends with the ways of opening a file from outside Tuatara: with another
 program, and from the command line.
 
-The directories that hold files are the subject of chapter 10, and very large
-files of chapter 11. Files from a source you do not trust are in chapter 12.
-The list of recent files, bookmarks and auto-save are in chapter 7.
+The directories that hold files are the subject of chapter 11, and very large
+files of chapter 12. Files from a source you do not trust are in chapter 13.
+The list of recent files, bookmarks and auto-save are in chapter 8.
 
 Every key in this chapter is pressed in NORMAL state unless it starts with
 ~C-x~, which works in both states. ~i~ starts INSERT state, and ~C-g~ or ~ESC~
@@ -62,13 +62,13 @@ Nothing is written yet. The next section says more.
 
 Opening is quick even when the file is large, because Tuatara reads files in
 the background. A very large file is opened in a special way, described in
-chapter 11.
+chapter 12.
 
 *** Other places to open a file
 
 ~C-x 4 f~ opens the file in another window and goes there, so you can read two
 files side by side. ~C-x 5 f~ opens it in another frame, a window of its own,
-which chapter 1 described. ~C-x C-p~ opens the file whose name is written in
+which chapter 2 described. ~C-x C-p~ opens the file whose name is written in
 the text, such as =~/letters/council.txt= in a note. A directory written there
 opens as a list of its files.
 
@@ -76,7 +76,7 @@ When Tuatara runs in a window of its own, you can also drag files from your
 file manager and drop them on it. Each one opens in the window it was dropped
 on. Of more than 1,024 dropped at once, the first 1,024 open and the echo area
 says how many were left out. If you want these opened safely, which is the
-careful way described in chapter 12, set =*open-dropped-files-safely*=. With
+careful way described in chapter 13, set =*open-dropped-files-safely*=. With
 ~C-u~ before ~C-x C-f~ a file opens safely too. ~M-x find-file-safely~ does the
 same.
 
@@ -153,7 +153,7 @@ instance one ending =.age=, is refused when you save it, because the text
 would be there to read. Names that end =.gpg= are encrypted every time they
 are saved.
 The file gets the permissions your account normally gives a new file. A
-directory listing, chapter 10, can show a file's permissions.
+directory listing, chapter 11, can show a file's permissions.
 
 ** Saving
 
@@ -162,7 +162,7 @@ file's name, and the mode line goes from =[*]= to =[-]=. If there is nothing to
 save, it says =(No changes need to be saved)= and writes nothing. A buffer with
 no file asks where to put it, in the same way as ~C-x C-f~ asks.
 
-Chapter 7 described ~C-x s~, which saves every file with changes after one
+Chapter 8 described ~C-x s~, which saves every file with changes after one
 question, and ~C-x C-c~, which asks before it leaves.
 
 *** What a save does with your file
@@ -175,7 +175,7 @@ one, even after a power cut, and a save that fails halfway leaves nothing
 behind.
 
 There is no backup copy, so you will find no =letter.txt~= next to
-=letter.txt=. The safety net for a crash is the auto-saved copy of chapter 7,
+=letter.txt=. The safety net for a crash is the auto-saved copy of chapter 8,
 and the safety net for a mistake is undo. A rewritten file is easier to see
 than a backup would be, since Tuatara asks before it writes over a file that
 changed behind its back.
@@ -184,7 +184,7 @@ A few files cannot be replaced by a new file without losing something. These
 are files with more than one name (hard links), files whose owner or group your
 account cannot give to a new file, and a few special files that the system
 makes up. (A file with another name in an evidence directory is not written at
-all; chapter 12.) Tuatara writes these in place, after copying the old text to a spare
+all; chapter 13.) Tuatara writes these in place, after copying the old text to a spare
 copy of its own. If the write fails, the spare copy is kept and its name is
 said. On the few file systems that take no renamed file, a new file is written in
 place too. If the disk fills up part of the way, the part is taken away again, or
@@ -208,12 +208,12 @@ refused before anything is asked.
 
 A question that cannot be undone, such as writing over a file that exists, is
 answered by typing =yes= or =no= and pressing ~RET~. This is the same as for
-leaving with changes unsaved, described in chapter 1.
+leaving with changes unsaved, described in chapter 2.
 
 A large buffer takes time to write. If the save takes longer than half a second,
 Tuatara carries on in the background and the mode line shows =Saving= and a
 percentage. You can keep typing. Leaving Tuatara waits for saves still running.
-=*ext4-save-in-place*= is for very large files, which chapter 11 explains.
+=*ext4-save-in-place*= is for very large files, which chapter 12 explains.
 
 #+table: commands save-buffer
 
@@ -267,7 +267,7 @@ If you turn read-only off in a file you may not write, the save still asks
 =Save write-protected ...?= and the system may refuse.
 
 A file opened safely is read-only too, and so are files in evidence directories.
-Those are the subject of chapter 12.
+Those are the subject of chapter 13.
 
 #+table: commands read-only-mode end-safe-visit
 
@@ -399,7 +399,7 @@ for it. The cursor starts before it, and so does what you type there: press
 leave the mark first. Deleting the mark, or everything, takes it out of the
 file.
 
-A setting described in chapter 12 shows characters that draw nothing as their
+A setting described in chapter 13 shows characters that draw nothing as their
 codes, in files opened safely. It helps you find what a file hides.
 
 ** Files with formatted names
@@ -409,7 +409,7 @@ formatted name has three parts: the moment it was made, a title, and some
 keywords. The scheme follows Denote, a package for Emacs, so such names read the
 same in both editors.
 
-#+caption: Figure 9.1. A formatted name, in three parts and an end.
+#+caption: Figure 10.1. A formatted name, in three parts and an end.
 #+name: fig-formatted-name
 #+begin_example
  20261109T091500--letter-to-the-council__letters_house.org
@@ -503,7 +503,7 @@ Giving no keywords takes them off every file, after a question.
 #+table: faces :completion-formatted-keywords
 
 The other commands that work on these files, such as searching their text and
-writing links between them, are described with Org in chapter 14.
+writing links between them, are described with Org in chapter 15.
 
 *** Settings for new files
 
@@ -578,10 +578,10 @@ your own keys. It sends nothing else to the machine: it runs no commands there.
 Everything is done in the background, so Tuatara never waits for a slow
 connection.
 
-This is not the daemon of chapter 18, which runs the whole editor on the other
+This is not the daemon of chapter 19, which runs the whole editor on the other
 machine. Here Tuatara runs on your computer, and only the files are elsewhere.
 
-#+caption: Figure 9.2. The file stays on the server; you work on a private copy.
+#+caption: Figure 10.2. The file stays on the server; you work on a private copy.
 #+name: fig-remote-file
 #+begin_example
    Your computer                              The server, pinetree
@@ -636,7 +636,7 @@ so that opening the file again need not fetch it again (see "The cache" below).
 A file on another machine has no git marks, no language server, no auto-saved
 copy and no build, since those would read what is around the file, and what is
 around it is not here. A file's own settings are taken only from a machine you
-trust, listed by =M-x server-manager=, chapter 18. Each request has
+trust, listed by =M-x server-manager=, chapter 19. Each request has
 =*remote-seconds*= to be answered, 30 as standard. Past that, the work in hand
 fails and says so.
 
@@ -675,7 +675,7 @@ type never asks anything. The question comes when you press ~RET~. If a
 connection takes more than a second, the echo area says =Connecting to
 pinetree...= until it is made or has failed.
 
-#+caption: Figure 9.3. The first connection: question above, prompt below.
+#+caption: Figure 10.3. The first connection: question above, prompt below.
 #+name: fig-ssh-question
 #+begin_example
   ssh to pinetree
@@ -700,7 +700,7 @@ always said to be perhaps the server's. A changed key is the sign of a machine
 that has been replaced, or of one pretending to be it. Ask the person who runs
 the server. A key marked as revoked in your known hosts is said to be so: do not
 connect. Your own =LogLevel= in =~/.ssh/config= changes none of this. Fetching,
-pulling and pushing with git over ssh ask in the same way (chapter 15).
+pulling and pushing with git over ssh ask in the same way (chapter 16).
 
 If you go through a jump host (=ProxyJump=), ssh connects to it itself. What it
 writes about the jump host, a changed key among it, is shown whole but said to
@@ -726,11 +726,11 @@ with a message that the question was not answered. Nothing is left running.
 *** Directories and previews on a server
 
 ~C-x C-f /ssh:pinetree:/srv/notes/ RET~, or ~C-x d~ with that name, lists the
-directory as one is listed on your computer. Chapter 10 describes the list. What
+directory as one is listed on your computer. Chapter 11 describes the list. What
 would read many files, or keep watching them, is left out on a server: there is
 no git column, and the list is read again after each change you make, not as
 files change. ~S~ does show sizes there, read in the background a directory at
-a time over the same connection, with nothing run on the server; chapter 10
+a time over the same connection, with nothing run on the server; chapter 11
 says how they may differ from sizes on your computer. ~g h~ lists your home
 directory on the server, and ~g l~ the directory listed before. In the buffer
 of a file on the server, ~C-x C-j~ lists its directory there, with the cursor
@@ -756,7 +756,7 @@ two accounts, copy the file, then delete it.
 
 Evidence directories may be on a server as well. An entry of
 =*evidence-directories*= may name a directory there, and files in it open safely
-and are never saved. Chapter 12 describes it.
+and are never saved. Chapter 13 describes it.
 
 #+begin_try Try it, with notes on a server called pinetree
 These steps need a machine you can reach with ssh. Use your own name for
@@ -787,7 +787,7 @@ These steps need a machine you can reach with ssh. Use your own name for
 *** The cache
 
 Some work takes long to do and is worth keeping: a large file fetched from a
-server, or a mailbox that readpst has taken apart (chapter 19). Tuatara keeps
+server, or a mailbox that readpst has taken apart (chapter 20). Tuatara keeps
 such work in its cache directory after you close the buffer, as an entry of
 the cache, so that you can go on with it later without doing it again. Each
 entry is a directory of its own that only you can read.
@@ -836,7 +836,7 @@ On a file system that keeps no locks (some network drives), Tuatara cannot tell
 whether another session uses an entry, so nothing in the cache is cleared there,
 by itself or when you ask. Quit every Tuatara and delete it by hand instead.
 
-The index of a directory kept read (chapter 6) is an entry too. It is in use
+The index of a directory kept read (chapter 7) is an entry too. It is in use
 while a search reads it or while Tuatara reads the directory again, and its
 last use is when the search or the reading ended. The index of a directory you
 no longer keep read is cleared by the same rule. If a session still keeps the
@@ -866,7 +866,7 @@ the list may take a moment to fill. In the list:
 - ~r~ lists the cache again, and ~q~ closes the list.
 
 ~M-x forget-core-cache~ empties the whole cache at once, after asking (chapter
-20).
+21).
 
 Nothing outside the cache directory is ever deleted from the list, and nothing
 is followed through a link. A pin can keep only a directory in the cache.
@@ -1148,7 +1148,7 @@ a section. ~M-x gpg-keys-import~ and
 ~M-x gpg-keys-export~ writes the public part of marked keys to a file, and
 ~M-x gpg-keys-insert~ puts it at the cursor in the buffer the list was opened
 from. Both work in the list of keys alone, and say so elsewhere. The directory
-list (chapter 10) has keys for the same jobs on files.
+list (chapter 11) has keys for the same jobs on files.
 
 #+begin_try Try it, with an encrypted note
 1. In a terminal, make a note:
@@ -1193,7 +1193,7 @@ A file is untrusted when it is in an evidence directory or in one of
 =*untrusted-directories*=, which holds your download directory, removable
 drives and the temporary directories as standard, or when it is a copy
 Tuatara made of an outside file or a file marked as come from outside
-(chapter 12). Links are followed first: a link in your notes that leads into
+(chapter 13). Links are followed first: a link in your notes that leads into
 your downloads is untrusted too. Tuatara asks before opening an untrusted file,
 such as =Open photo.png in the desktop's program?=, with the file's kind and
 what each answer does shown below the question. The answer is typed and ended
@@ -1240,7 +1240,7 @@ the list to the root directory (every file then opens safely too):
 directories can be added beside it, such as ='(:downloads "~/mail/")=. With
 =nil=, only the files in evidence directories are untrusted. The same setting
 decides which files open safely and which notes' exports take files from
-elsewhere (chapter 12).
+elsewhere (chapter 13).
 
 To use another program for a kind, set =*open-externally-programs*= to a list
 of a type and a program:
@@ -1264,7 +1264,7 @@ is =xdg-open= as standard.
 ~tuatara letter.txt~ opens the file in the terminal you typed it in. Several
 names open several buffers, the first one shown. ~tuatara --gui letter.txt~
 opens a window of its own instead. Other files you had open, if you keep a
-session as chapter 7 described, are opened behind the ones you named.
+session as chapter 8 described, are opened behind the ones you named.
 
 A number with a plus before a file name says which line to start on. ~tuatara
 +2 letter.txt~ opens the letter with the cursor on its second line. ~+2:5~ adds
@@ -1273,7 +1273,7 @@ line, and says so. You can name a line for each file: ~tuatara +120 main.lisp
 +3 notes.org~.
 
 ~tuatara --safe letter.txt~, or ~-R~ for short, opens the files safely, as
-described in chapter 12: read-only, with nothing in them acted on. It holds
+described in chapter 13: read-only, with nothing in them acted on. It holds
 for every file in that command. ~--hex~ opens them in the hex view instead of as
 text. A single =-= reads what another program sends: =ls | tuatara -= shows the
 output in a buffer called =*stdin*=. After =--=, every word is a file, so
@@ -1282,7 +1282,7 @@ before =--=. ~--safe~ and ~--hex~ hold for every file of the call, and are
 refused with ~--diff~, ~--merge~ and ~--tutor~, which open no files of their
 own.
 
-~tuatara --tutor~ starts in the tutor, chapter 8. ~tuatara -Q~, or ~--no-init~,
+~tuatara --tutor~ starts in the tutor, chapter 9. ~tuatara -Q~, or ~--no-init~,
 starts without the init file and so without packages. What Tuatara keeps
 between sessions is kept apart for that run, and the real files are neither
 read nor changed. Use it to see how Tuatara behaves with none of your settings.
@@ -1299,7 +1299,7 @@ one value given twice with two values, such as =--daemon=a --daemon=b=.
 
 The table at the end of this section lists every option, as ~tuatara --help~
 does. The ones that start the daemon, make a client, compare files or merge
-them are explained in chapters 15 and 18.
+them are explained in chapters 16 and 19.
 
 #+begin_try Try it, with a letter
 1. In a terminal, make a letter of five lines:

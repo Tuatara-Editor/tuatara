@@ -606,7 +606,9 @@ package most often needs:
   created, never written over a file or a link already there.
   =call-with-free-file= makes a new file under a name not taken (=(2)=,
   =(3)= added as a copy's name is) and hands its descriptor to the package
-  to write, as an export of many items into one file does.
+  to write, as an export of many items into one file does; with =:whole=
+  the file has its name only once all of it is on the disk.
+  =writable-p= says whether anything can be written in a directory.
   =append-to-file= adds a line to a file in one write, so that sessions
   side by side never cut into each other's lines (a journal), and
   =call-with-state-lock= holds a file's lock while it is rewritten.
@@ -640,9 +642,12 @@ package most often needs:
   why nothing may be written in a directory, or NIL. Tuatara's own writes
   refuse such directories by themselves (=writing-refused=, a
   =file-system-error=); a package asks first only to say so before it begins.
-  =link-in-evidence= gives the first link in evidence on the way to a path,
-  which is not to be followed. =with-places-looked-at-once= has several questions
-  answered by one look at the disk.
+  =link-in-evidence= gives the first link on the way to a path that is, or may
+  be, evidence, which is not to be followed, and what it is in words. =with-places-looked-at-once= has
+  several questions answered by one look at the disk. =evidence-entries= gives
+  every entry of the setting as it is read, with where to look for the
+  directories it marks, a test of one, and the reason when an entry is not in
+  force, or not beyond a link in evidence that it goes by.
 - Paths :: =native=, =expand-path=, =parent-path=, =path-join=,
   =slash-ended=, =path-within-p= (inside a directory, =..= taken into
   account), =native-file-name=, =native-file-stem=, =native-file-type=.
@@ -703,7 +708,9 @@ package most often needs:
 - Background work :: =start-job-thread=, =job-check-stop= and
   =running-percent=: the editor never waits on a package. =work-later=
   runs a function in the background and hands what it gave, or why it gave
-  nothing, to a function on the editor's thread.
+  nothing, to a function on the editor's thread. That function asks a
+  question through =defer-action=, which runs it as the editor's next
+  command.
 - Files from outside :: =copy-out-later= writes a file copied out (with
   =:pieces=, a piece at a time, a large one never held whole), never
   over one, in an evidence directory, beside the files it is about or
@@ -715,7 +722,17 @@ package most often needs:
   as data. =file-octets-shown-p= says whether a buffer's text is its file's
   own octets. =known-file-sha256= gives the session's sum of a file
   unchanged since, =sha256-hex-p= tells one, and =file-text= with
-  =:follow nil= never reads through a link.
+  =:follow nil= never reads through a link. =file-sum= sums a file on the
+  thread that asks, by SHA-256, or by SHA-1 or MD5 to check a sum someone
+  else made, and says why when there is no sum. With =:same-as=, the stamp
+  of a file or a directory met before, =file-sum=, =file-octets=,
+  =call-with-file= and =directory-entries= refuse another one put in its
+  place meanwhile, and =write-new-file= with =:links nil= writes no file
+  where a link put on the way would lead. =drive-refuses-p= tells a write that
+  failed as the drive is full, read-only or gone from one that failed for
+  that file or directory alone. =map-file-lines= gives a
+  file's lines one at a time, so that a list of any length is read in the
+  memory of a line.
 - Painting a window's text :: =add-highlight-function= has a function of
   the window's rows give ranges of text and the faces to paint them in, in
   a layer (=:lasting= for what stays until taken away, under selections and

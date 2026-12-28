@@ -79,22 +79,6 @@ none of them at all."
   "True when DIRECTORY, a real path, is not your home directory nor one it is in."
   (not (tuatara.io:path-within-p (real-directory-name (tuatara.io:native (user-homedir-pathname))) directory)))
 
-(defun configuration-place-p (place)
-  "True when PLACE, a native name, is Tuatara's own configuration: in its directory
-\(CONFIG-PATH), as written or where that really is, unless it holds your home
-directory; or the init file (CONFIG-FILE), wherever that is, or what saving it
-puts beside it, which has its name within its own."
-  (let ((init (tuatara.io:native (config-file))))
-    (flet ((beside-p (file)
-             (and (string= (tuatara.io:parent-path place) (tuatara.io:parent-path file))
-                  (search (tuatara.io:native-file-name file) (tuatara.io:native-file-name place)))))
-      (and (or (let* ((written (config-path "")) (real (real-directory-name written)))
-                 (and (home-outside-p real)
-                      (or (tuatara.io:path-within-p place written) (tuatara.io:path-within-p place real))))
-               (beside-p init)
-               (beside-p (tuatara.io:real-path-so-far init)))
-           t))))
-
 (defun name-from-root (path)
   "PATH as a native name from the root, a relative one from the process's own
 directory, . and .. left in it."
@@ -107,6 +91,10 @@ directory, . and .. left in it."
   "PATH as a native name from the root (NAME-FROM-ROOT), . and .. taken out."
   (tuatara.io:clean-path (name-from-root path)))
 
+(defun leads-back-p (path)
+  "True when PATH, a native name, has a .. in it."
+  (and (search ".." path) (member ".." (uiop:split-string path :separator "/") :test #'string=) t))
+
 (defun path-led-back (path)
   "Where PATH leads when it has a .. in it, as the system takes it: a link before the
 .. followed first, so that work/link/../a is beside where the link leads; a
@@ -116,6 +104,10 @@ native name, its last name as written. NIL for a path without one."
     (when last
       (format nil "~a~{/~a~}" (tuatara.io:real-path-so-far (format nil "~{~a~^/~}" (subseq names 0 (1+ last))))
               (nthcdr (1+ last) names)))))
+
+(defun link-stamp-p (stamp)
+  "True when STAMP, a STAMP or NIL, is a symbolic link's."
+  (and stamp (eq :symlink (tuatara.io:stamp-kind stamp))))
 
 (defun several-names-p (stamp)
   "True when the file with STAMP has more than one name (hard links). A directory
@@ -157,7 +149,7 @@ letters, as names compare without regard to either."
 (defun refuse-leading-back (path)
   "Refuse PATH, in an entry of *EVIDENCE-DIRECTORIES*, when it has a .. in it: where
 that leads depends on the links before it."
-  (when (member ".." (uiop:split-string path :separator "/") :test #'string=)
+  (when (leads-back-p path)
     (refuse "~s has .. in it: write the path without" path)))
 
 (defun path-entry-named (given)
@@ -251,6 +243,17 @@ and no * or ?, which stand for nothing in a name."
   (and (stringp name) (plusp (length name)) (not (find-if (lambda (char) (find char "/*?")) name))
        (not (member name '("." "..") :test #'string=))))
 
+(defun last-names (path count)
+  "The last COUNT names of PATH, a path with no / at its end, in order, and as a second
+value what is before them, with no / at its end; NIL twice when it has fewer, as / has.
+Complexity: a look at the end of PATH, and a copy of it."
+  (let ((names '()) (end (if (string= path "/") 0 (length path))))
+    (dotimes (i count (values names (subseq path 0 end)))
+      (let ((slash (position #\/ path :end end :from-end t)))
+        (unless slash (return (values nil nil)))
+        (push (subseq path (1+ slash) end) names)
+        (setf end slash)))))
+
 (defun within-entry-p (directory within)
   "True when DIRECTORY is WITHIN or in it, whatever the case; WITHIN NIL holds all."
   (or (null within) (within-directory-p directory (list within))))
@@ -270,8 +273,8 @@ anywhere when that is NIL."
 (defun name-matcher (regex scanner)
   "A function of a name, true when SCANNER, compiled from REGEX, matches it. As one
 can take minutes over a long name it nearly matches, each name is given
-*ENTRY-MATCH-SECONDS*, and as long once more; past them an error says that it cannot be told, at once
-when that name is asked of again.
+*ENTRY-MATCH-SECONDS*, and as long once more; past them an error says that it
+cannot be told, at once when that name is asked of again.
 Complexity: a match, and a timer beside it."
   (let ((given-up (make-hash-table :test 'equal :synchronized t)))
     (flet ((give-up (name)
@@ -290,7 +293,7 @@ Complexity: a match, and a timer beside it."
   "A function true of each directory in WITHIN whose whole name REGEX matches,
 whatever the case, or with THEN, a directory's name or path, of the one of that
 name in it. A line end in a name counts as a space too, as . matches none.
-Complexity of each question: two matches at most, whatever the path's length."
+Complexity of each question: two matches at most, however many names the path has."
   (unless (and (stringp regex) (plusp (length regex))) (refuse ":regex ~s is not a pattern" regex))
   (when (find #\/ regex) (refuse ":regex ~s has a / in it, and is matched against one name, which has none" regex))
   (unless (or (null then)
@@ -307,11 +310,11 @@ Complexity of each question: two matches at most, whatever the path's length."
     (let ((matches-p (name-matcher regex (compiled (format nil "\\A(?:~a)\\z" (nfc-name regex)))))
           (below (and then (glob-components (nfc-name then)))))
       (lambda (directory)
-        (let* ((names (glob-components directory)) (place (- (length names) (length below) 1)))
-          (and (>= place 0)
-               (every #'string-equal below (nthcdr (1+ place) names))
-               (let ((name (nth place names)))
-                 (and (within-entry-p (format nil "~{/~a~}" (subseq names 0 (1+ place))) within)
+        (multiple-value-bind (names above) (last-names directory (1+ (length below)))
+          (and names
+               (every #'string-equal below (rest names))
+               (let ((name (first names)))
+                 (and (within-entry-p (concatenate 'string above "/" name) within)
                       (or (funcall matches-p name)
                           (and (find-if #'line-end-p name)
                                (funcall matches-p (substitute-if #\Space #'line-end-p name))))))
@@ -372,7 +375,9 @@ PARTS MOUNT), the entry as written.")
   (agreed '() :documentation "What you said to write by while its drive does not answer, each (ENTRY . MOUNT).")
   (trees (make-hash-table :test 'equal :synchronized t)
          :documentation "The TREE-ANSWER of each directory DIRECTORY-HOLDS-EVIDENCE-P was asked of, by its path.")
-  (silent '() :documentation "Each drive that did not answer, (PLACE . WHEN), in internal real time."))
+  (silent '() :documentation "Each drive that did not answer, (PLACE . WHEN), in internal real time.")
+  (last-look nil :documentation "The last PLACES-LOOK that may be taken again while the disk stands so
+\(LOOK-TAKEN-AGAIN), or NIL."))
 
 (define-record (tree-answer (:constructor make-tree-answer ()) (:copier nil))
   "Whether a directory holds evidence, as last looked for (DIRECTORY-HOLDS-EVIDENCE-P)."
@@ -434,7 +439,7 @@ a generation (EVIDENCE-GENERATION); NIL at once when it names nothing."
 
 ;;; One look at the disk
 
-(define-record (places-look (:constructor make-places-look (kept made)) (:copier nil))
+(define-record (places-look (:constructor make-places-look (kept made)))
   "What the disk shows of the marked directories at one moment."
   (kept nil :documentation "The KEPT-PLACES it was taken for.")
   (made 0 :documentation "When it was begun, in internal real time.")
@@ -444,10 +449,13 @@ a generation (EVIDENCE-GENERATION); NIL at once when it names nothing."
             :documentation "Where each mounted directory of a drive is mounted, by where it is on it (DRIVE-PLACE), with
 no / at the end.")
   (seen nil :documentation "The mount in force at each such place, or :NONE (LOOK-MOUNT).")
+  (depth 0 :documentation "The most names in a path that MOUNT-AT, SHOWN-AT or DRIVES has something for.")
   (fronts (make-hash-table :test 'equal)
           :documentation "Where entries go on by names: for a directory (FOLDED-NAME, \"\" for the root), each (PARTS
 . KEPT-ENTRY), PARTS the names still to match below it.")
-  (front-depth 0 :documentation "The most names in a directory FRONTS has something for.")
+  (front-sizes '()
+               :documentation "How many names PARTS may be in FRONTS and DRIVE-FRONTS, each number once, the least
+first.")
   (starts '()
           :documentation "Where the fixed fronts of patterns really are, each (REAL WRITTEN KEPT-ENTRY).")
   (waiting '() :documentation "Entries not followed onto a far drive, each (KEPT-ENTRY PLACE PARTS MOUNT).")
@@ -457,13 +465,37 @@ no / at the end.")
 at every place the drive is mounted.")
   (drive-fronts (make-hash-table :test 'equal) :documentation "FRONTS by where they are on their drives.")
   (unlisted '() :documentation "A mark for each directory on an entry's way that could not be listed.")
+  (unread-links '()
+                :documentation "Each link in evidence that an entry's way goes by, which is not read: (KEPT-ENTRY
+LINK).")
   (names (make-hash-table :test 'equal)
          :documentation "What MARKED-NAMES gave, both values in a list, by the numbers of the far drive it was asked
-for, or :HERE; and by a device's number what MARK-MOVED gave, in a list."))
+for, or :HERE; and by a device's number what MARK-MOVED gave, in a list.")
+  (examined '()
+            :documentation "What it was told by, for one that may be taken again: each (PATH STAMP . CHANGE-P), as
+STAMP-STANDS-P has them.")
+  (marked 0 :documentation "How many marked directories DRIVES was made of."))
 
 (defparameter *places-look-seconds* 1
   "How many seconds one look at the disk serves the steps of an operation before
 it is taken anew.")
+
+(defvar *places-examined* nil
+  "While a look at the disk is taken, what was examined for it: by path, (STAMP
+USE . NAMES). USE is :CHANGE when the look holds only while nothing about the
+place changes, :SAME while the same thing is there, NIL when that is told by
+the directory it is in; NAMES, for a directory gone through, are its entries'
+in a list of one, or NIL. True for the key :FAILED once something could not be
+examined.")
+
+(defun note-examined (place stamp use)
+  "Note that PLACE, a path, was examined for the look being taken and has STAMP, or is
+not there when that is NIL, for USE (*PLACES-EXAMINED*). Its record there."
+  (when *places-examined*
+    (let ((record (or (gethash place *places-examined*)
+                      (setf (gethash place *places-examined*) (list* stamp nil nil)))))
+      (when (or (eq use :change) (null (second record))) (setf (second record) use))
+      record)))
 
 (defun map-names-up (path function)
   "Call FUNCTION with PATH, a path from the root with no / at its end, and with
@@ -473,11 +505,22 @@ that value."
         while (and end (plusp end))
         thereis (funcall function (subseq path 0 end))))
 
+(defun path-top (path most)
+  "PATH, from the root or from its drive's numbers, up to its first MOST names."
+  (let ((end (position #\/ path)))
+    (loop repeat most
+          while end
+          do (setf end (position #\/ path :start (1+ end))))
+    (subseq path 0 end)))
+
 (defun look-mount (look place)
   "The mount of LOOK that PLACE, a real path, is seen in (MOUNT-SEEN), or NIL.
-Complexity: a table read for each name of PLACE; the first time for a place
-something is mounted at, once through the mounts at it and above it."
-  (let* ((at (or (map-names-up place (lambda (above) (and (gethash above (places-look-mount-at look)) above))) "/"))
+Complexity: a table read for each name of PLACE as deep as the deepest mount;
+the first time for a place something is mounted at, once through the mounts at it
+and above it."
+  (let* ((at (or (map-names-up (path-top place (places-look-depth look))
+                               (lambda (above) (and (gethash above (places-look-mount-at look)) above)))
+                 "/"))
          (seen (or (gethash at (places-look-seen look))
                    (setf (gethash at (places-look-seen look))
                          (let ((over (and (string/= at "/") (gethash "/" (places-look-mount-at look)))))
@@ -505,14 +548,16 @@ the same for every place it is mounted at. NIL when no mount is known for it."
   "The other paths that PLACE, a real path, is seen by, its drive or a directory of it
 being mounted in several places; and as a second value, true when PLACE is where
 its own mount begins, so that what it is in on the drive is not above it here.
-Complexity: a table read for each name of PLACE on its drive."
+Complexity: a table read for each name of PLACE on its drive, as deep as the
+deepest directory of one that is mounted."
   (let ((there (drive-place look place)) (others '()))
     (when there
-      (map-names-up there (lambda (above)
-                            (dolist (mounted (gethash above (places-look-shown-at look)))
-                              (let ((other (concatenate 'string mounted (subseq there (length above)))))
-                                (unless (string= other place) (push (if (string= other "") "/" other) others))))
-                            nil))
+      (map-names-up (path-top there (places-look-depth look))
+                    (lambda (above)
+                      (dolist (mounted (gethash above (places-look-shown-at look)))
+                        (let ((other (concatenate 'string mounted (subseq there (length above)))))
+                          (unless (string= other place) (push (if (string= other "") "/" other) others))))
+                      nil))
       (values others (string= place (tuatara.io:without-end-slash (third (look-mount look place))))))))
 
 (defun stamp-key (stamp)
@@ -534,11 +579,27 @@ it is there, by its device and inode, in LOOK and from now on. Its mark."
       (clrhash (places-look-answers look)))
     mark))
 
+(defun note-front-size (look parts)
+  "Note in LOOK how many names PARTS are, those of a front of its."
+  (let ((size (length parts)))
+    (unless (member size (places-look-front-sizes look))
+      (setf (places-look-front-sizes look) (sort (cons size (copy-list (places-look-front-sizes look))) #'<)))))
+
+(defun front-met (look fronts path key)
+  "The entry of the one of FRONTS, a table of LOOK (PLACES-LOOK-FRONTS), that goes on by
+the last names of PATH, looked for by KEY of what is before them; else NIL.
+Complexity: a table read for each length its fronts have, whatever PATH's."
+  (loop for size in (places-look-front-sizes look)
+        thereis (multiple-value-bind (names above) (last-names path size)
+                  (and above
+                       (cdr (find-if (lambda (front) (parts-below-p (car front) names))
+                                     (gethash (funcall key above) fronts)))))))
+
 (defun add-front (look place parts entry)
   "Have LOOK tell by names that ENTRY goes on by PARTS below PLACE, a real path."
   (pushnew (cons parts entry) (gethash (folded-name (if (string= place "/") "" place)) (places-look-fronts look))
            :test #'equal)
-  (alexandria:maxf (places-look-front-depth look) (count #\/ (string-right-trim "/" place)))
+  (note-front-size look parts)
   (clrhash (places-look-answers look)))
 
 (defun part-matches-p (part name)
@@ -548,16 +609,18 @@ it is there, by its device and inode, in LOOK and from now on. Its mark."
 (defun real-place-so-far (look place &optional far)
   "Where PLACE, a path from the root, really is, its last name followed too: a
 real path with no / at its end. NIL when a link on the way is in a marked
-directory, as such a one is not read, or cannot be followed, :NOWHERE then a
-second value. When the way comes onto a far drive, the place there and, as a
-second value, the names left."
+directory, as such a one is not read, :MARKED then a second value and the link a
+third, or when one cannot be followed, :NOWHERE then a second value. A link that
+is itself marked by its name, as one put where a marked directory was, is
+followed: it is no part of what is in the directory. When the way comes onto a
+far drive, the place there and, as a second value, the names left."
   (let* ((reached "/")
          (ended (map-path-places place
                                  (lambda (there stamp)
-                                   (declare (ignore stamp))
-                                   (setf reached there)
-                                   ;; PLACE itself may be named as evidence: where it leads is what is wanted
-                                   (and (string/= there place) (named-mark look there) :marked))
+                                   (let ((link-p (link-stamp-p stamp)))
+                                     (note-examined there stamp (if link-p :change :same))
+                                     (setf reached there)
+                                     (and link-p (named-mark look (directory-above there)) :marked)))
                                  :follow t
                                  :nowhere (constantly :nowhere)
                                  :stop (lambda (there names)
@@ -565,12 +628,63 @@ second value, the names left."
                                            (and mount (not (equal mount far)) (list there names)))))))
     (cond ((null ended) reached)
           ((consp ended) (values-list ended))
-          ((eq ended :nowhere) (values nil :nowhere)))))
+          ((eq ended :marked) (values nil :marked reached))
+          (t (values nil :nowhere)))))
+
+(defun place-led-to (look entry link far)
+  "Where LINK, met on the way of ENTRY, leads, as REAL-PLACE-SO-FAR has it; a link on
+the way that is in evidence, and so is not read, is noted in LOOK with ENTRY."
+  (multiple-value-bind (real left unread) (real-place-so-far look link far)
+    (when unread
+      (pushnew (list entry unread) (places-look-unread-links look) :test #'equal))
+    (values real left)))
 
 (defun names-matched (part names pattern-p)
   "Those of NAMES, the entries of a directory, that PART, one name of an entry's
 path, stands for: as a pattern with PATTERN-P, else as the name it is."
   (remove-if-not (lambda (name) (if pattern-p (part-matches-p part name) (string-equal part (nfc-name name)))) names))
+
+(defun note-not-examined ()
+  "Note that something could not be examined or listed for the look being taken."
+  (when *places-examined* (setf (gethash :failed *places-examined*) t)))
+
+(defun stamp-noted (place use)
+  "The stamp of what is at PLACE, a path, a link there not followed, or NIL when nothing
+is; examined once for the look being taken and noted for USE (NOTE-EXAMINED). A
+FILE-SYSTEM-ERROR when that cannot be told."
+  (if (and *places-examined* (gethash place *places-examined*))
+      (first (note-examined place nil use))
+      (let ((stamp (handler-bind ((tuatara.io:file-system-error (lambda (e) (declare (ignore e)) (note-not-examined))))
+                     (tuatara.io:path-stamp place :follow nil))))
+        (note-examined place stamp use)
+        stamp)))
+
+(defun names-noted (place)
+  "The names in the directory PLACE, a path, as TUATARA.IO:DIRECTORY-NAMES gives them, with
+why there are none; listed once for the look being taken, and any change of it
+noted as one that counts."
+  (let ((record (note-examined place nil :change)))
+    (if (cddr record)
+        (third record)
+        (multiple-value-bind (names why errno) (tuatara.io:directory-names (tuatara.io:slash-ended place))
+          ;; that nothing is there, noted already, shows when something is
+          (cond (why (unless (and record (null (first record)) (tuatara.io:errno-missing-p errno))
+                       (note-not-examined)))
+                (record (setf (cddr record) (list names))))
+          (values names why errno)))))
+
+(defun note-unlisted (look entry place why errno far)
+  "Note in LOOK that PLACE, a directory on the way of ENTRY, cannot be listed or looked
+in for WHY and ERRNO, so that it is itself held: nothing when it is not there, and
+:DRIVE, no note made, for a fault of the drive mounted as FAR. A FILE-SYSTEM-ERROR
+when nothing more can be opened, as nothing at all can be told then."
+  (cond ((member errno (list sb-posix:emfile sb-posix:enfile sb-posix:enomem))
+         (error 'tuatara.io:file-system-error :operation "list" :path place :reason why))
+        ((tuatara.io:errno-missing-p errno) nil)
+        ;; no leave to look is an answer; any other failure is the drive's
+        ((and far (not (member errno (list sb-posix:eacces sb-posix:eperm)))) :drive)
+        (t (push (make-place-mark :unlisted place (kept-entry-given entry) why) (places-look-unlisted look))
+           :held)))
 
 (defun follow-entry (look entry place parts &key far &aux (whole t))
   "Go on from PLACE, a real path (\"\" for the root), by PARTS, the names of ENTRY
@@ -585,72 +699,72 @@ Complexity: a look at each directory matched, and one through each directory a *
 is matched in."
   (labels ((arrive (place)
              (if (eq (kept-entry-kind entry) :path)
-                 (mark-directory look (if (string= place "") "/" place) (kept-entry-given entry))
+                 (let ((place (if (string= place "") "/" place)))
+                   (mark-directory look place (kept-entry-given entry) (examined place nil)))
                  (pushnew (list place (format nil "~{/~a~}" (kept-entry-parts entry)) entry)
                           (places-look-starts look) :test #'equal)))
            (far-p (place)
              (let ((mount (far-mount look place))) (and mount (not (equal mount far)) mount)))
            (wait (place parts mount) (push (list entry place parts mount) (places-look-waiting look)))
            (names (place part starred)
+             ;; second value, true when they were read from the directory
              (let ((special (and (eq (kept-entry-kind entry) :path) (find-if (lambda (c) (find c "*?[\\")) part))))
                ;; on the way to the first * the name as written is enough; past it, one written with other
                ;; capitals may be a link that leads elsewhere
                (if (and (not special) (not starred) (examined (concatenate 'string place "/" part)))
                    (list part)
-                   (multiple-value-bind (names why errno) (tuatara.io:directory-names (tuatara.io:slash-ended place))
+                   (multiple-value-bind (names why errno) (listed (if (string= place "") "/" place))
                      (when why (unlisted place why errno))
                      (if (and why (not special))
                          (list part)
-                         (names-matched part names special))))))
+                         (values (names-matched part names special) t))))))
+           (listed (place) (when *places-examined* (examined place)) (names-noted place))
            (unlisted (place why errno)
-             ;; none left to open is no fault of this directory: nothing at all can be told then
-             (when (member errno (list sb-posix:emfile sb-posix:enfile sb-posix:enomem))
-               (error 'tuatara.io:file-system-error :operation "list" :path place :reason why))
-             (cond
-               ((tuatara.io:errno-missing-p errno))
-               ;; no leave to look is an answer; any other failure is the drive's
-               ((and far (not (member errno (list sb-posix:eacces sb-posix:eperm)))) (setf whole nil))
-               (t (push (make-place-mark :unlisted place (kept-entry-given entry) why) (places-look-unlisted look)))))
-           (examined (place)
-             (handler-case (tuatara.io:path-stamp place :follow nil)
+             (when (eq :drive (note-unlisted look entry place why errno far)) (setf whole nil)))
+           (tried (place function)
+             (handler-case (funcall function)
                (tuatara.io:file-system-error (e)
-                 (unlisted (directory-above place) (tuatara.io:file-system-error-reason e)
-                           (tuatara.io:file-system-error-errno e))
+                 (unlisted place (tuatara.io:file-system-error-reason e) (tuatara.io:file-system-error-errno e))
                  nil)))
+           (examined (place &optional (use :same))
+             (tried (directory-above place) (lambda () (stamp-noted place use))))
            (enter (place parts starred)
              (if (null parts)
                  (arrive place)
                  (let ((there (and (eq (kept-entry-kind entry) :path)
                                    (drive-place look (if (string= place "") "/" place)))))
                    ;; what is made below it later may be named through another mount of the drive
-                   (when there (push (cons parts entry) (gethash there (places-look-drive-fronts look))))))
+                   (when there
+                     (note-front-size look parts)
+                     (push (cons parts entry) (gethash there (places-look-drive-fronts look))))))
              (when parts
                  (let ((mount (far-p (concatenate 'string place "/" (first parts)))))
                    (if mount
                        (wait place parts mount)
-                       (dolist (name (names place (first parts) starred))
-                         (step-to (concatenate 'string place "/" name) (rest parts)
-                                  (or starred (string/= name (first parts)))))))))
-           (step-to (place parts starred)
-             (let* ((mount (far-p place)) (stamp (and (not mount) (examined place))))
+                       (multiple-value-bind (names read) (names place (first parts) starred)
+                         (dolist (name names)
+                           (step-to (concatenate 'string place "/" name) (rest parts)
+                                    (or starred (string/= name (first parts)))
+                                    ;; what is there is told by the directory read, while that does not change
+                                    (if read nil :same))))))))
+           (step-to (place parts starred use)
+             (let* ((mount (far-p place)) (stamp (and (not mount) (examined place use))))
                (cond (mount (wait place parts mount))
                      ((null stamp))
                      ((eq :directory (tuatara.io:stamp-kind stamp)) (enter place parts starred))
                      ((eq :symlink (tuatara.io:stamp-kind stamp)) (follow place parts starred)))))
            (follow (link parts starred)
-             (multiple-value-bind (real left) (real-place-so-far look link far)
+             (multiple-value-bind (real left) (place-led-to look entry link far)
                (when (and far (eq left :nowhere))
-                 (handler-case (tuatara.io:symlink-target link)
-                   (tuatara.io:file-system-error (e)
-                     (unlisted link (tuatara.io:file-system-error-reason e) (tuatara.io:file-system-error-errno e)))))
+                 (tried link (lambda () (tuatara.io:symlink-target link))))
                (when real
                  (let ((parts (append left parts)))
                    ;; a pattern's names lead to its front only, which it does not mark
                    (when (and parts (eq (kept-entry-kind entry) :path)) (add-front look real parts entry))
-                   (cond (left (step-to real parts t))
+                   (cond (left (step-to real parts t :same))
                          ((far-p real) (wait real parts (far-p real)))
                          (t (enter (if (string= real "/") "" real) parts starred))))))))
-    (if far (step-to place parts t) (enter place parts nil))
+    (if far (step-to place parts t :same) (enter place parts nil))
     whole))
 
 (defun mark-mounts (look)
@@ -659,18 +773,24 @@ mounted in one: what is mounted in evidence is evidence, wherever else it is see
 Complexity: once through the marks, and once through the mounts for each drive
 found within another so, a table read for each name of each."
   (let ((drives (places-look-drives look)))
-    (loop for mark in (alexandria:hash-table-values (kept-places-marks (places-look-kept look)))
-          for there = (drive-place look (place-mark-directory mark))
-          do (when there (setf (gethash there drives) mark)))
-    (clrhash (places-look-answers look))
-    (loop for more = nil
-          do (dolist (mount (places-look-mounts look))
-               (let* ((place (tuatara.io:without-end-slash (third mount))) (mark (named-mark look place))
-                      (there (and mark (equal mount (look-mount look place)) (drive-place look place))))
-                 (when (and there (not (gethash there drives)))
-                   (setf (gethash there drives) mark more t))))
-             (when more (clrhash (places-look-answers look)))
-          while more)))
+    (flet ((note (there mark)
+             (alexandria:maxf (places-look-depth look) (count #\/ there))
+             (setf (gethash there drives) mark)))
+      (let ((marks (alexandria:hash-table-values (kept-places-marks (places-look-kept look)))))
+        (setf (places-look-marked look) (length marks))
+        (loop for mark in marks
+              for there = (drive-place look (place-mark-directory mark))
+              do (when there (note there mark))))
+      (clrhash (places-look-answers look))
+      (loop for more = nil
+            do (dolist (mount (places-look-mounts look))
+                 (let* ((place (tuatara.io:without-end-slash (third mount))) (mark (named-mark look place))
+                        (there (and mark (equal mount (look-mount look place)) (drive-place look place))))
+                   (when (and there (not (gethash there drives)))
+                     (note there mark)
+                     (setf more t))))
+               (when more (clrhash (places-look-answers look)))
+            while more))))
 
 (defvar *mount-tables* '(:none)
   "What MOUNT-TABLES last gave, after the mounts it was made of.")
@@ -678,7 +798,8 @@ found within another so, a table read for each name of each."
 (defun mount-tables (mounts)
   "Three tables of MOUNTS (MOUNTS-SHOWN), for the slots of a PLACES-LOOK: the mounts at
 each place in the order they were mounted, where each directory of a drive is
-mounted, and one empty at first for the mount in force at each place. The same
+mounted, and one empty at first for the mount in force at each place; and the
+most names in a path of the first two. The same
 ones, shared by every look on any thread, while the mounts are the same.
 Complexity: constant then; else once through MOUNTS."
   (let ((kept *mount-tables*))
@@ -690,14 +811,77 @@ Complexity: constant then; else once through MOUNTS."
             (push mount (gethash (tuatara.io:without-end-slash (third mount)) at))
             (push (string-right-trim "/" (third mount))
                   (gethash (concatenate 'string (first mount) (string-right-trim "/" (second mount))) shown-at)))
-          (rest (setf *mount-tables* (list mounts at shown-at (make-hash-table :test 'equal :synchronized t))))))))
+          (rest (setf *mount-tables*
+                      (list mounts at shown-at (make-hash-table :test 'equal :synchronized t)
+                            (loop for path in (append (alexandria:hash-table-keys at)
+                                                      (alexandria:hash-table-keys shown-at))
+                                  maximize (count #\/ path)))))))))
+
+(defparameter *change-time-file-systems* '("btrfs" "ext2" "ext3" "ext4" "f2fs" "tmpfs" "xfs" "zfs")
+  "The types of file systems of this machine that note in a directory's change time
+(ctime) each entry made, renamed or taken away in it, and let no program set it.")
+
+(defparameter *change-time-seconds* 2
+  "How many seconds old a change time must be before a later change is sure to give
+another one: the coarsest clock of *CHANGE-TIME-FILE-SYSTEMS* counts whole
+seconds.")
+
+(defun keep-look (look began)
+  "Have LOOK, just taken, taken again while the disk stands as it does
+\(LOOK-TAKEN-AGAIN), when all it was told by (*PLACES-EXAMINED*) shows any change:
+not when something could not be examined or listed, waits for a far drive, is on
+a file system that may not show one (*CHANGE-TIME-FILE-SYSTEMS*), or changed
+less than *CHANGE-TIME-SECONDS* before BEGAN, when the look was begun, in
+nanoseconds since 1970."
+  (let ((oldest (- began (* *change-time-seconds* 1000000000))) (kept (places-look-kept look)))
+    (flet ((shows-change-p (place stamp)
+             (and (< (tuatara.io:stamp-ctime stamp) oldest)
+                  (member (fourth (look-mount look place)) *change-time-file-systems* :test #'equal))))
+      (publish (kept-places-last-look kept)
+               (and (null (places-look-waiting look))
+                    (null (places-look-unlisted look))
+                    (not (gethash :failed *places-examined*))
+                    (loop for place being the hash-keys of *places-examined* using (hash-value (stamp use))
+                          when (and stamp (eq use :change) (not (shows-change-p place stamp))) return nil
+                          when use collect (list* place stamp (eq use :change)) into examined
+                          finally (setf (places-look-examined look) examined)
+                                  (return look)))))))
+
+(defun look-taken-again (kept)
+  "The last look for KEPT as one of the disk as it is now, or NIL when it may be
+another: when the drives mounted, a directory marked since, or anything it was
+told by changed (KEEP-LOOK). What was asked of it before is asked anew.
+Complexity: an examination of each directory the entries go through."
+  (let ((last (kept-places-last-look kept)) (began (get-internal-real-time)))
+    (when (and last
+               (eq (places-look-mounts last) (mounts-at-hand))
+               (= (places-look-marked last) (hash-table-count (kept-places-marks kept)))
+               (loop for (place stamp . change-p) in (places-look-examined last)
+                     always (tuatara.io:stamp-stands-p place stamp :change change-p)))
+      (let ((look (copy-places-look last)))
+        (setf (places-look-made look) began
+              (places-look-answers look) (make-hash-table :test 'equal)
+              (places-look-names look) (make-hash-table :test 'equal))
+        look))))
 
 (defun take-places-look (kept)
-  "A PLACES-LOOK of the disk as it is now for KEPT. A FILE-SYSTEM-ERROR when the
-drives mounted cannot be read, or nothing more can be opened."
-  (let* ((look (make-places-look kept (get-internal-real-time))) (*mounts* :unread))
+  "A PLACES-LOOK of the disk as it is now for KEPT: the last one, when all it was told
+by stands as it did (LOOK-TAKEN-AGAIN), else a new one (LOOK-AT-PLACES). A
+FILE-SYSTEM-ERROR when the drives mounted cannot be read, or nothing more can be
+opened."
+  (let ((*mounts* :unread))
+    (or (look-taken-again kept)
+        (let ((*places-examined* (make-hash-table :test 'equal)) (began (tuatara.io:now-nanoseconds)))
+          (let ((look (look-at-places kept)))
+            (keep-look look began)
+            look)))))
+
+(defun look-at-places (kept)
+  "A new PLACES-LOOK for KEPT, each entry followed on the disk (FOLLOW-ENTRY)."
+  (let ((look (make-places-look kept (get-internal-real-time))))
     (setf (places-look-mounts look) (mounts-at-hand))
-    (setf (values (places-look-mount-at look) (places-look-shown-at look) (places-look-seen look))
+    (setf (values (places-look-mount-at look) (places-look-shown-at look) (places-look-seen look)
+                  (places-look-depth look))
           (values-list (mount-tables (places-look-mounts look))))
     ;; by names first, so that a link in what another entry marks is not read
     (dolist (entry (kept-places-entries kept))
@@ -726,34 +910,30 @@ marked by, told by its names alone: those of an entry's path, below the root or
 below where a link on it leads. For a pattern, by DIRECTORY itself, by what it
 is called below the entry's front as written, and by both of these where its
 drive is mounted elsewhere (OTHER-PLACES)."
-  (let ((names (glob-components directory)))
-    (or (loop for depth from (min (length names) (places-look-front-depth look)) downto 0
-              for above = (format nil "~{/~a~}" (subseq names 0 depth))
-              thereis (cdr (find-if (lambda (front) (parts-below-p (car front) (nthcdr depth names)))
-                                    (gethash (folded-name above) (places-look-fronts look)))))
-        (dolist (entry (kept-places-entries (places-look-kept look)))
-          (when (eq (kept-entry-kind entry) :pattern)
-            (flet ((named-p (place)
-                     (or (pattern-marks-p entry place)
-                         (loop for (real written of) in (places-look-starts look)
-                                 thereis (and (eq of entry) (string/= real written)
-                                              (tuatara.io:path-within-p place real)
-                                              (pattern-marks-p entry
-                                                              (concatenate 'string written
-                                                                           (subseq place (length real)))))))))
-              (when (or (named-p directory)
-                        (multiple-value-bind (others begins-p) (other-places look directory)
-                          (some (lambda (other) (if begins-p (map-names-up other #'named-p) (named-p other)))
-                                others)))
-                (return entry))))))))
+  (or (front-met look (places-look-fronts look) directory #'folded-name)
+      (dolist (entry (kept-places-entries (places-look-kept look)))
+        (when (eq (kept-entry-kind entry) :pattern)
+          (flet ((named-p (place)
+                   (or (pattern-marks-p entry place)
+                       (loop for (real written of) in (places-look-starts look)
+                               thereis (and (eq of entry) (string/= real written)
+                                            (tuatara.io:path-within-p place real)
+                                            (pattern-marks-p entry
+                                                            (concatenate 'string written
+                                                                         (subseq place (length real)))))))))
+            (when (or (named-p directory)
+                      (multiple-value-bind (others begins-p) (other-places look directory)
+                        (some (lambda (other) (if begins-p (map-names-up other #'named-p) (named-p other)))
+                              others)))
+              (return entry)))))))
 
 (defun named-mark (look directory)
   "The mark of LOOK that DIRECTORY, a path from the root as written or a real one, is
 kept by, told by its names: of the topmost directory of it that is marked; else
 NIL. A directory a pattern marks, met here, is marked from now on,
 where it really is too.
-Complexity: a table read once DIRECTORY was asked of; else for each name of it
-one for each directory above."
+Complexity: a table read once DIRECTORY was asked of; else some for each name of
+it, as many as the drives and the entries need, whatever the number of names."
   (if (string= directory "/")
       (gethash "/" (kept-places-paths (places-look-kept look)))
       (let ((kept (gethash directory (places-look-answers look))))
@@ -771,18 +951,13 @@ one for each directory above."
   "The mark of DIRECTORY, a path from the root, by where it is on its drive: marked, or
 matched by an entry, where the same drive is mounted elsewhere; else NIL. What it
 is in was asked of before."
-  (let ((there (drive-place look directory)) (names nil))
+  (let ((there (drive-place look directory)))
     (and there
-         (or (map-names-up there (lambda (above) (gethash above (places-look-drives look))))
-             (when (plusp (hash-table-count (places-look-drive-fronts look)))
-               ;; from the directory up, on the drive: past the place it is mounted at too
-               (loop for end = (length there) then (position #\/ there :end end :from-end t)
-                     while end
-                     do (setf names (glob-components (subseq there end)))
-                        (let ((front (find-if (lambda (front) (parts-below-p (car front) names))
-                                              (gethash (subseq there 0 end) (places-look-drive-fronts look)))))
-                          (when front
-                            (return (make-place-mark :marked directory (kept-entry-given (cdr front))))))))))))
+         ;; from the directory up, on the drive: past the place it is mounted at too
+         (or (map-names-up (path-top there (places-look-depth look))
+                           (lambda (above) (gethash above (places-look-drives look))))
+             (let ((entry (front-met look (places-look-drive-fronts look) there #'identity)))
+               (and entry (make-place-mark :marked directory (kept-entry-given entry))))))))
 
 (defun marked-by-names (look entry directory)
   "The mark of DIRECTORY, which ENTRY marks by its names. For a
@@ -809,19 +984,34 @@ another directory given the number of one gone is not taken for it."
              (or (null then) (null now) (= then now)))
            mark))))
 
-(defun way-mark (look written follow)
+(defun link-of-evidence-mark (look stamp place)
+  "The mark of the link at PLACE, whose stamp is STAMP, when another name of it (a hard
+link) is in a marked directory: to read it there is to read it here. NIL at once
+for a link of one name; for one on the way to a place of Tuatara's own
+\(ON-WAY-TO-OWN-P), which it reads as it starts; and when that cannot be told."
+  (and (several-names-p stamp)
+       (not (on-way-to-own-p (places-look-kept look) place))
+       (let ((mark (second-name-mark look stamp place)))
+         (and mark (place-mark-directory mark) mark))))
+
+(defun way-mark (look written follow &key other-names)
   "The mark met on the way along WRITTEN, a path from the root, one name at a time,
 each place judged before a link there is read, its last name followed with
 FOLLOW; else NIL. The whole way as it reads after each link is judged by its
-names too, as a pattern may name a place by what a link on it is called. Two
-values: that, and the last place reached, a real path."
+names too, as a pattern may name a place by what a link on it is called. With
+OTHER-NAMES the other names of a link of several count as well
+\(LINK-OF-EVIDENCE-MARK). Two values: that, and the last place reached, a real
+path."
   (let ((reached "/"))
     (values (map-path-places written
                              (lambda (place stamp)
                                (setf reached place)
                                (or (named-mark look place)
                                    (and stamp (inode-mark look stamp
-                                                          (lambda () (getf (tuatara.io:path-times place) :born))))))
+                                                          (lambda () (getf (tuatara.io:path-times place) :born))))
+                                   (and (link-stamp-p stamp)
+                                        (or (unlisted-mark look place)
+                                            (and other-names (link-of-evidence-mark look stamp place))))))
                              :follow follow
                              :onward (lambda (whole) (named-mark look whole))
                              :nowhere (lambda (place)
@@ -982,6 +1172,108 @@ waited for, the editor reading keys (WAIT-FOR-LOOK)."
 
 ;;; The questions
 
+(defun known-as-marked-p (kept directory)
+  "True when DIRECTORY, a path with no / at its end, is or is in one KEPT knows as
+marked, told by its names, nothing looked at."
+  (flet ((marked (above) (gethash above (kept-places-paths kept))))
+    (and (or (marked "/") (map-names-up (folded-name directory) #'marked)) t)))
+
+(defun own-place-real (path &key (kept (kept-places-now)) link)
+  "Where PATH, the native name of a place of Tuatara's own, really is as far as it is
+there, every link followed and each .. taken as the system takes it; NIL when a link
+on the way is in a directory known as marked in KEPT, which is not read. With LINK,
+a path, a second value: true when that is one of the places on the way."
+  (let ((reached "/") (met nil))
+    (values (and (not (map-path-places (name-from-root path)
+                                       (lambda (place stamp)
+                                         (setf reached place)
+                                         (cond ((and link (string= place link)) (setf met t))
+                                               ((and kept (link-stamp-p stamp))
+                                                (known-as-marked-p kept (directory-above place)))))
+                                       :follow t))
+                 reached)
+            met)))
+
+(defun init-file-names ()
+  "The names the init file (CONFIG-FILE) goes by, native ones, no name twice: as
+given, and as each link it is leads on, up to the file itself, every one of these
+as written, without its .. and with its directory where that really is. A link
+in evidence is not read: the names end there."
+  (let ((names '()) (path (tuatara.io:native (config-file))) (kept (kept-places-now)))
+    (loop repeat 40
+          for directory = (own-place-real (tuatara.io:parent-path path))
+          do (push path names)
+             (push (absolute-native path) names)
+             (when directory (push (tuatara.io:path-join directory (tuatara.io:native-file-name path)) names))
+             (let ((target (and directory (not (and kept (known-as-marked-p kept directory)))
+                                (tuatara.io:symlink-target path))))
+               (unless target (return))
+               (setf path (tuatara.io:native (tuatara.io:expand-path target :directory (tuatara.io:parent-path path)
+                                                                            :tilde nil)))))
+    (remove-duplicates names :test #'string=)))
+
+(defun configuration-place-p (place)
+  "True when PLACE, a native name, is Tuatara's own configuration: in its directory
+\(CONFIG-PATH), as written or where that really is, unless it holds your home
+directory; or the init file (CONFIG-FILE), wherever that is, or what saving it
+puts beside it (SAVING-NAME-P), by any name the init file goes by
+\(INIT-FILE-NAMES). A link in evidence on the way to either is not read to tell it."
+  (flet ((beside-p (file)
+           (and (string= (tuatara.io:parent-path place) (tuatara.io:parent-path file))
+                (tuatara.io:saving-name-p place file))))
+    (and (or (let* ((written (config-path "")) (real (own-place-real written)))
+               (and real (home-outside-p real)
+                    (or (tuatara.io:path-within-p place written) (tuatara.io:path-within-p place real))))
+             (beside-p (tuatara.io:native (config-file)))
+             (some #'beside-p (init-file-names)))
+         t)))
+
+(defun on-way-to-own-p (kept link)
+  "True when LINK, the path of a link, is one on the way to a place that is Tuatara's
+own whatever cannot be told: its configuration and the init file, where an entry
+of *EVIDENCE-DIRECTORIES* is mended, its state and cache directories and the
+fetched packages; or is in its configuration. No link in a directory known as
+marked in KEPT is read to tell it."
+  (or (configuration-place-p link)
+      (some (lambda (own)
+              ;; as the system takes a .. in it, and as it is shown, without one
+              (some (lambda (way) (nth-value 1 (own-place-real way :kept kept :link link)))
+                    (remove-duplicates (list (name-from-root own) (absolute-native own)) :test #'string=)))
+            (list* (config-file) (config-path "") (own-directory-tops)))))
+
+(defun held-link (path &key (follow t))
+  "The first link on the way along PATH, a native name from the root, each .. in it
+taken as the system takes it, that is not to be read, its last name's only with
+FOLLOW; and as a second value the PLACE-MARK that keeps it: that of the directory
+it is in, or of one another name of it is in. One in a directory of which it
+cannot be told is not read either, but on the way to a place of Tuatara's own
+\(ON-WAY-TO-OWN-P). NIL when there is none; what a pattern marks by its names on
+the way is known by where it is from then on.
+Complexity: a look at each name on the way; for a link of several names the
+marked directories are gone through."
+  (let ((kept (kept-places-now)) (mark nil))
+    (flet ((held (link stamp)
+             (let ((held (place-mark-of (directory-above link) :wait nil)))
+               (cond ((null held) (link-of-evidence-mark (places-look-now kept) stamp link))
+                     ((eq :marked (place-mark-kind held)) held)
+                     ((on-way-to-own-p kept link) nil)
+                     (t held)))))
+      (when kept
+        (tuatara.io:with-places-looked-at-once ()
+          (let ((link (map-path-places path
+                                       (lambda (place stamp)
+                                         (and (link-stamp-p stamp)
+                                              (setf mark (held place stamp))
+                                              place))
+                                       :follow follow
+                                       ;; what cannot be told by its names is held once a link is met there
+                                       :onward (lambda (whole)
+                                                 (handler-case (named-mark (places-look-now kept) whole)
+                                                   ((or refusal tuatara.io:file-system-error) ()))
+                                                 nil)
+                                       :nowhere (constantly nil))))
+            (values link mark)))))))
+
 (defun places-look-fresh-p (look)
   "True while LOOK still tells what is on the disk now (*PLACES-LOOK-SECONDS*)."
   (< (tuatara.runtime:seconds-since (places-look-made look)) *places-look-seconds*))
@@ -1026,10 +1318,12 @@ directories (OWN-DIRECTORY-PLACE-P)."
 NIL: that of UNREAD, an entry nothing can read, or of LOOK (UNLISTED-MARK). None for
 a place marked by its names, whose own mark says more, nor for one named in a
 directory of Tuatara's own, as where that is must be looked at."
-  (and (not (named-mark look written))
-       (not (configuration-place-p written))
-       (notany (lambda (top) (tuatara.io:path-within-p written top)) (own-directory-tops))
-       (or unread (unlisted-mark look written))))
+  (let ((held (or unread (unlisted-mark look written))))
+    (and held
+         (not (named-mark look written))
+         (not (configuration-place-p written))
+         (notany (lambda (top) (tuatara.io:path-within-p written top)) (own-directory-tops))
+         held)))
 
 (defun question-possible-p ()
   "True when a question can be put to you now: on the editor's thread, in a command
@@ -1087,6 +1381,34 @@ does not answer: true for yes."
                                      writes nothing"
                                 (abbreviated-path place) (kept-entry-given entry) (abbreviated-path written)))))
 
+(defun mark-by-ways (look written dirfd fd follow other-names)
+  "The mark on WRITTEN, a path from the root, by its names, by the way it leads with
+FOLLOW (WAY-MARK, which OTHER-NAMES is for) and by where the thing open as FD, or
+the directory open as DIRFD, really is, those NIL for none. As a second value,
+where it really is."
+  (multiple-value-bind (found reached)
+      ;; by its names first: no link in evidence is read on the way
+      (if (named-mark look written)
+          (values nil written)
+          (way-mark look written follow :other-names other-names))
+    (let* ((directory (and dirfd (tuatara.io:fd-real-path dirfd)))
+           (real (cond (fd (or (tuatara.io:fd-real-path fd) reached))
+                       (directory (tuatara.io:path-join directory (tuatara.io:native-file-name written)))
+                       (t reached))))
+      (values (or (named-mark look written) found
+                  (named-mark look (tuatara.io:without-end-slash real))
+                  (cond (dirfd (open-directory-mark look dirfd))
+                        ((and fd (eq :directory (tuatara.io:fd-kind fd))) (open-directory-mark look fd))
+                        (fd nil)
+                        ;; by the system's own way there, which names may not tell: through the root of another
+                        ;; mount namespace (/proc/PID/root)
+                        (t (some (lambda (path)
+                                   (tuatara.io:call-with-directory-held
+                                    (tuatara.io:parent-path path)
+                                    (lambda (held) (open-directory-mark look held))))
+                                 (remove-duplicates (list written reached) :test #'string=)))))
+              real))))
+
 (defun place-mark-of (path &key dirfd fd (follow t) (wait t))
   "The PLACE-MARK that keeps PATH, a path here, from being written, or NIL when
 nothing does. Told by PATH as written and by each place on the way it leads, by
@@ -1095,7 +1417,8 @@ really is, without them and with FOLLOW by where a link at its end leads too,
 and by the other names of the file there. With WAIT NIL, for what only shows it,
 or :KNOWN, for the copy of changes not saved, an entry waiting for a far drive
 keeps nothing, and nothing is asked; with NIL the other names of the file keep
-nothing either.
+nothing either. With :WAY, for a first look before a path is gone by, neither do
+those of the file, but those of a link on the way do.
 With :BRIEFLY such an entry does, and nothing is asked or waited for; with :TRIED
 the drive is waited for some seconds, and nothing is asked.
 What cannot be looked at keeps it."
@@ -1108,30 +1431,13 @@ What cannot be looked at keeps it."
                    (look (places-look-now kept))
                    ;; before a link on the way is read, which may be evidence itself
                    (held (held-by-name look written unread)))
-              (flet ((told ()
-                       (multiple-value-bind (found reached)
-                           ;; by its names first: no link in evidence is read on the way
-                           (if (named-mark look written) (values nil written) (way-mark look written follow))
-                         (let* ((directory (and dirfd (tuatara.io:fd-real-path dirfd)))
-                                (real (cond (fd (or (tuatara.io:fd-real-path fd) reached))
-                                            (directory (tuatara.io:path-join directory
-                                                                             (tuatara.io:native-file-name written)))
-                                            (t reached))))
-                           (values (or (named-mark look written) found
-                                       (named-mark look (tuatara.io:without-end-slash real))
-                                       (cond (dirfd (open-directory-mark look dirfd))
-                                             ((and fd (eq :directory (tuatara.io:fd-kind fd)))
-                                              (open-directory-mark look fd))
-                                             (fd nil)
-                                             ;; by the system's own way there, which names may not tell: through the
-                                             ;; root of another mount namespace (/proc/PID/root)
-                                             (t (some (lambda (path)
-                                                        (tuatara.io:call-with-directory-held
-                                                         (tuatara.io:parent-path path)
-                                                         (lambda (held) (open-directory-mark look held))))
-                                                      (remove-duplicates (list written reached) :test #'string=)))))
-                                   real)))))
+              (flet ((told () (mark-by-ways look written dirfd fd follow wait)))
                 (when held (return-from place-mark-of held))
+                ;; a .. leads on from where the link before it leads: what the way there is called tells of a
+                ;; pattern, and no link on it that is evidence is read
+                (when (leads-back-p path)
+                  (let ((kept-by (nth-value 1 (held-link (name-from-root path) :follow follow))))
+                    (when kept-by (return-from place-mark-of kept-by))))
                 (multiple-value-bind (found real) (told)
                   (let ((far (far-mount look real)))
                     (when (and far (null found) (find far (places-look-waiting look) :key #'fourth :test #'equal))
@@ -1153,7 +1459,7 @@ What cannot be looked at keeps it."
                                              (tuatara.io:path-stamp real :follow nil))))
                               ;; once every drive that answers was followed, as a directory there may be evidence too;
                               ;; what only shows it does not go through all evidence for it
-                              (and wait stamp (second-name-mark look stamp real))))))))
+                              (and wait (not (eq wait :way)) stamp (second-name-mark look stamp real))))))))
           (error (e)
             (setf mark (make-place-mark :failed written nil (princ-to-string e)))))
         (cond ((not (eq kept (kept-places-now)))
@@ -1254,7 +1560,7 @@ refusal says it."
            (format nil "the file has other names, and whether one is in an evidence directory could not be ~
                          told: ~a" why)
            (format nil "the file has another name in the evidence directory ~a (*evidence-directories*: ~s), and ~
-                        would change there too" directory entry)))
+                        would change there too: change a copy of it instead" directory entry)))
       (:unread (format nil "an entry of *evidence-directories* cannot be read (~s: ~a), and nothing but Tuatara's own ~
                             files is written until it is mended" entry why))
       (:unlisted (format nil "~a could not be looked through for the evidence directories of ~s: ~a"

@@ -94,14 +94,15 @@ file on another machine is remembered by its name there."
   "Start examining the files of ENTRIES, each a (PATH . SAFE) of the recent
 files, on a thread of their own (START-GATHERING), so that a file on a drive
 that does not answer holds nothing up: the GATHERING gives (PATH . STAMP)
-for each, STAMP NIL for a file not found. Those on another machine are not
-asked."
+for each, STAMP NIL for a file not found, or reached by a link in evidence,
+which is not read. Those on another machine are not asked."
   (start-gathering "tuatara recent files examined"
                    (lambda (give cancel)
                      (loop for (path) in entries
                            until (car cancel)
                            unless (remote-name-p path)
-                             do (funcall give (cons path (tuatara.io:path-stamp path :failure nil)))))))
+                             do (funcall give (cons path (and (null (link-in-evidence path))
+                                                           (tuatara.io:path-stamp path :failure nil))))))))
 
 (defun take-recent-file-stamps (gathering stamps)
   "Keep in STAMPS what GATHERING (START-RECENT-FILE-STAMPS) has found since
@@ -179,9 +180,11 @@ they were."
 (defun gone-recent-files (entries)
   "The paths of ENTRIES, (PATH . SAFE) of the list of recent files, that name
 no file any more. One that cannot be looked at is not counted gone, nor one
-on another machine, which is not asked."
+reached by a link in evidence, which is not read, nor one on another machine,
+which is not asked."
   (remove-duplicates (loop for (path) in entries
                            when (and (not (remote-name-p path))
+                                     (null (link-in-evidence path))
                                      (ignoring-errors-reported ("examining ~a" path)
                                        (null (tuatara.io:path-stamp path))))
                              collect path)

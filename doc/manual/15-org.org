@@ -31,7 +31,7 @@ both. Where this chapter says "type", do it in INSERT state.
 
 A file whose name ends in =.org= opens in Org mode, and the mode line says
 Org. Any other buffer becomes an Org buffer with ~M-x org-mode~. The scratch
-buffer =*org-scratch*= of chapter 7 is one already, and is a good place to try
+buffer =*org-scratch*= of chapter 8 is one already, and is a good place to try
 things.
 
 Here is a small note as you type it:
@@ -159,9 +159,9 @@ more. Where lines are cut off at the window's edge and the heading is too long
 to show whole, the dots stand in its last columns in place of its text. Press
 ~TAB~ again and you see the headings directly under it, each still folded. A
 third press shows all of it, and a fourth folds it again. The echo area names
-each step. Figure 14.1 shows the three.
+each step. Figure 15.1 shows the three.
 
-#+caption: Figure 14.1. What TAB shows on the heading Vegetables, step by step.
+#+caption: Figure 15.1. What TAB shows on the heading Vegetables, step by step.
 #+name: fig-org-folding
 #+begin_example
  Folded                 Children                    Subtree
@@ -215,10 +215,10 @@ The arrow keys with Alt do the same as the letters. Each move is one step
 for undo. On a list item all four move the item instead, as the next
 section shows, and in a table they move a row or a column.
 
-To jump to a heading by name, press ~M-g o~, which chapter 13 describes. It
+To jump to a heading by name, press ~M-g o~, which chapter 14 describes. It
 lists every heading of the note, and typing a few letters narrows the list.
 To work on one heading without seeing the others, ~C-x x s~ narrows the
-buffer to its subtree, as chapter 7 explains.
+buffer to its subtree, as chapter 8 explains.
 
 #+begin_try Try it, with notes about a garden
 1. Press ~C-x C-f~, type =~/garden.org= and press ~RET~. Press ~i~ and type
@@ -548,7 +548,7 @@ the look of =WAIT=:
 (push '("NEXT" . :org-wait) *org-todo-keyword-faces*)
 #+end_example
 
-The colours of the faces come from your theme, chapter 20.
+The colours of the faces come from your theme, chapter 21.
 
 *** Priorities
 
@@ -801,7 +801,7 @@ minutes, 10 as standard; =0= or =nil= tells only when the time comes, and a
 =*org-notify-day-time*= is the time of day as text, ="08:00"= as standard, as
 in =(setf *org-notify-day-time* "07:30")=; =nil= means an entry with a date
 and no time is never announced. The notification is shown by the program
-=notify-send=, which chapter 8 mentions with the other notifications.
+=notify-send=, which chapter 9 mentions with the other notifications.
 
 Alarms are off as standard. =*org-notify-alarms*= is a list of the ones you
 want; they sound for entries with the tag =*org-notify-tag*= names as they
@@ -911,9 +911,9 @@ back-reference to a group that repeats), which could take for ever; such a
 =:match= is left out and said to be, with the reason.
 
 ~C-x a w~, ~C-x a m~ and ~C-x a y~ open the week, the month or the year
-without asking. Figure 14.2 shows a week.
+without asking. Figure 15.2 shows a week.
 
-#+caption: Figure 14.2. The agenda of a week, seen on the Tuesday.
+#+caption: Figure 15.2. The agenda of a week, seen on the Tuesday.
 #+name: fig-org-agenda
 #+begin_example
 Week-agenda (W42):
@@ -1578,7 +1578,7 @@ gets a =file:/ssh:host:/path= link to it there instead, as a =denote:= link
 would look for it among the notes on this machine.
 
 Two more commands write a link that stands for a set of notes, the files
-with formatted names of chapter 9 whose names match a pattern. Following
+with formatted names of chapter 10 whose names match a pattern. Following
 such a link lists the matching notes so that you can open one. ~M-x
 match-formatted-files-link~ writes Tuatara's own kind, and ~M-x
 match-denote-files-link~ writes the kind that the Emacs package Denote
@@ -1835,7 +1835,7 @@ block it is.
 You do not type the two lines yourself. Type =<s= and press ~TAB~, and a
 source block is written around the cursor with a list of languages to pick
 from. =<e=, =<q=, =<v= and =<c= do the same for the other four. These are
-snippets, which chapter 13 describes.
+snippets, which chapter 14 describes.
 
 #+begin_example
 ,#+begin_src shell
@@ -1843,7 +1843,7 @@ echo "Water the beds at dawn"
 ,#+end_src
 #+end_example
 
-The language servers of chapter 13 work in a source block too. What a server
+The language servers of chapter 14 work in a source block too. What a server
 changes there keeps the block's indentation, and a line Org would take for a
 heading or a keyword gets its comma. An import goes above the first code of its
 language in the note. A change that would reach outside the code is not made,
@@ -2966,10 +2966,10 @@ document=. The web page and the Word document do the same.
 
 If LaTeX fails, the echo area names the line of your note where it went
 wrong, and a buffer called =*LaTeX errors*= lists each error. ~RET~ on one
-shows that line of the note. The list is also a list of places (chapter 2):
+shows that line of the note. The list is also a list of places (chapter 3):
 ~M-g n~ and ~M-g p~ go from error to error from any buffer, showing each line
 of the note in turn. An export is a background job like any other, so
-chapter 11 applies to it. ~C-x j~ lists what is running and ~C-x J~ stops it.
+chapter 12 applies to it. ~C-x j~ lists what is running and ~C-x J~ stops it.
 
 *** Bibliographies and indexes
 
@@ -3012,7 +3012,7 @@ of the =.bib= file where there is one; ~M-g n~ takes you there. A program that
 is not installed is mentioned once in the echo area when the PDF is written, and
 the bibliography or index is left out.
 
-They run as LaTeX does, shut in the sandbox (chapter 12): they read the
+They run as LaTeX does, shut in the sandbox (chapter 13): they read the
 document's directory and the TeX installation, and write only in the export's
 own working directory. Keep the =.bib= file beside the note, or name it from a
 trusted note by its path, so that they can read it. What they leave in that
@@ -3509,7 +3509,7 @@ downloads, as standard, and the evidence directories) takes files only from its
 own directory and the directories in it, and your note templates' directory,
 and the export says what it left out. A note anywhere else is yours, and takes
 them from anywhere: a note in =~/notes/work/= that says =#+SETUPFILE:
-~/notes/latex/house.org= is exported with that file. Chapter 12 has more on
+~/notes/latex/house.org= is exported with that file. Chapter 13 has more on
 files you do not trust.
 
 The setting =*export-trusted-directories*= of earlier releases is gone. An
@@ -3556,7 +3556,7 @@ Tuatara does with them, so Emacs still has them when the note goes back.
 
 | Org                       | Tuatara                                 | Use instead |
 |---------------------------+-----------------------------------------+-------------|
-| Running code (Babel): ~C-c C-c~ on a source block, =#+CALL:=, =src_sh{...}= in a line, =#+RESULTS:= | Nothing in a note is run. The lines are kept; a block is coloured and tangled | Run the code in the terminal (chapter 17) and paste the answer |
+| Running code (Babel): ~C-c C-c~ on a source block, =#+CALL:=, =src_sh{...}= in a line, =#+RESULTS:= | Nothing in a note is run. The lines are kept; a block is coloured and tangled | Run the code in the terminal (chapter 18) and paste the answer |
 | Formulas in Emacs Lisp, =;L= or ='(...)= | Not run | A formula in Calc's style |
 | A macro whose text begins =(eval= | Not run; the macro gives nothing | A macro that is plain text |
 | Calc functions in a formula | Some: =vsum=, =vmean=, =vmedian=, =vmax=, =vmin=, =vcount=, =vprod=, =abs=, =round=, =floor=, =ceil=, =sqrt=, =exp=, =ln=, =log10=, =sin=, =cos=, =tan= | Not checked what else is missing |

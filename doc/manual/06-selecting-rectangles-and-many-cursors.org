@@ -13,7 +13,7 @@ the code. It then goes on to blocks of columns, called rectangles, and to
 working in many places at once, with many cursors or with a pattern that holds
 every match.
 
-Chapter 4 showed what ~d~, ~y~ and ~p~ do with a selection. Chapter 2 showed
+Chapter 5 showed what ~d~, ~y~ and ~p~ do with a selection. Chapter 3 showed
 how to move without selecting. Here the keys only make the selection, and a
 few commands that work on it follow.
 
@@ -26,7 +26,7 @@ beside the cursor. The region is the text between the mark and the cursor.
 ~C-SPC~ sets the mark where the cursor is and shows the region, and every
 move after that stretches it. ~C-g~ lets go. ~C-x C-x~ swaps the cursor and
 the mark, which is how you reach the other end of a region to change it.
-Chapter 2 describes the mark and the mark ring, the list of places the mark
+Chapter 3 describes the mark and the mark ring, the list of places the mark
 has been.
 
 The NORMAL state way has keys for it. ~v~ starts a selection at the cursor and
@@ -35,9 +35,9 @@ where the cursor is now. ~V~ (non-modal: ~C-z V~) selects whole lines instead.
 ~%~ selects the whole buffer. You can use whichever you like in either state,
 and a selection made by one is a region for the other.
 
-Figure 5.1 shows a selection made with ~v~ and one made with ~V~.
+Figure 6.1 shows a selection made with ~v~ and one made with ~V~.
 
-#+caption: Figure 5.1. The same cursor, with ~v w w~ and with ~V J~. [ ] marks the selected text.
+#+caption: Figure 6.1. The same cursor, with ~v w w~ and with ~V J~. [ ] marks the selected text.
 #+name: fig-selections
 #+begin_example
  v w w, from the u of "tui":
@@ -266,9 +266,9 @@ they take the next one out.
 
 A rectangle is a block of columns over several lines. It is the right tool
 for a column of numbers, a bullet at the start of each line, or text that
-lines up. Figure 5.2 shows one.
+lines up. Figure 6.2 shows one.
 
-#+caption: Figure 5.2. A rectangle made with ~m v~ and ~j j j l l l~. The block is the first four columns of four lines.
+#+caption: Figure 6.2. A rectangle made with ~m v~ and ~j j j l l l~. The block is the first four columns of four lines.
 #+name: fig-rectangle
 #+begin_example
    column  0123456789
@@ -373,9 +373,9 @@ column. ~T~ (non-modal: ~C-z T~) puts one above. From then on, nearly every key
 you press works at every cursor. Move, select, type, delete: each key runs once
 at each place. This is the fast way to do the same small edit on many lines.
 
-Figure 5.3 shows four cursors made with three presses of ~t~.
+Figure 6.3 shows four cursors made with three presses of ~t~.
 
-#+caption: Figure 5.3. Cursors after ~t t t~ from the start of the first line. A cursor is shown as a vertical bar.
+#+caption: Figure 6.3. Cursors after ~t t t~ from the start of the first line. A cursor is shown as a vertical bar.
 #+name: fig-cursors
 #+begin_example
    |Hana Raglan
@@ -474,7 +474,7 @@ lines scrolled to. A command that takes you
 to another buffer, such as ~C-x b~, ends the cursors, as does a mouse click.
 
 Ended cursors are kept: their places become one entry of the list of places
-~S~ goes back through (chapter 2), and the places follow the edits you make
+~S~ goes back through (chapter 3), and the places follow the edits you make
 after. ~S~ on that entry brings every cursor back, each with its selection, in
 NORMAL state, and the echo area says =3 cursors back=. The same list keeps
 where standing cursors were before each move, whatever moved them, ~j~, ~w~ or
@@ -494,7 +494,7 @@ to. The echo area says how many moved and how many were dropped:
 =f x: 5 of 8 cursors moved, 3 without a match dropped=. When no cursor finds
 anything, nothing changes and the echo area says =No match at any cursor=.
 Either way the motion counts as one that failed, so recorded keys being played
-stop there (chapter 3). Keys that change text keep to every cursor or none: if
+stop there (chapter 4). Keys that change text keep to every cursor or none: if
 one is refused at a cursor, nothing is done at any.
 A motion that only reaches the end of its line or of the buffer, such as ~l~
 or ~W~, drops nothing.
@@ -600,7 +600,7 @@ theme gives no colours, the others' selections are underlined.
 
 A pattern can make the cursors for you. Press ~s~ (non-modal: ~C-z s~).
 Tuatara asks for a regular expression, a pattern as used in a search
-(chapter 6). It puts a cursor at every match it finds, in what is selected
+(chapter 7). It puts a cursor at every match it finds, in what is selected
 (a selection, the block of a rectangle or banked lines) or, with nothing
 selected, on the line at point with its line break, and waits for you to say
 what to do with them.
@@ -674,7 +674,7 @@ cursors standing says =No cursors here=.
 
 To find a slash or a backslash in plain text at the prompt (~M-r~ switches
 between a regular expression and plain text), write =\/= and =\\=, as at ~M-%~
-(chapter 6); any other backslash stands for itself, so =a\b= finds =a\b=.
+(chapter 7); any other backslash stands for itself, so =a\b= finds =a\b=.
 A pattern typed as plain text with a line break or a tab comes back from the
 history as it was meant.
 
@@ -686,7 +686,7 @@ background after the same moment, so that the editor does not wait.
 
 If the selection is a rectangle, ~f~ and ~s~ search its block, and ~C-u~ before
 them changes nothing. To work on each row's whole line, replace with ~C-u r r~
-(chapter 6).
+(chapter 7).
 
 #+begin_try Try it, with the recipe
 1. Open =~/pancakes.txt=. Press ~g g j V~ to select the second line, the one
@@ -715,6 +715,10 @@ split. When a search in the background ends, its matches are held only if the
 buffer is as it was left: if you have selected something, made cursors or made
 another split meanwhile, that stays and the echo area says the matches were not
 held.
+
+When ~t~ with a count, or ~c~ on a rectangle, would make more cursors than
+=*cursors-limit*=, Tuatara holds those in sight. With =*split-limit-ask*= at =t=
+it asks whether to hold them all instead, if there is memory for them.
 
 #+table: commands jump-to-match split-selection split-selection-thorough split-wrap
 

@@ -703,7 +703,9 @@ nowhere its own), a named pipe, socket or device; a file whose name ends with
 one of IGNORED dimmed."
   (case (rimu-kind entry)
     (:directory :list-directory)
-    (:symlink (if (tuatara.io:listed-target-stamp entry) :rimu-symlink :rimu-broken-symlink))
+    (:symlink (if (or (tuatara.io:listed-target-stamp entry) (tuatara.io:listed-unread entry))
+                  :rimu-symlink
+                  :rimu-broken-symlink))
     ((:fifo :socket :character-device :block-device) :rimu-special)
     (:regular (let ((name (tuatara.io:listed-name entry)))
                 (and (some (lambda (ending)
@@ -725,12 +727,13 @@ as the lists write one (ESCAPE-CONTROLS), so that it takes one line."
 
 (defun rimu-name-part (entry details)
   "The text of ENTRY's name as its line shows it, with DETAILS where a symbolic
-link leads, and the name alone as a second value."
-  (let ((name (escape-controls (tuatara.io:listed-name entry))))
-    (values (if (and details (tuatara.io:listed-target entry))
-                (concatenate 'string name " -> " (escape-controls (tuatara.io:listed-target entry)))
-                name)
-            name)))
+link leads, or that it was not followed (TUATARA.IO:LISTED-UNREAD), and the name
+alone as a second value."
+  (let* ((name (escape-controls (tuatara.io:listed-name entry)))
+         (leads (and details
+                     (cond ((tuatara.io:listed-unread entry) "(not read, being evidence)")
+                           ((tuatara.io:listed-target entry) (escape-controls (tuatara.io:listed-target entry)))))))
+    (values (if leads (concatenate 'string name " -> " leads) name) name)))
 
 (define-record (rimu-writer (:constructor make-rimu-writer ()) (:copier nil))
   "The text of a list being laid out (RIMU-LAY-OUT): OUT, where it is written;
@@ -832,7 +835,9 @@ from the line's start its name starts after."
           (when (> (length part) (length alone))
             (rimu-put writer " -> ")
             (rimu-put writer (subseq part (+ (length alone) 4))
-                      (case (rimu-leads-to entry) ((nil) :rimu-broken-symlink) (:directory :list-directory))))
+                      (if (tuatara.io:listed-unread entry)
+                          :list-note
+                          (case (rimu-leads-to entry) ((nil) :rimu-broken-symlink) (:directory :list-directory)))))
           (let ((after (loop for column in columns
                              for vector in cells
                              for width in widths
@@ -1878,12 +1883,15 @@ there."
 (defun rimu-unopenable-reason (entry)
   "Why ENTRY of a rimu list is not opened, a sentence with no full stop, its
 names' control characters written out (ESCAPE-CONTROLS); NIL when it can be:
-an entry that could not be examined, a link that leads nowhere or where nothing
-could be examined, a named pipe, a socket or a device."
+an entry that could not be examined, a link in evidence, which is not read, one
+that leads nowhere or where nothing could be examined, a named pipe, a socket or
+a device."
   (let ((name (escape-controls (tuatara.io:listed-name entry)))
         (target (escape-controls (or (tuatara.io:listed-target entry) "")))
         (kind (rimu-leads-to entry)))
     (cond ((null (tuatara.io:listed-stamp entry)) (format nil "~a could not be examined" name))
+          ((tuatara.io:listed-unread entry)
+           (format nil "~a is ~a: open what it leads to, by its own path" name (tuatara.io:listed-unread entry)))
           ((and (null kind) (tuatara.io:listed-target-failure entry))
            (format nil "where ~a leads could not be examined (~a)~:[: ~a~;~]"
                    name (escape-controls (tuatara.io:listed-target-failure entry)) (string= target "") target))

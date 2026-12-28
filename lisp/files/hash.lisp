@@ -1,4 +1,4 @@
-;;;; lisp/files/hash.lisp --- SHA-256 sums of a file on disk or of the selected text, in the background.
+;;;; lisp/files/hash.lisp --- Sums (SHA-256, SHA-1, MD5) of a file on disk or of the selected text, in the background.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; M-x sha256-sum sums the file the buffer visits as it is on disk, or with a
@@ -72,18 +72,28 @@ through, FILE-SOURCE), however the sum ended: called with NIL instead of a
 buffer, a source does so and gives 0. Twice is as once."
   (funcall source nil))
 
+(defun digest-facts (digest)
+  "What a sum by DIGEST, :SHA256, :SHA1 or :MD5, is made with, three values: its
+name, how many octets it has, and the program that sums by it without
+*HASH-LIBRARY*."
+  (ecase digest
+    (:sha256 (values "SHA-256" 32 *hash-program*))
+    (:sha1 (values "SHA-1" 20 "sha1sum"))
+    (:md5 (values "MD5" 16 "md5sum"))))
+
 (defun sum-source (source buffer &key (digest :sha256) (cancel (list nil)) (done (list 0)) job)
-  "The sum, in hex, of the octets SOURCE gives, by DIGEST (:SHA256, or :MD5),
-summed by *HASH-LIBRARY* when it is there, else by *HASH-PROGRAM* (md5sum for
-an MD5 digest); NIL when CANCEL's car turns true first. SOURCE is a function
+  "The sum, in hex, of the octets SOURCE gives, by DIGEST (:SHA256, :SHA1 or :MD5),
+summed by *HASH-LIBRARY* when it is there, else by the digest's program
+\(DIGEST-FACTS); NIL when CANCEL's car turns true first. SOURCE is a function
 that fills BUFFER with the next octets and returns how many, 0 at the end;
 each piece is added to DONE's car. A program summing them is JOB's, when
 given, which stopping ends. SOURCE is closed at the end, however it comes
 \(CLOSE-SOURCE)."
   (unwind-protect (if (hash-library-p)
                       (library-sum source buffer digest cancel done)
-                      (program-sum source buffer (if (eq digest :md5) "md5sum" *hash-program*)
-                                   (if (eq digest :md5) 32 64) cancel done job))
+                      (multiple-value-bind (name octets program) (digest-facts digest)
+                        (declare (ignore name))
+                        (program-sum source buffer program (* 2 octets) cancel done job)))
     (close-source source)))
 
 (tuatara.runtime:define-c-function ("EVP_MD_CTX_new" evp-md-ctx-new) :pointer
@@ -95,6 +105,9 @@ given, which stopping ends. SOURCE is closed at the end, however it comes
 
 (tuatara.runtime:define-c-function ("EVP_sha256" evp-sha256) :pointer
   "The SHA-256 digest of *HASH-LIBRARY*.")
+
+(tuatara.runtime:define-c-function ("EVP_sha1" evp-sha1) :pointer
+  "The SHA-1 digest of *HASH-LIBRARY*.")
 
 (tuatara.runtime:define-c-function ("EVP_md5" evp-md5) :pointer
   "The MD5 digest of *HASH-LIBRARY*.")
@@ -119,15 +132,17 @@ DONE as it has them, SOURCE left open."
     (when (sb-sys:sap= ctx null) (refuse "OpenSSL could not start a sum"))
     (unwind-protect
          (progn
-           (unless (= 1 (evp-digest-init ctx (ecase digest (:sha256 (evp-sha256)) (:md5 (evp-md5))) null))
-             (refuse "OpenSSL could not start a ~:[SHA-256~;MD5~] sum" (eq digest :md5)))
+           (unless (= 1 (evp-digest-init ctx (ecase digest
+                                              (:sha256 (evp-sha256)) (:sha1 (evp-sha1)) (:md5 (evp-md5)))
+                                          null))
+             (refuse "OpenSSL could not start a ~a sum" (digest-facts digest)))
            (loop for n = (if (car cancel) (return-from library-sum nil) (funcall source buffer))
                  while (plusp n)
                  do (unless (= 1 (sb-sys:with-pinned-objects (buffer)
                                    (evp-digest-update ctx (sb-sys:vector-sap buffer) n)))
                       (refuse "OpenSSL could not add to a sum"))
                     (incf (car done) n))
-           (let ((sum (make-array (if (eq digest :md5) 16 32) :element-type '(unsigned-byte 8))))
+           (let ((sum (make-array (nth-value 1 (digest-facts digest)) :element-type '(unsigned-byte 8))))
              (unless (= 1 (sb-sys:with-pinned-objects (sum)
                             (evp-digest-final ctx (sb-sys:vector-sap sum) null)))
                (refuse "OpenSSL could not end a sum"))
@@ -315,6 +330,40 @@ modification time and change time (ctime) from STAMP, a list."
   (list (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp) (tuatara.io:stamp-size stamp)
         (tuatara.io:stamp-mtime stamp) (tuatara.io:stamp-ctime stamp)))
 
+(defun fd-sum (fd name digest &key (cancel (list nil)) (done (list 0)) buffer)
+  "The sum by DIGEST (SUM-SOURCE) of the file open as file descriptor (FD), NAME in
+messages, read from its start; NIL when CANCEL's car turned true first. A second
+value, true when the file is the same before and after (SAME-STATE-P), and as a
+third its stamp before."
+  (let* ((before (tuatara.io:fd-stamp fd name))
+         (sum (sum-source (file-source fd name) (or buffer (file-piece (tuatara.io:stamp-size before)))
+                          :digest digest :cancel cancel :done done)))
+    (values sum (and sum (tuatara.io:same-state-p before (tuatara.io:fd-stamp fd name))) before)))
+
+(defun file-sum (path digest &key (cancel (list nil)) (done (list 0)) buffer same-as)
+  "The sum, in hex, of the file at PATH as it is on disk by DIGEST, :SHA256, :SHA1
+or :MD5, and as a second value how many octets were summed; summed on the
+thread that asks, as \\[sha256-sum] sums, its access time left alone where the
+system allows. Where FILE-SHA256 gives NIL, this says why there is no sum: a
+FILE-SYSTEM-ERROR for a file that cannot be read, a link at PATH, which is not
+followed, and what is no regular file; a REFUSAL for one that changed while it
+was summed. With SAME-AS, a stamp, a file other than the one that stamp was taken
+of is an error too, as when a directory on the way was swapped for another. A job
+asked to stop ends there (JOB-CHECK-STOP); elsewhere NIL once CANCEL's car is
+true. The car of DONE counts the octets summed. BUFFER, octets to read into, is
+made when not given: give one for many files. MD5 and SHA-1 show that a file was
+not damaged by chance, not that nobody changed it on purpose."
+  (tuatara.io:call-with-file
+   path
+   (lambda (fd name size)
+     (declare (ignore size))
+     (let ((begun (car done)))
+       (multiple-value-bind (sum same) (fd-sum fd name digest :cancel cancel :done done :buffer buffer)
+         (cond ((null sum) (tuatara.runtime:job-check-stop) nil)
+               (same (values sum (- (car done) begun)))
+               (t (refuse "~a changed while being summed" name))))))
+   :operation "sum" :follow nil :same-as same-as))
+
 (defun fd-sha256 (fd path &key (cancel (list nil)) (done (list 0)) buffer)
   "The SHA-256 sum, in hex, of the file open as file descriptor (FD) (PATH,
 for messages), read from its start at explicit offsets on the thread that
@@ -323,17 +372,13 @@ true first. When the file is the same before and after, as the system tells
 \(SAME-STATE-P), and was last changed *FILE-SUM-SETTLED-SECONDS* or more
 before the summing began, the sum is kept for the session
 \(KNOWN-FILE-SHA256)."
-  (let ((before (ignore-errors (tuatara.io:fd-stamp fd path)))
-        (begun (tuatara.io:now-nanoseconds)))
+  (let ((begun (tuatara.io:now-nanoseconds)))
     (ignoring-errors-reported ("summing ~a" path)
-      (let ((sum (sum-source (file-source fd path) (or buffer (file-piece (tuatara.io:stamp-size before)))
-                             :cancel cancel :done done))
-            (after (ignore-errors (tuatara.io:fd-stamp fd path))))
-        (when (and sum before after (tuatara.io:same-state-p before after)
-                   (<= (tuatara.io:stamp-ctime before) (- begun (* *file-sum-settled-seconds* 1000000000))))
+      (multiple-value-bind (sum same stamp) (fd-sum fd path :sha256 :cancel cancel :done done :buffer buffer)
+        (when (and same (<= (tuatara.io:stamp-ctime stamp) (- begun (* *file-sum-settled-seconds* 1000000000))))
           (when (>= (hash-table-count *file-sums*) *file-sums-kept*)
             (clrhash *file-sums*))
-          (setf (gethash (file-sum-key before) *file-sums*) sum))
+          (setf (gethash (file-sum-key stamp) *file-sums*) sum))
         sum))))
 
 (defun file-sha256 (path &key (cancel (list nil)) (done (list 0)) buffer)
@@ -394,8 +439,7 @@ say) before anything is summed or copied; an error it signals stops the copy."
 
 (defun octets-sum (octets ranges digest)
   "The sum in hex of the runs of OCTETS RANGES names, each (START . END), one
-after the other, by DIGEST (:SHA256 or :MD5), from *HASH-LIBRARY*, else from
-*HASH-PROGRAM* or md5sum."
+after the other, by DIGEST (:SHA256, :SHA1 or :MD5), as SUM-SOURCE sums."
   (let* ((source (range-source octets ranges))
          (total (tuatara.text:ranges-octets ranges))
          (buffer (make-array (max 1 (min *hash-piece* total)) :element-type '(unsigned-byte 8))))

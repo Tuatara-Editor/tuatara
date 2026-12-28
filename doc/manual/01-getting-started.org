@@ -1,0 +1,240 @@
+#+title: Getting started
+#+language: en
+
+* Getting started
+
+Installing Tuatara with your system's package manager, and opening it.
+
+This chapter adds Tuatara's package repository to Fedora (dnf), to Arch and
+Omarchy (pacman) or to Ubuntu (apt). Your system's own upgrade then brings each
+new Tuatara with everything else. After that it shows how to start the editor,
+in a terminal and in a window of its own, and how to leave it. If Tuatara is on
+your computer already, go to "Starting Tuatara".
+
+The repositories are for these systems:
+
+| System                 | Package manager | Processors        |
+|------------------------+-----------------+-------------------|
+| Fedora 44 and newer    | dnf             | x86_64, aarch64   |
+| Arch, Omarchy          | pacman          | x86_64            |
+| Ubuntu 26.04 and newer | apt             | x86_64, aarch64   |
+
+=uname -m= in a terminal says which processor yours has. For any other system,
+the README says how to download a release, as a package or as the AppImage, one
+file that needs no installing.
+
+** The repository's key
+
+Every package list is signed with a key, and your system checks the signature
+before it installs anything. Adding a repository lets it install software as
+root, so make sure that the key is Tuatara's. Its fingerprint is
+
+#+begin_example
+6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C
+#+end_example
+
+The lines below for Fedora and Ubuntu compare it for you. They have gpg write
+out the key it reads in the file fetched, and put that in place only when it is
+that one key and no other. The file fetched is never put in place itself: apt
+and rpm can read more in a file than gpg does. On Arch, pacman is told to trust
+the key with that fingerprint and no other.
+
+Copy the lines of a step all at once and paste them in a terminal. =sudo= asks
+for your password. A Tuatara already installed from a downloaded file is
+updated from the repository like any other.
+
+** Fedora, with dnf
+
+Two steps, and both are needed. The first fetches the key, compares it and puts
+it in place:
+
+#+begin_example
+url=https://tuatara-editor.github.io/tuatara-repositories
+curl -fsSLo tuatara-repositories.asc $url/tuatara-repositories.asc
+gpg --armor --import-options import-export --import \
+  < tuatara-repositories.asc > tuatara.asc
+gpg --show-keys --with-colons tuatara.asc > key.txt
+awk -F: '$1=="pub"||$1=="sec"{p=1;next} $1=="fpr"&&p{print $10;p=0}' \
+  key.txt > fingerprint.txt
+if ! [ "$(cat fingerprint.txt)" = 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C ]
+then echo "Not Tuatara's key: stop here"
+elif ! grep -q '^sub:' key.txt
+then echo "The key is newer than your clock: set the clock, then begin again"
+else sudo install -D -m 644 tuatara.asc /etc/pki/rpm-gpg/RPM-GPG-KEY-tuatara
+fi
+#+end_example
+
+If it says that this is not Tuatara's key, stop. If it says that the key is
+newer than your clock, set the clock, then run the first step again. If it says
+neither, go on with the second, which adds the repository and installs Tuatara:
+
+#+begin_example
+url=https://tuatara-editor.github.io/tuatara-repositories
+sudo tee /etc/yum.repos.d/tuatara.repo <<END
+[tuatara]
+name=Tuatara
+baseurl=$url/rpm/
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-tuatara
+gpgcheck=1
+repo_gpgcheck=1
+metadata_expire=6h
+END
+sudo dnf install tuatara
+#+end_example
+
+dnf asks before it takes the key. The fingerprint it shows must be
+=6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C=; answer ~y~ to that one and no to any
+other. ~RET~ alone is a no, and dnf then leaves the repository out.
+
+** Arch and Omarchy, with pacman
+
+One step. Run it once only, as it adds the repository to the end of
+=/etc/pacman.conf= each time:
+
+#+begin_example
+url=https://tuatara-editor.github.io/tuatara-repositories
+curl -fsSLO $url/tuatara-repositories.asc
+gpg --show-keys tuatara-repositories.asc
+sudo pacman-key --add tuatara-repositories.asc
+sudo pacman-key --lsign-key 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C
+printf '\n[tuatara]\nSigLevel = Required\nServer = %s/arch/$arch\n' $url |
+  sudo tee -a /etc/pacman.conf
+sudo pacman -Syu tuatara
+#+end_example
+
+The last line upgrades the whole system as it installs Tuatara, since Arch does
+not support upgrading only a part of it. If =--lsign-key= says that the key
+could not be found, the file fetched was not Tuatara's key, and pacman then
+refuses the repository.
+
+** Ubuntu, with apt
+
+Two steps, and both are needed. The first fetches the key, compares it and puts
+it in place:
+
+#+begin_example
+url=https://tuatara-editor.github.io/tuatara-repositories
+sudo apt install gpg wget
+wget -qO tuatara-repositories.asc $url/tuatara-repositories.asc
+gpg --armor --import-options import-export --import \
+  < tuatara-repositories.asc > tuatara.asc
+gpg --show-keys --with-colons tuatara.asc > key.txt
+awk -F: '$1=="pub"||$1=="sec"{p=1;next} $1=="fpr"&&p{print $10;p=0}' \
+  key.txt > fingerprint.txt
+if ! [ "$(cat fingerprint.txt)" = 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C ]
+then echo "Not Tuatara's key: stop here"
+elif ! grep -q '^sub:' key.txt
+then echo "The key is newer than your clock: set the clock, then begin again"
+else sudo install -D -m 644 tuatara.asc /etc/apt/keyrings/tuatara.asc
+fi
+#+end_example
+
+If it says that this is not Tuatara's key, stop. If it says that the key is
+newer than your clock, set the clock, then run the first step again. If it says
+neither, go on with the second, which adds the repository and installs Tuatara:
+
+#+begin_example
+url=https://tuatara-editor.github.io/tuatara-repositories
+sudo tee /etc/apt/sources.list.d/tuatara.sources <<END
+Types: deb
+URIs: $url/deb
+Suites: ./
+Signed-By: /etc/apt/keyrings/tuatara.asc
+END
+sudo apt update
+sudo apt install tuatara
+#+end_example
+
+** Starting Tuatara
+
+In a terminal, type:
+
+#+begin_example
+tuatara
+#+end_example
+
+Tuatara opens in that terminal. For a window of its own, type =tuatara --gui=,
+or choose /Tuatara/ among your desktop's applications (on Omarchy, press
+=Super= + =Space= and type its name).
+
+Give the name of a file to open it, in either place. A file that does not exist
+yet is made when you save:
+
+#+begin_example
+tuatara letter.txt
+tuatara --gui letter.txt
+#+end_example
+
+The first time it starts, Tuatara writes your init file,
+=~/.config/tuatara/init.lisp=, with every setting explained and switched off.
+You need not touch it (chapter 21 tells what it is for).
+
+To leave, press ~C-x C-c~: hold down Control, press x, then c. If something is
+not saved, Tuatara asks first. If you end up somewhere you did not mean to be,
+~C-g~ (Control and g) takes you back.
+
+=tuatara --version= says which version you have, and =tuatara --help= lists
+the options. Chapter 10 goes through them: starting on a line, opening a file
+safely, starting without your settings. Chapter 19 tells how to keep Tuatara
+running in the background, so that a window opens at once.
+
+#+begin_try Try it, with a first letter
+1. In a terminal, type =tuatara letter.txt= and press Return.
+2. Press ~i~, so that the keys write text, and type =Dear Hinemoa,=.
+3. Press ~C-g~ to stop writing, then ~C-x C-s~ to save.
+4. Press ~C-x C-c~ to leave. =cat letter.txt= shows what you wrote.
+5. Type =tuatara --tutor=. The tutor teaches the first keys in a text you
+   change as you read it. ~C-x C-c~ leaves it too.
+#+end_try
+
+** Keeping Tuatara up to date
+
+The upgrade of your system updates Tuatara: =sudo dnf upgrade=,
+=sudo pacman -Syu= or =sudo apt update && sudo apt upgrade=. dnf looks for new
+versions every six hours, and at once with =--refresh=. The AppImage is updated
+by downloading the new one. Restart a running Tuatara, and the daemon (chapter
+19), to use a version just installed.
+
+*When the key changes* (the release notes say so, and your system reports a
+signature it cannot check), fetch it again and have it compared: on Fedora and
+Ubuntu by the first step for your system, on Arch with its =curl= line and
+=gpg --show-keys=. Then:
+
+#+begin_example
+# Fedora
+sudo rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-tuatara
+sudo rm -rf /var/cache/libdnf5/tuatara-*
+sudo dnf upgrade --refresh
+# Ubuntu
+sudo apt update
+# Arch
+sudo pacman-key --add tuatara-repositories.asc
+sudo pacman -Syu
+#+end_example
+
+A new fingerprint means a new key: remove the repository as below, all of its
+lines, and add it again. Fedora's =dnf upgrade= goes on without a repository
+whose signature it cannot check and only says so among its messages, so read
+them if Tuatara stops being updated. The newest version is on the releases
+page; if yours stays behind, look there. On Fedora and Arch a key you have
+trusted counts for every repository, not only for this one.
+
+** Removing Tuatara and the repository
+
+Run the lines for your system. Your settings stay, in =~/.config/tuatara/=.
+
+#+begin_example
+# Fedora
+sudo dnf remove tuatara
+sudo rm /etc/yum.repos.d/tuatara.repo /etc/pki/rpm-gpg/RPM-GPG-KEY-tuatara
+sudo rm -rf /var/cache/libdnf5/tuatara-*
+sudo rpmkeys --erase 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C
+# Ubuntu
+sudo apt remove tuatara
+sudo rm /etc/apt/sources.list.d/tuatara.sources /etc/apt/keyrings/tuatara.asc
+sudo apt update
+# Arch: also take the lines of [tuatara] out of /etc/pacman.conf
+sudo pacman -R tuatara
+sudo pacman-key --delete 6F4309AAB2F1E4B9B48F3E0B8813D64100DA414C
+sudo rm -f /var/lib/pacman/sync/tuatara.* /var/cache/pacman/pkg/tuatara-*
+#+end_example

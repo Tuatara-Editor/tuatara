@@ -403,8 +403,9 @@ that Tuatara, and the repository to check its signature in."
           (cond (needed (values nil needed files))
                 (t (tuatara.io:ensure-private-directory (directory-namestring (string-right-trim "/" directory)))
                    ;; a fetch of the same commit beside this one may have kept it first
-                   (handler-case (sb-posix:rename (string-right-trim "/" files) (string-right-trim "/" directory))
-                     (sb-posix:syscall-error (e) (unless (native-path-exists-p directory) (error e))))
+                   (handler-case
+                       (tuatara.io:rename-path (string-right-trim "/" files) (string-right-trim "/" directory))
+                     (tuatara.io:file-system-error (e) (unless (native-path-exists-p directory) (error e))))
                    (values directory nil directory)))))))
 
 (defun fetch-package (name where version &key file floor walk-p signature-of)

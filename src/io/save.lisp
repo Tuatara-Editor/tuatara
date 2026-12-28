@@ -238,16 +238,47 @@ refuses the rename or the naming, for the caller to write in place."
                      (t :refused)))
           (unless renamed (take-away-new-copy temp))))))
 
+(defun backup-tag (target)
+  "What the name of a backup of the file TARGET says it is (SCRATCH-NAME): backup- and
+TARGET's name, cut when it is long."
+  (concatenate 'string "backup-" (fit-name (native-file-name target) :most 200)))
+
+(defun saving-name-p (path target)
+  "True when PATH has the name of the file TARGET or one that saving TARGET gives a file
+beside it: of its new text (NEW-TEXT-PATH), of its journal (JOURNAL-PATH) or of a
+backup (BACKUP-PATH), each matched whole. Told by the names alone, not by the
+directories."
+  (let* ((name (native-file-name path)) (backup (native-file-name (scratch-name "/" (backup-tag target))))
+         ;; the part no one can guess is the last, after the last -
+         (fixed (1+ (position #\- backup :from-end t))))
+    (or (string= name (native-file-name target))
+        (string= name (native-file-name (new-text-path target)))
+        (string= name (native-file-name (journal-path target)))
+        (and (< fixed (length name) (+ fixed 14))
+             (string= name backup :end1 fixed :end2 fixed)
+             (every (lambda (c) (digit-char-p c 36)) (subseq name fixed))))))
+
+(defun backup-path (target)
+  "A name for a backup of the file TARGET, one no other save uses: beside it, where that
+very file may be made, as beside your init file one may be where others may not; else
+in the cache directory. Refused (WRITING-REFUSED) when it may not be made there either."
+  (let* ((directory (parent-path target))
+         ;; a random part: two saves at once, of files of one name, have a backup each
+         (tag (backup-tag target))
+         (beside (scratch-name directory tag)))
+    (if (writable-p directory :making beside)
+        beside
+        (let ((path (scratch-name (cache-directory) tag)))
+          (check-writing path "make a backup at" :follow nil)
+          path))))
+
 (defun backup-copy (target existing &key cancel nofollow)
   "Copy TARGET, described by EXISTING, to a backup beside it (or in the cache
-directory when its own cannot hold files), flushed to disk; with NOFOLLOW,
+directory when none may be made there), flushed to disk; with NOFOLLOW,
 never read through a symbolic link at TARGET. A file opened there that is not
 the one EXISTING describes signals FILE-CHANGED-ON-DISK. Returns the backup's
 descriptor and path, or NIL when CANCEL's car turned true first."
-  (let* ((directory (parent-path target))
-         (place (if (writable-p directory) directory (cache-directory)))
-         ;; a random part: two saves at once, of files of one name, have a backup each
-         (path (scratch-name place (concatenate 'string "backup-" (fit-name (native-file-name target) :most 200))))
+  (let* ((path (backup-path target))
          ;; made anew, never through a link put there: one left by a crash taken away first
          (fd (flet ((make ()
                       (sb-posix:open path (logior sb-posix:o-rdwr sb-posix:o-creat sb-posix:o-excl +o-nofollow+

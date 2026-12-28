@@ -12,7 +12,7 @@ chapter is about reading a file without running or changing anything. It starts
 with the safe way to open one file. It goes on to directories whose files are
 always opened that way, to the programs that decode pictures and PDFs behind a
 wall, and to git repositories you only look at. The opposite problem, a file you
-trust that nobody else should read, is in chapter 9: you keep it encrypted.
+trust that nobody else should read, is in chapter 10: you keep it encrypted.
 
 Be modest about what this gives you. The safeguards stop Tuatara itself from
 acting on a file and from changing it. They do not make a file harmless to the
@@ -83,9 +83,9 @@ An untrusted file:
   package's text;
 - is handed to the desktop's programs only after a question, as a private copy
   of a picture, a PDF, a sound or a video, or itself when you answer =e=
-  (chapter 9, "Opening a file with another program");
+  (chapter 10, "Opening a file with another program");
 - as an Org note, has its export take setup files, pictures and templates only
-  from its own directory and the directories in it (chapter 14);
+  from its own directory and the directories in it (chapter 15);
 - as part of a project, runs none of the project's own programs (language
   servers, git's hooks and filters, build commands) until you trust it (the
   section on repositories below).
@@ -122,7 +122,7 @@ lot of ways for the file to take part.
 
 Opening a file safely turns that work off. The file is shown as plain text and
 it is read-only. No major mode and no hook runs on it. Version control is not
-looked up. No auto-save copy is made (chapter 7), and the directory is left as
+looked up. No auto-save copy is made (chapter 8), and the directory is left as
 it was. The access time of a file of your own is left as it was too. The system
 lets only a file's owner read it without setting its access time, so reading
 another person's file still sets it. Mount such a drive read-only if that
@@ -165,7 +165,7 @@ There are four ways to open a file safely.
   drop on the window open the usual way unless =*open-dropped-files-safely*= is
   true.
 
-Files you opened safely are remembered. In the list of recent files (chapter 7)
+Files you opened safely are remembered. In the list of recent files (chapter 8)
 they carry a mark, and ~C-x C-r~ opens them safely again.
 
 Safe does not mean fixed. ~C-x C-q~ makes a safe buffer editable, for the case
@@ -189,7 +189,7 @@ happens to the copy depends on what it holds:
   held, macros included, and the echo area says so.
 
 The same question comes when you save an Office document read as text
-(chapter 16) with ~C-x C-w~. That copy holds only the text, so the document's
+(chapter 17) with ~C-x C-w~. That copy holds only the text, so the document's
 macros, links and pictures are left behind.
 
 ~M-x end-safe-visit~ opens the file as usual: it gets its mode, its colours and
@@ -223,7 +223,7 @@ A safe buffer is for looking. A Lisp file opened safely has no Lisp mode, so
 ~eval-region~ or ~eval-buffer~. If you turn on ~M-x lisp-mode~ yourself, those
 keys refuse, even after ~C-x C-q~, and the echo area says that the buffer is
 opened safely and that nothing was evaluated. A list of a directory in rimu
-(chapter 10) opened safely refuses to pack, unpack, wipe, rename, move or delete
+(chapter 11) opened safely refuses to pack, unpack, wipe, rename, move or delete
 the file on the line.
 
 *** Why a file's own settings are not taken
@@ -280,11 +280,11 @@ safely, however it is opened. And nothing is written in it or below it by
 anything Tuatara does.
 
 The setting is =*evidence-directories*= and it is empty as it comes, so no
-directory is evidence until you say so. Put it in your init file (chapter 20). A
+directory is evidence until you say so. Put it in your init file (chapter 21). A
 good plan is one directory for each case, with the evidence in one and your own
 work in another beside it:
 
-#+caption: Figure 12.1. A case directory. The evidence and your work sit side by side.
+#+caption: Figure 13.1. A case directory. The evidence and your work sit side by side.
 #+name: fig-case-directory
 #+begin_example
 ~/cases/
@@ -314,14 +314,14 @@ The list may mix them.
 | =(:name "evidence" :within "~/cases/")=                              | Every directory called =evidence= inside =~/cases/=. Without =:within=, anywhere.                                                          |
 | =(:regex "^[0-9]{4}-[0-9]{4}$" :within "~/cases/" :then "evidence")= | In every directory of =~/cases/= whose whole name matches, the directory named by =:then=. Without =:then=, the matching directory itself. |
 
-For the layout in Figure 12.1, the first entry is enough:
+For the layout in Figure 13.1, the first entry is enough:
 
 #+begin_src lisp
 (setf *evidence-directories* '("~/cases/*/evidence/"))
 #+end_src
 
 The setting alone protects the directories it names. The package =evidence=
-(chapter 19) adds the word =Evidence= to the mode line and two commands; nothing
+(chapter 20) adds the word =Evidence= to the mode line and two commands; nothing
 in the protection waits for it.
 
 A directory's name may hold =[=, =?= or a backslash. An entry with one of them in
@@ -372,24 +372,40 @@ to, wherever it leads, as following the link changes its access time. Open the
 file by its own path instead. A case directory, or an evidence directory, that is
 itself a link to a drive is no such link: open files by it as usual.
 
+Two more kinds of link are not followed either. One is a link outside evidence
+that is a second name (a hard link) of one inside, as the two are one file. The
+other is a link in a directory of which Tuatara cannot tell whether it is
+evidence, for one of the reasons below. The message says which it is. The links
+on the way to your init file, and to Tuatara's other directories, are followed
+all the same, also one with a second name in evidence, so that a mistyped entry
+can be mended. Only a link that itself lies in an evidence directory is not.
+
+A file with a second name in evidence is not written, as it would change there
+too. That holds for your init file as well: change a copy of it, and give the
+copy its name.
+
 An entry that ends in =/**= names the directory before it. Some entries cannot
 be read: a typo or a broken pattern, a path on another account's home
 (=~NAME/=), a =:within= that is not a directory of this machine, a =:name= or
 =:then= with =*=, =?=, =.= or =..= for a name, a =:name= with a =/=, or an empty
-=:regex=, or =..= anywhere in a path. Such an entry is reported in =*Messages*= and by ~M-x self-check~.
-Until you mend it, every file counts as evidence but Tuatara's own: each opens
-safely and nothing is written, and the mode line says =Evidence: setting
-unread=. A mistyped entry can never let evidence be written, and you mend it in
-your init file as usual. When Tuatara starts with such an entry, the buffer
-=*Init file*= opens and says so.
+=:regex=, or =..= anywhere in a path. Such an entry is reported in
+=*Messages*= and by ~M-x self-check~. Until you mend it, every file counts as
+evidence but Tuatara's own: each opens safely and nothing is written, a link is
+not followed, and the mode line says =Evidence: setting unread=. A mistyped
+entry can never let evidence be written, and you mend it in your init file as
+usual. When Tuatara starts with such an entry, the buffer =*Init file*= opens
+and says so.
 
-~M-x self-check~ says for each entry which directories on disk it marks, or why
-it is not in force.
+~M-x self-check~ says how many entries there are, and why one cannot be read.
+An entry that goes by a link in evidence marks nothing beyond that link, as the
+link is not read. Self-check names the link: give the directory it leads to by
+its own path. With the evidence package (below), ~C-u M-x evidence-describe~
+shows for each entry which directories on disk it marks.
 
 When the init file itself could not be read, or the line that sets
 =*evidence-directories*= failed, Tuatara does not know which directories hold
 evidence. Nothing is locked for that: *no file is treated as evidence in that
-session*, and the buffer =*Init file*= says so as Tuatara starts (chapter 20).
+session*, and the buffer =*Init file*= says so as Tuatara starts (chapter 21).
 The same holds for a file read only part of the way, as when a bracket is not
 closed: directories named as evidence further down are not treated as evidence.
 Mend the init file and start again before you open evidence; if you cannot
@@ -412,7 +428,7 @@ As Tuatara starts, it writes nothing in its state and cache directories
 been read to its end, as any line of it, a package's settings or a file it loads
 may name evidence. What is to go there until then is kept in memory, the log and
 newly compiled packages too, and put in its place after, also when the init file
-could not be read, or only in part (chapter 20). When the cache directory is
+could not be read, or only in part (chapter 21). When the cache directory is
 itself evidence, it stays in memory: packages are compiled again each time, and
 the log is written on the terminal as Tuatara ends. With no room in memory a
 package is loaded without being compiled first. What Tuatara keeps in memory
@@ -474,15 +490,15 @@ A file of evidence on a server is opened from a private copy on your computer,
 which only you can read. No decoder ever writes to that copy. Like any copy of
 a file from a server, it stays in Tuatara's cache after you close the buffer,
 so that opening the file again need not fetch it again, and it is cleared by
-the same rule as every other entry of the cache (chapter 9, "The cache"). The
+the same rule as every other entry of the cache (chapter 10, "The cache"). The
 evidence itself is still on the server, untouched. When a mailbox from a
 server is read by readpst, readpst reads that copy, checked before and after
 to be as it was fetched, and no second copy is made.
 
 *** Asking, and copying out
 
-The package =evidence= adds the word =Evidence= to the mode line and has two
-commands. Put this in your init file to have it:
+The package =evidence= adds the word =Evidence= to the mode line and has
+commands of its own. Put this in your init file to have it:
 
 #+begin_src lisp
 (load-package "evidence"
@@ -491,12 +507,17 @@ commands. Put this in your init file to have it:
 
 Its README, in its repository, says how each of them behaves.
 
-~M-x describe-evidence~ tells you whether the file or directory here is
+~M-x evidence-describe~ tells you whether the file or directory here is
 evidence, and by which entry of the setting.
 
-To work on a file, copy it out. ~M-x copy-from-evidence~ copies files out of
+To work on a file, copy it out. ~M-x evidence-copy-out~ copies files out of
 evidence to a directory you name, checks each copy against its original and
 writes a log beside them.
+
+~M-x evidence-make-hashes~ keeps the SHA-256 of every file of an evidence
+directory beside it, and ~M-x evidence-verify-hashes~ says later which files are
+the same, changed or missing. It also verifies a directory against a list of
+sums that came with the evidence.
 
 A file made from one you have open, such as a file saved out of a PDF or the
 colours of a CSV file's lines, is offered a place to go: beside the file
@@ -530,7 +551,7 @@ The guard is Tuatara's own. Be clear about its edges.
   delete, rename or change it in any way; save it as another file with
   ~C-x C-w~. One whose names are all elsewhere is written as usual. Such a file
   opens safely, ~M-x end-safe-visit~ refuses, ~M-x open-externally~ asks first
-  and hands the desktop's program a copy, and ~M-x describe-evidence~ says why
+  and hands the desktop's program a copy, and ~M-x evidence-describe~ says why
   it is not written, but the mode line does not show =Evidence=. A backup of
   evidence made with hard links cannot be cleared away from Tuatara.
 - Tuatara finds those second names by going through the evidence directories
@@ -545,8 +566,20 @@ The guard is Tuatara's own. Be clear about its edges.
   g~ in a repository of evidence can change those. Mount evidence read-only if
   access times must stay. To tell whether a path is evidence, Tuatara follows
   its links one at a time and stops at the first evidence directory, so it never
-  reads a link inside one, which would change that link's access time. A
-  directory list of evidence does read the links it shows.
+  reads a link inside one, which would change that link's access time.
+- To read where a link leads also changes its access time. A directory list of
+  evidence, the names offered as you type a path, previews and the recent files
+  therefore leave the links in evidence unread. The list says =-> (not read,
+  being evidence)= after the name, and ~RET~ on it says why it is not opened. A
+  link of yours that leads to a link in evidence is shown so too, as to follow
+  it would read that one. So is a link that has a second name (a hard link) in
+  evidence. While an entry cannot be read, no link in any directory list is
+  read. Outside evidence nothing else changes. A link in evidence is still read
+  when you copy it, or when a command such as ~M-x show-file-metadata~ is given
+  the link itself, and by other programs: =ls -l=, git, a file manager.
+- Whether a link of several names has one in evidence is found by going through
+  the evidence directories. When that cannot be done in full, for one of the
+  reasons above, the link is followed.
 - A directory list shows a preview of the file on the line. For a picture or a
   PDF in an evidence directory, that decodes a copy in the sandbox (next
   section).
@@ -557,12 +590,16 @@ The guard is Tuatara's own. Be clear about its edges.
   before that is opened as usual, and turns read-only when the answer comes. A
   drive that does not answer then is asked again at the next write, or when a
   drive is mounted.
-- While an entry cannot be read, your init file is still written, also when it is
-  a second name of a file in evidence.
+- While an entry cannot be read, your init file is still written, and with it what
+  saving it puts beside it. It is not when it is itself a second name of a file
+  in evidence.
 - An expression after =:regex= with many repeats, such as =.*-.*-.*-.*x=, can take
-  very long over a long name. It is given up after a quarter of a second, and
+  very long over a long name. It is given up after half a second at most, and
   the place is then refused as not known. While a directory of such a name holds
   files of several names, no file of several names is written anywhere.
+- An entry is not followed by a link that lies in evidence itself, as that link
+  would be read. Files are safe by the entry's path; name the directory the link
+  leads to as well, by its own path.
 - On another machine (=/ssh:=), links are followed up to the first =*= of an
   entry. Where a link past it leads is not told: name that directory by its own
   path too.
@@ -571,7 +608,7 @@ The guard is Tuatara's own. Be clear about its edges.
   served over NFS to another place.
 - Programs you run yourself write wherever they like. ~M-x compile~ and a shell
   in a terminal are not guarded.
-- A file opened in a background daemon (chapter 18) stays open there for as long
+- A file opened in a background daemon (chapter 19) stays open there for as long
   as the daemon holds the buffer, even after the window that opened it is gone,
   and the drive it lives on cannot be unmounted. Do case work in plain
   =tuatara=.
@@ -589,14 +626,14 @@ with =chmod -R a-w evidence/=. Tuatara's guard does not replace it.
    answer ~y~ when it asks about loading the package.
 3. Open =~/cases/2026-0001/evidence/report.txt= with ~C-x C-f~, not the safe
    way. The mode line shows =Evidence= and =Safe=.
-4. Press ~M-x describe-evidence~ and ~RET~. It says yes, and names the entry.
+4. Press ~M-x evidence-describe~ and ~RET~. It says yes, and names the entry.
 5. Press ~C-x C-q~, ~i~, type a letter, ~C-g~, then ~C-x C-s~. The save is
    refused: the echo area says the file is opened safely and stays so, being
    evidence.
 6. Press ~C-x C-w~ and type =~/cases/2026-0001/work/report.txt= and ~RET~. The
    copy is written, nothing asked. The buffer is now the copy: =Evidence= is
    gone, =Safe= stays.
-7. Open the original again, and press ~M-x copy-from-evidence~. Give
+7. Open the original again, and press ~M-x evidence-copy-out~. Give
    =~/cases/2026-0001/work/more/= as the directory. Look in it with ~C-x d~ for
    the copy and the log.
 #+end_try
@@ -617,7 +654,7 @@ result. A sandbox is a closed room: what happens inside does not reach the rest
 of the machine. Tuatara uses a program called bubblewrap, whose name on the
 command line is =bwrap=.
 
-#+caption: Figure 12.2. What a decoder sees when it runs in the sandbox.
+#+caption: Figure 13.2. What a decoder sees when it runs in the sandbox.
 #+name: fig-sandbox
 #+begin_example
   your files, your network, your terminal, other programs
@@ -652,9 +689,9 @@ on purpose, such as ~M-x open-externally~, which hands the file to the desktop's
 own program. For a file in an evidence directory or in your downloads
 (=*untrusted-directories*=), and for any program, it asks
 first, as long as =*open-externally-ask*= is true, and hands over a private
-copy; your own files elsewhere open where they are (chapter 9).
+copy; your own files elsewhere open where they are (chapter 10).
 
-Several programs use the same room. Code formatters (chapter 13) run inside it
+Several programs use the same room. Code formatters (chapter 14) run inside it
 with the project directory visible read-only, and no network. LaTeX that makes a
 PDF sees the document's directory, the TeX installation and your own fonts, all
 read-only, and writes only in its own working directory; so do biber, bibtex and
@@ -667,7 +704,9 @@ where drives are mounted. A network share or a telephone the desktop mounts
 under =/run/user/=, and the files of the document portal, are among those.
 When a note's directory is left out so, TeX sees the note alone and its
 pictures named one by one, and a formatter runs from =/tmp=; the debug log, and
-a formatter's failure, say which directory was left out and why.
+a formatter's failure, say which directory was left out and why. For a formatter
+that cannot work shut in, set =*format-in-sandbox*= to =nil=: formatters then
+run as any program does, and only for projects you trust.
 Language grammars run in it too, where a sandbox exists. Without a sandbox, the
 setting =*syntax-helper-unconfined*= decides whether the grammars of projects
 you trust run on their own without one.
@@ -757,7 +796,7 @@ file, so it cannot make the copy writable. Before each decoder is given the
 copy, and after each is done, Tuatara also checks that the copy is still as it
 was made. A copy that changed is not used again: a PDF's view makes a new one
 from the file. Set =*cache-directory*= to a directory encrypted by the kernel,
-on a LUKS drive or with fscrypt, to keep these copies there (chapter 20). The
+on a LUKS drive or with fscrypt, to keep these copies there (chapter 21). The
 directory must be on ext4 (or ext2 or ext3), XFS, btrfs, F2FS or bcachefs,
 local file systems that can hold a file with no name. Elsewhere, on tmpfs
 (which is memory), FUSE, SMB, NFS, FAT and the rest, a large file is not
@@ -786,7 +825,7 @@ decoder of yours fails because of it.
 
 #+begin_try Try it, with a PDF from a stranger
 1. Open any PDF with ~C-x C-f~. It is decoded in the sandbox and shown as pages
-   (chapter 16).
+   (chapter 17).
 2. While it loads, press ~C-g~. In a shell, run
    =ps -eo pid,args | grep [b]wrap | grep -v syntax-helper=. Nothing of
    Tuatara's is listed: ~C-g~ ended the decoder. The buffer says it was
@@ -814,7 +853,7 @@ untrusted directory (=*untrusted-directories*=) that you have not said you
 trust. A project anywhere else is yours and runs its own programs.
 
 For such a project, the first time you open ~C-x g~ (the git status, chapter
-15), start a language server with ~C-c L~, or compile, Tuatara asks. The
+16), start a language server with ~C-c L~, or compile, Tuatara asks. The
 question says everything a yes would allow. There are three answers.
 
 | Key | What it does                                                          |

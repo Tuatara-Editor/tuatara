@@ -265,7 +265,7 @@ for WHERE when that is another. For an SSH key it has
                                               (nth-value 1 (git alone "verify-tag" "--raw" "FETCH_HEAD")))
                                       (string= "G" (trimmed (git alone "log" "-1" "--format=%G?" commit)))))
                        (setf (getf signature :key) nil))))
-              (handler-case (delete-file alone) (file-error () nil)))))
+              (delete-if-there alone))))
         (signature-with-vouched-name signature (state-list-find *package-trust* where))))))
 
 (defun signature-with-vouched-name (signature &optional trusted)

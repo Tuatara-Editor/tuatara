@@ -407,7 +407,7 @@ views, binary test and kind all look at the same octets."
         (funcall function))))
 
 (define-record (listed (:constructor make-listed (name octets stamp used device target target-stamp
-                                                &optional label target-failure))
+                                                &optional label target-failure unread))
                       (:copier nil))
   "An entry of a directory as LIST-DIRECTORY reads it."
   (name "" :read-only t
@@ -427,10 +427,68 @@ to, NIL when that is nowhere or could not be examined; else NIL.")
 #\\+, #\\. or NIL; NIL as well when not asked for.")
   (target-failure nil :read-only t
                   :documentation "For a symbolic link, why what it leads to could not be
-examined, words; NIL when it was, or leads nowhere."))
+examined, words; NIL when it was, or leads nowhere.")
+  (unread nil :read-only t
+          :documentation "For a symbolic link that was not followed, why, words
+\(LINKS-UNREAD-REASON); else NIL."))
 
 (setf (documentation 'make-listed 'function) "Return a LISTED entry with the given fields."
       (documentation 'listed-p 'function) "True when OBJECT is a LISTED entry.")
+
+(defgeneric host-links-unread-reason (host directory)
+  (:documentation "Why the symbolic links in DIRECTORY, a native name, are not to be read when
+their names are listed or completed, in words, or NIL when they may be: to read
+or follow a link changes its access time, which evidence must keep. When they may
+be, a second value: a function that says in words why one link is not to be read
+or followed, or returns NIL, as it may lead to a link that must be left alone, or
+be another name of one; NIL when none can. It is called with the path of the link
+and NIL, or with that of a link on its way and true.")
+  (:method ((host tuatara.runtime:host) directory)
+    (declare (ignore directory))
+    nil))
+
+(defvar *links-looked* nil
+  "A cons whose car is what the host saw when LINKS-UNREAD-REASON last asked, shared
+by the listings of one walk (WALK-DIRECTORY), or NIL outside one. What is written
+in a walk is never told by it (*PLACES-LOOKED*).")
+
+(defun links-unread-reason (directory)
+  "Why the symbolic links in DIRECTORY, a native name, are not read where they are
+only listed, in words, or NIL when they are; then, as a second value, the function
+to ask of each before it is followed, or NIL when none need be
+\(HOST-LINKS-UNREAD-REASON)."
+  (let ((looked (or *links-looked* *places-looked* (list nil))))
+    (multiple-value-bind (reason ask) (let ((*places-looked* looked))
+                                        (host-links-unread-reason tuatara.runtime:*host* directory))
+      (values reason (and ask (lambda (path led) (let ((*places-looked* looked)) (funcall ask path led))))))))
+
+(defun links-followed-asker (directory ask)
+  "A function called with the name of a link in DIRECTORY, a real path, and what the
+link holds, both octets (the latter NIL when it cannot be read, or not before this
+was asked): why the link is not to be followed, or NIL, as ASK says of a path
+\(LINKS-UNREAD-REASON). It follows none: the names on the way are examined from the
+first, each once for all the links of a listing, and at one that is a link too it
+is left to ASK.
+Complexity: O(1), and a look at the disk for each name on the way not met before."
+  (let ((met (make-hash-table :test 'equal)))
+    (labels ((way (path)
+               (multiple-value-bind (reason found) (gethash path met)
+                 (if found reason (setf (gethash path met) (look path)))))
+             (look (path)
+               (let* ((slash (position #\/ path :from-end t))
+                      (name (subseq path (1+ (or slash -1)))))
+                 (cond ((member name '("" ".") :test #'string=) (and slash (plusp slash) (way (subseq path 0 slash))))
+                       ((and slash (plusp slash) (way (subseq path 0 slash))))
+                       (t (let ((stamp (path-stamp path :follow nil :failure nil)))
+                            (and stamp (eq :symlink (stamp-kind stamp)) (funcall ask path t))))))))
+      (lambda (name target)
+        (let ((words (and target (tuatara.text:octets-string target))) (from directory))
+          (loop while (and words (uiop:string-prefix-p "../" words))
+                do (setf words (subseq words 3) from (parent-path from)))
+          (if (or (null words) (search "/../" (concatenate 'string "/" words "/")))
+              ;; a .. after a name leads where that name does
+              (funcall ask (entry-path directory name) nil)
+              (way (if (uiop:string-prefix-p "/" words) words (path-join from words)))))))))
 
 (defun stamp-when-settled (stamp)
   "STAMP, a directory's just taken or NIL, when it can tell later whether
@@ -439,7 +497,7 @@ changed within the last tenth of a second: a change within the same tick of
 its file system's clock would not show."
   (and stamp (< (stamp-ctime stamp) (- (now-nanoseconds) 100000000)) stamp))
 
-(defun list-directory (directory &key labels (links t) keep-times)
+(defun list-directory (directory &key labels (links t) keep-times same-as)
   "The entries of DIRECTORY, those whose names start with a dot among them and
 . and .. too, as LISTED entries in the order the system gives them, with
 LABELS what ls -l marks after their permissions (LISTED-LABEL). Only the
@@ -448,24 +506,45 @@ directory is opened, without changing its access time where the system allows
 pipes and devices are safe to list, and nothing is mounted where an entry or a
 link leads to an automount point (as under /net). With LINKS NIL no link is
 read or followed, which would change its access time: its entry has no target.
+Nor is one in a directory whose links are to be left alone, as those of evidence
+\(LINKS-UNREAD-REASON, asked once, when a link is met), and one elsewhere that
+leads to such a link is not followed: LISTED-UNREAD says why.
 With KEEP-TIMES a directory that would have its access time changed is not
-read at all (OPEN-FOR-READING). NIL, and the reason as a second value, when it
-cannot be read. The third value is DIRECTORY's own STAMP as its entries began
-to be read, to tell later by whether one was made, deleted or renamed since
-\(SAME-STATE-P); NIL when it changed only just before (STAMP-WHEN-SETTLED)."
+read at all (OPEN-FOR-READING). With SAME-AS, a stamp, the directory opened is
+read only when it is the one that stamp was taken of (CHECK-SAME-AS). NIL, and
+the reason as a second value, when it cannot be read. The third value is
+DIRECTORY's own STAMP as its entries began to be read, to tell later by whether
+one was made, deleted or renamed since (SAME-STATE-P); NIL when it changed only
+just before (STAMP-WHEN-SETTLED)."
   (handler-case
       (let* ((fd (open-for-reading directory (if keep-times :keep-times t) :accept '(:directory)
                                    :wanted "a directory"))
              (entries '())
+             (unread :unasked)
+             (asker nil)
              (own (tuatara.runtime:with-fd-closed-on-error (fd "~a" directory)
-                    (stamp-when-settled (fd-stamp fd directory)))))
+                    (let ((stamp (fd-stamp fd directory)))
+                      (check-same-as same-as stamp directory "list")
+                      (stamp-when-settled stamp)))))
         (unwind-protect
              (map-directory-fd
               (lambda (octets)
                 (push (multiple-value-bind (stamp used device) (statx-octets fd octets +at-symlink-nofollow+)
                         (let* ((kind (and stamp (stamp-kind stamp)))
-                               (link (and links (eq kind :symlink)))
-                               (target (and link (link-octets fd octets))))
+                               (left (and links (eq kind :symlink)
+                                          (if (eq unread :unasked)
+                                              (let ((real (or (fd-real-path fd) directory)))
+                                                (multiple-value-bind (reason ask) (links-unread-reason real)
+                                                  (setf asker (and ask (links-followed-asker real ask))
+                                                        unread reason)))
+                                              unread)))
+                               ;; one of several names may have one that is not to be read: asked before it is
+                               (several (and asker (eq kind :symlink) (> (stamp-nlink stamp) 1)))
+                               (left (or left (and several (funcall asker octets nil))))
+                               (held (and links (eq kind :symlink) (null left) (link-octets fd octets)))
+                               (why (or left (and asker (eq kind :symlink) (not several) (funcall asker octets held))))
+                               (link (and links (eq kind :symlink) (null why)))
+                               (target (and link held)))
                           (multiple-value-bind (target-stamp target-used target-device errno)
                               (and link (statx-octets fd octets 0))
                             (declare (ignore target-used target-device))
@@ -474,7 +553,8 @@ to be read, to tell later by whether one was made, deleted or renamed since
                                          (and target (tuatara.text:octets-string target))
                                          target-stamp
                                          (and labels stamp (entry-label fd octets))
-                                         (and errno (not (errno-missing-p errno)) (errno-reason errno))))))
+                                         (and errno (not (errno-missing-p errno)) (errno-reason errno))
+                                         why))))
                       entries))
               fd directory)
           (sb-posix:close fd))
@@ -504,21 +584,23 @@ a second and third value, when it cannot be read."
         (nreverse names))
     (file-system-error (e) (values nil (file-system-error-reason e) (file-system-error-errno e)))))
 
-(defun directory-entries (directory &key stamps (order #'string<) (links t) keep-times)
+(defun directory-entries (directory &key stamps (order #'string<) (links t) keep-times same-as)
   "The entries of DIRECTORY, hidden ones included, sorted by name with ORDER
 \(a predicate of two names, STRING< as standard). They are lists of the name
 \(an octet that is no UTF-8 as its raw byte's character), the kind (as
 STAMP-KIND gives it, following symbolic links; :SYMLINK for one that leads
-nowhere), the size in octets and the entry's own kind (:SYMLINK for a link,
-whatever it leads to; :OTHER when it could not be examined). With STAMPS they
-hold the STAMP of what it leads to (NIL when it could not be examined). Read
+nowhere or was not read, as in evidence), the size in octets and the entry's own
+kind (:SYMLINK for a link, whatever it leads to; :OTHER when it could not be
+examined). With STAMPS they hold the STAMP of what it leads to (NIL when it could not be examined). Read
 as LIST-DIRECTORY reads it: only the directory is opened, so named pipes and
 devices in it are safe to list, and nothing is examined twice. With LINKS NIL no
-link is read or followed, and its kind and stamp are its own. With KEEP-TIMES,
-as LIST-DIRECTORY has it. NIL, and the reason as a second value, when it cannot
-be read; the third value is DIRECTORY's own STAMP, as LIST-DIRECTORY gives it."
+link is read or followed, and its kind and stamp are its own. With KEEP-TIMES
+and SAME-AS, as LIST-DIRECTORY has them. NIL, and the reason as a second value,
+when it cannot be read; the third value is DIRECTORY's own STAMP, as
+LIST-DIRECTORY gives it."
   (multiple-value-bind (listed reason read-at)
-      (list-directory (native (directory-pathname directory)) :links links :keep-times keep-times)
+      (list-directory (native (directory-pathname directory)) :links links :keep-times keep-times
+                                                                        :same-as same-as)
     (values (sort (loop for entry in listed
                         for octets = (listed-octets entry)
                         unless (dot-entry-name-p octets)
@@ -563,9 +645,7 @@ not read."
   (let ((fd (open-for-reading path t :accept '(:regular) :operation operation :follow follow)))
     (unwind-protect
          (let ((stamp (fd-stamp fd path)))
-           (when (and same-as (not (same-stamped-file-p same-as stamp)))
-             (error 'file-system-error :operation operation :path path
-                                       :reason "it is another file now than the one looked at when it was opened"))
+           (check-same-as same-as stamp path operation)
            (funcall function fd path (stamp-size stamp)))
       (sb-posix:close fd))))
 
@@ -587,11 +667,11 @@ returns instead."
       (when (and limit (> (length octets) limit)) (too-large (length octets)))
       octets)))
 
-(defun file-octets (path &key limit (follow t))
+(defun file-octets (path &key limit (follow t) same-as)
   "The octets of the file at PATH, read whole (CALL-WITH-FILE, which takes
-FOLLOW): its name taken as it is, a [ or * in it only a character. With
+FOLLOW and SAME-AS): its name taken as it is, a [ or * in it only a character. With
 LIMIT, a FILE-SYSTEM-ERROR for a file of more octets than that (FD-OCTETS)."
-  (call-with-file path (lambda (fd name size) (fd-octets fd name size limit)) :follow follow))
+  (call-with-file path (lambda (fd name size) (fd-octets fd name size limit)) :follow follow :same-as same-as))
 
 (defun file-text (path &key limit too-large (missing nil missing-p) (replacement #\?) (follow t))
   "The text of the file at PATH, read whole as UTF-8 (CALL-WITH-FILE), its
@@ -617,6 +697,59 @@ however it came there (CALL-WITH-FILE)."
                                          (lambda (size) (return-from file-text (funcall too-large name size)))))
                          :replacement replacement))
                       :follow follow))))
+
+(defun map-file-lines (function path &key longest missing replacement base (piece (* 256 1024)))
+  "Call FUNCTION with each line of the file at PATH, in order: the line as a
+string, without its line end (a newline), and true when a line end follows it,
+which only the last may lack. An octet that is not UTF-8 is read as its raw
+byte's character, so that a file name among the lines is told exactly, or as
+REPLACEMENT, a character; with BASE, a line all ASCII is a base string, which
+takes a quarter of the memory (OCTETS-STRING). The file is read PIECE octets at
+a time, its access time left alone where the system allows, so that a file of
+any size takes the memory of a piece and the line at hand: FUNCTION may keep
+what it needs of each line and let the rest go. With LONGEST, a line of more
+octets than that is an error before it is held whole. True once read; with
+MISSING true, NIL and FUNCTION never called when there is no such file, else an
+error. Only what the file held when it was opened is read. Complexity: O(the
+file's size)."
+  (let ((opened nil))
+    (handler-bind ((file-system-error
+                     (lambda (condition)
+                       (when (and missing (not opened)
+                                  (errno-missing-p (file-system-error-errno condition)))
+                         (return-from map-file-lines nil)))))
+      (call-with-file
+       path
+       (lambda (fd name size)
+         (setf opened t)
+         (let ((piece (make-array piece :element-type '(unsigned-byte 8)))
+               (filled 0) (offset 0))
+           (flet ((give (start end ended)
+                    (when (and longest (> (- end start) longest))
+                      (error 'file-system-error :operation "read" :path name
+                                                :reason (format nil "a line of it is longer than ~:d octets" longest)))
+                    (funcall function
+                             (tuatara.text:octets-string piece :start start :end end :replacement replacement
+                                                               :base base)
+                             ended)))
+             (loop
+               (when (= filled (length piece))
+                 (when (and longest (> filled longest)) (give 0 filled nil))
+                 ;; a line longer than a piece: room for it
+                 (setf piece (replace (make-array (* 2 (length piece)) :element-type '(unsigned-byte 8)) piece)))
+               (let ((got (read-fd-at fd piece offset :start filled :path name
+                                      :end (min (length piece) (+ filled (- size offset))))))
+                 (incf offset got)
+                 (let ((end (+ filled got)) (start 0))
+                   (loop for newline = (position 10 piece :start filled :end end)
+                         while newline
+                         do (give start newline t)
+                            (setf start (1+ newline) filled (1+ newline)))
+                   (when (zerop got)
+                     (when (< start end) (give start end nil))
+                     (return t))
+                   (replace piece piece :start2 start :end2 end)
+                   (setf filled (- end start))))))))))))
 
 (defun read-entry-start (directory octets limit)
   "The first LIMIT octets, or all when there are fewer, of the file whose name is

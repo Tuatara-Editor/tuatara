@@ -15,7 +15,7 @@ checks it, and how you update it, switch it off or get rid of it. The end of
 the chapter describes the packages the project publishes.
 
 The init file is the file where you tell Tuatara how you like things. Chapter
-20 covers it. Here you only add a line or two to it, which the steps show.
+21 covers it. Here you only add a line or two to it, which the steps show.
 Every key in this chapter is pressed in NORMAL state unless it starts with
 ~C-x~ or ~C-c~, which work in both states.
 
@@ -74,7 +74,7 @@ allow one on a network you trust.
 
 *** The keywords
 
-#+caption: Table 19.1. What can follow the name in a =load-package= line.
+#+caption: Table 20.1. What can follow the name in a =load-package= line.
 | Keyword               | What it says                                              |
 |-----------------------+-----------------------------------------------------------|
 | =:source=             | Where the package comes from: the name given with         |
@@ -158,10 +158,10 @@ If you trust your sources and want no question, set
 
 ~M-x package-manager~ shows the packages your init file loads from a source,
 one line each, in a buffer called =*Packages*=. It works as the buffer list
-of chapter 7 does: you move over the lines, mark some, and act on the marked
+of chapter 8 does: you move over the lines, mark some, and act on the marked
 ones.
 
-#+caption: Figure 19.1. The package manager, with its README beside it.
+#+caption: Figure 20.1. The package manager, with its README beside it.
 #+name: fig-package-manager
 #+begin_example
  M Name        Version  Commit   State     Signed by      Source
@@ -203,7 +203,7 @@ it when the window is narrow. ~P~ turns it off and on.
 
 The keys are those of the lists you already know, with a few of its own.
 
-#+caption: Table 19.2. Keys in the package manager.
+#+caption: Table 20.2. Keys in the package manager.
 | Modal | Non-modal          | What it does                                            |
 |-------+--------------------+---------------------------------------------------------|
 | none  | ~RET~, ~l~         | Lists the package's directory, to read its source.      |
@@ -614,7 +614,7 @@ does not work, this is the first place to look: it says that a program is not
 found and, for some, where to get it. Of a program whose version matters to the
 package it gives the version, and says when a later one is out or needed.
 
-#+caption: Figure 19.2. Part of a self-check report.
+#+caption: Figure 20.2. Part of a self-check report.
 #+name: fig-self-check
 #+begin_example
 Package csvdt
@@ -752,11 +752,14 @@ Its manual is at
 *** evidence
 
 Tuatara itself writes nothing in the directories of
-=*evidence-directories*= (chapter 12) and opens their files safely. evidence adds
+=*evidence-directories*= (chapter 13) and opens their files safely. evidence adds
 what helps in working with them. In the mode line it says =Evidence= for a file
-in evidence. ~M-x describe-evidence~ says why a file is evidence, and ~M-x
-copy-from-evidence~ copies files out, checked, with a log. Its README, in its
-repository, says more.
+in evidence. ~M-x evidence-describe~ says why a file is evidence, and ~M-x
+evidence-copy-out~ copies files out, checked, with a log. ~M-x
+evidence-make-hashes~ keeps the SHA-256 of each file beside the evidence, and
+~M-x evidence-verify-hashes~ checks files against those or against a list. Its
+manual is at
+[[https://tuatara-editor.github.io/tuatara-evidence/][tuatara-editor.github.io/tuatara-evidence]].
 
 *** csvdt
 
@@ -818,8 +821,8 @@ evidence: nothing in a message runs, and attachments open only when you ask,
 from private copies. In a message, ~C-c p~ shows it as it looks and ~C-c o~
 opens an attachment in the desktop's own program after asking. In a mailbox,
 ~C-c c~ copies messages out. A
-mailbox is read by the package itself, shut in the sandbox (chapter 12), and
-what it wrote stays in Tuatara's cache (chapter 9, "The cache"), so the same
+mailbox is read by the package itself, shut in the sandbox (chapter 13), and
+what it wrote stays in Tuatara's cache (chapter 10, "The cache"), so the same
 mailbox opens again without being read. It needs WeasyPrint.
 Its manual is at
 [[https://tuatara-editor.github.io/tuatara-outlook/][tuatara-editor.github.io/tuatara-outlook]].

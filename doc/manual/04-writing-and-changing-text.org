@@ -8,11 +8,11 @@ How to type, correct, undo, repeat and tidy text.
 This chapter is about the text itself. It shows how to type it, take it out,
 change it in place, bring it back after a mistake, and do the same thing again
 without typing it again. It ends with the commands that tidy a whole block of
-lines: filling, sorting, spelling and recording keys. Chapter 2 shows how to
-get to the place you want to change, and chapter 4 shows what happens to the
+lines: filling, sorting, spelling and recording keys. Chapter 3 shows how to
+get to the place you want to change, and chapter 5 shows what happens to the
 text you cut.
 
-Keys are written as chapter 1 explains: ~C-x~ is Control and x, ~M-x~ is Alt
+Keys are written as chapter 2 explains: ~C-x~ is Control and x, ~M-x~ is Alt
 and x, ~RET~ is Return, ~DEL~ is Backspace. The tables say "none" for a command
 that has no key and can only be run by name with ~M-x~.
 
@@ -21,9 +21,9 @@ that has no key and can only be run by name with ~M-x~.
 In NORMAL state the letter keys are commands. ~d~ deletes, ~u~ (non-modal:
 ~C-x u~) undoes, ~i~ starts typing. In INSERT state the letter keys write text.
 Most of your time goes to NORMAL state, where you choose what to change, and you
-go into INSERT state only to type. Figure 3.1 shows how the two connect.
+go into INSERT state only to type. Figure 4.1 shows how the two connect.
 
-#+caption: Figure 3.1. The two states and the keys that move between them.
+#+caption: Figure 4.1. The two states and the keys that move between them.
 #+name: fig-states
 #+begin_example
                   i  a  I  A  o  O  c
@@ -147,11 +147,11 @@ cuts it.
 In NORMAL state ~d~ does the same job and also works on a selection. Without a
 selection it deletes the character under the cursor. It keeps no copy, because
 a character under the cursor is a slip being corrected and not a cut. With a
-selection it cuts the text into the kill ring, which chapter 4 describes. A
+selection it cuts the text into the kill ring, which chapter 5 describes. A
 number before ~d~ deletes that many characters.
 
 There is no command that deletes a word in one key. In NORMAL state press ~m w~
-(non-modal: ~C-z m w~) to select the word at the cursor, which chapter 5
+(non-modal: ~C-z m w~) to select the word at the cursor, which chapter 6
 explains, and then ~d~. Press ~m w~ again before ~d~ to take one more word.
 ~M-z~ cuts up to the next character you name.
 
@@ -186,7 +186,7 @@ back the old text whole.
 To replace a word, select it with ~m w~ (non-modal: ~C-z m w~), press ~c~, type
 the new word and press ~C-g~. To replace the end of a line, press ~D~
 (non-modal: ~C-k~) and then ~A~ and type. ~p~ with a selection pastes the kill
-ring over it, and chapter 4 describes it.
+ring over it, and chapter 5 describes it.
 
 #+begin_try Try it, with a recipe
 1. Press ~C-x C-f~, type =~/pancakes.txt=, ~RET~. Press ~i~ and type the
@@ -225,7 +225,7 @@ ring over it, and chapter 4 describes it.
 | none  | ~C-t~     | =transpose-chars=     | Swaps the two characters about the cursor and moves on past them. At the end of a line, swaps the last two. A number carries the character before the cursor that many characters on. |
 | none  | ~M-t~     | =transpose-words=     | Swaps the words about the cursor. A number carries a word that many words on. |
 | none  | ~C-x C-t~ | =transpose-lines=     | Swaps this line with the one before it, and is refused when there is only one line. A number carries the line that many lines on, and a negative number carries it back. |
-| none  | ~C-M-t~   | =transpose-sexps=     | Swaps the balanced pieces about the cursor, such as two bracketed groups. Chapter 13 says more about it. |
+| none  | ~C-M-t~   | =transpose-sexps=     | Swaps the balanced pieces about the cursor, such as two bracketed groups. Chapter 14 says more about it. |
 | none  | ~M-^~     | =join-line=           | Joins this line to the one before it. The line break goes, and the spaces around it become one space, or none before a closing bracket or after an opening one. With a number first, joins the next line to this one. With a selection, joins all the lines it touches. |
 | ~g j~ | ~C-z g j~ | =join-selected-lines= | In NORMAL state. Pulls the next line up onto this one. A number pulls that many. With a selection, joins the lines it touches into one. |
 
@@ -340,7 +340,7 @@ name, =SV<= for Swedish.
 
 ~TAB~ in plain text goes on to the next tab stop, which is every four columns
 as standard. Spaces are put in unless you ask for tab characters. In a language
-mode ~TAB~ indents the line as the language does, which chapter 13 describes.
+mode ~TAB~ indents the line as the language does, which chapter 14 describes.
 
 Filling re-flows a paragraph so that no line is longer than the fill column,
 which is 80 as standard. The words stay in order, and the text that starts each
@@ -487,7 +487,7 @@ Tuatara never waits on it. With a number, a sort runs in descending order.
 | =keep-lines=                | Asks for a pattern and deletes the lines that do not match it. |
 
 None of these has a key. Run them with ~M-x~. =flush-lines= and =keep-lines= use
-the same pattern rules as search, which chapter 6 describes. In a CSV file or a
+the same pattern rules as search, which chapter 7 describes. In a CSV file or a
 log they first ask which column to try the pattern on, and a header line always
 stays. A CSV record that runs over several lines is kept or deleted whole, even
 when only one of its lines is selected. A quoted field that is never closed, or
@@ -533,7 +533,7 @@ A number before ~C-x e~ plays that many times, and 0 plays until a play fails. A
 play fails when a command in it fails, a search finds nothing or a move cannot
 go on. A selection that finds nothing to select, such as ~m I~ away from any
 bracket, fails it too, and so does a motion at many cursors that drops some
-(chapter 5). ~e~ pressed straight after a play plays once more, and again, until
+(chapter 6). ~e~ pressed straight after a play plays once more, and again, until
 you press another key. Each play is one step for undo. A long run shows its
 progress in the mode line as =Played 120/300=, and ~C-g~ stops it between two
 plays. ~C-g~ while recording gives the recording up, and the keys recorded
@@ -541,7 +541,7 @@ before it are kept. In INSERT state the first ~C-g~ only leaves INSERT state.
 
 Tuatara keeps one recording at a time, and a new one takes its place. To keep
 more than one, give each a name with ~M-x name-recorded-keys~ before you record
-the next. A register (chapter 4) cannot hold recorded keys: it keeps text, a
+the next. A register (chapter 5) cannot hold recorded keys: it keeps text, a
 block of columns, a place or a number.
 
 #+begin_try Try it, with a numbered list of birds

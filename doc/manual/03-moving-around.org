@@ -10,9 +10,9 @@ Tuatara has of moving the cursor: by character, word, line, sentence and
 paragraph, to the start or end of the text, to a line you name, and back to a
 place you left. It also covers counts, which repeat a move, and the marks that
 let you return. For each part it gives the keys and the settings that change
-how the move behaves. Scrolling and recentring are in chapter 1.
+how the move behaves. Scrolling and recentring are in chapter 2.
 
-Keys are written as chapter 1 explains: ~C-x~ is Control and x, ~M-x~ is Alt
+Keys are written as chapter 2 explains: ~C-x~ is Control and x, ~M-x~ is Alt
 and x, ~RET~ is Return. The tables say "none" for a command that has no key
 and can only be run by name with ~M-x~.
 
@@ -35,7 +35,7 @@ A move never changes the text. If a move cannot go further, such as ~l~
 (non-modal: ~C-f~) at the very end of the text, the cursor stays where it is.
 
 The mode line shows the line and the column of the cursor, =L3 C4=, and both
-count the way chapter 1 describes: the first line is 1 and the first column
+count the way chapter 2 describes: the first line is 1 and the first column
 is 1.
 
 ** By character and by line
@@ -86,7 +86,7 @@ In the hex view, which shows the bytes of a file, ~h~ and ~l~ (non-modal: ~C-b~,
 | ~k~   | ~C-p~, ~<up>~    | =previous-line=   | Moves up one line, in the same way. |
 | none  | ~<down-mouse-1>~ | =mouse-set-point= | Puts the cursor where you click with the first mouse button, in the window you click. |
 
-In a rectangle (chapter 5), ~l~ and ~h~ (non-modal: ~C-f~, ~C-b~) move the
+In a rectangle (chapter 6), ~l~ and ~h~ (non-modal: ~C-f~, ~C-b~) move the
 corner of the rectangle at the cursor along the line, and do not run on to the
 next line.
 
@@ -101,7 +101,7 @@ does it that many times. A negative count reverses the direction.
 quoted piece of text in one step. In a program, they move over one expression as
 the language reads it. Elsewhere they move over a bracketed group or a symbol.
 At a closing bracket they stop, because the expression around the cursor ends
-there. Chapter 13 describes moving over the parts of a program.
+there. Chapter 14 describes moving over the parts of a program.
 
 Words are looked for no further than 64 MB away, so one stray key in a huge
 file does not make Tuatara wait. If the limit is reached, Tuatara says so.
@@ -117,10 +117,10 @@ file does not make Tuatara wait. If the limit is reached, Tuatara says so.
 
 ** Within a line
 
-Figure 2.1 shows where the keys for the line and the word land when the cursor
+Figure 3.1 shows where the keys for the line and the word land when the cursor
 is on the f of =flour=.
 
-#+caption: Figure 2.1. Where keys take the cursor from the f of flour.
+#+caption: Figure 3.1. Where keys take the cursor from the f of flour.
 #+name: fig-line
 #+begin_example
  Mix the flour and the milk.
@@ -225,7 +225,7 @@ of the way back from its end.
 
 ~:~ asks for a line number in the minibuffer, and ~RET~ takes you to the start
 of that line. ~M-g g~ does the same, and it works in both states.
-The first line is 1, or 0 when =*line-number-start*= says so (chapter 20); a
+The first line is 1, or 0 when =*line-number-start*= says so (chapter 21); a
 number past the last line takes you to the last.
 You may group the digits as the mode line does, =100,000,000=. The mark is left
 where you were, unless a selection is showing.
@@ -251,7 +251,7 @@ start of the line and press ~l~ (non-modal: ~C-f~) with a count, as in
 ** Scrolling and recentring
 
 The keys that scroll the window and put the cursor's line in the middle are
-listed in chapter 1: ~C-v~ and ~M-v~ scroll by nearly a screenful, ~C-l~ and
+listed in chapter 2: ~C-v~ and ~M-v~ scroll by nearly a screenful, ~C-l~ and
 ~z z~ recentre, and the mouse wheel scrolls the window it is over. The settings
 =*scroll-margin*= and =*scroll-recenter*= are described there too. They decide
 how the window follows the cursor when one of the moves in this chapter takes
@@ -309,7 +309,7 @@ before the cursor's last move, and ~S~ again goes further back, round the list.
 It is meant for taking back a key that jumped to the wrong place. The echo area
 says =Position 2 of 7= so you know how far back you are. A count before ~S~
 skips that many places. Cursors that ended are one place of this list, and ~S~
-there brings them all back (chapter 5). While many cursors stand, each move of
+there brings them all back (chapter 6). While many cursors stand, each move of
 theirs is kept the same way, and ~S~ puts them all back one move at a time.
 
 Registers and bookmarks keep a place for longer. A register (~C-x r p~, then a
@@ -366,7 +366,7 @@ its name.
 Some commands make a list of places for you to visit: the errors of a program
 that was built, the lines that a search through files found, the problems
 that a language server reports, and the errors of a PDF made from Org or
-LaTeX. Chapters 13, 6 and 14 describe how those lists are made. Two keys take
+LaTeX. Chapters 14, 7 and 15 describe how those lists are made. Two keys take
 you through the list one place at a time, from any buffer. A place in a file
 opens that file at the line.
 

@@ -114,7 +114,7 @@ from the rope up to the init file.
    =tuatara --gui= in a window of its own; it is also among your desktop's
    applications, as /Tuatara/.
 
-   The manual's chapter 9, /Starting Tuatara with files/, covers the rest:
+   The manual's chapter 10, /Starting Tuatara with files/, covers the rest:
    starting on a line, comparing and merging files, opening them safely and
    starting without your settings. =tuatara --help= lists them too.
 
@@ -327,7 +327,7 @@ chmod +x Tuatara-x86_64.AppImage        # or Tuatara-aarch64.AppImage
 
 =--install-desktop= copies it to =~/.local/bin/tuatara= and puts Tuatara in the
 desktop's applications; run it again from a new AppImage, and after moving
-from the legacy AppImage of 0.90.40. The manual's chapter 20 says more about
+from the legacy AppImage of 0.90.40. The manual's chapter 21 says more about
 the desktop entry and the window's title bar.
 
 The libraries the AppImage brings (GTK 4 and what it needs) are Ubuntu
@@ -504,12 +504,12 @@ from tug.org does too, found in =~/.texlive/=, =~/texlive/=,
 
 =~/.config/tuatara/init.lisp= (=XDG_CONFIG_HOME= respected) is loaded after the
 defaults. The first start writes one that lists every setting, commented out.
-Chapter 20 of the manual, /Making it your own/, shows how to change settings,
+Chapter 21 of the manual, /Making it your own/, shows how to change settings,
 keys, faces and themes.
 
 * Status
 
-Version 0.90.77, a pre-release: in daily use by its author, its parts tested
+Version 0.90.78, a pre-release: in daily use by its author, its parts tested
 (=tools/test.sh=, about 600,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 

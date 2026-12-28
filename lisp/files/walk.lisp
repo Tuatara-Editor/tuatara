@@ -28,12 +28,13 @@ more.")
   "Go along PATH, a native name from the root, one name at a time, calling
 FUNCTION with each place reached (a path from the root, \"/\" for the root
 itself) and its stamp, a link's own (NIL when nothing is there), before a link
-there is read; the first true value FUNCTION returns is returned. . and .. are
-taken as the system takes them, and a link on the way is followed, its
-target's names put before the rest, from the root again for a target from the
-root, *LINKS-FOLLOWED-MOST* at most. Its last name is followed too with
-FOLLOW. A link that cannot be read, or one past the most, calls NOWHERE, when
-given, with its place, and its value is returned; else the link is taken as
+there is read; the first true value FUNCTION returns is returned. The last call
+is for the place PATH ends at, also when a .. or a link leads back to one passed
+before. Both . and .. are taken as the system takes them, and a link on the way
+is followed, its target's names put before the rest, from the root again for a
+target from the root, *LINKS-FOLLOWED-MOST* at most. Its last name is followed
+too with FOLLOW. A link that cannot be read, or one past the most, calls NOWHERE,
+when given, with its place, and its value is returned; else the link is taken as
 the place it is. A name past the last that is there is taken as written. STOP,
 when given, is called with each place and the names still to come before
 anything there is looked at; its first true value ends the way and is returned.
@@ -43,37 +44,42 @@ come to, up to the first .. among them; its first true value ends the way too."
   (let ((names (glob-components path))
         (directory "")
         (links 0)
-        (turned t))
-    (if (null names)
-        (funcall function "/" (tuatara.io:path-stamp "/" :follow nil :failure nil))
-        (loop while names
-              do (when (and (shiftf turned nil) onward)
-                   (let* ((ahead (subseq names 0 (position ".." names :test #'string=)))
-                          (ended (funcall onward (format nil "~a~{/~a~}" directory
-                                                         (remove "." ahead :test #'string=)))))
-                     (when ended (return ended))))
-                 (let ((name (pop names)))
-                   (cond ((string= name "."))
-                         ((string= name "..")
-                          (setf turned t
-                                directory (subseq directory 0 (or (position #\/ directory :from-end t) 0))))
-                         (t (let* ((place (concatenate 'string directory "/" name))
-                                   (stopped (and stop (funcall stop place names)))
-                                   (stamp (and (not stopped) (tuatara.io:path-stamp place :follow nil :failure nil)))
-                                   (found (or stopped (funcall function place stamp))))
-                              (cond (found (return found))
-                                    ((and stamp (eq (tuatara.io:stamp-kind stamp) :symlink) (or names follow))
-                                     (let ((target (and (< links *links-followed-most*)
-                                                        (ignoring-errors-reported ("reading the link ~a" place)
-                                                          (tuatara.io:symlink-target place)))))
-                                       (cond ((and target (plusp (length target)))
-                                              (incf links)
-                                              (setf turned t)
-                                              (setf names (append (glob-components target) names))
-                                              (when (char= (char target 0) #\/) (setf directory "")))
-                                             (nowhere (return (funcall nowhere place)))
-                                             (t (setf directory place)))))
-                                    (t (setf directory place)))))))))))
+        (turned t)
+        (called nil))
+    (flet ((call-at (place stamp)
+             (setf called place)
+             (funcall function place stamp)))
+      (loop while names
+            do (when (and (shiftf turned nil) onward)
+                 (let* ((ahead (subseq names 0 (position ".." names :test #'string=)))
+                        (ended (funcall onward (format nil "~a~{/~a~}" directory
+                                                       (remove "." ahead :test #'string=)))))
+                   (when ended (return ended))))
+               (let ((name (pop names)))
+                 (cond ((string= name "."))
+                       ((string= name "..")
+                        (setf turned t
+                              directory (subseq directory 0 (or (position #\/ directory :from-end t) 0))))
+                       (t (let* ((place (concatenate 'string directory "/" name))
+                                 (stopped (and stop (funcall stop place names)))
+                                 (stamp (and (not stopped) (tuatara.io:path-stamp place :follow nil :failure nil)))
+                                 (found (or stopped (call-at place stamp))))
+                            (cond (found (return found))
+                                  ((and stamp (eq (tuatara.io:stamp-kind stamp) :symlink) (or names follow))
+                                   (let ((target (and (< links *links-followed-most*)
+                                                      (ignoring-errors-reported ("reading the link ~a" place)
+                                                        (tuatara.io:symlink-target place)))))
+                                     (cond ((and target (plusp (length target)))
+                                            (incf links)
+                                            (setf turned t)
+                                            (setf names (append (glob-components target) names))
+                                            (when (char= (char target 0) #\/) (setf directory "")))
+                                           (nowhere (return (funcall nowhere place)))
+                                           (t (setf directory place)))))
+                                  (t (setf directory place)))))))
+            finally (let ((place (if (string= directory "") "/" directory)))
+                      (unless (equal place called)
+                        (return (call-at place (tuatara.io:path-stamp place :follow nil :failure nil)))))))))
 
 (defun marked-directory (directory markers &key below-home)
   "The nearest directory from DIRECTORY up holding a file or directory named

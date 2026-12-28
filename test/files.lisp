@@ -825,6 +825,9 @@ events say (opened, not only named or examined), and FUNCTION's value as a
 second value."
   (let ((watch (sb-alien:alien-funcall (sb-alien:extern-alien "inotify_init1"
                                                               (function sb-alien:int sb-alien:int)) #o4000)))
+    (when (minusp watch)
+      (error "No inotify instance to count opens with (~a): another run may hold all this account may have"
+             (sb-int:strerror (sb-alien:get-errno))))
     (unwind-protect
          (progn
            (sb-alien:alien-funcall (sb-alien:extern-alien "inotify_add_watch"
@@ -1345,6 +1348,60 @@ function doing it, and the file's name."
     ;; control characters past 127 left out too (CSI, NEL)
     (is string= "ab.txt" (tuatara.defaults::attachment-file-name
                           (format nil "a~cb~c.txt" (code-char #x9b) (code-char #x85))))))
+
+(define-test (visiting-and-saving new-file-whole-before-it-has-its-name)
+  ;; with WHOLE, nothing stands under the name until all is written, never over a file there, and nothing is left of
+  ;; one that fails
+  (with-test-directory (dir)
+    (let ((directory (tuatara.io:native dir)))
+      (flet ((names () (sort (mapcar #'first (tuatara.io:directory-entries directory)) #'string<))
+             (make (function) (tuatara.io:call-with-free-file directory "list.txt" function :mode #o400 :whole t)))
+        (loop for expected in '("list.txt" "list (2).txt")
+              do (multiple-value-bind (result path)
+                     (make (lambda (fd path)
+                             (false (member expected (names) :test #'string=))
+                             (true (search ".part" path))
+                             (tuatara.io:write-octets fd (tuatara.text:string-octets "all") :path path)
+                             :result))
+                   (is eq :result result)
+                   (is string= (concatenate 'string directory expected) path)
+                   (is string= "all" (file-text path))
+                   (is = #o400 (logand #o777 (tuatara.io:stamp-mode (tuatara.io:path-stamp path))))))
+        (fail (make (lambda (fd path) (declare (ignore fd path)) (error "stopped"))))
+        (is equal '("list (2).txt" "list.txt") (names))
+        ;; on the disk before it has its name, all of it: else a power cut could leave the name on a part
+        (let ((synced '()))
+          (sb-int:encapsulate 'tuatara.io::flush-fd 'noted
+                              (lambda (function fd path)
+                                (push (list (names) (tuatara.io:stamp-size (tuatara.io:fd-stamp fd path))) synced)
+                                (funcall function fd path)))
+          (unwind-protect
+               (make (lambda (fd path) (tuatara.io:write-octets fd (tuatara.text:string-octets "all") :path path)))
+            (sb-int:unencapsulate 'tuatara.io::flush-fd 'noted))
+          (destructuring-bind ((present size)) synced
+            (false (member "list (3).txt" present :test #'string=))
+            (is = 3 size)))))))
+
+(define-test (visiting-and-saving directory-listed-is-the-one-met)
+  ;; with a stamp, another directory in its place, or a link to one, is not listed but told
+  (with-test-directory (dir)
+    (let* ((directory (tuatara.io:native dir)) (one (concatenate 'string directory "one/")))
+      (dolist (name '("one" "two")) (sb-posix:mkdir (concatenate 'string directory name) #o700))
+      (put-file (concatenate 'string one "a") "a")
+      (let ((stamp (tuatara.io:path-stamp one :follow nil)))
+        (is equal '("a") (mapcar #'first (tuatara.io:directory-entries one :same-as stamp)))
+        (sb-posix:rename (concatenate 'string directory "one") (concatenate 'string directory "aside"))
+        (loop for put in (list (lambda () (sb-posix:rename (concatenate 'string directory "two")
+                                                           (concatenate 'string directory "one")))
+                               (lambda ()
+                                 (sb-posix:rmdir (concatenate 'string directory "one"))
+                                 (sb-posix:symlink (concatenate 'string directory "copy")
+                                                   (concatenate 'string directory "one"))))
+              do (ignore-errors (sb-posix:mkdir (concatenate 'string directory "copy") #o700))
+                 (funcall put)
+                 (multiple-value-bind (entries why) (tuatara.io:directory-entries one :same-as stamp)
+                   (false entries)
+                   (true (search "another directory now" why))))))))
 
 (define-test (visiting-and-saving copied-to-a-free-name)
   ;; a copy never goes over a file: the name asked for, else (2) and so on before its ending

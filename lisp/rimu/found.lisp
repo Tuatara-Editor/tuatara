@@ -42,14 +42,19 @@ in /) for the one at RELATIVE, its path from there (a directory's ending in
          (path (concatenate 'string directory name))
          (stamp (tuatara.io:path-stamp path :follow nil :failure nil)))
     (when stamp
-      (multiple-value-bind (target-stamp failure)
-          (and (eq (tuatara.io:stamp-kind stamp) :symlink)
-               (handling-errors-reported ("examining where ~a leads" path)
-                   (values (tuatara.io:path-stamp path))
-                 (tuatara.io:file-system-error (condition)
-                   (values nil (tuatara.io:file-system-error-reason condition)))))
-        (tuatara.io:make-listed name (tuatara.text:string-octets name) stamp (tuatara.io:stamp-size stamp) nil nil
-                                target-stamp nil failure)))))
+      (let* ((link (eq (tuatara.io:stamp-kind stamp) :symlink))
+             (unread (and link
+                          (multiple-value-bind (reason ask)
+                              (tuatara.io:links-unread-reason (tuatara.io:parent-path path))
+                            (or reason (and ask (funcall ask path nil)))))))
+        (multiple-value-bind (target-stamp failure)
+            (and link (null unread)
+                 (handling-errors-reported ("examining where ~a leads" path)
+                     (values (tuatara.io:path-stamp path))
+                   (tuatara.io:file-system-error (condition)
+                     (values nil (tuatara.io:file-system-error-reason condition)))))
+          (tuatara.io:make-listed name (tuatara.text:string-octets name) stamp (tuatara.io:stamp-size stamp) nil nil
+                                  target-stamp nil failure unread))))))
 
 (defun rimu-found-entries (directory relatives)
   "The entries of a list of files found under DIRECTORY for those at

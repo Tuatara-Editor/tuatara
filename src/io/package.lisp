@@ -27,11 +27,11 @@ elsewhere.")
    #:file-system-error #:file-system-error-operation #:file-system-error-path #:file-system-error-reason
    #:file-system-error-errno #:file-changed-on-disk #:file-changed-on-disk-path
    ;; what the system says about files
-   #:errno-missing-p
+   #:errno-missing-p #:drive-refuses-p
    #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:stamp-kind #:make-stamp #:same-content-p #:stamp-dev
    #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime #:fd-holes-p
    #:standard-own-directories
-   #:now-nanoseconds #:same-stamped-file-p #:same-state-p #:symlink-target
+   #:now-nanoseconds #:same-stamped-file-p #:same-state-p #:stamp-stands-p #:symlink-target
    #:fd-file-system #:path-file-system
    #:file-system-class #:mount-type-class #:path-class-from-mounts #:free-octets #:free-inodes #:set-path-mode
    #:umask-bits #:read-only-mount-p #:can-give-owner-p #:writable-p #:nearest-directory #:writing-refused
@@ -56,14 +56,17 @@ elsewhere.")
    #:peer-credentials #:peer-process #:pidfd-process #:open-pidfd #:mount-namespace #:started-by-ssh-server-p
    #:+most-socket-path+
    #:send-with-descriptors #:receive-with-descriptors #:+most-descriptors+ #:native #:remove-file #:touch-path
-   #:make-symbolic-link #:make-hard-link #:copy-regular-file #:copy-open-file-to #:scratch-name #:percent-encoded
+   #:make-symbolic-link #:make-hard-link #:copy-regular-file #:copy-open-file-to #:scratch-name #:saving-name-p
+   #:percent-encoded
    #:url-path #:path-file-name #:percent-decoded #:percent-decoded-octets #:path-within-p #:real-path #:real-path-so-far
    #:real-path-or-parent #:really-within-p #:path-in-directories-p #:ensure-directories #:native-file-name
    #:scope-owner #:owner-ended-p
-   #:native-file-stem #:native-file-type #:file-octets #:file-text #:home-directory-names #:home-directory #:expand-path
+   #:native-file-stem #:native-file-type #:file-octets #:file-text #:map-file-lines #:home-directory-names
+   #:home-directory #:expand-path
    #:default-directory #:directory-pathname #:directory-entries #:directory-names #:list-directory #:listed
    #:make-listed #:listed-p #:listed-name #:listed-octets #:listed-stamp #:listed-used #:listed-device #:listed-target
-   #:listed-target-stamp #:listed-target-failure #:listed-label
+   #:listed-target-stamp #:listed-target-failure #:listed-label #:listed-unread #:host-links-unread-reason
+   #:links-unread-reason
    #:read-entry-start #:call-with-entry #:call-with-file #:read-fd-start
    #:octets-kind #:text-kind-p #:pdf-header-at #:openpgp-packet-header #:openpgp-packet-p #:octets-picture-size
    #:jpeg-frame-marker-p #:file-picture-size #:tiff-octets-p #:tiff-entries #:box-contents-start #:octets-reader

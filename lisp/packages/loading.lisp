@@ -500,6 +500,11 @@ Nothing is refused while a package is compiled apart (REFUSE-PACKAGE)."
       (take-out-refused check)
       (error 'package-defines-core-names :name (package-check-name check) :file where :names words))))
 
+(defun delete-if-there (path)
+  "Delete the file at PATH, one Tuatara made for its packages, when it is there; a
+failure is said in the debug log alone."
+  (ignoring-errors-reported ("deleting ~a" path) (tuatara.io:remove-file-if-there path)))
+
 (defun refuse-as-before (check)
   "Refuse at once the package CHECK is about when it was refused for names
 this Tuatara lacks (BESIDE-FASL), its files are as they were then and those
@@ -525,7 +530,7 @@ compiled apart (REFUSE-PACKAGE)."
                           sources))
               (refuse-package check missing)
               (tuatara.io:when-own-directories-free
-               file (lambda () (handler-case (delete-file (native-pathname file)) (file-error () nil))))))))))
+               file (lambda () (delete-if-there file)))))))))
 
 (defun leaving-out-core-definitions (note)
   "A function for *MACROEXPAND-HOOK* that puts nothing in the place of a form
@@ -557,6 +562,7 @@ finds the old one or the new, and the new one's names with it."
         (defined '())
         (report (make-string-output-stream))
         (temporary (format nil "~a.~d.~a.new" fasl (sb-posix:getpid) (tuatara.io:random-name))))
+    (tuatara.io:check-writing temporary "compile to")
     (unwind-protect
          (let ((output (handler-bind ((warning (lambda (w)
                                                  (multiple-value-bind (kind name) (undefined-name w)
@@ -582,13 +588,13 @@ finds the old one or the new, and the new one's names with it."
            ;; the names first: a fasl is never there before the names it needs
            (write-kept-list (beside-fasl fasl "needs") needed)
            (write-kept-list (beside-fasl fasl "defines") defined)
-           (sb-posix:rename (tuatara.io:native output) fasl)
+           (tuatara.io:rename-path (tuatara.io:native output) fasl :replace t)
            (when said
              (log-message (format nil "~a compiled with ~d warning~:p: ~a" (abbreviated-path (tuatara.io:native file))
                                   (length said) (first (last said)))))
            (values needed defined))
       (when (tuatara.io:path-kind temporary)
-        (handler-case (delete-file (native-pathname temporary)) (file-error () nil))))))
+        (delete-if-there temporary)))))
 
 (defun compile-in-memory (place file)
   "Compile FILE, of a package, in memory, as nothing may be written in the cache
@@ -763,7 +769,7 @@ packages loaded from their directory (*LOADED-PACKAGE-DIRECTORIES*), so that
 its functions can be run shut in (SANDBOX-CALL)."
   (dolist (file (own-entries directory :regular))
     (when (uiop:string-suffix-p file ".lisp")
-      (uiop:delete-file-if-exists (native-pathname (package-fasl file)))))
+      (delete-if-there (package-fasl file))))
   (handler-case
       (let ((*package-directory* directory)
             (*loading-package-name* name))

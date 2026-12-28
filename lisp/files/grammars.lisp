@@ -277,7 +277,7 @@ kept (a full disk, the directory no use), said once."
                               (remhash name *store-failures-said*)
                               sum)
                      (error (e)
-                       (ignoring-errors-reported ("deleting ~a" new) (delete-file new))
+                       (ignoring-errors-reported ("deleting ~a" new) (tuatara.io:remove-file-if-there new))
                        (store-failed name (tuatara.text:one-line (princ-to-string e))))))))))))
 
 (defun user-grammar-allowed-p (name)

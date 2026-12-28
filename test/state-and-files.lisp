@@ -1080,6 +1080,26 @@ file of text; their native names, as two values."
       (is = 0 read-whole)
       (is string= (format nil "one~%cut short~%two~%three~%") (alexandria:read-file-into-string path)))))
 
+;; any file by its lines: raw octets kept, the last line without its end told, a line across pieces, the longest held to
+(define-test (state-and-files file-read-by-its-lines)
+  (with-test-directory (dir)
+    (let ((path (tuatara.io:native (merge-pathnames "lines" dir))) (long (make-string 90 :initial-element #\x)))
+      (flet ((lines (&rest keys)
+               (let ((lines '()))
+                 (list (apply #'tuatara:map-file-lines (lambda (line ended) (push (cons line ended) lines)) path keys)
+                       (reverse lines)))))
+        (is equal '(nil ()) (lines :missing t))
+        (fail (lines) 'tuatara.io:file-system-error)
+        (alexandria:write-byte-vector-into-file
+         (concatenate '(vector (unsigned-byte 8)) #(97 255 10 10) (tuatara.text:string-octets long) #(10 99 117 116)) path)
+        (loop for piece in '(1 64 1000)
+              do (is equal (list t (list (cons (format nil "a~a" (code-char #xDCFF)) t) '("" . t) (cons long t) '("cut")))
+                     (lines :piece piece) "~d" piece)
+                 (is equal '("a?" . t) (first (second (lines :piece piece :replacement #\?))))
+                 (is = 4 (length (second (lines :piece piece :longest 90))))
+                 (fail (lines :piece piece :longest 89) 'tuatara.io:file-system-error "~d" piece))
+        (true (typep (car (third (second (lines :base t)))) 'simple-base-string))))))
+
 ;; a journal is read and written a piece at a time, never held whole as text: a line longer than a piece, one
 ;; cut short at its end and octets that are not UTF-8 read as before
 (define-test (state-and-files state-journal-read-and-written-in-pieces)

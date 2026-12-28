@@ -39,11 +39,11 @@ made, when something is at NAME already, a link too."
 yet, so that saving writes that file and the link stays a link: for a file of
 your own kept as a link, never for a name in a directory others fill. With
 WRITING, a verb phrase (\"save\"), for a path about to be written: refused
-\(WRITING-REFUSED) before a link is read that is where nothing may be written,
-wherever it leads, as reading a link changes its access time."
+\(WRITING-REFUSED) before a link is read, on the way or at the end, that is where
+nothing may be written, wherever it leads, as reading a link changes its access
+time."
   (let ((path (expand-path path)))
-    (when (and writing (eq :symlink (path-kind path :follow nil)))
-      (check-writing path writing :wait nil))
+    (when writing (check-writing path writing :wait :way))
     (loop repeat 40
           do (let ((stamp (path-stamp path :follow nil :failure nil)))
                (unless (and stamp (eq (stamp-kind stamp) :symlink))
@@ -74,8 +74,10 @@ when it cannot be written whole (a full disk).
 Refused (WRITING-REFUSED) where nothing may be written, told by the directory
 opened, in which the new file is made and renamed."
   (let* ((name (native path))
-         (stamp (path-stamp name :follow nil :failure nil))
-         (name (if (and follow-links stamp (eq (stamp-kind stamp) :symlink))
+         (name (if (and follow-links
+                        ;; before it is looked at, as a link on the way there may be where nothing is written
+                        (progn (check-writing name "write" :wait :way)
+                               (eq :symlink (path-kind name :follow nil))))
                    (native (resolve-links name :writing "write"))
                    name))
          (octets (if (stringp contents) (tuatara.text:string-octets contents) contents)))
@@ -141,28 +143,46 @@ before, in one step (REPLACE-FILE). A symbolic link at PATH is replaced, or
 with FOLLOW-LINKS followed, as REPLACE-FILE says."
   (replace-file path text :private t :follow-links follow-links))
 
-(defun write-new-file (path contents &key end (mode #o400) sync)
+(defun write-new-file (path contents &key end (mode #o400) sync (links t))
   "Write CONTENTS, a string (in UTF-8) or octets (the first END of them, when
 END is given), as a new file at PATH, made with MODE from the start: readable
 by you alone and written by nothing again (0400) as standard. An error, and
 nothing written, when something is at PATH already, a link too; the new file
 taken away when it cannot be written whole (a full disk). With SYNC, it is
-on the disk before this returns (fsync). Returns PATH. Refused
-\(WRITING-REFUSED) where nothing may be written, told by the directory opened,
-in which the file is made."
+on the disk before this returns (fsync). With LINKS NIL, PATH is where the file
+really is to be, a full name with no link on the way: when its directory is
+reached by a link after all, or is moved while the file is written, as when
+another program puts something in its place, that is an error too, and no file is
+left where it leads. Returns PATH. Refused (WRITING-REFUSED) where nothing may
+be written, told by the directory opened, in which the file is made."
   (let ((name (native path))
         (octets (if (stringp contents) (tuatara.text:string-octets contents) (coerce contents 'tuatara.text:octets))))
     (call-with-parent
      name
      (lambda (dirfd own)
        (declare (ignore own))
+       (unless (or links (equal (fd-real-path dirfd) (string-right-trim "/" (parent-path name)))
+                   (string= "/" (parent-path name)))
+         (error 'file-system-error :operation "write" :path name :reason "its directory is reached by a link now"))
        (call-with-new-entry dirfd (native-file-name name) mode
                             (lambda (fd)
                               (write-octets fd octets :end (or end (length octets)) :path name)
+                              (unless (or links (equal (fd-real-path fd) name))
+                                (error 'file-system-error :operation "write" :path name
+                                                          :reason "its directory was moved meanwhile"))
                               (when sync (sb-posix:fsync fd)))
                             :path name))
      :writing "write")
     path))
+
+(defun open-or-make-lock-file (path)
+  "A file descriptor (FD) of the lock file at PATH, made for you alone when it is not
+there and never opened through a link; a FILE-SYSTEM-ERROR when it cannot be, and
+WRITING-REFUSED where nothing may be written, told by the directory opened."
+  (call-with-parent path
+                    (lambda (dirfd name)
+                      (open-entry dirfd name (logior sb-posix:o-rdwr sb-posix:o-creat) (native path) #o600))
+                    :writing "lock"))
 
 (defun open-lock-file (path &key (wait 0) shared strict)
   "Open the lock file at PATH, made readable and writable by you alone when it
@@ -173,11 +193,10 @@ it against this one for more than WAIT seconds. What is written through FD once
 a lock held alone is had is read by no one in the meantime who takes the lock.
 On a file system that keeps no locks the lock is taken as had
 \(TUATARA.RUNTIME:LOCK-FD), but with STRICT NIL and :UNLOCKED are returned,
-nothing left open. Signals FILE-SYSTEM-ERROR when it cannot be opened, and an
+nothing left open. Signals FILE-SYSTEM-ERROR when it cannot be opened, or nothing
+may be written there (WRITING-REFUSED), told by the directory opened, and an
 error, nothing left open, when its lock can be neither had nor waited for."
-  (let* ((fd (handler-case (sb-posix:open (native path)
-                                          (logior sb-posix:o-rdwr sb-posix:o-creat +o-nofollow+ +o-cloexec+) #o600)
-               (sb-posix:syscall-error (e) (fail "open" path (sb-posix:syscall-errno e)))))
+  (let* ((fd (open-or-make-lock-file path))
          (had (tuatara.runtime:with-fd-closed-on-error (fd)
                 (tuatara.runtime:lock-fd fd :wait wait :shared shared))))
     (cond ((and had (not (and strict (eq had :unlocked)))) fd)
@@ -187,7 +206,9 @@ error, nothing left open, when its lock can be neither had nor waited for."
   "A descriptor for reading and writing the file at PATH, a regular file there
 already: a symbolic link at PATH is refused as no file, and anything else that
 is not a regular file is refused without being opened (OPEN-EXAMINED), a
-FILE-SYSTEM-ERROR. Nothing is made, nor cut short."
+FILE-SYSTEM-ERROR, as it is where nothing may be written (WRITING-REFUSED).
+Nothing is made, nor cut short."
+  (check-writing path "open for writing" :follow nil)
   (open-examined +at-fdcwd+ (tuatara.text:string-octets (native path)) (logior sb-posix:o-rdwr +o-nofollow+)
                  path :accept '(:regular) :operation "open for writing"))
 
@@ -209,13 +230,7 @@ WAIT seconds or the lock file cannot be made, so that the editor is never held
 up. It does so too in a place nothing may be written in (WRITING-REFUSAL),
 told by the directory opened."
   (let ((fd (tuatara.runtime:ignoring-errors-reported ("making the lock file of ~a" path)
-              (call-with-parent (concatenate 'string (native path) ".lock")
-                                (lambda (dirfd own)
-                                  (values (openat-octets dirfd own
-                                                         (logior sb-posix:o-rdwr sb-posix:o-creat
-                                                                   +o-nofollow+ +o-cloexec+)
-                                                         #o600)))
-                                :writing "lock"))))
+              (open-or-make-lock-file (concatenate 'string (native path) ".lock")))))
     (when fd
       (unwind-protect
            (when (tuatara.runtime:lock-fd fd :wait wait)

@@ -59,9 +59,9 @@ new work is ready.
 A remote is another copy of the repository, most often on a server. You push
 your commits to it and fetch the commits other people pushed.
 
-Figure 15.1 shows the way a change travels.
+Figure 16.1 shows the way a change travels.
 
-#+caption: Figure 15.1. From your files to a commit, and on to a remote.
+#+caption: Figure 16.1. From your files to a commit, and on to a remote.
 #+name: fig-git-places
 #+begin_example
    your files          staged             commits            remote
@@ -84,13 +84,13 @@ in. It is the place you work with git from. It shows the branch you are on,
 the files that have changed, what is staged, and the latest commits.
 
 The first time you open the status of a project, Tuatara asks whether you
-trust it, because git can run programs that a repository names. Chapter 12
+trust it, because git can run programs that a repository names. Chapter 13
 explains the question and its three answers. For a directory you made yourself,
 answer ~y~ and then type =yes=.
 
-Figure 15.2 shows the status of the recipes after an afternoon's work.
+Figure 16.2 shows the status of the recipes after an afternoon's work.
 
-#+caption: Figure 15.2. A status: one new file, one changed, one staged.
+#+caption: Figure 16.2. A status: one new file, one changed, one staged.
 #+name: fig-git-status
 #+begin_example
 Head:     main  Add the scone recipe
@@ -129,7 +129,7 @@ when it would be empty.
 | Recent commits   | The latest commits of the branch.                                  |
 | Ignored files    | Files git was told to leave alone. Folded, and read, when opened.  |
 
-The status is a list in sections, like the buffer list of chapter 7, and the
+The status is a list in sections, like the buffer list of chapter 8, and the
 same keys fold it. These are the keys in the order you are likely to need
 them.
 
@@ -245,7 +245,7 @@ cannot be undone, because git never had a copy of the text you are discarding.
 
 A new file is treated more gently, whether git does not track it yet, has been
 told of it, or has it staged. ~x~ moves it to the trash, and you can put it back
-from there (chapter 10).
+from there (chapter 11).
 
 *** From the file itself
 
@@ -430,7 +430,7 @@ shown around each change.
 
 Added and removed lines have their own colours. A diff larger than
 =*differences-limit*= octets is not shown, and Tuatara says so. Comparing two
-files that are not in git is ~M-x diff-files~, described in chapter 9.
+files that are not in git is ~M-x diff-files~, described in chapter 10.
 
 #+table: commands git-diff-menu git-diff git-diff-staged git-diff-unstaged git-diff-revision git-diff-range git-diff-commit git-diff-file diff-mode
 
@@ -450,7 +450,7 @@ at a time, and go back to =main= whenever you need to.
 
 Going to a branch is called checking it out. Git then changes the files in
 the directory to that branch's state. If a buffer still shows a file's old text
-afterwards, ~M-x revert-buffer~ reads the file again (chapter 9).
+afterwards, ~M-x revert-buffer~ reads the file again (chapter 10).
 
 | Modal | Non-modal | What it does                                                      |
 |-------+-----------+-------------------------------------------------------------------|
@@ -489,9 +489,9 @@ shows it in another window with the list kept selected.
 
 When the work on a branch is done, you merge it into =main=. Check out =main=,
 then press ~m m~ and name the branch. Git joins the two lines of work and
-makes a commit that records the join. Figure 15.3 shows the shape.
+makes a commit that records the join. Figure 16.3 shows the shape.
 
-#+caption: Figure 15.3. A branch made, worked on and merged back.
+#+caption: Figure 16.3. A branch made, worked on and merged back.
 #+name: fig-git-merge
 #+begin_example
                  o───o───o   metric
@@ -609,7 +609,7 @@ To settle a conflict, follow these steps.
    first conflict, with the two sides coloured.
 2. For each conflict, decide. ~C-c ^ u~ keeps the first side, ~C-c ^ l~ the
    second and ~C-c ^ a~ both. ~C-c ^ n~ goes to the next conflict. You can
-   also edit the lines by hand and delete the markers. Chapter 13 describes
+   also edit the lines by hand and delete the markers. Chapter 14 describes
    these keys in full.
 3. Save the file with ~C-x C-s~.
 4. Press ~C-x g~ and then ~s~ on the file. Staging it tells git the file is
@@ -787,7 +787,7 @@ the remote has commits you lack, the push is refused. Pull first, then push
 again.
 
 Fetching, pulling and pushing run in the background, so you can go on working.
-The sign =P= at the front of the mode line is lit while they run (chapter 11).
+The sign =P= at the front of the mode line is lit while they run (chapter 12).
 
 A forced push, ~- f~ or ~- F~, replaces what the remote has with what you
 have. It always asks first, since it can remove other people's commits from
@@ -797,7 +797,7 @@ would send.
 
 With an address that uses ssh, your keys come from the ssh agent of your
 system. What ssh asks comes to the minibuffer, as it does for a file on a
-server (chapter 9). The first time you reach a server, ssh asks whether to
+server (chapter 10). The first time you reach a server, ssh asks whether to
 accept its key and shows the key's type and fingerprint. Compare the
 fingerprint with the one the server's owner publishes, such as the page of
 fingerprints of a hosting service, then type =yes=. ssh adds the key to your
@@ -879,7 +879,7 @@ file's line in the status.
 Renaming a file through git, with ~R~ here, keeps its history joined to the
 new name, and the buffers that visit the file follow it.
 
-If you use the menu often, give it a key in your init file. Chapter 20 shows
+If you use the menu often, give it a key in your init file. Chapter 21 shows
 how.
 
 #+table: commands git-file-menu git-blame git-rename-file git-delete-file
@@ -908,15 +908,15 @@ warning colour, followed by the commit's date and which of how many it is,
 such as =3/5=. You cannot mistake the old text for the file as it is now.
 
 The text is read-only, but you can select and copy from it as from any
-buffer (chapter 4) and paste into the real file. The history follows the file
+buffer (chapter 5) and paste into the real file. The history follows the file
 back through a rename. Changes you have not committed are not part of it,
 since they are in no commit. A file that would open safely, such as one among
-evidence (chapter 12), is rewound as plain text, in no mode its name or first
+evidence (chapter 13), is rewound as plain text, in no mode its name or first
 line asks for. From a file you opened safely, its history opens safely
 too, and so does the file when you go back to it.
 
 Rewind works on directories too. Press ~C-x G~ in a directory listing (chapter
-10) and the listing shows the directory as its latest commit left it, with files
+11) and the listing shows the directory as its latest commit left it, with files
 that have since been deleted. ~p~ and ~n~ step through the commits as before.
 ~RET~ on a file there goes through that file's history from that commit, and ~q~
 comes back to the directory. Commands that would change files, such as copying
@@ -955,7 +955,7 @@ rewind as usual. The mode line of every git buffer says =Look only=. The keys
 that would change the repository are dimmed in the menus, and pressing one
 says why it is refused. A repository that holds evidence is always look-only.
 
-Chapter 12 explains the question, how look-only reading works, and
+Chapter 13 explains the question, how look-only reading works, and
 ~M-x trust-project~, which asks again when you have changed your mind.
 
 ** Less common work

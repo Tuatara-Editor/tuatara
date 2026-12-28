@@ -26,7 +26,7 @@ program, running on a screen of its own. The first part of the chapter is about
 that. The last part is about the terminal your own desktop gives you, in which
 Tuatara itself can run.
 
-The state keys from chapter 1 apply as always, with one twist. In a terminal
+The state keys from chapter 2 apply as always, with one twist. In a terminal
 you are typing into a program, so most keys do not mean what they mean in a
 file. The sections below say which do.
 
@@ -46,16 +46,16 @@ holds the terminal. That program is told that the terminal is gone, as a closed
 terminal window tells it. Killing the buffer
 with =C-x k= ends the program too, without asking.
 
-A terminal opened from a file you opened safely (chapter 12), or from a
+A terminal opened from a file you opened safely (chapter 13), or from a
 directory you listed as safe or as evidence, starts in your home directory
 instead. The shell's prompt and its helpers then read nothing from that
 directory, which could hold a hostile =.envrc= or =.git=. A terminal opened from
 a file or a directory on another machine starts there too, since the shell runs
 on your computer. The echo area says so when it happens.
 
-Figure 17.1 shows the screen with a letter above and a shell below.
+Figure 18.1 shows the screen with a letter above and a shell below.
 
-#+caption: Figure 17.1. A letter above, a terminal across the bottom.
+#+caption: Figure 18.1. A letter above, a terminal across the bottom.
 #+name: fig-terminal-layout
 #+begin_example
  Dear Aroha,
@@ -106,7 +106,7 @@ is hidden, and when you show it again, the screen is as you left it. If there
 is no terminal yet, it opens one.
 
 =terminal-toggle= has no key to begin with. If you use a terminal often, give
-it one in your init file (chapter 20).
+it one in your init file (chapter 21).
 
 #+table: commands terminal terminal-bottom terminal-top terminal-left terminal-right terminal-full terminal-toggle
 
@@ -151,7 +151,7 @@ Everything else goes to the program. If your program needs one of these keys
 itself, you have two ways out. =C-q= sends one key, once. Taking the key out of
 =*terminal-editor-keys*= frees it for good. The next sections show both.
 
-Each key is written as you would write it for =bind-key= in chapter 20:
+Each key is written as you would write it for =bind-key= in chapter 21:
 ="C-x"=, ="M-x"=, and so on. Your init file can change the list.
 
 Programs that fill the screen, such as =less=, =htop= and =nvim=, work as they
@@ -193,13 +193,13 @@ it. The mode line says =Terminal history=, and the echo area says which key
 types into it again.
 
 In the history view you have the keys of any text. You can move with =j=, =k=,
-=h= and =l=, search with =C-s= and =C-r=, and select with =V= (chapters 5 and
-6). You press =y= to copy (chapter 4). Nothing you press goes to the program,
+=h= and =l=, search with =C-s= and =C-r=, and select with =V= (chapters 6 and
+7). You press =y= to copy (chapter 5). Nothing you press goes to the program,
 so there is no danger of typing a command by accident.
 
-Figure 17.2 shows what you can do, with a build log as the example.
+Figure 18.2 shows what you can do, with a build log as the example.
 
-#+caption: Figure 17.2. Typing, and the history view.
+#+caption: Figure 18.2. Typing, and the history view.
 #+name: fig-terminal-history
 #+begin_example
    typing                              history view
@@ -236,7 +236,7 @@ down keys instead.
 starts a search, back from where the program's cursor is. Look for the line
 you want, press =RET= to leave the search, and carry on in the history view.
 In the history view, =C-s= and =C-r= search forward and back as in any text
-(chapter 6).
+(chapter 7).
 
 This is the quickest way to find an error message in a long build.
 
@@ -321,7 +321,7 @@ The history view works the same: put the cursor on a link and press =C-c C-o=.
 
 A program that draws pictures with the kitty graphics protocol, such as
 =timg= or =kitten icat=, can draw them in a terminal buffer, if Tuatara itself
-can show pictures where it runs (chapter 16). In a window of your desktop it
+can show pictures where it runs (chapter 17). In a window of your desktop it
 can. In a terminal it can when that terminal can, such as kitty or Ghostty.
 Where it cannot, such a program draws with text, as it would anywhere else.
 
@@ -365,7 +365,7 @@ Escape is the awkward key. A shell uses it for editing the line, and a
 full-screen editor such as =nvim= uses it all the time to leave insert mode.
 Tuatara, in its own state keys, may use Escape to go back to NORMAL state.
 
-As standard, =*escape-quits*= is off (chapter 8), and in a terminal Escape goes
+As standard, =*escape-quits*= is off (chapter 9), and in a terminal Escape goes
 to the program. In =nvim=, Escape does what you expect. To stop typing and
 look at the history, press =C-g= or =C-\=.
 
@@ -446,7 +446,7 @@ other way round.
 If your terminal does not speak it, everything works, with one small delay
 after Escape while Tuatara waits to see what follows.
 
-AltGr with a letter works as Meta (chapter 8) only where the terminal tells
+AltGr with a letter works as Meta (chapter 9) only where the terminal tells
 Tuatara that AltGr is held. A terminal applies AltGr before Tuatara sees the
 key, so with =*altgr-as-meta*= on, Tuatara asks the terminal for every key
 pressed and let go, AltGr among them, by the same protocol. kitty and foot
@@ -466,7 +466,7 @@ or =24bit=, your theme's colours show exactly. Otherwise Tuatara uses as many as
 for instance over a remote connection that does not pass =COLORTERM= on.
 With no colours, where =NO_COLOR= is set or =*tui-colours*= is =nil=, Tuatara
 uses the =plain= theme whatever theme you chose, and goes back to your theme
-when you set colours again while it runs. With the daemon (chapter 18), the
+when you set colours again while it runs. With the daemon (chapter 19), the
 theme is one for every client: =plain= only while none of them shows colours.
 
 Under tmux, or in any terminal whose own description differs from
@@ -475,11 +475,11 @@ colour), the keys the terminal sends for =Home=, =End= and the others are read
 from the terminal's own description at the start, so they work as they do in
 other programs.
 
-Pictures (chapter 16) need a terminal that speaks the kitty graphics protocol.
+Pictures (chapter 17) need a terminal that speaks the kitty graphics protocol.
 Under tmux or screen they stay off. In kitty and Ghostty a picture is drawn in
 place of cells whose colour names it, so there pictures also need 256 colours
 or more: with fewer, or none, they stay off. The setting =*tui-pictures*= is
-described in chapter 16.
+described in chapter 17.
 
 *** Terminal inside the terminal
 

@@ -34,9 +34,9 @@ or from its first line when the name says nothing (a line such as
 =#!/bin/sh=). The language gives the buffer its major mode, such as
 =python-mode= or =bash-mode=, and the mode decides how the buffer behaves.
 
-Two helpers then look at the code. Figure 13.1 shows which does what.
+Two helpers then look at the code. Figure 14.1 shows which does what.
 
-#+caption: Figure 13.1. The two helpers that read code.
+#+caption: Figure 14.1. The two helpers that read code.
 #+name: fig-two-helpers
 #+begin_example
                  your file: sum.py
@@ -79,7 +79,7 @@ you use less, Tuatara asks the first time whether to turn it on. The setting
 =*grammars-on*= lists the languages that are on without asking.
 
 Files you do not trust, such as evidence, are opened a different way, and
-chapter 12 describes it. A file opened that way is not coloured by a grammar
+chapter 13 describes it. A file opened that way is not coloured by a grammar
 and is never given to a language server.
 
 *** How much colour
@@ -91,7 +91,7 @@ rotate-colouring~ moves the buffer's language to the next style, in the order
 rich, sparse, none, and rich again. Every buffer in that language changes with
 it.
 
-To start a language in another style, put a line in your init file (chapter 20
+To start a language in another style, put a line in your init file (chapter 21
 describes it): =(set-colouring 'python :sparse)=. Sparse has four levels. Level
 1 colours comments and strings. Level 2 adds keywords and functions. Level 3,
 the standard, adds types and constants. Level 4 colours everything. Give the
@@ -106,6 +106,10 @@ grammar, colours, indentation, selections and definitions work, which formatter
 and language server it knows, and a tick after each one that is installed on
 your machine. Use it when something does not work, to see whether the language
 is missing a piece or you are missing a program.
+
+Grammars run in the sandbox. On a machine that has none, no text is parsed
+unless =*syntax-helper-unconfined*= is =t=, and then only the files of projects
+you trust (chapter 13).
 
 *** Commands, settings and faces
 
@@ -146,7 +150,7 @@ More than a thousand lines are worked out in the background, shown as =P= on
 the mode line: the lines change when the work is done, as one step to undo. If
 you change the text meanwhile, nothing is indented and the echo area says so.
 In an Org note these keys, ~TAB~ and a new line indent the code of a source
-block by its language (chapter 14, "Blocks and code").
+block by its language (chapter 15, "Blocks and code").
 ~M-m~ (=back-to-indentation=) moves the cursor to the first character of the
 line that is not a blank.
 
@@ -245,6 +249,9 @@ names. The section on language servers covers formatters.
 
 *** Commands and settings
 
+A new line is indented as you begin it, with ~RET~ or with ~o~ and ~O~ in NORMAL
+state. Set =*indent-new-lines*= to =nil= to have new lines start at column 0.
+
 #+table: commands indent-for-tab-command indent-region indent-selection-or-line back-to-indentation tab-to-tab-stop insert-tab indent-with-tabs-mode
 
 #+table: settings *tab-key-action* *indent-new-lines* *tab-width* *indent-with-tabs* *tab-width-modes* *indent-with-tabs-modes* *file-local-variables*
@@ -329,7 +336,7 @@ round the expression after the cursor and keeps what was inside.
 Selecting is just as direct. In NORMAL state ~m a~ selects a pair with what is
 in it, and ~m i~ selects only what is inside. For bracketed expressions of code,
 ~m A~ selects the whole expression and ~m I~ only its inside. These are the
-same selection keys as in chapter 5, with the pair as the thing selected.
+same selection keys as in chapter 6, with the pair as the thing selected.
 
 #+begin_try Try it, with a Python script
 1. Press ~C-x C-f~, type =~/code-practice/sum.py= and press ~RET~.
@@ -369,11 +376,11 @@ Tuatara can move by the shape. A /balanced expression/ is a word, a string or a
 bracketed group taken whole. A /definition/ is a function or a type: in Lisp a
 bracket at the start of a line, and in Rust, C, Python and shell scripts
 whatever the language's grammar calls one. The keys use Control and Alt
-together, written =C-M-=, and they come from Emacs. Figure 13.2 shows what some
+together, written =C-M-=, and they come from Emacs. Figure 14.2 shows what some
 of them do on a Lisp function, because Lisp, being nothing but brackets, shows
 it most plainly.
 
-#+caption: Figure 13.2. Where C-M-f, C-M-d and C-M-u take the cursor.
+#+caption: Figure 14.2. Where C-M-f, C-M-d and C-M-u take the cursor.
 #+name: fig-sexp-moves
 #+begin_example
   (defun average (numbers)
@@ -507,7 +514,7 @@ a file of that language again. ~M-x self-check~ says which are installed.
 
 A server runs the project's own code: build scripts, macros, plugins. A project
 of your own, outside the untrusted directories (=*untrusted-directories*=,
-chapter 12), is trusted: its servers start by themselves. For a project in one
+chapter 13), is trusted: its servers start by themselves. For a project in one
 of those directories, such as a repository you downloaded, nothing starts until
 you say you trust it. ~C-c L~ (=lsp=) starts the servers for the buffer's
 language and asks, the first time, whether you trust the project. The prompt
@@ -589,7 +596,9 @@ Without a server you can still complete from the words you already have. ~M-/~
 the same, from this buffer and then from others. Press it again for the next
 nearest. ~C-M-/~ (=complete-word=) shows those words as a list. Terminals send
 that key as something else, and ~C-M-i~ lists the same words in a language with
-no completion of its own.
+no completion of its own. A word is found whatever its case and put in with the
+case you typed; set =*word-completion-keep-case*= to =nil= to find only words
+that begin exactly as typed.
 
 *** Rename, fixes and tidying
 
@@ -810,7 +819,7 @@ file's own directory when the file is in no project. The first time it offers
 =make -k= (the setting =*compile-command*=), and after that the command you used
 last. ~M-p~ goes back through earlier ones. The command runs with no terminal,
 so a program that asks for a password, such as =sudo= or =ssh=, cannot reach
-your screen. Chapter 17 is for those. A command runs on your own computer only:
+your screen. Chapter 18 is for those. A command runs on your own computer only:
 from a file on another machine, ~M-x compile~ says so and runs nothing.
 
 A build runs the project's own code, so in a project you have not trusted
@@ -840,7 +849,7 @@ more. A compiler's line and column are read as the compiler counts them, from
 The same two keys go through any list of places made last: the lines found by a
 search of files (~M-s g~), the problems a language server found in a buffer, or
 the errors in =*LaTeX errors*= when a PDF could not be made cleanly (chapter
-14). In =*compile*=, ~RET~ on a line opens that place.
+15). In =*compile*=, ~RET~ on a line opens that place.
 
 #+begin_try Try it, with a mistake in the Python script
 1. Open =~/code-practice/sum.py=. Press ~g g~, then ~j j~ to reach the =print=
@@ -910,7 +919,7 @@ to take back. When the buffer is narrowed and the conflict gone to is outside
 the part shown, the whole buffer is shown again.
 
 How the merge began, which branch is which, and how to finish it afterwards, is
-in chapter 15. This chapter only covers the file.
+in chapter 16. This chapter only covers the file.
 
 #+begin_try Try it, with a small conflict
 1. In a terminal, make a file with a conflict in it. Type this as one command.
@@ -975,7 +984,7 @@ buffer =*lisp-scratch*= (~M-x lisp-scratch~) and your init file.
   that the package does not have yet is refused. Keywords are made as any
   reading makes them. An expansion too deep to print says so in its window.
 
-A file opened safely (chapter 12) runs nothing: the keys say so and do nothing.
+A file opened safely (chapter 13) runs nothing: the keys say so and do nothing.
 
 ~M-x lisp-repl~ opens =*Lisp REPL*=, a prompt where you type Lisp and read the
 answer at once. The modal keys are off there, so you type without pressing ~i~.
@@ -988,7 +997,7 @@ what you typed before, ~C-c C-u~ clears the input, and ~TAB~ completes a name.
 =(buffer-insert (current-buffer) 0 "x")= puts text there.
 
 The Lisp you type, the init file's included, reaches the functions a package
-uses (chapter 19). A place in a buffer is counted in bytes from 0, as the
+uses (chapter 20). A place in a buffer is counted in bytes from 0, as the
 editor counts it, so an =é= takes two. =(buffer-point (current-buffer))= is
 where the cursor is, =(setf (buffer-point b) 0)= moves it to the start,
 =(buffer-forward-line b p 1)= gives the start of the next line and
@@ -1115,7 +1124,7 @@ instead.
 Each language has a command that switches the current buffer to its major mode,
 for the rare time Tuatara guesses wrongly or you open a file with an unusual
 name. Type ~M-x~ and the language's name followed by =-mode=, for example
-=M-x rust-mode=. They are all listed here. Chapter 8 explains how to find a
+=M-x rust-mode=. They are all listed here. Chapter 9 explains how to find a
 command by its name.
 
 #+table: commands ada-mode adl-mode agda2-mode alloy-mode amber-mode asm-mode astro-mode awk-mode bash-mode basic-mode bass-mode bazel-starlark-mode bicep-mode bitbake-mode blade-mode blueprint-mode c++-mode c-mode c3-mode caddyfile-mode cairo-mode capnp-mode cel-mode chuck-mode circom-mode clarity-mode clojure-mode cmake-mode concerto-mode conf-javaprop-mode containerfile-mode cpon-mode crystal-mode csharp-mode css-mode cue-mode cylc-mode cython-mode d-mode dart-mode dbml-mode debian-control-mode dhall-mode docker-compose-mode dotenv-mode doxyfile-mode dtd-mode dts-mode dune-mode dunstrc-mode earthfile-mode ebnf-mode eex-mode eiffel-mode ejs-mode elixir-mode elm-mode elvish-mode emacs-lisp-mode erb-mode erlang-mode esdl-mode feature-mode fennel-mode fga-mode fidl-mode fish-mode flatbuffers-mode forth-mode fortran-mode freebasic-mode fsharp-mode gdscript-mode gitattributes-mode gitconfig-mode github-action-mode gitignore-mode gitlab-ci-mode gleam-mode glimmer-js-mode glimmer-mode glimmer-ts-mode glsl-mode gn-mode gnuplot-mode go-mod-mode go-mode go-template-mode go-work-mode godot-resource-mode gpr-mode graphql-mode graphviz-dot-mode gren-mode groovy-mode hare-mode haskell-mode haxe-mode hcl-mode hdl-mode heex-mode hocon-mode hoon-mode html-mode hurl-mode hy-mode hyprlang-mode ini-mode ink-mode inko-mode janet-mode java-mode jinja2-mode jq-mode js-jsx-mode js-mode json-mode json5-mode jsonc-mode jsonl-mode jsonnet-mode julia-mode just-mode kcl-mode kconfig-mode kdl-mode koka-mode kotlin-mode koto-mode ld-script-mode lean4-mode less-css-mode lisp-interaction-mode lisp-mode literate-haskell-mode llvm-mode lpf-mode lua-mode luau-mode makefile-mode matlab-mode mermaid-mode meson-mode mojo-mode move-mode nasm-mode nearley-mode nestedtext-mode nginx-mode nickel-mode nim-mode nix-mode nushell-mode ocaml-interface-mode ocaml-mode odin-mode ohm-mode pascal-mode penrose-mode perl-mode pest-mode php-mode picat-mode pip-requirements-mode pkl-mode ponylang-mode powershell-mode prisma-mode prolog-mode protobuf-mode proverif-mode prql-mode ptx-mode pug-mode purescript-mode python-mode ql-mode qml-mode quint-mode r-mode racket-mode rego-mode rescript-mode ripple-mode robot-mode ron-mode rpm-spec-mode ruby-mode rust-mode sage-mode scad-mode scala-mode scfg-mode scheme-mode sclang-mode scss-mode shellcheckrc-mode slang-mode slint-mode slisp-mode smali-mode smithy-mode sml-mode snakemake-mode solidity-mode sourcepawn-mode spade-mode spicedb-mode sql-mode ssh-config-mode strictdoc-mode styx-mode svelte-mode sway-mode swift-mode systemd-mode systemverilog-mode t32-mode tablegen-mode tact-mode tcl-mode teal-mode templ-mode tera-mode textproto-mode thrift-mode tla-mode tolk-mode toml-mode tql-mode tsx-mode twig-mode typescript-mode typespec-mode typst-mode ungrammar-mode unison-mode uxntal-mode v-mode vala-mode vento-mode verilog-mode vhdl-mode vhs-mode vimrc-mode vue-mode wast-mode wat-mode werk-mode wesl-mode wgsl-mode wit-mode woodpecker-ci-mode wren-mode xml-mode xtc-mode yaml-mode yara-mode yuck-mode zig-mode

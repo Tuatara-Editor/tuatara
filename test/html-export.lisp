@@ -845,8 +845,14 @@ Text.
 (define-test (html-export every-listed-setting-explained-in-its-chapter)
   ;; a setting a chapter lists in a settings table is also named in the chapter's text, where its
   ;; effect and an example are written
-  (let ((missing '()))
-    (dolist (file (directory (merge-pathnames "doc/manual/[0-9][0-9]-*.org" tuatara.runtime:*source-tree*)))
+  (let ((missing '())
+        ;; a range such as [0-9] in a pathname is three characters to SBCL, so the names are looked at here
+        (chapters (remove-if-not (lambda (file) (cl-ppcre:scan "^[0-9]{2}-" (pathname-name file)))
+                                 (directory (merge-pathnames "doc/manual/*.org" tuatara.runtime:*source-tree*)))))
+    (is = (count-if (lambda (line) (cl-ppcre:scan "^[0-9]+\\. " line))
+                    (uiop:read-file-lines (merge-pathnames "doc/manual/OUTLINE.org" tuatara.runtime:*source-tree*)))
+        (length chapters) "every chapter of the outline is looked through")
+    (dolist (file chapters)
       (let ((listed '()) (text '()))
         (dolist (line (uiop:read-file-lines file))
           (if (uiop:string-prefix-p "#+table:" line)
@@ -879,7 +885,7 @@ Text.
   "What the first column of the manual's table \"What Tuatara adds to Org\"
 writes between = signs, each as written (=#+template: NAME= gives \"#+template:
 NAME\"), in order."
-  (let* ((manual (merge-pathnames "doc/manual/14-org.org" tuatara.runtime:*source-tree*))
+  (let* ((manual (merge-pathnames "doc/manual/15-org.org" tuatara.runtime:*source-tree*))
          (lines (uiop:read-file-lines manual))
          (start (position "*** What Tuatara adds to Org" lines :test #'string=))
          (end (position-if (lambda (line) (uiop:string-prefix-p "*** " line)) lines :start (1+ start)))
@@ -919,7 +925,7 @@ space, colon or bracket, without its #+ or its colons."
 (define-test (html-export the-org-chapter-of-the-manual-exports)
   ;; the chapter that tells of the redact and protect macros writes none of their calls, which an export
   ;; refuses where Org reads no macro, so that it is made as a page
-  (let* ((file (merge-pathnames "doc/manual/14-org.org" tuatara.runtime:*source-tree*))
+  (let* ((file (merge-pathnames "doc/manual/15-org.org" tuatara.runtime:*source-tree*))
          (body (html-body-of (alexandria:read-file-into-string file :external-format :utf-8))))
     (true (search "Org differs" body))))
 

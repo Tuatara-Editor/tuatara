@@ -19,25 +19,26 @@ doc/manual/ (an OUTLINE.org and its chapters): give tools/manual-tables.sh and
 tools/manual-html.sh the package's repository, and its tables hold its own
 commands, settings and faces, its pages go to its build/manual/.
 
-1. The screen
-2. Moving around
-3. Writing and changing text
-4. Cutting and pasting
-5. Selecting, rectangles and many cursors
-6. Searching and replacing
-7. Buffers and sessions
-8. Commands, keys and help
-9. Files
-10. Directories
-11. Large files and work in the background
-12. Files you do not trust
-13. Writing code
-14. Org
-15. Git
-16. Data, pictures and PDFs
-17. The terminal
-18. The daemon and other machines
-19. Packages
-20. Making it your own
-21. Every setting
-22. Every command
+1. Getting started
+2. The screen
+3. Moving around
+4. Writing and changing text
+5. Cutting and pasting
+6. Selecting, rectangles and many cursors
+7. Searching and replacing
+8. Buffers and sessions
+9. Commands, keys and help
+10. Files
+11. Directories
+12. Large files and work in the background
+13. Files you do not trust
+14. Writing code
+15. Org
+16. Git
+17. Data, pictures and PDFs
+18. The terminal
+19. The daemon and other machines
+20. Packages
+21. Making it your own
+22. Every setting
+23. Every command

@@ -302,6 +302,47 @@
     (is = (tuatara.text:octets-hash (tuatara.text:rope-octets rope :start 5 :end 100005))
         (tuatara.text:rope-hash rope 5 100005))))
 
+(define-test (hex-and-sums file-summed-by-each-digest)
+  ;; a whole file by SHA-256, SHA-1 and MD5, by the library and by the programs, how many octets with it; no sum, and
+  ;; why, for one that changes meanwhile, a link, what is no file, and one not there
+  (with-test-directory (dir)
+    (let ((path (tuatara.io:native (put-file (merge-pathnames "abc" dir) "abc")))
+          (link (tuatara.io:native (merge-pathnames "link" dir))))
+      (dolist (library (list tuatara.defaults::*hash-library* nil))
+        (let ((tuatara.defaults::*hash-library* library) (done (list 5)))
+          (loop for (digest sum) in `((:sha256 ,*abc-sum*) (:sha1 "a9993e364706816aba3e25717850c26c9cd0d89d")
+                                      (:md5 "900150983cd24fb0d6963f7d28e17f72"))
+                do (is equal (list sum 3) (multiple-value-list (tuatara:file-sum path digest :done done))))
+          (is = 14 (car done))))
+      (sb-posix:symlink path link)
+      (dolist (other (list link (tuatara.io:native dir) (tuatara.io:native (merge-pathnames "none" dir))))
+        (fail (tuatara:file-sum other :sha256) 'tuatara.io:file-system-error "~a" other))
+      (false (tuatara:file-sum path :md5 :cancel (list t)))
+      (sb-int:encapsulate 'tuatara.defaults::sum-source 'changed
+                          (lambda (function &rest arguments)
+                            (multiple-value-prog1 (apply function arguments) (put-file path "abcd"))))
+      (unwind-protect (fail (tuatara:file-sum path :sha256) 'tuatara:refusal)
+        (sb-int:unencapsulate 'tuatara.defaults::sum-source 'changed)))))
+
+(define-test (hex-and-sums file-summed-is-the-one-met)
+  ;; another file at its path than the one a stamp was taken of is not summed; one written over while it was summed, as
+  ;; long as before and its time of change put back, is told by the time its state changed
+  (with-test-directory (dir)
+    (let* ((path (tuatara.io:native (put-file (merge-pathnames "abc" dir) "abc")))
+           (other (tuatara.io:native (put-file (merge-pathnames "other" dir) "abc")))
+           (stamp (tuatara.io:path-stamp path)))
+      (is string= *abc-sum* (tuatara:file-sum path :sha256 :same-as stamp))
+      (sb-posix:rename other path)
+      (fail (tuatara:file-sum path :sha256 :same-as stamp) 'tuatara.io:file-system-error)
+      (uiop:run-program (list "touch" "-d" "2001-01-01" path))
+      (sb-int:encapsulate 'tuatara.defaults::sum-source 'changed
+                          (lambda (function &rest arguments)
+                            (multiple-value-prog1 (apply function arguments)
+                              (put-file path "xyz")
+                              (uiop:run-program (list "touch" "-d" "2001-01-01" path)))))
+      (unwind-protect (fail (tuatara:file-sum path :sha256) 'tuatara:refusal)
+        (sb-int:unencapsulate 'tuatara.defaults::sum-source 'changed)))))
+
 (define-test (hex-and-sums hash-library-of-either-name)
   ;; the first of the library's names that loads is used, so that a system with a later OpenSSL alone sums with it
   (let ((names (alexandria:ensure-list tuatara.defaults::*hash-library*)))

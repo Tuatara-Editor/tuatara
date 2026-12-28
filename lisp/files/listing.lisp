@@ -57,7 +57,7 @@ RULES, those of its .gitignore are read, when that is a file."
   (let* ((stamp nil)
          (unread 1)
          (all (ignoring-errors-reported ("listing ~a" path)
-                (multiple-value-bind (entries reason read-at) (tuatara.io:directory-entries path :stamps t)
+                (multiple-value-bind (entries reason read-at) (tuatara.io:directory-entries path :stamps t :links nil)
                   (setf stamp read-at
                         unread (if reason 1 0))
                   entries)))

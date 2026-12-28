@@ -39,10 +39,10 @@ of up to 64 megabytes is read whole into memory, which takes no time you
 would notice. A larger file stays on the disk, and Tuatara reads only the
 part your window shows, with a little before and after it so that paging
 down does not wait for the disk. The start and the end of the file are kept
-ready too, so ~g g~ and ~g e~ (non-modal: ~M-<~, ~M->~) are instant. Figure 11.1
+ready too, so ~g g~ and ~g e~ (non-modal: ~M-<~, ~M->~) are instant. Figure 12.1
 shows the idea.
 
-#+caption: Figure 11.1. Only what you look at is read; the rest stays on disk.
+#+caption: Figure 12.1. Only what you look at is read; the rest stays on disk.
 #+name: fig-large-file
 #+begin_example
    sales.csv on the disk, 12 GB
@@ -88,7 +88,7 @@ number it ends with is right for the text as you left it.
 
 *** Going to a line
 
-~:~ and ~M-g g~ ask for a line number and take you there, as chapter 2
+~:~ and ~M-g g~ ask for a line number and take you there, as chapter 3
 explained. While the lines of a large file are still counted, a line the count
 has passed is found at once. For a line further in, the echo area shows how
 far the count has got until it reaches your line, and then you are there.
@@ -96,7 +96,7 @@ far the count has got until it reaches your line, and then you are there.
 
 *** Line numbers in the gutter
 
-If you show line numbers beside the text (chapter 1), they follow the same
+If you show line numbers beside the text (chapter 2), they follow the same
 rule. The gutter shows a number for each line the count has reached.
 
 #+begin_try Try it, with a shop's sales
@@ -151,7 +151,7 @@ time:
 - a change at every row of a tall rectangle or at a great many cursors
 - a save that takes more than a moment
 - a count of words (~M-=~) and a checksum of a file (~M-x sha256-sum~)
-- copying, moving and deleting files from a directory listing (chapter 10)
+- copying, moving and deleting files from a directory listing (chapter 11)
 - reading a file from another machine
 - making a list of many thousands of rows, such as a package's list of every
   file it keeps something for: its first rows show at once, the rest a moment
@@ -163,14 +163,14 @@ shows the sign P, each is listed with ~C-x j~, and each can be stopped.
 *** The sign P
 
 The mode line starts with a few signs that keep their place, described in
-chapter 1. The first one is P, for processing. It belongs to the buffer shown
+chapter 2. The first one is P, for processing. It belongs to the buffer shown
 in that window. While a job runs in the buffer, or waits its turn there, P
 is bright. The rest of the time it is faint, so faint that you hardly see it.
 A glance at the front of the mode line tells you whether this buffer is still
 being worked on.
 
 P is lit too when another program is working for the buffer, such as a
-language server reading a project (chapter 13).
+language server reading a project (chapter 14).
 
 The setting =*processing-indicator*= holds what is shown. You can put another
 character there, or =nil= to have no sign at all:
@@ -237,7 +237,7 @@ where it is. You are not thrown to the last line the job touched.
 you wonder what is going on, when a job takes longer than you expected, or
 when you gave a command by mistake and want to drop it before its turn comes.
 
-#+caption: Figure 11.2. The list of jobs: one runs, one waits.
+#+caption: Figure 12.2. The list of jobs: one runs, one waits.
 #+name: fig-jobs
 #+begin_example
      State                      Job
@@ -259,7 +259,7 @@ the line. The second says in words what the job is. The running job comes first
 and those waiting below it, in the order they will run. The list keeps itself up
 to date while it is on the screen.
 
-The list works like the buffer list of chapter 7. ~RET~ or ~l~ goes to the
+The list works like the buffer list of chapter 8. ~RET~ or ~l~ goes to the
 buffer of the job on the line, and on a heading folds or unfolds its section;
 ~h~ folds it. ~d~ marks the job on the cursor's line with a =D=, and ~x~
 carries it out after asking: a job that waits is dropped, and one that runs is
@@ -315,7 +315,7 @@ The shop finds that what it sold as kereru soft toys were kea all along.
 
 ** Searching a large file
 
-~C-s~ searches a large file the way it searches a small one (chapter 6). You
+~C-s~ searches a large file the way it searches a small one (chapter 7). You
 type, and the first match after the cursor is shown as you type. Matches in
 the window are found at once, because that text is already read.
 
@@ -457,7 +457,7 @@ processor time at all.
 *** Colours while you type in a large file
 
 The colours of a language come from a parser that reads the text in the
-background (chapter 13). After an edit it reads only what changed, which
+background (chapter 14). After an edit it reads only what changed, which
 takes a thousandth of a second in most files. A few kinds of file are slow to
 read again even so: in a log of several megabytes it can take half a second.
 When reading again after an edit has taken longer than a twentieth of a
@@ -494,7 +494,7 @@ of it, such as following a link to a heading elsewhere in the note or
 exporting it.
 
 Opening a note does not read it whole either. The languages of its source
-blocks, which the language servers are asked about (chapter 13), are found
+blocks, which the language servers are asked about (chapter 14), are found
 from the lines that begin and end the blocks. Only a note whose blocks say
 where they are written (=:tangle=) is read whole for that, in the
 background.
@@ -502,7 +502,7 @@ background.
 *** Auto-save and large buffers
 
 Tuatara keeps a copy of your unsaved changes so that a crash does not cost you
-your work (chapter 7). Each such copy is the whole buffer, so copying a huge
+your work (chapter 8). Each such copy is the whole buffer, so copying a huge
 one every few seconds would keep the disk busy for nothing. A buffer larger
 than =*auto-save-size-limit*=, 256 MB as standard, is not copied. In a file
 that size, save with ~C-x C-s~ when you have made changes you want to keep.
@@ -532,7 +532,7 @@ still. There is rarely a reason to change it.
 
 ** A large file on another machine
 
-Chapter 9 showed how to open a file on a server by writing =/ssh:= and the
+Chapter 10 showed how to open a file on a server by writing =/ssh:= and the
 machine's name before its path. A small file comes across whole and then
 opens. A large one would keep you waiting for minutes on a slow line, so
 Tuatara treats it differently.
@@ -600,7 +600,7 @@ changed. If it has changed, the file
 is fetched again from the start.
 
 Killing the buffer ends the transfer, also for a file still waiting to open.
-What came stays in the cache (chapter 9,
+What came stays in the cache (chapter 10,
 "The cache"), and opening the file again goes on from where it stopped, if the
 file on the server has not changed.
 

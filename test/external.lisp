@@ -196,7 +196,7 @@ DOWNLOADS, the directory downloads/ in DIR, the download directory
   ;; the cache's copies of outside files, removable media, the temporary directories and files marked
   ;; as downloaded are untrusted; a file of your own is not
   ;; (yours outside the temporary directories, as a home is; the cache in the tests' home, as the path to
-  ;; its copy is typed)
+  ;; its copy is typed; where that cache is in a temporary directory itself, no file is one of your own)
   (with-untrusted-places (dir record downloads)
     (with-test-directory (own :in-cache t)
       (let* ((tuatara-user:*untrusted-directories* (tuatara.runtime:setting-standard-value
@@ -215,7 +215,9 @@ DOWNLOADS, the directory downloads/ in DIR, the download directory
                (true (tuatara.defaults::untrusted-path-p "/var/tmp/x.txt"))
                (true (tuatara.defaults::untrusted-path-p "/run/media/someone/STICK/repo/a.rs"))
                (true (tuatara.defaults::untrusted-path-p "/mnt/image/a.rs"))
-               (false (tuatara.defaults::untrusted-path-p (namestring mine)))
+               (if (some (lambda (top) (uiop:string-prefix-p top (tuatara.io:real-path own))) '("/tmp/" "/var/tmp/"))
+                   (skip "the tests' cache is in a temporary directory" (true nil))
+                   (false (tuatara.defaults::untrusted-path-p (namestring mine))))
                (mark-downloaded mine)
                (true (tuatara.defaults::untrusted-path-p (namestring mine)))
                ;; a copy in the cache asked about, not opened in place
@@ -824,6 +826,62 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
       (true (tuatara.defaults::appimage-p appimage))
       (false (tuatara.defaults::appimage-p plain)))))
 
+(define-test (external new-file-written-by-no-link-on-the-way)
+  ;; with :LINKS NIL a new file is made where it is named or not at all: not through a link in place of its directory,
+  ;; nor in a directory moved while it is written, and none is left behind in either
+  (with-test-directory (test)
+    (let* ((dir (tuatara.io:slash-ended (tuatara.io:real-path test))) (away (concatenate 'string dir "away/"))
+           (path (concatenate 'string dir "in/made")))
+      (flet ((words (path)
+               (handler-case (progn (tuatara.io:write-new-file path "kia ora" :links nil) nil)
+                 (tuatara.io:file-system-error (condition) (tuatara.io:file-system-error-reason condition)))))
+        (dolist (name '("in" "away")) (sb-posix:mkdir (concatenate 'string dir name) #o700))
+        (is eq nil (words path))
+        (is string= "kia ora" (tuatara.io:file-text path))
+        (is string= "its directory is reached by a link now"
+            (progn (sb-posix:symlink away (concatenate 'string dir "link"))
+                   (words (concatenate 'string dir "link/made"))))
+        (is equal '() (tuatara.io:directory-names away))
+        ;; a name as the system writes that of a directory deleted
+        (sb-posix:mkdir (concatenate 'string dir "a (deleted)") #o700)
+        (is eq nil (words (concatenate 'string dir "a (deleted)/made")))
+        ;; moved once the file is open
+        (sb-int:encapsulate 'tuatara.io::write-octets 'moving
+                            (lambda (function &rest arguments)
+                              (sb-posix:rename (concatenate 'string dir "in") (concatenate 'string away "in"))
+                              (sb-posix:symlink away (concatenate 'string dir "in"))
+                              (apply function arguments)))
+        (unwind-protect (is string= "its directory was moved meanwhile" (words (concatenate 'string dir "in/new")))
+          (sb-int:unencapsulate 'tuatara.io::write-octets 'moving))
+        (is equal '("in") (tuatara.io:directory-names away))
+        (is equal '("made") (tuatara.io:directory-names (concatenate 'string away "in/")))
+        ;; as it was without :LINKS: a link to the directory is gone by
+        (tuatara.io:write-new-file (concatenate 'string dir "link/through") "x")
+        (is equal '("in" "through") (sort (tuatara.io:directory-names away) #'string<))))))
+
+(define-test (external write-failed-by-the-drive-or-by-its-place)
+  ;; a full drive (/dev/full) and a read-only one say so of every file; a name taken, a directory that is none, one with
+  ;; no leave and a refusal of the editor's own are of one place
+  (with-test-directory (test)
+    (let ((dir (tuatara.io:slash-ended (tuatara.io:real-path test))))
+      (flet ((failure (function)
+               (handler-case (progn (funcall function) :none)
+                 (tuatara.io:file-system-error (condition) (tuatara.io:drive-refuses-p condition))))
+             (new (path) (lambda () (tuatara.io:write-new-file path "x"))))
+        (is eq t (failure (lambda ()
+                            (with-open-stream (full (sb-sys:make-fd-stream (sb-posix:open "/dev/full" sb-posix:o-wronly)
+                                                                           :output t))
+                              (tuatara.io:write-octets (sb-sys:fd-stream-fd full) (tuatara.text:string-octets "x")
+                                                       :path "/dev/full")))))
+        (is eq :none (failure (new (concatenate 'string dir "a"))))
+        (is eq nil (failure (new (concatenate 'string dir "a"))))
+        (is eq nil (failure (new (concatenate 'string dir "a/b"))))
+        (sb-posix:mkdir (concatenate 'string dir "shut") #o500)
+        (is eq nil (failure (new (concatenate 'string dir "shut/b"))))
+        (is eq nil (failure (lambda () (error 'tuatara.io:writing-refused :operation "write" :path "x" :reason "y"))))
+        (dolist (errno (list sb-posix:erofs sb-posix:edquot sb-posix:eio sb-posix:estale))
+          (is eq t (failure (lambda () (tuatara.io::fail "write" "x" errno)))))))))
+
 (define-test (external new-file-private-from-the-start)
   ;; a new file made readable by its owner alone from the start, never over a file there, nor through a link
   (with-test-directory (dir)
@@ -875,7 +933,9 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
                ;; kept fresh for other sessions' sweeps
                (age held)
                (let ((tuatara.defaults::*private-directories-touched* 0))
-                 (tuatara.defaults::keep-private-directories-fresh nil))
+                 (tuatara.defaults::keep-private-directories-fresh nil)
+                 ;; they are marked on a thread of its own
+                 (sb-thread:join-thread tuatara.defaults::*private-directories-touching* :default nil :timeout 60))
                (true (> (tuatara.defaults::mtime-universal-time (tuatara.io:stamp-mtime (tuatara.io:path-stamp held)))
                         (- (get-universal-time) 3600))))
           (ignore-errors (tuatara.io:delete-tree held))

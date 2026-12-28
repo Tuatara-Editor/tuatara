@@ -5,7 +5,7 @@
 
 Keeping track of what is open, and getting it back after you leave.
 
-Chapter 1 explained that a buffer is a piece of text Tuatara holds in memory,
+Chapter 2 explained that a buffer is a piece of text Tuatara holds in memory,
 and that a window is a view of one. After an afternoon of work you may have a
 dozen buffers open: a letter, a shopping list, some notes, a directory listing,
 the help. This chapter is about managing them. It shows the list of all
@@ -27,10 +27,10 @@ one you used last is at the top. You use the list when you have lost track
 of what is open, when you want to close several buffers at once, or when you
 want to save several files in one go.
 
-Figure 7.1 shows a list for someone who has a directory of letters under version
+Figure 8.1 shows a list for someone who has a directory of letters under version
 control, a few loose notes, and the log of what the echo area said.
 
-#+caption: Figure 7.1. The buffer list, a line for each buffer.
+#+caption: Figure 8.1. The buffer list, a line for each buffer.
 #+name: fig-buffer-list
 #+begin_example
    MR   W Name                    Size Mode             Filename/Process
@@ -124,11 +124,11 @@ again. You rarely need that, because the list updates itself while it is on the
 screen, and your marks stay.
 
 When Tuatara runs in the background, serving several windows of its own (a
-daemon, described in chapter 18), each of those windows is a client and the list
+daemon, described in chapter 19), each of those windows is a client and the list
 has a section for each client instead. ~C-c K~ on a client's section makes that
 client the one that stays when its last buffer is closed. The setting
 =*client-kept-without-buffers*= says which one stays when you do not choose. You
-can skip this until chapter 18.
+can skip this until chapter 19.
 
 #+begin_try Try it, with a letter and a shopping list
 1. Press ~C-x C-f~, type =~/letter.txt= and press ~RET~. Press ~i~ and type
@@ -182,14 +182,14 @@ You can use it as plain text too. Type a Lisp expression, such as =(+ 2 3)=,
 and press ~C-x C-e~ with the cursor after it, and Tuatara runs it. ~C-j~ puts
 the answer on the lines after the expression. That makes it a calculator that
 shows its working. =*org-scratch*= is the same idea for notes in Org, the
-outline format described in chapter 14.
+outline format described in chapter 15.
 
 When Tuatara starts without a file, it shows one of them, chosen by
 =*startup-buffer*=. It also makes both scratch buffers for you, a list that
 =*auto-scratch-buffers*= holds, and makes them again when you kill your last
 buffer so that you are never left with an empty screen. If you have killed one
 and want it back, run =lisp-scratch= or =org-scratch= with ~M-x~; they make a
-new one when none is there. Each client of the daemon of chapter 18 starts with
+new one when none is there. Each client of the daemon of chapter 19 starts with
 its own of the same list, numbered when the name is taken (=*org-scratch*<2>=).
 There the two commands show the client's own, and make one when the client has
 none.
@@ -231,7 +231,7 @@ to go back to, it shows the buffer you used last, one that no window shows
 first.
 
 When Tuatara runs in the background and several programs are attached to it
-(chapter 18), each of them has a wheel of its own. ~C-x B~, ~C-x C~ and the
+(chapter 19), each of them has a wheel of its own. ~C-x B~, ~C-x C~ and the
 list's key act on the wheel of the one you work in, and a buffer you kill leaves
 every wheel.
 
@@ -248,7 +248,7 @@ next time.
 
 Killing a buffer removes it from memory. If it visited a file, the file stays
 where it is. The usual way is ~C-x k~, which kills the buffer you are in. If it
-has changes you have not saved, Tuatara asks first. Chapter 1 mentioned ~C-x 4
+has changes you have not saved, Tuatara asks first. Chapter 2 mentioned ~C-x 4
 0~, which does the same and closes the window too.
 
 When you have finished with a whole piece of work, ~C-x p k~ kills every
@@ -257,7 +257,7 @@ listings and the buffers standing in them. It says how many have unsaved
 changes and asks about each of those. It is the quick way to tidy up after
 you have finished the letters and want to start on something else. The same
 thing is done by pressing ~D~ on the heading of the project in the buffer
-list. In a daemon (chapter 18), where each client has buffers of its own,
+list. In a daemon (chapter 19), where each client has buffers of its own,
 ~C-x p k~ kills only your client's buffers of the project. ~C-u C-x p k~ kills
 those of every client, after the question =Kill 5 buffers of letters?=, which
 says beside it how many each client has. Without a daemon ~C-u~ changes
@@ -281,7 +281,7 @@ buffers?= with their names beside it:
 - ~y~ then ~RET~ saves them, waits for the saves, then leaves. When a save
   is refused or fails, or a buffer has no file to save to, Tuatara stays and
   says which buffers are not saved, their changes written to the auto-saved
-  copies they may have. A file opened safely (chapter 12) is never saved, so
+  copies they may have. A file opened safely (chapter 13) is never saved, so
   ~y~ stays for it too: ~C-g~, then ~C-x C-w~ in the buffer writes what you
   changed to another file. The last thing the echo area says is the outcome,
   =Not exited: NAME not saved=.
@@ -445,7 +445,7 @@ bookmark is ever dropped, whatever the number. To be told sooner:
 
 A register is a place to keep text, a number or a position under a single
 character, for as long as Tuatara runs. A register that keeps a position is a
-short-term bookmark. Registers are described in chapter 4, with the kill ring
+short-term bookmark. Registers are described in chapter 5, with the kill ring
 that they sit beside. Bookmarks are the choice when you want the place next
 week.
 
@@ -459,7 +459,7 @@ opens it again the next time it starts without a file named. You see your
 windows as they were, each on its file, at the place where the cursor was.
 It is off until you turn it on.
 
-Put this line in your init file, the file described in chapter 20:
+Put this line in your init file, the file described in chapter 21:
 
 #+begin_example
 (setf *keep-session* t)

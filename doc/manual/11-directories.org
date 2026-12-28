@@ -11,13 +11,13 @@ a photo, tidy a pile of letters or clear out last year's downloads, you need to
 see what is there and then do something to it. Tuatara's file manager is called
 rimu. It shows a directory as a list, a line for each thing in it, and it lets
 you pick some of those lines and act on them. The picking works as it does in
-the buffer list of chapter 7, so most of what you learned there applies here.
+the buffer list of chapter 8, so most of what you learned there applies here.
 
 This chapter starts with opening a directory and moving about in it. Then it
 shows how to change what the list shows, how to look at a file without
 opening it, and how to choose entries. The rest is what you can do with the
 choice: make, copy, move, rename, delete, pack into an archive and compare.
-Chapter 9 explained how to open a single file. This chapter is about many
+Chapter 10 explained how to open a single file. This chapter is about many
 files at a time.
 
 As in the other chapters, every key here is pressed in NORMAL state unless it
@@ -38,9 +38,9 @@ If you are looking at a file and want to see what else is in its directory,
 From a terminal you can start Tuatara on a directory, for example with
 =tuatara ~/Photos/holiday/=, and the list is the first thing you see.
 
-Figure 10.1 shows a list for a directory of holiday photos.
+Figure 11.1 shows a list for a directory of holiday photos.
 
-#+caption: Figure 10.1. A list of a directory, with two entries marked.
+#+caption: Figure 11.1. A list of a directory, with two entries marked.
 #+name: fig-rimu-list
 #+begin_example
   ~/Photos/holiday:
@@ -78,7 +78,7 @@ directory again at once, and your marks stay.
 
 Moving into a directory shows it in the same list. You do not collect a buffer
 for every directory you pass through. The keys are the ones you know from
-chapter 2, with a few more for the places a list has.
+chapter 3, with a few more for the places a list has.
 
 | Modal        | Non-modal    | What it does                                       |
 |--------------+--------------+----------------------------------------------------|
@@ -123,12 +123,12 @@ search begun in one, and ~C-x C-j~ from a file opened safely.
 nothing here, and the echo area says so. Each line is one whole entry, so
 there is nothing to select inside it.
 
-~RET~ on a file opens it as ~C-x C-f~ does (chapter 9). A file that looks
+~RET~ on a file opens it as ~C-x C-f~ does (chapter 10). A file that looks
 like a program's data rather than text opens in a safe view. ~C-u RET~ opens
 any file that way, here or on another machine, and a directory in a list of its
-own opened safely. In a directory as a commit left it (chapter 15) a file's
+own opened safely. In a directory as a commit left it (chapter 16) a file's
 history opens safely that way, while a directory does not, and the list says so.
-Chapter 12 explains what a safe view is.
+Chapter 13 explains what a safe view is.
 
 #+begin_try Try it, with a directory of photos
 1. Press ~C-x d~. The question holds the directory you are in. Type
@@ -158,7 +158,7 @@ time of the last change. The inode number, which says where the file sits on
 the disk, comes first. The line under the directory's name then gives how much
 free space the drive has. Here is a directory with details on.
 
-#+caption: Figure 10.2. The same directory with details shown.
+#+caption: Figure 11.2. The same directory with details shown.
 #+name: fig-rimu-details
 #+begin_example
   ~/Photos/holiday:
@@ -206,7 +206,7 @@ a directory the server refused, one listed only in part because it holds too
 many entries, or one deeper than the walk goes. A connection that is lost or
 too slow ends the sizes, and those not yet found stay empty. ~G~ shows, after
 each name, when the file was last committed to git and the first line of what
-the commit said. Chapter 15 describes git.
+the commit said. Chapter 16 describes git.
 
 The standard for each of these is off, with directories first and the order by
 name. The settings below change the standard for every list.
@@ -230,7 +230,7 @@ name. The settings below change the standard for every list.
 #+table: settings *rimu-details* *rimu-permissions* *rimu-dotfiles* *rimu-sort* *rimu-directories-first* *rimu-directory-sizes* *rimu-git-info* *rimu-hidden-columns* *rimu-ignored-extensions* *rimu-follow-changes* *rimu-reuse-lists*
 
 Each key above has a setting that sets what a list starts with. They are all
-written in the init file (chapter 20).
+written in the init file (chapter 21).
 
 =*rimu-details*= is =nil= as standard. With =t= every list opens with the
 details of ~I~ shown:
@@ -243,7 +243,7 @@ details of ~I~ shown:
 is a list of the names =:inode=, =:permissions=, =:links=, =:owner=, =:group=,
 =:size= and =:time=, which are the details, and =:sizes= and =:git=, which are
 the columns of ~S~ and ~G~. It is empty as standard. This leaves out the inode
-numbers and the groups, so a line of Figure 10.2 starts at the permissions
+numbers and the groups, so a line of Figure 11.2 starts at the permissions
 and has no group:
 
 #+begin_example
@@ -339,10 +339,14 @@ not slow the list down.
 
 ~P~ turns the preview off and on in the list you are in. If it gets in your
 way, ~P~ is the quickest answer. To turn it off for every list, set
-=*rimu-preview*= to =nil= in your init file (chapter 20).
+=*rimu-preview*= to =nil= in your init file (chapter 21).
 
 ~C-o~ shows the entry in another window and leaves the cursor in the list.
 With the preview off it opens a window of its own for the purpose.
+
+On another machine, a PDF, a picture or an Office document has to be fetched
+whole before it can be shown. One larger than =*remote-preview-size-limit*=, 20
+MB as standard, is not, and the preview says so.
 
 *** Quick edit
 
@@ -439,7 +443,7 @@ beside the short question.
 
 With the details shown, ~C-x / f~ and ~C-x / h~ ask for a column first, such
 as the owner or the size, and then keep or hide the entries whose value in
-that column matches. Chapter 6 describes the pattern language.
+that column matches. Chapter 7 describes the pattern language.
 
 ~C-c *~ (or ~g m~) marks a file as a master, shown as =M=: the one file others
 are compared with. It can be marked in any list. ~=~ then compares with it,
@@ -553,8 +557,8 @@ the same directory. Renaming a directory takes all in it along.
 To rename many names at once, press ~C-x C-q~. The names of the directory's
 entries appear as text in a buffer of their own, one to a line. You can now
 change them with every key that edits text. You can add a word to the start
-of each line with a many-cursor edit (chapter 5), or run a replacement over
-all of them (chapter 6). When you press ~C-c C-c~, every line that changed is
+of each line with a many-cursor edit (chapter 6), or run a replacement over
+all of them (chapter 7). When you press ~C-c C-c~, every line that changed is
 renamed. ~C-c C-k~ leaves the names as they were.
 
 Each line stands for one file. If you delete a line, add one or join two,
@@ -616,7 +620,7 @@ trashed.
 The trash only moves a file. The bytes stay on the drive until the space is
 used again. If you really want a file's contents gone, ~g w~ wipes the marked
 files: it writes over them and then deletes them. The auto-saved copy of a
-file's changes (chapter 7) holds its text too, and is wiped with it. A file
+file's changes (chapter 8) holds its text too, and is wiped with it. A file
 still open with changes not saved is auto-saved again afterwards, which the
 question and the last message say: kill its buffer first to leave no copy. This
 is slow, and it asks once, with the files' names and what wiping cannot promise
@@ -943,9 +947,10 @@ the background, saying each as it is done; stopping one stops the rest.
 
 A list uses faces to tell its parts apart: marked entries, entries marked for
 deletion, directories, sizes, dates and the rest. Links that lead nowhere have a
-face of their own, so a broken one stands out. The directory's name on the
-first line is green for a directory on this computer and in the colour of
-warnings for one on another machine over ssh, so that you see at once where
-you are. Chapter 20 shows how to change a face.
+face of their own, so a broken one stands out. A link in an evidence directory
+is not read, and the list says so in place of where it leads (chapter 13). The
+directory's name on the first line is green for a directory on this computer and
+in the colour of warnings for one on another machine over ssh, so that you see
+at once where you are. Chapter 21 shows how to change a face.
 
 #+table: faces :rimu-directory-local :rimu-directory-remote :list-marked :list-marked-other :list-deletion :list-directory :list-size :list-date :list-note :list-filters :list-dim :rimu-symlink :rimu-broken-symlink :rimu-special :rimu-perm-write :rimu-set-id

@@ -574,7 +574,7 @@ the shadow past *GIT-SHADOW-MOST*."
                            (git-refuse-reading top "its references, logs and index together are larger than ~a"
                                                (tuatara.text:octets-words *git-shadow-most*)))
                           (t (incf (git-shadow-copied shadow) (tuatara.io:stamp-size stamp))
-                             (ensure-directories-exist (sb-ext:parse-native-namestring (tuatara.io:parent-path to)))
+                             (tuatara.io:ensure-directories (tuatara.io:parent-path to))
                              (tuatara.io:copy-open-file-to in from to))))
                (sb-posix:close in)))))))
 
@@ -625,14 +625,14 @@ else left out unopened. Two values: the directories, where they are in FROM, as
 a list, and the state each was in before it was looked into (GIT-FILE-ROW)."
   (let ((directories (list (tuatara.io:slash-ended from)))
         (rows (list (git-file-row from))))
-    (ensure-directories-exist (sb-ext:parse-native-namestring (tuatara.io:slash-ended to)))
+    (tuatara.io:ensure-directories (tuatara.io:slash-ended to))
     (dolist (entry (git-tree-entries top from) (values (nreverse directories) (nreverse rows)))
       (destructuring-bind (path kind &rest row) entry
         (let ((target (tuatara.io:path-join to path)))
           (if (eq kind :directory)
               (progn (push (tuatara.io:slash-ended (tuatara.io:path-join from path)) directories)
                      (push row rows)
-                     (ensure-directories-exist (sb-ext:parse-native-namestring (tuatara.io:slash-ended target))))
+                     (tuatara.io:ensure-directories (tuatara.io:slash-ended target)))
               (git-copy-file top (tuatara.io:path-join from path) target what shadow)))))))
 
 (defun git-helper-output (top directory arguments)
@@ -816,7 +816,7 @@ an empty one to run in. Its objects' directories are looked at first
           (git-copy-tree top (tuatara.io:path-join common "reftable/") (tuatara.io:path-join place "reftable/")
                          "packed-refs" shadow))
         (dolist (name '("refs/" "objects/" "empty/" "logs/"))
-          (ensure-directories-exist (sb-ext:parse-native-namestring (tuatara.io:path-join place name))))
+          (tuatara.io:ensure-directories (tuatara.io:path-join place name)))
         (setf (git-shadow-settings shadow) settings)
         shadow))))
 

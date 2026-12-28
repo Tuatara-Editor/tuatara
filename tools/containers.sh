@@ -23,9 +23,9 @@
 # build works with the packages' current versions, not those of the day the
 # container was made; the image stays the pinned one, and what the build then
 # takes from the container is recorded (tools/appimage.sh's manifest).
-ubuntu_digest=sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
-fedora_digest=sha256:12151022b0ec7cb4d70ae14e4a4d319377323265d7198b69dd53ec92713198d5
-arch_digest=sha256:e43f1fd80e073992c5f173efbbbf65144170bf60aeb7369940087d63eacea8f4
+ubuntu_digest=sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+fedora_digest=sha256:edabade172976c6dae229b300a1f88edea804bc94e9836edb7304059eb3aa2a5
+arch_digest=sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
 ubuntu_image=docker.io/library/ubuntu:26.04@$ubuntu_digest
 fedora_image=registry.fedoraproject.org/fedora:44@$fedora_digest
 arch_image=docker.io/library/archlinux:latest@$arch_digest

@@ -40,10 +40,10 @@ puts the chosen name into what you typed, and ~RET~ runs it. ~C-g~ gives up and
 nothing runs. The commands you ran lately come first, so a command you use
 often needs only a few letters.
 
-Figure 8.1 shows the minibuffer after typing =sort lines= with some text
+Figure 9.1 shows the minibuffer after typing =sort lines= with some text
 selected.
 
-#+caption: Figure 8.1. M-x with its list of choices. The prompt shows the number of the chosen match and how many there are.
+#+caption: Figure 9.1. M-x with its list of choices. The prompt shows the number of the chosen match and how many there are.
 #+name: fig-mx
 #+begin_example
  | 1/6  M-x sort lines                                             |
@@ -88,7 +88,7 @@ work with. You type ~C-u~, then the number, then the key or command. In NORMAL
 state ~C-u 5 j~ moves five lines down. ~C-u~ alone means 4 and ~C-u C-u~ means
 16, and a minus sign makes the count negative, which turns many commands
 around. Bound to another key, =universal-argument= multiplies the count by 4
-each time in the same way. Chapter 2 shows counts with moves, and the other
+each time in the same way. Chapter 3 shows counts with moves, and the other
 chapters name what a count does for their commands, such as how many cursors to
 add or how many lines to kill. The count is always taken by the command that
 follows it.
@@ -117,7 +117,7 @@ it is bound to nothing it does what ~C-g~ does. It closes a question typed in
 the minibuffer and leaves INSERT state, but it does not end a question that is
 answered with one key. If you would rather have ~ESC~ do everything that ~C-g~
 does, set =*escape-quits*= to =t= in your init file, the file described in
-chapter 20.
+chapter 21.
 
 #+table: commands keyboard-quit
 
@@ -151,13 +151,13 @@ places that suit you, and nothing the editor updates will move them.
 ~C-x SPC~ opens the same keys in every buffer and in both states, so that the
 leader works in INSERT state too. If another key suits you better than ~SPC~,
 set =*leader-key*= to it, for example =","=. How to bind keys is the subject
-of chapter 20.
+of chapter 21.
 
 ~C-h~ is the family of help, described below.
 
 Two more prefixes you meet in NORMAL state are ~g~, which starts moves such as
 ~g g~ (non-modal: ~M-<~) for the top of the buffer, and ~m~, which starts the
-selecting keys of chapter 5. They work the same way, and the key hints show
+selecting keys of chapter 6. They work the same way, and the key hints show
 them.
 
 Tuatara has a setting that turns the modal states off. With =*modal-editing*=
@@ -178,7 +178,7 @@ sign types as before, so @, $, {, [, ], }, \ and | still come.
 
 The signs AltGr gives with letters are lost this way: AltGr-e is ~M-e~, not €.
 Type € with ~C-x 8 &~ and =Eu=, or with ~C-x 8 RET~ and its name, =euro sign=
-(chapter 3).
+(chapter 4).
 
 Some layouts type letters of their language with AltGr and a letter: Polish
 (ą, ę, ł, ś, ż), Czech and Slovak, Hungarian, Romanian (ă, ș, ț), Croatian and
@@ -187,7 +187,7 @@ letter keys. If you write with one of them, set =*altgr-as-meta*= to =nil= in
 your init file, and AltGr types what your keyboard gives.
 
 In the window this works on Wayland and X11 alike. In a terminal it works when
-the terminal reports AltGr by the kitty keyboard protocol (chapter 17);
+the terminal reports AltGr by the kitty keyboard protocol (chapter 18);
 elsewhere AltGr types what the keyboard gives.
 
 #+table: settings *altgr-as-meta*
@@ -197,9 +197,9 @@ elsewhere AltGr types what the keyboard gives.
 Press a prefix key and wait a moment. Under the text, a panel opens that lists
 every key that can come next with the name of its command. You do not need to
 remember the keys of a family; you need only remember the first key. Figure
-8.2 shows the panel after ~C-x~ in a buffer that visits a letter.
+9.2 shows the panel after ~C-x~ in a buffer that visits a letter.
 
-#+caption: Figure 8.2. The key hints after C-x. A name that starts with a plus sign is another prefix.
+#+caption: Figure 9.2. The key hints after C-x. A name that starts with a plus sign is another prefix.
 #+name: fig-key-hints
 #+begin_example
  +-------------------------------------------------------------+
@@ -372,7 +372,7 @@ key has usually been put there because it is common.
 ** What a face looks like
 
 A face is a name for a way of drawing text: its colour, whether it is bold,
-and so on. Chapter 1 explained them. ~M-x describe-face~ asks for a face by
+and so on. Chapter 2 explained them. ~M-x describe-face~ asks for a face by
 name and shows all that is known of it: a sample drawn in it, what it
 colours, what the theme and your init file set for it, the face it inherits
 from, and each attribute as it is drawn now. ~M-x list-faces~ shows every face,
@@ -491,7 +491,7 @@ are read from the disk as you look at them.
 If memory does run out, Tuatara gives up what took it, makes room and tells you
 to save, but it may also end without a word. The copies are there then: open the
 file again and ~M-x recover-file~ takes your changes back, but for what you
-typed after the last copy. Chapter 7 says which files have no copies, such as
+typed after the last copy. Chapter 8 says which files have no copies, such as
 those larger than =*auto-save-size-limit*=. When it was a window that could not
 be drawn, the window says so, and ~C-x b~ shows another buffer in it.
 
@@ -527,7 +527,7 @@ chapter, so you may skip this part.
 
 ~M-:~ asks for one Lisp expression in the minibuffer and shows its value, in
 any buffer. ~M-: (+ 2 3) RET~ shows =5=. In a Lisp buffer, such as
-=*lisp-scratch*= (chapter 7) or a file that ends in =.lisp=, ~C-x C-e~ runs the
+=*lisp-scratch*= (chapter 8) or a file that ends in =.lisp=, ~C-x C-e~ runs the
 expression before the cursor, ~C-j~ puts what it printed on the lines after it,
 and ~C-M-x~ runs the whole top-level form the cursor is in. ~M-x eval-region~
 runs the selection, and ~M-x eval-buffer~ runs the whole buffer. They run only
@@ -542,7 +542,8 @@ once without ~i~.
 
 If Lisp meets an error, the echo area says what it was. ~M-x
 toggle-backtrace-on-error~ makes it show the calls under way too, in
-=*Backtrace*=. That is for people who write Lisp, and is easy to leave off.
+=*Backtrace*=. That is for people who write Lisp, and is easy to leave off. Set
+=*backtrace-on-error*= to =t= to have it on from the start.
 
 #+begin_try Try it, with a sum
 1. Press ~M-:~, type =(* 12 7)= and press ~RET~. The echo area shows
@@ -563,6 +564,6 @@ toggle-backtrace-on-error~ makes it show the calls under way too, in
 The prefixes, the leader and the labels that the key hints show are yours to
 set. You can bind a key to any command, and give it a label that the hints
 show in place of the command's name, in your init file. That is described in
-chapter 20, together with the settings that move the leader.
+chapter 21, together with the settings that move the leader.
 
 #+table: settings *leader-key* *modal-editing*

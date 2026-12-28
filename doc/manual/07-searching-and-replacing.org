@@ -39,9 +39,9 @@ Straight after ~RET~, the keys ~C-s~ and ~C-r~ keep working: the echo area says
 =Repeat with C-s, C-r=, and each press moves to the next or previous match
 without asking again. Any other key ends that.
 
-Figure 6.1 shows the screen while a search is open.
+Figure 7.1 shows the screen while a search is open.
 
-#+caption: Figure 6.1. A search for "ki" in a list of birds, at its first match.
+#+caption: Figure 7.1. A search for "ki" in a list of birds, at its first match.
 #+name: fig-search
 #+begin_example
  +----------------------------------------------------------------+
@@ -86,7 +86,7 @@ What you type after ~C-s~ is a regular expression, called a regex for short. It
 is a pattern in which a few characters are special. A dot stands for any one
 character, a star means "any number of the one before", and so on. That lets
 you search for "a digit in brackets" or "a line that starts with a date". Table
-6.1 lists the forms you will use most.
+7.1 lists the forms you will use most.
 
 When the text you want is full of special characters, you do not want to
 escape each one. Press ~M-r~ in the middle of a search to switch to plain
@@ -101,7 +101,7 @@ A regex that is not finished, such as =kea(=, cannot be searched for. The
 prompt says why in brackets, for example =[incomplete]=, and ~RET~ waits until
 you mend it. Either fix it or press ~M-r~ to take it as plain text.
 
-#+caption: Table 6.1. The regex forms you will use most.
+#+caption: Table 7.1. The regex forms you will use most.
 | Form       | Finds                              | Example                       |
 |------------+------------------------------------+-------------------------------|
 | =.=        | Any one character                  | =k.a= finds kea, kia, k-a     |
@@ -321,7 +321,7 @@ When a region is active, a search stays inside it, and the text outside is faded
 past the region's end: there =$=, =\b=, =\z= and a look ahead match as at the
 end of the text, even in the middle of a line. Everything you type at ~C-s~ is
 the pattern, a =/=, a =%= or a =-= at the start too, so a search for =-foo=
-finds =-foo=. A search from many cursors (chapter 5) lets the cursors go first,
+finds =-foo=. A search from many cursors (chapter 6) lets the cursors go first,
 as ~C-g C-g~ does, and their selections too, and then searches from the real
 cursor.
 
@@ -431,7 +431,7 @@ columns has no match in the block, an empty one neither, so =^=, =$=, =\b= and
 alone, as on a small one. While a replacement waits its turn in a large
 block, only the block's columns are shaded. ~f~ takes the same rows and
 columns, but never the rows' whole lines: ~C-u~ before ~f~ changes nothing
-(chapter 5).
+(chapter 6).
 
 When you want to be sure of each change, use the question form. When a
 change is plain and mechanical, use ~r r~ and look at the preview.
@@ -560,6 +560,10 @@ scrolls.
 You can still type in the lines you see. A change that would reach a hidden
 line is refused with a message, so a filter never changes what you cannot
 see. Press ~C-x / r~ to see everything again.
+
+In a CSV file the first line is the header, and a filter always shows it. Set
+=*csv-header*= to =nil= when your files have none, and the first line is
+filtered like the others (chapter 17).
 
 #+begin_try Try it, with the buffer list
 1. Press ~C-x C-b~ to list your buffers. If you did the earlier chapters it
@@ -703,6 +707,9 @@ searched from the disk, more slowly, so none is left out.
    "~/notes/"))= to your init file and restart. The =U= in the mode
    line lights up while it is read, and is faint again when it is done.
 #+end_try
+
+In a buffer with no file, such as a list, the search goes through the directory
+=*no-file-directory*= names, your home directory as standard.
 
 #+table: commands search-in-files search-in-formatted search-files-list search-results-edit search-results-finish search-results-cancel next-place previous-place
 

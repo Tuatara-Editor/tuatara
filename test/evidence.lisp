@@ -92,11 +92,22 @@ and the directory of it that is."
                                                         place (tuatara.defaults::mounts-shown)))
                                              (or numbers (format nil "0:~d" id)) (or root "/") place)))))
 
+(defun mounts-read-before-p (drives)
+  "True when a look at the disk is under way on this thread that read the drives mounted before DRIVES
+\(MOUNTS-WITH-FAR) were among them."
+  (let ((mounts tuatara.defaults::*mounts*))
+    (and (consp mounts)
+         (notany (lambda (mount)
+                   (member (third mount) drives
+                           :key (lambda (drive) (string-right-trim "/" (first drive))) :test #'string=))
+                 mounts))))
+
 (defmacro with-far-drives ((drives answers &key (looked (gensym)) (fails '(constantly nil))) &body body)
   "Run BODY with DRIVES (MOUNTS-WITH-FAR) taken for drives of other machines. A path
 is answered for when the function ANSWERS says so, and examining one that FAILS
 is true of gives the error of a drive cut off. LOOKED is bound to a list whose
-car holds each path there, a drive's own place too, examined in this process."
+car holds each path there, a drive's own place too, examined in this process, but not
+what a look at the disk begun before the drives were far still examines."
   (let ((before (gensym)) (table (gensym)) (places (gensym)))
     `(let ((,before tuatara.defaults::*mounts-info-file*) (,looked (list '())) (,places ,drives)
            (,table (format nil "/tmp/tuatara-mounts-~d-~36r" (sb-posix:getpid) (random (expt 36 8)))))
@@ -108,12 +119,18 @@ car holds each path there, a drive's own place too, examined in this process."
        (sb-int:encapsulate 'tuatara.io::statx-fields 'far
                            (lambda (function dirfd name &rest arguments)
                              (when (and (stringp name)
-                                        (some (lambda (drive) (tuatara.io:path-within-p name (first drive))) ,places))
+                                        (some (lambda (drive) (tuatara.io:path-within-p name (first drive))) ,places)
+                                        (not (mounts-read-before-p ,places)))
                                (push name (car ,looked)))
                              (if (and (stringp name) (funcall ,fails name))
                                  (values nil sb-posix:enotconn)
                                  (apply function dirfd name arguments))))
-       (unwind-protect (progn ,@body)
+       (unwind-protect
+            (progn
+              ;; another thread, such as the one writing state, may have asked of the entries already and followed
+              ;; them there while it was no far drive: what it learnt goes
+              (setf tuatara-user:*evidence-directories* (copy-tree tuatara-user:*evidence-directories*))
+              ,@body)
          (sb-int:unencapsulate 'tuatara.io::statx-fields 'far)
          (sb-int:unencapsulate 'tuatara.defaults::path-answers-p 'far)
          (setf tuatara.defaults::*mounts-info-file* ,before)
@@ -141,11 +158,12 @@ ANSWERS is true; LOOKED as WITH-FAR-DRIVES has it."
   "True when the file at PATH has another name that is or may be in evidence."
   (eq :second-name (nth-value 1 (tuatara.defaults::evidence-reason path nil t))))
 
-(defun evidence-found (&optional (entry 0))
-  "What self-check finds on disk for the entry numbered ENTRY of *EVIDENCE-DIRECTORIES*."
-  (let ((kept (tuatara.defaults::kept-places-now)))
-    (tuatara.defaults::entry-directories-found (tuatara.defaults::take-places-look kept)
-                                               (nth entry (tuatara.defaults::kept-places-entries kept)))))
+(defun evidence-found ()
+  "The directories there that the first entry of *EVIDENCE-DIRECTORIES*, a path,
+marks (EVIDENCE-ENTRIES), sorted."
+  (sort (remove :directory (getf (first (tuatara.defaults::evidence-entries)) :places)
+                :key #'tuatara.io:path-kind :test-not #'eq)
+        #'string<))
 
 (defun evidence-directory-of (path)
   "The evidence directory PATH is in, or NIL (EVIDENCE-PATH-P)."
@@ -290,15 +308,57 @@ ANSWERS is true; LOOKED as WITH-FAR-DRIVES has it."
     ;; a setting that is no list of entries fails closed too
     (with-evidence-directories ("~/cases/")
       (is string= "/" (evidence-directory-of (concatenate 'string work "notes.txt"))))
-    ;; self-check: none (off), or each entry with what it matches
+    ;; self-check: none (off), or how many entries, the directories they mark not gone through
     (with-evidence-directories ('())
       (is equal '("Evidence directories: none (off)") (tuatara.defaults::evidence-self-check-lines)))
+    ;; one that cannot be read, named with why
+    (with-evidence-directories ('("~nobody/x/"))
+      (destructuring-bind (count unread) (tuatara.defaults::evidence-self-check-lines)
+        (is string= "Evidence directories: 1 entry (*evidence-directories*)" count)
+        (true (uiop:string-prefix-p "  \"~nobody/x/\": cannot be read, every file evidence until it is mended: " unread))
+        (is string= (getf (first (tuatara:evidence-entries)) :why)
+            (subseq unread (+ 2 (search ": " unread :from-end nil :start2 (search "mended" unread)))))))
     (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")
                               ,(concatenate 'string root "nothing/*/here/")))
-      (let ((lines (tuatara.defaults::evidence-self-check-lines)))
-        (true (search "2 entries" (first lines)))
-        (true (search "1 directory, " (second lines)))
-        (true (search "matches nothing" (third lines)))))))
+      (with-functions-replaced ((tuatara.defaults::walk-directory
+                                 (lambda (&rest arguments) (declare (ignore arguments)) (error "gone through"))))
+        (is equal '("Evidence directories: 2 entries (*evidence-directories*)")
+            (tuatara.defaults::evidence-self-check-lines))))
+    ;; the disk cannot be looked at: said, and an entry that cannot be read named all the same
+    (with-evidence-directories ((list evidence "~nobody/x/"))
+      (with-functions-replaced ((tuatara.defaults::take-places-look
+                                 (lambda (kept) (declare (ignore kept)) (error "no mounts"))))
+        (destructuring-bind (count failed unread) (tuatara.defaults::evidence-self-check-lines)
+          (true (search "2 entries" count))
+          (true (search "nothing is written until they can: no mounts" failed))
+          (true (search "\"~nobody/x/\": cannot be read, every file evidence" unread)))))
+    (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")
+                              ,(concatenate 'string root "nothing/*/here/")))
+      (is equal (list evidence) (evidence-found)))))
+
+(define-test (evidence-directories entries-told)
+  ;; each entry as it is read, with the directories it marks or where to look for them, and a test of one
+  (with-invented-places (place '() "cases/1/evidence/a" "cases/2/evidence/" "work/" ("led" "work"))
+    (setf tuatara-user:*evidence-directories*
+          (list (place "cases/*/evidence/") (place "cases/**/evidence/") (place "led/") '(:name "seized") "~nobody/x/"
+                "/ssh:kiwi:/cases/"))
+    (destructuring-bind (path pattern led name unread remote) (tuatara:evidence-entries)
+      (is equal '(:path :pattern :path :pattern :unread :remote)
+          (loop for entry in (list path pattern led name unread remote) collect (getf entry :kind)))
+      (is equal (list (place "cases/1/evidence/") (place "cases/2/evidence/")) (sort (getf path :places) #'string<))
+      (is equal (list (place "cases/")) (getf pattern :places))
+      ;; a link: where it leads
+      (true (member (place "work/") (getf led :places) :test #'string=))
+      (is equal '("/") (getf name :places))
+      (is equal '(nil nil nil t nil nil)
+          (loop for entry in (list path pattern led name unread remote) collect (getf entry :anywhere)))
+      (is equal '(nil nil) (list (getf unread :places) (getf remote :places)))
+      (true (stringp (getf unread :why)))
+      (is string= "~nobody/x/" (getf unread :entry))
+      (is eq :marked (funcall (getf name :marks) (place "cases/1/seized/")))
+      (false (funcall (getf name :marks) (place "work/")))
+      (is eq :marked (funcall (getf path :marks) (place "cases/1/evidence/")))
+      (false (getf path :waiting)))))
 
 (define-test (evidence-directories links-and-mounts-followed)
   (with-case-directory (root evidence work)
@@ -532,8 +592,7 @@ ANSWERS is true; LOOKED as WITH-FAR-DRIVES has it."
                    (false (tuatara.defaults::buffer-read-only-p before))
                    (true (tuatara.io:safe-visit-p marked))
                    (is string= evidence (tuatara.defaults::buffer-evidence marked))
-                   (false (tuatara.defaults::evidence-mode-line nil marked))
-                   (is equal (list evidence) (evidence-found)))
+                   (false (tuatara.defaults::evidence-mode-line nil marked)))
               (mapc #'tuatara.buffer:kill-buffer (list before held marked)))))))))
 
 (define-test (evidence-directories changes-kept-when-a-file-becomes-evidence)
@@ -626,6 +685,428 @@ ANSWERS is true; LOOKED as WITH-FAR-DRIVES has it."
       (is eq nil (kept-by (place "long")))
       (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second))))))
 
+(define-test (evidence-directories long-ways-told-in-step-with-their-names)
+  ;; a dead link to a path of four times the names takes about four times as long to open, not dozens of times, with
+  ;; each kind of entry
+  (with-invented-places (place '() "cases/1/evidence/a" "ev/a")
+    (dolist (n '(200 800))
+      (sb-posix:symlink (format nil "~{~a~^/~}" (loop repeat n collect "a")) (place (format nil "dead~d" n))))
+    (dolist (entry (list (place "ev/") (place "cases/**/evidence/") (list :name "evidence" :within (place "cases/"))
+                         (list :regex "[0-9]" :within (place "cases/") :then "evidence")))
+      (flet ((seconds (n)
+               (loop repeat 3
+                     minimize (let ((start (thread-cpu-time)))
+                                (setf tuatara-user:*evidence-directories* (list (copy-seq entry)))
+                                (is eq nil (tuatara.defaults::link-in-evidence (place (format nil "dead~d" n))))
+                                (is eq nil (kept-by (place (format nil "dead~d" n))))
+                                (/ (- (thread-cpu-time) start) internal-time-units-per-second)))))
+        (let ((short (seconds 200)) (long (seconds 800)))
+          (true (< long (* 12 (max short 1/200))) "~s: ~,3f s, ~,3f s" entry short long))))))
+
+(defmacro with-looks-taken-again (() &body body)
+  "Run BODY, where a look at the disk may be taken again a tenth of a second after
+what it was told by changed, on the file system of the tests too."
+  `(let ((tuatara.defaults::*change-time-seconds* 1/20)
+         (tuatara.defaults::*change-time-file-systems* (cons "overlay" tuatara.defaults::*change-time-file-systems*)))
+     ,@body))
+
+;;; A plain model of what is evidence, told from a tree kept in memory, to compare the editor's answers with
+
+(defun model-names (path)
+  "The names of PATH, a string, in order."
+  (remove "" (uiop:split-string path :separator "/") :test #'string=))
+
+(defun model-path (names)
+  "NAMES as a path from the root of a model's tree."
+  (format nil "~{/~a~}" names))
+
+(defun model-walk (tree path visit)
+  "Go along PATH in TREE, a table of what is at each path (:DIRECTORY or a link's target, a
+string), as the system does. VISIT is called with the names of the way as it reads at the
+start and after each link and .., up to the next .., and :PART when one is left, else
+:WHOLE; and before a link is followed with the names of the directory it is in and :LINK.
+Its first true value is returned; else where the way ends, its names, or :LOST past 40
+links, above the tree, or for a .. after what is not there."
+  (let ((at '()) (left (model-names path)) (links 0))
+    (flet ((tell ()
+             (let* ((dots (position ".." left :test #'string=))
+                    (found (funcall visit (append (reverse at) (subseq left 0 dots)) (if dots :part :whole))))
+               (when found (return-from model-walk found)))))
+      (tell)
+      (loop while left
+            do (let* ((name (pop left)) (there (gethash (model-path (reverse (cons name at))) tree)) (turned t))
+                 (cond ((string= name "..")
+                        ;; out of the tree, or out of what is not there, which the system goes back from to nowhere
+                        (unless (and at (eq :directory (gethash (model-path (reverse at)) tree)))
+                          (return-from model-walk :lost))
+                        (pop at))
+                       ((stringp there)
+                        (let ((found (funcall visit (reverse at) :link))) (when found (return-from model-walk found)))
+                        (when (> (incf links) 40) (return-from model-walk :lost))
+                        (setf left (append (model-names there) left))
+                        (when (char= #\/ (char there 0)) (setf at '())))
+                       (t (push name at) (setf turned nil)))
+                 (when turned (tell))))
+      (reverse at))))
+
+(defun model-real (tree path)
+  "Where PATH in TREE really is, its names, or :LOST."
+  (model-walk tree path (constantly nil)))
+
+(defun model-part-p (part name)
+  "True when PART, *, [ab] or a name, stands for NAME."
+  (cond ((string= part "*") t)
+        ((string= part "[ab]") (member name '("a" "b") :test #'string=))
+        (t (string= part name))))
+
+(defun model-entry-marks (tree entry passed)
+  "What ENTRY, a list of names with * or ** in it, marks in TREE by the disk: a list of
+(REAL . PARTS), PARTS the names still to match below the directory whose names are REAL.
+PASSED is called with the names of the directory of each link gone by."
+  (let ((found '()) (front (subseq entry 0 (position "**" entry :test #'string=))))
+    (labels ((go-on (real parts)
+               (pushnew (cons real parts) found :test #'equal)
+               (when parts
+                 (loop for path being the hash-keys of tree using (hash-value what)
+                       for names = (model-names path)
+                       do (when (and (= (length names) (1+ (length real))) (equal real (butlast names))
+                                     (model-part-p (first parts) (first (last names))))
+                            (let ((place (if (stringp what)
+                                                (model-walk tree path (lambda (names what)
+                                                                        (when (eq what :link) (funcall passed names))
+                                                                        nil))
+                                                names)))
+                              (unless (or (eq place :lost)
+                                          (not (member (gethash (model-path place) tree) '(nil :directory))))
+                                (go-on place (rest parts)))))))))
+      (go-on '() front))
+    (if (equal front entry)
+        found
+        ;; of a pattern its front alone is gone to, by what it is called and by where it is
+        (cons (cons '() entry)
+              (loop for (real . parts) in found
+                    unless parts collect (cons real (nthcdr (length front) entry)))))))
+
+(defun model-stands-p (parts names)
+  "True when PARTS, ** for any names among them, stand for the first of NAMES and those before them."
+  (cond ((null parts) t)
+        ((string= (first parts) "**")
+         (or (model-stands-p (rest parts) names) (and names (model-stands-p parts (rest names)))))
+        (t (and names (model-part-p (first parts) (first names)) (model-stands-p (rest parts) (rest names))))))
+
+(defun model-marked-p (marks names)
+  "True when the place of NAMES is in what MARKS (MODEL-ENTRY-MARKS) mark."
+  (loop for (real . parts) in marks
+          thereis (and (<= (length real) (length names)) (equal real (subseq names 0 (length real)))
+                       (model-stands-p parts (nthcdr (length real) names)))))
+
+(defun model-marks (tree entries)
+  "What ENTRIES, each (WRITTEN . NAMES), mark in TREE (MODEL-ENTRY-MARKS); :LOST when one
+leads on by a link in evidence, which is never read, so that where it leads is not known."
+  (let* ((passed '())
+         (marks (loop for (nil . names) in entries
+                      append (model-entry-marks tree names (lambda (names) (push names passed))))))
+    (if (some (lambda (names) (model-marked-p marks names)) passed) :lost marks)))
+
+(defun model-mark (tree marks paths)
+  "What is told of PATHS, the ways one path may be read, asked of in turn, by MARKS
+(MODEL-ENTRY-MARKS) in TREE: true when it is evidence, :LOST for a way with no end; and
+as a second value true when a link on the way is evidence."
+  (let ((known marks) (evidence nil) (held nil))
+    (labels ((marked-p (names) (model-marked-p known names))
+             (learn (names)
+               ;; the first directory on the way a name marks is marked where it really is too
+               (loop for end from 0 to (length names)
+                     do (when (marked-p (subseq names 0 end))
+                          (let ((real (model-walk tree (model-path (subseq names 0 end))
+                                                  (lambda (names what)
+                                                    ;; no link in evidence is read to tell it
+                                                    (and (eq what :link) (marked-p names) :lost)))))
+                            (unless (eq real :lost) (pushnew (list real) known :test #'equal)))
+                          (return t))))
+             (visit (names what)
+               (cond ((eq what :link) (when (marked-p names) (setf held t)))
+                     ((learn names) (when (eq what :whole) (setf evidence t)) nil))))
+      (dolist (path paths (values (or evidence held) held))
+        (when (eq :lost (model-walk tree path #'visit)) (return (values :lost nil)))))))
+
+(defun random-model-tree (state)
+  "A tree of a few directories, files and links made at random from STATE, a table as
+MODEL-WALK has it."
+  (let ((tree (make-hash-table :test 'equal)))
+    (flet ((pick (list) (nth (random (length list) state) list))
+           (directories () (sort (loop for path being the hash-keys of tree using (hash-value what)
+                                       when (eq what :directory) collect path)
+                                 #'string<)))
+      (setf (gethash "" tree) :directory)
+      (loop repeat (+ 6 (random 10 state))
+            do (let ((path (format nil "~a/~a" (pick (directories)) (pick '("a" "b" "c" "ev")))))
+                 (unless (or (gethash path tree) (> (length (model-names path)) 4))
+                   (setf (gethash path tree) :directory))))
+      (loop repeat (1+ (random 6 state))
+            do (let ((path (format nil "~a/~a" (pick (directories)) (pick '("a" "b" "ev" "l" "m"))))
+                     (to (pick (directories))))
+                 (unless (or (gethash path tree) (string= to ""))
+                   (setf (gethash path tree)
+                         (case (random 4 state)
+                           (0 (format nil "~{~a/~}~a" (loop repeat (1- (length (model-names path))) collect "..")
+                                      (subseq to 1)))
+                           (1 (format nil "~a/~a" to (pick '("a" "ev" "l"))))
+                           (t to))))))
+      (remhash "" tree)
+      tree)))
+
+(defun make-model-on-disk (tree place)
+  "Make TREE in the directory PLACE gives paths in."
+  (dolist (path (sort (alexandria:hash-table-keys tree) #'string<))
+    (let ((what (gethash path tree)) (there (string-right-trim "/" (funcall place (subseq path 1)))))
+      (cond ((eq what :directory) (sb-posix:mkdir there #o700))
+            ((char= #\/ (char what 0)) (sb-posix:symlink (funcall place (subseq what 1)) there))
+            (t (sb-posix:symlink what there))))))
+
+(defun random-model-path (tree state)
+  "A path made from STATE of up to six names, .. among them, half of them below something
+that is in TREE."
+  (let ((there (sort (alexandria:hash-table-keys tree) #'string<)))
+    (format nil "~a~{/~a~}" (if (and there (zerop (random 2 state))) (nth (random (length there) state) there) "")
+            (loop repeat (1+ (random 5 state))
+                  collect (nth (random 9 state) '("a" "b" "c" "ev" "l" "m" "a" "ev" ".."))))))
+
+(defun check-model (tree place entries state count when)
+  "Compare what the editor says of COUNT paths made from STATE with the model's answer for
+ENTRIES, each (WRITTEN . NAMES), in TREE, made in the directory PLACE gives paths in, the
+setting made anew for each question; WHEN says what was done, for a report. How many of
+them were evidence, and how many went by a link that is."
+  (let ((evidence-count 0) (held-count 0) (marks (model-marks tree entries)))
+    (loop repeat (if (eq marks :lost) 0 count)
+          do (let* ((path (random-model-path tree state)) (clean (tuatara.io:clean-path path))
+                    (there (funcall place (subseq path 1))) (what (list when (mapcar #'first entries) path)))
+               (flet ((anew () (setf tuatara-user:*evidence-directories* (copy-tree (mapcar #'first entries)))))
+                 (let ((evidence (model-mark tree marks (list path clean path))))
+                   (unless (or (eq evidence :lost) (eq :lost (model-real tree path)))
+                     (when evidence (incf evidence-count))
+                     (anew)
+                     (let ((kept (kept-by there)))
+                       (unless (eq kept (and evidence :marked)) (is eq (and evidence :marked) kept "~s" what)))))
+                 (multiple-value-bind (evidence held) (model-mark tree marks (list clean path))
+                   (unless (eq evidence :lost)
+                     (when held (incf held-count))
+                     (anew)
+                     (let ((link (tuatara.defaults::link-in-evidence there)))
+                       (unless (eq (and link t) held) (is eq held link "~s, a link" what))))))))
+    (values evidence-count held-count)))
+
+(defun model-entries (place state)
+  "One to three entries of evidence directories, made from STATE in the directory PLACE gives
+paths in, each (WRITTEN . NAMES) as CHECK-MODEL takes them."
+  (flet ((written (names) (funcall place (format nil "~{~a~^/~}/" names))))
+    (loop repeat (1+ (random 3 state))
+          collect (case (random 7 state)
+                    (0 (cons (list :name "ev" :within (funcall place "c/")) '("c" "**" "ev")))
+                    (1 (cons (list :regex "[ab]" :within (funcall place "") :then "ev") '("**" "[ab]" "ev")))
+                    (2 (cons (list :name "ev" :within (funcall place "")) '("**" "ev")))
+                    (t (let ((names (nth (random 6 state) '(("*" "ev") ("a" "*" "ev") ("*" "*" "ev") ("a" "**" "ev")
+                                                            ("b" "ev") ("*" "a")))))
+                         (cons (written names) names)))))))
+
+(defun check-random-model (seed)
+  "CHECK-MODEL for a tree, entries and paths made from SEED, and again once a link to a
+directory was made in the tree, the first questions then asked with the setting as it
+was. How many paths were evidence, and how many went by a link that is."
+  (let ((state (sb-ext:seed-random-state seed)))
+    (with-invented-places (place '())
+      (let* ((tree (random-model-tree state)) (entries (model-entries #'place state)) (linked nil))
+        (make-model-on-disk tree #'place)
+        (multiple-value-bind (evidence held) (check-model tree #'place entries state 30 (list :seed seed))
+          (setf tuatara-user:*evidence-directories* (mapcar #'first entries))
+          (sleep 0.06)
+          (kept-by (place "a"))
+          (loop repeat 60
+                until linked
+                do (let* ((at (random-model-path tree state)) (to (random-model-path tree state))
+                          (above (model-path (butlast (model-names at)))))
+                     (when (and (not (search ".." at)) (null (gethash at tree)) (eq :directory (gethash to tree))
+                                (or (string= above "") (eq :directory (gethash above tree))))
+                       (setf (gethash at tree) to linked at)
+                       (sb-posix:symlink (place (subseq to 1)) (place (subseq at 1))))))
+          (when linked
+            (let ((marks (model-marks tree entries)))
+              (loop for at being the hash-keys of tree using (hash-value what)
+                    do (when (and (listp marks) (eq what :directory) (eq t (model-mark tree marks (list at))))
+                         (let ((kept (kept-by (place (subseq at 1)))))
+                           (unless (eq :marked kept)
+                             (is eq :marked kept "~s" (list seed linked (mapcar #'first entries) at)))))))
+            (check-model tree #'place entries state 15 (list :seed seed :linked linked)))
+          (values evidence held))))))
+
+(define-test (evidence-directories as-a-plain-model-says)
+  ;; trees, links, entries and paths made at random from a seed: what is evidence, and which paths go by a link that
+  ;; is, are as a slow model in memory tells them; so they are after the tree is changed, by a look taken again too
+  (with-looks-taken-again ()
+    (let ((evidence 0) (held 0))
+      (dotimes (seed 30)
+        (multiple-value-bind (some links) (check-random-model seed)
+          (incf evidence some)
+          (incf held links)))
+      ;; the comparison is of something
+      (true (> evidence 100) "~d" evidence)
+      (true (> held 10) "~d" held))))
+
+(define-test (evidence-directories many-directories-of-evidence-told-again-soon)
+  ;; with two entries, each directory they match gone through once: a later opening lists none of them again, and its
+  ;; look takes a small part of the first one's time, however many there are
+  (with-looks-taken-again ()
+    (dolist (n '(300 1200))
+      (with-invented-places (place '() "work/x")
+        (dotimes (i n)
+          (dolist (name '("evidence" "seized"))
+            (ensure-directories-exist (sb-ext:parse-native-namestring (place (format nil "cases/~d/~a/" i name))))))
+        (sleep 0.1)
+        (let ((listed 0) (entries (list (place "cases/*/evidence/") (place "cases/*/seized/"))))
+          (flet ((seconds (anew)
+                   (loop repeat 4
+                         minimize (let ((start (thread-cpu-time)))
+                                    (when anew (setf tuatara-user:*evidence-directories* (copy-list entries)))
+                                    (is eq nil (kept-by (place "work/x")))
+                                    (/ (- (thread-cpu-time) start) internal-time-units-per-second)))))
+            (let ((first (seconds t)))
+              (sb-int:encapsulate 'tuatara.io:directory-names 'counted
+                                  (lambda (function &rest arguments)
+                                    (incf listed)
+                                    (apply function arguments)))
+              (let ((later (unwind-protect (seconds nil)
+                             (sb-int:unencapsulate 'tuatara.io:directory-names 'counted))))
+                (is = 0 listed)
+                (true (< (* 2 later) first) "~d: ~,4f s, then ~,4f s" n first later)))
+            (is eq :marked (kept-by (place (format nil "cases/~d/seized/new" (1- n))))))))))
+  (true t))
+
+(define-test (evidence-directories look-not-taken-again-once-the-disk-changed)
+  ;; whatever a look was told by changes, the next question is told of the disk as it is then
+  (with-looks-taken-again ()
+    (flet ((entries (place) (list (funcall place "cases/*/evidence/") (funcall place "way/ev/"))))
+      (macrolet ((after (what change path)
+                   `(with-invented-places (place '() "cases/1/evidence/a" "cases/2/x" "cases/3/evidence/" "drive/ev/a"
+                                                     "drive/other/a" "far/ev/a" "far/new/evidence/a" "far/box/" "mid/x"
+                                                     ("far/box/evidence" "drive/other")
+                                                     ("cases/3/evidence/l" "drive/other") ("way" "mid/on")
+                                                     ("mid/on" "drive"))
+                      (setf tuatara-user:*evidence-directories* (entries #'place))
+                      (sleep 0.1)
+                      (is eq nil (kept-by (place "mid/x")))
+                      (true (tuatara.defaults::kept-places-last-look (tuatara.defaults::kept-places-now))
+                            "~a: kept" ,what)
+                      (is eq nil (kept-by (place ,path)) "~a: before" ,what)
+                      ,change
+                      (is eq :marked (kept-by (place ,path)) "~a" ,what))))
+        (after "a link made in a case" (sb-posix:symlink (place "drive/other") (place "cases/2/evidence"))
+               "drive/other/a")
+        (after "a case made that is a link" (sb-posix:symlink (place "far/new") (place "cases/9")) "far/new/evidence/a")
+        (after "a case renamed in" (sb-posix:rename (place "far/box") (place "cases/box")) "drive/other/a")
+        (after "a link on the way made to lead elsewhere"
+               (progn (sb-posix:unlink (place "mid/on")) (sb-posix:symlink (place "far") (place "mid/on")))
+               "far/ev/a")
+        (after "a directory of evidence made a link"
+               (progn (sb-posix:rename (place "cases/1/evidence") (place "cases/1/before"))
+                      (sb-posix:symlink (place "far/ev") (place "cases/1/evidence")))
+               "far/ev/a")
+        (after "the directory the way begins with put in place of another"
+               (progn (sb-posix:rename (place "cases") (place "cases-before"))
+                      (ensure-directories-exist (place "cases/7/"))
+                      (sb-posix:symlink (place "far/ev") (place "cases/7/evidence")))
+               "far/ev/a")))))
+
+(define-test (evidence-directories look-not-taken-again-where-a-change-may-not-show)
+  ;; what changed only just now, a file system whose times cannot be gone by, a directory that cannot be listed
+  (with-invented-places (place '() "cases/1/evidence/a" "cases/2/" "work/x")
+    (flet ((kept-p ()
+             (setf tuatara-user:*evidence-directories* (list (place "cases/*/evidence/")))
+             (is eq nil (kept-by (place "work/x")))
+             (and (tuatara.defaults::kept-places-last-look (tuatara.defaults::kept-places-now)) t)))
+      (with-looks-taken-again ()
+        (sleep 0.1)
+        (true (kept-p))
+        (let ((tuatara.defaults::*change-time-seconds* 600)) (false (kept-p)))
+        (let ((tuatara.defaults::*change-time-file-systems* '("vfat"))) (false (kept-p)))
+        (sb-posix:chmod (place "cases/2") #o300)
+        (sleep 0.1)
+        (unwind-protect
+             (progn (setf tuatara-user:*evidence-directories* (list (place "cases/*/evidence/")))
+                    (kept-by (place "work/x"))
+                    (false (tuatara.defaults::kept-places-last-look (tuatara.defaults::kept-places-now))))
+          (sb-posix:chmod (place "cases/2") #o700))
+        ;; an entry that waits for a far drive
+        (with-far-drive ((place "cases/") nil looked)
+          (sleep 0.1)
+          (setf tuatara-user:*evidence-directories* (list (place "cases/*/evidence/")))
+          (is eq nil (kept-by (place "work/x") :wait nil))
+          (false (tuatara.defaults::kept-places-last-look (tuatara.defaults::kept-places-now))))))))
+
+(define-test (evidence-directories second-name-of-a-link-in-evidence-not-followed)
+  ;; a hard link outside to a link in evidence: opened, listed or written by, it would be read; refused, its time of
+  ;; access as it was, while a link of several names elsewhere is followed
+  (with-invented-places (place '() "ev/a" "ev/sub/b" "far/x" ("ev/l" "far/x") ("ev/way" "far") ("far/own" "far/x"))
+    (loop for (from to) in '(("ev/l" "far/hard") ("ev/way" "hard-way") ("far/own" "far/own-2"))
+          do (sb-posix:link (place from) (place to)))
+    (dolist (link '("ev/l" "ev/way")) (put-link-access-time-back (place link)))
+    (dolist (entry (list (place "ev/") (list :name "ev" :within (place ""))))
+      (setf tuatara-user:*evidence-directories* (list entry))
+      (dolist (path '("far/hard" "hard-way/x"))
+        (fail (tuatara.defaults::visit-path (place path) :show #'identity) 'tuatara:refusal "~s ~a" entry path)
+        (is eq :refused (change-by (place path)) "~s ~a" entry path))
+      (fail (tuatara.defaults::rimu-show-directory (place "hard-way/")) 'tuatara:refusal)
+      (fail (tuatara.io:ensure-directories (place "hard-way/new/")) 'tuatara.io:writing-refused)
+      (let ((buffer (tuatara.defaults::visit-path (place "far/own-2") :show #'identity)))
+        (false (tuatara.io:safe-visit-p buffer))
+        (tuatara.buffer:kill-buffer buffer))
+      (is eq :written (change-by (place "far/own"))))
+    (dolist (link '("ev/l" "ev/way")) (is = 946684800 (link-access-time (place link)) "~a" link))))
+
+(define-test (evidence-directories link-that-may-be-evidence-not-followed)
+  ;; a link in a directory of which it cannot be told: refused, not read; the init file, itself a link and by a link,
+  ;; opens all the same to be mended, and so does a file there that is no link
+  (with-invented-places (place '() "work/x" "dots/init.lisp" "dots/more.lisp" "cases/1/x" ("w" "work")
+                                   ("conf" "dots-way")
+                                   ("dots-way" "dots") ("dots/mine.lisp" "dots/init.lisp") ("cases/1/k" "work/x"))
+    (let* ((slow (list :regex ".*-.*-.*-.*-.*x")) (long (format nil "~a/" (make-string 250 :initial-element #\-)))
+           (config tuatara.defaults::*config-file*))
+      (ensure-directories-exist (place long))
+      (put-file (place (concatenate 'string long "f")) "as found")
+      (sb-posix:symlink (place "work/x") (place (concatenate 'string long "l")))
+      (flet ((opens (path)
+               (let ((buffer (tuatara.defaults::visit-path (place path) :show #'identity)))
+                 (prog1 (or (tuatara.io:safe-visit-kind buffer) :usual) (tuatara.buffer:kill-buffer buffer))))
+             (refused (path)
+               (put-link-access-time-back (place path))
+               (fail (tuatara.defaults::visit-path (place path) :show #'identity) 'tuatara:refusal "~a" path)
+               (is = 946684800 (link-access-time (place path)) "~a" path)))
+        (unwind-protect
+             (progn
+               (setf tuatara.defaults::*config-file* (sb-ext:parse-native-namestring (place "conf/mine.lisp")))
+               (setf tuatara-user:*evidence-directories* (list "bad"))
+               (refused "w")
+               (refused "cases/1/k")
+               (fail (tuatara.defaults::visit-path (place "w/x") :show #'identity) 'tuatara:refusal)
+               (is eq :held (opens "work/x"))
+               (is eq :usual (opens "conf/mine.lisp"))
+               (is eq :usual (opens "dots/init.lisp"))
+               (is eq nil (kept-by (place "conf/mine.lisp")))
+               (setf tuatara-user:*evidence-directories* (list slow))
+               (refused (concatenate 'string long "l"))
+               (is eq :held (opens (concatenate 'string long "f")))
+               (is eq :usual (opens "w/x"))
+               (unless (zerop (sb-posix:geteuid))
+                 (sb-posix:chmod (place "cases/1") #o300)
+                 (setf tuatara-user:*evidence-directories* (list (place "cases/*/evid*/")))
+                 (sb-posix:symlink (place "cases/1/k") (place "by"))
+                 (unwind-protect (progn (refused "cases/1/k")
+                                        ;; nor on the way to a write that ends elsewhere
+                                        (is eq :refused (change-by (place "by")))
+                                        (is = 946684800 (link-access-time (place "cases/1/k")))
+                                        (is eq :held (opens "cases/1/x")))
+                   (sb-posix:chmod (place "cases/1") #o700))))
+          (setf tuatara.defaults::*config-file* config))))))
+
 (define-test (evidence-directories opened-by-a-case-that-is-a-link)
   ;; a case, or its evidence directory, that is itself a link to a drive: files open by that path, safely
   (with-invented-places (place '() "drive/1/evidence/a.txt" "drive/ev/a.txt" "cases/3/"
@@ -652,8 +1133,24 @@ ANSWERS is true; LOOKED as WITH-FAR-DRIVES has it."
                                                  (equal "tuatara evidence drives" (sb-thread:thread-name thread)))
                                                (sb-thread:list-all-threads)))
                             20))
-          (is eq (and answers :evidence)
-              (nth-value 1 (tuatara.defaults::evidence-reason (place "back/evidence/a.txt")))))))))
+          (multiple-value-bind (words kind) (tuatara.defaults::evidence-reason (place "back/evidence/a.txt"))
+            (is eq (and answers :evidence) kind "~a" words)))))))
+
+(define-test (evidence-directories far-drive-told-whatever-was-asked-before)
+  ;; what a test tells of a far drive holds though another thread asked of the entries, and followed them, just before
+  (with-invented-places (place (list (place "far/*/evidence/")) "far/1/evidence/a" "back/evidence/a.txt"
+                                                                ("far/2" "back"))
+    (is eq :marked (kept-by (place "back/evidence/a.txt")))
+    (with-far-drive ((place "far/") nil looked)
+      (is eq nil (tuatara.defaults::evidence-reason (place "back/evidence/a.txt")))
+      (is equal '() (car looked))
+      ;; nor does a look still under way that read the drives before count as one there
+      (let ((tuatara.defaults::*mounts* (remove "nfs4" (tuatara.defaults::mounts-shown) :key #'fourth :test #'equal)))
+        (tuatara.io:path-stamp (place "far/1/evidence/a")))
+      (is equal '() (car looked))
+      (let ((tuatara.defaults::*mounts* (tuatara.defaults::mounts-shown)))
+        (tuatara.io:path-stamp (place "far/1/evidence/a")))
+      (is = 1 (length (car looked))))))
 
 (define-test (evidence-directories setting-changed-after-opening)
   ;; a file opened before its directory was named evidence gets the rule once it is
@@ -1696,12 +2193,8 @@ gives another device."
       (sb-posix:link (tuatara.io:native doc) copy)
       (with-drive-mounted-at ((concatenate 'string root "mnt/usb"))
         (with-evidence-directories ((list (concatenate 'string root "mnt/*/evidence/")))
-          (multiple-value-bind (found whole) (evidence-found)
-            (is equal (list evidence) found)
-            (true whole))
-          (true (second-name-p copy))
-          (false (find-if (lambda (line) (search "matches nothing" line))
-                          (tuatara.defaults::evidence-self-check-lines))))))))
+          (is equal (list evidence) (evidence-found))
+          (true (second-name-p copy)))))))
 
 (define-test (evidence-directories links-found-below-a-front-reached-through-a-link)
   ;; c/*/evidence/ with c a link to real/deep/er/cases: the link cases/1/evidence is met, and the directory it
@@ -1791,7 +2284,7 @@ gives another device."
 
 (define-test (evidence-directories directory-reached-through-a-link-in-the-wildcard)
   ;; cases/*/evidence/ with cases/1 a link to drive/x: drive/x/evidence is evidence by its own path too, refused by
-  ;; either name, opened safely through the link and listed by self-check
+  ;; either name, opened safely through the link and given by EVIDENCE-ENTRIES
   (with-test-directory (dir)
     (let* ((root (namestring dir))
            (real (namestring (ensure-directories-exist (merge-pathnames "drive/x/evidence/" dir))))
@@ -1945,10 +2438,10 @@ gives another device."
               (put-link-access-time-back link)
               (true (tuatara.defaults::evidence-path-p (concatenate 'string link "/c.txt")))
               (true (tuatara.defaults::place-refusal (concatenate 'string link "/c.txt")))
-              ;; nor as the directories are looked through for files of several names, or for self-check
+              ;; nor as the directories are looked through for files of several names, or the entries told
               (tuatara.defaults::marked-names
                (tuatara.defaults::take-places-look (tuatara.defaults::kept-places-now)) nil)
-              (tuatara.defaults::evidence-self-check-lines)
+              (tuatara.defaults::evidence-entries)
               (is = 946684800 (link-access-time link) "~s" entry)))))))
 
 (define-test (evidence-directories link-made-later-followed)
@@ -2305,3 +2798,265 @@ gives another device."
             (opens "one a setting names" evidence)))
         (is equal '("a.txt" "b.pdf" "sub" "tuatara") (sort (mapcar #'first (tuatara.io:directory-entries evidence))
                                                           #'string<))))))
+
+(defun links-read-by (function links)
+  "Those of LINKS, paths, whose access time calling FUNCTION moves."
+  (dolist (link links) (put-link-access-time-back link))
+  (funcall function)
+  (loop for link in links unless (= 946684800 (link-access-time link)) collect link))
+
+(define-test (evidence-directories links-listed-or-completed-not-read)
+  ;; the names of a directory completed at a prompt, or listed with details, a preview and the lines gone over: no link
+  ;; in evidence is read, not one by a link that leads in, nor while an entry cannot be read; elsewhere each is, shown
+  ;; as leading where it does
+  (with-invented-places (place '() "ev/a.txt" "ev/sub/b.txt" "work/c.txt" "work/sub/d.txt" ("in" "ev")
+                                   ("ev/l.txt" "ev/a.txt") ("ev/way" "ev/sub") ("ev/none" "gone")
+                                   ("work/l.txt" "work/c.txt") ("work/way" "work/sub") ("work/none" "gone"))
+    (let ((kept (mapcar #'place '("ev/l.txt" "ev/way" "ev/none")))
+          (read (mapcar #'place '("work/l.txt" "work/way" "work/none"))))
+      (flet ((session (&rest keys)
+               (lambda ()
+                 (run-keys (loop for key in keys append (list key :wait)) :width 160 :height 30)
+                 (kill-buffers-visiting (place ""))))
+             (typed (name) (format nil "C-a C-k ~a" (key-string (place name)))))
+        (put-link-access-time-back (first read))
+        (sb-posix:readlink (first read))
+        (if (= 946684800 (link-access-time (first read)))
+            (skip "this file system does not move a link's access time when it is read" (true nil))
+            (loop for (entries evidence) in (list (list (list (place "ev/")) t) (list '("~nobody/x/") t) (list '() nil))
+                  do (setf tuatara-user:*evidence-directories* entries)
+                     (loop for directory in '("ev/" "in/")
+                           do (loop for (words . keys)
+                                      in `(("completed" "C-x C-f" ,(typed directory) "w a" "TAB" "C-g")
+                                           ("listing chosen" "C-x d" ,(typed directory) "C-g")
+                                           ("listed" ,(format nil "C-x d ~a RET" (typed directory)) "P" "j" "j" "j" "j"
+                                                     "j" "g r"))
+                                    do (is equal (if evidence '() kept)
+                                           (links-read-by (apply #'session keys) kept)
+                                           "~s ~a ~a" entries directory words)))
+                     (is equal (if evidence '() kept)
+                         (links-read-by (lambda ()
+                                          (dolist (name '("ev/way" "ev/l.txt" "ev/none"))
+                                            (tuatara.defaults::rimu-found-entry (place "") name)))
+                                        kept)
+                         "~s found" entries)
+                     ;; a file named by its whole path goes by the rule of opening one
+                     (let ((marked (and entries t)))
+                       (is equal (if marked '() kept)
+                           (links-read-by (lambda ()
+                                            (dolist (path kept)
+                                              (tuatara.defaults::preview-file-buffer path #'tuatara.buffer:kill-buffer)))
+                                          kept)
+                           "~s previewed" entries)
+                       (is equal (if marked '() kept)
+                           (links-read-by (lambda ()
+                                            (is equal (if marked '() (last kept))
+                                                (tuatara.defaults::gone-recent-files (mapcar #'list kept)))
+                                            (let ((gathering (tuatara.defaults::start-recent-file-stamps
+                                                              (mapcar #'list kept)))
+                                                  (stamps (make-hash-table :test 'equal)))
+                                              (true (tuatara.runtime:wait-until
+                                                     (lambda ()
+                                                       (tuatara.defaults::take-recent-file-stamps gathering stamps)
+                                                       (= 3 (hash-table-count stamps)))
+                                                     10))))
+                                          kept)
+                           "~s files visited lately" entries))
+                     (is equal (if (equal entries '("~nobody/x/")) '() read)
+                         (links-read-by (session "C-x C-f" (typed "work/") "C-g") read) "~s" entries)))))))
+
+(define-test (evidence-directories links-that-lead-to-links-in-evidence-not-followed)
+  ;; a link of yours whose way goes by a link in evidence, at its end or before it, at once or by a second link of yours:
+  ;; listing or completing beside it reads none there, and the list says so; one that leads to a file of evidence is
+  ;; followed as ever
+  (with-invented-places (place '() "ev/a.txt" "ev/sub/b.txt" ("ev/l.txt" "ev/a.txt") ("ev/way" "ev/sub") "work/c.txt"
+                                   ("work/straight" "ev/a.txt") ("work/own" "work/c.txt") ("work/none" "gone"))
+    (loop for (name target) in '(("chain" "../ev/l.txt") ("deep" "../ev/way/b.txt") ("end" "../ev/way/")
+                                 ("back" "../ev/way/..") ("second" "chain") ("dot" "../ev/way/."))
+          do (sb-posix:symlink target (place (concatenate 'string "work/" name))))
+    (sb-posix:symlink (place "ev/l.txt") (place "work/whole"))
+    (let ((kept (mapcar #'place '("ev/l.txt" "ev/way")))
+          (held '("back" "chain" "deep" "dot" "end" "second" "whole")))
+      (put-link-access-time-back (first kept))
+      (sb-posix:readlink (first kept))
+      (if (= 946684800 (link-access-time (first kept)))
+          (skip "this file system does not move a link's access time when it is read" (true nil))
+          (loop for entries in (list (list (place "ev/")) '())
+                for marked = (and entries t)
+                do (setf tuatara-user:*evidence-directories* entries)
+                   (flet ((unread (entries)
+                            (sort (loop for entry in entries
+                                        when (tuatara.io:listed-unread entry)
+                                          collect (tuatara.io:native-file-name (tuatara.io:listed-name entry)))
+                                  #'string<))
+                          (session (&rest keys)
+                            (run-keys (loop for key in keys append (list key :wait)) :width 160 :height 30)
+                            (kill-buffers-visiting (place ""))))
+                     (is equal (if marked '() kept)
+                         (links-read-by (lambda ()
+                                          (is equal (and marked held)
+                                              (unread (tuatara.io:list-directory (place "work/")))))
+                                        kept)
+                         "~s listed" entries)
+                     (dolist (name (and marked (list* "straight" "own" "none" held)))
+                       (let ((found '()))
+                         (is equal '()
+                             (links-read-by (lambda ()
+                                              (push (tuatara.defaults::rimu-found-entry
+                                                     (place "") (concatenate 'string "work/" name))
+                                                    found))
+                                            kept)
+                             "~a found" name)
+                         (is equal (and (member name held :test #'string=) (list name)) (unread found))))
+                     (let ((typed (format nil "C-a C-k ~a" (key-string (place "work/")))))
+                       (loop for keys in `(("C-x C-f" ,typed "TAB" "C-g") ("C-x d" ,typed "RET" "j" "j" "j" "g r"))
+                             do (is equal (if marked '() kept) (links-read-by (lambda () (apply #'session keys)) kept)
+                                    "~s ~a" entries (first keys)))))))
+      (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+      (let ((entry (find "chain" (tuatara.io:list-directory (place "work/"))
+                         :key #'tuatara.io:listed-name :test #'string=)))
+        (is string= "chain -> (not read, being evidence)" (values (tuatara.defaults::rimu-name-part entry t)))
+        (is string= (format nil "chain is a link that leads to a link in evidence, and to follow it changes its ~
+                                 time of access: open what it leads to, by its own path")
+            (tuatara.defaults::rimu-unopenable-reason entry))))))
+
+(define-test (evidence-directories second-name-of-a-link-in-evidence-not-read-by-listing)
+  ;; a link of yours that is a hard link of one in evidence: to read it here is to read it there, so a list, the names
+  ;; offered and a list of files found leave it, and say what it is; one of two names of your own is read as ever
+  (with-invented-places (place '() "ev/a.txt" "work/" ("ev/l.txt" "ev/a.txt") ("work/own" "ev/a.txt"))
+    (sb-posix:link (place "ev/l.txt") (place "work/second"))
+    (sb-posix:link (place "work/own") (place "work/own-too"))
+    (let ((kept (list (place "ev/l.txt"))) (typed (format nil "C-a C-k ~a" (key-string (place "work/")))))
+      (put-link-access-time-back (first kept))
+      (sb-posix:readlink (first kept))
+      (if (= 946684800 (link-access-time (first kept)))
+          (skip "this file system does not move a link's access time when it is read" (true nil))
+          (loop for entries in (list (list (place "ev/")) '())
+                do (setf tuatara-user:*evidence-directories* entries)
+                   (flet ((listed (name)
+                            (find name (tuatara.io:list-directory (place "work/"))
+                                  :key #'tuatara.io:listed-name :test #'string=))
+                          (found () (tuatara.defaults::rimu-found-entry (place "") "work/second")))
+                     (loop for (words . function)
+                             in (list (cons "listed" (lambda () (listed "second")))
+                                      (cons "found" #'found)
+                                      (cons "offered" (lambda ()
+                                                        (run-keys (list "C-x C-f" :wait typed :wait "TAB" :wait "C-g"))))
+                                      (cons "C-x d" (lambda ()
+                                                      (run-keys (list "C-x d" :wait typed :wait "RET" :wait "j" "j" "j"
+                                                                      :wait))
+                                                      (kill-buffers-visiting (place "")))))
+                           do (is equal (if entries '() kept) (links-read-by function kept) "~a ~s" words entries))
+                     (dolist (entry (list (listed "second") (found)))
+                       (is equal (and entries
+                                      (format nil "another name of a link in the evidence directory ~a, and to follow it ~
+                                                   changes its time of access"
+                                              (tuatara.defaults::abbreviated-path (place "ev/"))))
+                           (tuatara.io:listed-unread entry)))
+                     (dolist (name '("own" "own-too"))
+                       (is string= (place "ev/a.txt") (tuatara.io:listed-target (listed name))))))))))
+
+(define-test (evidence-directories links-followed-as-the-way-along-them-says)
+  ;; links of yours to made-up places, some by links in evidence: a list leaves out just those LINK-IN-EVIDENCE finds
+  ;; one on the way of, asked link by link; every other is told as without the setting
+  (with-invented-places (place '() "ev/f" "ev/sub/f" ("ev/l" "ev/f") ("ev/way" "ev/sub") "work/f" "work/sub/f"
+                                   ("work/in" "ev") ("work/round" "work/round") ("work/sub/up" "work"))
+    (let ((random (sb-ext:seed-random-state 20261227))
+          (names #("ev" "work" "sub" "way" "l" "f" "in" "up" "round" ".." "." "" "no")))
+      (dotimes (i 300)
+        (sb-posix:symlink (format nil "~a~a/~{~a~^/~}" (if (zerop (random 3 random)) (place "") "../")
+                                  (aref #("ev" "ev" "work/in" "work") (random 4 random))
+                                  (loop repeat (1+ (random 5 random))
+                                        collect (aref names (random (length names) random))))
+                          (place (format nil "work/~d" i))))
+      (flet ((listed (entries)
+               (setf tuatara-user:*evidence-directories* entries)
+               (tuatara.io:list-directory (place "work/")))
+             (facts (entry)
+               (list (tuatara.io:listed-name entry) (tuatara.io:listed-target entry)
+                     (let ((stamp (tuatara.io:listed-target-stamp entry)))
+                       (and stamp (list (tuatara.io:stamp-kind stamp) (tuatara.io:stamp-ino stamp))))
+                     (tuatara.io:listed-target-failure entry))))
+        (let ((plain (listed '())) (wrong '()) (held 0) (followed 0))
+          (loop for entry in (listed (list (place "ev/")))
+                for before in plain
+                for path = (place (concatenate 'string "work/" (tuatara.io:listed-name entry)))
+                do (cond ((tuatara.defaults::link-in-evidence path)
+                          (incf held)
+                          (unless (tuatara.io:listed-unread entry) (push path wrong)))
+                         (t (when (tuatara.io:listed-target-stamp entry) (incf followed))
+                            (unless (and (null (tuatara.io:listed-unread entry)) (equal (facts before) (facts entry)))
+                              (push path wrong)))))
+          (is equal '() wrong)
+          (is < held 20)
+          (is < followed 20))))))
+
+(define-test (evidence-directories links-not-read-said-plainly)
+  ;; a list of evidence says that a link there was not read, and RET that it is not opened and why; never that it leads
+  ;; nowhere. Elsewhere a link shows where it leads
+  (with-invented-places (place '() "ev/a.txt" ("ev/l.txt" "ev/a.txt") "work/a.txt" ("work/l.txt" "work/a.txt"))
+    (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+    (flet ((listed (name)
+             (find "l.txt" (tuatara.io:list-directory (place name)) :key #'tuatara.io:listed-name :test #'string=)))
+      (let ((entry (listed "ev/")))
+        (is equal '(nil nil nil)
+            (list (tuatara.io:listed-target entry) (tuatara.io:listed-target-stamp entry)
+                  (tuatara.io:listed-target-failure entry)))
+        (is string= "l.txt -> (not read, being evidence)" (values (tuatara.defaults::rimu-name-part entry t)))
+        (is string= "l.txt" (values (tuatara.defaults::rimu-name-part entry nil)))
+        (is eq :rimu-symlink (tuatara.defaults::rimu-name-face entry '()))
+        (is string= (format nil "l.txt is a link in evidence, and to follow it changes its time of access: ~
+                                 open what it leads to, by its own path")
+            (tuatara.defaults::rimu-unopenable-reason entry))
+        (is string= (tuatara.io:listed-unread entry)
+            (tuatara.io:listed-unread (tuatara.defaults::rimu-found-entry (place "") "ev/l.txt"))))
+      (let ((entry (listed "work/")))
+        (false (tuatara.io:listed-unread entry))
+        (is string= (format nil "l.txt -> ~a" (place "work/a.txt"))
+            (values (tuatara.defaults::rimu-name-part entry t)))
+        (false (tuatara.defaults::rimu-unopenable-reason entry))))))
+
+(define-test (evidence-directories links-asked-of-once-a-listing)
+  ;; what is evidence is asked once for a directory, and not at all for one with no link
+  (with-invented-places (place '() "ev/a" "plain/a" ("ev/l" "ev/a") ("ev/m" "ev/a") ("ev/n" "ev/a"))
+    (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+    (let ((asked 0))
+      (sb-int:encapsulate 'tuatara.io:links-unread-reason 'counted
+                          (lambda (function directory) (incf asked) (funcall function directory)))
+      (unwind-protect
+           (progn (tuatara.io:list-directory (place "ev/"))
+                  (is = 1 asked)
+                  (tuatara.io:list-directory (place "plain/"))
+                  (tuatara.io:list-directory (place "ev/") :links nil)
+                  (is = 1 asked))
+        (sb-int:unencapsulate 'tuatara.io:links-unread-reason 'counted)))))
+
+(define-test (evidence-directories links-of-a-walk-asked-by-one-look)
+  ;; a walk of many directories with links looks at the evidence directories once, not for each; the files of a
+  ;; directory and its size are found without asking at all, as links are left out there
+  (with-invented-places (place '() "ev/a" "plain/a")
+    (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+    (dotimes (i 20)
+      (let ((directory (place (format nil "plain/~d/" i))))
+        (sb-posix:mkdir directory #o700)
+        (sb-posix:symlink "/nowhere" (concatenate 'string directory "l"))))
+    (let ((looks 0) (asked 0) (entries 0))
+      (sb-int:encapsulate 'tuatara.defaults::take-places-look 'counted
+                          (lambda (function kept) (incf looks) (funcall function kept)))
+      (sb-int:encapsulate 'tuatara.io:links-unread-reason 'counted
+                          (lambda (function directory) (incf asked) (funcall function directory)))
+      (unwind-protect
+           (progn
+             (tuatara.io:walk-directory (place "plain/") (lambda (directory relative entry)
+                                                           (declare (ignore directory relative))
+                                                           (when entry (incf entries))
+                                                           t))
+             (is = 41 entries)
+             (is = 20 asked)
+             (is <= 2 looks) ; a second one once the first is old, on a slow machine
+             (setf asked 0)
+             (is = 1 (length (tuatara.defaults::files-under (place "plain/"))))
+             (is = 8 (tuatara.io:tree-size (place "plain/")))
+             (is = 0 asked))
+        (sb-int:unencapsulate 'tuatara.defaults::take-places-look 'counted)
+        (sb-int:unencapsulate 'tuatara.io:links-unread-reason 'counted)))))

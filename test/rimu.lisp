@@ -228,6 +228,15 @@ shown at the end of a row after a space."
         (declare (ignore f))
         (true (uiop:string-prefix-p "  total used in directory " (second (rimu-lines editor))))))))
 
+(define-test (rimu stays-in-its-mode)
+  ;; the command of a file's mode refuses in the list, whose keys then work as before
+  (with-rimu-tree (dir)
+    (dolist (typed '("o r g - m o d e" "m a k e f i l e - m o d e"))
+      (multiple-value-bind (f editor) (rimu-session dir (format nil "M-x ~a RET H" typed))
+        (true (tuatara.frontend.fake:fake-frame-showing f "This buffer stays in Rimu: "))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Names starting with a dot shown"))
+        (true (typep (tuatara.modes:buffer-major-mode (session-buffer editor)) 'tuatara.defaults::rimu-mode))))))
+
 (define-test (rimu dotfiles-and-order)
   (with-rimu-tree (dir)
     ;; H shows the names starting with a dot, . and .. first

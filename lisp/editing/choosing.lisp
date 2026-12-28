@@ -128,8 +128,9 @@ what the window showed comes back when the question ends.
   "The buffer to preview the file at PATH in: the one visiting it already, or
 one made by visiting it safely, then given to MADE, a function, to be killed
 once the preview is over; a binary file in the hex view, as visiting shows
-it (SHOW-BINARY-IN-HEX). NIL for a directory or a file that is not there."
-  (let ((kind (tuatara.io:path-kind path)))
+it (SHOW-BINARY-IN-HEX). NIL for a directory, a file that is not there or one
+reached by a link in evidence, which is not read (LINK-IN-EVIDENCE)."
+  (let ((kind (and (null (link-in-evidence path)) (tuatara.io:path-kind path))))
     (when (and kind (not (eq kind :directory)))
       (multiple-value-bind (buffer existing) (tuatara.io:visit-file path :safe t)
         (unless existing

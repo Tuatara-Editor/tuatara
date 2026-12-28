@@ -13,16 +13,16 @@ cut, copy and paste in both states, where the cut text is kept, how it
 reaches other programs, how to keep several pieces of text at once and how to
 set lines aside so that one key takes them together.
 
-Chapter 5 teaches selecting, rectangles and many cursors. Here a selection is
+Chapter 6 teaches selecting, rectangles and many cursors. Here a selection is
 only a way to say which text a key acts on.
 
 ** The kill ring
 
 Everything you cut or copy goes on the kill ring, a list of your latest cuts
-with the newest first. A paste puts the newest one in. Figure 4.1 shows the
+with the newest first. A paste puts the newest one in. Figure 5.1 shows the
 ring after three cuts.
 
-#+caption: Figure 4.1. The kill ring after three cuts. A paste uses the first.
+#+caption: Figure 5.1. The kill ring after three cuts. A paste uses the first.
 #+name: fig-ring
 #+begin_example
  kill ring                          system clipboard
@@ -90,7 +90,7 @@ cursor, and the region grows as you move away from it.
 | none  | ~M-x kill-sexp~   | =kill-sexp=          | Cuts the bracketed group, or the word, after the cursor. A number cuts that many. |
 | none  | ~C-M-DEL~         | =backward-kill-sexp= | Cuts the one before the cursor. |
 
-~C-d~ and ~DEL~ delete a character without keeping it. They are in chapter 3.
+~C-d~ and ~DEL~ delete a character without keeping it. They are in chapter 4.
 
 ** Cutting, copying and pasting in NORMAL state
 
@@ -105,7 +105,7 @@ cursor, or on as many characters as the number you gave first.
 | ~y~   | ~C-z y~   | =copy-selection-or-char=   | Copies the selection, or the character. A line selection is copied with its line end, so that it pastes as a line of its own. |
 | ~p~   | ~C-z p~   | =yank-over-selection=      | Pastes the newest cut, or what another program copied since. It replaces the selection if there is one. A number pastes that many copies. The replaced text is not kept. |
 | ~D~   | ~C-k~     | =kill-line=                | Cuts to the end of the line, as ~C-k~ does. |
-| ~P~   | ~C-x r y~ | =yank-rectangle=           | Pastes the last rectangle cut or copied from a rectangle. See chapter 5. |
+| ~P~   | ~C-x r y~ | =yank-rectangle=           | Pastes the last rectangle cut or copied from a rectangle. See chapter 6. |
 
 If the kill ring is empty, ~p~ says so and changes nothing.
 
@@ -161,7 +161,7 @@ not sent, and neither is any text from an encrypted file, and with
 |-------+-----------------------------+---------------------------+-----------------------------------|
 | none  | ~<mouse-2>~                 | =mouse-yank-primary=      | Pastes the primary selection where the middle button was pressed. |
 | none  | ~M-x gpg-copy-to-clipboard~ | =gpg-copy-to-clipboard=   | Puts the text copied last on the system clipboard even when it came from an encrypted file. Other programs, a clipboard manager among them, can then read and keep it. |
-| none  | ~C-c C~                     | =server-toggle-clipboard= | In the list of servers, shares the clipboard with the server on the line, or stops sharing it. See chapter 18. |
+| none  | ~C-c C~                     | =server-toggle-clipboard= | In the list of servers, shares the clipboard with the server on the line, or stops sharing it. See chapter 19. |
 
 *** Settings
 
@@ -177,7 +177,7 @@ not sent, and neither is any text from an encrypted file, and with
 A register keeps one thing under one character, for as long as Tuatara runs. The
 character is a letter, a digit or a sign. A capital letter and a small letter
 name different registers. A register can hold text, a block of columns, a place
-in a file or a whole number, but not recorded keys (chapter 3). Keeping
+in a file or a whole number, but not recorded keys (chapter 4). Keeping
 something in a register does not touch the kill ring, so a register is where to
 put what you want to paste later, however much you cut in between.
 
@@ -285,7 +285,7 @@ nowhere else, and never in the kill ring.
 
 In a terminal buffer, =terminal-paste= pastes into the program that runs
 there, and a middle click does the same with the primary selection
-(=terminal-paste-primary=). Chapter 17 describes both, with the setting
+(=terminal-paste-primary=). Chapter 18 describes both, with the setting
 =*terminal-paste-keys*=.
 
 When you paste into the terminal that Tuatara itself runs in, with that

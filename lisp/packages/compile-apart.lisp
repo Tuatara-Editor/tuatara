@@ -118,10 +118,10 @@ its path, or NIL when it could not be made, why in *Messages*."
                                         temporary))
                  :seconds 600 :environment (package-child-environment nil nil))
               (cond ((and ok (native-path-exists-p temporary))
-                     (sb-posix:chmod temporary #o600)
-                     (sb-posix:rename temporary core)
+                     (tuatara.io:set-path-mode temporary #o600)
+                     (tuatara.io:rename-path temporary core :replace t)
                      core)
-                    (t (handler-case (delete-file temporary) (file-error () nil))
+                    (t (delete-if-there temporary)
                        (let ((words (format nil "No core to compile packages apart from could be made: ~a ~
                                                  (a library missing is brought by tools/lisp-archives.sh fetch)"
                                             (tuatara.text:one-line (or said "it failed")))))
@@ -201,7 +201,7 @@ is refused for names this Tuatara lacks only as it loads in the editor
                       (log-message words))
                     nil)))
       (dolist (made (list request (structures-file request)))
-        (handler-case (delete-file made) (file-error () nil))))))
+        (delete-if-there made)))))
 
 (defun structure-description (name)
   "How the structure NAME is laid out, as strings, integers and lists of them:

@@ -60,43 +60,59 @@ ending in /, or the root, /, while that cannot be told, and the entry of
          (values (if (eq :marked (place-mark-kind mark)) (tuatara.io:slash-ended (place-mark-directory mark)) "/")
                  (place-mark-entry mark)))))
 
+(defun held-link-reason (mark)
+  "What a link that is not followed is, in words, by MARK, the PLACE-MARK that keeps it."
+  (format nil "~a, and to follow it changes its time of access"
+          (case (place-mark-kind mark)
+            (:marked "a link in evidence")
+            (:second-name (format nil "another name of a link in the evidence directory ~a"
+                                  (abbreviated-path (tuatara.io:slash-ended (place-mark-directory mark)))))
+            (t (format nil "a link that may be evidence (~a)" (place-mark-words mark))))))
+
 (defun link-in-evidence (path)
   "The first link on the way along PATH, its last name too, that lies in an evidence
-directory, or NIL: by where it really is. To follow one is to read it, which
+directory, by where it really is, or NIL. To follow one is to read it, which
 changes its time of access; none that lies there is read here. The links that
-links outside lead to are on the way too. An evidence directory that is itself a
-link in a directory of yours is none: that link is no part of the evidence. For a
-place on this machine.
-Complexity: a look at each name on the way, once a directory is named as evidence."
-  (let ((kept (kept-places-now)))
-    (when (and kept (not (remote-name-p path)))
-      (flet ((met (path)
-               (map-path-places path
-                                (lambda (place stamp)
-                                  (and stamp
-                                       (eq :symlink (tuatara.io:stamp-kind stamp))
-                                       (let ((mark (evidence-mark (directory-above place))))
-                                         (and mark (eq :marked (place-mark-kind mark)) place))))
-                                :follow t
-                                ;; what a pattern marks by its names is known by where it is from now on
-                                :onward (lambda (whole) (named-mark (places-look-now kept) whole) nil)
-                                :nowhere (constantly nil))))
-        (tuatara.io:with-places-looked-at-once ()
-          ;; a .. taken out of the text, as names are shown, and taken as the system does, after a link before it
-          (let* ((given (name-from-root (tuatara.io:expand-path path))) (shown (absolute-native given)))
-            (or (met shown) (and (string/= shown given) (met given)))))))))
+links outside lead to are on the way too. A link counts as well when a hard link
+gives it another name in an evidence directory, or when it cannot be told
+whether the directory it is in is one, but for those on the way to Tuatara's own
+configuration, state and cache. An evidence directory that is itself a link in a
+directory of yours is none: that link is no part of the evidence. As a second
+value what the link is, words to put after \"is\". For a place on this machine.
+Complexity: a look at each name on the way, once a directory is named as
+evidence; for a link of several names the evidence is gone through."
+  (when (and (kept-places-now) (not (remote-name-p path)))
+    (tuatara.io:with-places-looked-at-once ()
+      ;; a .. taken out of the text, as names are shown, and taken as the system does, after a link before it
+      (let* ((given (name-from-root (tuatara.io:expand-path path))) (shown (absolute-native given)))
+        (multiple-value-bind (link mark) (held-link shown)
+          (unless (or link (string= shown given)) (setf (values link mark) (held-link given)))
+          (and link (values link (held-link-reason mark))))))))
 
 (defun check-no-link-in-evidence (path)
-  "Refuse to go by PATH when a link on the way is in an evidence directory
+  "Refuse to go by PATH when a link on the way is, or may be, evidence
 \(LINK-IN-EVIDENCE)."
-  (let ((link (link-in-evidence path)))
-    (when link
-      (refuse "~a is a link in evidence, and to follow it changes its time of access: open what it leads to, by its ~
-               own path" (abbreviated-path link)))))
+  (multiple-value-bind (link reason) (link-in-evidence path)
+    (when link (refuse "~a is ~a: open what it leads to, by its own path" (abbreviated-path link) reason))))
 
 (defmethod tuatara.io:host-check-visiting ((host defaults-host) path)
   "Refuse PATH when it goes by a link in evidence (CHECK-NO-LINK-IN-EVIDENCE)."
   (check-no-link-in-evidence path))
+
+(defmethod tuatara.io:host-links-unread-reason ((host defaults-host) directory)
+  "No link in an evidence directory is read, nor any while it cannot be told what is
+evidence (EVIDENCE-MARK). A link elsewhere is not followed when one on its way is,
+or may be, evidence, itself by a second name too (LINK-IN-EVIDENCE). Complexity:
+that of one look at DIRECTORY's place."
+  (let ((mark (evidence-mark directory)))
+    (if mark
+        (held-link-reason mark)
+        (values nil (and (kept-places-now)
+                         (lambda (path led)
+                           (multiple-value-bind (link reason) (link-in-evidence path)
+                             (and link
+                                  (format nil "~:[~;a link that leads to ~]~a" (or led (string/= link path))
+                                          reason)))))))))
 
 (defun second-name-of-evidence (stamp path)
   "The PLACE-MARK of the file at PATH, whose stamp is STAMP, when it has another name
@@ -319,91 +335,81 @@ Complexity: constant while nothing changed; then a question for each buffer."
                          (hold-buffer buffer mark)))))))))))
   nil)
 
-;;; What self-check says
+;;; The entries, and what self-check says of them
 
-(defparameter *evidence-self-check-directories* 20000
-  "The most directories \\[self-check] looks through for those one entry of
-*EVIDENCE-DIRECTORIES* names.")
+(defun unread-links-words (look entry)
+  "The words saying that the way of ENTRY, a KEPT-ENTRY, goes by links in evidence,
+which are not read, by LOOK, or NIL: what they lead to is not marked by it."
+  (let ((links (loop for (of link) in (places-look-unread-links look) when (eq of entry) collect link)))
+    (and links
+         (format nil (if (rest links)
+                         "its way goes by the links ~a, which are in evidence and are not read: name where they lead ~
+                          by their own paths"
+                         "its way goes by the link ~a, which is in evidence and is not read: name where it leads by ~
+                          its own path")
+                 (names-shown (sort links #'string<) :most 3 :name-of #'abbreviated-path :separator :words)))))
 
-(defun entry-directories-found (look entry)
-  "The directories on disk that ENTRY, a KEPT-ENTRY, marks, native names ending in /,
-and as a second value whether all were looked for. Those of a path are in LOOK.
-For a pattern, at most *EVIDENCE-SELF-CHECK-DIRECTORIES*
-directories are looked through below its front, no link followed, no drive of
-another machine entered, nor a directory it marks."
-  (let ((given (kept-entry-given entry)) (found '()) (whole t))
-    (flet ((marked-p (directory)
-             (let ((mark (named-mark look (tuatara.io:without-end-slash directory))))
-               (and mark (equal given (place-mark-entry mark))))))
-      (if (eq :path (kept-entry-kind entry))
-          (dolist (mark (alexandria:hash-table-values (kept-places-marks (places-look-kept look))))
-            (let ((directory (place-mark-directory mark)))
-              (when (and (equal given (place-mark-entry mark)) (not (far-mount look directory))
-                         (eq :directory (tuatara.io:path-kind directory :follow nil)))
-                (push (tuatara.io:slash-ended directory) found))))
-          (dolist (top (if (kept-entry-parts entry)
-                           (loop for (real nil of) in (places-look-starts look) when (eq of entry) collect real)
-                           (list "/")))
-            (unless (walk-directory
-                     (tuatara.io:slash-ended top)
-                     (lambda (directory relative listed)
-                       (let ((place (and listed (concatenate 'string directory (first listed) "/"))))
-                         (cond ((null listed)
-                                (when (and (string= relative "") (marked-p directory)) (push directory found))
-                                t)
-                               ((member directory found :test #'string=) nil)
-                               ((not (and (fifth listed) (eq :directory (tuatara.io:stamp-kind (fifth listed))))) nil)
-                               ((far-mount look (tuatara.io:without-end-slash place)) nil)
-                               ((marked-p place) (push place found) nil)
-                               (t t))))
-                     :list (lambda (directory)
-                             (ignoring-errors-reported ("listing ~a" directory)
-                               (tuatara.io:directory-entries directory :stamps t :links nil :keep-times t)))
-                     :no-pseudo t :limit *evidence-self-check-directories*)
-              (setf whole nil)))))
-    (values (sort (remove-duplicates found :test #'string=) #'string<) whole)))
-
-(defun evidence-entry-line (look entry)
-  "What \\[self-check] says of ENTRY, a KEPT-ENTRY: the directories it marks by
-LOOK, or why it is not in force."
-  (let ((*print-pretty* nil) (kind (kept-entry-kind entry)) (given (kept-entry-given entry)))
-    (format nil "  ~s: ~a" given
-            (case kind
-              (:unread (format nil "cannot be read, every file evidence until it is mended: ~a" (kept-entry-why entry)))
-              (:remote "on another machine, looked for as a file there is opened or written")
-              (t (multiple-value-bind (found whole) (entry-directories-found look entry)
-                   (format nil "~:[matches nothing~;~:*~a~]~:[ (not all looked through)~;~]~@[; ~a~]~@[; ~a~]"
-                           (and found (format nil "~:d director~:@p, ~a" (length found)
-                                              (names-shown found :most 3 :name-of #'abbreviated-path
-                                                                 :separator :words)))
-                           whole
-                           (and (eq kind :pattern)
-                                (format nil "a link it matches counts once it has been met~:[, and no file of several ~
-                                             names is written, as it may match anywhere; give it :within~;~]"
-                                        (kept-entry-parts entry)))
-                           (let ((waiting (find entry (unsettled-entries look) :key #'first)))
-                             (and waiting (format nil "it leads through the drive of ~a, which has not been looked at"
-                                                  (abbreviated-path (third (fourth waiting)))))))))))))
+(defun evidence-entries ()
+  "The entries of *EVIDENCE-DIRECTORIES* as they are read, in order, to look for the
+directories they mark: each a list of keys and values. :ENTRY is the entry as
+written. :KIND is :PATH, :PATTERN (one with ** in it, a name or a regular
+expression), :REMOTE (one on another machine, told as a file there is opened or
+written) or :UNREAD (every file is evidence until it is mended). :WHY says, in
+words, why one is unread, or by which links in evidence the way of another goes,
+as they are not read and what they lead to is not marked; else NIL. :PLACES are directories of this machine: for a path
+those it marks as far as is known, there now or not; for a pattern those to look
+below. :ANYWHERE is true for a pattern that names no directory to look below, so
+that it may match anywhere. :MARKS is a function of a directory's
+native name, :MARKED when this entry marks it, :FAR when it is on a drive of
+another machine, which may not answer, else NIL; it looks at nothing on the
+disk, and signals an error when an expression takes too long. :WAITING is the
+drive of another machine the entry leads through that has not been looked at, or
+NIL. Looks at the disk, so it is called in the background; an error when the
+drives mounted cannot be told."
+  (let* ((kept (kept-places-now)) (look (and kept (take-places-look kept))))
+    (loop for entry in (and kept (kept-places-entries kept))
+          collect
+          (let ((given (kept-entry-given entry)))
+            (list :entry given
+                  :kind (kept-entry-kind entry)
+                  :why (or (kept-entry-why entry) (unread-links-words look entry))
+                  :places (case (kept-entry-kind entry)
+                            (:path (loop for mark in (alexandria:hash-table-values (kept-places-marks kept))
+                                         when (equal given (place-mark-entry mark))
+                                           collect (tuatara.io:slash-ended (place-mark-directory mark))))
+                            (:pattern (if (kept-entry-parts entry)
+                                          (loop for (real nil of) in (places-look-starts look)
+                                                when (eq of entry) collect (tuatara.io:slash-ended real))
+                                          (list "/"))))
+                  :anywhere (and (eq :pattern (kept-entry-kind entry)) (null (kept-entry-parts entry)))
+                  :marks (lambda (directory)
+                           (let* ((place (tuatara.io:without-end-slash directory)) (mark (named-mark look place)))
+                             (cond ((far-mount look place) :far)
+                                   ((and mark (equal given (place-mark-entry mark))) :marked))))
+                  :waiting (let ((waiting (find entry (unsettled-entries look) :key #'first)))
+                             (and waiting (third (fourth waiting)))))))))
 
 (defun evidence-self-check-lines ()
-  "What \\[self-check] says of *EVIDENCE-DIRECTORIES*, a line each: none (off),
-or each entry with the directories it marks on disk, and those not in force."
-  (let ((kept (kept-places-now)))
-    (if (null kept)
-        (list "Evidence directories: none (off)")
-        (cons (format nil "Evidence directories: ~:d entr~:@p (*evidence-directories*)"
-                      (length (kept-places-entries kept)))
-              (handler-case (let ((look (take-places-look kept)))
-                              (mapcar (lambda (entry)
-                                        ;; an expression given up on is that entry's trouble alone
-                                        (handler-case (evidence-entry-line look entry)
-                                          (error (e)
-                                            (format nil "  ~s: what it marks cannot be told: ~a"
-                                                    (kept-entry-given entry) e))))
-                                      (kept-places-entries kept)))
-                (error (e)
-                  (list (format nil "  they could not be looked for, and nothing is written until they can: ~a"
-                                e))))))))
+  "What \\[self-check] says of *EVIDENCE-DIRECTORIES*, a line each: none (off), or how
+many entries it has, and those that cannot be read or go by a link in evidence
+\(EVIDENCE-ENTRIES)."
+  (let* ((kept (kept-places-now)) (entries (and kept (kept-places-entries kept))) (*print-pretty* nil))
+    (flet ((line (given kind why)
+             (and why
+                  (format nil "  ~s: ~:[~;cannot be read, every file evidence until it is mended: ~]~a"
+                          given (eq :unread kind) why))))
+      (if (null kept)
+          (list "Evidence directories: none (off)")
+          (cons (format nil "Evidence directories: ~:d entr~:@p (*evidence-directories*)" (length entries))
+                (remove nil
+                        (handler-case (loop for entry in (evidence-entries)
+                                            collect (line (getf entry :entry) (getf entry :kind) (getf entry :why)))
+                          (error (e)
+                            (cons (format nil "  they could not be looked for, and nothing is written until they ~
+                                               can: ~a" e)
+                                  (loop for entry in entries
+                                        collect (line (kept-entry-given entry) (kept-entry-kind entry)
+                                                      (kept-entry-why entry))))))))))))
 
 (defun install-evidence ()
   "Have the mode line say when it cannot be told whether a file is evidence, and the

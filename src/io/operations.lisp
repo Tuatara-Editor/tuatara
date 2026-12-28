@@ -311,18 +311,24 @@ a FILE-SYSTEM-ERROR when it is not a directory now, a symbolic link included."
 (defun call-with-parent (path function &key writing)
   "Call FUNCTION with a descriptor of the directory PATH is in and PATH's own
 name in it (octets), the descriptor closed after. With WRITING, a verb
-phrase, refused (WRITING-REFUSED) when nothing may be written at PATH, told
-by where the directory opened really is."
+phrase, refused (WRITING-REFUSED) when nothing may be written at PATH, told by
+its name before a link on the way there is read, and by where the directory
+opened really is."
   (multiple-value-bind (parent name) (path-directory-and-name (string-right-trim "/" (native path)))
     (let ((own (tuatara.text:string-octets name)))
       (when (or (zerop (length own)) (dot-entry-name-p own))
         (error 'file-system-error :operation "change" :path path :reason "it names no entry of a directory"))
-      ;; O_PATH: a directory you may write in but not list (-wx) is opened all the same
-      (let ((dirfd (handler-case (sb-posix:open parent (logior +o-path+ +o-directory+ +o-cloexec+))
-                     (sb-posix:syscall-error (e) (fail "open" parent (sb-posix:syscall-errno e))))))
-        (unwind-protect (progn (when writing (check-writing path writing :dirfd dirfd))
-                               (funcall function dirfd own))
-          (sb-posix:close dirfd))))))
+      (let ((dirfd nil))
+        (unwind-protect
+             (progn
+               (with-places-looked-at-once ()
+                 (when writing (check-writing path writing :follow nil :wait :way))
+                 ;; O_PATH: a directory you may write in but not list (-wx) is opened all the same
+                 (setf dirfd (handler-case (sb-posix:open parent (logior +o-path+ +o-directory+ +o-cloexec+))
+                               (sb-posix:syscall-error (e) (fail "open" parent (sb-posix:syscall-errno e)))))
+                 (when writing (check-writing path writing :dirfd dirfd)))
+               (funcall function dirfd own))
+          (when dirfd (sb-posix:close dirfd)))))))
 
 (defun call-with-directory-held (path function)
   "What FUNCTION gives, called with a descriptor that only holds the directory at
@@ -517,21 +523,55 @@ by CALL-WITH-FREE-FILE, never over one there."
                    (values nil (format nil "~a: nothing ~a" refusal verb))
                    (values directory name)))))))
 
-(defun call-with-free-file (directory name function &key (mode #o600))
+(defmacro with-first-free-name ((n path directory name) &body body)
+  "Evaluate BODY for each N from 1 with PATH bound to the path of NAME, a form of N,
+in DIRECTORY, until BODY takes one and leaves by RETURN with what it gives. A
+FILE-SYSTEM-ERROR when 10,000 names were taken by others."
+  `(loop for ,n from 1 to 10000
+         for ,path = (path-join ,directory ,name)
+         do (progn ,@body)
+         finally (error 'file-system-error :operation "find a free name in" :path ,directory
+                                           :reason "every name tried is taken")))
+
+(defun call-with-free-file (directory name function &key (mode #o600) whole)
   "Make a new file in DIRECTORY called NAME, or where that is taken NAME with
 \(2), (3) and so on before its ending, as COPY-TO-FREE-NAME names its copies
 \(CREATE-FREE-FILE: never over anything there, with MODE, for you alone), and
 call FUNCTION with a file descriptor (FD) writing it and its path, the
 descriptor closed after however FUNCTION ends. When FUNCTION does not return,
 stopped or failing, the file is taken away again (REMOVE-OWN-PARTIAL-COPY),
-so that nothing cut short is left under the name. Returns what FUNCTION
-returns."
-  (multiple-value-bind (out path) (create-free-file directory (lambda (n) (numbered-name name n)) :mode mode)
-    (let ((done nil))
-      (unwind-protect (multiple-value-prog1 (funcall function out path)
-                        (setf done t))
+so that nothing cut short is left under the name. With WHOLE, neither does a
+crash or a power cut leave one there: the file is written under another name
+ending in .part (PART-NAME), the path FUNCTION is given, and takes its own once
+FUNCTION has returned and what it wrote is on the disk. Returns what FUNCTION
+returns and, as a second value, the file's path."
+  (multiple-value-bind (out path)
+      (create-free-file directory
+                        (if whole
+                            (let ((part (part-name name (random-name))))
+                              (lambda (n) (numbered-name part n)))
+                            (lambda (n) (numbered-name name n)))
+                        :mode mode)
+    (let ((done nil) (result nil) (named path))
+      (unwind-protect
+           (progn
+             (setf result (funcall function out path))
+             (when whole
+               (flush-fd out path)
+               (setf named (rename-to-free-name path directory name)))
+             (setf done t))
         (unwind-protect (unless done (remove-own-partial-copy out path))
-          (sb-posix:close out))))))
+          (sb-posix:close out)))
+      (values result named))))
+
+(defun rename-to-free-name (path directory name)
+  "Give the file at PATH the name NAME in DIRECTORY, or where that is taken NAME
+with (2), (3) and so on before its ending, never over anything there
+\(RENAME-PATH). Returns its new path."
+  (with-first-free-name (n to directory (numbered-name name n))
+    (handler-case (progn (rename-path path to) (return to))
+      (file-system-error (e)
+        (unless (eql (file-system-error-errno e) sb-posix:eexist) (error e))))))
 
 (define-setting *directory-tree-depth-limit* 200
   "The most directories, one inside another, that copying, moving or deleting a
@@ -797,7 +837,8 @@ gone through, NIL when CANCEL or LIMIT ended it."
   (let* ((root-stamp (and (or same-device no-pseudo follow-links) (path-stamp root :failure nil)))
          (device (and root-stamp (stamp-dev root-stamp)))
          (entered 0)
-         (waiting '()) (last nil))
+         (waiting '()) (last nil)
+         (*links-looked* (or *links-looked* (list nil))))
     (labels ((entries (directory)
                (if list
                    (funcall list directory)
@@ -873,7 +914,7 @@ directories whether the sum is still wanted: NIL is given when it says no."
                             ;; why it could not be read comes as the second value, either way
                             (multiple-value-bind (entries why)
                                 (tuatara.runtime:ignoring-errors-reported ("listing ~a" dir)
-                                  (directory-entries dir :stamps t))
+                                  (directory-entries dir :stamps t :links nil))
                               (when why (setf whole nil))
                               entries))
                     :same-device t)
@@ -1309,15 +1350,11 @@ written, told by DIRECTORY, held open."
    (path-join directory (funcall name-of 1))
    (lambda (dirfd first)
      (declare (ignore first))
-     (loop for n from 1 to 10000
-           for name = (funcall name-of n)
-           for path = (path-join directory name)
-           do (when (funcall usable n)
-                (multiple-value-bind (fd errno) (open-new-entry dirfd name mode)
-                  (cond (fd (return (values fd path n)))
-                        ((/= errno sb-posix:eexist) (fail "make" path errno)))))
-           finally (error 'file-system-error :operation "find a free name in" :path directory
-                                             :reason "every name tried is taken")))
+     (with-first-free-name (n path directory (funcall name-of n))
+       (when (funcall usable n)
+         (multiple-value-bind (fd errno) (open-new-entry dirfd (native-file-name path) mode)
+           (cond (fd (return (values fd path n)))
+                 ((/= errno sb-posix:eexist) (fail "make" path errno)))))))
    :writing "make"))
 
 ;;; Wiping a file

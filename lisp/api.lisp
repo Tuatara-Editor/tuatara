@@ -228,6 +228,7 @@ next day."
     tuatara.runtime:job-take-in tuatara.runtime:wait-until
     tuatara.runtime:job-percent tuatara.runtime:job-state-words tuatara.runtime:job-status
     tuatara.runtime:job-program-started tuatara.runtime:running-job take-in-soon heap-budget work-later
+    tuatara.command:defer-action
     ;; failures nothing can be done about, kept in the debug log, and failures said
     tuatara.runtime:ignoring-errors-reported tuatara.runtime:*secret-at-hand* tuatara.runtime:failure-words
     tuatara.runtime:refuse tuatara.runtime:refusal
@@ -248,14 +249,16 @@ next day."
     tuatara.io:native tuatara.io:native-file-name tuatara.io:native-file-stem tuatara.io:native-file-type
     tuatara.io:expand-path tuatara.io:parent-path tuatara.io:slash-ended tuatara.io:path-within-p
     tuatara.io:real-path-or-parent tuatara.io:path-join tuatara.io:path-kind tuatara.io:path-stamp tuatara.io:fd-stamp
-    tuatara.io:stamp-size
+    tuatara.io:stamp-size tuatara.io:stamp-dev tuatara.io:stamp-kind
     tuatara.io:free-octets tuatara.io:directory-entries walk-directory tuatara.io:call-with-file tuatara.io:file-head
     tuatara.io:binary-head-p tuatara.io:read-fd-start tuatara.io:read-fd-at tuatara.io:read-fd-octets
     tuatara.io:write-octets tuatara.io:truncate-fd
-    tuatara.io:file-system-error tuatara.io:copy-regular-file tuatara.io:write-new-file tuatara.io:make-directory
+    tuatara.io:file-system-error tuatara.io:drive-refuses-p
+    tuatara.io:copy-regular-file tuatara.io:write-new-file tuatara.io:make-directory
     tuatara.io:remove-file tuatara.io:delete-tree tuatara.io:random-name tuatara.io:copy-to-free-name
     tuatara.io:call-with-free-file tuatara.io:append-to-file tuatara.io:call-with-state-lock
     tuatara.io:fit-name tuatara.io:percent-decoded tuatara.io:percent-encoded tuatara.io:file-text
+    tuatara.io:map-file-lines
     tuatara.io:ensure-directories tuatara.io:ensure-private-directory tuatara.io:new-file-target
     ;; what is kept about a file of yours in the state directory, a line for each change, and the file's sum
     state-journal-lines map-state-journal-lines state-journal-append state-journal-change state-journal-compact
@@ -264,8 +267,8 @@ next day."
     state-journal-or-beside
     copy-out-later copy-out-directory copy-out-directory-later file-octets-shown-p
     ;; evidence, and the places nothing is written in
-    tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked evidence-place
-    buffer-evidence link-in-evidence
+    tuatara.io:writing-refusal tuatara.io:writing-refused tuatara.io:writable-p
+    copy-file-checked evidence-place evidence-entries buffer-evidence link-in-evidence
     tuatara.io:with-places-looked-at-once tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+
     tuatara.io:jpeg-frame-marker-p map-png-chunks
@@ -316,7 +319,7 @@ next day."
     ;; compressed data and XML, what a picture says of itself, and checksums
     tuatara.io:inflate tuatara.io:zlib-deflate tuatara.io:zip-write tuatara.text:xml-parse tuatara.text:xml-unprefixed
     xmp-fields jpeg-metadata octets-metadata exif-tags exif-tag exif-thumbnail-place exif-resolution
-    tuatara.io:jpeg-segments file-sha256 fd-sha256 octets-sha256 octets-md5
+    tuatara.io:jpeg-segments file-sum file-sha256 fd-sha256 octets-sha256 octets-md5
     ;; PDF objects, read from octets alone, and a PDF's view
     pdf-view-make pdf-object-at pdf-raw-value-at pdf-date-words *pdf-item-limit* *pdf-string-limit*
     tuatara.io:pdf-header-at pdf-white-p pdf-get pdf-dictionary-p

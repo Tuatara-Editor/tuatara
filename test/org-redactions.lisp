@@ -924,10 +924,12 @@ mark and how many; and the text of all that is written, unpacked. The words of i
   (true (nth-value 1 (redaction-outcome (format nil "Seen \\redact {Zaphod}.~%") nil #'html-of))))
 
 (define-test (org-redactions notes-of-the-tree-exported)
-  ;; every Org file under doc/ and test/, by each export
-  (let ((files (loop for place in '("doc/" "test/")
-                     append (directory (merge-pathnames (concatenate 'string place "**/*.org")
-                                                        (asdf:system-source-directory :tuatara))))))
+  ;; every Org file under doc/ and test/, by each export; not what building the manual left there
+  (let ((files (remove "generated"
+                       (loop for place in '("doc/" "test/")
+                             append (directory (merge-pathnames (concatenate 'string place "**/*.org")
+                                                                (asdf:system-source-directory :tuatara))))
+                       :key (lambda (file) (first (last (pathname-directory file)))) :test #'equal)))
     (true (< 20 (length files)))
     (dolist (file files)
       (let ((note (alexandria:read-file-into-string file)))

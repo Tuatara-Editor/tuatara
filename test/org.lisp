@@ -713,8 +713,9 @@ the background, its colours then drawn (SESSION-AWAITED)."
                               (org-text-after "C-c C-t" (format nil "**~cTask~%" #\Tab))))
   (true (uiop:string-prefix-p (format nil "*  Task~%")
                               (org-text-after "C-c C-t C-c C-t C-c C-t C-c C-t" (format nil "*  Task~%"))))
-  ;; a task that repeats, marked done: its keyword the first again, where it was
-  (true (uiop:string-prefix-p (format nil "*   TODO Task~%SCHEDULED: <2026-")
+  ;; a task that repeats, marked done: its keyword the first again, where it was; its new date
+  ;; follows today's
+  (true (uiop:string-prefix-p (format nil "*   TODO Task~%SCHEDULED: <2")
                               (org-text-after "C-c C-t C-c C-t"
                                               (format nil "*   TODO Task~%SCHEDULED: <2026-09-28 Mon +1w>~%")))))
 

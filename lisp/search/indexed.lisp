@@ -495,7 +495,7 @@ and not a link."
       (let ((name (first entry)))
         (when (and (uiop:string-prefix-p "piece-" name) (not (member name used :test #'string=)))
           (ignoring-errors-reported ("deleting ~a~a" directory name)
-            (sb-posix:unlink (concatenate 'string directory name))))))))
+            (tuatara.io:remove-file (concatenate 'string directory name))))))))
 
 (defun load-index (index directory)
   "Take into INDEX what SAVE-INDEX kept in DIRECTORY: its pieces of text and

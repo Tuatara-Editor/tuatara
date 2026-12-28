@@ -7,7 +7,7 @@ One editor that keeps running, and the screens that show it.
 
 Until now each time you started =tuatara= you got an editor of its own. Its
 buffers lived as long as it did. When you closed the terminal they were gone,
-unless the session setting of chapter 7 brought them back. This chapter shows
+unless the session setting of chapter 8 brought them back. This chapter shows
 another way. You start one editor with no screen of its own, and then look at
 it through as many screens as you like. That editor is called a daemon. It
 keeps running when you close a screen, so your buffers, your undo history and
@@ -16,7 +16,7 @@ your searches are still there when you come back.
 The same idea reaches further. The daemon can run on another computer, a
 server, and you can look at it from your own desk. The files, the programs and
 the work all stay on the server. Your computer draws the screen and sends your
-keys. This is not the same as opening a single file over ssh, which chapter 9
+keys. This is not the same as opening a single file over ssh, which chapter 10
 covers. There the editor runs here and only the file is far away. Here the
 whole editor is far away.
 
@@ -40,7 +40,7 @@ reads what you type in a terminal.
   prompt back once it is ready. It reads your init file and loads your
   packages first, which can take a moment, and then says that the daemon runs.
   If something went wrong with the init file, that is written in the terminal,
-  and the first client shows it in the buffer =*Init file*= (chapter 20).
+  and the first client shows it in the buffer =*Init file*= (chapter 21).
 - =tuatara --client= shows the daemon in this terminal. With file names after
   it, those files are opened in the daemon. A client reads no init file of its
   own, because the daemon has already read yours.
@@ -68,7 +68,7 @@ reads what you type in a terminal.
   machine is (below).
 
 Words that mean the same as for plain =tuatara= work after =--client= too: a
-line number such as =+40= before a file name, =--safe= and =--hex=. Chapter 12
+line number such as =+40= before a file name, =--safe= and =--hex=. Chapter 13
 explains the safe visit.
 
 A /client/ is one screen showing the daemon, with a frame of its own and
@@ -137,7 +137,7 @@ The client ends when its last frame closes.
 
 While your editor runs as a daemon, its mode line, and that of each client,
 shows a =D= after the other signs. The sign =P= before it is for work in the
-background that chapter 11 describes. The =D= is lit while there is a daemon
+background that chapter 12 describes. The =D= is lit while there is a daemon
 and faint otherwise, and it never moves, so nothing after it jumps about. The
 setting =*daemon-indicator*= is the letter, and =nil= takes it away. The face
 =:mode-line-sign= is what it is drawn in.
@@ -153,7 +153,7 @@ setting =*daemon-indicator*= is the letter, and =nil= takes it away. The face
 ** Clients in the buffer list
 
 Each client has its own buffers. ~C-x b~ offers yours, and the buffers that
-belong to nobody, such as =*Messages*=. ~C-x C-b~ shows the list of chapter 7
+belong to nobody, such as =*Messages*=. ~C-x C-b~ shows the list of chapter 8
 with a section for each client in place of the sections for projects, so you
 can see what each screen has open.
 
@@ -165,11 +165,11 @@ scratch buffer of its own instead, numbered when the name is taken
 (=*lisp-scratch*<2>=), and ~M-x org-scratch~ in a client shows its own
 =*org-scratch*=, made for it the first time.
 
-Figure 18.1 shows the list in a client that was started at two o'clock, with
+Figure 19.1 shows the list in a client that was started at two o'clock, with
 one client that has already ended. The client has files of two projects open,
 so its directory holds a section for each.
 
-#+caption: Figure 18.1. The buffer list of a daemon with two clients.
+#+caption: Figure 19.1. The buffer list of a daemon with two clients.
 #+name: fig-client-list
 #+begin_example
    MR  Name                    Size Mode             Filename/Process
@@ -196,15 +196,15 @@ them. The last section holds the buffers every client is offered, in one
 section whatever projects they are in.
 
 Within a client's group, the buffers are in a section for each project, in
-the order of the list of chapter 7, each heading under the text of the client's
-and its buffers under the text of its own, as chapter 7 has them. A client whose
+the order of the list of chapter 8, each heading under the text of the client's
+and its buffers under the text of its own, as chapter 8 has them. A client whose
 buffers are all in one project, or all in none, shows them straight under its
 heading. ~TAB~ folds a project's section on its own. Folding the client folds
 its projects with it, and they come back as they were when you unfold it. ~D~ on
 a project's heading kills that client's buffers of the project, and the other
 clients keep theirs; ~D~ on the client's heading kills its whole group. ~C-x
 p k~ kills your client's buffers of the project you are in, and ~C-u C-x p k~
-those of every client, as chapter 7 says.
+those of every client, as chapter 8 says.
 
 On the heading of a client that has ended, ~RET~ takes its buffers up into your
 client. ~d~ there marks every buffer of that group for deletion, and ~x~
@@ -227,7 +227,7 @@ a buffer of another client or of the group =Every client's=. The setting
 | =:all=   | every client                                         |
 | =nil=    | none; every client closes with its last buffer       |
 
-The heading of the client that stays says =(persistent)=, as in Figure 18.1. To
+The heading of the client that stays says =(persistent)=, as in Figure 19.1. To
 choose another, put the cursor in that client's section of the buffer list and
 press ~C-c K~. That client stays until it ends. With =:all= there is nothing to
 choose.
@@ -265,7 +265,7 @@ client closes once it is done.
 ~C-x C-d~ (=daemon-quit=) in any client stops the daemon. It asks one
 question about every buffer of the daemon that holds changes you have not
 saved, in every client, those of ended clients included. The names of the
-buffers stand beside the question, as with ~C-x C-c~ in chapter 7:
+buffers stand beside the question, as with ~C-x C-c~ in chapter 8:
 
 - ~y~ then ~RET~ saves them all, waits for the saves, then stops the daemon.
   When a save is refused or fails, or a buffer is a file opened safely, which
@@ -282,7 +282,7 @@ Every other client is told that the daemon ends, gives its terminal back and
 exits with code 1. ~C-x C-c~ in a client still closes that client alone.
 
 =tuatara --stop=, typed in a terminal or not, asks nothing. It writes the
-changes not saved as auto-saved copies, as the auto-save setting of chapter 7
+changes not saved as auto-saved copies, as the auto-save setting of chapter 8
 allows, and then stops the daemon. When some change has no copy, as in a new
 buffer, an encrypted file or a file opened safely, or because a copy could not
 be written, the daemon goes on. The terminal says which buffers hold such
@@ -292,12 +292,12 @@ one to ask. It writes its auto-saved copies first, then waits for saves already
 begun, up to thirty seconds for both, or a little longer when the copies are
 slow to write.
 
-A command still waiting for something, such as a look for evidence (chapter 12),
+A command still waiting for something, such as a look for evidence (chapter 13),
 is given up in both cases: what it was to write is not written.
 
 A daemon told to stop always ends. If the system asked it and it is too busy to
 hear that, the auto-saved copies are written without waiting for it, as chapter
-7 tells. If it has not ended in 60 seconds, the daemon is ended all the same, so
+8 tells. If it has not ended in 60 seconds, the daemon is ended all the same, so
 that a new daemon of that name can start. Before it goes, it writes in its log
 (=~/.cache/tuatara/daemon-NAME.log=) which threads were running and the calls
 its editor was waiting in. The log names functions only, never what they were
@@ -306,7 +306,7 @@ there begins with the time, as in =*Messages*=.
 
 ** Sessions for each client
 
-The session setting =*keep-session*= of chapter 7 works for a daemon too. The
+The session setting =*keep-session*= of chapter 8 works for a daemon too. The
 daemon keeps one session file for each daemon name, written client by client, so
 the windows of one client are never mixed with another's. If the daemon is
 started again, each client's group is there as one that ended, and =tuatara
@@ -331,7 +331,7 @@ open your editor from any computer and find it as you left it, with the files
 next to the programs that build them. Language servers, git and terminal
 buffers all run on pinetree. Your computer draws the screen.
 
-#+caption: Figure 18.2. A client here, a daemon there, ssh between them.
+#+caption: Figure 19.2. A client here, a daemon there, ssh between them.
 #+name: fig-client-daemon-ssh
 #+begin_example
  your computer                              pinetree

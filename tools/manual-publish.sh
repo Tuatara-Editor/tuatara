@@ -25,6 +25,7 @@ for argument in "$@"; do
 done
 cd "$(dirname "$0")/.."
 . tools/inside.sh
+tools="$PWD/tools"
 # the repository whose pages these are: Tuatara's own or the package's
 repository="${package:-$PWD}"
 # the pages are committed as those of the version the repository is at, so they are made from nothing else
@@ -56,6 +57,8 @@ case $status in
      git -C "$pages" checkout --quiet --orphan "$branch" ;;
   *) echo "Could not read the branches of $remote" >&2; exit 1 ;;
 esac
+# an address published before leads on to where its chapter is now
+"$tools"/manual-moved.sh "$pages" "$site"
 git -C "$pages" rm -r -f --quiet --ignore-unmatch .
 cp -r "$site/." "$pages/"
 # GitHub Pages would otherwise run the pages through Jekyll

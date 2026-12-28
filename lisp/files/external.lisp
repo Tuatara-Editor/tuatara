@@ -298,7 +298,7 @@ of it, LABEL naming the program."
                (progn
                  (unless (tuatara.io:copy-regular-file native copy)
                    (return-from open-copy-externally (format nil "~a could not be copied whole: not opened" name)))
-                 (sb-posix:chmod copy #o400)
+                 (tuatara.io:set-path-mode copy #o400)
                  (unless (eq kind (nth-value 1 (file-kind copy)))
                    (return-from open-copy-externally (format nil "~a changed after it was looked at: not opened" name)))
                  (let ((sum (and execute (file-sha256 copy))))

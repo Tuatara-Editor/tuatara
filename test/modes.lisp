@@ -162,6 +162,40 @@ goes on. More."))
     (true (typep (tuatara.modes:buffer-major-mode (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
                  'tuatara.defaults::jobs-mode))))
 
+(define-test (modes views-stay-in-their-modes)
+  ;; the command of a file's mode refuses in a buffer another command made, whichever of
+  ;; the modes of such buffers it is in, and leaves the mode and the keys as they were
+  (let ((views (remove-if (lambda (name) (tuatara.modes::mode-info-interactive (tuatara.modes:find-mode name)))
+                          (tuatara.modes:mode-names)))
+        (buffer (tuatara.buffer:make-buffer "view")))
+    (dolist (name '(tuatara.defaults::rimu-mode tuatara.defaults::buffers-mode tuatara.defaults::jobs-mode
+                    tuatara.defaults::help-mode tuatara.git::git-status-mode))
+      (true (member name views) "~(~a~) is a mode for any buffer" name))
+    (dolist (name views)
+      (let ((mode (make-instance name)))
+        ;; put in place by hand: entering some of these modes needs what their commands make
+        (setf (tuatara.buffer:buffer-local buffer :major-mode) mode
+              (tuatara.buffer:buffer-local buffer :keymap) (tuatara.modes:mode-keymap name))
+        (fail (tuatara.modes::switch-major-mode buffer 'tuatara.defaults::org-mode)
+              'tuatara.runtime:refusal "~(~a~) can be left for org-mode" name)
+        (is eq mode (tuatara.modes:buffer-major-mode buffer))
+        (is eq (tuatara.modes:mode-keymap name) (tuatara.buffer:buffer-local buffer :keymap))))
+    (setf (tuatara.buffer:buffer-local buffer :major-mode) nil)
+    (tuatara.buffer:kill-buffer buffer))
+  ;; by hand, in the list of buffers; its keys go on working
+  (dolist (typed '("o r g - m o d e" "m a k e f i l e - m o d e" "f u n d a m e n t a l - m o d e"))
+    (multiple-value-bind (f editor)
+        (run-keys (format nil "M-x b u f f e r - m a n a g e r RET M-x ~a RET" typed) :text "x" :width 150 :height 12)
+      (true (tuatara.frontend.fake:fake-frame-showing f "This buffer stays in Buffers: "))
+      (true (typep (tuatara.modes:buffer-major-mode
+                    (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
+                   'tuatara.defaults::buffers-mode))))
+  ;; a file's buffer, and one with no mode yet, go from mode to mode as before
+  (multiple-value-bind (f editor)
+      (run-keys "M-x o r g - m o d e RET M-x m a k e f i l e - m o d e RET" :text "x" :width 80)
+    (declare (ignore f))
+    (is string= "makefile-mode" (string-downcase (type-of (tuatara.modes:buffer-major-mode (session-buffer editor)))))))
+
 (defun csv-spans (keys text &key (width 60))
   "Run KEYS in a CSV buffer holding TEXT; return the fake frontend."
   (let* ((path (merge-pathnames (format nil "tuatara-csv-~a.csv" (random 1000000)) (uiop:temporary-directory))))

@@ -579,8 +579,7 @@
 
 (define-test (kept-places expression-that-takes-too-long)
   ;; one that takes minutes over a long name it nearly matches: given up soon, the place held as one that cannot be
-  ;; told and the reason said, on another machine too; other names are told as usual, self-check still says a line for
-  ;; each entry
+  ;; told and the reason said, on another machine too; other names are told as usual
   (loop for (regex near match) in (list (list ".*-.*-.*-.*-.*x" #\- "a-b-c-d-x")
                                         (list (format nil "~{~a~}b" (loop repeat 40 collect "a?")) #\a "aab")
                                         (list (format nil "~{~a~}b" (loop repeat 40 collect "(a|aa)")) #\a
@@ -596,16 +595,7 @@
                (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second)) "~a" regex)
                (true (search "takes too long" (tuatara.defaults::place-refusal (place long))))
                (is eq :marked (kept-by (place (format nil "~a/evidence/a" match))) "~a" regex)
-               (is eq nil (kept-by (place "work/x")) "~a" regex)
-               (with-functions-replaced ((tuatara.defaults::entry-directories-found
-                                          (lambda (look entry)
-                                            (declare (ignore look))
-                                            (if (consp (tuatara.defaults::kept-entry-given entry))
-                                                (error "takes too long")
-                                                (values '() t)))))
-                 (let ((lines (tuatara.defaults::evidence-self-check-lines)))
-                   (is = 3 (length lines))
-                   (true (search "cannot be told: takes too long" (second lines))))))))
+               (is eq nil (kept-by (place "work/x")) "~a" regex))))
   (true t))
 
 (define-test (kept-places init-file-of-your-own-exempts-itself-alone)
@@ -745,6 +735,183 @@
     (is string= "as found" (file-text (place "out/f")))
     (is eq :written (change-by (place "free-link")))
     (is string= "CHANGED" (file-text (place "out/g")))))
+
+(define-test (kept-places evidence-reached-by-a-parent-of-a-link)
+  ;; k/.. is the directory above where k leads, a case's evidence that a pattern knows only by the link the case is:
+  ;; the first thing asked after the setting is made, and nothing there is written, by any operation, nor a link read
+  (with-invented-places (place '() "drive/1/evidence/a" "drive/1/evidence/sub/b" "cases/3/x" "far/x" "mine"
+                               ("cases/1" "drive/1")
+                               ("k" "cases/1/evidence/sub") ("drive/1/evidence/way" "drive/1/evidence/sub")
+                               ("j" "drive/1/evidence/way"))
+    (put-link-access-time-back (place "drive/1/evidence/way"))
+    (dolist (entry (list (place "cases/*/evidence/") (place "cases/**/evidence/")
+                         (list :name "evidence" :within (place "cases/"))
+                         (list :regex "[0-9]" :within (place "cases/") :then "evidence")))
+      (loop for (what function) in (list (list "save" (lambda () (when (eq :refused (change-by (place "k/../a")))
+                                                                   (error 'tuatara.io:writing-refused))))
+                                         (list "delete" (lambda () (tuatara.io:delete-tree (place "k/../a"))))
+                                         (list "make" (lambda () (tuatara.io:make-directory (place "k/../new"))))
+                                         (list "rename"
+                                               (lambda () (tuatara.io:rename-path (place "k/../a") (place "z"))))
+                                         (list "move in"
+                                               (lambda () (tuatara.io:move-path (place "mine") (place "k/../z"))))
+                                         (list "replace"
+                                               (lambda () (tuatara.io:replace-file (place "k/../a") "CHANGED"))))
+            do (setf tuatara-user:*evidence-directories* (list (copy-seq entry)))
+               (fail (funcall function) 'tuatara.io:writing-refused "~s: ~a" entry what))
+      (setf tuatara-user:*evidence-directories* (list (copy-seq entry)))
+      (is string= "as found" (file-text (place "drive/1/evidence/a")))
+      (is equal '("a" "sub" "way") (sort (tuatara.io:directory-names (place "drive/1/evidence/")) #'string<)))
+    (setf tuatara-user:*evidence-directories* (list (place "drive/1/evidence/")))
+    (is eq :marked (kept-by (place "j/../../../../far/x")))
+    (is = 946684800 (link-access-time (place "drive/1/evidence/way")))
+    ;; out of evidence by .. alone, no link gone by, is where it leads
+    (is eq nil (kept-by (place "drive/1/evidence/../../../far/x")))))
+
+(defmacro with-mounts-told ((place &rest mounts) &body body)
+  "Run BODY as if the drives of MOUNTS were mounted, each (DEVICE ROOT NAME): its
+directory ROOT, a path on it, seen at PLACE of NAME; all else is on one other drive. The
+forms of MOUNTS are evaluated."
+  (alexandria:with-gensyms (before table)
+    `(let ((,before tuatara.defaults::*mounts-info-file*)
+           (,table (funcall #',place (format nil "mounts-~36r" (random (expt 36 8))))))
+       (put-file ,table (format nil "1 0 0:900 / / rw - tmpfs x rw~%~:{2 1 ~a ~a ~a rw - tmpfs x rw~%~}"
+                                (loop for (device root name)
+                                        in (list ,@(loop for mount in mounts collect `(list ,@mount)))
+                                      collect (list device root (string-right-trim "/" (funcall #',place name))))))
+       (setf tuatara.defaults::*mounts-info-file* ,table)
+       (unwind-protect (progn ,@body)
+         (setf tuatara.defaults::*mounts-info-file* ,before)))))
+
+(define-test (kept-places deep-places-of-a-drive-mounted-twice)
+  ;; what is evidence is so by the drive's other place too, however deep it is, deeper than any mount, and with nothing
+  ;; made there yet: by an entry's path, by a pattern, and by where the drive's second place begins
+  (let ((deep (format nil "~{~a~^/~}" (loop for i below 24 collect (format nil "d~d" i)))))
+    (with-invented-places (place '() "drive/1/x" "again/" "work/x")
+      (with-mounts-told (place ("0:901" "/" "drive") ("0:901" "/" "again"))
+        (setf tuatara-user:*evidence-directories* (list (place (format nil "drive/~a/" deep))))
+        (is eq :marked (kept-by (place (format nil "again/~a" deep))))
+        (is eq :marked (kept-by (place (format nil "again/~a/x" deep))))
+        (is eq nil (kept-by (place (format nil "again/~a" (subseq deep 0 (position #\/ deep :from-end t))))))
+        (ensure-directories-exist (place (format nil "drive/~a/" deep)))
+        (setf tuatara-user:*evidence-directories* (list (place (format nil "drive/~a/" deep))))
+        (is eq :marked (kept-by (place (format nil "again/~a/x" deep))))
+        ;; no evidence directory there when the disk was looked at
+        (setf tuatara-user:*evidence-directories* (list (place "drive/*/evidence/")))
+        (is eq :marked (kept-by (place "again/1/evidence/x")))
+        (is eq :marked (kept-by (place "again/2/evidence")))
+        (is eq nil (kept-by (place "again/2/other"))))
+      ;; a directory deep in the drive mounted by itself: by the name it has there
+      (with-mounts-told (place ("0:901" "/" "drive") ("0:901" (format nil "/~a" deep) "again"))
+        (setf tuatara-user:*evidence-directories* (list (list :name "ev" :within (place "again/"))))
+        (is eq :marked (kept-by (place (format nil "drive/~a/ev/x" deep))))
+        (is eq nil (kept-by (place (format nil "drive/~a/other" deep)))))
+      ;; what a pattern marks by a link's name alone
+      (ensure-directories-exist (place (format nil "drive/~a/evidence/" deep)))
+      (ensure-directories-exist (place "cases/"))
+      (sb-posix:symlink (place (format nil "drive/~a" deep)) (place "cases/1"))
+      (with-mounts-told (place ("0:901" "/" "drive") ("0:901" "/" "again"))
+        (setf tuatara-user:*evidence-directories* (list (list :name "evidence" :within (place "cases/"))))
+        (is eq :marked (kept-by (place "cases/1/evidence/x")))
+        (is eq :marked (kept-by (place (format nil "again/~a/evidence/x" deep))))))))
+
+(define-test (kept-places last-look-told-by-no-more-than-stands)
+  ;; what a look kept from before does not know: another drive's place, a directory marked since, where a link leads
+  ;; now, and a file's name made since in a directory of evidence that the entries do not go through
+  (with-looks-taken-again ()
+    (flet ((kept-p () (and (tuatara.defaults::kept-places-last-look (tuatara.defaults::kept-places-now)) t)))
+      (with-invented-places (place (list (place "drive/ev/")) "drive/ev/a" "again/" "work/x")
+        (sleep 0.1)
+        (with-mounts-told (place ("0:901" "/" "drive"))
+          (is eq nil (kept-by (place "again/ev/a")))
+          (true (kept-p)))
+        (with-mounts-told (place ("0:901" "/" "drive") ("0:901" "/" "again"))
+          (is eq :marked (kept-by (place "again/ev/a")))))
+      (with-invented-places (place (list (list :name "evidence" :within (place "cases/"))) "drive/1/evidence/a" "again/"
+                                   "work/x" "cases/2/x" ("cases/1" "drive/1"))
+        (sleep 0.1)
+        (with-mounts-told (place ("0:901" "/" "drive") ("0:901" "/" "again"))
+          (is eq nil (kept-by (place "again/1/evidence/a")) "not met by its name yet")
+          (true (kept-p))
+          (is eq :marked (kept-by (place "cases/1/evidence/a")))
+          (is eq :marked (kept-by (place "again/1/evidence/a")))))
+      (with-invented-places (place (list (list :name "evidence" :within (place "cases/"))) "far/a" "other/a" "cases/1/"
+                                   ("cases/1/evidence" "far"))
+        (sleep 0.1)
+        (is eq :marked (kept-by (place "cases/1/evidence/a")))
+        (is eq :marked (kept-by (place "cases/1/evidence/a")))
+        (true (kept-p))
+        (is eq nil (kept-by (place "other/a")))
+        (sb-posix:unlink (place "cases/1/evidence"))
+        (sb-posix:symlink (place "other") (place "cases/1/evidence"))
+        (is eq :marked (kept-by (place "cases/1/evidence/a")))
+        (is eq :marked (kept-by (place "other/a"))))
+      (with-invented-places (place (list (place "ev/")) "ev/sub/a" "work/x")
+        (sb-posix:link (place "work/x") (place "work/y"))
+        (sleep 0.1)
+        (is eq nil (kept-by (place "work/x")))
+        (true (kept-p))
+        (sb-posix:link (place "work/x") (place "ev/sub/z"))
+        (is eq :second-name (kept-by (place "work/x")))))))
+
+(define-test (kept-places told-by-what-is-open-whatever-its-name)
+  ;; a file open, and a directory open that the system gives no name of evidence for, as in another mount namespace
+  (with-invented-places (place (list (place "ev/")) "ev/a" "work/a")
+    (let ((file (sb-posix:open (place "ev/a") sb-posix:o-rdonly)) (ev (sb-posix:open (place "ev/") sb-posix:o-rdonly)))
+      (unwind-protect
+           (progn (is eq :marked (kept-by (place "work/a") :fd file))
+                  (with-functions-replaced ((tuatara.io:fd-real-path (constantly "/elsewhere")))
+                    (is eq :marked (kept-by (place "work/a") :dirfd ev))
+                    (is eq :marked (kept-by (place "work/a") :fd ev))))
+        (sb-posix:close file)
+        (sb-posix:close ev)))))
+
+(define-test (kept-places stamp-stands-while-nothing-changed)
+  ;; the same file there, changed or not; another in its place; one come, gone, or not to be told of
+  (with-invented-places (place '() "d/a" "e/a" "shut/a")
+    (flet ((stands (name stamp &rest keys) (apply #'tuatara.io:stamp-stands-p (place name) stamp keys))
+           (stamp (name) (tuatara.io:path-stamp (place name) :follow nil)))
+      (let ((d (stamp "d")) (shut (stamp "shut/a")))
+        (true (stands "d" d :change t))
+        (sleep 0.05)
+        (put-file (place "d/b") "new")
+        (true (stands "d" d))
+        (false (stands "d" d :change t))
+        (false (stands "e" d))
+        (false (stands "none" d))
+        (true (stands "none" nil))
+        (false (stands "d" nil))
+        (sb-posix:symlink (place "d") (place "link"))
+        (false (stands "link" d) "a link is not followed")
+        (unless (zerop (sb-posix:geteuid))
+          (sb-posix:chmod (place "shut") #o000)
+          (unwind-protect (progn (false (stands "shut/a" shut)) (false (stands "shut/a" nil)))
+            (sb-posix:chmod (place "shut") #o700)))))))
+
+(define-test (kept-places no-link-on-the-way-to-a-write-read)
+  ;; a write by a link in evidence, on the way and not at the end: refused before the system goes by the link
+  (with-invented-places (place (list (place "ev/")) "ev/a" "far/x" "mine" ("ev/out" "far"))
+    (loop for (what function) in (list (list "save" (lambda (path) (tuatara.io:write-text-file
+                                                                    (tuatara.text:string->rope "CHANGED") path)))
+                                       (list "replace" (lambda (path) (tuatara.io:replace-file path "CHANGED")))
+                                       (list "replace, links followed"
+                                             (lambda (path) (tuatara.io:replace-file path "CHANGED" :follow-links t)))
+                                       (list "new file" (lambda (path) (tuatara.io:write-new-file path "CHANGED")))
+                                       (list "directory" #'tuatara.io:make-directory)
+                                       (list "link" (lambda (path) (tuatara.io:make-symbolic-link "x" path)))
+                                       (list "move in" (lambda (path) (tuatara.io:move-path (place "mine") path))))
+          do (dolist (path '("ev/out/x" "ev/out/new"))
+               (put-link-access-time-back (place "ev/out"))
+               (fail (funcall function (place path)) 'tuatara.io:writing-refused "~a ~a" what path)
+               (is = 946684800 (link-access-time (place "ev/out")) "~a ~a" what path)))
+    (is equal '("x") (tuatara.io:directory-names (place "far/")))
+    ;; the directory of evidence renamed since it was known: by its number
+    (is eq :marked (kept-by (place "ev/a")))
+    (sb-posix:rename (place "ev") (place "moved"))
+    (put-link-access-time-back (place "moved/out"))
+    (is eq :refused (change-by (place "moved/out/x")))
+    (is = 946684800 (link-access-time (place "moved/out")))
+    (is string= "as found" (file-text (place "far/x")))))
 
 (define-test (kept-places directories-made-where-the-system-goes)
   ;; link/.. is above where the link leads, not above the link
@@ -971,3 +1138,418 @@
     (dolist (within '("~nobody/cases" "/ssh:host:/cases" "cases" ""))
       (setf tuatara-user:*evidence-directories* (list (list :name "evidence" :within within)))
       (is eq :unread (kept-by (place "work/a")) "~s" within))))
+
+;;; Links where a directory was, and the init file
+
+(defmacro with-init-file ((path) &body body)
+  "Run BODY with the file at PATH, a native name, for the init file."
+  (alexandria:with-gensyms (before)
+    `(let ((,before tuatara.defaults::*config-file*))
+       (unwind-protect (progn (setf tuatara.defaults::*config-file* (sb-ext:parse-native-namestring ,path))
+                              ,@body)
+         (setf tuatara.defaults::*config-file* ,before)))))
+
+(defun opened-as (path)
+  "How the file at PATH opens: the kind of reason it opens safely for, :USUAL without
+one, or :REFUSED."
+  (handler-case (let ((buffer (tuatara.defaults::visit-path path :show #'identity)))
+                  (prog1 (or (tuatara.io:safe-visit-kind buffer) :usual) (tuatara.buffer:kill-buffer buffer)))
+    (tuatara:refusal () :refused)))
+
+(defun look-kept-p ()
+  "True when the last look at the evidence directories may be taken again."
+  (and (tuatara.defaults::kept-places-last-look (tuatara.defaults::kept-places-now)) t))
+
+(define-test (kept-places link-put-where-a-marked-directory-was)
+  ;; an entry leads by a link to far/cur, which is then a link to store itself, and was not there, or was a directory
+  ;; now renamed: it lies in no evidence, so it is followed, and store is evidence from then on
+  (dolist (entry '("case/" "cases/*/evidence/"))
+    (dolist (there-first '(nil t))
+      (with-invented-places (place '() "far/x" "work/x" "store/f" "cases/1/x" "cases/2/x"
+                                       ("case" "far/cur") ("cases/1/evidence" "far/cur"))
+        (when there-first (ensure-directories-exist (place "far/cur/")))
+        (setf tuatara-user:*evidence-directories* (list (place entry)))
+        (is eq nil (kept-by (place "work/x")))
+        (is eq nil (kept-by (place "store/f")))
+        (when there-first (sb-posix:rename (place "far/cur") (place "far/old")))
+        (sb-posix:symlink (place "store") (place "far/cur"))
+        (is eq :evidence (opened-as (place "store/f")) "~a ~a" entry there-first)
+        (is eq :refused (change-by (place "store/f")) "~a ~a" entry there-first)
+        (is string= "as found" (file-text (place "store/f")))
+        (is eq :marked (kept-by (place "far/cur/f")))
+        (when there-first (is eq :marked (kept-by (place "far/old/f"))))
+        (is eq nil (kept-by (place "far/x")))))))
+
+(define-test (kept-places led-out-of-evidence-by-parent-names)
+  ;; a link that goes into evidence and out of it again by a .. reads no link there: where it leads is evidence too
+  (with-invented-places (place '() "ev/sub/a" "store/f" "work/x" ("case" "ev/sub/../../store") ("ev/l" "store")
+                                   ("read" "ev/l"))
+    (setf tuatara-user:*evidence-directories* (list (place "ev/") (place "case/")))
+    (is eq :marked (kept-by (place "store/f")))
+    (is eq nil (kept-by (place "work/x")))
+    ;; by a link that lies in it, the way ends there
+    (put-link-access-time-back (place "ev/l"))
+    (setf tuatara-user:*evidence-directories* (list (place "ev/") (place "read/")))
+    (is eq nil (kept-by (place "store/f")))
+    (is = 946684800 (link-access-time (place "ev/l")))))
+
+(define-test (kept-places init-file-that-is-a-link-with-a-second-name-in-evidence)
+  ;; cp -al of a home directory gives the link a second name in evidence: the init file opens and is saved by it, and
+  ;; nothing in evidence changes; where the file itself has a name there it is not written, and what to do is said
+  (with-invented-places (place '() "dots/init.lisp" "ev/f" ("dots/mine.lisp" "dots/init.lisp") ("dots/o" "ev/f"))
+    (sb-posix:link (place "dots/mine.lisp") (place "ev/copy"))
+    (sb-posix:link (place "dots/o") (place "ev/o-copy"))
+    (with-init-file ((place "dots/mine.lisp"))
+      (dolist (entries (list (list (place "ev/")) (list (place "ev/") "bad")))
+        (setf tuatara-user:*evidence-directories* entries)
+        (is eq :usual (opened-as (place "dots/mine.lisp")) "~s" entries)
+        (is eq :written (change-by (place "dots/mine.lisp")) "~s" entries)
+        (finish (tuatara.io:replace-file (place "dots/mine.lisp") "again" :follow-links t))
+        (is string= "again" (file-text (place "dots/init.lisp")))
+        (is eq :symlink (tuatara.io:path-kind (place "dots/mine.lisp") :follow nil))
+        (is string= (place "dots/init.lisp") (tuatara.io:symlink-target (place "ev/copy")))
+        ;; another link beside it is not read all the same
+        (is eq :refused (opened-as (place "dots/o")) "~s" entries))
+      (is string= "as found" (file-text (place "ev/f")))
+      (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+      (sb-posix:link (place "dots/init.lisp") (place "ev/init"))
+      (is eq :second-name (opened-as (place "dots/mine.lisp")))
+      (is eq :refused (change-by (place "dots/mine.lisp")))
+      (true (search "change a copy of it instead" (tuatara.io:writing-refusal (place "dots/mine.lisp"))))
+      (is string= "again" (file-text (place "ev/init"))))))
+
+(define-test (kept-places entry-by-a-link-that-ends-in-dots)
+  ;; a link to a directory by a .. or . at its end marks the directory it leads to, known by its own path too
+  (dolist (target '("../store/sub/.." "../store/." "../store/sub/up" "../store/sub/../"))
+    (with-invented-places (place (list (place "case/ev/")) "store/f" "store/sub/f" "case/x" "beside")
+      (sb-posix:symlink ".." (place "store/sub/up"))
+      (sb-posix:symlink target (place "case/ev"))
+      (dolist (path '("store/f" "store/new" "store/sub/f" "case/ev/f"))
+        (is eq :marked (kept-by (place path)) "~a by ~a" path target)
+        (is eq :refused (change-by (place path)) "~a by ~a" path target))
+      (is string= "as found" (file-text (place "store/f")))
+      (is eq nil (kept-by (place "beside")))
+      (is eq nil (kept-by (place "case/x"))))))
+
+(define-test (kept-places way-ends-where-the-system-says)
+  ;; the last place a way is told by is where the system itself comes to
+  (with-invented-places (place '() "a/b/c/f" "d/f")
+    (loop for (link . to) in '(("a/b/up" . "..") ("a/here" . ".") ("d/back" . "../a/b/..") ("d/root" . "/")
+                               ("d/far" . "../a/b/c") ("a/twice" . "b/up/.."))
+          do (sb-posix:symlink to (place link)))
+    (dolist (path '("a/b/up" "a/here" "d/back" "d/root" "d/far" "a/twice" "a/b/.." "a/b/c/../.." "d/back/b/c/."
+                    "d/far/.." "a/b/up/b/up/here" "d/root/." "a/../d" "a/b/c"))
+      (let ((last nil))
+        (tuatara.defaults::map-path-places (place path) (lambda (reached stamp) (setf last (cons reached stamp)) nil)
+                                           :follow t)
+        (is string= (string-right-trim "/" (tuatara.io:real-path (place path))) (string-right-trim "/" (car last))
+            "~a" path)
+        (true (tuatara.io:same-stamped-file-p (cdr last) (tuatara.io:path-stamp (place path))) "~a" path)))))
+
+(define-test (kept-places init-file-of-a-short-name-exempts-itself-alone)
+  ;; i.lisp, a link to i: of the files beside it only what a save makes for them is written, each name matched whole
+  (with-invented-places (place '("bad") "i" "mail.txt" ("i.lisp" "i"))
+    (with-init-file ((place "i.lisp"))
+      (dolist (target (list (place "i") (place "i.lisp")))
+        (dolist (path (list target (tuatara.io::new-text-path target) (tuatara.io::journal-path target)
+                            (tuatara.io::backup-path target)))
+          (is eq nil (kept-by path) "~a" path)))
+      (dolist (name '("mail.txt" "ii" "xi.lisp" "i.lisp~" "i.lisp.bak" ".i.lisp" ".i.tuatara" ".i.tuatara-new2"
+                      "x.i.tuatara-journal" ".tuatara-backup-i" ".tuatara-backup-i-" ".tuatara-backup-i-a.b"
+                      ".tuatara-backup-i-ABCDEFGHIJKLMN" ".tuatara-backup-mail.txt-ABC" ".tuatara-backup-i-A-B"))
+        (is eq :unread (kept-by (place name)) "~a" name))
+      (is eq :refused (change-by (place "mail.txt")))
+      (is eq :written (change-by (place "i.lisp")))))
+  ;; a name too long to be whole in a backup's
+  (let ((long (format nil "~a.lisp" (make-string 240 :initial-element #\i))))
+    (with-invented-places (place '("bad"))
+      (with-init-file ((place long))
+        (is eq nil (kept-by (tuatara.io::backup-path (place long))))))))
+
+(define-test (kept-places init-file-saved-whatever-links-name-it)
+  ;; with an entry that cannot be read, the init file is saved by a link that leads on by a .. and by a link to its
+  ;; directory; a file elsewhere of the same name, or by the same links, is not
+  (with-invented-places (place '() "dots/init.lisp" "dots/tuatara/x" "dots/other" "conf/x" "else/init.lisp"
+                                   ("to" "dots") ("on" "to") ("up" "dots/tuatara"))
+    (sb-posix:symlink "tuatara/../init.lisp" (place "dots/mine.lisp"))
+    (sb-posix:symlink "../dots/init.lisp" (place "conf/init.lisp"))
+    (dolist (named '("dots/init.lisp" "dots/mine.lisp" "conf/init.lisp" "to/mine.lisp" "on/mine.lisp"
+                     "up/../mine.lisp" "up/../init.lisp" "to/tuatara/../mine.lisp"))
+      (with-init-file ((place named))
+        (setf tuatara-user:*evidence-directories* (list "bad"))
+        (is eq :usual (opened-as (place named)) "~a" named)
+        (is eq :written (change-by (place named)) "~a" named)
+        (dolist (other '("else/init.lisp" "dots/other" "to/other" "up/../other"))
+          (is eq :refused (change-by (place other)) "~a, the init file ~a" other named))))
+    (is string= "as found" (file-text (place "dots/other")))
+    ;; a link to a directory that is not on the way to it is not read to tell so
+    (sb-posix:symlink "dots" (place "aside"))
+    (put-link-access-time-back (place "aside"))
+    (with-init-file ((place "dots/init.lisp"))
+      (setf tuatara-user:*evidence-directories* (list "bad"))
+      (is eq :refused (change-by (place "aside/init.lisp")))
+      (is = 946684800 (link-access-time (place "aside"))))))
+
+(define-test (kept-places init-file-saved-whatever-the-cache-directory)
+  ;; with an entry that cannot be read, an init file in a directory of yours is saved in place, its backup beside it:
+  ;; a cache directory of your choosing may be written in no more than any other
+  (dolist (chosen '(nil t))
+    (with-invented-places (place '() "conf/init.lisp" "conf/other" "cache/")
+      (let ((before tuatara-user:*cache-directory*) (backups '()))
+        (unwind-protect
+             (with-init-file ((place "conf/init.lisp"))
+               (when chosen (setf tuatara-user:*cache-directory* (place "cache/")))
+               (setf tuatara-user:*evidence-directories* (list "bad"))
+               (sb-int:encapsulate 'tuatara.io::backup-path 'seen
+                                   (lambda (function target) (first (push (funcall function target) backups))))
+               (unwind-protect
+                    (let ((buffer (tuatara.defaults::visit-path (place "conf/init.lisp") :show #'identity)))
+                      (tuatara.buffer:buffer-insert buffer 0 "mended ")
+                      (finish (tuatara.io:save-buffer-file buffer))
+                      (tuatara.buffer:kill-buffer buffer))
+                 (sb-int:unencapsulate 'tuatara.io::backup-path 'seen))
+               (is string= "mended as found" (file-text (place "conf/init.lisp")))
+               (is equal (list (place "conf/")) (mapcar #'tuatara.io:parent-path backups))
+               (is equal '("init.lisp" "other") (sort (tuatara.io:directory-names (place "conf/")) #'string<))
+               (is equal '() (tuatara.io:directory-names (place "cache/")))
+               (is eq :refused (change-by (place "conf/other"))))
+          (setf tuatara-user:*cache-directory* before))))))
+
+(define-test (kept-places way-to-the-init-file-told-without-reading-evidence)
+  ;; an init file reached by a link in evidence: that link is not read to tell what is on the way to it, not when it is
+  ;; known as marked, nor by the name the way has without its ..; one with a .. after a link is found as the system
+  ;; finds it, and opens while an entry cannot be read
+  (with-invented-places (place '() "dots/init.lisp" "dots/sub/x" "work/x" "ev/f" "far/x" ("ev/l" "dots/init.lisp")
+                                   ("via.lisp" "ev/l") ("up" "dots/sub") ("dots/rel.lisp" "dots/init.lisp")
+                                   ("ev/away" "far") ("w" "work"))
+    (with-init-file ((place "via.lisp"))
+      (dolist (entries (list (list (place "ev/")) (list (place "ev/") "bad")
+                             (list (list :name "ev" :within (place "")))))
+        (put-link-access-time-back (place "ev/l"))
+        (setf tuatara-user:*evidence-directories* entries)
+        (is eq :refused (opened-as (place "via.lisp")) "~s" entries)
+        (is eq :refused (opened-as (place "ev/l")) "~s" entries)
+        (kept-by (place "work/x"))
+        (tuatara.defaults::evidence-reason (place "dots/init.lisp"))
+        (is = 946684800 (link-access-time (place "ev/l")) "~s" entries)))
+    (with-init-file ((place "up/../rel.lisp"))
+      (setf tuatara-user:*evidence-directories* (list "bad"))
+      (is eq :usual (opened-as (place "up/../rel.lisp")))
+      (is eq :refused (opened-as (place "w/x"))))))
+
+;;; Every way of writing
+
+(define-test (kept-places every-way-of-writing-asks)
+  ;; what makes, opens for writing or changes a file by its path, by itself: refused in evidence, by its path and by a
+  ;; link that leads there, which is left as it was, and done elsewhere
+  (with-invented-places (place '() "ev/d/f" "work/d/f" ("work/by" "ev/d"))
+    (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+    (flet ((state () (list (sort (tuatara.io:directory-names (place "ev/d/")) #'string<)
+                           (tuatara.io:stamp-ctime (tuatara.io:path-stamp (place "ev/d/")))
+                           (tuatara.io:stamp-ctime (tuatara.io:path-stamp (place "ev/d/f"))))))
+      (let ((before (state)))
+        (loop for (what name function)
+                in (list (list "lock" "x.lock" (lambda (path) (sb-posix:close (tuatara.io:open-lock-file path))))
+                         (list "state lock" "x"
+                               (lambda (path) (or (tuatara.io:call-with-state-lock path (constantly t))
+                                                  (error 'tuatara.io:writing-refused :operation "lock" :path path
+                                                                                     :reason "it gave NIL"))))
+                         (list "socket" "s" (lambda (path) (sb-posix:close (tuatara.io:listen-at path))))
+                         (list "pipe" "p" (lambda (path)
+                                            (tuatara.io:close-named-pipe (tuatara.io:open-named-pipe path) path)))
+                         (list "mode" "f" (lambda (path) (tuatara.io:set-path-mode path #o600)))
+                         (list "attribute" "f" (lambda (path) (tuatara.io:set-path-xattr path "user.tuatara.test" "y")))
+                         (list "opened" "f" (lambda (path) (sb-posix:close (tuatara.io:open-for-writing path)))))
+              do (dolist (directory '("ev/d/" "work/by/"))
+                   (fail (funcall function (place (concatenate 'string directory name))) 'tuatara.io:writing-refused
+                         "~a ~a" what directory))
+                 (finish (funcall function (place (concatenate 'string "work/d/" name))) "~a" what))
+        (is equal before (state))))))
+
+(define-test (kept-places way-to-the-configuration-by-a-link-in-evidence-not-read)
+  ;; via leads to ev/d, a link in evidence on to the configuration: ev/d is not read to tell what is on the way there
+  (with-invented-places (place '() "dots/init.lisp" "ev/f" "work/x" ("ev/d" "dots") ("via" "ev/d") ("work/l" "work/x"))
+    (sb-posix:link (place "work/l") (place "work/m"))
+    (with-init-file ((place "via/init.lisp"))
+      (dolist (entries (list (list (place "ev/")) (list (place "ev/") "bad")))
+        (setf tuatara-user:*evidence-directories* entries)
+        (put-link-access-time-back (place "ev/d"))
+        (dolist (path '("work/x" "work/l" "dots/init.lisp" "via/init.lisp"))
+          (change-by (place path))
+          (opened-as (place path))
+          (is = 946684800 (link-access-time (place "ev/d")) "~a, ~s" path entries))))))
+
+(define-test (kept-places backup-not-made-in-a-cache-that-leads-into-evidence)
+  ;; a file in a directory nothing can be made in has its backup in the cache; with that a link into evidence, the
+  ;; save is refused before anything is made there, and the file is as it was
+  (with-invented-places (place '() "ev/cache/x" "shut/f" ("cache" "ev/cache"))
+    (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+    (sb-int:encapsulate 'tuatara.io:cache-directory 'led
+                        (lambda (function &rest arguments) (declare (ignore function arguments)) (place "cache/")))
+    (sb-posix:chmod (place "shut/") #o500)
+    (unwind-protect
+         (progn (fail (tuatara.io::backup-path (place "shut/f")) 'tuatara.io:writing-refused)
+                (is eq :refused (change-by (place "shut/f")))
+                (is string= "as found" (file-text (place "shut/f")))
+                (is equal '("x") (tuatara.io:directory-names (place "ev/cache/")))
+                ;; without the entry it goes there
+                (setf tuatara-user:*evidence-directories* '())
+                (is string= (place "cache/") (tuatara.io:parent-path (tuatara.io::backup-path (place "shut/f")))))
+      (sb-posix:chmod (place "shut/") #o700)
+      (sb-int:unencapsulate 'tuatara.io:cache-directory 'led))))
+
+(define-test (kept-places cache-that-leads-into-evidence-not-locked)
+  ;; ~/.cache/tuatara a link into evidence: no directory of it is taken up, and no lock file is left there
+  (with-invented-places (place '() "ev/cache/sub/x" ("cache" "ev/cache"))
+    (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+    (false (tuatara.defaults::use-cache-directory (place "cache/sub/") :test))
+    (is equal '("x") (tuatara.io:directory-names (place "ev/cache/sub/")))))
+
+(define-test (kept-places other-names-gone-through-by-the-write-alone)
+  ;; the look before a path is gone by asks of the links on it; the other names of the file are asked of by the write
+  (with-invented-places (place '() "ev/f" "work/a" ("work/l" "work/a"))
+    (sb-posix:link (place "work/a") (place "work/b"))
+    (setf tuatara-user:*evidence-directories* (list (place "ev/")))
+    (let ((count 0) (seconds tuatara.defaults::*places-look-seconds*))
+      (sb-int:encapsulate 'tuatara.defaults::marked-names 'counted
+                          (lambda (function &rest arguments) (incf count) (apply function arguments)))
+      (unwind-protect
+           (flet ((times (function) (setf count 0) (funcall function) count))
+             ;; each question a look of its own
+             (setf tuatara.defaults::*places-look-seconds* 0)
+             (is = 0 (times (lambda () (kept-by (place "work/a") :wait :way))))
+             (is = 1 (times (lambda () (kept-by (place "work/a") :wait :known))))
+             (is = 1 (times (lambda () (tuatara.io:replace-file (place "work/a") "C" :follow-links t))))
+             (sb-posix:unlink (place "work/a"))
+             (sb-posix:link (place "work/b") (place "work/a"))
+             (is = 1 (times (lambda () (tuatara.io:touch-path (place "work/a")))))
+             ;; one of a link on the way still counts
+             (sb-posix:link (place "work/l") (place "ev/l"))
+             (is eq :second-name (kept-by (place "work/l") :wait :way)))
+        (setf tuatara.defaults::*places-look-seconds* seconds)
+        (sb-int:unencapsulate 'tuatara.defaults::marked-names 'counted)))))
+
+;;; What a look is kept by
+
+(define-test (kept-places dead-link-among-the-cases-keeps-the-look)
+  ;; a case on a drive not plugged in: the look is taken again all the same, until something is there
+  (with-looks-taken-again ()
+    (with-invented-places (place '() "cases/1/evidence/a" "store/evidence/f" "work/x" "gone/x" ("cases/2" "gone/cur"))
+      (setf tuatara-user:*evidence-directories* (list (place "cases/*/evidence/") (place "cases/*/*/more/")))
+      (sleep 0.1)
+      (is eq nil (kept-by (place "store/evidence/f")))
+      (true (look-kept-p))
+      (let ((last (tuatara.defaults::kept-places-last-look (tuatara.defaults::kept-places-now))))
+        (is eq nil (kept-by (place "work/x")))
+        (is eq last (tuatara.defaults::kept-places-last-look (tuatara.defaults::kept-places-now)) "taken again"))
+      (sb-posix:symlink (place "store") (place "gone/cur"))
+      (is eq :marked (kept-by (place "store/evidence/f"))))))
+
+(define-test (kept-places look-not-kept-with-a-directory-not-listed)
+  ;; each by itself keeps a look from being taken again: a directory held as it cannot be listed, a listing that failed,
+  ;; and one whose directory went as it was listed
+  (with-looks-taken-again ()
+    (with-invented-places (place '() "cases/1/evidence/a" "work/x")
+      (setf tuatara-user:*evidence-directories* (list (place "cases/*/evidence/")))
+      (let* ((kept (tuatara.defaults::kept-places-now)) (later (+ (tuatara.io:now-nanoseconds) 3600000000000)))
+        (flet ((kept-after (function)
+                 (let ((tuatara.defaults::*places-examined* (make-hash-table :test 'equal))
+                       (look (tuatara.defaults::make-places-look kept 0)))
+                   (funcall function look)
+                   (tuatara.defaults::keep-look look later)
+                   (look-kept-p)))
+               (failing (errno) (lambda (directory &rest arguments)
+                                  (declare (ignore directory arguments))
+                                  (values nil "no" errno))))
+          (true (kept-after (constantly nil)))
+          (false (kept-after (lambda (look)
+                               (push (tuatara.defaults::make-place-mark :unlisted (place "cases") "e" "no")
+                                     (tuatara.defaults::places-look-unlisted look)))))
+          (loop for (path errno keeps) in (list (list "cases" sb-posix:eacces nil) (list "cases" sb-posix:enoent nil)
+                                                (list "none" sb-posix:eio nil) (list "none" sb-posix:enoent t))
+                do (is eq keeps
+                       (kept-after (lambda (look)
+                                     (declare (ignore look))
+                                     (with-functions-replaced ((tuatara.io:directory-names (failing errno)))
+                                       (tuatara.defaults::stamp-noted (place path) :same)
+                                       (tuatara.defaults::names-noted (place path)))))
+                       "~a ~d" path errno)))))))
+
+(define-test (kept-places look-told-by-when-it-was-begun)
+  ;; what changed while a look was taken may have been missed by it: such a one is not taken again, however long it took
+  (with-invented-places (place '() "cases/1/evidence/a" "work/x")
+    (setf tuatara-user:*evidence-directories* (list (place "cases/*/evidence/")))
+    (let* ((kept (tuatara.defaults::kept-places-now)) (began nil) (given nil) (start (tuatara.io:now-nanoseconds)))
+      (sb-int:encapsulate 'tuatara.defaults::look-at-places 'timed
+                          (lambda (function &rest arguments)
+                            (setf began (tuatara.io:now-nanoseconds))
+                            (apply function arguments)))
+      (sb-int:encapsulate 'tuatara.defaults::keep-look 'timed
+                          (lambda (function look time) (setf given time) (funcall function look time)))
+      (unwind-protect (tuatara.defaults::take-places-look kept)
+        (sb-int:unencapsulate 'tuatara.defaults::look-at-places 'timed)
+        (sb-int:unencapsulate 'tuatara.defaults::keep-look 'timed))
+      (true (<= start given began)))))
+
+(define-test (kept-places link-noted-for-any-change)
+  ;; a link replaced may be given the number of the one gone: any change of it counts, and of what else is examined
+  ;; only that it is the same thing
+  (with-invented-places (place '() "store/f" "work/x" ("case" "way") ("way" "store"))
+    (setf tuatara-user:*evidence-directories* (list (place "case/")))
+    (let ((tuatara.defaults::*places-examined* (make-hash-table :test 'equal)))
+      (tuatara.defaults::look-at-places (tuatara.defaults::kept-places-now))
+      (flet ((use (name) (second (gethash (place name) tuatara.defaults::*places-examined*))))
+        (is eq :change (use "way"))
+        (is eq :change (use "case"))
+        (is eq :same (use "store"))))))
+
+(define-test (kept-places same-number-another-kind-does-not-stand)
+  ;; the number of a file gone given to a directory: another thing
+  (with-invented-places (place '() "a" "d/")
+    (let ((stamp (tuatara.io:path-stamp (place "a"))) (other (tuatara.io:path-stamp (place "d/"))))
+      (true (tuatara.io:stamp-stands-p (place "a") stamp))
+      (with-functions-replaced ((tuatara.io:path-stamp (lambda (path &rest arguments)
+                                                         (declare (ignore path arguments))
+                                                         (tuatara.io::make-stamp
+                                                          (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp) 0 0
+                                                          1 (tuatara.io:stamp-mode other) 0 0))))
+        (false (tuatara.io:stamp-stands-p (place "a") stamp))))))
+
+(define-test (kept-places link-of-several-names-followed-where-it-cannot-be-told)
+  ;; whether a link has a name in evidence cannot be told, as an entry may match anywhere: an ordinary link of several
+  ;; names is followed as before
+  (with-invented-places (place '() "work/x" ("work/l" "work/x"))
+    (sb-posix:link (place "work/l") (place "work/m"))
+    (setf tuatara-user:*evidence-directories* (list (list :name "evidence")))
+    (is eq :usual (opened-as (place "work/l")))
+    (is eq nil (tuatara.defaults::link-in-evidence (place "work/m")))))
+
+(define-test (kept-places root-has-no-last-name)
+  ;; an expression that matches an empty name marks no root: / is mounted at a second place as well
+  (is equal '(nil nil) (multiple-value-list (tuatara.defaults::last-names "/" 1)))
+  (is equal '(("a") "") (multiple-value-list (tuatara.defaults::last-names "/a" 1)))
+  (with-invented-places (place (list (list :regex "[0-9]*")) "drive/x/f" "work/f" "work/12/f")
+    (with-mounts-told (place ("0:900" "/" "drive"))
+      (is eq nil (kept-by (place "work/f")))
+      (is eq nil (kept-by (place "drive/x/f")))
+      (is eq :marked (kept-by (place "work/12/f"))))))
+
+(define-test (kept-places self-check-names-a-link-it-does-not-read)
+  ;; an entry whose way goes by a link in evidence: where that leads is not marked, and self-check says why, as each
+  ;; entry is told with the reason
+  (with-invented-places (place '() "ev/f" "drive/ev2/f" "cases/1/evidence/f" "typo/x" ("ev/l" "drive")
+                                   ("cases/2" "ev/l"))
+    (put-link-access-time-back (place "ev/l"))
+    (setf tuatara-user:*evidence-directories*
+          (list (place "ev/") (place "ev/l/") (place "cases/*/evidence/") (place "none/")))
+    (let ((words (format nil "its way goes by the link ~a, which is in evidence and is not read: name where it leads ~
+                              by its own path"
+                         (tuatara.defaults::abbreviated-path (place "ev/l")))))
+      (is equal (list "Evidence directories: 4 entries (*evidence-directories*)"
+                      (format nil "  ~s: ~a" (place "ev/l/") words)
+                      (format nil "  ~s: ~a" (place "cases/*/evidence/") words))
+          (tuatara.defaults::evidence-self-check-lines))
+      (is equal (list nil words words nil)
+          (loop for entry in (tuatara:evidence-entries) collect (getf entry :why))))
+    (is eq nil (kept-by (place "drive/ev2/f")))
+    (is = 946684800 (link-access-time (place "ev/l")))))

@@ -46,10 +46,10 @@ and the window scrolls sideways as the cursor moves along it.
 
 *** Columns are counted from 1
 
-Figure 16.1 shows the membership list of a tramping club. The cursor is on
+Figure 17.1 shows the membership list of a tramping club. The cursor is on
 =Taupo=, in the second column.
 
-#+caption: Figure 16.1. A CSV file, with the cursor's column in the mode line.
+#+caption: Figure 17.1. A CSV file, with the cursor's column in the mode line.
 #+name: fig-csv-columns
 #+begin_example
  name,town,joined
@@ -76,7 +76,7 @@ There are eight colours. In a table with more than eight columns, column 9 has
 the colour of column 1 again, column 10 that of column 2, and so on. If you find
 the colours too much, ~M-x rotate-colouring~ goes on to a plainer style that
 colours only the separators and the quoted fields, and then to no colour at
-all. Chapter 13 describes these styles. To choose one for every CSV file, put
+all. Chapter 14 describes these styles. To choose one for every CSV file, put
 =(set-colouring 'csv-mode :sparse)= in your init file.
 
 A field may hold the separator itself. An address such as =12 Lake Road,
@@ -95,14 +95,14 @@ field is a space and then ="b"=, quotes and all.
 
 *** Moving in a table
 
-There are no special keys for moving in a table. The keys of chapter 2 work as
+There are no special keys for moving in a table. The keys of chapter 3 work as
 in any text: ~h~ and ~l~ move along a record, ~j~ and ~k~ move from record to
 record, and a search with ~C-s~ goes to a value. What changes is that you
 always know where you are. Watch the mode line as you move along a line, and
 the column number and name change each time you pass a separator.
 
 To follow one column down a long table, turn on the highlight for the cursor's
-column with ~C-x T c~, described in chapter 20. It only helps where the fields
+column with ~C-x T c~, described in chapter 21. It only helps where the fields
 above and below are about the same width.
 
 *** The separator
@@ -149,6 +149,9 @@ begins, and the separator itself is shown as the first of those blanks. The
 mode line says =Columns= while it is on. To see each separator at the start of
 its blanks instead, set =*csv-column-hide-separator*= to =nil=; a tab or a
 space is shown as a blank either way. Quotes around fields are always shown.
+To have files open that way, turn on =*global-csv-column-mode*=;
+=*csv-column-modes*= then says which of CSV and TSV files it holds for (chapter
+21).
 
 The file itself is not changed. The blanks are only on the screen, so the
 cursor, search and editing work on the text as it is written. With the cursor
@@ -181,7 +184,7 @@ it as usual.
 
 #+begin_try Try it, with a club's members
 1. Press ~C-x C-f~, type =~/members.csv= and press ~RET~. Press ~i~ and type
-   the five lines of figure 16.1, each ended with ~RET~. Press ~C-g~ and save
+   the five lines of figure 17.1, each ended with ~RET~. Press ~C-g~ and save
    with ~C-x C-s~.
 2. The fields took their colours as soon as you typed the first comma. Press
    ~M-<~ (modal: ~g g~) to go to the top. The mode line says =col 1 name=.
@@ -211,7 +214,7 @@ it as usual.
 ** Showing only some records
 
 A table is most useful when you can ask it a question. Which members live in
-Wanaka? What did the shop sell in March? Chapter 6 introduced search filters,
+Wanaka? What did the shop sell in March? Chapter 7 introduced search filters,
 which narrow a list to the entries that match a pattern. In a table they do one
 thing more: they can look at a single column. A search for =2021= in the whole
 line would also find a phone number that happens to hold those digits. A filter
@@ -231,7 +234,7 @@ You can name the column in several ways.
 | =$2=                        | Column 2, the second one. =$1= is the first.  |
 | =$*= or nothing at all      | The whole record, as ~C-x / s~ does.          |
 
-The pattern follows the rules of search in chapter 6. Small letters match
+The pattern follows the rules of search in chapter 7. Small letters match
 capitals too, unless you type a capital yourself. Quotes around a field are
 taken off before the pattern is tried, so you never have to type them; spaces
 around a field are part of it and are tried with it.
@@ -299,7 +302,7 @@ words, apart by spaces.
 
 ** Sorting a table
 
-The sorting commands of chapter 3 know about tables. In a CSV or TSV file,
+The sorting commands of chapter 4 know about tables. In a CSV or TSV file,
 ~M-x sort-fields~ asks which column to sort by, in the same way a filter asks,
 and then puts the records in the order of that column. Each record moves
 whole, and the header stays first.
@@ -345,7 +348,7 @@ nothing without a selection. To sort the whole table, select it all first with
 
 #+table: commands sort-fields sort-fields-reverse sort-numeric-fields sort-numeric-fields-reverse
 
-Chapter 11 explains what happens when the table is very large. A filter or a
+Chapter 12 explains what happens when the table is very large. A filter or a
 sort of millions of records runs in the background, and you can go on working
 while it does.
 
@@ -365,9 +368,9 @@ the same compare as different? Is there something invisible at the start of
 the file?
 
 ~M-x hex-mode~ shows the buffer you are in as hex, and the same command shows
-it as text again. Figure 16.2 shows the start of the club's membership list.
+it as text again. Figure 17.2 shows the start of the club's membership list.
 
-#+caption: Figure 16.2. The hex view: offset, sixteen octets, and their text.
+#+caption: Figure 17.2. The hex view: offset, sixteen octets, and their text.
 #+name: fig-hex-view
 #+begin_example
  00000000  6e 61 6d 65 2c 74 6f 77  6e 2c 6a 6f 69 6e 65 64  name,town,joined
@@ -421,7 +424,7 @@ The size of the file never changes in the hex view. The keys that would add or
 remove text say so and do nothing, because one octet too many would shift
 everything after it. As always, nothing reaches the file until you save.
 
-A buffer that is narrowed (chapter 7) is not shown in hex. Widen it first with
+A buffer that is narrowed (chapter 8) is not shown in hex. Widen it first with
 ~C-x x w~.
 
 *** Files that open in hex by themselves
@@ -436,7 +439,7 @@ rubbish. If you would sooner see such files as text, set
 #+begin_try Try it, with the club's members once more
 1. Open =~/members.csv= and press ~M-<~ to go to the top. Press ~M-x~, type
    =hex-mode= and press ~RET~. The echo area says =Hex view on=, and the
-   screen looks like figure 16.2.
+   screen looks like figure 17.2.
 2. Press ~l~ four times. The cursor is on =2c=, and the comma on the right
    is marked with it. The mode line shows the offset =0x00000004=.
 3. Press ~TAB~. The cursor is now on the comma in the text. Press ~TAB~
@@ -472,7 +475,7 @@ The buffer is read-only and has nothing to save. ~q~ closes it.
 This is for a quick look: is this the photo I meant, what is on this scan,
 which of these twelve files is the one with the lake. For more than a look,
 ~O~ hands the picture to the program your desktop uses for pictures, as
-chapter 9 describes. Chapter 10 shows how a directory listing can preview each
+chapter 10 describes. Chapter 11 shows how a directory listing can preview each
 picture as you move down the list, which is the fast way through a directory of
 photos.
 
@@ -482,11 +485,11 @@ on, and ~C-x j~ lists it as =Drawing= with the file's name. Killing the buffer
 stops the drawing.
 
 An Org note can show the pictures it links to among its lines, each drawn
-the same way; chapter 14 describes it under links.
+the same way; chapter 15 describes it under links.
 
 The program that turns the file into a picture runs shut in a sandbox, where
 it can reach neither the network nor your other files. A picture from a
-stranger can therefore be looked at without worry. Chapter 12 explains the
+stranger can therefore be looked at without worry. Chapter 13 explains the
 sandbox.
 
 *** Pictures inside a picture
@@ -511,7 +514,7 @@ in the background, as the first was. A Photoshop layer is named, as in
 =Photoshop layer "Red box", 30 × 20=; a layer with nothing in it, such as a
 group's own entry, is listed but skipped.
 
-For a picture from outside (chapter 12) Tuatara does not read what else the
+For a picture from outside (chapter 13) Tuatara does not read what else the
 file keeps when it opens: it reads it when you first press ~n~ or ~p~, or
 follow a link to one of its pictures. A file whose other pictures cannot be
 read, because it is damaged or made to trip the reader, says so on the line
@@ -631,8 +634,8 @@ every search, small letters match capitals too.
 
 ~T~ switches from the pages to the text of the PDF, as plain text in the same
 buffer, with a line marking where each page starts. There the keys move as in
-any text. You can search it in every way chapter 6 describes, select a
-paragraph and copy it with the keys of chapter 4. ~T~ goes back to the pages,
+any text. You can search it in every way chapter 7 describes, select a
+paragraph and copy it with the keys of chapter 5. ~T~ goes back to the pages,
 at the page the cursor was on. ~PageDown~, ~PageUp~ and ~g p~ go by pages in
 the text too.
 
@@ -659,7 +662,7 @@ files embedded in the PDF in a buffer beside it. There, ~n~ and ~p~ move from
 one to the next, and ~RET~, ~l~, ~o~ or ~s~ saves the one on the line. Tuatara
 asks where to put it and writes it there as it is. The place offered is the
 PDF's own directory, or where =*copy-out-directory*= says when the PDF is
-evidence (chapter 12); for a PDF opened over ssh, a place on its machine. It
+evidence (chapter 13); for a PDF opened over ssh, a place on its machine. It
 never opens or runs an embedded file. If the PDF has none, the echo area says
 so. A name can hold a line break, and a line of it can read as another file's:
 when the list has more such lines than the PDF has files, the echo area says
@@ -687,7 +690,7 @@ To see the raw octets of a PDF, run ~M-x hex-mode~ in its pages.
 For a PDF you made from a LaTeX or Org file with Tuatara, ~C-c C-v~ opens that
 file in the other window at the line that made the part of the page you see.
 A double click on the page goes to the line of the point you clicked. Chapter
-14, "From a line to the PDF and back", says how the two ways work together.
+15, "From a line to the PDF and back", says how the two ways work together.
 
 #+begin_try Try it, with a scanned form
 1. Find a PDF of a few pages. A form you scanned is a good one, such as an
@@ -744,7 +747,7 @@ read-only. ~T~ there goes back to the pages.
 It asks =Keep the copy safe? (y or n)=: ~y~, or ~RET~, keeps the copy opened
 safely, ~n~ opens it as an ordinary Org file, its file settings read as
 =*file-local-variables*= says. The copy holds only the text, so the
-document's macros, links and pictures are left behind (chapter 12).
+document's macros, links and pictures are left behind (chapter 13).
 
 Without LibreOffice, the document opens as text straight away, and the echo
 area says why. You can ask for that always by setting =*office-view-pages*=
@@ -1150,7 +1153,7 @@ the echo area and shows you what it can.
 | An Office document, without LibreOffice     | Its text, or for the kinds from before 2007 its octets. |
 | Any other file that is not text             | Its octets in the hex view.    |
 
-When a file falls back to the hex view, it is opened safely, as chapter 12
+When a file falls back to the hex view, it is opened safely, as chapter 13
 describes: read-only, with nothing in it acted on. The echo area gives the
 reason and ends with =its octets, opened safely=. For a picture that could not
 be drawn, the reason also stays in the line above the octets. The preview beside

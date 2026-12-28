@@ -83,6 +83,16 @@ function."
 examined."
   (and (member errno (list sb-posix:enoent sb-posix:enotdir)) t))
 
+(defun drive-refuses-p (condition)
+  "True when CONDITION, a FILE-SYSTEM-ERROR of writing a file, says that its drive
+takes nothing more, or no longer answers: it is full, over your quota, read-only,
+failing or gone. The next file written there would meet the same, while any
+other reason is the file's or its directory's own."
+  (and (member (file-system-error-errno condition)
+               (list sb-posix:enospc sb-posix:edquot sb-posix:erofs sb-posix:eio sb-posix:enodev sb-posix:enxio
+                     sb-posix:estale sb-posix:enotconn))
+       t))
+
 (defun native (path)
   "The name the system knows PATH by: a pathname's native namestring, in which
 [, *, ? and \\ are only characters; a string is taken as it is. A name holding
@@ -408,6 +418,16 @@ changed, in nanoseconds."))
   "True when the STAMP OTHER, a file's, names the same file as STAMP: the same device and inode."
   (and stamp other (= (stamp-dev stamp) (stamp-dev other)) (= (stamp-ino stamp) (stamp-ino other))))
 
+(defun check-same-as (same-as stamp path operation)
+  "Signal a FILE-SYSTEM-ERROR that OPERATION could not be done on PATH when STAMP, of
+what was opened there, is of another file or directory than SAME-AS, a stamp taken
+before (SAME-STAMPED-FILE-P). Nothing is checked when SAME-AS is NIL."
+  (when (and same-as (not (same-stamped-file-p same-as stamp)))
+    (error 'file-system-error :operation operation :path path
+                              :reason (format nil "it is another ~:[file~;directory~] now than the one looked at ~
+                                                   when it was opened"
+                                              (eq :directory (stamp-kind stamp))))))
+
 (defun same-content-p (a b)
   "True when stamps A and B name the same file with the same content as far as
 the system tells: device, inode, size and modification time."
@@ -639,6 +659,18 @@ there is no such file, a FILE-SYSTEM-ERROR for any other failure."
     (cond (buffer (statx-buffer-stamp buffer))
           ((errno-missing-p errno) nil)
           (t (fail "examine" path errno)))))
+
+(defun stamp-stands-p (path stamp &key change)
+  "True when what STAMP was taken of is still at PATH, a link there not followed: the
+same file, of the same kind; with CHANGE, nothing about it changed either, a
+directory's entries included, as far as its change time (ctime) tells. With STAMP
+NIL, true when nothing is at PATH. NIL when that cannot be told."
+  (let ((now (handler-case (path-stamp path :follow nil) (file-system-error () :failed))))
+    (cond ((eq now :failed) nil)
+          ((or (null now) (null stamp)) (eq now stamp))
+          (t (and (same-stamped-file-p now stamp)
+                  (eq (stamp-kind now) (stamp-kind stamp))
+                  (or (not change) (= (stamp-ctime now) (stamp-ctime stamp))))))))
 
 (defun path-kind (path &key (follow t))
   "What is at PATH, as STAMP-KIND names it (:REGULAR, :DIRECTORY and the
@@ -1477,14 +1509,17 @@ says (the Umask line of /proc/self/status), read once and kept, never set;
 (defun set-path-mode (path mode)
   "Give the entry at PATH the permissions MODE, never what a link there leads
 to: a link is left as it is. True when done, NIL when not (a link, or no
-entry there)."
+entry there). Refused (WRITING-REFUSED) where nothing may be written."
+  (check-writing path "change the permissions of" :follow nil)
   (with-c-string (name (native path))
     (zerop (%fchmodat +at-fdcwd+ name mode +at-symlink-nofollow+))))
 
 (defun listen-at (path &key (backlog 16))
   "A local socket bound at PATH, listening, as a descriptor that ACCEPT-ON
 takes connections from, BACKLOG of them waiting at most; PATH must not be
-there. The socket file is made for you alone (0600)."
+there. The socket file is made for you alone (0600). Refused (WRITING-REFUSED)
+where nothing may be written."
+  (check-writing path "listen at" :follow nil)
   (let ((fd (new-local-socket)) (done nil))
     (unwind-protect
          (progn
@@ -1806,7 +1841,9 @@ of the file."
   "Give the file or directory at PATH, a link itself and not what it leads to,
 the extended attribute NAME with VALUE, a string written as UTF-8, in place of
 any it had. True when it is set; NIL when the file system, the kind of file
-or your rights do not allow it."
+or your rights do not allow it. Refused (WRITING-REFUSED) where nothing may be
+written."
+  (check-writing path "mark" :follow nil)
   (let ((key (sb-ext:string-to-octets name :external-format :latin-1 :null-terminate t))
         (octets (tuatara.text:string-octets value)))
     (with-c-string (sap (native path))
@@ -2075,7 +2112,10 @@ are refused so. Where a drive that may lead to one does not answer, WAIT says
 what is done. With T it is given some seconds, and then you are asked, where
 you can be. With :BRIEFLY PATH is refused at once. With NIL it counts as one
 that may be written, for what only asks and writes nothing, and with :KNOWN so
-too, for the writer of a copy of changes not saved.")
+too, for the writer of a copy of changes not saved, the other names of a file and
+a link counting though. With :WAY, for a first look at a path before it is gone
+by, those of a link on the way count, and those of the file itself do not, as the
+write itself asks of them.")
   (:method ((host tuatara.runtime:host) path &key dirfd fd follow wait)
     (declare (ignore path dirfd fd follow wait))
     nil))
@@ -2230,14 +2270,15 @@ native name with every link followed (as the system names it in
         ;; it says \"(deleted)\": gone, unless the file there is the one open
         (and name (fd-on-path-p fd name) name))))
 
-(defun writable-p (path &key (wait t))
+(defun writable-p (path &key (wait t) making)
   "True when this process may write PATH: the file's contents, or for a
 directory, files made and taken away in it; never a place the editor writes
 nothing in, WAIT as HOST-WRITING-REFUSAL has it: NIL for what only shows
-whether PATH may be written, the write itself asking again."
+whether PATH may be written, the write itself asking again. With MAKING, a file
+to make in the directory PATH, it is asked of that file whether it may be written."
   (and (tuatara.runtime:ignoring-errors-reported ("examining whether ~a may be written" path)
          (handler-case (progn (sb-posix:access (native path) sb-posix:w-ok) t) (sb-posix:syscall-error () nil)))
-       (not (refusal-words (native path) :wait wait))))
+       (not (refusal-words (native (or making path)) :wait wait))))
 
 (defun sync-range (fd offset length &key wait)
   "Start writing the octets of the file open as file descriptor (FD) from
@@ -2252,7 +2293,9 @@ are there. True when the system did so; NIL on a file system that cannot
 without waiting, kept from programs started: the file descriptor (FD). Opened
 both ways, it never makes another side wait to open it, and ends for the other
 side when this one is closed. A FILE-SYSTEM-ERROR, and no pipe left at PATH,
-when it cannot be made or opened."
+when it cannot be made or opened, or nothing may be written there
+\(WRITING-REFUSED)."
+  (check-writing path "make a pipe" :follow nil)
   (handler-case
       (let ((fd nil))
         (sb-posix:mkfifo path #o600)
